@@ -13,5 +13,15 @@
     "name": "title by default",
     "request": {"games": [{"title": "b"}, {"title": "A"}]},
     "response": {"ok": {"order": [1, 0]}}
+  },
+  {
+    "name": "a PC's own list, by title A to Z, stays as the PC arranged it",
+    "request": {"key": "title", "direction": "ascending", "list": "pc", "games": [{"title": "b"}, {"title": "A"}]},
+    "response": {"ok": {"order": [0, 1]}}
+  },
+  {
+    "name": "a PC's own list, last played newest first",
+    "request": {"key": "last_played", "direction": "descending", "list": "pc", "games": [{"title": "b"}, {"title": "A", "last_played": 4}]},
+    "response": {"ok": {"order": [1, 0]}}
   }
 ]

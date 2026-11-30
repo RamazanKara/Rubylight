@@ -3,6 +3,8 @@ package com.limelight;
 import android.content.Context;
 
 import com.limelight.computers.HostCapabilityCache;
+import com.limelight.nativeapi.ConsoleRepository;
+import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
@@ -13,6 +15,7 @@ import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -57,6 +60,43 @@ final class AppViewReconciler {
                 LimeLog.info("Loaded applist from cache");
             });
         }, "applist-cache");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    /**
+     * Reads when and how long this PC says its apps were played, from the library Home last saved, and hands them to
+     * the grid for the sort chosen on Home. A PC without a saved library says nothing, and its list sorts by title.
+     */
+    static void readPlayed(AppView view) {
+        ComputerDetails pc = view.computer;
+        com.limelight.computers.ComputerManagerService.ComputerManagerBinder binder = view.managerBinder;
+        if (pc == null || binder == null || view.appGridAdapter == null) return;
+        Context app = view.getApplicationContext();
+        String uniqueId = binder.getUniqueId();
+        Thread reader = new Thread(() -> {
+            Map<Integer, Long> lastPlayed = new HashMap<>();
+            Map<Integer, Long> playtimeMinutes = new HashMap<>();
+            try {
+                ConsoleSnapshot snapshot = ConsoleRepository.create(app, uniqueId).cached(Collections.singletonList(pc));
+                for (ConsoleSnapshot.Host host : snapshot.hosts) {
+                    if (host.uuid == null || !host.uuid.equalsIgnoreCase(pc.uuid)) continue;
+                    for (ConsoleSnapshot.Source source : host.sources) {
+                        // A game the PC found in a store but has not added has no app in this list.
+                        if (!source.added) continue;
+                        if (source.lastPlayed != null) lastPlayed.put(source.appId, source.lastPlayed);
+                        if (source.playtimeMinutes != null) playtimeMinutes.put(source.appId, source.playtimeMinutes.longValue());
+                    }
+                }
+            } catch (RuntimeException | LinkageError e) {
+                LimeLog.warning("The PC's play times could not be read: " + e);
+                return;
+            }
+            view.runOnUiThread(() -> {
+                if (view.isFinishing() || view.isDestroyed() || view.appGridAdapter == null) return;
+                view.appGridAdapter.setPlayed(lastPlayed, playtimeMinutes);
+            });
+        }, "applist-played");
         reader.setDaemon(true);
         reader.start();
     }

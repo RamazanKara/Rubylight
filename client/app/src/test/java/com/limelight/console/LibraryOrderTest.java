@@ -71,6 +71,20 @@ public class LibraryOrderTest {
     }
 
     @Test
+    public void asksForAPcsOwnListByItsName() throws Exception {
+        List<Object[]> sorts = Arrays.asList(
+                new Object[] {HomeView.Sort.TITLE, HomeView.Order.ASCENDING},
+                new Object[] {HomeView.Sort.LAST_PLAYED, HomeView.Order.DESCENDING});
+        for (int i = 0; i < sorts.size(); i++) {
+            JSONObject contract = cases().getJSONObject(3 + i);
+            assertEquals(contract.getString("name"), "pc", contract.getJSONObject("request").getString("list"));
+            int[] order = LibraryOrder.ofPc(gamesOf(contract.getJSONObject("request")), (HomeView.Sort) sorts.get(i)[0],
+                    (HomeView.Order) sorts.get(i)[1]);
+            assertArrayEquals(contract.getString("name"), orderOf(contract.getJSONObject("response")), order);
+        }
+    }
+
+    @Test
     public void aRefusalOrAWrongLengthKeepsTheOrderItHas() throws Exception {
         List<LibraryOrder.Facts> two = gamesOf(cases().getJSONObject(2).getJSONObject("request"));
         assertNull(LibraryOrder.parseOrder("{\"error\":\"invalid\",\"detail\":\"no\"}", two.size()));

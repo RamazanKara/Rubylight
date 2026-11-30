@@ -12,6 +12,8 @@ import android.widget.TextView;
 import androidx.appcompat.widget.SearchView;
 
 import com.limelight.console.HomeHints;
+import com.limelight.console.HomeView;
+import com.limelight.console.HomeViewSheet;
 import com.limelight.console.PageChrome;
 import com.limelight.grid.AppGridAdapter;
 import com.limelight.ui.ActionSheet;
@@ -446,6 +448,13 @@ final class AppViewChrome {
             sheet.dismiss();
             view.setShowHiddenApps(!view.showHiddenApps);
         });
+        // The sort chosen for Home orders this list too, and can be changed from here.
+        sheet.addSection(R.string.home_view_sort);
+        HomeView[] chosen = {view.librarySort()};
+        HomeViewSheet.addSortChoices(view, sheet, null, () -> chosen[0], next -> {
+            chosen[0] = next;
+            view.setLibrarySort(next);
+        }, view.appGridAdapter != null && view.appGridAdapter.hasPlaytime());
         sheet.setOnDismissListener(dialog -> libraryMenu = null);
         sheet.show();
     }

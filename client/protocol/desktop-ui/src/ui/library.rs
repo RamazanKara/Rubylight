@@ -186,11 +186,12 @@ impl Launcher {
         }
     }
 
-    /// The right of a PC's page: what a running game offers, then the list's round View (while it
-    /// has a list to sort) and Refresh. Returns how wide they are.
+    /// The right of a PC's page: what a running game offers, then the list's round View and Refresh,
+    /// which come and go together so neither moves while the list is read again. Returns how wide
+    /// they are.
     pub(super) fn apps_head(&mut self, ui: &mut Ui, host: &Host, commands: &mut Vec<Command>) -> f32 {
         let refresh = head_refresh(host, self.refreshing_empty);
-        let sortable = matches!(&host.apps, Apps::Loaded(apps) if !apps.is_empty());
+        let sortable = refresh.is_some();
         let kept = refresh.map_or(0.0, |_| ACTION_H) + if sortable { ACTION_H + ACTIONS_GAP } else { 0.0 };
         let running = self.running_actions(ui, host, kept + ACTIONS_GAP, commands);
         let Some(working) = refresh else { return running };

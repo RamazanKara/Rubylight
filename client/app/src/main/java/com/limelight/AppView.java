@@ -8,6 +8,7 @@ import java.util.Set;
 
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
+import com.limelight.console.HomeView;
 import com.limelight.grid.AppGridAdapter;
 import com.limelight.nativeapi.HiddenStore;
 import com.limelight.nvstream.http.ComputerDetails;
@@ -146,6 +147,7 @@ public class AppView extends NightjarActivity implements AdapterFragmentCallback
                         appGridAdapter.updateHiddenApps(hiddenAppIds, true);
                         appGridAdapter.setSearchQuery(searchQuery);
                         managerBinder = localBinder;
+                        applyLibrarySort();
                         populateAppGridWithCache();
                         startComputerUpdates();
                         if (!inForeground) {
@@ -587,7 +589,29 @@ public class AppView extends NightjarActivity implements AdapterFragmentCallback
         startComputerUpdates();
         com.limelight.console.HostFeed.invalidateRecentStreams(managerBinder);
         if (appGridAdapter != null) appGridAdapter.notifyDataSetChanged();
+        // Home may have changed the sort, and read the PC's play times again, while this list was away.
+        applyLibrarySort();
         updateLibraryState();
+    }
+
+    /** The sort chosen for Home, which this PC's list follows: one choice for Home, All games and every PC's list. */
+    HomeView librarySort() {
+        return HomeView.read(android.preference.PreferenceManager.getDefaultSharedPreferences(this),
+                GlassForm.of(this) == GlassForm.TELEVISION);
+    }
+
+    /** Saves a sort chosen from this PC's list, for Home and All games too, and puts the list in it. */
+    void setLibrarySort(HomeView chosen) {
+        chosen.save(android.preference.PreferenceManager.getDefaultSharedPreferences(this));
+        if (appGridAdapter != null) appGridAdapter.setSort(chosen.sort, chosen.order);
+    }
+
+    /** Puts the list in the chosen sort and reads what the PC says of when and how long its apps were played. */
+    private void applyLibrarySort() {
+        if (appGridAdapter == null) return;
+        HomeView chosen = librarySort();
+        appGridAdapter.setSort(chosen.sort, chosen.order);
+        AppViewReconciler.readPlayed(this);
     }
 
     @Override

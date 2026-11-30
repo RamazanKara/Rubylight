@@ -358,6 +358,7 @@ impl Launcher {
                 | Dialog::PairError { .. }
                 | Dialog::PairingHelp
                 | Dialog::HomeView
+                | Dialog::ListView { .. }
                 | Dialog::ConfirmExit
                 | Dialog::ConfirmPower(_)
                 | Dialog::HubConflict { .. }

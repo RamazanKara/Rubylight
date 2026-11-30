@@ -551,3 +551,44 @@ fn library_memo_reuses_shared_host_arcs_until_library_mutates() {
     assert!(!std::rc::Rc::ptr_eq(&second, &third));
     assert!(third.all().iter().any(|entry| entry.title == "Updated Title"));
 }
+
+/// A PC's own page: its apps as the PC arranged them, here Hades, Celeste, balatro, Apex and an
+/// app the library does not list.
+fn pc_apps() -> Vec<nightjar_policy::http::App> {
+    [(1, "Hades"), (2, "Celeste"), (3, "balatro"), (4, "Apex"), (9, "Desktop")]
+        .into_iter()
+        .enumerate()
+        .map(|(at, (id, name))| nightjar_policy::http::App {
+            name: name.to_owned(),
+            id,
+            hdr_supported: false,
+            uuid: String::new(),
+            host_index: Some(at as u32),
+            art_version: String::new(),
+            control: nightjar_policy::http::AppControl::None,
+            monitor_resume: false,
+        })
+        .collect()
+}
+
+#[test]
+fn a_pcs_page_keeps_the_pcs_order_until_a_sort_is_chosen_and_then_follows_it() {
+    let (lib, played, minutes) = sortable();
+    let sources = [Source { last_played: Some(&played), playtime_minutes: Some(&minutes), ..source(1, "A", true, Some(&lib), None) }];
+    let entries = merge_library(&sources);
+    let apps = pc_apps();
+    let by = |by: HomeSort, order: HomeOrder| Sort { by, order };
+    let names = |sort: Sort| pc_list(apps.iter().collect(), 1, &entries, sort).iter().map(|app| app.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(Sort::default()), ["Hades", "Celeste", "balatro", "Apex", "Desktop"], "as the PC arranged them");
+    assert_eq!(names(by(HomeSort::Title, HomeOrder::Descending)), ["Hades", "Desktop", "Celeste", "balatro", "Apex"]);
+    // Apex, which the PC says nothing about, and Desktop, which its library does not list, count
+    // as never played beside balatro.
+    assert_eq!(names(by(HomeSort::LastPlayed, HomeOrder::Descending)), ["Celeste", "Hades", "Apex", "balatro", "Desktop"]);
+    assert_eq!(names(by(HomeSort::Playtime, HomeOrder::Descending)), ["balatro", "Hades", "Celeste", "Apex", "Desktop"]);
+    // Another PC's times say nothing of this one's list: play time goes by title, so A to Z keeps
+    // the PC's order.
+    assert_eq!(pc_offered_sorts(1, &entries), HomeSort::ALL);
+    assert_eq!(pc_offered_sorts(2, &entries), [HomeSort::Title, HomeSort::LastPlayed]);
+    let other: Vec<String> = pc_list(apps.iter().collect(), 2, &entries, by(HomeSort::Playtime, HomeOrder::Ascending)).iter().map(|app| app.name.clone()).collect();
+    assert_eq!(other, ["Hades", "Celeste", "balatro", "Apex", "Desktop"]);
+}

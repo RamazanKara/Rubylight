@@ -370,6 +370,43 @@ impl Sort {
     }
 }
 
+/// When and how long one PC says its apps were played, by app id, read from its copies in the
+/// merged library's `entries`.
+fn pc_played<'e>(host: u64, entries: impl IntoIterator<Item = &'e Entry>) -> std::collections::HashMap<u32, (Option<u64>, Option<u64>)> {
+    entries
+        .into_iter()
+        .flat_map(|entry| entry.copies.iter())
+        .filter(|copy| copy.host == host)
+        .map(|copy| (copy.app_id, (copy.last_played, copy.playtime_minutes)))
+        .collect()
+}
+
+/// One PC's apps in the order its own page lists them, under the sort chosen for Home
+/// (`nightjar_policy::library_order::pc_order`, the rule Android's list uses too): as the PC
+/// arranged them by title A to Z, sorted otherwise. An app none of the PC's copies in `entries`
+/// matches says nothing of when or how long it was played.
+pub fn pc_list<'a, 'e>(apps: Vec<&'a nightjar_policy::http::App>, host: u64, entries: impl IntoIterator<Item = &'e Entry>, sort: Sort) -> Vec<&'a nightjar_policy::http::App> {
+    if sort == Sort::default() {
+        return apps;
+    }
+    let played = pc_played(host, entries);
+    let facts: Vec<nightjar_policy::library_order::Facts> = apps
+        .iter()
+        .map(|app| {
+            let (last_played, playtime_minutes) = played.get(&(app.id as u32)).copied().unwrap_or_default();
+            nightjar_policy::library_order::Facts { title: app.name.clone(), last_played, playtime_minutes }
+        })
+        .collect();
+    nightjar_policy::library_order::pc_order(&facts, sort.by.key(), sort.order.direction()).into_iter().map(|at| apps[at]).collect()
+}
+
+/// The sorts a PC's own page offers: Play time only while the PC says how long any of its games
+/// was played, as [`offered_sorts`] does for Home.
+pub fn pc_offered_sorts<'e>(host: u64, entries: impl IntoIterator<Item = &'e Entry>) -> Vec<HomeSort> {
+    let timed = pc_played(host, entries).values().any(|(_, minutes)| minutes.is_some());
+    HomeSort::ALL.into_iter().filter(|sort| *sort != HomeSort::Playtime || timed).collect()
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Played<'a> {
     pub sources: &'a [Source<'a>],

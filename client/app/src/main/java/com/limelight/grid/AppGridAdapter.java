@@ -12,6 +12,8 @@ import android.widget.TextView;
 import com.limelight.AppView;
 import com.limelight.LimeLog;
 import com.limelight.R;
+import com.limelight.console.HomeView;
+import com.limelight.console.LibraryOrder;
 import com.limelight.grid.assets.CachedAppAssetLoader;
 import com.limelight.grid.assets.DiskAssetLoader;
 import com.limelight.grid.assets.MemoryAssetLoader;
@@ -50,6 +52,12 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
     private Set<Integer> hiddenAppIds = new HashSet<>();
     private ArrayList<AppView.AppObject> allApps = new ArrayList<>();
     private final java.util.Map<String, String> normalizedTitles = new java.util.HashMap<>();
+    /** The sort chosen for Home, which this PC's list follows; by title A to Z the list stays in the PC's order. */
+    private HomeView.Sort sort = HomeView.Sort.TITLE;
+    private HomeView.Order order = HomeView.Order.ASCENDING;
+    /** When and how long this PC says each app was played, by app id; an app it says nothing about is absent. */
+    private java.util.Map<Integer, Long> lastPlayed = Collections.emptyMap();
+    private java.util.Map<Integer, Long> playtimeMinutes = Collections.emptyMap();
 
     public AppGridAdapter(Context context, PreferenceConfiguration prefs, ComputerDetails computer, String uniqueId, boolean showHiddenApps) {
         super(context, getLayoutIdForPreferences(prefs));
@@ -199,10 +207,59 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         loader.freeCacheMemory();
     }
 
+    /** The sort chosen for Home ({@link HomeView}); the list is put in it at once. */
+    public void setSort(HomeView.Sort sort, HomeView.Order order) {
+        if (this.sort == sort && this.order == order) return;
+        this.sort = sort;
+        this.order = order;
+        notifyDataSetChanged();
+    }
+
+    /** When (seconds since the epoch) and how long (minutes) this PC says its apps were played, each by app id. */
+    public void setPlayed(java.util.Map<Integer, Long> lastPlayed, java.util.Map<Integer, Long> playtimeMinutes) {
+        if (this.lastPlayed.equals(lastPlayed) && this.playtimeMinutes.equals(playtimeMinutes)) return;
+        this.lastPlayed = lastPlayed;
+        this.playtimeMinutes = playtimeMinutes;
+        if (sort != HomeView.Sort.TITLE) notifyDataSetChanged();
+    }
+
+    /** Whether this PC says how long any app of its list was played: the list can be sorted by play time. */
+    public boolean hasPlaytime() {
+        for (AppView.AppObject app : allApps) {
+            if (playtimeMinutes.containsKey(app.app.getAppId())) return true;
+        }
+        return false;
+    }
+
     /** The running game first, then the host's order. */
-    private static void sortList(List<AppView.AppObject> list) {
+    private static void sortByHost(List<AppView.AppObject> list) {
         Collections.sort(list, Comparator.comparing((AppView.AppObject app) -> !app.isRunning)
                 .thenComparing((lhs, rhs) -> lhs.app.compareForDisplay(rhs.app)));
+    }
+
+    /**
+     * The running game first, then the order the sort chosen for Home gives this PC's list ({@link LibraryOrder#ofPc}):
+     * the host's order by title A to Z, or when the shared code cannot answer.
+     */
+    private void sortList(List<AppView.AppObject> list) {
+        sortByHost(list);
+        if (sort == HomeView.Sort.TITLE && order == HomeView.Order.ASCENDING) return;
+        List<LibraryOrder.Facts> facts = new ArrayList<>(list.size());
+        for (AppView.AppObject app : list) {
+            int id = app.app.getAppId();
+            facts.add(new LibraryOrder.Facts(app.app.getAppName(), lastPlayed.get(id), playtimeMinutes.get(id)));
+        }
+        int[] places = LibraryOrder.ofPc(facts, sort, order);
+        if (places == null) return;
+        List<AppView.AppObject> sorted = new ArrayList<>(list.size());
+        for (int at : places) {
+            if (list.get(at).isRunning) sorted.add(list.get(at));
+        }
+        for (int at : places) {
+            if (!list.get(at).isRunning) sorted.add(list.get(at));
+        }
+        list.clear();
+        list.addAll(sorted);
     }
 
     public void addApp(AppView.AppObject app) {
@@ -210,8 +267,9 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         app.isHidden = hiddenAppIds.contains(app.app.getAppId());
 
         // Always add the app to the all apps list
+        // The host's order while apps arrive one by one; the chosen sort follows in notifyDataSetChanged.
         allApps.add(app);
-        sortList(allApps);
+        sortByHost(allApps);
 
         // Add the app to the adapter data if it's not hidden
         if (isVisible(app)) {
@@ -220,7 +278,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
 
             // Add the app to our sorted list
             itemList.add(app);
-            sortList(itemList);
+            sortByHost(itemList);
         }
     }
 

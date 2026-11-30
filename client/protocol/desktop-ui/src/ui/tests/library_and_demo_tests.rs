@@ -509,7 +509,11 @@ fn a_list_has_a_round_refresh_in_its_head() {
         tabs += 1;
         assert!(tabs < 12, "Tab reaches it");
     }
+    // The list's View comes first, left of Refresh.
+    let sort = square(&f).expect("View");
+    f.press(Key::Tab);
     let at = square(&f).expect("it");
+    assert!(sort.right() < at.left(), "{sort:?} {at:?}");
     assert!(at.right() > f.size.x - 120.0 && at.top() < 200.0, "the head's right: {at:?}");
     assert!(f.press(Key::Enter).iter().any(|c| matches!(c, Command::Refresh(host) if *host == id)));
     f.hosts.list[0].apps = Apps::Loading;
@@ -525,7 +529,7 @@ fn a_list_has_a_round_refresh_in_its_head() {
     f.hosts.list[0].info = Some(answer(true, 7));
     f.settle();
     let quit = f.placed.iter().find(|(t, ..)| t == "Quit game").map(|p| p.1).expect("Quit game");
-    assert!(quit.right() < at.left(), "{quit:?} {at:?}");
+    assert!(quit.right() < sort.left() && sort.right() < at.left(), "{quit:?} {sort:?} {at:?}");
     // No list, no second Refresh: the page's middle has it.
     f.hosts.list[0].apps = Apps::Loaded(Arc::new(Vec::new()));
     assert_eq!(library::head_refresh(&f.hosts.list[0], None), None);
@@ -533,6 +537,29 @@ fn a_list_has_a_round_refresh_in_its_head() {
     assert_eq!(library::head_refresh(&f.hosts.list[0], None), None);
     f.hosts.list[0].apps = Apps::Loading;
     assert_eq!(library::head_refresh(&f.hosts.list[0], Some(id)), None, "the empty page's own at work");
+}
+
+/// A PC's page's View holds the sort chosen for Home: a row steps it in place, the choice is saved
+/// for Home too, and the PC's list, which was as the PC arranged it, follows.
+#[test]
+fn a_pcs_page_view_steps_the_sort_chosen_for_home_and_its_list_follows() {
+    let mut f = app_grid(3, 0);
+    let id = f.hosts.list[0].id;
+    let left = |f: &Frames, name: &str| f.placed.iter().find(|(t, ..)| t == name).map(|p| p.1.left()).expect(name);
+    assert!(left(&f, "App 1") < left(&f, "App 3"), "as the PC arranged them: {:?}", f.drawn);
+    f.l.open_menu(Dialog::ListView { host: id }, Anchor::Below(Rect::from_min_size(pos2(900.0, 80.0), vec2(48.0, 48.0))), "apps-view".into());
+    f.settle();
+    for row in ["Sort by", "Order", "Title", "Ascending"] {
+        assert!(shows(&f, row), "{row}: {:?}", f.drawn);
+    }
+    let at = f.placed.iter().find(|(t, ..)| t == "Order").map(|p| p.1).expect("Order");
+    let commands = f.click_at(at.center(), egui::PointerButton::Primary);
+    assert!(commands.iter().any(|c| matches!(c, Command::SaveSettings)), "the choice is saved");
+    assert_eq!(f.l.settings.home_order, HomeOrder::Descending, "Home's own order");
+    assert!(matches!(f.l.dialog, Dialog::ListView { .. }), "the menu stays open");
+    f.settle();
+    assert!(shows(&f, "Descending"), "the row says the order now: {:?}", f.drawn);
+    assert!(left(&f, "App 3") < left(&f, "App 1"), "Z to A: {:?}", f.drawn);
 }
 
 /// A waiting Play holds while a dialog is open: no stream starts under it and no typed text goes.

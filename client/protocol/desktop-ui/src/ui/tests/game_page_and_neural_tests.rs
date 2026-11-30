@@ -271,7 +271,7 @@ fn a_running_app_offers_resume_and_quit_game_beside_its_name() {
     let at = |f: &Frames, word: &str| f.placed.iter().find(|(t, ..)| t == word).map(|p| p.1).unwrap();
     let (resume, quit) = (at(&f, "Resume"), at(&f, "Quit game"));
     assert!(resume.right() < quit.left(), "{resume:?} {quit:?}");
-    assert!(1280.0 - quit.right() < 140.0, "at the right edge, by the round Refresh: {quit:?}");
+    assert!(1280.0 - quit.right() < 210.0, "at the right edge, by the round View and Refresh: {quit:?}");
     // The row does not grow for them: what runs does not move the grid.
     let top = f.ctx.memory(|m| m.focused()).and_then(|i| f.ctx.read_response(i)).expect("the running cover has focus").rect.top();
     let idle = app_grid(5, 0);

@@ -23,7 +23,7 @@ import java.util.function.Supplier;
  * The View button and sheet on Home: grid, list or rows, grouping, sort order and card size. Changes apply once the
  * sheet closes so trying several choices costs a single rebuild.
  */
-final class HomeViewSheet {
+public final class HomeViewSheet {
     private final Activity activity;
     private ActionSheet viewSheet;
 
@@ -98,7 +98,7 @@ final class HomeViewSheet {
         addChoices(sheet, left, groupIcons, groupLabels, Math.max(0, Arrays.asList(groups).indexOf(current.get().group)),
                 at -> persist.accept(current.get().with(groups[at])));
         addSection(sheet, right, R.string.home_view_sort);
-        addSortChoices(sheet, right, current, persist, model);
+        addSortChoices(activity, sheet, right, current, persist, model.hasPlaytime());
         sizeSection[0] = addSection(sheet, right, R.string.home_view_size);
         sizeSection[1] = addChoices(sheet, right,
                 new int[] {R.drawable.ic_view_size_small, R.drawable.ic_view_size_medium, R.drawable.ic_view_size_large},
@@ -140,12 +140,14 @@ final class HomeViewSheet {
     /**
      * Sort by: Title, Last played or Play time, one row. Choosing the one already chosen turns its order around, as a
      * column header does; the chosen one's arrow shows which way. One row, not two, so the sheet still fits a TV whole.
+     * A PC's own list offers the same row for the same choice ({@code column} null: in the sheet itself); {@code playtime}
+     * says whether Play time is offered.
      */
-    private void addSortChoices(ActionSheet sheet, ViewGroup column, Supplier<HomeView> current,
-                                Consumer<HomeView> setView, HomeModel model) {
+    public static void addSortChoices(Activity activity, ActionSheet sheet, ViewGroup column, Supplier<HomeView> current,
+                                      Consumer<HomeView> setView, boolean playtime) {
         // Play time only while some PC sends it, as Group by offers Collection only with collections.
         List<HomeView.Sort> sorts = new ArrayList<>(Arrays.asList(HomeView.Sort.TITLE, HomeView.Sort.LAST_PLAYED));
-        if (model.hasPlaytime()) sorts.add(HomeView.Sort.PLAYTIME);
+        if (playtime) sorts.add(HomeView.Sort.PLAYTIME);
         LinearLayout row = sheet.addToggleRow(column);
         MaterialButton[] toggles = new MaterialButton[sorts.size()];
         Runnable mark = () -> {

@@ -317,6 +317,8 @@ pub(in crate::ui) struct Rows<'a> {
     pub(super) heading: Option<(bool, &'static str)>,
     /// Rows drawn, per section.
     pub(super) found: [usize; SECTION_COUNT],
+    /// On a TV, whose rows for the desktop alone are left out (`super::tv`).
+    pub(super) tv: bool,
     /// Whether the rows that follow are drawn: a setting they depend on or this device can rule
     /// them out (`when`).
     pub(super) shown: bool,
@@ -466,7 +468,7 @@ impl Rows<'_> {
     /// Whether the row `id` is drawn; draws the fold and the headings waiting for it. An `idle`
     /// row (`applies`) shows only in search.
     pub(super) fn shows(&mut self, ui: &mut Ui, id: &'static str, label: &str, description: &str, idle: bool) -> bool {
-        if !self.shown || (idle && !self.searching()) {
+        if !self.shown || (idle && !self.searching()) || (self.tv && super::tv::hides(id)) {
             return false;
         }
         let at = section_index(self.section);

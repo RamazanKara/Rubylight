@@ -630,6 +630,67 @@ fn left_from_the_rows_goes_to_the_open_sections_entry() {
     }
 }
 
+/// On a narrow window the sections are chips over the rows, where egui's own search finds no row
+/// under a chip at the left nor a chip over a row's control at the right: Up from the first row
+/// lands on a chip, not past them, and Down from a chip goes to the first row.
+#[test]
+fn up_and_down_cross_between_the_chips_and_the_rows() {
+    for section in ["Audio", "Streaming", "App"] {
+        let mut f = settings_with(Settings::default());
+        f.size = vec2(700.0, 4000.0);
+        f.l.go(Screen::Settings);
+        f.l.settings_view.section = section;
+        f.settle();
+        let focused = |f: &Frames| f.ctx.memory(|m| m.focused()).and_then(|id| f.ctx.read_response(id)).map(|r| r.rect);
+        let first = focused(&f).expect("the first row's control has focus");
+        let on_chip = |f: &Frames| {
+            let chips = rail_entries(f);
+            focused(f).is_some_and(|r| r.bottom() <= first.top() && f.placed.iter().any(|(t, at, _)| chips.contains(&t.as_str()) && r.contains(at.center())))
+        };
+        f.press(Key::ArrowUp);
+        assert!(on_chip(&f), "{section}: Up lands on {:?}, not a chip", focused(&f));
+        f.press(Key::ArrowDown);
+        assert_eq!(focused(&f), Some(first), "{section}: Down from the chip goes back to the first row");
+        // From the open section's own chip too, at the left where no row is under it: Left from
+        // the rows reaches it (`left_from_the_rows_goes_to_the_open_sections_entry`).
+        f.press(Key::ArrowLeft);
+        let own = f.placed.iter().filter(|(t, ..)| t == section).map(|p| p.1)
+            .min_by(|a, b| a.height().total_cmp(&b.height())).expect("the chip");
+        assert!(focused(&f).is_some_and(|r| r.contains(own.center())), "{section}: Left lands on {:?}, not the chip {own:?}", focused(&f));
+        // Down goes through the lines of chips under it, then to the first row, never past it.
+        let mut reached = false;
+        for _ in 0..4 {
+            f.press(Key::ArrowDown);
+            if focused(&f) == Some(first) {
+                reached = true;
+                break;
+            }
+            assert!(on_chip(&f), "{section}: Down from a chip lands on {:?}, neither a chip nor the first row", focused(&f));
+        }
+        assert!(reached, "{section}: Down from its chip never reaches the first row");
+    }
+}
+
+/// On a TV (`Launcher::tv`, the webOS app) Settings leaves out what only the desktop app does with
+/// a stream: Display & image, Mouse & keyboard and Debug have no entry, and a section the TV keeps
+/// draws its rows without the desktop's own (Streaming without Reconnect automatically).
+#[test]
+fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
+    let mut f = settings_with(Settings::default());
+    in_section(&mut f, "Streaming");
+    open_folds(&mut f);
+    assert!(setting_keys(&f).contains(&"auto_reconnect"), "{:?}", setting_keys(&f));
+    f.l.tv = true;
+    f.settle();
+    let entries = rail_entries(&f);
+    for gone in ["Display & image", "Mouse & keyboard", "Debug"] {
+        assert!(!entries.contains(&gone), "{gone} is listed: {entries:?}");
+    }
+    assert!(entries.contains(&"Controller") && entries.contains(&"Streaming"), "{entries:?}");
+    let keys = setting_keys(&f);
+    assert!(!keys.contains(&"auto_reconnect") && keys.contains(&"overlay"), "{keys:?}");
+}
+
 /// Main settings like `settings_with`, with the AccessKit tree on.
 fn settings_read_with(changed: Settings) -> Frames {
     let mut f = settings_with(changed);

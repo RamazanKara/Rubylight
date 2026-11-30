@@ -1,0 +1,225 @@
+//! Turns the TV's input into what the PC gets: keys (by SDL scancode, so the layout is the PC's)
+//! become Windows virtual keys and the Magic Remote's pointer becomes an absolute mouse (game
+//! controllers are `pads.rs`). Outside a stream the same events move the
+//! focus of Nightjar's own screens ([`Nav`]).
+
+use nightjar_core::input::packets::{modifier, mouse_button};
+
+use crate::sdl::{self, Key, pad};
+
+/// The remote's keys as LG's SDL reports them (SDL_SCANCODE_WEBOS_*), and SDL's own AC Back.
+const SCANCODE_WEBOS_BACK: i32 = 482;
+/// Exit (a long press of Back on the Magic Remote).
+pub const SCANCODE_WEBOS_EXIT: i32 = 505;
+const SCANCODE_AC_BACK: i32 = 270;
+const SCANCODE_WEBOS_RED: i32 = 486;
+const SCANCODE_WEBOS_GREEN: i32 = 487;
+const SCANCODE_WEBOS_YELLOW: i32 = 488;
+const SCANCODE_WEBOS_BLUE: i32 = 489;
+
+/// What a key, button or stick means on Nightjar's own screens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Nav {
+    Up,
+    Down,
+    Left,
+    Right,
+    Ok,
+    Back,
+    /// A screen's options (gamepad Y or Start, the remote's red key).
+    Menu,
+    Digit(u8),
+    Dot,
+    Delete,
+}
+
+const SCANCODE_MASK: i32 = 0x4000_0000;
+
+/// The key's SDL scancode as its keycode gives it. LG's own SDL reports the remote's keys
+/// reliably by keycode, not always by scancode (moonlight-tv navigates by keycode too); a
+/// keycode without a scancode equivalent falls back to the event's scancode.
+fn keycode_position(key: &Key) -> i32 {
+    let k = key.keycode;
+    if k & SCANCODE_MASK != 0 {
+        return k & !SCANCODE_MASK;
+    }
+    match k {
+        0x0D => 40,
+        0x1B => 41,
+        0x08 => 42,
+        0x09 => 43,
+        0x20 => 44,
+        0x7F => 76,
+        0x30 => 39,
+        0x31..=0x39 => 30 + (k - 0x31),
+        0x61..=0x7A => 4 + (k - 0x61),
+        0x2D => 45,
+        0x3D => 46,
+        0x5B => 47,
+        0x5D => 48,
+        0x5C => 49,
+        0x3B => 51,
+        0x27 => 52,
+        0x60 => 53,
+        0x2C => 54,
+        0x2E => 55,
+        0x2F => 56,
+        _ => key.scancode,
+    }
+}
+
+fn is_back_position(position: i32) -> bool {
+    matches!(position, SCANCODE_WEBOS_BACK | SCANCODE_AC_BACK)
+}
+
+pub fn is_back_key(key: &Key) -> bool {
+    is_back_position(keycode_position(key)) || is_back_position(key.scancode)
+}
+
+pub fn is_exit_key(key: &Key) -> bool {
+    keycode_position(key) == SCANCODE_WEBOS_EXIT || key.scancode == SCANCODE_WEBOS_EXIT
+}
+
+fn nav_for_position(position: i32) -> Option<Nav> {
+    Some(match position {
+        SCANCODE_WEBOS_BACK | SCANCODE_AC_BACK | SCANCODE_WEBOS_EXIT | 41 => Nav::Back,
+        82 => Nav::Up,
+        81 => Nav::Down,
+        80 => Nav::Left,
+        79 => Nav::Right,
+        40 | 88 | 44 => Nav::Ok,
+        SCANCODE_WEBOS_RED | SCANCODE_WEBOS_GREEN | SCANCODE_WEBOS_YELLOW | SCANCODE_WEBOS_BLUE => {
+            Nav::Menu
+        }
+        58 | 101 => Nav::Menu,
+        42 | 76 => Nav::Delete,
+        55 | 99 => Nav::Dot,
+        30..=38 => Nav::Digit((position - 29) as u8),
+        39 => Nav::Digit(0),
+        89..=97 => Nav::Digit((position - 88) as u8),
+        98 => Nav::Digit(0),
+        _ => return None,
+    })
+}
+
+pub fn nav_for_key(key: &Key) -> Option<Nav> {
+    nav_for_position(keycode_position(key)).or_else(|| nav_for_position(key.scancode))
+}
+
+/// The Windows virtual key for a key pressed during a stream: printable keys by scancode, so the
+/// PC's own layout applies; everything else by keycode, as LG's SDL reports it.
+pub fn virtual_key_for(key: &Key) -> Option<u16> {
+    if key.keycode & SCANCODE_MASK != 0 {
+        return virtual_key(key.keycode & !SCANCODE_MASK).or_else(|| virtual_key(key.scancode));
+    }
+    virtual_key(key.scancode).or_else(|| virtual_key(keycode_position(key)))
+}
+
+pub fn nav_for_button(button: u8) -> Option<Nav> {
+    Some(match button {
+        pad::A => Nav::Ok,
+        pad::B | pad::BACK => Nav::Back,
+        pad::Y | pad::START => Nav::Menu,
+        pad::DPAD_UP => Nav::Up,
+        pad::DPAD_DOWN => Nav::Down,
+        pad::DPAD_LEFT => Nav::Left,
+        pad::DPAD_RIGHT => Nav::Right,
+        _ => return None,
+    })
+}
+
+/// A Windows virtual key for an SDL scancode, as moonlight-qt maps them.
+fn virtual_key(scancode: i32) -> Option<u16> {
+    Some(match scancode {
+        4..=29 => 0x41 + (scancode - 4) as u16,
+        30..=38 => 0x31 + (scancode - 30) as u16,
+        39 => 0x30,
+        40 => 0x0D,
+        41 => 0x1B,
+        42 => 0x08,
+        43 => 0x09,
+        44 => 0x20,
+        45 => 0xBD,
+        46 => 0xBB,
+        47 => 0xDB,
+        48 => 0xDD,
+        49 => 0xDC,
+        51 => 0xBA,
+        52 => 0xDE,
+        53 => 0xC0,
+        54 => 0xBC,
+        55 => 0xBE,
+        56 => 0xBF,
+        57 => 0x14,
+        58..=69 => 0x70 + (scancode - 58) as u16,
+        70 => 0x2C,
+        71 => 0x91,
+        72 => 0x13,
+        73 => 0x2D,
+        74 => 0x24,
+        75 => 0x21,
+        76 => 0x2E,
+        77 => 0x23,
+        78 => 0x22,
+        79 => 0x27,
+        80 => 0x25,
+        81 => 0x28,
+        82 => 0x26,
+        83 => 0x90,
+        84 => 0x6F,
+        85 => 0x6A,
+        86 => 0x6D,
+        87 => 0x6B,
+        88 => 0x0D,
+        89..=97 => 0x61 + (scancode - 89) as u16,
+        98 => 0x60,
+        99 => 0x6E,
+        100 => 0xE2,
+        101 => 0x5D,
+        127 => 0xAD,
+        128 => 0xAF,
+        129 => 0xAE,
+        224 => 0xA2,
+        225 => 0xA0,
+        226 => 0xA4,
+        227 => 0x5B,
+        228 => 0xA3,
+        229 => 0xA1,
+        230 => 0xA5,
+        231 => 0x5C,
+        258 => 0xB0,
+        259 => 0xB1,
+        260 => 0xB2,
+        261 => 0xB3,
+        262 => 0xAD,
+        _ => return None,
+    })
+}
+
+pub fn modifiers(sdl_mods: u16) -> u8 {
+    let mut m = 0;
+    if sdl_mods & sdl::KMOD_SHIFT != 0 {
+        m |= modifier::SHIFT;
+    }
+    if sdl_mods & sdl::KMOD_CTRL != 0 {
+        m |= modifier::CTRL;
+    }
+    if sdl_mods & sdl::KMOD_ALT != 0 {
+        m |= modifier::ALT;
+    }
+    if sdl_mods & sdl::KMOD_GUI != 0 {
+        m |= modifier::META;
+    }
+    m
+}
+
+pub fn mouse_button_for(sdl_button: u8) -> Option<u8> {
+    Some(match sdl_button {
+        1 => mouse_button::LEFT,
+        2 => mouse_button::MIDDLE,
+        3 => mouse_button::RIGHT,
+        4 => mouse_button::X1,
+        5 => mouse_button::X2,
+        _ => return None,
+    })
+}

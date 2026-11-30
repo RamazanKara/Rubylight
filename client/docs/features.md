@@ -2,7 +2,7 @@
 
 [Nightjar docs](index.md) › [Reference](index.md#reference) · [Android and desktop](CLIENT-PARITY.md) · [Host feature support](PARITY-MATRIX.md)
 
-Nightjar streams a PC to Android phones, handhelds, tablets, Android TV and Fire TV, and to Windows, Linux and macOS. All clients share one streaming engine, written in Rust.
+Nightjar streams a PC to Android phones, handhelds, tablets, Android TV and Fire TV, to Windows, Linux and macOS, and to LG TVs on webOS. All clients share one streaming engine, written in Rust.
 
 This page lists every feature with a link to its guide. Features available on only one client are marked, and [Android and desktop](CLIENT-PARITY.md) compares the clients row by row. Features that need support from the PC's host name the requirement; [host feature support](PARITY-MATRIX.md) lists which hosts provide each capability. Every Moonlight-compatible host gets the stream, the controls and the diagnostics. Setting names and defaults are in the [settings reference](settings.md).
 
@@ -126,5 +126,6 @@ Each needs a host that offers it (Rubylight 3.0) and allows it for this device.
 - **Languages.** The same 15 on Android, Windows and Linux. [Translations](TRANSLATIONS.md)
 - **Without a desktop.** On Linux, Nightjar runs on a text console or kiosk box with no Wayland or X11 session: it draws straight to the display through DRM/KMS, reads input from evdev, and puts the stream on a display plane with HDR10, VRR and content type Game. The whole app works there, as does starting a stream from the command line. [Without a desktop](FRONTENDS.md#without-a-desktop-linux)
 - **Steam Deck and Linux handhelds.** A Flatpak with every release, for x86-64 and ARM64; under gamescope it opens fullscreen without a border, is driven by a controller alone, with Start+Back for the Control Center, and shows HDR through gamescope. Linux. [Steam Deck](steam-deck.md)
+- **LG webOS TVs.** A native app for webOS 5 and later, installed in Developer Mode as an `.ipk` that `protocol/build-webos.sh` builds: the desktop's interface driven by the remote, the Magic Remote's pointer and game controllers, the TV's own hardware decoder (H.264, HEVC and AV1, with HDR10) and on-screen keyboard, and the Control Center over a stream. webOS. [LG webOS TVs](webos.md)
 - **Help and updates.** Built-in help that works offline. Update checks on Android (outside Google Play), on Windows and in the AppImage, with a one-click update that checks the download's size and SHA-256 before installing; a portable Windows copy gets a link to the release page.
 - **Screen sleep.** On Windows, Linux and macOS, Nightjar keeps the screen awake during a stream and for 5 minutes after a stream or after controller input in its menus, and otherwise lets it sleep.

@@ -490,18 +490,10 @@ pub fn gpu_need_label(need: &'static str) -> &'static str {
     }
 }
 
-/// A bitrate for a stream of this size and rate, scaled from 20 Mbps at 1080p60 as
-/// moonlight-qt's default does: linear in pixels, with rates above 60 counting for less.
+/// A bitrate for a stream of this size and rate ([`nightjar_policy::bitrate::default_kbps`],
+/// shared with the webOS app).
 pub fn default_bitrate_kbps(width: u32, height: u32, fps: u32) -> u32 {
-    let pixels = f64::from(width.max(1)) * f64::from(height.max(1));
-    let fps = f64::from(fps.max(1));
-    let rate = if fps <= 60.0 {
-        fps / 60.0
-    } else {
-        (fps / 60.0).sqrt()
-    };
-    let kbps = 20_000.0 * pixels / (1920.0 * 1080.0) * rate;
-    (kbps.round() as u32).clamp(2_000, 150_000)
+    nightjar_policy::bitrate::default_kbps(width, height, fps)
 }
 
 /// Translatable UI labels used by `config::enums` and `config::profiles`, kept in `config.rs`

@@ -89,6 +89,7 @@ Emulator runs verify layout and navigation. Decoder, custom GPU driver and laten
 | `:app:assembleRootRelease` | `app/build/outputs/apk/root/release/app-root-release.apk` |
 | `:app:bundleNonRootRelease` | `app/build/outputs/bundle/nonRootRelease/app-nonRoot-release.aab` |
 | Root equivalents | Replace `NonRoot` with `Root` in task names and `nonRoot` with `root` in output paths. |
+| `protocol/build-webos.sh` | `protocol/target/webos/com.butterpollo.nightjar_<version>_arm.ipk`, the LG webOS app; needs rustup and zig ([Nightjar on LG webOS TVs](webos.md)). |
 
 For Google Play or another store that updates the app itself, add `-PgithubUpdates=false` to the release build: it hides the in-app updater and removes `REQUEST_INSTALL_PACKAGES` from the manifest (`app/src/store`). Every release build checks its merged manifest: the GitHub build must keep that permission, the store build must not have it.
 

@@ -23,6 +23,7 @@ All Rust is one Cargo workspace in `protocol/`.
 | `nightjar-desktop-media` | `protocol/desktop-media/` | SDL3, FFmpeg, Opus, Vulkan/D3D11/Metal video decode and presentation (`media.rs`, `stream/`, `vulkan_video`, `kms/`, `metal/`), gamepads, and USB forwarding. |
 | `nightjar-desktop` | `protocol/desktop/` | Thin Windows, Linux and macOS binary entry, SDL3+egui host (`gui.rs`), launcher/session loop (`app/`), worker threads (`hosts/`), and OS hooks. |
 | `nightjar-android` | `protocol/android/` | `libnightjar_core.so`, the JNI side of the Android app's Rust engine. |
+| `nightjar-webos` | `protocol/webos/` | The LG webOS TV app: the desktop's interface (`nightjar-desktop-ui`) on OpenGL ES, SDL-webOS and the TV's NDL DirectMedia opened at run time, built and packaged by `protocol/build-webos.sh` ([Nightjar on LG webOS TVs](webos.md)). |
 | `rubylight-protocol-ffi` | `protocol/ffi/` | A C interface to `rubylight-protocol`. |
 | `nightjar-cli` | `protocol/cli/` | A headless client for tests. |
 
@@ -83,6 +84,19 @@ A stream and the shared JSON models run on the Rust engine, `nightjar-core`, thr
 | Native API, files | `nativeapi/` (`HostErrorText` adds a host error's title, next step and technical detail to a dialog, `nativeapi/HubSyncController.java` + `nativeapi/HubSyncStore.java` + `ui/HubProfileSheet.java` + `protocol/android/src/hub_sync.rs` implement Host Hub Sync, `nativeapi/NativePartyAudio.java` + `ui/PartyAudioSheet.java` + `protocol/android/src/party_audio.rs` + `protocol/android/src/native_api/party_audio.rs` implement Couch Party Audio), `files/`; Quick Suspend in the stream menu is `ui/StreamMenuSuspendSection.java` over `nativeapi/NativeQuickSuspend.java` and `protocol/android/src/native_api/quick_suspend.rs`; Stream Doctor 2.0 is `nativeapi/NativeStreamDoctor.java` over `protocol/android/src/native_api/stream_doctor.rs` |
 
 Native code beside the engines, in `app/src/main/jni/`: `pyrowave-renderer/`, `vulkan/`, `adrenotools/` (shared arm64 custom Vulkan loader for Adreno and Mali), `evdev_reader/`, `window-dataspace/`.
+
+## The webOS app
+
+A native app for LG TVs on webOS 5 and later, built for the TV's 32-bit ARM userland (`armv7-unknown-linux-gnueabi`, linked with zig) by `protocol/build-webos.sh` and packaged as an `.ipk` by `scripts/package-webos.py`. It draws the desktop's interface (`nightjar-desktop-ui`) with the desktop's settings catalog (`nightjar-desktop-config`), and uses `nightjar-core`'s `HostManager`, pairing and launch flow as Android does.
+
+| Part | Where (`protocol/webos/src/`) |
+| --- | --- |
+| Entry, main loop | `main.rs` (SDL-webOS hints, NDL start), `app.rs` (the desktop interface `nightjar_desktop_ui::ui::Launcher` with `tv` set, which leaves out the desktop-only settings listed in `desktop-ui/src/ui/settings/tv.rs`, fed with the TV's PCs and covers, its `Command`s carried out, remote and controller input as egui keys, the Control Center over a stream) |
+| Window and drawing | `gfx.rs` (OpenGL ES 2 window, egui_glow; cleared transparent over a stream so the video plane shows), `keyboard.rs` (the TV's on-screen keyboard for text fields, through SDL-webOS's text input) |
+| TV libraries | `sdl.rs` (SDL2 opened at run time: the packaged SDL-webOS 2.30.12 in `lib/backports/`, else the TV's), `ndl.rs` (NDL DirectMedia v2), `opus.rs` (libopus) |
+| PCs | `hosts.rs` (`HostManager`, mDNS, pairing, app lists, covers, Wake-on-LAN, the native API's reads), `power.rs` (sleep, restart, shut down, host update over `nightjar_core::hosts::power`) |
+| Stream | `stream.rs` (launch and `Session::start`), `media.rs` (the `VideoDecoder` and `AudioRenderer` on NDL), `input.rs` (keys, pointer), `pads.rs` (controllers through `gamepad_types::Mapping` and the Controller settings), `extras.rs` (Quick Suspend, Instant Replay, the PC's sound switches), `guests.rs` (the Guests page) |
+| Settings, files | `settings.rs` (a stream's options from the shared desktop settings catalog), `paths.rs` (the data folder: `/media/developer/temp/nightjar` or the first writable fallback), `log.rs` (`nightjar.log`) |
 
 ## Checklists
 

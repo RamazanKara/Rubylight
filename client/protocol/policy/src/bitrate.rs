@@ -32,6 +32,20 @@ const RUN_SAMPLES: usize = 3;
 const QUEUE_RISE_MS_PER_SAMPLE: f32 = 2.0;
 const QUEUE_RISE_MIN_MS: f32 = 3.0;
 
+/// The bitrate a stream of this size and rate starts at when the person chose none: 20 Mbps at
+/// 1080p60 as moonlight-qt's default, linear in pixels, with rates above 60 counting for less.
+pub fn default_kbps(width: u32, height: u32, fps: u32) -> u32 {
+    let pixels = f64::from(width.max(1)) * f64::from(height.max(1));
+    let fps = f64::from(fps.max(1));
+    let rate = if fps <= 60.0 {
+        fps / 60.0
+    } else {
+        (fps / 60.0).sqrt()
+    };
+    let kbps = 20_000.0 * pixels / (1920.0 * 1080.0) * rate;
+    (kbps.round() as u32).clamp(2_000, 150_000)
+}
+
 /// Video codec of the stream; a newer codec needs fewer bits per pixel for a watchable picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Codec {

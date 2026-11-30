@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The order Home and All games list a library in, the same one desktop Nightjar sorts with: nightjar-policy's
+ * The order Home, All games and a PC's own list show games in, the same one desktop Nightjar sorts with: nightjar-policy's
  * library_order (protocol/policy), reached through libnightjar_core (protocol/android/src/library_order.rs).
  */
 public final class LibraryOrder {
@@ -53,6 +53,18 @@ public final class LibraryOrder {
      * has, by title.
      */
     static int[] of(List<Facts> games, HomeView.Sort sort, HomeView.Order order) {
+        return ask(games, sort, order, false);
+    }
+
+    /**
+     * The places of one PC's own apps, given in the PC's order, under the sort chosen for Home: as the PC arranged them
+     * by title A to Z, sorted otherwise. Null when the library cannot answer: the caller keeps the PC's order.
+     */
+    public static int[] ofPc(List<Facts> apps, HomeView.Sort sort, HomeView.Order order) {
+        return ask(apps, sort, order, true);
+    }
+
+    private static int[] ask(List<Facts> games, HomeView.Sort sort, HomeView.Order order, boolean pcList) {
         try {
             JSONArray list = new JSONArray();
             for (Facts game : games) {
@@ -63,6 +75,7 @@ public final class LibraryOrder {
             }
             JSONObject request = new JSONObject().put("key", sort.name().toLowerCase(Locale.ROOT))
                     .put("direction", order.name().toLowerCase(Locale.ROOT)).put("games", list);
+            if (pcList) request.put("list", "pc");
             return parseOrder(NightjarJni.libraryOrderCall(request.toString()), games.size());
         } catch (JSONException | LinkageError | RuntimeException e) {
             com.limelight.LimeLog.warning("The library could not be sorted: " + e);

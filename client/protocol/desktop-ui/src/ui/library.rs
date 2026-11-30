@@ -87,6 +87,10 @@ impl Launcher {
                 let hides = |app: &nightjar_policy::http::App| console::is_hidden(&source, &app.uuid, app.id as u32, &self.hidden_games);
                 let any_hidden = apps.iter().any(hides);
                 let shown: Vec<&nightjar_policy::http::App> = apps.iter().filter(|app| self.show_hidden_apps || !hides(app)).collect();
+                // The sort chosen for Home orders this list too; by title A to Z it stays as the PC arranged it.
+                let sources: Vec<Source> = view.hosts.list.iter().map(Source::of).collect();
+                let library = self.library.get(&sources, &self.hidden_games);
+                let shown = console::pc_list(shown, id, library.shown().iter().chain(library.hidden()), console::Sort::of(&self.settings));
                 // The running game lights the page from its cover, on screen or not (`page_backdrop`).
                 if let Some(app) = running_app_id(host) {
                     request_cover_unseen(ui, view, id, app as u32, commands);
@@ -182,15 +186,25 @@ impl Launcher {
         }
     }
 
-    /// The right of a PC's page: what a running game offers, then the list's round Refresh. Returns
-    /// how wide they are.
+    /// The right of a PC's page: what a running game offers, then the list's round View (while it
+    /// has a list to sort) and Refresh. Returns how wide they are.
     pub(super) fn apps_head(&mut self, ui: &mut Ui, host: &Host, commands: &mut Vec<Command>) -> f32 {
         let refresh = head_refresh(host, self.refreshing_empty);
-        let kept = refresh.map_or(0.0, |_| ACTION_H);
+        let sortable = matches!(&host.apps, Apps::Loaded(apps) if !apps.is_empty());
+        let kept = refresh.map_or(0.0, |_| ACTION_H) + if sortable { ACTION_H + ACTIONS_GAP } else { 0.0 };
         let running = self.running_actions(ui, host, kept + ACTIONS_GAP, commands);
         let Some(working) = refresh else { return running };
         let slot = ui.available_rect_before_wrap();
-        let rect = Rect::from_min_size(pos2(slot.right() - ACTION_H, ui.min_rect().center().y - ACTION_H / 2.0), Vec2::splat(ACTION_H));
+        let top = ui.min_rect().center().y - ACTION_H / 2.0;
+        if sortable {
+            let rect = Rect::from_min_size(pos2(slot.right() - 2.0 * ACTION_H - ACTIONS_GAP, top), Vec2::splat(ACTION_H));
+            let r = round_button(ui, rect, Icon::Sliders, tr("View"));
+            self.focus_item(&r, "apps-view", false);
+            if r.clicked() {
+                self.open_menu(Dialog::ListView { host: host.id }, Anchor::Below(r.rect), "apps-view".into());
+            }
+        }
+        let rect = Rect::from_min_size(pos2(slot.right() - ACTION_H, top), Vec2::splat(ACTION_H));
         let r = round_button_working(ui, rect, Icon::Refresh, tr("Refresh"), working);
         self.focus_item(&r, "apps-refresh", false);
         if r.clicked() && !working {

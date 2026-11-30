@@ -157,6 +157,34 @@ impl Launcher {
                     MenuOutcome::Open => {}
                 }
             }
+            Dialog::ListView { host } => {
+                // The sort is the one chosen for Home: this PC's list follows it, so a row stepped
+                // here changes Home and All games too, and the list behind the menu at once.
+                let id = *host;
+                let s = &self.settings;
+                let sources: Vec<Source> = view.hosts.list.iter().map(Source::of).collect();
+                let library = self.library.get(&sources, &self.hidden_games);
+                let sorts = console::pc_offered_sorts(id, library.shown().iter().chain(library.hidden()));
+                let sort = if sorts.contains(&s.home_sort) { s.home_sort } else { crate::config::HomeSort::Title };
+                let rows = [
+                    MenuRow { icon: Icon::Sliders, label: en("Sort by"), hint: Some(sort.label()), destructive: false, blocked: None },
+                    MenuRow { icon: Icon::Down, label: en("Order"), hint: Some(s.home_order.label()), destructive: false, blocked: None },
+                ];
+                let (outcome, took) = popover(ctx, "list-view", self.menu_anchor, tr("View"), None, &rows, None, focus_first);
+                focused = took;
+                match outcome {
+                    MenuOutcome::Chosen(n) => {
+                        let s = &mut self.settings;
+                        match n {
+                            0 => s.home_sort = next_of(&sorts, sort),
+                            _ => s.home_order = next_of(&HomeOrder::ALL, s.home_order),
+                        }
+                        commands.push(Command::SaveSettings);
+                    }
+                    MenuOutcome::Dismissed => close = true,
+                    MenuOutcome::Open => {}
+                }
+            }
             Dialog::Rename { host, text } => {
                 let id = *host;
                 let own = view.hosts.get(id).map_or(String::new(), |h| h.record.name.clone());

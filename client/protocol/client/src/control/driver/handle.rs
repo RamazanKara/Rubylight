@@ -373,6 +373,7 @@ mod tests {
             control_messages: Vec::new(),
             client_roaming: true,
             cursor_shape_large: false,
+            cursor_state: false,
         };
         let input = InputQueue::new(&caps);
         let session = ControlSession::new(caps, &[0; 16], SessionOptions::default());

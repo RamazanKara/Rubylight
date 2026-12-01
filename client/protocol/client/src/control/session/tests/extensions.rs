@@ -620,6 +620,7 @@ fn rubylight_messages_need_announcement() {
         bare.send(ClientMessage::CursorShapeRequest {
             enabled: true,
             want_position: false,
+            want_state: false,
         }),
         Err(SendError::Unsupported)
     );
@@ -720,6 +721,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         v1_host.send(ClientMessage::CursorShapeRequest {
             enabled: true,
             want_position: true,
+            want_state: false,
         }),
         Err(SendError::Unsupported)
     );
@@ -727,6 +729,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         .send(ClientMessage::CursorShapeRequest {
             enabled: true,
             want_position: false,
+            want_state: false,
         })
         .unwrap();
     // A version 1 host accepts at most 96 px a side, so the enable stays within it.
@@ -746,6 +749,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
             enabled: true,
             max_edge: 96,
             want_position: false,
+            want_state: false,
         })
     );
     let pos1 = CursorPosition {
@@ -763,6 +767,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         .send(ClientMessage::CursorShapeRequest {
             enabled: true,
             want_position: true,
+            want_state: false,
         })
         .unwrap();
     let sent = host_reads(&mut v2_host);
@@ -774,6 +779,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         HostCapabilities {
             control_messages: vec![0x5540],
             cursor_shape_large: true,
+            cursor_state: false,
             ..rubylight()
         },
         &KEY,
@@ -783,6 +789,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         .send(ClientMessage::CursorShapeRequest {
             enabled: true,
             want_position: false,
+            want_state: false,
         })
         .unwrap();
     let sent = host_reads(&mut large);
@@ -793,6 +800,7 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
             enabled: true,
             max_edge: 127,
             want_position: false,
+            want_state: false,
         })
     );
 
@@ -835,12 +843,14 @@ fn cursor_position_needs_0x5542_and_drops_stale_sequences() {
         .send(ClientMessage::CursorShapeRequest {
             enabled: false,
             want_position: false,
+            want_state: false,
         })
         .unwrap();
     v2_host
         .send(ClientMessage::CursorShapeRequest {
             enabled: true,
             want_position: true,
+            want_state: false,
         })
         .unwrap();
     host_reads(&mut v2_host);

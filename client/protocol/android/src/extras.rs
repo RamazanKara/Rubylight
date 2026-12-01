@@ -27,6 +27,15 @@ pub(crate) fn cursor_shape_large(host_features: i32) -> bool {
     host_features & HOST_FEATURE_CURSOR_SHAPE_LARGE != 0
 }
 
+/// `HostCapabilities.NATIVE_CURSOR_STATE`: the host advertised `CursorShapeVersion` 3, so a
+/// cursor shape request may ask for cursor state.
+pub(crate) const HOST_FEATURE_CURSOR_STATE: i32 = 8;
+
+/// Whether `hostFeatures` has [`HOST_FEATURE_CURSOR_STATE`].
+pub(crate) fn cursor_state(host_features: i32) -> bool {
+    host_features & HOST_FEATURE_CURSOR_STATE != 0
+}
+
 /// `LI_ERR_UNSUPPORTED`: the Java side falls back (touch to mouse, for example).
 pub const LI_ERR_UNSUPPORTED: i32 = -5501;
 

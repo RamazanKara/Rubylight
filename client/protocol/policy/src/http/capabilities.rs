@@ -177,6 +177,7 @@ impl HostCapabilities {
         (u32::from(self.has(Feature::PyroWaveRecords)))
             | (u32::from(self.has(Feature::ControllerIdentity)) << 1)
             | (u32::from(self.cursor_shape_large()) << 2)
+            | (u32::from(self.cursor_state()) << 3)
     }
 
     /// The host's `CursorShapeVersion` is 2: it accepts a cursor request edge above 96 and may
@@ -185,6 +186,16 @@ impl HostCapabilities {
         self.evidence
             .as_ref()
             .is_some_and(|evidence| evidence.cursor_shape_version >= 2)
+    }
+
+    /// The host's `CursorShapeVersion` is 3: it sends cursor state (visibility, the clip rect,
+    /// whether the cursor is in the video) to a request that asks, which automatic mouse mode
+    /// switches on.
+    pub fn cursor_state(&self) -> bool {
+        self.evidence.as_ref().is_some_and(|evidence| {
+            evidence.cursor_shape_version
+                >= i32::from(rubylight_protocol::cursor_shape::STATE_SERVERINFO_VERSION)
+        })
     }
 
     pub fn offers_enhancement(&self, bit: u8) -> bool {

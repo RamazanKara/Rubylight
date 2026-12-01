@@ -65,6 +65,7 @@ fn rubylight() -> HostCapabilities {
         ],
         client_roaming: true,
         cursor_shape_large: false,
+        cursor_state: false,
     }
 }
 

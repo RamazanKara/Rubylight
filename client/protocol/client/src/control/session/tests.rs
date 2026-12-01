@@ -24,6 +24,7 @@ fn rubylight() -> HostCapabilities {
         ],
         client_roaming: false,
         cursor_shape_large: false,
+        cursor_state: false,
     }
 }
 
@@ -189,6 +190,7 @@ fn host_messages_become_events() {
     s.send(ClientMessage::CursorShapeRequest {
         enabled: true,
         want_position: false,
+        want_state: false,
     })
     .unwrap();
     feed(&mut s, 0x5541, &[1, 0, 0, 0, 0, 0, 0, 0]);

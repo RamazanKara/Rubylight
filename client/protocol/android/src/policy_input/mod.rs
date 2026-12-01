@@ -4,6 +4,7 @@
 //! state machines, and rumble/sensor/gyro/battery policies to Android.
 
 mod arrival;
+mod cursor_mode;
 mod deadzone;
 mod haptics_sensor;
 mod mapping;

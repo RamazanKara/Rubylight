@@ -39,6 +39,9 @@ pub struct HostCapabilities {
     /// The host advertised `CursorShapeVersion` 2: it accepts a cursor request edge above 96
     /// and may send version 2 images carrying the original extent of a shrunk cursor.
     pub cursor_shape_large: bool,
+    /// The host advertised `CursorShapeVersion` 3: a cursor request may ask for cursor state,
+    /// and `0x5542` then carries a `CursorState`.
+    pub cursor_state: bool,
 }
 
 impl HostCapabilities {
@@ -91,6 +94,7 @@ mod tests {
             control_messages: vec![0x5531],
             client_roaming: false,
             cursor_shape_large: false,
+            cursor_state: false,
         };
         assert!(caps.is_sunshine() && caps.encrypted_control() && caps.control_v2());
         assert!(caps.sunshine_extensions());

@@ -181,6 +181,9 @@ pub struct SessionConfig {
     /// pixels a side instead of the version 1 maximum of 96, and version 2 images carry the
     /// original extent of a cursor the host had to shrink.
     pub cursor_shape_large: bool,
+    /// The host advertised `CursorShapeVersion` 3: automatic mouse mode may ask for cursor
+    /// state (visibility, clip, composited) on `0x5542`.
+    pub cursor_state: bool,
 }
 
 /// The decoder's answer for a frame (`DR_OK`, `DR_NEED_IDR`).

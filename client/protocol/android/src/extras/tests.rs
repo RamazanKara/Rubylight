@@ -9,6 +9,14 @@ fn large_cursor_shapes_follow_the_host_feature_bit() {
 }
 
 #[test]
+fn cursor_state_follows_its_own_host_feature_bit() {
+    assert!(!cursor_state(0));
+    assert!(!cursor_state(4), "large shapes only");
+    assert!(cursor_state(8));
+    assert!(cursor_state(12));
+}
+
+#[test]
 fn passthrough_keeps_only_the_codecs_java_can_route() {
     use rubylight_protocol::audio_ext::{CODEC_AC3, CODEC_EAC3, CODEC_OPUS, CODEC_PCM};
     assert_eq!(audio_passthrough(0), 0);

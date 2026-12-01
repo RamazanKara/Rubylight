@@ -305,8 +305,7 @@ The alternative (uncaptured pointer with `PointerIcon.create`) is described in Â
 - `client/docs/protocol/cursor-shape.md`: version 3, and a fix to the stale "desktop requests shapes only in Desktop pointer" line.
 - `docs/control-messages.md`
 - `client/docs/{controls,settings,features}.md`, `PARITY-MATRIX.md`
-- `rust/RELEASE_NOTES.md` (current section)
-- `rust/release/notes.d/` and `client/notes.d/` fragments
+- `rust/release/notes.d/` and `client/notes.d/` fragments (the repo assembles `rust/RELEASE_NOTES.md` from them at release time and keeps topic branches off it)
 - the NOTICE entry for the policy port
 
 ### 6.3 Latency and performance

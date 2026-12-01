@@ -1,0 +1,2 @@
+## en
+- Mouse mode has a new default, Automatic: the mouse is captured when a game takes it and is a desktop pointer with the PC's cursor, drawn with no delay, everywhere else. Ctrl+Alt+Shift+M locks the other mode and Ctrl+Alt+Shift+A locks the current one or goes back to automatic. Needs a Rubylight PC that reports its cursor; elsewhere Automatic is Captured. Thanks to **jtsorlinis** (@jtsorlinis, #205).

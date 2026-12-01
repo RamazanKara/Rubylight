@@ -215,7 +215,7 @@ The second line appears only when the host offers something, and stock clients i
 | `0x553E` | Keyboard layout | `keyboard_layout::KeyboardLayout` | client to host | while `keyboard` is on and `keyboard_layout = client` (the default) | `KeyboardLayoutVersion` |
 | `0x5540` | Cursor shape request | `cursor_shape::CursorShapeRequest` | client to host | while `client_cursor` is on (the default) and capture is `ddx`/`dxgi`, or `idd-push` (`auto` virtual display) with a hardware-cursor-capable `rubylight-vdisplay` driver | `CursorShapeVersion` |
 | `0x5541` | Cursor shape | `cursor_shape::CursorShape` | host to client | with `0x5540` | `CursorShapeVersion` |
-| `0x5542` | Cursor position | `cursor_shape::CursorPosition` | host to client | with `0x5540` | `CursorShapeVersion` |
+| `0x5542` | Cursor position, or cursor state | `cursor_shape::CursorPosition`, `cursor_shape::CursorState` | host to client | with `0x5540` | `CursorShapeVersion` (state: 3) |
 | `0x5543` | Frame Warp request | `frame_warp_v2::RequestV2` | client to host | while `frame_warp` is on (the default) | `FrameWarpProtocol` |
 | `0x5544` | Frame Warp model | `frame_warp::Model` | host to client | with `0x5543` | `FrameWarpProtocol` |
 | `0x5545` | Frame Warp tags | `frame_warp::Tags` | host to client | with `0x5543` | `FrameWarpProtocol` |
@@ -320,9 +320,11 @@ The client sends it when the stream starts and whenever the layout changes; the 
 
 With `always_send_scancodes` on (the default), a key the client did not normalize gets the scan code it has on that layout, so it lands where it is on the device's keyboard; keys the layout file does not name (AltGr, the numpad, the keys between the main block and the numpad) keep the host's mapping, which is the same on every layout. Normalized keys keep the US table. A new layout takes over only once no key is held, so every release sends its press's scan code. The host reads the scan code table from the layout's file (`Layout File` under `HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts`) and loads no layout into Windows: the user's input switcher shows nothing new during a stream. A layout this PC does not know leaves keys to the host's layout and raises a stream warning.
 
-### 0x5540, 0x5541 and 0x5542 cursor shape and position
+### 0x5540, 0x5541 and 0x5542 cursor shape, position and state
 
 As Nightjar's [cursor shape protocol](../client/docs/protocol/cursor-shape.md): a 4-byte v1 request (or 5-byte v2 request with `flags` bit 0 set to opt into position sync), shapes (`0x5541`) with an 8-byte header (and for an image 12 more bytes, or 16 in version 2, plus width × height × 4 bytes of RGBA; at most 96 pixels a side unless the client asked for more on a `CursorShapeVersion` 2 host, up to 127, where a shrunk image also carries its original extent; 32 cached ids on each side), and optional unreliable 12-byte normalized cursor positions (`0x5542`: `0 version = 1`, `1 flags` bit 0 = visible, `2 x_norm u16`, `4 y_norm u16`, `6 reserved u16`, `8 seq u32`) sent whenever the host cursor moves or toggles visibility while the client opted in. Clients that send a v1 request never receive `0x5542`.
+
+From `CursorShapeVersion` 3, a v2 request whose `flags` also set bit 1 asks for cursor state instead of positions, for a client that switches between relative and absolute input on its own (Nightjar's Automatic mouse mode). `0x5542` then comes as version 2, 20 bytes: `0 version = 2`, `1 flags` (bit 0 visible, bit 1 clipped, bit 2 composited: the cursor is in the video because the capture could not separate it), `2 x_norm u16`, `4 y_norm u16`, `6 reserved u16`, `8 seq u32`, then the clip's inclusive `12 left`, `14 top`, `16 right`, `18 bottom` (`u16`, normalized like the position, valid with the clipped flag). The clip is `GetClipCursor` on the streamed display, read on the control thread each pass (at least every 8 ms) with Windows' own cursor state, which also supplies visibility and position while the capture cannot separate the cursor. Position-only changes go unreliable; a change of a flag or the clip goes unreliable and reliable with the same `seq`, and the client keeps the newest by `seq`. The host reports every move; the client tells its own absolute positions coming back from the host's moves itself. Nothing changes for a client that does not set bit 1.
 
 ### 0x5543 to 0x5546 Frame Warp
 

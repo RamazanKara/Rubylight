@@ -324,10 +324,11 @@ final class StreamSettingsChrome {
             LimeLog.warning("Unable to read preference keys: " + e);
             return;
         }
-        // Stored by the frame rate, overlay, theme, touch mode, video scaling and paired-switch pickers, which
-        // have no row of their own for them.
+        // Stored by the frame rate, overlay, theme, touch mode, mouse mode, video scaling and paired-switch pickers,
+        // which have no row of their own for them.
         editor.remove("checkbox_native_touch")
                 .remove(TouchMode.PREF)
+                .remove(MouseModeChoice.PREF)
                 .remove(TouchMode.TRACKPAD_PREF)
                 .remove(VideoScaling.PREF)
                 .remove(VideoScaling.STRETCH_PREF)

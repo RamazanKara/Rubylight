@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>Bắt giữ</item>
         <item>Con trỏ desktop</item>
+        <item>Tự động</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>Trang chủ</item>

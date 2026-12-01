@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>Yakalanmış</item>
         <item>Masaüstü imleci</item>
+        <item>Otomatik</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>Ana sayfa</item>

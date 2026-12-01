@@ -50,6 +50,9 @@ public interface NvConnectionListener {
     default void controllerHaptics(short controllerNumber, int sequence, byte[] pcm) {}
     default void cursorShape(byte[] message) {}
     default void cursorPosition(boolean visible, int xNorm, int yNorm, int seq) {}
+    /** Automatic mouse mode's host cursor state (MoonBridge.bridgeClCursorState), on the receive thread. */
+    default void cursorState(int flags, int xNorm, int yNorm, int clipLeft, int clipTop, int clipRight, int clipBottom,
+                             int seq) {}
 
     /**
      * The host's notice that it holds the video bitrate below the requested one because of the

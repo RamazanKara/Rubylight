@@ -181,7 +181,7 @@
     <string name="summary_native_touchpad">Envoie les gestes multi-doigts du pavé tactile directement à Windows (défilement et balayages à 3/4 doigts). Bascule en mouvement souris si non pris en charge.</string>
     <string name="stream_native_touchpad_fallback">Ce stream n’accepte pas les doigts du pavé tactile : le pavé tactile déplace la souris.</string>
     <string name="title_checkbox_absolute_mouse_mode">Mode souris</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Capturé verrouille le curseur pour la caméra 3D en jeu. Pointeur du bureau se déplace librement comme un curseur classique.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">« Automatique » capture la souris quand un jeu la prend et vous donne un pointeur de bureau dessiné par cet appareil quand le PC affiche son pointeur ; sur les PC qui ne peuvent pas signaler leur pointeur, elle reste « Capturée ». Choisissez « Capturée » ou « Pointeur de bureau » pour garder un seul mode dans tous les jeux.</string>
     <string name="title_checkbox_mouse_nav_buttons">Boutons précédent/suivant de la souris</string>
     <string name="summary_checkbox_mouse_nav_buttons">Transmet les boutons latéraux Précédent et Suivant de la souris au PC. Laissez désactivé si le clic droit déclenche Retour sur votre appareil.</string>
     <string name="category_on_screen_controls_settings">Commandes à l’écran</string>

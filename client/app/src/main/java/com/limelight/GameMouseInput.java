@@ -22,6 +22,8 @@ final class GameMouseInput {
 
     private final Game game;
     private int lastButtonState = 0;
+    // Evdev buttons held, by MouseButtonPacket index: they share no MotionEvent button state.
+    private int evdevButtons;
     private final MouseDeltaAccumulator mouseDeltaX = new MouseDeltaAccumulator();
     private final MouseDeltaAccumulator mouseDeltaY = new MouseDeltaAccumulator();
     private final MouseDeltaAccumulator mouseScrollV = new MouseDeltaAccumulator();
@@ -294,6 +296,13 @@ final class GameMouseInput {
             }
         }
 
+        // Automatic mouse mode returns to absolute input only once every button is up, so a camera drag never ends
+        // in a jump; it hears of each change after it was sent.
+        int sentButtons = MotionEvent.BUTTON_PRIMARY | MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY |
+                MotionEvent.BUTTON_STYLUS_PRIMARY | MotionEvent.BUTTON_STYLUS_SECONDARY |
+                (game.prefConfig.mouseNavButtons ? MotionEvent.BUTTON_BACK | MotionEvent.BUTTON_FORWARD : 0);
+        if ((changedButtons & sentButtons) != 0) noteButtonsHeld((buttonState & sentButtons) != 0);
+
         // Handle stylus presses
         if (event.getPointerCount() == 1 && event.getActionIndex() == 0) {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
@@ -421,10 +430,17 @@ final class GameMouseInput {
 
         if (down) {
             game.conn.sendMouseButtonDown(buttonIndex);
+            evdevButtons |= 1 << buttonIndex;
         }
         else {
             game.conn.sendMouseButtonUp(buttonIndex);
+            evdevButtons &= ~(1 << buttonIndex);
         }
+        noteButtonsHeld(evdevButtons != 0);
+    }
+
+    private void noteButtonsHeld(boolean held) {
+        if (game.trackpadPointer != null) game.trackpadPointer.mouseButtonsHeld(held);
     }
 
     void sendCustomMouse(int button, boolean down) {
@@ -441,5 +457,7 @@ final class GameMouseInput {
             }
         }
         lastButtonState = 0;
+        evdevButtons = 0;
+        noteButtonsHeld(false);
     }
 }

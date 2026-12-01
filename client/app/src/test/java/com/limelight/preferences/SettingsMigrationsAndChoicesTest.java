@@ -181,6 +181,95 @@ public class SettingsMigrationsAndChoicesTest {
     }
 
     @Test
+    public void mouseModeKeepsTheOlderSwitchAndAddsAutomaticAsTheDefault() {
+        Application app = RuntimeEnvironment.getApplication();
+        PreferenceConfiguration config = PreferenceConfiguration.readPreferences(app);
+        assertEquals(MouseModeChoice.AUTOMATIC, config.mouseMode);
+        assertFalse(config.absoluteMouseMode);
+
+        // A Desktop pointer picked in an older version stays one; its Captured (the switch off) becomes Automatic.
+        prefs().edit().putBoolean("checkbox_absolute_mouse_mode", true).commit();
+        config = PreferenceConfiguration.readPreferences(app);
+        assertEquals(MouseModeChoice.DESKTOP, config.mouseMode);
+        assertTrue(config.absoluteMouseMode);
+
+        for (int mode : new int[] {MouseModeChoice.CAPTURED, MouseModeChoice.DESKTOP, MouseModeChoice.AUTOMATIC}) {
+            SharedPreferences.Editor editor = prefs().edit();
+            MouseModeChoice.save(editor, mode);
+            editor.commit();
+            config = PreferenceConfiguration.readPreferences(app);
+            assertEquals(mode, config.mouseMode);
+            assertEquals(mode, MouseModeChoice.read(app, prefs()));
+            // An older version reads the switch: on only for Desktop pointer.
+            assertEquals(mode == MouseModeChoice.DESKTOP, prefs().getBoolean("checkbox_absolute_mouse_mode", false));
+            assertEquals(mode == MouseModeChoice.DESKTOP, config.absoluteMouseMode);
+        }
+        assertEquals("automatic", prefs().getString(MouseModeChoice.PREF, null));
+
+        // An older version turned the switch on after this one saved Automatic: its Desktop pointer wins.
+        prefs().edit().putBoolean("checkbox_absolute_mouse_mode", true).commit();
+        assertEquals(MouseModeChoice.DESKTOP, PreferenceConfiguration.readPreferences(app).mouseMode);
+        // ... and off after Desktop pointer: Automatic, the default for a switch that is off.
+        prefs().edit().putString(MouseModeChoice.PREF, "desktop").putBoolean("checkbox_absolute_mouse_mode", false).commit();
+        assertEquals(MouseModeChoice.AUTOMATIC, PreferenceConfiguration.readPreferences(app).mouseMode);
+    }
+
+    /** Below Android 8 the Mouse mode row is hidden: the player can't pick a mode, so it stays Captured. */
+    @Test
+    @Config(sdk = 25)
+    public void aDeviceWithoutPointerCaptureHidesTheRowAndStaysCaptured() {
+        Application app = RuntimeEnvironment.getApplication();
+        assertFalse(MouseModeChoice.offered(app));
+        // What PreferenceReader asks (the stream configuration's own read is covered on the SHIELD below).
+        assertEquals(MouseModeChoice.CAPTURED, MouseModeChoice.read(app, prefs()));
+        assertEquals(MouseModeChoice.CAPTURED, MouseModeChoice.resolve(app, null, false));
+        prefs().edit().putString(MouseModeChoice.PREF, "automatic").putBoolean("checkbox_absolute_mouse_mode", false).commit();
+        assertEquals(MouseModeChoice.CAPTURED, MouseModeChoice.read(app, prefs()));
+        assertEquals(MouseModeChoice.CAPTURED, MouseModeChoice.resolve(app, "automatic", false));
+    }
+
+    /** On the SHIELD's raw pointer path the row is hidden too; a normal device offers the choice and defaults to Automatic. */
+    @Test
+    public void theShieldHidesTheRowAndStaysCapturedWhereANormalDeviceIsAutomatic() {
+        Application app = RuntimeEnvironment.getApplication();
+        assertTrue(MouseModeChoice.offered(app));
+        assertEquals(MouseModeChoice.AUTOMATIC, PreferenceConfiguration.readPreferences(app).mouseMode);
+
+        org.robolectric.Shadows.shadowOf(app.getPackageManager()).setSystemFeature(MouseModeChoice.SHIELD_FEATURE, true);
+        try {
+            assertFalse(MouseModeChoice.offered(app));
+            assertEquals(MouseModeChoice.CAPTURED, PreferenceConfiguration.readPreferences(app).mouseMode);
+            prefs().edit().putString(MouseModeChoice.PREF, "automatic").commit();
+            PreferenceConfiguration config = PreferenceConfiguration.readPreferences(app);
+            assertEquals(MouseModeChoice.CAPTURED, config.mouseMode);
+            assertFalse(config.absoluteMouseMode);
+            assertEquals(MouseModeChoice.CAPTURED, MouseModeChoice.read(app, prefs()));
+        } finally {
+            org.robolectric.Shadows.shadowOf(app.getPackageManager()).setSystemFeature(MouseModeChoice.SHIELD_FEATURE, false);
+        }
+    }
+
+    @Test
+    public void mouseModeResolvesTheStoredValueOnlyWhileItAgreesWithTheSwitch() {
+        assertEquals(MouseModeChoice.AUTOMATIC, MouseModeChoice.resolve(null, false));
+        assertEquals(MouseModeChoice.DESKTOP, MouseModeChoice.resolve(null, true));
+        assertEquals(MouseModeChoice.AUTOMATIC, MouseModeChoice.resolve("bogus", false));
+        assertEquals(MouseModeChoice.CAPTURED, MouseModeChoice.resolve("captured", false));
+        assertEquals(MouseModeChoice.AUTOMATIC, MouseModeChoice.resolve("automatic", false));
+        assertEquals(MouseModeChoice.DESKTOP, MouseModeChoice.resolve("desktop", true));
+        assertEquals(MouseModeChoice.DESKTOP, MouseModeChoice.resolve("captured", true));
+        assertEquals(MouseModeChoice.DESKTOP, MouseModeChoice.resolve("automatic", true));
+        assertEquals(MouseModeChoice.AUTOMATIC, MouseModeChoice.resolve("desktop", false));
+        // The picker's names, in the order of the stored values.
+        String[] names = RuntimeEnvironment.getApplication().getResources().getStringArray(R.array.mouse_mode_names);
+        assertArrayEquals(new String[] {"Captured", "Desktop pointer", "Automatic"}, names);
+        assertEquals("captured", MouseModeChoice.value(MouseModeChoice.CAPTURED));
+        assertEquals("desktop", MouseModeChoice.value(MouseModeChoice.DESKTOP));
+        assertEquals("automatic", MouseModeChoice.value(MouseModeChoice.AUTOMATIC));
+        assertEquals(StreamSettings.MOUSE_MODE_KEY, MouseModeChoice.LEGACY_PREF);
+    }
+
+    @Test
     public void videoScalingKeepsTheOlderStretchSwitchAndAddsTheNewerModes() {
         Application app = RuntimeEnvironment.getApplication();
         PreferenceConfiguration config = PreferenceConfiguration.readPreferences(app);
@@ -402,10 +491,12 @@ public class SettingsMigrationsAndChoicesTest {
             for (int i = 0; i < 3; i++) pair.save(editor, i);
         }
         for (String choice : FramePacingChoice.VALUES) FramePacingChoice.save(editor, choice);
+        for (int i = 0; i < 3; i++) MouseModeChoice.save(editor, i);
         editor.commit();
         Set<String> pickerOnly = new HashSet<>(prefs().getAll().keySet());
         pickerOnly.removeAll(keysInXml().keySet());
         assertTrue(pickerOnly.contains(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING));
+        assertTrue(pickerOnly.contains(MouseModeChoice.PREF));
         assertEquals(FramePacingChoice.HOST_TIMES, FramePacingChoice.read(prefs()));
 
         StreamSettings.resetAllSettings(RuntimeEnvironment.getApplication());

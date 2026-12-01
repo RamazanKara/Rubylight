@@ -225,7 +225,7 @@
     <string name="summary_native_touchpad">Send multi-finger touchpad gestures directly to Windows (scrolling and 3/4-finger swipes). Falls back to mouse movement if unsupported.</string>
     <string name="stream_native_touchpad_fallback">This stream does not take touchpad fingers, so the touchpad moves the mouse.</string>
     <string name="title_checkbox_absolute_mouse_mode">Mouse mode</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Captured locks the cursor for 3D camera look in games. Desktop pointer moves freely like a normal desktop cursor.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">Automatic captures the mouse when a game takes it and gives you a desktop pointer drawn by this device when the PC shows its pointer; on PCs that can’t report their pointer it stays Captured. Pick Captured or Desktop pointer to keep one mode for every game.</string>
     <string name="title_checkbox_mouse_nav_buttons">Mouse back/forward buttons</string>
     <string name="summary_checkbox_mouse_nav_buttons">Forward side Back and Forward mouse buttons to the PC. Leave off if right-click triggers Back on your device.</string>
 

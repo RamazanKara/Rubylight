@@ -181,7 +181,7 @@
     <string name="summary_native_touchpad">Отправлять жесты сенсорной панели несколькими пальцами напрямую в Windows (прокрутка и смахивания 3/4 пальцами). При отсутствии поддержки работает как мышь.</string>
     <string name="stream_native_touchpad_fallback">Эта трансляция не принимает касания тачпада, поэтому тачпад двигает мышь.</string>
     <string name="title_checkbox_absolute_mouse_mode">Режим мыши</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Захвачен фиксирует курсор для управления 3D-камерой в играх. Указатель рабочего стола движется свободно, как обычный курсор.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">«Автоматически» захватывает мышь, когда её забирает игра, и даёт указатель рабочего стола, который рисует это устройство, когда ПК показывает свой указатель; на ПК, которые не умеют сообщать о своём указателе, остаётся «Захват». Выберите «Захват» или «Указатель рабочего стола», чтобы оставить один режим для всех игр.</string>
     <string name="title_checkbox_mouse_nav_buttons">Кнопки мыши «назад» и «вперёд»</string>
     <string name="summary_checkbox_mouse_nav_buttons">Передавать боковые кнопки мыши «Назад» и «Вперёд» на ПК. Оставьте выключенным, если правый клик вызывает «Назад» на вашем устройстве.</string>
     <string name="category_on_screen_controls_settings">Экранные кнопки</string>

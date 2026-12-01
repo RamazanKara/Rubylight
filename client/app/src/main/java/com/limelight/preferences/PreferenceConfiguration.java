@@ -187,7 +187,10 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean fingerTapOnCancel;
     public MoonBridge.AudioConfiguration audioConfiguration;
     public int framePacing;
+    /** Desktop pointer: the Mouse mode is {@link MouseModeChoice#DESKTOP}. */
     public boolean absoluteMouseMode;
+    /** Mouse mode ({@link MouseModeChoice}): Captured, Desktop pointer or Automatic. */
+    public int mouseMode;
     public boolean enableAudioFx;
     public boolean muteAudio;
     public boolean dualScreen;

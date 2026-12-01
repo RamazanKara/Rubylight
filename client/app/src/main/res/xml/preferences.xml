@@ -304,7 +304,7 @@
     <PreferenceCategory android:key="category_input_main">
         <Preference android:key="touch_mode"
             android:title="@string/stream_touch_mode" android:persistent="false" />
-        <!-- Captured or Desktop pointer: the switch checkbox_absolute_mouse_mode, drawn as the two-value choice. -->
+        <!-- Mouse mode, Captured, Desktop pointer or Automatic (MouseModeChoice): list_mouse_mode with the older switch checkbox_absolute_mouse_mode. -->
         <Preference android:key="checkbox_absolute_mouse_mode" android:title="@string/title_checkbox_absolute_mouse_mode"
             android:dialogMessage="@string/summary_checkbox_absolute_mouse_mode" android:persistent="false" />
         <com.limelight.preferences.MaterialSwitchPreference

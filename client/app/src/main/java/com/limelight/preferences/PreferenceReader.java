@@ -365,7 +365,9 @@ final class PreferenceReader {
         PreferenceMigrations.retireChipsetTuning(prefs);
         config.tvDisplayCompatibility = prefs.getBoolean(TV_DISPLAY_COMPATIBILITY_PREF_STRING,
                 context.getResources().getBoolean(com.limelight.R.bool.default_tv_display_compatibility));
-        config.absoluteMouseMode = prefs.getBoolean(ABSOLUTE_MOUSE_MODE_PREF_STRING, DEFAULT_ABSOLUTE_MOUSE_MODE);
+        config.mouseMode = MouseModeChoice.resolve(context, prefs.getString(MouseModeChoice.PREF, null),
+                prefs.getBoolean(ABSOLUTE_MOUSE_MODE_PREF_STRING, DEFAULT_ABSOLUTE_MOUSE_MODE));
+        config.absoluteMouseMode = config.mouseMode == MouseModeChoice.DESKTOP;
         config.enableAudioFx = prefs.getBoolean(ENABLE_AUDIO_FX_PREF_STRING, DEFAULT_ENABLE_AUDIO_FX);
         config.audioPassthrough = prefs.getBoolean(AUDIO_PASSTHROUGH_PREF_STRING, false);
         config.muteAudio = prefs.getBoolean(MUTE_AUDIO_PREF_STRING, false);

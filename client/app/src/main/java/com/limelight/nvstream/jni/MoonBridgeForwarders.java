@@ -516,6 +516,14 @@ public abstract class MoonBridgeForwarders implements MoonBridgeConstants {
         return RustBridge.isAvailable() && RustBridge.sendCursorShapeRequest(enabled);
     }
 
+    // Automatic mouse mode's one request for the whole stream: shapes, positions and cursor state
+    // (0x5542 version 2, cursorState on the listener), or stop (false). Only call when the PC has
+    // HostCapabilities.Feature.AUTOMATIC_MOUSE and hostSupportsControlMessage names 0x5540 and 0x5542.
+    // Returns false when the request could not be sent.
+    public static boolean sendCursorStateRequest(boolean enabled) {
+        return RustBridge.isAvailable() && RustBridge.sendCursorStateRequest(enabled);
+    }
+
     // Asks the host for text field notices (0x553B; textInput on the listener), or to stop. Only
     // call when hostSupportsControlMessage(CONTROL_MESSAGE_TEXT_INPUT).
     public static boolean sendTextInputRequest(boolean enabled) {

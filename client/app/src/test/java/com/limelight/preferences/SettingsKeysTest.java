@@ -91,6 +91,7 @@ public class SettingsKeysTest {
             "checkbox_back_opens_menu", "checkbox_back_as_guide",
             "checkbox_tell_host_link_speed",
             "checkbox_system_keys_fullscreen_only", "checkbox_roaming_metered",
+            MouseModeChoice.PREF,
             com.limelight.console.HomeSettings.PREF_KEY));
     // Stored settings that are read outside PreferenceConfiguration.
     private static final Set<String> READ_ELSEWHERE = new HashSet<>(Arrays.asList(
@@ -341,6 +342,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_mouse_nav_buttons", new Read(false, true, c -> c.mouseNavButtons));
         reads.put("checkbox_local_mouse_cursor", new Read(false, true, c -> c.localMouseCursor));
         reads.put("checkbox_absolute_mouse_mode", new Read(false, true, c -> c.absoluteMouseMode));
+        reads.put(MouseModeChoice.PREF, new Read("captured", "automatic", c -> c.mouseMode));
         reads.put("checkbox_input_only_any_host", new Read(false, true, c -> c.inputOnlyAnyHost));
         reads.put("checkbox_show_onscreen_controls", new Read(false, true, c -> c.onscreenController));
         reads.put("checkbox_osc_auto_hide", new Read(false, true, c -> c.oscAutoHideOnController));

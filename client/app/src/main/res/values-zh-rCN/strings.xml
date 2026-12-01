@@ -181,7 +181,7 @@
     <string name="summary_native_touchpad">将多指触摸板手势（滚动及三指/四指滑动）直接发送给 Windows。不支持时自动回退为鼠标移动。</string>
     <string name="stream_native_touchpad_fallback">此串流不接受触控板手指，因此触控板会移动鼠标。</string>
     <string name="title_checkbox_absolute_mouse_mode">鼠标模式</string>
-    <string name="summary_checkbox_absolute_mouse_mode">已捕获会锁定光标以供 3D 游戏视角控制。桌面指针则像普通桌面光标一样自由移动。</string>
+    <string name="summary_checkbox_absolute_mouse_mode">“自动”在游戏占用鼠标时捕获鼠标，在电脑显示指针时提供由本设备绘制的桌面指针；在无法报告指针的电脑上保持“捕获”。选择“捕获”或“桌面指针”可让所有游戏使用同一种模式。</string>
     <string name="title_checkbox_mouse_nav_buttons">鼠标后退/前进按钮</string>
     <string name="summary_checkbox_mouse_nav_buttons">将鼠标侧面的后退和前进按键转发至电脑。若设备上右键会触发返回，请保持关闭。</string>
     <string name="category_on_screen_controls_settings">屏幕控制按钮</string>

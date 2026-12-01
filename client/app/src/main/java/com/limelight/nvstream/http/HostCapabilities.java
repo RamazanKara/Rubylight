@@ -54,6 +54,8 @@ public final class HostCapabilities {
         HOST_TIMING(0),
         WEB_UI(R.string.host_feature_web_ui),
         CURSOR_SHAPE(R.string.host_feature_cursor_shape),
+        /** CursorShapeVersion 3: the PC reports its cursor's state, so the mouse switches modes by itself. */
+        AUTOMATIC_MOUSE(R.string.host_feature_automatic_mouse),
         FRAME_WARP(R.string.host_feature_frame_warp),
         NATIVE_API(0),
         SLEEP(0),
@@ -166,6 +168,8 @@ public final class HostCapabilities {
     public static final int NATIVE_CONTROLLER_IDENTITY = 2;
     /** The host advertised CursorShapeVersion 2 (cursor images up to 127 px and the original extent of shrunk ones). */
     public static final int NATIVE_CURSOR_SHAPE_LARGE = 4;
+    /** The host advertised CursorShapeVersion 3 (cursor state for automatic mouse mode). */
+    public static final int NATIVE_CURSOR_STATE = 8;
     public static final String NVIDIA_ENHANCEMENTS_FIELD = "NvidiaEnhancements";
     public static final String MAX_VIDEO_PACKET_FIELD = "MaxVideoPacket";
     public static final int MAX_VIDEO_PACKET = 8192;

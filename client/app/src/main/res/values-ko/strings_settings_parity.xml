@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>캡처</item>
         <item>데스크톱 포인터</item>
+        <item>자동</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>홈</item>

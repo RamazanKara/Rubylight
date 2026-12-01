@@ -238,6 +238,7 @@ final class RustBridge {
     static void presentClockObserve(long hostUs) { NightjarJni.presentClockObserve(hostUs); }
     static int presentClockContentRate() { return NightjarJni.presentClockContentRate(); }
     static boolean sendCursorShapeRequest(boolean enabled) { return NightjarJni.sendCursorShapeRequest(enabled); }
+    static boolean sendCursorStateRequest(boolean enabled) { return NightjarJni.sendCursorStateRequest(enabled); }
     static boolean sendControllerAudio(int kind, byte[] payload) { return NightjarJni.sendControllerAudio(kind, payload); }
     static boolean sendTextInputRequest(boolean enabled) { return NightjarJni.sendTextInputRequest(enabled); }
     static boolean sendRateChange(int serial, int bitrateKbps, int fpsMillihz) {

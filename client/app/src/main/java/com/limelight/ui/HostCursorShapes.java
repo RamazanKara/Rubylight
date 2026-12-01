@@ -20,7 +20,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Draws the host's cursor shapes (docs/protocol/cursor-shape.md) on the Local cursor. Messages
  * arrive on the control stream's receive thread and are only queued there; checking, decoding and
  * scaling run on a thread of their own, and the UI thread just swaps the drawable. Anything
- * malformed is logged, shows Nightjar's own arrow and is reported once per session.
+ * malformed is logged, shows Nightjar's own arrow and is reported once per session. In automatic
+ * mouse mode the images are drawn at their size in the video, and the automatic policy, not a
+ * hide, decides when the cursor shows ({@code TrackpadPointer}).
  */
 public final class HostCursorShapes {
     /** More queued messages than this means the host floods the channel; the excess is dropped. */
@@ -35,15 +37,25 @@ public final class HostCursorShapes {
     private static final class Shape {
         final Drawable drawable;
         final float hotspotX, hotspotY;
+        /** At video size: the image's size in stream pixels (the hotspot is in them too); otherwise 0. */
+        final float width, height;
 
         Shape(Drawable drawable, float hotspotX, float hotspotY) {
+            this(drawable, hotspotX, hotspotY, 0, 0);
+        }
+
+        Shape(Drawable drawable, float hotspotX, float hotspotY, float width, float height) {
             this.drawable = drawable;
             this.hotspotX = hotspotX;
             this.hotspotY = hotspotY;
+            this.width = width;
+            this.height = height;
         }
     }
 
     private final Resources resources;
+    /** Automatic mouse mode: images at their size in the video (LocalCursorView.setStreamCursor), not by dp. */
+    private final boolean atVideoSize;
     private final LocalCursorView cursorView;
     private final TrackpadPointer pointer;
     private final Runnable rejected;
@@ -72,6 +84,13 @@ public final class HostCursorShapes {
 
     /** rejected runs on the UI thread, at most once, after the first message that could not be drawn. */
     public HostCursorShapes(Resources resources, LocalCursorView cursorView, TrackpadPointer pointer, Runnable rejected) {
+        this(resources, cursorView, pointer, rejected, false);
+    }
+
+    /** {@code atVideoSize}: automatic mouse mode, whose pointer is as large as the PC's cursor in the video. */
+    public HostCursorShapes(Resources resources, LocalCursorView cursorView, TrackpadPointer pointer, Runnable rejected,
+                            boolean atVideoSize) {
+        this.atVideoSize = atVideoSize;
         this.resources = resources;
         this.cursorView = cursorView;
         this.pointer = pointer;
@@ -188,6 +207,16 @@ public final class HostCursorShapes {
      */
     private Shape decode(CursorShapeMessage message) {
         Bitmap bitmap = Bitmap.createBitmap(message.argbPixels(), message.width, message.height, Bitmap.Config.ARGB_8888);
+        if (atVideoSize) {
+            // As desktop Nightjar draws it: the host's pixels are stream pixels, at the host's full size when it
+            // shrank a large cursor to fit the message, and the view scales them with the picture.
+            boolean shrunk = message.originalWidth > 0 && message.originalHeight > 0;
+            float width = shrunk ? message.originalWidth : message.width;
+            float height = shrunk ? message.originalHeight : message.height;
+            bitmap.setDensity(Bitmap.DENSITY_NONE);
+            return new Shape(new BitmapDrawable(resources, bitmap), message.hotspotX * width / message.width,
+                    message.hotspotY * height / message.height, width, height);
+        }
         float scale = resources.getDisplayMetrics().density * 100f / message.scalePercent;
         int width = Math.max(1, Math.round(message.width * scale));
         int height = Math.max(1, Math.round(message.height * scale));
@@ -239,6 +268,8 @@ public final class HostCursorShapes {
         if (closed) return;
         if (setShape && shape == null) {
             cursorView.setDefaultCursor();
+        } else if (setShape && atVideoSize) {
+            cursorView.setStreamCursor(shape.drawable, shape.width, shape.height, shape.hotspotX, shape.hotspotY);
         } else if (setShape) {
             cursorView.setCursor(shape.drawable, shape.hotspotX, shape.hotspotY);
         }

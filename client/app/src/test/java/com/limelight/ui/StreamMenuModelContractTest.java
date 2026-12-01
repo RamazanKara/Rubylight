@@ -213,7 +213,19 @@ public class StreamMenuModelContractTest {
                     assertEquals(7, menu.chord.modifiers);
                     assertEquals(9, menu.chord.vk);
                     assertFalse(menu.changed);
-                    assertEquals("Ctrl + Alt + Shift + M", menu.old.get(0).label);
+                    // Android's old Ctrl+Alt+Shift+M menu chord gave way to the mouse mode.
+                    assertTrue(menu.old.isEmpty());
+                    boolean mouseMode = false, mouseModeLock = false;
+                    for (StreamMenuModel.Hotkey hotkey : hotkeys) {
+                        if (hotkey.id.equals("mouse_mode")) {
+                            mouseMode = true;
+                            assertEquals("Ctrl + Alt + Shift + M", hotkey.chord.label);
+                        } else if (hotkey.id.equals("mouse_mode_lock")) {
+                            mouseModeLock = true;
+                            assertEquals("Ctrl + Alt + Shift + A", hotkey.chord.label);
+                        }
+                    }
+                    assertTrue(mouseMode && mouseModeLock);
                     assertArrayEquals(new String[] {"Ctrl", "Alt", "Shift", "Tab"}, menu.chord.caps);
                     assertNull(menu.taken);
                     break;

@@ -181,7 +181,7 @@
     <string name="summary_native_touchpad">マルチフィンガージェスチャー（スクロールや3本・4本指スワイプ）を Windows へ直接送信します。非対応時はマウス移動に切り替わります。</string>
     <string name="stream_native_touchpad_fallback">このストリームはタッチパッドの指を受け付けないため、タッチパッドはマウスを動かします。</string>
     <string name="title_checkbox_absolute_mouse_mode">マウスモード</string>
-    <string name="summary_checkbox_absolute_mouse_mode">キャプチャはゲームの 3D カメラ操作用にカーソルをロックします。デスクトップポインターは通常のカーソルのように自由に動きます。</string>
+    <string name="summary_checkbox_absolute_mouse_mode">「自動」は、ゲームがマウスを使うときはキャプチャし、PC がポインタを表示しているときはこの端末が描くデスクトップポインタにします（ポインタを報告できない PC では「キャプチャ」のままです）。すべてのゲームで同じモードを使うには「キャプチャ」か「デスクトップポインタ」を選んでください。</string>
     <string name="title_checkbox_mouse_nav_buttons">マウスの戻る/進むボタン</string>
     <string name="summary_checkbox_mouse_nav_buttons">マウスのサイドボタン（戻る・進む）を PC へ転送します。お使いの端末で右クリックが「戻る」になる場合はオフのままにしてください。</string>
     <string name="category_on_screen_controls_settings">オンスクリーンコントロール</string>

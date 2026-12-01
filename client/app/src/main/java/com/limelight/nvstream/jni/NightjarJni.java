@@ -292,6 +292,8 @@ public final class NightjarJni {
 
     public static native boolean sendCursorShapeRequest(boolean enabled);
 
+    public static native boolean sendCursorStateRequest(boolean enabled);
+
     public static native boolean sendControllerAudio(int kind, byte[] payload);
 
     public static native boolean sendTextInputRequest(boolean enabled);

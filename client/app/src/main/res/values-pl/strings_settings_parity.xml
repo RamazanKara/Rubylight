@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>Przechwytywanie</item>
         <item>Wskaźnik pulpitu</item>
+        <item>Automatycznie</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>Start</item>

@@ -181,7 +181,7 @@
     <string name="summary_native_touchpad">Sendet Mehrfinger-Touchpad-Gesten direkt an Windows (Scrollen und 3-/4-Finger-Wischen). Fällt bei fehlender Unterstützung auf Mausbewegung zurück.</string>
     <string name="stream_native_touchpad_fallback">Dieser Stream nimmt keine Touchpad-Finger an, daher bewegt das Touchpad die Maus.</string>
     <string name="title_checkbox_absolute_mouse_mode">Mausmodus</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Erfasst sperrt den Cursor für die 3D-Kamera in Spielen. Desktop-Zeiger bewegt sich frei wie ein normaler Desktop-Cursor.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">„Automatisch“ erfasst die Maus, wenn ein Spiel sie übernimmt, und gibt dir einen von diesem Gerät gezeichneten Desktop-Zeiger, wenn der PC seinen Zeiger zeigt; auf PCs, die ihren Zeiger nicht melden können, bleibt sie erfasst. Wähle „Erfasst“ oder „Desktop-Zeiger“, um einen Modus für alle Spiele beizubehalten.</string>
     <string name="title_checkbox_mouse_nav_buttons">Vor- und Zurück-Tasten</string>
     <string name="summary_checkbox_mouse_nav_buttons">Leitet seitliche Vor- und Zurück-Maustasten an den PC weiter. Aus lassen, falls Rechtsklick auf deinem Gerät Zurück auslöst.</string>
     <string name="category_on_screen_controls_settings">Bildschirmtasten</string>

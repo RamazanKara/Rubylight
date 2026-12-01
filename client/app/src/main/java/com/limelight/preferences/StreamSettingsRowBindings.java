@@ -417,8 +417,11 @@ final class StreamSettingsRowBindings {
             mouseMode.setOnPreferenceClickListener(preference -> {
                 SharedPreferences prefs = fragment.getPreferenceManager().getSharedPreferences();
                 showChoices(fragment.getActivity(), R.string.title_checkbox_absolute_mouse_mode, R.array.mouse_mode_names,
-                        prefs.getBoolean(StreamSettings.MOUSE_MODE_KEY, false) ? 1 : 0, R.string.summary_checkbox_absolute_mouse_mode,
-                        which -> prefs.edit().putBoolean(StreamSettings.MOUSE_MODE_KEY, which == 1).apply());
+                        MouseModeChoice.read(fragment.getActivity(), prefs), R.string.summary_checkbox_absolute_mouse_mode, which -> {
+                            SharedPreferences.Editor editor = prefs.edit();
+                            MouseModeChoice.save(editor, which);
+                            editor.apply();
+                        });
                 return true;
             });
         }
@@ -650,10 +653,9 @@ final class StreamSettingsRowBindings {
             if (menu != null && floating != null) menu.removePreference(floating);
         }
 
-        // Hide remote desktop mouse mode on pre-Oreo (which doesn't have pointer capture)
-        // and NVIDIA SHIELD devices (which support raw mouse input in pointer capture mode)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                activity.getPackageManager().hasSystemFeature("com.nvidia.feature.shield")) {
+        // Hide the mouse mode on pre-Oreo (which doesn't have pointer capture) and NVIDIA SHIELD devices (which
+        // support raw mouse input in pointer capture mode); the mouse is Captured there (MouseModeChoice.offered).
+        if (!MouseModeChoice.offered(activity)) {
             fragment.removeSetting("checkbox_absolute_mouse_mode");
         }
 

@@ -181,7 +181,7 @@
     <string name="summary_native_touchpad">Çok parmaklı dokunmatik yüzey hareketlerini (kaydırma ve 3/4 parmakla kaydırma) doğrudan Windows\'a gönderir. Desteklenmiyorsa fare hareketine döner.</string>
     <string name="stream_native_touchpad_fallback">Bu yayın dokunmatik yüzey parmaklarını kabul etmiyor, bu yüzden dokunmatik yüzey fareyi hareket ettirir.</string>
     <string name="title_checkbox_absolute_mouse_mode">Fare modu</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Yakalanmış, oyunlarda 3B kamera dönüşü için imleci kilitler. Masaüstü işaretçisi, normal bir masaüstü imleci gibi serbestçe hareket eder.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">“Otomatik”, bir oyun fareyi aldığında fareyi yakalar ve bilgisayar imlecini gösterdiğinde bu cihazın çizdiği bir masaüstü imleci verir; imlecini bildiremeyen bilgisayarlarda “Yakalanmış” olarak kalır. Tüm oyunlarda tek bir mod kullanmak için “Yakalanmış” veya “Masaüstü imleci” seçeneğini seçin.</string>
     <string name="title_checkbox_mouse_nav_buttons">Fare geri/ileri düğmeleri</string>
     <string name="summary_checkbox_mouse_nav_buttons">Farenin yan Geri ve İleri düğmelerini bilgisayara yönlendirir. Cihazınızda sağ tıklama Geri işlevini tetikliyorsa kapalı bırakın.</string>
     <string name="category_on_screen_controls_settings">Ekran kontrolleri</string>

@@ -327,6 +327,16 @@ public class MoonBridge extends MoonBridgeForwarders {
         if (listener != null) listener.cursorPosition(visible, xNorm, yNorm, seq);
     }
 
+    // Host cursor state (0x5542 version 2) for automatic mouse mode, on the control stream's receive
+    // thread after an accepted sendCursorStateRequest(true): flags (1 visible, 2 clipped, 4 composited),
+    // the hotspot and the inclusive clip, normalized 0..65535 across the stream (the clip is zeros
+    // without the clipped flag). Already in seq order with duplicates dropped.
+    public static void bridgeClCursorState(int flags, int xNorm, int yNorm, int clipLeft, int clipTop,
+                                           int clipRight, int clipBottom, int seq) {
+        NvConnectionListener listener = connectionListener;
+        if (listener != null) listener.cursorState(flags, xNorm, yNorm, clipLeft, clipTop, clipRight, clipBottom, seq);
+    }
+
     public static void bridgeClUsbChanged() {
         Runnable listener = usbListener;
         if (listener != null) listener.run();

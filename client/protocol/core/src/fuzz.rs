@@ -230,14 +230,17 @@ round_trip!(
 );
 round_trip!(
     cursor_shape_request,
-    (any::<bool>(), 0u16..200, any::<bool>()).prop_map(|(enabled, max_edge, want_position)| {
-        cursor_shape::CursorShapeRequest {
-            enabled,
-            max_edge,
-            want_position,
+    (any::<bool>(), 0u16..200, any::<bool>(), any::<bool>()).prop_map(
+        |(enabled, max_edge, want_position, want_state)| {
+            cursor_shape::CursorShapeRequest {
+                enabled,
+                max_edge,
+                want_position,
+                want_state,
+            }
+            .encode_bytes()
         }
-        .encode_bytes()
-    }),
+    ),
     |b| cursor_shape::CursorShapeRequest::decode(b),
     |v| Some(v.encode_bytes())
 );
@@ -256,6 +259,28 @@ round_trip!(
         }
     ),
     |b| cursor_shape::CursorPosition::decode(b),
+    |v| Some(v.encode().to_vec())
+);
+round_trip!(
+    cursor_state,
+    (
+        any::<(bool, bool, u16, u16, u32)>(),
+        proptest::option::of(any::<[u16; 4]>()),
+    )
+        .prop_map(|((visible, composited, x_norm, y_norm, seq), clip)| {
+            cursor_shape::CursorState {
+                visible,
+                composited,
+                x_norm,
+                y_norm,
+                // Ordered, as a host sends it; the edits make the rest.
+                clip: clip.map(|[a, b, c, d]| [a.min(c), b.min(d), a.max(c), b.max(d)]),
+                seq,
+            }
+            .encode()
+            .to_vec()
+        }),
+    |b| cursor_shape::CursorState::decode(b),
     |v| Some(v.encode().to_vec())
 );
 round_trip!(

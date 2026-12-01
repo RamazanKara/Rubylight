@@ -269,7 +269,7 @@ impl Input {
                 (context.api.register)(
                     &mut input.resource,
                     raw,
-                    CUgraphicsRegisterFlags_enum_CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY,
+                    CUgraphicsRegisterFlags_enum_CU_GRAPHICS_REGISTER_FLAGS_NONE,
                 ),
                 "register D3D11 texture",
             )?;
@@ -527,7 +527,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn cuda_registers_read_only_uses_bound_async_stream_and_avoids_nested_push() -> Result<()> {
+    fn cuda_registers_d3d11_none_uses_bound_async_stream_and_avoids_nested_push() -> Result<()> {
         reset();
         let ctx = fake_context(true);
         // `stream_ptr` must be a pointer to `CUstream` (`NV_ENC_CUSTREAM_PTR`, nvEncodeAPI.h:116).
@@ -539,7 +539,7 @@ pub(super) mod tests {
         with_fake(|f| {
             assert_eq!(
                 f.register_flags,
-                [CUgraphicsRegisterFlags_enum_CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY]
+                [CUgraphicsRegisterFlags_enum_CU_GRAPHICS_REGISTER_FLAGS_NONE]
             );
             assert_eq!(f.stream_flags, [CU_STREAM_NON_BLOCKING]);
         });

@@ -537,6 +537,8 @@ impl Core {
             enabled,
             max_edge: WEBRTC_CURSOR_MAX_EDGE,
             want_position,
+            // The browser client switches no mouse mode; it draws positions only.
+            want_state: false,
         };
         if let Some(active) =
             self.session

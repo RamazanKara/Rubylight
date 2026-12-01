@@ -1,11 +1,11 @@
-//! Clipboard sync, text-input focus notices, keyboard layout reports, and client-drawn
-//! cursor shape messages over the control channel.
+//! Clipboard sync, text-input focus notices and keyboard layout reports over the control
+//! channel. The device-drawn cursor's messages are in `cursor.rs`.
 
 use super::super::*;
 use super::peer::ControlPeer;
 use super::socket::ControlSocket;
 
-/// Dispatches clipboard sync, text input, keyboard layout, and cursor shape packets.
+/// Dispatches clipboard sync, text input and keyboard layout packets.
 /// Returns `true` if `kind` was handled.
 pub(super) fn handle_clipboard_and_focus_packet(
     h: &Shared,
@@ -102,39 +102,14 @@ pub(super) fn handle_clipboard_and_focus_packet(
                 None => tracing::debug!(len = payload.len(), "invalid keyboard layout report"),
             }
         }
-        // The device draws the cursor (0x5540): the stream leaves it
-        // out of the video, and the pass below sends its shapes.
-        butterpollo_input_policy::client_cursor::CURSOR_SHAPE_REQUEST_MESSAGE_TYPE => {
-            let Ok(config) = p.config(h, s) else {
-                return true;
-            };
-            let offered = crate::extensions::cursor_shape_for_launch(h, &config, &s.launch);
-            match s.client_cursor.on_request(payload, offered, p.cursor_owner) {
-                Some(enabled) => {
-                    tracing::info!(
-                        client = %s.launch.client.name,
-                        enabled,
-                        "client-drawn cursor"
-                    );
-                    let _ = control_wake.send(&[1]);
-                }
-                None => tracing::debug!(
-                    len = payload.len(),
-                    offered,
-                    "invalid or unoffered cursor shape request"
-                ),
-            }
-        }
         _ => return false,
     }
     true
 }
 
-/// Sends queued text-input focus notices, clipboard sync frames, and client-drawn cursor
-/// shapes for `peer_id`.
+/// Sends queued text-input focus notices and clipboard sync frames for `peer_id`.
 pub(super) fn send_clipboard_and_focus_updates(
     h: &Shared,
-    control_wake: &Arc<UdpSocket>,
     host: &mut Host<ControlSocket>,
     peer_id: PeerID,
     p: &mut ControlPeer,
@@ -189,64 +164,6 @@ pub(super) fn send_clipboard_and_focus_updates(
             }
             Err(e) => {
                 tracing::warn!(error = %format!("{e:#}"), "clipboard sync frame not encrypted");
-            }
-        }
-    }
-    // The device-drawn cursor's shapes (0x5541): reliable, the newest at
-    // most every 16 ms.
-    if s.client_cursor.queued() {
-        let shape = s
-            .client_cursor
-            .take(p.cursor_owner, Instant::now(), |output| {
-                let wake = control_wake.clone();
-                p.cursor_scale.poll(
-                    output,
-                    butterpollo_win_display::display::output_scale,
-                    move || {
-                        let _ = wake.send(&[1]);
-                    },
-                )
-            });
-        if let Some(shape) = shape {
-            match p.encrypt(
-                s,
-                butterpollo_input_policy::client_cursor::CURSOR_SHAPE_MESSAGE_TYPE,
-                &shape,
-            ) {
-                Ok(message) => {
-                    if let Err(e) = host
-                        .peer_mut(peer_id)
-                        .send(0, &Packet::new(message, PacketKind::Reliable))
-                    {
-                        tracing::warn!(error = %e, "cursor shape not sent");
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(error = %format!("{e:#}"), "cursor shape not encrypted");
-                }
-            }
-        }
-    }
-    // Host cursor position sync (0x5542): unreliable, latest wins, sent only when the client
-    // opted in with a v2 CursorShapeRequest.
-    if s.client_cursor.pos_queued()
-        && let Some(pos) = s.client_cursor.take_position(p.cursor_owner)
-    {
-        match p.encrypt(
-            s,
-            butterpollo_input_policy::client_cursor::CURSOR_POSITION_MESSAGE_TYPE,
-            &pos,
-        ) {
-            Ok(message) => {
-                if let Err(e) = host.peer_mut(peer_id).send(
-                    0,
-                    &Packet::new(message, PacketKind::AlwaysUnreliable { sequenced: false }),
-                ) {
-                    tracing::debug!(error = %e, "cursor position not sent");
-                }
-            }
-            Err(e) => {
-                tracing::warn!(error = %format!("{e:#}"), "cursor position not encrypted");
             }
         }
     }

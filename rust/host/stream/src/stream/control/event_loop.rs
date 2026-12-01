@@ -4,6 +4,7 @@
 use super::super::*;
 use super::audio::handle_controller_audio;
 use super::clipboard::{handle_clipboard_and_focus_packet, send_clipboard_and_focus_updates};
+use super::cursor::{handle_cursor_packet, send_cursor_updates};
 use super::extensions::{handle_extension_packet, send_extension_updates};
 use super::haptics::{game_suspended, haptics_negotiated, send_audio_haptics, send_pad_feedback};
 use super::input::{
@@ -653,7 +654,8 @@ fn poll_peer(
     send_extension_updates(h, control_wake, host, peer_id, p, &s);
     super::quick_suspend::send(h, control_wake, host, peer_id, p, &s);
     super::launch_curtain::send(h, host, peer_id, p, &s);
-    send_clipboard_and_focus_updates(h, control_wake, host, peer_id, p, &s);
+    send_clipboard_and_focus_updates(h, host, peer_id, p, &s);
+    send_cursor_updates(control_wake, host, peer_id, p, &s);
     if !ensure_input_ready(h, control_wake, p, &s) {
         return true;
     }
@@ -781,6 +783,9 @@ fn handle_control_packet(
                 return;
             }
             if handle_clipboard_and_focus_packet(h, control_wake, p, s, kind, payload, encrypted) {
+                return;
+            }
+            if handle_cursor_packet(h, control_wake, p, s, kind, payload) {
                 return;
             }
             handle_extension_packet(h, control_wake, commands, p, s, kind, payload, encrypted);

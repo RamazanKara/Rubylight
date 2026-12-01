@@ -326,6 +326,51 @@ pub fn stream_to_picture(
         map(point.1, stream.1, picture.1, picture.3),
     )
 }
+/// The hotspot range a cursor clip allows, as fractions of the whole stream, black bars
+/// included: its inclusive top-left and bottom-right points, where cursor positions and
+/// absolute input place them. `clip` and `display` are desktop rectangles `(left, top, right,
+/// bottom)` with exclusive right and bottom edges, as `GetClipCursor` and the display's
+/// rectangle give them; `stream` is the stream's size (0: the display fills it).
+///
+/// The clip is clamped onto the display first, so one partly off it ends at the display's
+/// edge and one wholly off it collapses onto the nearest edge. The display is letterboxed into
+/// the stream as the encoder does (`letterbox`). None for a display with no area.
+pub fn clip_in_stream(
+    clip: (i32, i32, i32, i32),
+    display: (i32, i32, i32, i32),
+    stream: (u32, u32),
+) -> Option<[(f64, f64); 2]> {
+    let (left, top, right, bottom) = display;
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let size = (right.abs_diff(left), bottom.abs_diff(top));
+    let stream = if stream.0 == 0 || stream.1 == 0 {
+        size
+    } else {
+        stream
+    };
+    let (x, y, width, height) = letterbox(size, stream);
+    // An edge pixel of the clip, clamped onto the display, at its place in the stream.
+    let at = |value: i32, start: i32, end: i32, offset: u32, extent: u32, total: u32| {
+        let on = f64::from(value.clamp(start, end - 1) - start) / f64::from(end - start);
+        (f64::from(offset) + on * f64::from(extent)) / f64::from(total)
+    };
+    let point = |px: i32, py: i32| {
+        (
+            at(px, left, right, x, width, stream.0),
+            at(py, top, bottom, y, height, stream.1),
+        )
+    };
+    // An empty clip confines the hotspot to its top-left pixel, as a 1x1 one does.
+    Some([
+        point(clip.0, clip.1),
+        point(
+            clip.2.saturating_sub(1).max(clip.0),
+            clip.3.saturating_sub(1).max(clip.1),
+        ),
+    ])
+}
 /// A device's own display mode, `WIDTHxHEIGHTxREFRESH` (refresh in Hz, up to
 /// three decimals, e.g. `1920x1080x59.94`).
 pub fn parse_display_mode(text: &str) -> Option<(u32, u32, crate::framegen::Rate)> {

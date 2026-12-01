@@ -174,6 +174,17 @@ pub async fn stream_asking(
     client: &HostClient,
     asked: LaunchRequest,
 ) -> Result<(Launch, Arc<Session>, Stream, Recorder)> {
+    stream_configured(h, client, asked, |_| {}).await
+}
+
+/// [`stream_asking`] with Nightjar's session configuration changed by `configure`, as a
+/// platform sets what it read from the host's serverinfo.
+pub async fn stream_configured(
+    h: &Harness,
+    client: &HostClient,
+    asked: LaunchRequest,
+    configure: impl FnOnce(&mut SessionConfig),
+) -> Result<(Launch, Arc<Session>, Stream, Recorder)> {
     let info = client.server_info(true)?;
     assert!(info.paired);
     let apps = client.app_list(&info.capabilities)?;
@@ -206,6 +217,22 @@ pub async fn stream_asking(
     let recorder = Recorder::default();
     let mut iv = [0; 16];
     iv[..4].copy_from_slice(&KEY_ID.to_be_bytes());
+    let mut config = SessionConfig {
+        stream: StreamConfig {
+            width: 640,
+            height: 480,
+            fps: 60,
+            // The fixture's packetizer sends 1024-byte packets.
+            packet_size: 1024,
+            remote_input_aes_key: KEY,
+            remote_input_aes_iv: iv,
+            supported_video_formats: VIDEO_FORMAT_H264,
+            ..Default::default()
+        },
+        location: Location::Auto,
+        ..Default::default()
+    };
+    configure(&mut config);
     let stream = Stream::start(
         &HostInfo {
             address: "127.0.0.1".into(),
@@ -213,21 +240,7 @@ pub async fn stream_asking(
             rtsp_session_url: launched.rtsp_session_url,
             server_codec_mode_support: info.server_codec_mode_support,
         },
-        SessionConfig {
-            stream: StreamConfig {
-                width: 640,
-                height: 480,
-                fps: 60,
-                // The fixture's packetizer sends 1024-byte packets.
-                packet_size: 1024,
-                remote_input_aes_key: KEY,
-                remote_input_aes_iv: iv,
-                supported_video_formats: VIDEO_FORMAT_H264,
-                ..Default::default()
-            },
-            location: Location::Auto,
-            ..Default::default()
-        },
+        config,
         Box::new(recorder.clone()),
         Box::new(recorder.clone()),
         Arc::new(recorder.clone()),

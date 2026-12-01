@@ -3,6 +3,7 @@
 
 mod audio;
 mod clipboard;
+mod cursor;
 mod event_loop;
 mod extensions;
 mod haptics;

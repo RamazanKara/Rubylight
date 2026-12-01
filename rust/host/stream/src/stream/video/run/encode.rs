@@ -239,11 +239,14 @@ pub(super) fn encode_frame(
                 logic: p.logic,
                 pixels: p.pixels,
             });
-            if s.client_cursor.note_with_position(
+            // A cursor state session also hears whether the pointer was separated: while it
+            // is not, the cursor is in the video and its state comes from Windows.
+            if s.client_cursor.note_frame(
                 pointer,
                 &image.gpu.display.display_name,
                 hotspot_pos,
                 picture,
+                separated,
             ) {
                 let _ = m.control_wake.send(&[1]);
             }

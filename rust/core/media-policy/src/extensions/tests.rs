@@ -65,7 +65,7 @@ fn everything_offered_gives_the_exact_fields_and_lines() {
             ("TextInputVersion", "2"),
             ("KeyboardLayoutVersion", "1"),
             ("PenBarrelRollVersion", "1"),
-            ("CursorShapeVersion", "2"),
+            ("CursorShapeVersion", "3"),
             ("PipelineRatesVersion", "1"),
             ("DisplayScaleVersion", "1"),
             ("SecondScreenVersion", "1"),

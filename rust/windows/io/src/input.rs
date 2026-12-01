@@ -45,9 +45,9 @@ pub use desktop::{
     on_input_desktop, secure_desktop_shown,
 };
 use display_rect::{Lookup, current_rect, rect_interval, reread_rect};
+pub use display_rect::{OsCursorReading, RectHooks, set_rect_hooks};
 #[cfg(test)]
-use display_rect::{RECT_INTERVAL, WINDOW_RECT_INTERVAL, cursor_in_stream, display_rect};
-pub use display_rect::{RectHooks, set_rect_hooks};
+use display_rect::{RECT_INTERVAL, WINDOW_RECT_INTERVAL, confines, cursor_in_stream, display_rect};
 /// Gated fake pads for other modules' tests.
 #[cfg(test)]
 pub(crate) use gamepad_thread::tests::fake as fake_pads;
@@ -156,6 +156,9 @@ pub struct Injector {
     stream: Option<(u32, u32)>,
     rect_read: std::time::Instant,
     lookup: Option<Lookup>,
+    /// The virtual screen (every display), which an unconfined cursor's clip covers: read by
+    /// `os_cursor` once after each read of the display's rectangle, not on every call.
+    virtual_screen: Option<RECT>,
     /// When absolute input was last reported ignored for a missing display.
     display_warned: Option<std::time::Instant>,
     /// Whether the client last moved the mouse by absolute position, and a
@@ -291,6 +294,7 @@ impl Injector {
             stream: None,
             rect_read: std::time::Instant::now(),
             lookup: None,
+            virtual_screen: None,
             display_warned: None,
             absolute: false,
             left_release: None,
@@ -371,6 +375,8 @@ impl Injector {
             } else {
                 self.rect_read = now;
                 self.rect = reread_rect(&self.output, self.rect, current_rect(&self.output));
+                // With it, `os_cursor` reads the virtual screen again on its next call.
+                self.virtual_screen = None;
             }
         }
         if refresh_due(&mut self.touch_refreshed, now) {

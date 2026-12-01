@@ -429,7 +429,7 @@ async fn cursor_shape_is_offered_for_vdisplay_hardware_cursor_and_withheld_when_
         offered
             .serverinfo_fields()
             .iter()
-            .any(|(field, value)| *field == "CursorShapeVersion" && value == "2")
+            .any(|(field, value)| *field == "CursorShapeVersion" && value == "3")
     );
     assert!(
         !butterpollo_stream::extensions::offered(

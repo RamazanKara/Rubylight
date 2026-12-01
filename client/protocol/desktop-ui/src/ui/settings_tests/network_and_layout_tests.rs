@@ -381,12 +381,21 @@ fn rows_that_do_nothing_here_say_why() {
     f.l.settings.mouse_mode = MouseMode::Capture;
     f.settle();
     assert!(!shows(&f, "Not used: this computer has no on-screen keyboard") && !shows(&f, "Not used with"), "{:?}", f.drawn);
-    // Local cursor draws in Desktop pointer mode only.
+    // Automatic sends relative movement while a game holds the pointer: Mouse speed counts.
+    f.l.settings.mouse_mode = MouseMode::Automatic;
+    f.settle();
+    assert!(!shows(&f, "Not used with Automatic"), "{:?}", f.drawn);
+    f.l.settings.mouse_mode = MouseMode::Capture;
+    f.settle();
+    // Local cursor draws in the Desktop pointer and Automatic modes.
     in_section(&mut f, "Debug");
     assert!(shows(&f, "Not used with Captured"), "Local cursor: {:?}", f.drawn);
     f.l.settings.mouse_mode = MouseMode::Absolute;
     f.settle();
     assert!(!shows(&f, "Not used with Captured"), "{:?}", f.drawn);
+    f.l.settings.mouse_mode = MouseMode::Automatic;
+    f.settle();
+    assert!(!shows(&f, "Not used with Automatic") && !shows(&f, "Not used with Captured"), "{:?}", f.drawn);
     if cfg!(target_os = "linux") {
         f.l.settings.decoder = DecoderPreference::Software;
         f.settle();

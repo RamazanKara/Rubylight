@@ -217,6 +217,7 @@ settings_fields!(
     bool auto_reconnect,
     bool auto_reconnect_default_on,
     bool real_vrr_default_on,
+    bool mouse_mode_automatic_default_on,
     bool kept_settings_checked,
     bool virtual_display,
     bool sops,

@@ -440,6 +440,7 @@ pub(crate) fn connect(
     );
     config.frame_warp = frame_warp.clone();
     config.cursor_shape_large = plan.info.capabilities.cursor_shape_large();
+    config.cursor_state = plan.info.capabilities.cursor_state();
     let session = Session::start(
         &host,
         config,

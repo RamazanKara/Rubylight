@@ -2144,8 +2144,8 @@ tier = "main"
 kind = "action"
 scope = "global"
 desktop_key = "mouse_mode"
-picker = { array = "@array/mouse_mode_names", default_index = 0 }
-advice = "Captured by default, for game mouse look. Desktop pointer moves the PC's pointer like a desktop mouse, with acceleration. Available on Android 8+ except devices using the separate raw pointer path. Stored as the switch `checkbox_absolute_mouse_mode` (on: Desktop pointer)."
+picker = { array = "@array/mouse_mode_names", default_index = 2 }
+advice = "Automatic by default: on a PC that reports its cursor, the mouse is captured when a game takes it and a desktop pointer drawn on this device when the PC shows its pointer; elsewhere it is Captured. Captured keeps game mouse look in every game; Desktop pointer moves the PC's pointer like a desktop mouse, with acceleration. Available on Android 8+ except devices using the separate raw pointer path, which stay Captured. Stored as `list_mouse_mode` (`captured`, `desktop`, `automatic`), with the switch `checkbox_absolute_mouse_mode` (on: Desktop pointer) still written for older versions."
 
 [[android_setting]]
 key = "controllers"
@@ -3942,7 +3942,7 @@ android_key = "checkbox_compact_overlay_device_info"
 [[desktop_setting]]
 key = "mouse_mode"
 rust_type = "MouseMode"
-default_expr = "MouseMode::Capture"
+default_expr = "MouseMode::Automatic"
 scope = "layer"
 override_allowed = true
 android_key = "checkbox_absolute_mouse_mode"
@@ -4466,6 +4466,13 @@ override_allowed = false
 
 [[desktop_setting]]
 key = "real_vrr_default_on"
+rust_type = "bool"
+default_expr = "true"
+scope = "migration"
+override_allowed = false
+
+[[desktop_setting]]
+key = "mouse_mode_automatic_default_on"
 rust_type = "bool"
 default_expr = "true"
 scope = "migration"

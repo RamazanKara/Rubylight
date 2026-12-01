@@ -102,6 +102,8 @@ pub enum Action {
     Disconnect,
     Capture,
     MouseMode,
+    /// Automatic mouse mode: lock the mode it is in, or go automatic again.
+    MouseModeLock,
     Overlay,
     SendClipboard,
     FetchClipboard,
@@ -133,6 +135,7 @@ impl Action {
             Self::Disconnect => en("Disconnect"),
             Self::Capture => en("Release or capture input"),
             Self::MouseMode => en("Switch mouse mode"),
+            Self::MouseModeLock => en("Lock or unlock the mouse mode"),
             Self::Overlay => en("Performance overlay"),
             Self::SendClipboard => en("Send clipboard to PC"),
             Self::FetchClipboard => en("Copy PC clipboard here"),
@@ -147,12 +150,13 @@ impl Action {
 }
 
 /// The desktop's stream hotkeys by their ID in nightjar-policy's table.
-pub const HOTKEY_ACTIONS: [(&str, Action); 10] = [
+pub const HOTKEY_ACTIONS: [(&str, Action); 11] = [
     ("stream_menu", Action::StreamControls),
     ("help", Action::StreamShortcuts),
     ("quit", Action::Disconnect),
     ("capture", Action::Capture),
     ("mouse_mode", Action::MouseMode),
+    ("mouse_mode_lock", Action::MouseModeLock),
     ("overlay", Action::Overlay),
     ("send_clipboard", Action::SendClipboard),
     ("fetch_clipboard", Action::FetchClipboard),

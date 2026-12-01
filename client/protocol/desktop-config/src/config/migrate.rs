@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use super::{DEADZONE, DISPLAY_SCALES, MIC_GAIN, MIC_GAIN_STEP, RENDER_SCALE, SHARP_COLOR_KEYS, Settings};
+use super::{DEADZONE, DISPLAY_SCALES, MIC_GAIN, MIC_GAIN_STEP, MouseMode, RENDER_SCALE, SHARP_COLOR_KEYS, Settings};
 
 pub(super) fn render_scale<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     Ok(u32::deserialize(deserializer)?.clamp(*RENDER_SCALE.start(), *RENDER_SCALE.end()))
@@ -15,7 +15,8 @@ pub(super) fn display_scale<'de, D: serde::Deserializer<'de>>(deserializer: D) -
 
 impl Settings {
     /// What every load does to settings saved by an earlier version. Idempotent: it needs no flags
-    /// but `auto_reconnect_default_on`'s and `real_vrr_default_on`'s.
+    /// but `auto_reconnect_default_on`'s, `real_vrr_default_on`'s and
+    /// `mouse_mode_automatic_default_on`'s.
     pub(crate) fn migrate(&mut self) {
         // Turns Recover interrupted streams on once in settings saved before it became the default.
         if !self.auto_reconnect_default_on {
@@ -24,6 +25,14 @@ impl Settings {
         // The same for Real VRR: its off was the old default, not a choice.
         if !self.real_vrr_default_on {
             (self.present_at_host_times, self.real_vrr_default_on) = (true, true);
+        }
+        // Captured was the default before Automatic: a saved Captured becomes Automatic once.
+        // Desktop pointer stays, and so does a PC's, game's or profile's own mouse mode.
+        if !self.mouse_mode_automatic_default_on {
+            if self.mouse_mode == MouseMode::Capture {
+                self.mouse_mode = MouseMode::Automatic;
+            }
+            self.mouse_mode_automatic_default_on = true;
         }
         // The old default 100 % becomes Auto once; after that, a chosen 100 % stays.
         if !self.ui_zoom_auto_migrated {

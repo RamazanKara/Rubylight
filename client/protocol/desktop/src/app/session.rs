@@ -668,6 +668,8 @@ impl App {
         };
         streaming.follow_text_field(window);
         streaming.follow_fullscreen(window);
+        // Automatic mouse mode: the PC's cursor states the notices brought, with the window.
+        streaming.follow_mouse(window);
         streaming.follow_curtain(window, &mut self.pads);
         #[cfg(windows)]
         streaming.follow_tab_chord(window);

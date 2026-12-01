@@ -17,6 +17,8 @@ mod mic_dsp;
 #[cfg(windows)]
 mod voice_capture;
 mod cursor;
+mod mouse_mode;
+mod automatic_mouse;
 pub mod direct_motion;
 mod system_keys;
 mod bitrate;
@@ -551,7 +553,11 @@ pub struct Streaming {
     captured: bool,
     /// Whether the window was full screen at the last pass (`follow_fullscreen`).
     fullscreen: bool,
+    /// Absolute input (Desktop pointer); in automatic mouse mode, its decision as applied.
     absolute: bool,
+    /// Automatic mouse mode, with its setting on and a PC that reports its cursor's state
+    /// (`automatic_mouse.rs`); None keeps Captured, or Desktop pointer, as before.
+    mouse_auto: Option<mouse_mode::AutoMouse>,
     /// Captured motion sent from the thread that reads the mouse.
     pub direct_motion: direct_motion::DirectMotion,
     /// Wi-Fi in media streaming mode for the stream.

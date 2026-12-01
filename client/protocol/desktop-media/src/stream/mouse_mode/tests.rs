@@ -1,0 +1,532 @@
+//! Tests for the mouse mode's pure parts: the cursor request, the window and PC mapping both ways
+//! (letterboxed, on a 2x display), the echo of a warp, a lock taken before the PC's first state,
+//! the carried lock and the Mouse line.
+
+use super::*;
+use nightjar_policy::cursor_mode::echo_tolerance;
+
+fn ask() -> CursorAsk {
+    CursorAsk {
+        captured: true,
+        absolute: false,
+        setting: true,
+        host_shapes: true,
+        host_position: true,
+        sdl_cursor_shows: true,
+        kms_engaged: false,
+        automatic: false,
+    }
+}
+
+#[test]
+fn the_host_keeps_its_cursor_when_sdl_cannot_show_one() {
+    let desktop = CursorAsk {
+        absolute: true,
+        ..ask()
+    };
+    assert_eq!(
+        cursor_mode_asked(desktop),
+        CursorMode::OsCursor,
+        "Local cursor in Desktop pointer mode"
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            sdl_cursor_shows: false,
+            ..desktop
+        }),
+        CursorMode::Off,
+        "straight to the display on the GPU renderer"
+    );
+    assert_eq!(
+        cursor_mode_asked(ask()),
+        CursorMode::OverlaySprite,
+        "Captured mouse mode with 0x5542 position sync"
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            kms_engaged: true,
+            ..ask()
+        }),
+        CursorMode::Off,
+        "KMS direct scanout bypasses draw_overlay so host must keep cursor in video"
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            host_position: false,
+            ..ask()
+        }),
+        CursorMode::Off,
+        "Captured mouse mode on older host without 0x5542"
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            setting: false,
+            ..desktop
+        }),
+        CursorMode::Off,
+        "Local cursor off"
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            host_shapes: false,
+            ..desktop
+        }),
+        CursorMode::Off,
+        "a host without cursor shapes"
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            captured: false,
+            ..desktop
+        }),
+        CursorMode::Off,
+        "input not captured"
+    );
+}
+
+/// Automatic mode asks once for both of its modes, whichever input it has; where it cannot run,
+/// the request is the one its fallback (Captured, or a Desktop pointer toggled by hand) makes.
+#[test]
+fn automatic_mode_asks_for_its_state_in_both_modes_while_it_can_run() {
+    let automatic = CursorAsk {
+        automatic: true,
+        ..ask()
+    };
+    assert_eq!(cursor_mode_asked(automatic), CursorMode::Automatic);
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            absolute: true,
+            ..automatic
+        }),
+        CursorMode::Automatic,
+        "absolute input asks the same"
+    );
+    assert_eq!(automatic_blocked(automatic), None);
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            captured: false,
+            ..automatic
+        }),
+        CursorMode::Off,
+        "released: the PC draws its cursor"
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            setting: false,
+            ..automatic
+        }),
+        CursorMode::Off
+    );
+    assert_eq!(
+        automatic_blocked(CursorAsk {
+            setting: false,
+            ..automatic
+        }),
+        Some(Blocked::LocalCursorOff)
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            kms_engaged: true,
+            ..automatic
+        }),
+        CursorMode::Off,
+        "as Captured straight to the display"
+    );
+    assert_eq!(
+        automatic_blocked(CursorAsk {
+            kms_engaged: true,
+            ..automatic
+        }),
+        Some(Blocked::DirectScanout)
+    );
+    assert_eq!(
+        automatic_blocked(CursorAsk {
+            sdl_cursor_shows: false,
+            ..automatic
+        }),
+        Some(Blocked::DirectScanout)
+    );
+    assert_eq!(
+        cursor_mode_asked(CursorAsk {
+            host_position: false,
+            ..automatic
+        }),
+        CursorMode::Off
+    );
+    assert_eq!(
+        automatic_blocked(CursorAsk {
+            host_position: false,
+            ..automatic
+        }),
+        Some(Blocked::Pc)
+    );
+    assert_eq!(
+        automatic_blocked(ask()),
+        Some(Blocked::Pc),
+        "no state from this PC"
+    );
+}
+
+/// A 1920x1080 picture pillarboxed in a 2560x1080 window at 1 render pixel per unit: 320 units
+/// of bars each side.
+fn pillarboxed() -> PointerMap {
+    PointerMap {
+        rect: (320.0, 0.0, 1920.0, 1080.0),
+        density: 1.0,
+        window: (2560.0, 1080.0),
+        picture: (1920, 1080),
+    }
+}
+
+/// The same picture letterboxed on a 2x display: 1920x1200 window units, 3840x2400 render pixels.
+fn letterboxed_hidpi() -> PointerMap {
+    PointerMap {
+        rect: (0.0, 120.0, 3840.0, 2160.0),
+        density: 2.0,
+        window: (1920.0, 1200.0),
+        picture: (1920, 1080),
+    }
+}
+
+#[test]
+fn the_sent_position_is_normalized_as_the_pc_normalizes_its_own() {
+    assert_eq!(sent_norm((0, 0, 1920, 1080)), (0, 0));
+    assert_eq!(sent_norm((1919, 1079, 1920, 1080)), (65535, 65535));
+    assert_eq!(
+        sent_norm((960, 540, 1920, 1080)),
+        (
+            CursorPosition::normalize(960, 1920),
+            CursorPosition::normalize(540, 1080)
+        )
+    );
+    assert_eq!(sent_norm((5, 5, 0, 0)), (0, 0), "no reference size");
+    // What absolute_position sends, then what the PC would report for that pixel.
+    let map = pillarboxed();
+    assert_eq!(map.reference(320.0, 0.0), (0, 0, 1920, 1080));
+    assert_eq!(
+        map.reference(100.0, 2000.0),
+        (0, 1079, 1920, 1080),
+        "clamped into the picture"
+    );
+    assert_eq!(map.reference(1280.0, 540.0), (960, 540, 1920, 1080));
+    assert_eq!(sent_norm(map.reference(2239.0, 1079.0)), (65535, 65535));
+}
+
+#[test]
+fn the_local_pointer_counts_only_over_the_picture() {
+    let map = pillarboxed();
+    assert_eq!(map.local(100.0, 500.0), None, "over the left bar");
+    assert_eq!(map.local(2300.0, 500.0), None, "over the right bar");
+    assert_eq!(map.local(320.0, 0.0), Some((0, 0)));
+    assert_eq!(map.local(2239.0, 1079.0), Some((65535, 65535)));
+    assert_eq!(map.local(2240.0, 500.0), None, "just past the picture");
+    let hidpi = letterboxed_hidpi();
+    assert_eq!(hidpi.local(960.0, 30.0), None, "over the top bar");
+    assert_eq!(
+        hidpi.local(0.0, 60.0),
+        Some((0, 0)),
+        "window units are half the render pixels"
+    );
+    assert_eq!(hidpi.local(960.0, 1250.0), None, "past the window");
+    // Fill crops the picture: the part past the window is not under the pointer.
+    let filled = PointerMap {
+        rect: (-240.0, 0.0, 2400.0, 1350.0),
+        density: 1.0,
+        window: (1920.0, 1080.0),
+        picture: (1920, 1080),
+    };
+    assert!(filled.local(0.0, 1079.0).is_some());
+    assert_eq!(filled.local(-1.0, 10.0), None);
+}
+
+/// A warp to the PC's position puts the pointer where the next absolute position sends that
+/// position back, within the echo tolerance, letterboxed or not, on a 2x display too.
+#[test]
+fn a_warp_lands_where_the_pc_reported_its_cursor() {
+    for map in [pillarboxed(), letterboxed_hidpi()] {
+        let tolerance = echo_tolerance(map.picture, map.stream_pixels_per_unit());
+        for norm in [
+            (0, 0),
+            (65535, 65535),
+            (32768, 16384),
+            (12345, 54321),
+            (1, 65534),
+        ] {
+            let (x, y) = map.window_point(norm);
+            assert_eq!(
+                (x.fract(), y.fract()),
+                (0.0, 0.0),
+                "whole window units: {x} {y}"
+            );
+            let back = map.local(x, y).expect("over the picture");
+            assert!(
+                back.0.abs_diff(norm.0) <= tolerance.0 && back.1.abs_diff(norm.1) <= tolerance.1,
+                "{norm:?} -> ({x}, {y}) -> {back:?} within {tolerance:?} in {map:?}"
+            );
+        }
+    }
+    let map = pillarboxed();
+    assert_eq!(map.window_point((0, 0)), (320.0, 0.0));
+    assert_eq!(map.window_point((65535, 65535)), (2239.0, 1079.0));
+    let hidpi = letterboxed_hidpi();
+    assert_eq!(hidpi.window_point((0, 0)), (0.0, 60.0));
+    assert_eq!(hidpi.window_point((65535, 65535)), (1919.0, 1139.0));
+    assert_eq!(
+        hidpi.stream_pixels_per_unit(),
+        1.0,
+        "1920 stream pixels over 1920 window units"
+    );
+    assert_eq!(pillarboxed().stream_pixels_per_unit(), 1.0);
+}
+
+#[test]
+fn a_clip_maps_to_a_window_rect_inside_the_picture() {
+    let map = pillarboxed();
+    // The middle half of the picture: stream pixels 480..=1439 by 270..=809.
+    let norm = |px: i32, extent: u32| CursorPosition::normalize(px, extent);
+    let clip = [
+        norm(480, 1920),
+        norm(270, 1080),
+        norm(1439, 1920),
+        norm(809, 1080),
+    ];
+    assert_eq!(map.confinement(clip), (800, 270, 960, 540));
+    assert_eq!(
+        map.confinement([0, 0, 65535, 65535]),
+        (320, 0, 1920, 1080),
+        "the whole picture, never its bars"
+    );
+    assert_eq!(
+        map.confinement([32768, 32768, 32768, 32768]).2,
+        1,
+        "a point is one unit wide"
+    );
+    let hidpi = letterboxed_hidpi();
+    assert_eq!(hidpi.confinement([0, 0, 65535, 65535]), (0, 60, 1920, 1080));
+}
+
+#[test]
+fn only_the_motion_right_after_a_warp_can_be_its_own() {
+    let mut auto = AutoMouse::new((1920, 1080), None);
+    assert!(!auto.take_warp_echo((10.0, 10.0)), "no warp");
+    auto.warp_echo = Some((100.0, 200.0));
+    assert!(auto.take_warp_echo((100.4, 199.0)));
+    assert!(!auto.take_warp_echo((100.0, 200.0)), "taken once");
+    auto.warp_echo = Some((100.0, 200.0));
+    assert!(
+        !auto.take_warp_echo((140.0, 200.0)),
+        "the player moved first"
+    );
+    assert_eq!(
+        auto.warp_echo, None,
+        "and the warp's motion is no longer looked for"
+    );
+    assert!(is_warp_echo((0.0, 0.0), (1.5, -1.5)) && !is_warp_echo((0.0, 0.0), (1.6, 0.0)));
+}
+
+#[test]
+fn a_reconnect_of_the_same_game_keeps_the_lock_and_nothing_else_does() {
+    let auto = AutoMouse::new((1920, 1080), Some(Mode::Relative));
+    assert_eq!(auto.policy.locked(), Some(Mode::Relative));
+    carry_lock(7, 3, Some(Mode::Absolute));
+    assert_eq!(
+        take_carried_lock(7, 3, false),
+        None,
+        "a new stream, not a reconnect"
+    );
+    assert_eq!(
+        take_carried_lock(7, 3, true),
+        None,
+        "taken by the start before"
+    );
+    carry_lock(7, 3, Some(Mode::Absolute));
+    assert_eq!(take_carried_lock(8, 3, true), None, "another PC");
+    carry_lock(7, 3, Some(Mode::Absolute));
+    assert_eq!(take_carried_lock(7, 3, true), Some(Mode::Absolute));
+    carry_lock(7, 3, None);
+    assert_eq!(take_carried_lock(7, 3, true), None);
+}
+
+#[test]
+fn states_wait_for_the_pass_in_order_and_bounded() {
+    let mut auto = AutoMouse::new((1920, 1080), None);
+    for seq in 0..(PENDING_STATES as u32 + 5) {
+        auto.heard(CursorState {
+            visible: true,
+            composited: false,
+            x_norm: 1,
+            y_norm: 2,
+            clip: None,
+            seq,
+        });
+    }
+    assert_eq!(auto.pending.len(), PENDING_STATES);
+    assert_eq!(
+        auto.pending.first().map(|s| s.seq),
+        Some(5),
+        "the oldest go first"
+    );
+    let state = CursorState {
+        visible: true,
+        composited: true,
+        x_norm: 9,
+        y_norm: 8,
+        clip: Some([1, 2, 3, 4]),
+        seq: 1,
+    };
+    assert_eq!(
+        host_state(&state),
+        HostState {
+            visible: true,
+            composited: true,
+            x_norm: 9,
+            y_norm: 8,
+            clip: Some([1, 2, 3, 4])
+        }
+    );
+}
+
+#[test]
+fn the_mouse_line_names_the_mode_and_why() {
+    let decision = |mode, source| Decision {
+        mode,
+        source,
+        next_update_ms: None,
+    };
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(Decision::FALLBACK)),
+        "captured (waiting for the PC)"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(decision(
+            Mode::Absolute,
+            Source::Automatic
+        ))),
+        "automatic, desktop pointer"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(decision(
+            Mode::Relative,
+            Source::Automatic
+        ))),
+        "automatic, captured"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(decision(
+            Mode::Absolute,
+            Source::Locked
+        ))),
+        "desktop pointer (locked)"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(decision(
+            Mode::Relative,
+            Source::Locked
+        ))),
+        "captured (locked)"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Plain {
+            absolute: false,
+            why: Blocked::Pc
+        }),
+        "captured (this PC can't switch it)"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Plain {
+            absolute: false,
+            why: Blocked::LocalCursorOff
+        }),
+        "captured (Local cursor is off)"
+    );
+    // Locked with the hotkey before the PC's first state: the lock, not the wait.
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(effective(
+            Decision::FALLBACK,
+            Some(Mode::Absolute)
+        ))),
+        "desktop pointer (locked)"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(effective(
+            Decision::FALLBACK,
+            Some(Mode::Relative)
+        ))),
+        "captured (locked)"
+    );
+}
+
+/// The mouse mode hotkey before the PC's first state locks the other mode: input takes it at
+/// once, and the policy keeps it as a lock, so automatic mode engages locked when the state
+/// comes and the lock hotkey then unlocks it as usual.
+#[test]
+fn a_lock_before_the_first_state_holds_now_and_once_the_state_comes() {
+    let locked = |mode| Decision {
+        mode,
+        source: Source::Locked,
+        next_update_ms: None,
+    };
+    assert_eq!(
+        effective(Decision::FALLBACK, None),
+        Decision::FALLBACK,
+        "Captured, waiting"
+    );
+    assert_eq!(
+        effective(Decision::FALLBACK, Some(Mode::Absolute)),
+        locked(Mode::Absolute)
+    );
+    assert_eq!(
+        effective(Decision::FALLBACK, Some(Mode::Relative)),
+        locked(Mode::Relative)
+    );
+    let running = Decision {
+        mode: Mode::Relative,
+        source: Source::Automatic,
+        next_update_ms: Some(5),
+    };
+    assert_eq!(
+        effective(running, None),
+        running,
+        "a running decision stays as it is"
+    );
+
+    // The desktop's M before any state: the other of the input now (Captured), as a lock.
+    let mut auto = AutoMouse::new((1920, 1080), None);
+    assert_eq!(
+        auto.policy.flip_and_lock(0),
+        None,
+        "the policy has no mode to flip yet"
+    );
+    auto.policy.restore_lock(Some(Mode::Absolute));
+    assert_eq!(auto.policy.decision(), Decision::FALLBACK);
+    assert_eq!(
+        effective(auto.policy.decision(), auto.policy.locked()),
+        locked(Mode::Absolute)
+    );
+    // The PC's first state says its cursor is hidden: the lock holds, automatic mode engaged.
+    let hidden = HostState {
+        visible: false,
+        composited: false,
+        x_norm: 100,
+        y_norm: 100,
+        clip: None,
+    };
+    auto.policy.on_state(10, hidden, None, (200, 200));
+    assert_eq!(auto.policy.decision().mode, Mode::Absolute);
+    assert_eq!(auto.policy.decision().source, Source::Locked);
+    // The lock hotkey returns to automatic: a hidden cursor wants relative input on the next
+    // motion, as ever.
+    let unlocked = auto.policy.toggle_lock(20).expect("automatic mode runs");
+    assert_eq!(
+        (unlocked.mode, unlocked.source),
+        (Mode::Absolute, Source::Automatic)
+    );
+    assert!(auto.policy.awaiting_relative(20));
+    // Input released keeps the lock for the capture after it.
+    auto.policy.restore_lock(Some(Mode::Relative));
+    auto.policy.set_unavailable(30);
+    assert_eq!(
+        effective(auto.policy.decision(), auto.policy.locked()),
+        locked(Mode::Relative)
+    );
+}

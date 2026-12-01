@@ -326,6 +326,12 @@ pub struct Settings {
     /// are switched once; a choice made after that is kept.
     #[serde(default)]
     pub real_vrr_default_on: bool,
+    /// The once-only switch of `mouse_mode` from Captured to Automatic has run (Android's
+    /// `list_mouse_mode` is a new key instead). Missing from files written before it, so a saved
+    /// Captured, the old default rather than a choice, becomes Automatic once; a choice made
+    /// after that is kept.
+    #[serde(default)]
+    pub mouse_mode_automatic_default_on: bool,
     /// The once-only look at the PCs' and games' own settings has run: before 4.1.1, pressing A
     /// on an inherited row pinned its value for the whole PC, and a pin can't be told apart from
     /// a choice (`Launcher::show_kept_settings_once`). Missing from files written before it.

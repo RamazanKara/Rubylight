@@ -402,6 +402,7 @@ pub(super) fn session_config(
         frame_warp: None,
         // Set by the caller from the host's CursorShapeVersion once serverinfo is known.
         cursor_shape_large: false,
+        cursor_state: false,
     }
 }
 

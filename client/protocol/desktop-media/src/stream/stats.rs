@@ -355,6 +355,11 @@ impl Streaming {
         if let Some(line) = &frame_warp_line {
             lines.push(("Frame Warp".into(), line.clone()));
         }
+        // With the Automatic mouse mode setting: the mode it is in, locked, or why it is not.
+        let mouse_line = self.mouse_overlay_line();
+        if let Some(line) = mouse_line {
+            lines.push(("Mouse".into(), line.into()));
+        }
         lines.extend(host_lines(&w));
         if w.latency_n > 0 {
             lines.push((
@@ -421,6 +426,7 @@ impl Streaming {
         lines.extend(overlay::wire(&measures));
         let mut statistics = overlay::statistics(&lines[0].1, &measures);
         statistics.extend(frame_warp_line.map(|line| ("Frame Warp".to_owned(), line)));
+        statistics.extend(mouse_line.map(|line| ("Mouse".to_owned(), line.to_owned())));
         let now_ms = self.started.elapsed().as_millis() as u64;
         let wanted = self.overlay_visible && self.overlay_mode != OverlayMode::Compact && self.facts.role != AppRole::InputOnly;
         if let Some(generation) = self.hardware_poll.due(now_ms, wanted) {

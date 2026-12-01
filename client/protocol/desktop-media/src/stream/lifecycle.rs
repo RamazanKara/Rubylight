@@ -256,6 +256,13 @@ impl Streaming {
             presenter
         });
         phase::reset_display_timing();
+        let mouse_auto =
+            Self::automatic_mouse_for(&settings, &facts, &connecting.plan, connecting.host_id);
+        // A reconnect of a stream locked to the desktop pointer starts in it.
+        let absolute = settings.mouse_mode == MouseMode::Absolute
+            || mouse_auto.as_ref().is_some_and(|auto| {
+                auto.policy.locked() == Some(nightjar_policy::cursor_mode::Mode::Absolute)
+            });
         let reconnect_recovery = connecting.plan.recovery.is_some();
         let dvr = facts.stream_dvr.then(dvr::Dvr::default);
         let party_audio =
@@ -379,7 +386,8 @@ impl Streaming {
             network_moved: false,
             retry_now: false,
             host_id: connecting.host_id,
-            absolute: settings.mouse_mode == MouseMode::Absolute,
+            absolute,
+            mouse_auto,
             settings,
             microphone,
             cursor: cursor::Cursor::default(),

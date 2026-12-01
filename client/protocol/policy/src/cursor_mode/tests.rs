@@ -388,6 +388,31 @@ fn the_clients_own_positions_are_not_followed() {
     );
 }
 
+/// Taking the mouse back after the stream lost focus: the client sends where its pointer is
+/// before the PC's first state, which still has the PC's cursor where it was. Neither that state
+/// nor the echoes of what the client sent around it are moves to follow, even when the pointer
+/// moves on before they come back.
+#[test]
+fn positions_sent_before_the_first_state_are_echoes() {
+    let mut m = automatic();
+    m.set_unavailable(10);
+    m.note_sent(20000, 20000);
+    assert_eq!(
+        m.on_state(20, visible(50000, 30000), Some((20000, 20000)), TOL),
+        None,
+        "the first state is where the PC's cursor was"
+    );
+    assert_eq!(m.decision().mode, Mode::Absolute);
+    m.note_sent(21000, 20000);
+    let local = Some((21000, 20000));
+    assert_eq!(
+        m.on_state(30, visible(20000, 20000), local, TOL),
+        None,
+        "a position sent before the first state is an echo"
+    );
+    assert_eq!(m.on_state(40, visible(21000, 20000), local, TOL), None, "in sync");
+}
+
 #[test]
 fn the_controller_mouse_is_followed_and_never_switches() {
     // The controller mouse sends relative packets: the host cursor moves with no client

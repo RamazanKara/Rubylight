@@ -166,7 +166,7 @@ impl Streaming {
         let now = recovery::now_ms();
         let Some((decision, awaiting)) = self.mouse_auto.as_ref().map(|auto| {
             (
-                mouse_mode::effective(auto.policy.decision(), auto.policy.locked()),
+                mouse_mode::effective(auto.policy.decision(), auto.policy.locked(), auto.resume),
                 auto.policy.awaiting_relative(now),
             )
         }) else {
@@ -420,15 +420,44 @@ impl Streaming {
     }
 
     /// The automatic request went off (capture released, focus lost, the picture's path): the
-    /// locked mode, else Captured, until it is on again and a state comes.
+    /// locked mode, else the mode it had when the player released the mouse, else Captured,
+    /// until it is on again and a state comes.
     pub(super) fn automatic_mouse_ended(&mut self) {
+        let released = !self.captured;
         let Some(auto) = self.mouse_auto.as_mut() else {
             return;
         };
+        let last = auto.policy.decision().mode;
         auto.policy.set_unavailable(recovery::now_ms());
         auto.pending.clear();
         auto.warp_echo = None;
-        self.absolute = auto.policy.locked() == Some(Mode::Absolute);
+        auto.resume = mouse_mode::resume_mode(released, last);
+        self.absolute =
+            mouse_mode::effective(auto.policy.decision(), auto.policy.locked(), auto.resume).mode
+                == Mode::Absolute;
+    }
+
+    /// Taking the mouse back in desktop pointer (automatic mode's request on, before the PC's
+    /// first state): the PC's cursor goes to where the pointer is, so the first click lands
+    /// there and the pointer never jumps to where the PC's cursor was left.
+    pub(super) fn pointer_to_pc(&mut self, window: *mut SDL_Window) {
+        if !self.cursor.automatic || !self.captured || !self.focused || !self.absolute {
+            return;
+        }
+        // SAFETY: a live window.
+        let renderer = unsafe { SDL_GetRenderer(window) };
+        if renderer.is_null() {
+            return;
+        }
+        // SAFETY: SDL's mouse state, on the main thread.
+        let (x, y, over) = unsafe {
+            let (mut x, mut y) = (0.0, 0.0);
+            SDL_GetMouseState(&mut x, &mut y);
+            (x, y, SDL_GetMouseFocus() == window)
+        };
+        if over && self.pointer_map(window, renderer).local(x, y).is_some() {
+            self.absolute_position(x, y, window, renderer);
+        }
     }
 
     /// What the automatic request saw blocking it, for the overlay.
@@ -459,6 +488,7 @@ impl Streaming {
             Some(auto) if self.cursor.automatic => MouseLine::Automatic(mouse_mode::effective(
                 auto.policy.decision(),
                 auto.policy.locked(),
+                auto.resume,
             )),
             Some(AutoMouse {
                 blocked: Some(why), ..
@@ -466,10 +496,12 @@ impl Streaming {
                 absolute: self.absolute,
                 why: *why,
             },
-            // Released: it starts again with the capture, in the locked mode if any.
+            // Released: it starts again with the capture, in the locked mode if any, else the
+            // mode it had.
             Some(auto) => MouseLine::Automatic(mouse_mode::effective(
                 Decision::FALLBACK,
                 auto.policy.locked(),
+                auto.resume,
             )),
         };
         Some(mouse_mode::mouse_line(line))

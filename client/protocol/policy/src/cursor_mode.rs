@@ -286,7 +286,9 @@ pub enum Classified {
 /// The absolute positions the client sent, normalized like the wire (`0..=65535`), so a report
 /// of one of them coming back is not taken for a move of the host's own. No time window: once
 /// a report matches an entry, every older entry is dropped, since input is applied in order and
-/// the capture reports the newest position. Cleared on every mode switch and followed host move.
+/// the capture reports the newest position. Cleared when relative input starts or ends, when a
+/// session ends, and on a followed host move: positions sent in absolute input before the host's
+/// first state (taking the mouse back) are still on their way.
 #[derive(Clone, Debug, Default)]
 pub struct Echoes {
     sent: VecDeque<(u16, u16)>,
@@ -430,21 +432,26 @@ impl AutomaticMouse {
         if state.visible && !state.composited {
             let position = (state.x_norm, state.y_norm);
             if self.echoes.classify(position, local, tolerance) == Classified::HostMove {
-                self.echoes.clear();
                 self.policy.note_host_position(
                     now_ms,
                     to_pixels(state.x_norm, self.picture.0),
                     to_pixels(state.y_norm, self.picture.1),
                 );
                 // Not while a switch to relative is pending: the warp's own motion would be
-                // the first motion, sending the warp distance to the game.
+                // the first motion, sending the warp distance to the game. Nor on the first
+                // state (still Fallback here): there is no absolute input to follow yet.
                 follow = (self.decision.mode == Mode::Absolute
                     && !self.policy.awaiting_relative(now_ms))
                 .then_some(position);
             }
         }
         self.update(now_ms);
-        follow.filter(|_| self.decision.mode == Mode::Absolute)
+        let follow = follow.filter(|_| self.decision.mode == Mode::Absolute);
+        if follow.is_some() {
+            // The local cursor goes where the host put its own: what it sent before is behind.
+            self.echoes.clear();
+        }
+        follow
     }
 
     /// Local mouse motion (not the controller mouse). True when the mode switches before this
@@ -457,9 +464,11 @@ impl AutomaticMouse {
         self.update(now_ms).mode != before
     }
 
-    /// An absolute position the client queued, normalized like the wire.
+    /// An absolute position the client queued, normalized like the wire: in absolute input, and
+    /// before the host's first state when the client is in absolute input already (a lock, or
+    /// taking the mouse back in the mode it had).
     pub fn note_sent(&mut self, x_norm: u16, y_norm: u16) {
-        if self.decision.mode == Mode::Absolute {
+        if self.decision.mode != Mode::Relative {
             self.echoes.note_sent(x_norm, y_norm);
         }
     }
@@ -511,7 +520,9 @@ impl AutomaticMouse {
     pub fn update(&mut self, now_ms: u64) -> Decision {
         let before = self.decision.mode;
         self.decision = self.policy.update(now_ms);
-        if self.decision.mode != before {
+        // Relative input sends no positions, so its start and end leave none in flight; leaving
+        // Fallback for absolute input keeps those sent while waiting for the first state.
+        if (self.decision.mode == Mode::Relative) != (before == Mode::Relative) {
             self.echoes.clear();
         }
         self.decision

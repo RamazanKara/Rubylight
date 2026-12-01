@@ -255,6 +255,9 @@ pub(super) struct AutoMouse {
     pub confined: Option<(i32, i32, i32, i32)>,
     /// What kept the automatic request off when it was last asked, for the overlay.
     pub blocked: Option<Blocked>,
+    /// The mode input stays in until the PC's next first state, after the player released the
+    /// mouse ([`resume_mode`]); None falls back to Captured.
+    pub resume: Option<Mode>,
 }
 
 /// States held for one pass at most; more means the loop is not applying them.
@@ -271,6 +274,7 @@ impl AutoMouse {
             warp_echo: None,
             confined: None,
             blocked: None,
+            resume: None,
         }
     }
 
@@ -292,16 +296,35 @@ impl AutoMouse {
 
 /// The mode automatic mouse mode puts input in: its decision, or before the PC's first state
 /// (and while input is released) the mode the player locked with the mouse mode hotkey, which
-/// takes effect at once and holds when the state comes; Fallback (Captured) without a lock.
-pub(super) fn effective(decision: Decision, locked: Option<Mode>) -> Decision {
-    match (decision.mode, locked) {
-        (Mode::Fallback, Some(mode @ (Mode::Absolute | Mode::Relative))) => Decision {
+/// takes effect at once and holds when the state comes; else the mode it had when the player
+/// released the mouse (`resume`); Fallback (Captured) without either.
+pub(super) fn effective(
+    decision: Decision,
+    locked: Option<Mode>,
+    resume: Option<Mode>,
+) -> Decision {
+    match (decision.mode, locked, resume) {
+        (Mode::Fallback, Some(mode @ (Mode::Absolute | Mode::Relative)), _) => Decision {
             mode,
             source: Source::Locked,
             next_update_ms: None,
         },
+        (Mode::Fallback, None, Some(mode @ (Mode::Absolute | Mode::Relative))) => Decision {
+            mode,
+            source: Source::Automatic,
+            next_update_ms: None,
+        },
         _ => decision,
     }
+}
+
+/// The mode input keeps once automatic mode's request goes off (`last`: its decision then). The
+/// player releasing the mouse (focus lost, the capture chord, the menu) keeps the mode automatic
+/// mode had chosen, so taking the mouse back neither starts relative input nor moves the
+/// pointer: in desktop pointer, the PC's cursor comes to the pointer instead. Anything else (the
+/// picture's path blocking it) falls back to Captured.
+pub(super) fn resume_mode(released: bool, last: Mode) -> Option<Mode> {
+    (released && last != Mode::Fallback).then_some(last)
 }
 
 /// What the overlay's Mouse line says, with the Automatic setting on.

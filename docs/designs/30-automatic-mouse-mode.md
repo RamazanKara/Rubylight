@@ -135,13 +135,13 @@ In automatic mode the client sends one enable for the whole stream, with bits 0 
 
 `0x5542` reports every move of the PC's cursor, including the ones the client caused with its own absolute input. The client tells them apart itself, so the host stays a plain reporter and the client stays host-neutral.
 
-- **History.** The client records each absolute position it queues, normalized the way the wire normalizes positions. The history holds up to 256 entries. It is cleared on every mode switch and every followed host move.
+- **History.** The client records each absolute position it queues, normalized the way the wire normalizes positions, including those it queues in absolute input before the host's first state (a lock, or taking the mouse back in desktop pointer). The history holds up to 256 entries. It is cleared when relative input starts or ends, when the session ends, and on every followed host move.
   - It has **no time window**. Instead, when a report matches entry *k*, every entry older than *k* is dropped. Input is applied in order and the capture reports the newest position, so an older position can never come back.
   - Count alone covers any round trip: a 1000 Hz mouse sends fewer than 256 positions in 250 ms, and the queue coalesces further.
 - **Classification of a visible, not `COMPOSITED` state report R.**
   1. R is within tolerance of the local cursor: the two are in sync, and nothing happens.
   2. R is within tolerance of a history entry: it is the echo of a position still in flight. It is ignored and the history is pruned.
-  3. Otherwise R is a **host move**. The local cursor follows it (in absolute mode, focused, cursor over the video, no switch pending), recentring detection hears it, and the history is cleared.
+  3. Otherwise R is a **host move**. Recentring detection hears it. The local cursor follows it (in absolute mode, focused, cursor over the video, no switch pending, never the first state), and only a followed move clears the history.
 - **Tolerance.** The larger of:
   - 3 stream pixels,
   - 0.25 % of the picture's longer side, or
@@ -214,7 +214,7 @@ In automatic mode the sprite hides on the state at once, with no `HIDE_DELAY`. W
 | Case | Behaviour |
 | --- | --- |
 | Start, resume, auto-reconnect | Enable with bit 1, then the first state both ways, and the client takes it as is. A lock survives an automatic reconnect. |
-| Focus lost / capture released (Z, menu) | As today: `set_capture(false)` disables the session and the host draws the cursor into the video. Automatic mode is unavailable until recapture, which re-enables and resyncs. No warps while unfocused. |
+| Focus lost / capture released (Z, menu) | As today: `set_capture(false)` disables the session and the host draws the cursor into the video. Automatic mode is unavailable until recapture, which re-enables and resyncs. No warps while unfocused. Input keeps the mode automatic mode had (a lock wins), so taking the mouse back in desktop pointer neither starts relative input nor warps the pointer: the client sends the pointer's position first, and the host's first state, still at the old place, is never followed. Without a mode yet, or when the picture's path blocks automatic mode, it falls back to Captured. |
 | Host display switch (Ctrl+Alt+Shift+F1–F12) | `follow_output` also marks the state dirty, so the clip is remapped to the new display and sent both ways. |
 | Capture restart | No frames are noted and the state holds. The next frame or control pass refreshes it. |
 | Secure desktop / UAC | If `GetCursorInfo` or `GetClipCursor` fail (input desktop not joined), the last values are kept. The frame path still reports what Desktop Duplication sees. |

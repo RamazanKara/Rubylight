@@ -443,14 +443,16 @@ fn the_mouse_line_names_the_mode_and_why() {
     assert_eq!(
         mouse_line(MouseLine::Automatic(effective(
             Decision::FALLBACK,
-            Some(Mode::Absolute)
+            Some(Mode::Absolute),
+            None
         ))),
         "desktop pointer (locked)"
     );
     assert_eq!(
         mouse_line(MouseLine::Automatic(effective(
             Decision::FALLBACK,
-            Some(Mode::Relative)
+            Some(Mode::Relative),
+            None
         ))),
         "captured (locked)"
     );
@@ -467,16 +469,16 @@ fn a_lock_before_the_first_state_holds_now_and_once_the_state_comes() {
         next_update_ms: None,
     };
     assert_eq!(
-        effective(Decision::FALLBACK, None),
+        effective(Decision::FALLBACK, None, None),
         Decision::FALLBACK,
         "Captured, waiting"
     );
     assert_eq!(
-        effective(Decision::FALLBACK, Some(Mode::Absolute)),
+        effective(Decision::FALLBACK, Some(Mode::Absolute), None),
         locked(Mode::Absolute)
     );
     assert_eq!(
-        effective(Decision::FALLBACK, Some(Mode::Relative)),
+        effective(Decision::FALLBACK, Some(Mode::Relative), None),
         locked(Mode::Relative)
     );
     let running = Decision {
@@ -485,7 +487,7 @@ fn a_lock_before_the_first_state_holds_now_and_once_the_state_comes() {
         next_update_ms: Some(5),
     };
     assert_eq!(
-        effective(running, None),
+        effective(running, None, None),
         running,
         "a running decision stays as it is"
     );
@@ -500,7 +502,7 @@ fn a_lock_before_the_first_state_holds_now_and_once_the_state_comes() {
     auto.policy.restore_lock(Some(Mode::Absolute));
     assert_eq!(auto.policy.decision(), Decision::FALLBACK);
     assert_eq!(
-        effective(auto.policy.decision(), auto.policy.locked()),
+        effective(auto.policy.decision(), auto.policy.locked(), auto.resume),
         locked(Mode::Absolute)
     );
     // The PC's first state says its cursor is hidden: the lock holds, automatic mode engaged.
@@ -526,7 +528,71 @@ fn a_lock_before_the_first_state_holds_now_and_once_the_state_comes() {
     auto.policy.restore_lock(Some(Mode::Relative));
     auto.policy.set_unavailable(30);
     assert_eq!(
-        effective(auto.policy.decision(), auto.policy.locked()),
+        effective(auto.policy.decision(), auto.policy.locked(), auto.resume),
         locked(Mode::Relative)
+    );
+}
+
+/// Clicking another window and then the stream again: releasing the mouse in desktop pointer
+/// keeps desktop pointer, so taking it back neither starts relative input nor warps the pointer to
+/// where the PC's cursor was left. The pointer's position goes to the PC first, and the PC's first
+/// state, still at the old place, is not followed.
+#[test]
+fn a_released_desktop_pointer_comes_back_where_the_pointer_is() {
+    assert_eq!(resume_mode(true, Mode::Absolute), Some(Mode::Absolute));
+    assert_eq!(
+        resume_mode(true, Mode::Relative),
+        Some(Mode::Relative),
+        "a game's capture comes back as capture"
+    );
+    assert_eq!(resume_mode(true, Mode::Fallback), None, "nothing chosen yet: Captured");
+    assert_eq!(
+        resume_mode(false, Mode::Absolute),
+        None,
+        "the picture's path blocks it: Captured"
+    );
+
+    let state = |x_norm, y_norm| HostState {
+        visible: true,
+        composited: false,
+        x_norm,
+        y_norm,
+        clip: None,
+    };
+    let tolerance = (200, 200);
+    let mut auto = AutoMouse::new((1920, 1080), None);
+    auto.policy.on_state(0, state(32768, 32768), None, tolerance);
+    assert_eq!(auto.policy.decision().mode, Mode::Absolute);
+    // Focus goes to another window: the request goes off.
+    let last = auto.policy.decision().mode;
+    auto.policy.set_unavailable(10);
+    auto.resume = resume_mode(true, last);
+    let waiting = effective(auto.policy.decision(), auto.policy.locked(), auto.resume);
+    assert_eq!(
+        (waiting.mode, waiting.source),
+        (Mode::Absolute, Source::Automatic),
+        "desktop pointer while it waits for the PC"
+    );
+    assert_eq!(
+        mouse_line(MouseLine::Automatic(waiting)),
+        "automatic, desktop pointer"
+    );
+    // A click on the stream elsewhere: the pointer's position goes to the PC first.
+    auto.policy.note_sent(10000, 50000);
+    let pointer = Some((10000, 50000));
+    assert_eq!(
+        auto.policy.on_state(20, state(65535, 32768), pointer, tolerance),
+        None,
+        "where the PC's cursor was left is not followed"
+    );
+    assert_eq!(
+        effective(auto.policy.decision(), auto.policy.locked(), auto.resume).mode,
+        Mode::Absolute,
+        "still desktop pointer: no switch, so no warp"
+    );
+    assert_eq!(
+        auto.policy.on_state(30, state(10000, 50000), pointer, tolerance),
+        None,
+        "the PC's cursor came to the pointer"
     );
 }

@@ -451,7 +451,7 @@ impl Streaming {
     /// The window point `(x, y)` as the PC's absolute position: in the picture's displayed
     /// rectangle, clamped into it (`mouse_mode::PointerMap::reference`). Automatic mouse mode
     /// keeps it, normalized as the PC reports its cursor, to know its echo.
-    fn absolute_position(&mut self, x: f32, y: f32, window: *mut SDL_Window, renderer: *mut SDL_Renderer) {
+    pub(super) fn absolute_position(&mut self, x: f32, y: f32, window: *mut SDL_Window, renderer: *mut SDL_Renderer) {
         let sent @ (rx, ry, sw, sh) = self.pointer_map(window, renderer).reference(x, y);
         let queued = self.session.input(|q| q.send_mouse_position(rx, ry, sw, sh).is_ok());
         if let Some(auto) = self.mouse_auto.as_mut().filter(|_| queued) {

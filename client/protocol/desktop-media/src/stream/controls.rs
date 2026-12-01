@@ -518,6 +518,10 @@ impl Streaming {
         // Automatic mouse mode: its confinement goes with the capture, and its cursors follow.
         self.sync_confinement(window);
         self.sync_automatic_cursor();
+        if on {
+            // Taken back in desktop pointer: the PC's cursor comes to the pointer.
+            self.pointer_to_pc(window);
+        }
     }
 
     pub fn raise_all_keys(&mut self) {

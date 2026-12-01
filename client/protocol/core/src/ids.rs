@@ -81,7 +81,7 @@ pub const CONTROL_IDS: &[(u16, &str)] = &[
     (cursor_shape::CURSOR_SHAPE_MESSAGE_TYPE, "cursor shape"),
     (
         cursor_shape::CURSOR_POSITION_MESSAGE_TYPE,
-        "cursor position",
+        "cursor position and state",
     ),
     (
         frame_warp::FRAME_WARP_REQUEST_MESSAGE_TYPE,

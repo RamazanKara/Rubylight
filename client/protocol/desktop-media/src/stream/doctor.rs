@@ -106,7 +106,7 @@ sudo sysctl -w net.core.rmem_max={}", &[&granted, &asked, &buffer.asked])
 /// the decoder slow on this device (#80: 3840x4320 at 100 fps, 200 to 400 ms behind).
 pub fn packed_hint(report: &Report, from_memory: Option<(i32, i32)>) -> Option<String> {
     let (width, height) = from_memory.filter(|_| report.findings.iter().any(|finding| matches!(finding, Finding::Decoder)))?;
-    Some(trf("Sharper colored text: this device copies each {}x{} picture through memory, and that takes longer than a frame at this frame rate. Turn Sharper colored text off, or lower the resolution or frame rate.", &[&width, &height]))
+    Some(trf("4:4:4 full color: this device copies each {}x{} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", &[&width, &height]))
 }
 
 /// A value of the evidence, or "no data yet".
@@ -446,7 +446,7 @@ mod tests {
         let (slow, quick) = (slow.report(7000), quick.report(7000));
         assert!(slow.findings.contains(&Finding::Decoder), "{:?}", slow.findings);
         let hint = packed_hint(&slow, Some((3840, 4320))).expect("named");
-        assert!(hint.starts_with("Sharper colored text: this device copies each 3840x4320 picture through memory"), "{hint}");
+        assert!(hint.starts_with("4:4:4 full color: this device copies each 3840x4320 frame through memory"), "{hint}");
         assert_eq!(packed_hint(&slow, None), None, "an unpacked stream has its own causes");
         assert_eq!(packed_hint(&quick, Some((3840, 4320))), None, "a decoder that keeps up says nothing");
         set(Lang::De);

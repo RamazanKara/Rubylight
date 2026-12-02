@@ -357,4 +357,38 @@ public class MediaCodecDolbyVisionTest {
             codec.release();
         }
     }
+
+    @Test
+    public void hungDolbyVisionDecoderAfterVendorKeyRetryFallsBackToBaseLayerInsteadOfGivingUp() throws IOException {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            MediaCodec codec = MediaCodec.createDecoderByType("video/avc");
+            MediaCodecDecoderRenderer renderer = streaming(activity.get(), codec);
+            // Simulate a DV decoder that already hung with vendor keys, rebuilt without them, and hung again at 0 frames.
+            String decoderKey = VendorKeyHangs.key(PROFILE_8, HdrFormatPolicy.MIME_DOLBY_VISION);
+            renderer.session.lowLatencyKeysDecoder = decoderKey;
+            renderer.hungKeys.put(decoderKey, new MediaCodecDecoderRenderer.HungKeys(
+                    java.util.Collections.singletonList("vendor.mtk.vdec.low-latency.mode=1"), false));
+            renderer.lowLatencyKeysVendor = java.util.Collections.emptyList();
+            renderer.framesOutAtHangReset = 0;
+            renderer.numFramesOut = 0;
+            renderer.hangResetTimeoutMs = 5000;
+
+            assertTrue("DV decoder should trigger one base-layer fallback reset instead of giving up",
+                    renderer.recovery.resetHungDecoder(2000));
+            assertTrue(renderer.dolbyVisionFailed);
+            assertEquals(-1, renderer.framesOutAtHangReset);
+            assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET, renderer.codecRecoveryType.get());
+
+            // Performing the queued recovery rebuilds onto the HEVC base layer decoder.
+            assertTrue(renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD));
+            assertFalse("base-layer recovery leaves Dolby Vision inactive", renderer.dolbyVisionActive);
+            assertNull(name(ReflectionHelpers.callInstanceMethod(renderer, "dolbyVisionDecoderForStream")));
+
+            // Once on the base layer, a subsequent hang after reset does give up normally (no infinite loop).
+            renderer.framesOutAtHangReset = 0;
+            assertFalse(renderer.recovery.resetHungDecoder(2000));
+            renderer.stopping = true;
+            codec.release();
+        }
+    }
 }

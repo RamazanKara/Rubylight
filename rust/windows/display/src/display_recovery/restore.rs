@@ -29,6 +29,14 @@ pub(super) fn restored_all(
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RecoverScope {
+    /// Skip live entries owned by this running process (only replay `stale` leftovers).
+    StaleOnlyIfOwned,
+    /// Replay every entry in the journal, even when this process owns the journal (`reset()`).
+    All,
+}
+
 /// Undo what an interrupted host changed. Every step is attempted even when
 /// an earlier one fails, and the failures are reported together. A display
 /// that is not connected now, such as a TV that was switched off, keeps its
@@ -37,18 +45,22 @@ pub(super) fn restored_all(
 /// stay changed. Failed per-display changes and arrangement restoration are
 /// kept for a later recovery as well.
 pub(super) fn recover(path: &Path) -> Result<()> {
-    // Switching to the active input desktop (Winlogon or Default) avoids
-    // Access Denied when restoring display HDR or modes across lock transitions.
-    crate::desktop::on_input_desktop(|| recover_inline(path))
+    recover_with_scope(path, RecoverScope::StaleOnlyIfOwned)
 }
 
-fn recover_inline(path: &Path) -> Result<()> {
+pub(super) fn recover_with_scope(path: &Path, scope: RecoverScope) -> Result<()> {
+    // Switching to the active input desktop (Winlogon or Default) avoids
+    // Access Denied when restoring display HDR or modes across lock transitions.
+    crate::desktop::on_input_desktop(|| recover_inline(path, scope))
+}
+
+fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     if !path.exists() {
         return Ok(());
     }
     let journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     let current_pid = std::process::id();
-    let stale_only = journal.pid == current_pid;
+    let stale_only = matches!(scope, RecoverScope::StaleOnlyIfOwned) && journal.pid == current_pid;
     let directory = path.parent().context("journal directory missing")?;
     let mut failures = Vec::new();
     let mut step = |what: &str, result: Result<()>| {

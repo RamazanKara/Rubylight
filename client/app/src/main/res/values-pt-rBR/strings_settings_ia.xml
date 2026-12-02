@@ -5,7 +5,7 @@
     <string name="settings_display_no_upscaling">Sem upscaling</string>
     <string name="settings_section_audio">Áudio</string>
     <string name="settings_section_streaming">Transmissão</string>
-    <string name="settings_section_streaming_summary">Sobreposição, picture-in-picture e recuperação</string>
+    <string name="settings_section_streaming_summary">Sobreposição, picture-in-picture e recuperação de rede</string>
     <string name="settings_category_refresh">Taxa de atualização</string>
     <string name="settings_category_image">Imagem</string>
     <string name="settings_category_pc_display">Tela do PC</string>
@@ -14,14 +14,14 @@
     <string name="settings_category_decoder">Decodificador</string>
     <string name="settings_category_diagnostics">Diagnósticos</string>
     <string name="settings_needs_host_support">Requer suporte do PC</string>
-    <string name="settings_help_summary">Configuração, pareamento e soluções comuns.</string>
-    <string name="settings_latency_benchmark_summary">Testa os tempos de decodificação e exibição deste dispositivo sem um PC.</string>
+    <string name="settings_help_summary">Guia de configuração, instruções de pareamento e soluções comuns.</string>
+    <string name="settings_latency_benchmark_summary">Testa a latência local de decodificação e exibição de vídeo deste dispositivo sem conectar a um PC.</string>
     <string name="settings_low_latency_partial">Parcialmente desativada</string>
     <string name="upscaling_hdr_short">Não usado com HDR</string>
     <string name="upscaling_pyrowave_short">PyroWave usa SGSR</string>
     <string name="title_low_latency_decoding">Decodificação de baixa latência</string>
-    <string name="summary_low_latency_decoding">Usa os modos de baixa latência do Android e do decodificador, para menos atraso. Deixe ativado; desative só para testar um problema de decodificação.</string>
-    <string name="settings_touch_mode_help">Trackpad: arraste para mover o cursor, toque para clicar.\nTrackpad (gestos de touchpad): como Trackpad, com os gestos de um touchpad físico. Toque para clicar, toque e toque de novo para arrastar, dois dedos para rolar, um movimento rápido para inércia.\nMouse direto: o cursor vai aonde você toca.\nMultitoque: os toques chegam ao PC como entrada por toque. Sem suporte do PC, funciona como Mouse direto.\nCursor local: um ponteiro desenhado neste dispositivo acompanha seu dedo na hora; toque para clicar onde ele aponta.\nToque desativado: a tela ignora o toque enquanto você joga com um controle. Deslize para voltar ou toque em Voltar para abrir a Central de controle.</string>
+    <string name="summary_low_latency_decoding">Ativa modos de decodificação de baixa latência do Android e do chipset para reduzir o atraso. Desative apenas ao diagnosticar problemas de vídeo.</string>
+    <string name="settings_touch_mode_help">Trackpad: arraste para mover o cursor, toque para clicar.\nTrackpad (gestos de touchpad): adiciona tocar e arrastar, rolagem com dois dedos e inércia.\nMouse direto: clica onde você toca.\nMultitoque: envia entrada de toque nativa (volta para Mouse direto se não suportado).\nCursor local: desenha um ponteiro local que segue seu dedo; toque para clicar.\nToque desativado: ignora entrada de toque ao jogar com um controle.</string>
     <string name="resolution_screen">Tamanho da tela (%1$s)</string>
     <string name="resolution_screen_cutout">Tamanho da tela, evitando o recorte da câmera (%1$s)</string>
     <string name="resolution_screen_portrait">Tamanho da tela, retrato (%1$s)</string>

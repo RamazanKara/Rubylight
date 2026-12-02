@@ -62,21 +62,21 @@
     <string name="host_update_failed">Оновлення на ПК не вдалося.</string>
     <string name="host_update_old_version">ПК повернувся з версією %1$s; оновлення не встановилося.</string>
     <string name="settings_category_accessibility">Спеціальні можливості</string>
-    <string name="title_ui_scale">Розмір тексту й кнопок</string>
-    <string name="summary_ui_scale">Збільшує або зменшує меню Nightjar; трансляція не масштабується.</string>
+    <string name="title_ui_scale">Масштаб інтерфейсу</string>
+    <string name="summary_ui_scale">Масштабує текст і кнопки меню без впливу на відеопотік.</string>
     <string name="title_high_contrast">Висока контрастність</string>
-    <string name="summary_high_contrast">Чорне тло, контрастніший текст і товщі рамки фокуса.</string>
+    <string name="summary_high_contrast">Чисто чорний фон, вищий контраст тексту та помітніші контури фокуса.</string>
     <string name="title_reduce_motion">Зменшити анімацію</string>
-    <string name="summary_reduce_motion">Вимикає згасання, зсуви й масштабування; «Як у системі» дотримується системного налаштування.</string>
+    <string name="summary_reduce_motion">Вимкнути анімації та переходи меню або використовувати системні налаштування.</string>
     <string name="reduce_motion_system">Як у системі</string>
     <string name="reduce_motion_reduce">Зменшити</string>
     <string name="reduce_motion_full">Повна</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Вигляд інтерфейсу</string>
-    <string name="summary_ui_mode">«Автоматично» підлаштовується під пристрій. Виберіть «ТБ» для телефона або портативної консолі, підключених до телевізора: рядки більші, під пульт або контролер. «Портативний» вмикає сенсорний вигляд.</string>
+    <string name="summary_ui_mode">Автоматично відповідає вашому пристрою. Виберіть ТВ для великих рядів під контролер на зовнішніх екранах або Портативний для сенсорної розкладки.</string>
     <string name="ui_mode_auto">Автоматично</string>
     <string name="ui_mode_tv">ТБ</string>
     <string name="ui_mode_handheld">Портативний</string>
     <string name="title_control_center_scale">Розмір Центру керування</string>
-    <string name="summary_control_center_scale">Зменшує або збільшує Центр керування під час трансляції без масштабування відео. Автоматично слідує за параметром «Розмір тексту й кнопок».</string>
+    <string name="summary_control_center_scale">Змінює розмір Центру керування в потоці без масштабування відео гри. Автоматично слідує за масштабом інтерфейсу.</string>
 </resources>

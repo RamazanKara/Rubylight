@@ -3,15 +3,15 @@
     <string name="stream_touch_off_help">Touch is off. Swipe back or press Back for the Control Center.</string>
     <string name="title_local_cursor_speed">Local cursor speed</string>
     <string name="title_trackpad_acceleration">Trackpad acceleration</string>
-    <string name="summary_trackpad_acceleration">Slow finger movement aims precisely and fast swipes cover more distance. Leave it on unless you prefer the pointer to follow your finger one to one; Trackpad and Local cursor apply it from the next stream.</string>
+    <string name="summary_trackpad_acceleration">Slow swipes aim precisely while fast swipes travel farther. Turn off for 1:1 movement; applies on next stream.</string>
     <string-array name="trackpad_acceleration_curve_names">
         <item>@string/settings_choice_off</item>
         <item>Gentle</item>
         <item>Medium</item>
         <item>Strong</item>
     </string-array>
-    <string name="title_trackpad_momentum">Glide after a flick</string>
-    <string name="summary_trackpad_momentum">After a quick flick the pointer keeps moving and slows down; touching the screen stops it at once. Trackpad and Local cursor touch modes.</string>
+    <string name="title_trackpad_momentum">Trackpad flick inertia</string>
+    <string name="summary_trackpad_momentum">Let the cursor coast briefly after a fast flick; touch again to stop immediately. Applies to Trackpad and Local cursor modes.</string>
     <string-array name="trackpad_momentum_glide_names">
         <item>@string/settings_choice_off</item>
         <item>Short</item>
@@ -19,7 +19,7 @@
         <item>Long</item>
     </string-array>
     <string name="title_trackpad_area">Trackpad area</string>
-    <string name="summary_trackpad_area">The part of the screen where Trackpad and Local cursor gestures may start; touches that start elsewhere are ignored. Pick a half to rest a thumb on the other side.</string>
+    <string name="summary_trackpad_area">Screen region that responds to Trackpad and Local cursor gestures. Pick one half to rest your other thumb freely.</string>
     <string-array name="trackpad_area_names">
         <item>Full screen</item>
         <item>Right half</item>
@@ -28,7 +28,7 @@
         <item>Top half</item>
     </string-array>
     <string name="title_three_finger_tap">Three-finger tap</string>
-    <string name="summary_three_finger_tap">What a quick three-finger tap does. System keyboard is Android’s; PC keyboard has F-keys, Ctrl and Win; Keyboard &amp; mouse is a panel with keys and a trackpad.</string>
+    <string name="summary_three_finger_tap">Action for a quick three-finger tap: Android keyboard, PC keyboard (with F-keys/Ctrl/Win), Keyboard &amp; mouse panel, Middle click, or Off.</string>
     <string-array name="three_finger_tap_names">
         <item>@string/desktop_controls_system_keyboard</item>
         <item>Middle click</item>
@@ -65,11 +65,11 @@
     </string-array>
     <string name="stream_cursor_shape_rejected">Nightjar can’t draw the PC’s cursor shape, so it shows the default arrow.</string>
     <string name="title_four_finger_tap">Four-finger tap</string>
-    <string name="summary_four_finger_tap">What a quick four-finger tap does. System keyboard is Android’s; PC keyboard has F-keys, Ctrl and Win; Keyboard &amp; mouse is a panel with keys and a trackpad.</string>
-    <string name="title_multi_touch_finger_taps">Finger taps in Multi-touch</string>
-    <string name="title_finger_tap_on_cancel">Finger taps cancelled by the system</string>
-    <string name="summary_finger_tap_on_cancel">Three- and four-finger taps that the system cancels, as some Oppo and ColorOS phones do, still run their action when the fingers landed together and stayed still; on Android 13 and newer only cancels the system flags count, on Android 12 and older any cancel in that window does. Turn on only if three- or four-finger taps do nothing when your fingers are close together.</string>
-    <string name="summary_multi_touch_finger_taps">In Multi-touch mode, three- and four-finger taps run their actions and no longer reach the PC as touches. Leave it off if something on the PC uses those taps.</string>
+    <string name="summary_four_finger_tap">Action for a quick four-finger tap: Android keyboard, PC keyboard (with F-keys/Ctrl/Win), Keyboard &amp; mouse panel, Middle click, or Off.</string>
+    <string name="title_multi_touch_finger_taps">Finger taps in Multi-touch mode</string>
+    <string name="title_finger_tap_on_cancel">Recover canceled multi-finger taps</string>
+    <string name="summary_finger_tap_on_cancel">Still trigger three- and four-finger tap actions when Android cancels the gesture early. Enable only if multi-finger taps fail to register.</string>
+    <string name="summary_multi_touch_finger_taps">Trigger three- and four-finger tap shortcuts during Multi-touch mode instead of sending those taps to the PC.</string>
     <string name="title_pinch_to_zoom">Pinch to zoom</string>
-    <string name="summary_pinch_to_zoom">Pinch with two fingers on the stream to zoom and pan at any time while Touch mode is on. Leave this off to keep two-finger gestures limited to touchpad scrolling, or toggle Zoom temporarily from the Control Center.</string>
+    <string name="summary_pinch_to_zoom">Pinch with two fingers to zoom and pan the stream anytime in Touch mode. Leave off to reserve two-finger gestures for scrolling.</string>
 </resources>

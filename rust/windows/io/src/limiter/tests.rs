@@ -420,3 +420,74 @@ fn staged_clamp_transitions_preserve_ownership_of_previously_live_clamp() {
     assert!(change.ours("Limit", &no_limit()));
     assert!(!change.ours("Limit", &pair(144, 1)));
 }
+
+#[test]
+fn rtss_ours_recognizes_equivalent_fractional_caps_and_omitted_defaults() {
+    let map = |items: &[(&str, Option<u32>)]| -> BTreeMap<String, Option<u32>> {
+        items.iter().map(|(k, v)| ((*k).to_string(), *v)).collect()
+    };
+
+    // Fractional 119.88 fps applied as 2997/25, rewritten by RTSS as 11988/100.
+    let fractional = RtssChange {
+        root: PathBuf::new(),
+        before: map(&[
+            ("Limit", Some(0)),
+            ("LimitDenominator", None),
+            ("SyncLimiter", None),
+        ]),
+        applied: map(&[
+            ("Limit", Some(2997)),
+            ("LimitDenominator", Some(25)),
+            ("SyncLimiter", Some(1)),
+        ]),
+        disabled: false,
+        stood_down: Some(no_limit()),
+        clamped: None,
+        previous_clamped: None,
+    };
+    let rewritten = map(&[
+        ("Limit", Some(11988)),
+        ("LimitDenominator", Some(100)),
+        ("SyncLimiter", Some(1)),
+    ]);
+    assert!(fractional.ours("Limit", &rewritten));
+    assert!(fractional.ours("LimitDenominator", &rewritten));
+    assert!(fractional.ours("SyncLimiter", &rewritten));
+
+    // Whole 60 fps applied with LimitDenominator=1 & SyncLimiter=0, while RTSS omits default keys.
+    let whole = RtssChange {
+        root: PathBuf::new(),
+        before: map(&[("Limit", Some(0))]),
+        applied: map(&[
+            ("Limit", Some(60)),
+            ("LimitDenominator", Some(1)),
+            ("SyncLimiter", Some(0)),
+        ]),
+        disabled: false,
+        stood_down: None,
+        clamped: None,
+        previous_clamped: None,
+    };
+    let omitted = map(&[
+        ("Limit", Some(60)),
+        ("LimitDenominator", None),
+        ("SyncLimiter", None),
+    ]);
+    assert!(whole.ours("Limit", &omitted));
+    assert!(whole.ours("LimitDenominator", &omitted));
+    assert!(whole.ours("SyncLimiter", &omitted));
+
+    // Stood-down Limit=0 matches regardless of LimitDenominator, while a user edit does not.
+    let zero_alt_denom = map(&[("Limit", Some(0)), ("LimitDenominator", Some(100))]);
+    assert!(fractional.ours("Limit", &zero_alt_denom));
+    assert!(fractional.ours("LimitDenominator", &zero_alt_denom));
+
+    let user_edit = map(&[
+        ("Limit", Some(144)),
+        ("LimitDenominator", Some(1)),
+        ("SyncLimiter", Some(2)),
+    ]);
+    assert!(!fractional.ours("Limit", &user_edit));
+    assert!(!fractional.ours("LimitDenominator", &user_edit));
+    assert!(!fractional.ours("SyncLimiter", &user_edit));
+}

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">Tempo klatek PyroWave</string>
+    <string name="pace_calibration_title">Kalibracja tempa PyroWave</string>
     <string name="network_tests_title">Test połączenia</string>
     <string name="pace_calibration_summary">PyroWave: znajdź najwyższą prędkość, z jaką komputer wysyła całe klatki do tego urządzenia</string>
     <string name="pace_calibration_saved">Tempo klatek PyroWave: %1$d Mb/s. Dotknij, aby skalibrować ponownie.</string>

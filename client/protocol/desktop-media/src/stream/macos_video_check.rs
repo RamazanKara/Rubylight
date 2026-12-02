@@ -124,13 +124,22 @@ fn check_surfaces(renderer: *mut SDL_Renderer) {
         if super::super::metalfx::supported() {
             let (buffer, info) = texture.metalfx_source().expect("SDR VideoToolbox source");
             let input = texture.size();
-            let mut pass = super::super::metalfx::Spatial::new(renderer, input, (input.0 * 2, input.1 * 2)).expect("MetalFX scaler");
+            let mut pass =
+                super::super::metalfx::Spatial::new(renderer, input, (input.0 * 2, input.1 * 2))
+                    .expect("MetalFX scaler");
             // Submit twice: catches output IOSurface lifetime and command ordering regressions.
             for _ in 0..2 {
                 unsafe {
-                    let scaled = pass.draw(renderer, buffer, &info).expect("MetalFX submission");
+                    let scaled = pass
+                        .draw(renderer, buffer, &info)
+                        .expect("MetalFX submission");
                     assert!(pass.gpu_ms.is_finite() && pass.gpu_ms > 0.0);
-                    assert!(SDL_RenderTexture(renderer, scaled, ptr::null(), ptr::null()));
+                    assert!(SDL_RenderTexture(
+                        renderer,
+                        scaled,
+                        ptr::null(),
+                        ptr::null()
+                    ));
                     let surface = SDL_RenderReadPixels(renderer, ptr::null());
                     assert!(!surface.is_null(), "{}", crate::sdl::error());
                     let mut error = 0u32;
@@ -138,18 +147,41 @@ fn check_surfaces(renderer: *mut SDL_Renderer) {
                         let (mut r, mut g, mut b, mut a) = (0, 0, 0, 0);
                         let x = (index % 4 * 2 + 1) as i32 * (*surface).w / 8;
                         let y = (index / 4 * 2 + 1) as i32 * (*surface).h / 8;
-                        assert!(SDL_ReadSurfacePixel(surface, x, y, &mut r, &mut g, &mut b, &mut a));
-                        error += [r, g, b].iter().zip(reference).map(|(a,b)| a.abs_diff(*b) as u32).sum::<u32>();
+                        assert!(SDL_ReadSurfacePixel(
+                            surface, x, y, &mut r, &mut g, &mut b, &mut a
+                        ));
+                        error += [r, g, b]
+                            .iter()
+                            .zip(reference)
+                            .map(|(a, b)| a.abs_diff(*b) as u32)
+                            .sum::<u32>();
                     }
                     let mean_error = error as f32 / (imported.len() * 3) as f32;
                     assert!(mean_error < 18.0, "MetalFX color error {mean_error}");
-                    let path = std::ffi::CString::new(std::env::temp_dir().join(format!("nightjar-metalfx-{ten_bit}.bmp")).to_str().unwrap()).unwrap();
+                    let path = std::ffi::CString::new(
+                        std::env::temp_dir()
+                            .join(format!("nightjar-metalfx-{ten_bit}.bmp"))
+                            .to_str()
+                            .unwrap(),
+                    )
+                    .unwrap();
                     assert!(SDL_SaveBMP(surface, path.as_ptr()));
                     SDL_DestroySurface(surface);
-                    println!("MetalFX {}x{} -> {}x{}, {} bit: {:.3} ms GPU, mean RGB difference {:.2}", input.0, input.1, input.0*2, input.1*2, if ten_bit==0 {8} else {10}, pass.gpu_ms, mean_error);
+                    println!(
+                        "MetalFX {}x{} -> {}x{}, {} bit: {:.3} ms GPU, mean RGB difference {:.2}",
+                        input.0,
+                        input.1,
+                        input.0 * 2,
+                        input.1 * 2,
+                        if ten_bit == 0 { 8 } else { 10 },
+                        pass.gpu_ms,
+                        mean_error
+                    );
                 }
             }
-        } else { println!("MetalFX unavailable on this device; native fallback retained"); }
+        } else {
+            println!("MetalFX unavailable on this device; native fallback retained");
+        }
         let uploaded = draw(renderer, &mut texture, mapped, format);
         assert!(
             texture.held.is_none(),
@@ -199,7 +231,9 @@ pub fn run() {
         let modes = packed444::probe(renderer, Hardware::VideoToolbox)
             .expect("packed 4:4:4 pixel comparison");
         assert_ne!(modes, 0, "no packed format passed");
-        println!("Metal readback passed for NV12/P010 imports and uploads, both scalers, PyroWave and packed modes {modes:#x}");
+        println!(
+            "Metal readback passed for NV12/P010 imports and uploads, both scalers, PyroWave and packed modes {modes:#x}"
+        );
         crate::sdl::destroy_renderer(renderer);
         benchmark_fixture(window);
         SDL_DestroyWindow(window);
@@ -210,9 +244,15 @@ pub fn run() {
 /// Optional reproducible comparison using a local single-frame Annex-B HEVC fixture.
 /// Timings include synchronous readback for every mode; they are not live-stream latency.
 fn benchmark_fixture(window: *mut SDL_Window) {
-    let Some(path) = std::env::var_os("NIGHTJAR_METALFX_FIXTURE") else { return; };
+    let Some(path) = std::env::var_os("NIGHTJAR_METALFX_FIXTURE") else {
+        return;
+    };
     let bytes = std::fs::read(path).expect("read benchmark fixture");
-    for mode in [crate::config::Upscaling::MetalFx, crate::config::Upscaling::Fsr1, crate::config::Upscaling::Sgsr1] {
+    for mode in [
+        crate::config::Upscaling::MetalFx,
+        crate::config::Upscaling::Fsr1,
+        crate::config::Upscaling::Sgsr1,
+    ] {
         if mode == crate::config::Upscaling::MetalFx && !super::super::metalfx::supported() {
             println!("MetalFX unavailable on this device; benchmark skips it");
             continue;
@@ -220,16 +260,31 @@ fn benchmark_fixture(window: *mut SDL_Window) {
         unsafe {
             let renderer = crate::sdl::create_renderer_with(window, mode.is_shader(), false);
             assert!(!renderer.is_null());
-            let mut decoder = media::VideoDecoder::open(Codec::Hevc, Hardware::VideoToolbox, 1, true).unwrap();
+            let mut decoder =
+                media::VideoDecoder::open(Codec::Hevc, Hardware::VideoToolbox, 1, true).unwrap();
             assert_eq!(decoder.send(&bytes, 1), 0);
-            let media::Received::Frame(frame) = decoder.receive() else { panic!("benchmark decoded frame"); };
+            let media::Received::Frame(frame) = decoder.receive() else {
+                panic!("benchmark decoded frame");
+            };
             let mut video = VideoTexture::new(false, false);
             let _ = draw(renderer, &mut video, frame, VIDEO_FORMAT_H265);
             let input = video.size();
             let output = (input.0 * 3 / 2, input.1 * 3 / 2);
-            let mut native = (mode == crate::config::Upscaling::MetalFx).then(|| super::super::metalfx::Spatial::new(renderer, input, output).expect("MetalFX benchmark"));
-            let mut shader = mode.is_shader().then(|| upscale::Upscaler::new(renderer, input, output, mode, false).expect("shader benchmark"));
-            let target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, output.0, output.1);
+            let mut native = (mode == crate::config::Upscaling::MetalFx).then(|| {
+                super::super::metalfx::Spatial::new(renderer, input, output)
+                    .expect("MetalFX benchmark")
+            });
+            let mut shader = mode.is_shader().then(|| {
+                upscale::Upscaler::new(renderer, input, output, mode, false)
+                    .expect("shader benchmark")
+            });
+            let target = SDL_CreateTexture(
+                renderer,
+                SDL_PIXELFORMAT_RGBA32,
+                SDL_TEXTUREACCESS_TARGET,
+                output.0,
+                output.1,
+            );
             assert!(!target.is_null());
             let mut times = Vec::new();
             let mut gpu = Vec::new();
@@ -237,17 +292,35 @@ fn benchmark_fixture(window: *mut SDL_Window) {
                 let start = std::time::Instant::now();
                 let scaled = if let Some(native) = &mut native {
                     let (buffer, info) = video.metalfx_source().unwrap();
-                    let texture = native.draw(renderer, buffer, &info).expect("native benchmark draw");
-                    if index >= 5 { gpu.push(native.gpu_ms); }
+                    let texture = native
+                        .draw(renderer, buffer, &info)
+                        .expect("native benchmark draw");
+                    if index >= 5 {
+                        gpu.push(native.gpu_ms);
+                    }
                     texture
-                } else { shader.as_mut().unwrap().draw(renderer, video.sdl_texture(renderer), 50).expect("shader benchmark draw") };
+                } else {
+                    shader
+                        .as_mut()
+                        .unwrap()
+                        .draw(renderer, video.sdl_texture(renderer), 50)
+                        .expect("shader benchmark draw")
+                };
                 assert!(SDL_SetRenderTarget(renderer, target));
-                assert!(SDL_RenderTexture(renderer, scaled, ptr::null(), ptr::null()));
+                assert!(SDL_RenderTexture(
+                    renderer,
+                    scaled,
+                    ptr::null(),
+                    ptr::null()
+                ));
                 let surface = SDL_RenderReadPixels(renderer, ptr::null());
                 assert!(!surface.is_null());
-                if index >= 5 { times.push(start.elapsed().as_secs_f64() * 1000.0); }
+                if index >= 5 {
+                    times.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
                 if index == 34 {
-                    let path = std::env::temp_dir().join(format!("nightjar-{:?}-quality.bmp", mode));
+                    let path =
+                        std::env::temp_dir().join(format!("nightjar-{:?}-quality.bmp", mode));
                     let path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
                     assert!(SDL_SaveBMP(surface, path.as_ptr()));
                 }
@@ -256,9 +329,21 @@ fn benchmark_fixture(window: *mut SDL_Window) {
             }
             times.sort_by(f64::total_cmp);
             gpu.sort_by(f64::total_cmp);
-            println!("{:?} {}x{} -> {}x{}: completed draw + readback median {:.3} ms, p95 {:.3} ms (30 frames); native conversion + scaler + blit GPU median {:?} ms", mode, input.0, input.1, output.0, output.1, times[15], times[28], gpu.get(15));
+            println!(
+                "{:?} {}x{} -> {}x{}: completed draw + readback median {:.3} ms, p95 {:.3} ms (30 frames); native conversion + scaler + blit GPU median {:?} ms",
+                mode,
+                input.0,
+                input.1,
+                output.0,
+                output.1,
+                times[15],
+                times[28],
+                gpu.get(15)
+            );
             SDL_DestroyTexture(target);
-            drop(native); drop(shader); video.destroy();
+            drop(native);
+            drop(shader);
+            video.destroy();
             crate::sdl::destroy_renderer(renderer);
         }
     }

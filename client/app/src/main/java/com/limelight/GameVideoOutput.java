@@ -307,8 +307,9 @@ final class GameVideoOutput {
     }
 
     boolean canEnterPictureInPicture() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && game.prefConfig.enablePip && game.externalPresentation == null &&
-                game.app.getRole() != NvApp.Role.INPUT_ONLY &&
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && game.prefConfig != null &&
+                game.prefConfig.enablePip && game.externalPresentation == null &&
+                game.app != null && game.app.getRole() != NvApp.Role.INPUT_ONLY &&
                 game.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
     }
 

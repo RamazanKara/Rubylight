@@ -2,7 +2,7 @@
 <resources>
     <!-- Réglages › Commandes › Attribution du gyroscope (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Attribution du gyroscope</string>
-    <string name="summary_gyro_mapping">Oriente la visée au mouvement dans le bon sens et règle sa vitesse, pour chaque manette. Laissez-la sur Standard, sauf si la visée part sur le mauvais axe ou tourne trop vite ou trop lentement.</string>
+    <string name="summary_gyro_mapping">Ajuste les axes et la sensibilité de visée par mouvement par manette. Laissez sur Standard sauf si la visée est inversée, trop rapide ou trop lente.</string>
     <string name="gyro_mapping_device_row">%1$s : %2$s</string>
     <string name="gyro_mapping_choice_title">Gyroscope de %1$s</string>
     <string name="gyro_choice_standard">Standard</string>
@@ -36,7 +36,7 @@
 
     <!-- Réglages › Avancé › Diagnostic › Afficher les relevés de mouvement (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Afficher les relevés de mouvement</string>
-    <string name="summary_show_gyro_diagnostics">Affiche les valeurs de mouvement envoyées par chaque manette pendant un stream, avec des boutons pour les enregistrer et les partager en fichier CSV. Couvre le coin supérieur gauche de l’image. Laissez-le désactivé sauf si la visée au mouvement se comporte mal.</string>
+    <string name="summary_show_gyro_diagnostics">Affiche en direct les mesures du gyroscope de la manette avec enregistrement CSV en haut à gauche. Activez uniquement pour dépanner la visée par mouvement.</string>
     <string name="gyro_diag_title">Relevés de mouvement</string>
     <string name="gyro_diag_waiting">En attente du mouvement de la manette…</string>
     <string name="gyro_diag_record">Enregistrer</string>

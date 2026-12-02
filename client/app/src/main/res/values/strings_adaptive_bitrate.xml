@@ -3,13 +3,13 @@
     <string name="stream_auto_bitrate_help">Adjust bitrate to your connection.\nSaved for this PC; manual changes turn it off.</string>
     <string name="stream_pyrowave_bitrate_help">Auto-adjust PyroWave for this PC.\nManual bitrate turns this off.</string>
     <string name="stream_auto_bitrate_failed">Temporary bitrate update failure. Retrying automatically.</string>
-    <string name="stream_auto_bitrate_unavailable">This PC does not report its stream bitrate. “Lower bitrate when the network is busy” is off for this stream.</string>
+    <string name="stream_auto_bitrate_unavailable">This PC does not report its stream bitrate. Adaptive bitrate is off for this stream.</string>
     <string name="stream_auto_bitrate_status">Current bitrate: %1$.1f Mbps</string>
     <string name="stream_bitrate_busy">PC busy. Try again in a moment.</string>
     <string name="stream_host_abr_failed">The PC did not start its automatic bitrate: %1$s</string>
-    <string name="title_auto_bitrate">Lower bitrate when the network is busy</string>
+    <string name="title_auto_bitrate">Adaptive bitrate</string>
     <string name="title_thermal_protection">Thermal protection</string>
-    <string name="dialog_thermal_protection">Lowers bitrate and resolution while the device is hot, if “Lower it sooner” or Automatic quality is on. Turn it on only if the device throttles or overheats.</string>
+    <string name="dialog_thermal_protection">Reduces bitrate and resolution when this device gets hot (requires Aggressive adaptive bitrate or Adaptive quality). Enable if your device overheats.</string>
     <string name="title_automatic_bitrate">Automatic bitrate</string>
-    <string name="dialog_automatic_bitrate">Nightjar picks the bitrate for the resolution, frame rate and codec, and follows them when they change. Turn it off to set the bitrate yourself.</string>
+    <string name="dialog_automatic_bitrate">Automatically picks a bitrate matching your resolution, frame rate, and codec. Turn off to set a custom bitrate.</string>
 </resources>

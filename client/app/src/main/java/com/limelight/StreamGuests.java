@@ -121,9 +121,13 @@ final class StreamGuests {
         return true;
     }
 
+    private boolean canShowUi() {
+        return game.foreground && !game.isFinishing() && !game.isDestroyed();
+    }
+
     private void show(NativeGuests read) {
         game.runOnUiThread(() -> {
-            if (polling == null || game.isFinishing()) return;
+            if (polling == null || !canShowUi()) return;
             latest = read;
             if (prompt != null && stale(read, promptFor)) {
                 prompt.dismiss();
@@ -145,40 +149,41 @@ final class StreamGuests {
     Clock clock = android.os.SystemClock::uptimeMillis;
 
     void askAbout(NativeGuests.Request request) {
+        if (game.isFinishing() || game.isDestroyed()) return;
         asked.add(request.id);
         promptFor = request.id;
-        prompt = new NavigationDialogBuilder(game)
+        AlertDialog dialog = new NavigationDialogBuilder(game)
                 .setMessage(game.getString(R.string.guests_wants_to_join, request.name))
                 .setPositiveButton(R.string.guests_let_in, null)
                 .setNegativeButton(R.string.guests_deny, null)
                 .create();
-        prompt.setOnDismissListener(dialog -> {
-            if (prompt == dialog) {
-                prompt = null;
-                promptFor = -1;
-            }
-        });
-        prompt.setOnShowListener(shown -> {
+        prompt = dialog;
+        dialog.setOnShowListener(shown -> {
             long shownAtMs = clock.uptimeMs();
-            android.widget.Button approve = prompt.getButton(DialogInterface.BUTTON_POSITIVE);
-            android.widget.Button deny = prompt.getButton(DialogInterface.BUTTON_NEGATIVE);
+            android.widget.Button approve = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            android.widget.Button deny = dialog.getButton(DialogInterface.BUTTON_NEGATIVE);
             if (approve != null) {
                 approve.setOnClickListener(v -> {
                     if (clock.uptimeMs() - shownAtMs < JOIN_PROMPT_INPUT_GUARD_MS) return;
-                    prompt.dismiss();
+                    dialog.dismiss();
                     act("approve", request.id, null);
                 });
             }
             if (deny != null) {
                 deny.setOnClickListener(v -> {
                     if (clock.uptimeMs() - shownAtMs < JOIN_PROMPT_INPUT_GUARD_MS) return;
-                    prompt.dismiss();
+                    dialog.dismiss();
                     act("deny", request.id, null);
                 });
                 if (!deny.requestFocus()) deny.requestFocusFromTouch();
             }
         });
-        prompt.show();
+        game.menuActions.showStreamDialog(dialog, () -> {
+            if (prompt == dialog) {
+                prompt = null;
+                promptFor = -1;
+            }
+        });
     }
 
     /**
@@ -188,19 +193,20 @@ final class StreamGuests {
      */
     void showGuests() {
         NativeGuests read = latest;
-        if (read == null || game.isFinishing()) return;
+        if (read == null || !canShowUi()) return;
         NavigationDialogBuilder builder = new NavigationDialogBuilder(game);
         builder.setTitle(R.string.guests_title);
         List<NativeGuests.Request> waiting = answerable(read);
         if (mayInvite) builder.setNeutralButton(R.string.invite_title, (dialog, which) -> invite());
         if (read.guests.isEmpty() && waiting.isEmpty()) {
-            builder.setMessage(R.string.guests_none).setPositiveButton(android.R.string.ok, null).show();
+            game.menuActions.showStreamDialog(builder.setMessage(R.string.guests_none)
+                    .setPositiveButton(android.R.string.ok, null).create());
             return;
         }
         String[] lines = new String[waiting.size() + read.guests.size()];
         for (int i = 0; i < waiting.size(); i++) lines[i] = game.getString(R.string.guests_wants_to_join, waiting.get(i).name);
         for (int i = 0; i < read.guests.size(); i++) lines[waiting.size() + i] = line(read, read.guests.get(i));
-        builder.setItems(lines, (dialog, which) -> {
+        game.menuActions.showStreamDialog(builder.setItems(lines, (dialog, which) -> {
                     if (which < waiting.size()) {
                         if (prompt == null) askAbout(waiting.get(which));
                     } else {
@@ -208,7 +214,7 @@ final class StreamGuests {
                     }
                 })
                 .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .create());
     }
 
     /** The join requests the Guests menu offers to answer: the manager's, oldest first. */
@@ -249,14 +255,15 @@ final class StreamGuests {
     }
 
     private void showGuest(NativeGuests read, NativeGuests.Guest guest) {
+        if (!canShowUi()) return;
         List<Change> changes = changes(read, guest);
         String[] labels = new String[changes.size()];
         for (int i = 0; i < labels.length; i++) labels[i] = label(changes.get(i));
-        new NavigationDialogBuilder(game)
+        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game)
                 .setTitle(guest.name)
                 .setItems(labels, (dialog, which) -> apply(changes.get(which), guest))
                 .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .create());
     }
 
     private String label(Change change) {
@@ -288,13 +295,15 @@ final class StreamGuests {
         new Thread(() -> {
             try {
                 NativeGuests after = client.guestAction(action, id, permission);
-                game.runOnUiThread(() -> latest = after);
+                game.runOnUiThread(() -> {
+                    if (!game.isFinishing() && !game.isDestroyed()) latest = after;
+                });
             } catch (NativeApiException e) {
                 LimeLog.warning("Guest " + action + " failed: " + e.getMessage());
                 game.runOnUiThread(() -> {
                     // An answer that did not reach the host asks again while the host still waits.
                     if (answers(action)) asked.remove(id);
-                    if (game.isFinishing()) return;
+                    if (!canShowUi()) return;
                     Toast.makeText(game, game.getString(R.string.guests_failed) + "\n" + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
@@ -303,17 +312,18 @@ final class StreamGuests {
 
     /** Makes an invite off the UI thread and offers it to share or copy; a refusal is shown in the host's words. */
     private void invite() {
+        if (!canShowUi()) return;
         Toast.makeText(game, R.string.invite_making, Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
                 NativeGuests.Invite made = client.createInvite();
                 game.runOnUiThread(() -> {
-                    if (!game.isFinishing()) showInvite(made);
+                    if (canShowUi()) showInvite(made);
                 });
             } catch (NativeApiException e) {
                 LimeLog.warning("Invite failed: " + e.getMessage());
                 game.runOnUiThread(() -> {
-                    if (game.isFinishing()) return;
+                    if (!canShowUi()) return;
                     Toast.makeText(game, game.getString(R.string.invite_make_failed, e.getMessage()), Toast.LENGTH_LONG).show();
                 });
             }
@@ -327,8 +337,9 @@ final class StreamGuests {
     }
 
     private void showInvite(NativeGuests.Invite made) {
+        if (!canShowUi()) return;
         String message = inviteMessage(game, made.link);
-        new NavigationDialogBuilder(game)
+        game.menuActions.showStreamDialog(new NavigationDialogBuilder(game)
                 .setTitle(R.string.invite_title)
                 .setMessage(R.string.invite_made)
                 .setPositiveButton(R.string.invite_share, (dialog, which) -> game.startActivity(Intent.createChooser(
@@ -341,7 +352,7 @@ final class StreamGuests {
                     Toast.makeText(game, R.string.invite_copied, Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .create());
     }
 
     /** Whether {@code action} answers a join request. */

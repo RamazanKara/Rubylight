@@ -62,21 +62,21 @@
     <string name="host_update_failed">A atualização falhou no PC.</string>
     <string name="host_update_old_version">O PC voltou na versão %1$s; a atualização não foi instalada.</string>
     <string name="settings_category_accessibility">Acessibilidade</string>
-    <string name="title_ui_scale">Tamanho do texto e dos botões</string>
-    <string name="summary_ui_scale">Aumenta ou diminui os menus do Nightjar; a transmissão não é redimensionada.</string>
+    <string name="title_ui_scale">Escala da interface</string>
+    <string name="summary_ui_scale">Ajusta o tamanho de textos e botões dos menus sem afetar o vídeo da transmissão.</string>
     <string name="title_high_contrast">Alto contraste</string>
-    <string name="summary_high_contrast">Superfícies pretas, texto mais forte e anéis de foco mais grossos.</string>
+    <string name="summary_high_contrast">Fundos em preto puro, maior contraste de texto e contornos de foco mais espessos.</string>
     <string name="title_reduce_motion">Reduzir movimento</string>
-    <string name="summary_reduce_motion">Desliga esmaecimentos, deslizamentos e zooms; Seguir o sistema usa a configuração do sistema.</string>
+    <string name="summary_reduce_motion">Desativa animações e transições de menu, ou segue a preferência do sistema.</string>
     <string name="reduce_motion_system">Seguir o sistema</string>
     <string name="reduce_motion_reduce">Reduzir</string>
     <string name="reduce_motion_full">Completo</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Layout da interface</string>
-    <string name="summary_ui_mode">Automático segue o dispositivo. Escolha TV para um celular ou portátil conectado a uma TV: linhas maiores, feitas para controle remoto ou controle de jogo. Portátil traz o layout de toque.</string>
+    <string name="summary_ui_mode">Automático adapta-se ao dispositivo. Escolha TV para linhas grandes voltadas a controle em telas externas, ou Portátil para layout de toque.</string>
     <string name="ui_mode_auto">Automático</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Portátil</string>
     <string name="title_control_center_scale">Tamanho da Central de controle</string>
-    <string name="summary_control_center_scale">Diminui ou aumenta a Central de controle na transmissão sem redimensionar a imagem. Automático segue Tamanho do texto e dos botões.</string>
+    <string name="summary_control_center_scale">Ajusta o tamanho da Central de controle durante a transmissão sem alterar o vídeo do jogo. Automático segue a Escala da interface.</string>
 </resources>

@@ -6,7 +6,7 @@
     <string name="pc_keyboard_layout_us">Inglés (EE. UU.)</string>
     <string name="pc_keyboard_layout_de">Alemán (QWERTZ)</string>
     <string name="pc_keyboard_layout_title">Distribución del teclado</string>
-    <string name="pc_keyboard_layout_summary">Las letras que muestra el teclado de PC en pantalla. Las teclas envían posiciones, así que elige la distribución que usa Windows en el PC o aparecerán otros caracteres. Automático sigue el idioma de este dispositivo: alemán, francés o inglés.</string>
+    <string name="pc_keyboard_layout_summary">Etiquetas de teclas del teclado de PC en pantalla. Ajústalo a la distribución de Windows de tu PC para que coincidan los caracteres.</string>
     <string name="pc_keyboard_size_title">Tamaño del teclado</string>
     <string name="pc_keyboard_opacity_title">Opacidad del teclado</string>
     <string name="pc_keyboard_layout_fr">Francés (AZERTY)</string>

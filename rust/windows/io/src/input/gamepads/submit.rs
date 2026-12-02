@@ -216,11 +216,23 @@ impl Gamepads {
                 Some(5..=7 | VHF_STEAM_CONTROLLER | VIGEM_DS4)
             )
     }
+    /// Effective motion capabilities to request for controller `id`: an attached virtual Steam
+    /// Deck (`DeckPad`) requests accel + gyro (`0x30`) even if the client omitted motion on
+    /// arrival to preserve Xbox fallback when `usbip-win2` is unavailable (#221).
+    pub fn motion_capabilities(&self, id: u16, arrival_capabilities: u16) -> u16 {
+        if self.decks.contains_key(&id) {
+            arrival_capabilities | 0x30
+        } else {
+            arrival_capabilities
+        }
+    }
     /// Target motion sensor reporting rate (Hz) requested from the client for controller `id`:
-    /// `250 Hz` on `vhf_steam` (matches the Steam Controller 2026's 4 ms HID polling interval),
+    /// `250 Hz` on `vhf_steam` and virtual Steam Deck (`DeckPad`, matching their 4 ms HID cadence),
     /// `200 Hz` on all other motion-capable profiles.
     pub fn motion_rate_hz(&self, id: u16) -> u16 {
-        if self.profiles.get(&id).copied() == Some(VHF_STEAM_CONTROLLER) {
+        if self.profiles.get(&id).copied() == Some(VHF_STEAM_CONTROLLER)
+            || self.decks.contains_key(&id)
+        {
             VHF_STEAM_MOTION_RATE_HZ
         } else {
             DEFAULT_MOTION_RATE_HZ

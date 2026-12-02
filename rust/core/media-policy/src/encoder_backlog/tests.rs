@@ -358,3 +358,34 @@ fn other_encoders_keep_the_previous_combined_budget() {
         }
     }
 }
+
+#[test]
+fn high_throughput_pipeline_floor_keeps_two_frames_saturated() {
+    let now = Instant::now();
+    let mut queue = AmfBacklog::new(Some(0)).with_pipeline_floor(DEFAULT_LIMIT);
+    queue.submitted_at(now);
+    queue.completed(now, Duration::from_millis(4), Duration::from_millis(1));
+    assert_eq!(queue.limit(), 2);
+    assert_eq!(queue.admission_limit(now), 2);
+}
+
+#[test]
+fn output_thread_tightens_timed_overlap_while_keeping_depth_one_latency() {
+    let now = Instant::now();
+    let mut queue = AmfBacklog::new(Some(0)).with_output_thread(true);
+    queue.submitted_at(now);
+    // 5 ms encode + 1 ms prep - 0.5 ms margin = 3.5 ms overlap lead.
+    queue.completed(now, Duration::from_millis(5), Duration::from_millis(1));
+    assert_eq!(queue.limit(), 1);
+    queue.submitted_at(now);
+    assert_eq!(queue.admission_limit(now + Duration::from_micros(3499)), 1);
+    assert_eq!(queue.admission_limit(now + Duration::from_micros(3500)), 2);
+}
+
+#[test]
+fn repeat_frames_defer_while_encoder_is_busy_unless_recovering() {
+    assert!(defer_repeat_for_busy_encoder(true, false, true));
+    assert!(!defer_repeat_for_busy_encoder(true, true, true));
+    assert!(!defer_repeat_for_busy_encoder(true, false, false));
+    assert!(!defer_repeat_for_busy_encoder(false, false, true));
+}

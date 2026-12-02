@@ -49,7 +49,11 @@ pub fn pacing(settings: &crate::config::Settings, tearing_supported: bool) -> (P
 /// pacing is the lowest latency (every other frame pacing waits for the refresh, and so do the
 /// PC's frame times, whose pictures go out for a refresh).
 pub fn without_vrr(settings: &crate::config::Settings) -> PacingMode {
-    if settings.vsync || settings.frame_pacing.forces_vsync() || settings.host_frame_times { PacingMode::Vsync } else { PacingMode::Immediate }
+    if settings.vsync || settings.frame_pacing.forces_vsync() || settings.host_frame_times {
+        PacingMode::Vsync
+    } else {
+        PacingMode::Immediate
+    }
 }
 
 /// The display's refresh grid for the PC's frame times without VRR, from a refresh time on the
@@ -58,7 +62,12 @@ pub fn without_vrr(settings: &crate::config::Settings) -> PacingMode {
 /// a refresh takes that one (`Grid::slack_us`), as Android's grid does.
 pub fn refresh_grid(refresh_us: i64, period_ns: i64) -> Grid {
     let interval_us = period_ns / 1000;
-    Grid { anchor_us: refresh_us, interval_us, lead_us: interval_us / 4, slack_us: interval_us / 2 }
+    Grid {
+        anchor_us: refresh_us,
+        interval_us,
+        lead_us: interval_us / 4,
+        slack_us: interval_us / 2,
+    }
 }
 
 /// What the phase lock adds to its aim while the PC's frame times place each picture on the grid:
@@ -80,9 +89,14 @@ pub fn prefers_immediate(vrr: bool, wayland: bool, gamescope: bool) -> bool {
 /// one, while the mode is V-Sync (`Pacer::keeps_every_picture`): the FPS limit, the smoothest
 /// pacing, and Balanced without Keep only the newest frame. The PC's frame times take the lowest
 /// latency's newest picture.
-pub fn in_order_pacing(frame_pacing: FramePacing, drop_late_frames: bool, host_frame_times: bool) -> bool {
+pub fn in_order_pacing(
+    frame_pacing: FramePacing,
+    drop_late_frames: bool,
+    host_frame_times: bool,
+) -> bool {
     !host_frame_times
-        && (matches!(frame_pacing, FramePacing::CapFps | FramePacing::Smoothness) || (frame_pacing == FramePacing::Balanced && !drop_late_frames))
+        && (matches!(frame_pacing, FramePacing::CapFps | FramePacing::Smoothness)
+            || (frame_pacing == FramePacing::Balanced && !drop_late_frames))
 }
 
 #[path = "gamescope_fifo.rs"]
@@ -101,7 +115,11 @@ pub fn frame_us(fps: u32) -> u64 {
 /// `without_vrr`): V-Sync, or immediate when the settings turn V-Sync off. Anything else keeps its
 /// mode: still checking, VRR seen, or a reason that says nothing about the refresh (a window, no
 /// scan line, no restart seen under composition, a stream at the display's own rate).
-pub fn after_display_check(mode: PacingMode, verdict: &super::super::scanline::Verdict, fallback: PacingMode) -> PacingMode {
+pub fn after_display_check(
+    mode: PacingMode,
+    verdict: &super::super::scanline::Verdict,
+    fallback: PacingMode,
+) -> PacingMode {
     match mode {
         PacingMode::Immediate | PacingMode::HostTimes if verdict.fixed_refresh() => fallback,
         mode => mode,
@@ -126,7 +144,9 @@ pub const REFUSED_HOLD: std::time::Duration = std::time::Duration::from_millis(5
 /// 5 ms at 120 Hz still repeated 0.25% and at 60 Hz 2.7%, where 7 ms repeated 0.2%. At most 3/5 of a
 /// refresh: any later and a picture of the lock's whole range comes round behind the one before it.
 pub fn deadline_before_refresh(refresh_hz: f32) -> i64 {
-    if refresh_hz <= 0.0 { return 0; }
+    if refresh_hz <= 0.0 {
+        return 0;
+    }
     let refresh_us = 1_000_000.0 / f64::from(refresh_hz);
     (3_000.0 + refresh_us / 4.0).min(refresh_us * 3.0 / 5.0) as i64
 }
@@ -136,7 +156,11 @@ pub fn deadline_before_refresh(refresh_hz: f32) -> i64 {
 /// check turned the stream to V-Sync pacing, or the pacing shows pictures as they come. The PC's
 /// frame times place each picture on a refresh of their own (`Pacer::host_grid`), so it stands
 /// aside for them too. A row the screen hides never holds a picture.
-pub fn fractional_vsync_stands_aside(vrr_chosen: bool, mode: PacingMode, host_frame_times: bool) -> bool {
+pub fn fractional_vsync_stands_aside(
+    vrr_chosen: bool,
+    mode: PacingMode,
+    host_frame_times: bool,
+) -> bool {
     vrr_chosen || mode != PacingMode::Vsync || host_frame_times
 }
 
@@ -153,13 +177,17 @@ pub struct DrawTime {
 
 impl DrawTime {
     pub fn record(&mut self, us: u64) {
-        if self.times.len() == DRAW_TIMES { self.times.pop_front(); }
+        if self.times.len() == DRAW_TIMES {
+            self.times.pop_front();
+        }
         self.times.push_back(us);
     }
 
     /// The 90th percentile of the last `DRAW_TIMES` draws, None before the first.
     pub fn p90_us(&self) -> Option<u64> {
-        if self.times.is_empty() { return None; }
+        if self.times.is_empty() {
+            return None;
+        }
         let mut sorted: Vec<u64> = self.times.iter().copied().collect();
         sorted.sort_unstable();
         Some(sorted[(sorted.len() * 9).div_ceil(10) - 1])
@@ -174,7 +202,13 @@ impl DrawTime {
 /// `NIGHTJAR_HELD_MARGIN_US`, else 2 ms where nothing composes (Windows' exclusive fullscreen, a KMS plane)
 /// and the desktop's deadline elsewhere (`deadline_before_refresh`).
 pub fn held_base_margin_us(set_us: Option<u64>, uncomposed: bool, refresh_hz: f32) -> u64 {
-    set_us.unwrap_or_else(|| if uncomposed { 2_000 } else { deadline_before_refresh(refresh_hz).max(0) as u64 })
+    set_us.unwrap_or_else(|| {
+        if uncomposed {
+            2_000
+        } else {
+            deadline_before_refresh(refresh_hz).max(0) as u64
+        }
+    })
 }
 
 /// Whether a window in SDL's fullscreen with a display mode (`exclusive`) is shown without a
@@ -190,7 +224,9 @@ pub fn uncomposed_fullscreen(exclusive: bool, windows: bool) -> bool {
 /// refresh, and never under `base_us`. The present itself goes out just after the refresh that opens
 /// the turn (`phase::held_guard_us`).
 pub fn held_margin_us(base_us: u64, draw_us: Option<u64>, refresh_us: u64) -> u64 {
-    let Some(draw_us) = draw_us else { return base_us };
+    let Some(draw_us) = draw_us else {
+        return base_us;
+    };
     (base_us + draw_us).min((refresh_us * 4 / 5).max(base_us))
 }
 
@@ -200,8 +236,15 @@ pub fn held_margin_us(base_us: u64, draw_us: Option<u64>, refresh_us: u64) -> u6
 /// hold's own target instead (`phase::held_present_lead_us`, the refresh it is presented in plus the
 /// guard `phase::held_guard_us`): aimed at the deadline, a host that steers delivered the picture
 /// after the refresh that opens the turn, so the hold never waited.
-pub fn phase_lock_aim_us(skipping: bool, exclusive: bool, set_us: Option<i64>, refresh_hz: f32) -> i64 {
-    if !skipping || exclusive { return 0; }
+pub fn phase_lock_aim_us(
+    skipping: bool,
+    exclusive: bool,
+    set_us: Option<i64>,
+    refresh_hz: f32,
+) -> i64 {
+    if !skipping || exclusive {
+        return 0;
+    }
     set_us.unwrap_or_else(|| deadline_before_refresh(refresh_hz))
 }
 
@@ -214,7 +257,12 @@ pub fn phase_lock_aim_us(skipping: bool, exclusive: bool, set_us: Option<i64>, r
 /// from arrival to the display that way, and 7 ms when pictures that would wait are skipped. A
 /// slower stream has refreshes to spare, so it never builds this up and keeps every picture. The
 /// in-order frame pacings keep theirs too.
-pub fn skips_instead_of_waiting(mode: PacingMode, frame_pacing: FramePacing, frame_us: u64, refresh_hz: f32) -> bool {
+pub fn skips_instead_of_waiting(
+    mode: PacingMode,
+    frame_pacing: FramePacing,
+    frame_us: u64,
+    refresh_hz: f32,
+) -> bool {
     mode == PacingMode::Vsync
         && matches!(frame_pacing, FramePacing::Latency | FramePacing::Balanced)
         && refresh_hz > 0.0
@@ -223,7 +271,7 @@ pub fn skips_instead_of_waiting(mode: PacingMode, frame_pacing: FramePacing, fra
 
 #[path = "no_wait.rs"]
 pub(super) mod no_wait;
-pub use no_wait::{present_without_waiting, NoWait};
+pub use no_wait::{NoWait, present_without_waiting};
 
 /// Presents with sync interval 1 when `latched` (the scan wait would cost the next picture its
 /// turn, `scan_sync::ScanWait::Latch`), else with tearing. Returns whether the present succeeded.
@@ -232,14 +280,27 @@ pub use no_wait::{present_without_waiting, NoWait};
 /// `renderer` is the live D3D11 renderer of this thread.
 #[cfg(windows)]
 pub unsafe fn present_adaptive(renderer: *mut SDL_Renderer, latched: bool) -> bool {
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, IDXGISwapChain,
+    };
     use windows::core::Interface;
-    use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING};
     // SAFETY: caller guarantees `renderer` is the live D3D11 renderer of this thread.
     unsafe {
-        let chain = crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER);
-        let Some(chain) = IDXGISwapChain::from_raw_borrowed(&chain) else { return false };
-        if !SDL_FlushRenderer(renderer) { return false; }
-        let result = if latched { chain.Present(1, DXGI_PRESENT(0)) } else { chain.Present(0, DXGI_PRESENT_ALLOW_TEARING) };
+        let chain = crate::render_device::live_renderer_pointer(
+            renderer,
+            SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER,
+        );
+        let Some(chain) = IDXGISwapChain::from_raw_borrowed(&chain) else {
+            return false;
+        };
+        if !SDL_FlushRenderer(renderer) {
+            return false;
+        }
+        let result = if latched {
+            chain.Present(1, DXGI_PRESENT(0))
+        } else {
+            chain.Present(0, DXGI_PRESENT_ALLOW_TEARING)
+        };
         // A present unbinds the back buffer's view: this makes SDL's next draw bind it again.
         SDL_FlushRenderer(renderer);
         result.is_ok()
@@ -251,7 +312,9 @@ pub unsafe fn present_adaptive(renderer: *mut SDL_Renderer, latched: bool) -> bo
 /// # Safety
 /// Nothing to uphold here; the signature is the Windows one's.
 #[cfg(not(windows))]
-pub unsafe fn present_adaptive(_renderer: *mut SDL_Renderer, _latched: bool) -> bool { false }
+pub unsafe fn present_adaptive(_renderer: *mut SDL_Renderer, _latched: bool) -> bool {
+    false
+}
 
 /// The swap chain's flip history: `(predecessor_known, statistics_valid, pending)`. The predecessor
 /// is the last present issued; statistics are valid when the last present to reach the display is
@@ -261,12 +324,17 @@ pub unsafe fn present_adaptive(_renderer: *mut SDL_Renderer, _latched: bool) -> 
 /// `renderer` is the live D3D11 renderer of this thread.
 #[cfg(windows)]
 pub unsafe fn flip_statistics(renderer: *mut SDL_Renderer) -> (bool, bool, bool) {
+    use windows::Win32::Graphics::Dxgi::{DXGI_FRAME_STATISTICS, IDXGISwapChain};
     use windows::core::Interface;
-    use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, DXGI_FRAME_STATISTICS};
     // SAFETY: caller guarantees `renderer` is the live D3D11 renderer of this thread.
     unsafe {
-        let chain = crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER);
-        let Some(chain) = IDXGISwapChain::from_raw_borrowed(&chain) else { return (false, false, false) };
+        let chain = crate::render_device::live_renderer_pointer(
+            renderer,
+            SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER,
+        );
+        let Some(chain) = IDXGISwapChain::from_raw_borrowed(&chain) else {
+            return (false, false, false);
+        };
         let last = chain.GetLastPresentCount();
         let mut stats = DXGI_FRAME_STATISTICS::default();
         let frames = chain.GetFrameStatistics(&mut stats);
@@ -283,7 +351,9 @@ pub unsafe fn flip_statistics(renderer: *mut SDL_Renderer) -> (bool, bool, bool)
 /// # Safety
 /// Nothing to uphold here; the signature is the Windows one's.
 #[cfg(not(windows))]
-pub unsafe fn flip_statistics(_renderer: *mut SDL_Renderer) -> (bool, bool, bool) { (false, false, false) }
+pub unsafe fn flip_statistics(_renderer: *mut SDL_Renderer) -> (bool, bool, bool) {
+    (false, false, false)
+}
 
 /// Finds the refreshes that showed a picture again although the next one was already presented, from
 /// the swap chain's statistics. A gap in the stream repeats a picture too, but then the next one came
@@ -306,13 +376,24 @@ impl MissWatch {
     /// New statistics: whether they show a picture that missed its refresh.
     pub fn seen(&mut self, flip: crate::timing_csv::Flip, refresh_us: u64) -> bool {
         let (count, refresh) = (flip.stat_present_count, flip.stat_present_refresh);
-        if count == 0 || refresh == 0 || flip.stat_sync_us == 0 { return false; }
-        let Some((last_count, last_refresh)) = self.shown.replace((count, refresh)) else { return false };
+        if count == 0 || refresh == 0 || flip.stat_sync_us == 0 {
+            return false;
+        }
+        let Some((last_count, last_refresh)) = self.shown.replace((count, refresh)) else {
+            return false;
+        };
         let pictures = count.wrapping_sub(last_count);
-        if pictures == 0 || refresh.wrapping_sub(last_refresh) <= pictures { return false; }
-        let Some(&(_, issued_us)) = self.issued.iter().find(|(issued, _)| *issued == count) else { return false };
+        if pictures == 0 || refresh.wrapping_sub(last_refresh) <= pictures {
+            return false;
+        }
+        let Some(&(_, issued_us)) = self.issued.iter().find(|(issued, _)| *issued == count) else {
+            return false;
+        };
         let behind = u64::from(flip.stat_sync_refresh.wrapping_sub(refresh)) * refresh_us;
-        flip.stat_sync_us.saturating_sub(behind).saturating_sub(issued_us) > refresh_us
+        flip.stat_sync_us
+            .saturating_sub(behind)
+            .saturating_sub(issued_us)
+            > refresh_us
     }
 }
 
@@ -379,7 +460,11 @@ impl Pacer {
         Self::with_backlog(mode, min_interval_us, Default::default())
     }
 
-    pub fn with_backlog(mode: PacingMode, min_interval_us: i64, pending: std::sync::Arc<std::sync::Mutex<VecDeque<Pending>>>) -> Self {
+    pub fn with_backlog(
+        mode: PacingMode,
+        min_interval_us: i64,
+        pending: std::sync::Arc<std::sync::Mutex<VecDeque<Pending>>>,
+    ) -> Self {
         Self {
             mode,
             // The clock only schedules in HostTimes, which needs a VRR display.
@@ -425,7 +510,10 @@ impl Pacer {
     pub fn with_host_frame_times(mut self, host_frame_times: bool) -> Self {
         self.host_frame_times = host_frame_times;
         if host_frame_times && self.mode == PacingMode::Vsync {
-            self.clock = PresentClock::new(ClockSettings { min_interval_us: self.min_interval_us, ..ClockSettings::default() });
+            self.clock = PresentClock::new(ClockSettings {
+                min_interval_us: self.min_interval_us,
+                ..ClockSettings::default()
+            });
         }
         self.clock_on_grid = self.host_grid();
         self
@@ -447,13 +535,23 @@ impl Pacer {
     /// The frame pacing that shapes this stream's presents: the PC's frame times take the
     /// lowest latency's newest picture.
     fn effective_pacing(&self) -> FramePacing {
-        if self.host_frame_times { FramePacing::Latency } else { self.frame_pacing }
+        if self.host_frame_times {
+            FramePacing::Latency
+        } else {
+            self.frame_pacing
+        }
     }
 
     /// Whether this stream skips a picture that would wait behind the last one, on this display.
     /// Balanced that keeps every picture keeps it as the in-order pacings do.
     pub fn skips_instead_of_waiting(&self, refresh_hz: f32) -> bool {
-        !self.keeps_every_picture() && skips_instead_of_waiting(self.mode, self.effective_pacing(), self.frame_us, refresh_hz)
+        !self.keeps_every_picture()
+            && skips_instead_of_waiting(
+                self.mode,
+                self.effective_pacing(),
+                self.frame_us,
+                refresh_hz,
+            )
     }
 
     /// Whether pictures are shown in turn, one a refresh, instead of the newest due one: the FPS
@@ -464,7 +562,11 @@ impl Pacer {
 
     /// Whether this stream's frame pacing shows every picture in turn while the mode is V-Sync.
     pub fn in_order(&self) -> bool {
-        in_order_pacing(self.frame_pacing, self.drop_late_frames, self.host_frame_times)
+        in_order_pacing(
+            self.frame_pacing,
+            self.drop_late_frames,
+            self.host_frame_times,
+        )
     }
 
     /// Updates the display's shortest refresh interval (µs) after a display change.
@@ -487,10 +589,14 @@ impl Pacer {
     }
 
     /// One frame of the stream.
-    pub fn frame_us(&self) -> u64 { self.frame_us }
+    pub fn frame_us(&self) -> u64 {
+        self.frame_us
+    }
 
     /// The stream's frame rate changed.
-    pub fn set_fps(&mut self, fps: u32) { self.frame_us = frame_us(fps); }
+    pub fn set_fps(&mut self, fps: u32) {
+        self.frame_us = frame_us(fps);
+    }
 
     /// Whether the frame pacing setting shapes this stream's presents now.
     pub(super) fn paced(&self, pacing: FramePacing) -> bool {
@@ -501,7 +607,9 @@ impl Pacer {
     /// never before the picture is ready nor more than a frame after (a late picture starts the
     /// slots again), so it holds a picture at most one frame.
     fn cap_slot(&mut self, ready_us: u64) -> u64 {
-        let slot = self.last_slot_us.map_or(ready_us, |last| (last + self.frame_us).clamp(ready_us, ready_us + self.frame_us));
+        let slot = self.last_slot_us.map_or(ready_us, |last| {
+            (last + self.frame_us).clamp(ready_us, ready_us + self.frame_us)
+        });
         self.last_slot_us = Some(slot);
         slot
     }
@@ -516,7 +624,9 @@ impl Pacer {
         }
         let (present_us, hold_us, late) = match self.mode {
             PacingMode::HostTimes => {
-                let s = self.clock.schedule_queued(decoded.rtp, decoded.ready_us, self.decode_queue);
+                let s =
+                    self.clock
+                        .schedule_queued(decoded.rtp, decoded.ready_us, self.decode_queue);
                 (s.present_us, s.hold_us, s.late)
             }
             _ if self.host_grid() => self.schedule_on_grid(&decoded),
@@ -545,26 +655,38 @@ impl Pacer {
         let ready = decoded.ready_us + deadline;
         let (release_us, hold_us, late) = match self.grid {
             Some(grid) => {
-                let s = self.clock.schedule_on_grid_queued(decoded.rtp, ready, grid, self.decode_queue);
+                let s =
+                    self.clock
+                        .schedule_on_grid_queued(decoded.rtp, ready, grid, self.decode_queue);
                 (s.release_us, s.hold_us, s.late)
             }
             None => {
-                let s = self.clock.schedule_queued(decoded.rtp, ready, self.decode_queue);
+                let s = self
+                    .clock
+                    .schedule_queued(decoded.rtp, ready, self.decode_queue);
                 (s.present_us, s.hold_us, s.late)
             }
         };
-        (release_us.saturating_sub(deadline).max(decoded.ready_us), hold_us, late)
+        (
+            release_us.saturating_sub(deadline).max(decoded.ready_us),
+            hold_us,
+            late,
+        )
     }
 
     /// The raced frame number of the next picture and when it is due, if one is waiting.
     #[cfg(any(windows, test))]
     pub fn front_race(&self) -> Option<(u64, u64)> {
-        super::super::pipeline::lock(&self.pending).front().map(|p| (p.decoded.race_seq, p.present_us))
+        super::super::pipeline::lock(&self.pending)
+            .front()
+            .map(|p| (p.decoded.race_seq, p.present_us))
     }
 
     /// When the next picture is due, if one is waiting.
     pub fn next_due(&self) -> Option<u64> {
-        super::super::pipeline::lock(&self.pending).front().map(|p| p.present_us)
+        super::super::pipeline::lock(&self.pending)
+            .front()
+            .map(|p| p.present_us)
     }
 
     /// The newest picture due at `now_us`; older due ones are dropped (counted in the
@@ -579,7 +701,9 @@ impl Pacer {
         if keeps_every_picture {
             let stale_us = self.stale_frame_us();
             while pending.get(1).is_some_and(|next| next.present_us <= now_us)
-                && pending.front().is_some_and(|p| now_us.saturating_sub(p.decoded.ready_us) > stale_us)
+                && pending
+                    .front()
+                    .is_some_and(|p| now_us.saturating_sub(p.decoded.ready_us) > stale_us)
             {
                 pending.pop_front();
                 dropped += 1;

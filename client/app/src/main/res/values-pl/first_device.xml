@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="report_problem">Zgłoś problem</string>
-    <string name="report_problem_summary">Udostępnia raport bez danych osobowych.</string>
+    <string name="report_problem_summary">Udostępnij raport diagnostyczny bez danych osobowych.</string>
     <string name="report_problem_details">Udostępnij raport bez danych osobowych.\nTy decydujesz, dokąd go wysłać.</string>
     <string name="report_problem_share">Udostępnij raport o problemie</string>
     <string name="report_problem_failed">Nie udało się udostępnić raportu.\nSprawdź pamięć i zainstaluj aplikację do udostępniania plików.</string>
@@ -11,9 +11,9 @@
     <string name="crash_report_not_now">Nie teraz</string>
     <string name="stream_restore_help">Strumień przerwany.\nOtwórz listę aplikacji komputera, aby wznowić.</string>
     <string name="stream_presets">Profile</string>
-    <string name="stream_presets_help">Natywny strumieniuje w rozdzielczości i częstotliwości odświeżania tego ekranu ze wszystkimi ustawieniami niskiego opóźnienia włączonymi.\nPłynny TV używa tej samej rozdzielczości i częstotliwości, z najpłynniejszym tempem klatek.\nWi-Fi / Poza domem strumieniuje w dwóch trzecich tej rozdzielczości przy 60 FPS, dla słabszej sieci.\nOszczędzanie baterii zachowuje tę rozdzielczość przy 30 FPS.\nProfile komputerów nadal mają pierwszeństwo.</string>
-    <string name="summary_frame_pacing">„Najniższe opóźnienie” pokazuje każdą klatkę od razu; „Zrównoważone” i „Najpłynniejsze wideo” czekają na odświeżenie ekranu, dając równiejszy ruch przy większym opóźnieniu, zachowywanie każdej klatki dodaje jeszcze więcej, a „Rytm komputera” pokazuje każdą klatkę wtedy, gdy gra ją narysowała, kilka milisekund później. Gdzie komputer taktuje klatki pod twój ekran, „Zrównoważone” pokazuje jedną klatkę na odświeżenie i równy obraz, gdy strumień ma tę samą częstotliwość co ekran, za około jedno odświeżenie większe opóźnienie niż „Najniższe opóźnienie” (25 wobec 17 ms przy 120 Hz); wybierz je, gdy obraz drga przy częstotliwości ekranu, a „Najniższe opóźnienie” daje najmniejsze opóźnienie.</string>
-    <string name="summary_language">Język menu Nightjar.</string>
+    <string name="stream_presets_help">Natywny: rozdzielczość i odświeżanie ekranu z ustawieniami niskiego opóźnienia.\nPłynny TV: rozdzielczość i odświeżanie ekranu z najpłynniejszym tempem ruchu.\nWi-Fi / Poza domem: 2/3 rozdzielczości przy 60 FPS dla słabszych sieci.\nOszczędzanie baterii: 2/3 rozdzielczości przy 30 FPS.\nNadpisania dla konkretnego komputera nadal mają pierwszeństwo.</string>
+    <string name="summary_frame_pacing">Najniższe opóźnienie wyświetla klatki natychmiast. Zrównoważone i Najpłynniej czekają na odświeżenie ekranu, zapewniając równomierniejszy ruch przy nieco wyższym opóźnieniu.</string>
+    <string name="summary_language">Język wyświetlania menu Nightjar.</string>
     <string name="overlay_mode_help">Wyłączone ukrywa nakładkę. Kompaktowa pokazuje jedną linię: renderowane FPS, czas odpowiedzi sieci (RTT) i utratę klatek, za kropką, która zmienia kolor na bursztynowy lub czerwony, gdy strumień ma problemy. Statystyki pokazują bieżące pomiary strumienia. Debugowanie dodaje percentyle czasów i diagnostykę dekodera; przewiń, aby zobaczyć wszystkie szczegóły. Możesz ją też zmienić w Centrum sterowania.</string>
     <string name="overlay_statistics">Statystyki</string>
     <string name="overlay_debug">Debugowanie</string>

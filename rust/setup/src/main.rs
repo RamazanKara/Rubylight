@@ -657,18 +657,81 @@ fn failed(quiet: bool, heading: &str, error: &anyhow::Error) -> i32 {
     }
     1
 }
-fn open(url: &str) {
-    let url = windows::core::HSTRING::from(url);
-    // SAFETY: the verb and URL are NUL-terminated and outlive the call.
+/// Ask the desktop Explorer shell (`IShellDispatch2::ShellExecute`) to open `url` so the
+/// user's browser launches de-elevated rather than inheriting setup's administrator token.
+fn open_unelevated(url: &str) -> windows::core::Result<()> {
+    use windows::{
+        Win32::{
+            System::{
+                Com::{
+                    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
+                    CoInitializeEx, CoUninitialize, IDispatch, IServiceProvider,
+                },
+                Variant::VARIANT,
+            },
+            UI::{
+                Shell::{
+                    CSIDL_DESKTOP, IShellBrowser, IShellDispatch2, IShellFolderViewDual,
+                    IShellView, IShellWindows, SID_STopLevelBrowser, SVGIO_BACKGROUND, SWC_DESKTOP,
+                    SWFO_NEEDDISPATCH, ShellWindows,
+                },
+                WindowsAndMessaging::SW_SHOWNORMAL,
+            },
+        },
+        core::{BSTR, Interface},
+    };
+    // SAFETY: COM is initialized on this thread before creating shell objects and uninitialized
+    // after all COM references in the inner closure are dropped; out-pointers and VARIANTs live
+    // for the full duration of each call.
     unsafe {
-        windows::Win32::UI::Shell::ShellExecuteW(
-            None,
-            windows::core::w!("open"),
-            &url,
-            None,
-            None,
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        );
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = (|| -> windows::core::Result<()> {
+            let windows: IShellWindows =
+                CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let mut hwnd = 0i32;
+            let desktop = VARIANT::from(CSIDL_DESKTOP as i32);
+            let empty = VARIANT::default();
+            let dispatch = windows.FindWindowSW(
+                &desktop,
+                &empty,
+                SWC_DESKTOP,
+                &mut hwnd,
+                SWFO_NEEDDISPATCH,
+            )?;
+            let provider: IServiceProvider = dispatch.cast()?;
+            let browser: IShellBrowser = provider.QueryService(&SID_STopLevelBrowser)?;
+            let view: IShellView = browser.QueryActiveShellView()?;
+            let view_dispatch: IDispatch = view.GetItemObject(SVGIO_BACKGROUND)?;
+            let folder_view: IShellFolderViewDual = view_dispatch.cast()?;
+            let app: IShellDispatch2 = folder_view.Application()?.cast()?;
+            let verb = VARIANT::from(BSTR::from("open"));
+            let show = VARIANT::from(SW_SHOWNORMAL.0);
+            app.ShellExecute(&BSTR::from(url), &empty, &empty, &verb, &show)
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+fn open(url: &str) {
+    if let Err(error) = open_unelevated(url) {
+        log::line(format!(
+            "note: opening console via Explorer shell failed ({error}); falling back to ShellExecuteW"
+        ));
+        let url = windows::core::HSTRING::from(url);
+        // SAFETY: the verb and URL are NUL-terminated and outlive the call.
+        unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(
+                None,
+                windows::core::w!("open"),
+                &url,
+                None,
+                None,
+                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            );
+        }
     }
 }
 

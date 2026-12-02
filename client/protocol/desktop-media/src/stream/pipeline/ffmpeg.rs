@@ -574,6 +574,27 @@ impl Decoder {
             self.shared.queue(decoded);
             return DecodeStatus::Ok;
         }
+        // Direct macOS VideoToolbox hardware decode path (bypasses FFmpeg's synchronous wrapper).
+        #[cfg(target_os = "macos")]
+        if self.vt_direct.is_some() {
+            let ready_us = self.shared.present_refused.swap(0, Ordering::Relaxed);
+            if ready_us != 0 && ready_us >= self.installed_us {
+                self.fallback_from_vt_direct("its pictures cannot be shown");
+                return DecodeStatus::NeedIdr;
+            }
+            let result = self
+                .vt_direct
+                .as_mut()
+                .expect("checked above")
+                .submit_frame(frame);
+            return match result {
+                Ok(status) => status,
+                Err(reason) => {
+                    self.fallback_from_vt_direct(&reason);
+                    DecodeStatus::NeedIdr
+                }
+            };
+        }
         // The next decoder starts from a key frame.
         if self.presenter_refused() { return DecodeStatus::NeedIdr; }
         let Some(decoder) = self.decoder.as_mut() else {

@@ -186,6 +186,9 @@ pub struct Shared {
     /// When the last of the pictures in a row the presenter could not show was ready (session
     /// clock, us; 0 for none): the decoder that made it gives way (`Decoder::presenter_refused`).
     pub present_refused: AtomicU64,
+    /// Monotonic counter incremented on `SDL_EVENT_AUDIO_DEVICE_ADDED`/`REMOVED` so the audio
+    /// thread reopens hotplugged or recovered output streams without waiting for restart.
+    pub audio_devices_changed: AtomicU64,
     /// The stream ends into a reconnect (`Streaming::keep_decoder_for_reconnect`): the decoder's
     /// device and codec context are kept for the session that follows it, when they serve it
     /// (`Decoder::cleanup`).
@@ -228,9 +231,15 @@ impl Shared {
             usb_pending: std::sync::atomic::AtomicBool::new(false),
             usb_native: Mutex::new(None),
             present_refused: AtomicU64::new(0),
+            audio_devices_changed: AtomicU64::new(0),
             keep_decoder: std::sync::atomic::AtomicBool::new(false),
             waker,
         })
+    }
+
+    /// Clones the SDL main-loop wake callback for background input/audio workers.
+    pub fn waker(&self) -> Arc<dyn Fn() + Send + Sync> {
+        self.waker.clone()
     }
 
     /// Frees a GPU plane set when the decoder has none: the oldest picture still waiting for the

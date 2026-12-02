@@ -450,9 +450,10 @@ pub(crate) fn connect(
                 .with_gpu_decoder(plan.gpu_decoder)
                 .with_dmabuf(plan.dmabuf)
                 .with_kms_planes(plan.kms_planes)
+                .with_metal_renderer(plan.metal_renderer)
                 .with_device(plan.device.clone()),
         ),
-        pipeline::audio_renderer(shared.clone(), passthrough, settings.mute_audio),
+        pipeline::audio_renderer(shared.clone(), passthrough, settings.mute_audio, settings.audio_output_device.clone()),
         Arc::new(pipeline::Events::new(shared.clone())),
         interrupt,
     )

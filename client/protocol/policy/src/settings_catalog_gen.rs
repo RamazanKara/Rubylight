@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 197;
+pub const ANDROID_SETTING_COUNT: usize = 199;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 149;
+pub const DESKTOP_SETTING_COUNT: usize = 152;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -192,6 +192,18 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "list_rtx_hdr",
+        desktop_key: "rtx_hdr",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_rtx_video",
+        desktop_key: "rtx_video",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "adaptive_quality_mode",
         desktop_key: "adaptive_quality",
         tier: "more",
@@ -351,6 +363,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_mouse_emulation_fixed_step",
         desktop_key: "mouse_fixed_step",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "seekbar_mouse_emulation_sensitivity",
+        desktop_key: "mouse_emulation_sensitivity",
         tier: "more",
         scope: "global",
     },

@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Seguir transmitiendo al cambiar de red</string>
+    <string name="title_client_roaming">Cambio de red sin cortes</string>
 </resources>

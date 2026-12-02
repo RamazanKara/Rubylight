@@ -21,6 +21,6 @@ import static org.junit.Assert.assertTrue;
 public class DecodeQueueRowTest {
     @Test public void theRowSaysDecodersThatTakeFramesDirectlyHaveNoQueue() {
         String help = RuntimeEnvironment.getApplication().getString(R.string.summary_decode_queue_frames);
-        assertTrue(help, help.endsWith("Most hardware decoders take each frame directly and have no queue, so the choice does nothing for them."));
+        assertTrue(help, help.endsWith("ignored by direct hardware decoders."));
     }
 }

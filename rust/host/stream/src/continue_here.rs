@@ -370,14 +370,13 @@ impl Host {
     }
     /// The device another one can continue the game from: the one pressing Continue here until
     /// its stream runs, else the session's owner while it holds a plain stream or suspended, else
-    /// the first plain stream. A Nucleus Co-op or background game has none.
+    /// the first plain stream, else this PC when the game was launched from the console. A Nucleus
+    /// Co-op or background game has none.
     pub(crate) fn session_holder(&self, snapshot: &SessionSnapshot) -> Option<Holder> {
-        if locked(&self.current_app)
+        let app_owner = locked(&self.current_app)
             .as_ref()
-            .is_none_or(|app| app.background)
-        {
-            return None;
-        }
+            .filter(|app| !app.background)
+            .map(|app| app.owner.clone())?;
         if let Some(claim) = self.live_claim() {
             return Some(Holder {
                 uuid: claim.to,
@@ -394,16 +393,22 @@ impl Host {
             snapshot.state,
             State::Suspended | State::Preparing | State::Launching
         );
-        let uuid = snapshot
+        if let Some(uuid) = snapshot
             .owner
             .clone()
             .filter(|owner| without_stream || streams.contains_key(owner))
-            .or_else(|| streams.keys().next().cloned())?;
-        let device = streams
-            .get(&uuid)
-            .cloned()
-            .or_else(|| self.device_name(&uuid))?;
-        Some(Holder { uuid, device })
+            .or_else(|| streams.keys().next().cloned())
+        {
+            let device = streams
+                .get(&uuid)
+                .cloned()
+                .or_else(|| self.device_name(&uuid))?;
+            return Some(Holder { uuid, device });
+        }
+        app_owner.is_empty().then(|| Holder {
+            uuid: String::new(),
+            device: crate::network::host_name(&self.config_snapshot()),
+        })
     }
     /// The press: see the module's comment. Changes nothing when refused.
     pub fn continue_here(self: &Shared, caller: &Client) -> Result<(), Refused> {
@@ -493,6 +498,8 @@ impl Host {
         if let Some(app) = locked(&self.current_app).as_mut() {
             app.owner = device.to_owned();
         }
+        let _ = self.device_guests.guest_live(self, 0);
+        self.device_guests.wake_sweeper();
         let canceled = locked(&self.sessions).stop_plain_streams_of_others(device);
         drop(canceled);
         self.with_session(|machine, facts, now| machine.disconnected(facts, now));
@@ -578,6 +585,7 @@ impl Host {
             app.owner = claim.previous_owner.clone();
             app.display = claim.previous_display.clone();
         }
+        self.device_guests.wake_sweeper();
         let now = Instant::now();
         let mut inner = locked(&self.moves.0);
         inner.claim = None;
@@ -650,6 +658,7 @@ impl Host {
         } else {
             return;
         }
+        self.device_guests.wake_sweeper();
         self.settings_follow(&late.to, &late.name);
         locked(&self.moves.0).notes.insert(
             late.previous_owner,

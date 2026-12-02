@@ -1,0 +1,3 @@
+# High-bitrate runtime cap and PyroWave steady-cadence budget
+- **High-bitrate H.264, HEVC, and AV1 streams keep their configured bitrate.** Runtime rate changes (`0x553C`), `/bitrate`, and host link-rate adaptation no longer cap H.264, HEVC, and AV1 at 500 Mbps; they now allow up to the 2 Gbps protocol limit, with AMF and NVENC clamping to each GPU driver's real ceiling.
+- **Better PyroWave quality on steady 24–60 fps video and games at 120–240 Hz.** When a steady slower source runs on a high-refresh PyroWave stream, each frame's budget now scales up to a 60 Hz frame period (at most 4× the nominal period) while keeping isolated pauses and repeats capped to a single stream period.

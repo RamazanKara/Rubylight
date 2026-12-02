@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Kare aktarımını hızlandır</string>
-    <string name="summary_submit_hint">Karşılaştırma içindir. Performans ipucu, kod çözücüyü besleyen iş parçacıklarını da kapsar; bu, bir TCL televizyonda gecikmeyi düşürdü. Açık bırakın.</string>
-    <string name="title_covering_decoder_size">Kod çözücüyü katlamaya hazırla</string>
-    <string name="summary_covering_decoder_size">Katlanabilir cihazlar için: kod çözücüyü baştan büyük ekrana göre boyutlandırır; böylece ilk katlama veya döndürmede kod çözücünün yeniden başlaması gerekmez. Video durur veya hatalı görünürse yeniden kapatın.</string>
-    <string name="title_codec_direct">Video verisi doğrudan kod çözücüye</string>
-    <string name="summary_codec_direct">Sorun giderme içindir. Kareler doğrudan kod çözücüye gider, böylece bir kopyalama eksilir; açık bırakın, yalnızca bu cihazda video durur veya hatalı görünürse kapatın.</string>
-    <string name="title_receive_decode_priority">Alımda kod çözücü önceliği</string>
-    <string name="summary_receive_decode_priority">Varsayılan olarak açık. “Yayın trafiğine öncelik ver” açıkken ve kareler doğrudan kod çözücüye giderken, videoyu alan iş parçacığı kod çözücünün önceliğiyle çalışır; karşılaştırmak için kapatın.</string>
+    <string name="title_submit_hint">Kod çözücü iş parçacığı performans ipucu</string>
+    <string name="summary_submit_hint">Kare aktarım gecikmesini azaltmak için kod çözücü giriş iş parçacıklarını Android performans ipuçlarına ekler. Yalnızca sorun giderirken kapatın.</string>
+    <string name="title_covering_decoder_size">Katlanabilirler için kod çözücüyü önceden boyutlandır</string>
+    <string name="summary_covering_decoder_size">Katlama veya döndürme sırasında videonun yeniden başlamaması için kod çözücüyü açık ekran boyutuna göre önceden ayırır. Video hataları oluşursa kapatın.</string>
+    <string name="title_codec_direct">Doğrudan kod çözücü girişi</string>
+    <string name="summary_codec_direct">Sorun giderme: video paketlerini ek kopyalama olmadan doğrudan kod çözücüye besler. Yalnızca video duruyor veya hata veriyorsa kapatın.</string>
+    <string name="title_receive_decode_priority">Yüksek öncelikli video alımı</string>
+    <string name="summary_receive_decode_priority">Akış önceliği ve doğrudan giriş açıkken video alma iş parçacığını kod çözücü önceliğinde çalıştırır. Yalnızca sorun giderirken kapatın.</string>
 </resources>

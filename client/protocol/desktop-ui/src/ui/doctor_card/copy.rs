@@ -224,7 +224,7 @@ pub fn advice(advice: &Advice) -> String {
             tr("Close other work on the PC, or cap the game’s frame rate.").to_owned()
         }
         Advice::FullChromaOff => tr(
-            "Turn off Sharper colored text: this device copies each picture through memory, and that takes longer than a frame.",
+            "Turn off 4:4:4 full color: this device copies each frame through memory, which takes longer than one frame.",
         )
         .to_owned(),
         Advice::LowerFrameRate => {

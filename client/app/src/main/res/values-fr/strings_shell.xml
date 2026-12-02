@@ -62,21 +62,21 @@
     <string name="host_update_failed">La mise à jour a échoué sur le PC.</string>
     <string name="host_update_old_version">Le PC est revenu en version %1$s ; la mise à jour ne s’est pas installée.</string>
     <string name="settings_category_accessibility">Accessibilité</string>
-    <string name="title_ui_scale">Taille du texte et des boutons</string>
-    <string name="summary_ui_scale">Agrandit ou réduit les menus de Nightjar ; le stream n’est pas redimensionné.</string>
+    <string name="title_ui_scale">Échelle de l’interface</string>
+    <string name="summary_ui_scale">Redimensionne le texte et les boutons des menus sans toucher à la vidéo du flux.</string>
     <string name="title_high_contrast">Contraste élevé</string>
-    <string name="summary_high_contrast">Surfaces noires, texte plus marqué et anneaux de focus plus épais.</string>
+    <string name="summary_high_contrast">Arrière-plans noir pur, contraste du texte accru et contours de focus plus épais.</string>
     <string name="title_reduce_motion">Réduire les animations</string>
-    <string name="summary_reduce_motion">Coupe les fondus, glissements et zooms ; Suivre le système applique le réglage du système.</string>
+    <string name="summary_reduce_motion">Désactive les animations et transitions des menus ou suit la préférence du système.</string>
     <string name="reduce_motion_system">Suivre le système</string>
     <string name="reduce_motion_reduce">Réduire</string>
     <string name="reduce_motion_full">Complet</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Disposition de l’interface</string>
-    <string name="summary_ui_mode">« Automatique » suit l’appareil. Choisissez « TV » pour un téléphone ou une console portable reliés à un téléviseur : des lignes plus grandes, pensées pour une télécommande ou une manette. « Portable » donne la disposition tactile.</string>
+    <string name="summary_ui_mode">Automatique s’adapte à votre appareil. Choisissez TV pour de grandes lignes adaptées aux manettes sur écran externe, ou Console portable pour une mise en page tactile.</string>
     <string name="ui_mode_auto">Automatique</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Portable</string>
     <string name="title_control_center_scale">Taille du Centre de contrôle</string>
-    <string name="summary_control_center_scale">Réduit ou agrandit le Centre de contrôle dans le flux sans redimensionner le flux. Automatique suit la Taille du texte et des boutons.</string>
+    <string name="summary_control_center_scale">Ajuste la taille du Centre de contrôle en jeu sans redimensionner la vidéo. Automatique suit l’échelle de l’interface.</string>
 </resources>

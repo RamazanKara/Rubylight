@@ -2,7 +2,7 @@
 <resources>
     <string name="title_packed_444">Full chroma</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Shows mouse and right-stick camera turns on the next refresh by shifting the picture; the HUD stays in place, and edges are approximate while turning. Needs PC support. A Dolby Vision screen streams HDR10 with it on.</string>
+    <string name="summary_frame_warp">Shifts the latest frame during mouse or right-stick camera turns for instant visual response. Requires PC support (uses HDR10 on Dolby Vision screens).</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: locked %1$s px/count, lag %2$s ms, shift %3$s px (peak %4$s)</string>
     <string name="frame_warp_overlay_stick">Frame Warp: locked %1$s px/s, lag %2$s ms, shift %3$s px (peak %4$s)</string>
     <string name="frame_warp_overlay_learning">Frame Warp: learning</string>
@@ -158,114 +158,114 @@
 
     <!-- Preferences -->
     <string name="title_resolution_list">Resolution</string>
-    <string name="summary_resolution_list">The picture size the PC sends. Higher is sharper and needs more network and decoding power; lower it if the stream stutters.</string>
+    <string name="summary_resolution_list">Video resolution sent by the PC. Higher looks sharper but needs more bandwidth and decoding power.</string>
     <string name="title_fps_list">Frame rate</string>
-    <string name="summary_fps_list">Frames per second (FPS). Higher looks smoother and needs a faster network and more decoding power; lower it if the stream stutters.</string>
+    <string name="summary_fps_list">Stream frame rate (FPS). Higher looks smoother but needs more bandwidth and decoding power.</string>
     <string name="title_seekbar_bitrate">Bitrate</string>
     <string name="suffix_seekbar_bitrate_mbps">Mbps</string>
-    <string name="dialog_seekbar_bitrate">Video data per second. Higher is sharper and needs a faster network; lower it if the picture stutters or breaks up.</string>
+    <string name="dialog_seekbar_bitrate">Video bandwidth per second. Higher looks sharper; lower it if the stream stutters or drops frames.</string>
     <string name="seekbar_decrease">Decrease</string>
     <string name="seekbar_increase">Increase</string>
     <string name="seekbar_presets">Presets</string>
     <string name="seekbar_presets_unit">Presets (%1$s)</string>
     <string name="fps_suffix_fps">FPS</string>
 
-    <string name="title_audio_config_list">Channels</string>
-    <string name="summary_audio_config_list">Stereo, or 5.1, 7.1 or 7.1.4 surround. Use Stereo for headphones or two speakers; pick surround only if your speakers and the PC are set up for it.</string>
-    <string name="title_checkbox_enable_audiofx">Allow system audio effects</string>
-    <string name="summary_checkbox_enable_audiofx">Lets Android equalizers and effects process the sound. It can add audio delay; leave it off unless you use such an effect.</string>
+    <string name="title_audio_config_list">Audio channels</string>
+    <string name="summary_audio_config_list">Choose Stereo for headphones or two speakers, or 5.1/7.1/7.1.4 surround if your speakers and PC support it.</string>
+    <string name="title_checkbox_enable_audiofx">System audio effects</string>
+    <string name="summary_checkbox_enable_audiofx">Allow Android equalizers and sound effects to process stream audio. May add slight audio delay.</string>
 
     <string name="category_gamepad_settings">Controllers</string>
     <string name="title_checkbox_vibrate_fallback">Vibrate device for rumble</string>
-    <string name="summary_checkbox_vibrate_fallback">This device vibrates for player 1’s rumble when the controller has no rumble motors. Turn on if you hold this device while you play.</string>
+    <string name="summary_checkbox_vibrate_fallback">Vibrate this device for Player 1 rumble when the controller has no rumble motors.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Device vibration strength</string>
-    <string name="summary_seekbar_vibrate_fallback_strength">How strongly this device vibrates.</string>
+    <string name="summary_seekbar_vibrate_fallback_strength">Intensity of device rumble fallback.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
     <string name="title_seekbar_deadzone">Stick dead zone</string>
-    <string name="summary_seekbar_deadzone">Ignores small stick movements near the center. Raise it if a resting stick drifts; lower it so small movements register. Games can add their own dead zone on top.</string>
+    <string name="summary_seekbar_deadzone">Ignores small stick movement near the center. Raise to fix stick drift; games may still apply their own dead zone.</string>
     <string name="suffix_seekbar_deadzone">%</string>
     <string name="title_seekbar_stick_outer_deadzone">Stick outer dead zone</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.</string>
+    <string name="summary_seekbar_stick_outer_deadzone">Reaches 100% stick input before hitting the outer rim. Raise only if a worn stick cannot reach full speed at the edge.</string>
     <string name="title_seekbar_trigger_deadzone">Trigger dead zone</string>
-    <string name="summary_seekbar_trigger_deadzone" formatted="false">Ignores light trigger presses. Raise it if a resting trigger presses by itself; lower it so light presses register. Games can add their own dead zone on top.</string>
+    <string name="summary_seekbar_trigger_deadzone" formatted="false">Ignores accidental light trigger touches. Raise if triggers activate on their own.</string>
     <string name="title_checkbox_xb1_driver">USB controller driver</string>
-    <string name="summary_checkbox_xb1_driver">Nightjar’s own driver for Xbox controllers over USB, used where Android doesn’t support them itself. Leave it on; Android asks for USB access when it is needed.</string>
+    <string name="summary_checkbox_xb1_driver">Use Nightjar\'s built-in USB driver for Xbox controllers Android does not support natively. Android will prompt for USB access when needed.</string>
     <string name="title_usb_dualsense_haptics">USB DualSense audio and haptics</string>
-    <string name="summary_usb_dualsense_haptics">A wired DualSense plays the game’s haptics (waveform vibration), and its speaker, headset and microphone work with the PC. Needs a PC that supports them.</string>
+    <string name="summary_usb_dualsense_haptics">Enables waveform haptics, speaker, headset, and microphone on a wired DualSense controller. Requires PC support.</string>
     <string name="title_usb_dualsense">USB DualSense driver</string>
-    <string name="summary_usb_dualsense">Nightjar reads a DualSense over USB itself, for adaptive triggers, rumble and the lightbar from games. Android asks for USB access in a stream; a DualSense on Bluetooth stays on Android’s input.</string>
+    <string name="summary_usb_dualsense">Use Nightjar\'s USB driver for wired DualSense adaptive triggers, rumble, and lightbar. Bluetooth uses standard Android input.</string>
     <string name="usb_dualsense_permission_info">Allow USB access when you start a stream.\nWithout it, adaptive triggers stay off.</string>
     <string name="usb_dualsense_enable">Enable USB driver</string>
     <string name="usb_dualsense_denied">No USB access; adaptive triggers are off.\nReconnect the cable to retry.</string>
     <string name="title_checkbox_usb_bind_all">Always use the USB driver</string>
-    <string name="summary_checkbox_usb_bind_all">Uses Nightjar’s driver even for Xbox controllers Android supports. Turn on if a USB controller has no rumble through Android, then reconnect it.</string>
+    <string name="summary_checkbox_usb_bind_all">Force Nightjar\'s USB driver even for Android-supported Xbox controllers. Enable if USB rumble does not work, then reconnect.</string>
     <string name="title_checkbox_mouse_emulation">Controller mouse mode</string>
-    <string name="summary_checkbox_mouse_emulation">Holding Start switches the controller between gamepad and mouse. Turn it off if that happens by accident in a game; the Control Center’s Mouse tile still switches it.</string>
+    <string name="summary_checkbox_mouse_emulation">Hold Start to toggle between gamepad and mouse mode. Turn off if triggered accidentally; the Control Center Mouse tile still works.</string>
     <string name="title_checkbox_flip_face_buttons">Nintendo button layout</string>
-    <string name="summary_checkbox_flip_face_buttons">Swaps A with B and X with Y. Turn on if a Nintendo-style controller’s buttons should send the letters printed on them.</string>
+    <string name="summary_checkbox_flip_face_buttons">Swaps A/B and X/Y so Nintendo controllers match the letters printed on their buttons.</string>
     <string name="title_checkbox_gamepad_touchpad_as_mouse">Controller touchpad as mouse</string>
-    <string name="summary_checkbox_gamepad_touchpad_as_mouse">The controller’s touchpad (DualSense and similar) moves the PC’s pointer like a mouse. Games then no longer get its touches; leave it off for games that use the touchpad.</string>
+    <string name="summary_checkbox_gamepad_touchpad_as_mouse">Use a DualSense or DualShock touchpad as a mouse. Turn off for games that use native touchpad input.</string>
     <string name="title_checkbox_gamepad_motion_sensors">Motion controls</string>
-    <string name="summary_checkbox_gamepad_motion_sensors">Sends the controller’s gyro and accelerometer to games, for motion aiming. The PC may then treat it as a PlayStation controller; turn it off if games show the wrong buttons.</string>
+    <string name="summary_checkbox_gamepad_motion_sensors">Sends controller gyro and accelerometer data for motion aiming. Turn off if games switch to wrong PlayStation button prompts.</string>
     <string name="title_checkbox_gamepad_motion_fallback">Use device motion sensors</string>
-    <string name="summary_checkbox_gamepad_motion_fallback">Player 1 gets this device’s gyro and accelerometer when the controller has none, for motion controls by moving the device. The PC may then treat the controller as a PlayStation one.</string>
+    <string name="summary_checkbox_gamepad_motion_fallback">Use this device\'s gyro and accelerometer for Player 1 when the controller lacks motion sensors. PC may treat it as a PlayStation controller.</string>
 
     <string name="category_input_settings">Touch &amp; mouse</string>
     <string name="title_trackpad_speed">Trackpad speed</string>
     <string name="title_mouse_speed">Mouse speed</string>
     <string name="title_trackpad_sensitivity_x">Trackpad sensitivity X</string>
-    <string name="summary_trackpad_sensitivity_x">Horizontal pointer speed of a physical touchpad, such as a keyboard cover’s, on top of Mouse speed. A negative value flips the direction; touch modes use Trackpad speed.</string>
+    <string name="summary_trackpad_sensitivity_x">Horizontal speed for a physical touchpad (such as a keyboard cover). Negative values invert direction.</string>
     <string name="title_trackpad_sensitivity_y">Trackpad sensitivity Y</string>
-    <string name="summary_trackpad_sensitivity_y">Vertical pointer speed of a physical touchpad, such as a keyboard cover’s, on top of Mouse speed. A negative value flips the direction; touch modes use Trackpad speed.</string>
+    <string name="summary_trackpad_sensitivity_y">Vertical speed for a physical touchpad (such as a keyboard cover). Negative values invert direction.</string>
     <string name="title_trackpad_scroll_speed">Trackpad scroll speed</string>
-    <string name="summary_trackpad_scroll_speed">How far two fingers scroll on a physical touchpad and in the Trackpad (touchpad gestures) touch mode. Lower it if scrolling is too sensitive.</string>
+    <string name="summary_trackpad_scroll_speed">Two-finger scroll speed for physical touchpads and Trackpad gesture mode. Lower if scrolling feels too fast.</string>
     <string name="title_trackpad_swap_axis">Swap trackpad X and Y</string>
-    <string name="summary_trackpad_swap_axis">Swaps the X and Y axes of a physical touchpad. Turn on only if the pointer moves sideways when you swipe up or down; touch modes are not affected.</string>
-    <string name="title_native_touchpad">Touchpad gestures on the PC</string>
-    <string name="summary_native_touchpad">A physical touchpad’s fingers go to the PC, so its own gestures work there: two-finger scroll, three- and four-finger swipes. A PC that can’t take them gets the pointer as before.</string>
+    <string name="summary_trackpad_swap_axis">Swap horizontal and vertical axes on a physical touchpad. Enable only if swipes move in the wrong direction.</string>
+    <string name="title_native_touchpad">Native touchpad gestures</string>
+    <string name="summary_native_touchpad">Send multi-finger touchpad gestures directly to Windows (scrolling and 3/4-finger swipes). Falls back to mouse movement if unsupported.</string>
     <string name="stream_native_touchpad_fallback">This stream does not take touchpad fingers, so the touchpad moves the mouse.</string>
     <string name="title_checkbox_absolute_mouse_mode">Mouse mode</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Captured keeps the pointer in the stream and sends relative movement, which games with mouse look need. Desktop pointer moves like an ordinary mouse, for desktop work.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">Captured locks the cursor for 3D camera look in games. Desktop pointer moves freely like a normal desktop cursor.</string>
     <string name="title_checkbox_mouse_nav_buttons">Mouse back/forward buttons</string>
-    <string name="summary_checkbox_mouse_nav_buttons">Sends the mouse’s Back and Forward buttons to the PC. Leave it off if right-click stops working: some devices report right-click as Back.</string>
+    <string name="summary_checkbox_mouse_nav_buttons">Forward side Back and Forward mouse buttons to the PC. Leave off if right-click triggers Back on your device.</string>
 
     <string name="category_on_screen_controls_settings">On-screen controls</string>
-    <string name="title_checkbox_show_onscreen_controls">Show on-screen controls</string>
+    <string name="title_checkbox_show_onscreen_controls">On-screen controls</string>
     <string name="title_checkbox_vibrate_osc">Vibrate on press</string>
     <string name="title_only_l3r3">Only show L3 and R3</string>
-    <string name="summary_only_l3r3">Hides every on-screen button but L3 and R3, the stick clicks. Turn on only if your controller has every button except stick clicks.</string>
-    <string name="title_onscreen_own_player">On-screen controls as their own player</string>
-    <string name="summary_onscreen_own_player">The on-screen gamepad is player 1 and physical controllers count from 2, instead of sharing player 1. Leave it off unless the on-screen controls need their own Steam layout.</string>
+    <string name="summary_only_l3r3">Show only L3 and R3 stick-click buttons on screen. Useful for controllers that lack clickable sticks.</string>
+    <string name="title_onscreen_own_player">Separate player for on-screen controls</string>
+    <string name="summary_onscreen_own_player">Assign the touch gamepad to Player 1 and physical controllers to Player 2+. Leave off to share Player 1.</string>
     <string name="title_show_guide_button">Show Guide button</string>
     <string name="title_show_touchpad_button">Show Touchpad button</string>
-    <string name="summary_show_touchpad_button">Adds a button that clicks a PlayStation controller’s touchpad. Player 1 then connects to the PC as a PlayStation controller; leave it off unless a game needs that click.</string>
+    <string name="summary_show_touchpad_button">Add a PlayStation touchpad click button to the on-screen controls. Causes Player 1 to emulate a PlayStation controller.</string>
     <string name="title_osc_steam_controls">Steam Controller controls</string>
-    <string name="summary_osc_steam_controls">Adds on-screen trackpads, back buttons (L4, R4, L5, R5) and grip touch. They need a PC that turns them into a Steam Controller, for example one whose controller type is Steam Controller; on other PCs they do nothing, and the rest of the controller works as usual.</string>
+    <string name="summary_osc_steam_controls">Add on-screen trackpads, back grips (L4/R4/L5/R5), and grip touch for PCs configured with Steam Controller support.</string>
     <string name="title_reset_osc">Reset controls layout</string>
     <string name="dialog_title_reset_osc">Reset layout</string>
-    <string name="dialog_text_reset_osc">Put every on-screen button back to its default size and position? This also resets the layouts kept for one game.</string>
+    <string name="dialog_text_reset_osc">Reset all on-screen buttons to default sizes and positions? Also resets per-game layouts.</string>
     <string name="toast_reset_osc_success">On-screen controls reset to default</string>
     <string name="title_osc_opacity">Opacity</string>
-    <string name="summary_osc_opacity">How visible the on-screen controls are. Lower it to see more of the game beneath them.</string>
+    <string name="summary_osc_opacity">Transparency of the on-screen controls. Lower values show more of the game underneath.</string>
     <string name="suffix_osc_opacity">%</string>
 
     <string name="title_checkbox_enable_pip">Picture in picture</string>
-    <string name="summary_checkbox_enable_pip">Keeps the stream in a small window when you leave the app, with on-screen controls and the overlay hidden. Off, the stream stops when you leave.</string>
+    <string name="summary_checkbox_enable_pip">Keep the stream playing in a small floating window when leaving the app. When off, leaving the app disconnects.</string>
     <string name="title_language_list">Language</string>
-    <string name="title_checkbox_small_icon_mode">Use small box art</string>
-    <string name="summary_checkbox_small_icon_mode">Fits more games on screen in a PC’s library.</string>
+    <string name="title_checkbox_small_icon_mode">Compact game grid</string>
+    <string name="summary_checkbox_small_icon_mode">Show smaller cover art to fit more games on screen.</string>
     <string name="title_quick_resume">Quick resume</string>
-    <string name="summary_quick_resume">Selecting a PC that runs a game goes straight back into it, skipping the library. While it is on, open the library from the PC’s menu.</string>
+    <string name="summary_quick_resume">Jump straight back into a running game when selecting a PC, skipping the game list. Open the library from the PC menu if needed.</string>
 
-    <string name="title_checkbox_enable_sops">Game optimization hint</string>
-    <string name="summary_checkbox_enable_sops">Lets the PC adjust the game’s settings for the stream. Leave it on; turn it off if the PC changes a game’s settings and you want them kept.</string>
-    <string name="title_checkbox_host_audio">Play audio on the PC too</string>
+    <string name="title_checkbox_enable_sops">Optimize game settings (SOPS)</string>
+    <string name="summary_checkbox_enable_sops">Allow the PC to adjust in-game settings for streaming. Turn off if you want games to keep your own graphics settings.</string>
+    <string name="title_checkbox_host_audio">Keep PC audio playing</string>
 
     <string name="title_unlock_fps">Show all frame rates</string>
     <string name="title_checkbox_disable_warnings">Hide connection warnings</string>
-    <string name="summary_checkbox_disable_warnings">Hides the warnings about a poor connection during streams. Turn it on once your connection is set up and you no longer need them.</string>
+    <string name="summary_checkbox_disable_warnings">Hides in-stream poor connection banners once your network is already tuned.</string>
     <string name="title_video_format">Video codec</string>
-    <string name="summary_video_format">How the video is compressed. Leave it on Automatic unless the picture stalls or breaks up; then try H.264, the most compatible codec.</string>
+    <string name="summary_video_format">Video compression format. Leave on Automatic unless video stalls; try H.264 for widest compatibility.</string>
     <string name="pyrowave_ready">Ready on this phone. Needs PC support.</string>
     <string name="pyrowave_checking">Checking GPU support…</string>
     <string name="pyrowave_needs_android">Not supported: needs Android 10</string>
@@ -284,11 +284,11 @@
     <string name="pyrowave_hlg_display_refused">display or driver refused HLG output</string>
     <string name="pyrowave_check_failed">Not supported: GPU check failed</string>
     <string name="title_enable_hdr">HDR</string>
-    <string name="summary_enable_hdr">Brighter highlights and richer color on an HDR screen. Turn it on if this screen shows HDR and HDR is on for the PC’s display.</string>
+    <string name="summary_enable_hdr">Enables HDR for brighter highlights and wider color. Requires an HDR display and HDR enabled on the PC.</string>
     <string name="title_full_range">Full color range</string>
-    <string name="summary_full_range">Asks for full-range video, for full shadow and highlight detail. Blacks crush or highlights clip unless the PC and the screen both use full range; leave it off unless you know both do.</string>
-    <string name="title_enable_post_stream_toast">Show decode time after streaming</string>
-    <string name="summary_enable_post_stream_toast">Shows the average decode time when a stream ends: this device’s decoding only, not the end-to-end latency.</string>
+    <string name="summary_full_range">Requests full 0-255 color range. Leave off unless both PC and display use full range, or blacks and highlights may clip.</string>
+    <string name="title_enable_post_stream_toast">Post-stream decode summary</string>
+    <string name="summary_enable_post_stream_toast">Show this device\'s average video decode time when a stream ends (decoding time only, not total latency).</string>
 
 
     <!-- Toasts -->
@@ -327,8 +327,8 @@
     <string name="pacing_balanced_every">Balanced, keep every frame</string>
     <string name="pacing_host_times">PC’s frame times</string>
 
-    <string name="title_analog_scrolling">Stick for scrolling</string>
-    <string name="summary_analog_scrolling">The stick that scrolls in controller mouse mode; the other stick moves the pointer. Without a scroll stick, both move the pointer.</string>
+    <string name="title_analog_scrolling">Mouse-mode scroll stick</string>
+    <string name="summary_analog_scrolling">Choose which stick scrolls in controller mouse mode while the other moves the cursor.</string>
     <string name="analogscroll_none">Both sticks move the mouse</string>
     <string name="analogscroll_right">Right analog stick</string>
     <string name="analogscroll_left">Left analog stick</string>
@@ -340,34 +340,34 @@
     <string name="latency_host_processing">Host processing</string>
     <string name="latency_host_processing_send">Host to network</string>
     <string name="latency_host_split">Host queue / encode / send (avg): %1$.2f / %2$.2f / %3$.2f</string>
-    <string name="yuv444_fallback">Sharper colored text isn’t available for this stream.</string>
-    <string name="yuv444_fallback_hdr">Sharper colored text isn’t available with HDR. HDR takes priority.</string>
+    <string name="yuv444_fallback">4:4:4 full color is not available for this stream.</string>
+    <string name="yuv444_fallback_hdr">4:4:4 full color is not available with HDR. HDR takes priority.</string>
     <string name="title_virtual_display">Virtual display</string>
     <string name="title_vrr">Variable refresh rate</string>
-    <string name="summary_vrr">VRR: on a G-Sync, FreeSync or adaptive-refresh screen, frames show without waiting for the next refresh, and frame pacing is not used. On shows each frame when the game drew it, so motion stays even, for about 1 to 4 ms of latency; Fastest shows each frame the moment it arrives, for the lowest latency. A screen without adaptive refresh runs at its highest refresh rate instead, or at a lower multiple of the game’s frame rate where the highest would judder, the PC sends its frame times and the screen switches without blanking; each frame still waits for the next refresh (under 8.3 ms at 120 Hz). Leave it off on a screen that stays at 60 Hz, where frame pacing does the job.</string>
+    <string name="summary_vrr">Syncs adaptive-refresh displays to incoming frames (replaces Frame pacing). On prevents tearing with even motion; Fastest shows frames immediately for lowest latency.</string>
     <string-array name="vrr_choice_names">
         <item>Off</item>
         <item>On</item>
         <item>Fastest</item>
     </string-array>
-    <string name="title_lower_refresh">Lower refresh rate</string>
-    <string name="summary_lower_refresh">Lets the screen drop below its top refresh rate to save battery: On takes the lowest rate that fits the stream, such as 60 Hz for 60 FPS; matched to the game follows the game’s own frame rate, such as 60 Hz for a 60 FPS game in a 120 FPS stream, and needs PC support. Off keeps the top rate, for lower latency.</string>
+    <string name="title_lower_refresh">Battery-saving refresh rate</string>
+    <string name="summary_lower_refresh">Lowers display Hz to save battery instead of staying at max refresh rate. Matched to game follows the game\'s FPS (requires PC support); Off gives lowest latency.</string>
     <string-array name="lower_refresh_choice_names">
         <item>Off</item>
         <item>On</item>
         <item>On, matched to the game</item>
     </string-array>
-    <string name="title_arr_fixed_timing">Fixed timing on adaptive screens</string>
-    <string name="summary_arr_fixed_timing">On a screen with adaptive refresh, treats the refresh as fixed while VRR is off, so frames can be timed to your screen and the display queue take-back runs. A frame that misses its refresh can then wait a whole refresh instead of the screen’s next step; leave it off unless motion judders on this screen with VRR off.</string>
+    <string name="title_arr_fixed_timing">Fixed timing on adaptive displays</string>
+    <string name="summary_arr_fixed_timing">Treats an adaptive-refresh screen as fixed-Hz while VRR is off so frame pacing stays locked. Leave off unless motion stutters with VRR off.</string>
     <string name="tag_unused_adaptive_screen">Not used: this screen sets its own refresh</string>
     <string name="tag_unused_refresh">Not used at this screen’s %1$d Hz: that isn’t 2 to 4 times the frame rate</string>
     <string name="tag_unused_refresh_switched">Not used at the %1$d Hz streams switch this screen to: that isn’t 2 to 4 times the frame rate</string>
     <string name="tag_unused_with">Not used with %1$s</string>
     <string name="tag_every_frame_with">Keeping every frame isn’t used with %1$s</string>
     <string name="title_virtual_display_scale">PC render resolution</string>
-    <string name="summary_virtual_display_scale">The size the PC renders at, as a percent of the stream resolution; the video sent keeps its size. Above 100 the PC draws more pixels than it sends, below fewer.</string>
+    <string name="summary_virtual_display_scale" formatted="false">Render resolution on the PC as a percentage of stream resolution. Above 100% supersamples for sharper detail; below 100% reduces GPU load.</string>
     <string name="title_virtual_display_dpi">PC display scaling</string>
-    <string name="summary_virtual_display_dpi">Text and interface size on the PC’s virtual display; the resolution stays. Raise it if text is too small on this screen. PC’s own keeps the PC’s setting.</string>
+    <string name="summary_virtual_display_dpi">Windows text and UI scaling on the PC\'s virtual display without changing resolution. Raise if text looks too small.</string>
     <string name="virtual_display_dpi_pc_own">PC’s own</string>
     <string-array name="virtual_display_dpi_names" translatable="false">
         <item>@string/virtual_display_dpi_pc_own</item>
@@ -408,25 +408,25 @@
     <string name="latency_csv_failed">Could not save the latency CSV.</string>
     <string name="latency_csv_lost">CSV rows lost to backlog: %1$d</string>
     <string name="title_codec_low_latency">Android low-latency mode</string>
-    <string name="summary_codec_low_latency">Asks the decoder for its lowest delay. Leave it on; turn it off only to check whether it causes a freeze or picture errors.</string>
-    <string name="title_tv_display_compatibility">Keep TV video smooth</string>
-    <string name="summary_tv_display_compatibility">Keep this off on most TVs: Nightjar turns on an invisible compositor layer automatically if display pacing stalls or freezes. Turn it on to force that layer from the start on TVs that stutter, flash, or restart right away.</string>
+    <string name="summary_codec_low_latency">Request Android\'s standard low-latency decoder mode. Turn off only if video freezes or glitches.</string>
+    <string name="title_tv_display_compatibility">TV compositor compatibility</string>
+    <string name="summary_tv_display_compatibility">Leave off on most TVs; Nightjar activates this automatically if pacing stalls. Turn on to force it immediately on TVs that stutter or flash.</string>
     <string name="title_vendor_low_latency">Chipset low-latency mode</string>
-    <string name="summary_vendor_low_latency">Uses the chipset’s own low-delay decoding. Leave it on; turn it off only to check whether it makes video unstable on this device.</string>
+    <string name="summary_vendor_low_latency">Enable chipset-specific low-latency decoding. Turn off only if video becomes unstable on this device.</string>
     <string name="title_codec_performance">Decoder performance hints</string>
-    <string name="summary_codec_performance">Asks the decoder for its top speed and priority: faster decoding, for lower latency, at more battery use. Leave it on unless heat or battery life matters more.</string>
+    <string name="summary_codec_performance">Request maximum decoder clock speed and priority for lower latency. Uses slightly more battery.</string>
     <string name="title_phone_performance_hints">Phone performance hints</string>
-    <string name="summary_phone_performance_hints">Tells Android how long decoding takes, so it can raise CPU speed when decoding falls behind. Leave it on; turn it off only to compare decode times.</string>
+    <string name="summary_phone_performance_hints">Report decode times to Android so CPU clocks boost if decoding falls behind. Turn off only when comparing performance.</string>
     <string name="title_gpu_max_clocks">Boost GPU performance for PyroWave</string>
-    <string name="summary_gpu_max_clocks">Higher GPU clocks for faster PyroWave decoding, at more power and heat. Leave it off unless PyroWave decoding is too slow.</string>
+    <string name="summary_gpu_max_clocks">Run the GPU at higher clocks for faster PyroWave decoding at the cost of extra heat and battery.</string>
     <string name="title_fractional_vsync">Fractional V-Sync</string>
-    <string name="summary_fractional_vsync">On a screen at 2 to 4 times the stream’s frame rate (60 fps on 120 Hz), shows every frame for the same number of refreshes, so motion stays even. Each frame waits for its turn, which adds delay; turn it on if motion judders with V-Sync.</string>
+    <string name="summary_fractional_vsync">On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.</string>
     <string name="title_texture_view">Compatibility video view</string>
-    <string name="summary_texture_view">For troubleshooting: try it if video is black, flickers or is misplaced. It adds work per frame and is not used with HDR, Less color banding or PyroWave.</string>
-    <string name="title_unbatched_input">Instant mouse and pen input</string>
-    <string name="summary_unbatched_input">Sends mouse and pen movement at once instead of in batches, for less input delay. A high-rate mouse then uses more CPU and network; leave it on unless that matters.</string>
+    <string name="summary_texture_view">Troubleshooting: alternative video renderer for black or flickering screens. Adds overhead and disables HDR, 10-bit SDR, and PyroWave.</string>
+    <string name="title_unbatched_input">Unbatched mouse and pen input</string>
+    <string name="summary_unbatched_input">Send mouse and pen events immediately instead of batching for lower latency. High-polling mice use slightly more CPU and bandwidth.</string>
     <string name="title_network_priority">Prioritize stream traffic</string>
-    <string name="summary_network_priority">Gives the stream’s network traffic and threads priority on this device. Leave it on; turn it off only to compare how the stream runs under load.</string>
+    <string name="summary_network_priority">Give streaming threads and network traffic higher OS priority. Turn off only for troubleshooting.</string>
     <string name="stream_menu">Stream</string>
     <string name="stream_disconnect">Disconnect</string>
     <string name="stream_clipboard_send">Send clipboard to PC</string>
@@ -447,7 +447,7 @@
     <string name="stream_permissions_help">Change permissions in the PC’s web UI.</string>
     <string name="stream_input_denied">The PC blocks input from this device. Allow it in the PC’s web UI.</string>
     <string name="stream_bitrate">Bitrate</string>
-    <string name="stream_bitrate_help">Set Mbps for this session.\nThis turns off “Lower bitrate when the network is busy”.</string>
+    <string name="stream_bitrate_help">Set Mbps for this session.\nTurns off Adaptive bitrate.</string>
     <string name="stream_bitrate_invalid">Enter a bitrate from 0.5 to 2000 Mbps</string>
     <string name="stream_bitrate_applied">PC applied %1$.1f Mbps</string>
     <string name="summary_bitrate_pyrowave_below_minimum">Below the level where the project’s test scenes kept detail for PyroWave: %1$d Mbps or more at %2$d×%3$d, %4$d FPS. Text and textures may lose detail; raise the bitrate or use HEVC or AV1.</string>
@@ -468,7 +468,7 @@
     <string name="settings_section_video">Video</string>
     <string name="settings_section_video_summary">%1$s · %2$s · %3$s · %4$s</string>
     <string name="settings_section_input">Touch &amp; keyboard</string>
-    <string name="settings_section_input_summary">Touch, on-screen controls, mouse and keyboard</string>
+    <string name="settings_section_input_summary">Touch, on-screen controls, mouse, and keyboard</string>
     <string name="settings_section_app">App</string>
     <string name="settings_section_app_summary">Language, help and about · %1$s</string>
     <string name="title_reset_settings">Reset all settings</string>
@@ -499,13 +499,13 @@
     <string name="upscaling_bilinear">Smooth</string>
     <string name="upscaling_fsr1">Sharp (FSR)</string>
     <string name="upscaling_sgsr1">Sharp, Snapdragon (SGSR)</string>
-    <string name="summary_upscaling">How a stream smaller than the screen is enlarged. FSR and SGSR sharpen edges at some GPU time and battery. HDR streams are enlarged without them.</string>
+    <string name="summary_upscaling">How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only).</string>
     <string name="title_upscaling_sharpness">Upscaling sharpness</string>
-    <string name="summary_upscaling_sharpness" formatted="false">How much sharpening FSR or SGSR adds. Raise it for soft edges; lower it if edges show halos.</string>
+    <string name="summary_upscaling_sharpness" formatted="false">Sharpness strength for FSR or SGSR. Lower if edges show bright halos.</string>
     <string name="upscaling_sharpness_value">%1$d%%</string>
     <string name="upscaling_direct">Off (direct output)</string>
     <string name="title_vulkan_render">Render through Vulkan</string>
-    <string name="summary_vulkan_render">Presents video through Vulkan, for frame-generation overlays that hook into it. It adds some latency and turns upscaling off; leave it off unless you use such an overlay.</string>
+    <string name="summary_vulkan_render">Render stream video via Vulkan for compatible external frame-generation overlays. Adds slight latency and disables upscaling.</string>
     <string name="vulkan_render_fallback">Vulkan rendering is not used. %1$s</string>
     <string name="vulkan_reason_pyrowave">PyroWave video does not use it.</string>
     <string name="vulkan_reason_api">It needs Android 10 or later.</string>
@@ -536,7 +536,7 @@
     <string name="upscaling_timing_estimate">Estimate includes texture handoff, GPU completion and swap wait (1 ms polling). Display presentation timing is unavailable.</string>
     <string name="upscaling_last_timing">Last GPU path estimate: %1$s</string>
     <string name="keyboard_shortcuts_title">Keyboard shortcuts</string>
-    <string name="keyboard_shortcuts_summary">Key combinations such as Alt+F4, shown as tiles in the Control Center and sent to the PC with one press.</string>
+    <string name="keyboard_shortcuts_summary">Custom key combos (such as Alt+F4) available as one-tap tiles inside the Control Center.</string>
     <string name="keyboard_shortcuts_help">Create up to 32 shortcuts for Extra keyboard keys in the Control Center. Enter keys separated by +, for example CTRL + SHIFT + ESC or WIN + D. Each button presses the keys in order and releases them in reverse order.</string>
     <string name="keyboard_shortcuts_add">Add shortcut</string>
     <string name="keyboard_shortcuts_reorder">Drag, or select and press up or down, to change the order</string>
@@ -556,7 +556,7 @@
     <string name="keyboard_shortcuts_exported">Shortcuts exported.</string>
     <string name="keyboard_shortcuts_file_error">Could not read or write the shortcut file. Check file access and use a valid shortcut export with at most 32 shortcuts.</string>
     <string name="title_disable_hevc_low_latency">HEVC low-latency flags</string>
-    <string name="summary_disable_hevc_low_latency">Low-latency flags for HEVC decoders. Leave it on Auto, which skips the decoders known to stall with them; choose Off if HEVC video stutters or freezes.</string>
+    <string name="summary_disable_hevc_low_latency">Controls low-latency flags for HEVC decoders. Auto skips known problematic decoders; choose Off if HEVC stutters or freezes.</string>
     <string name="hevc_low_latency_auto">Auto</string>
     <string name="hevc_low_latency_on">On</string>
     <string name="hevc_low_latency_off">Off</string>
@@ -569,16 +569,16 @@
     <string name="continue_here_failed">Could not continue here</string>
     <string name="continue_here_came_back">The game came back to this device</string>
     <string name="continue_here_did_not_move">The game did not move to the other device</string>
-    <string name="title_jumbo_frames">Jumbo video packets</string>
-    <string name="summary_jumbo_frames">Sends video in fewer, larger packets when the PC and every link carry 9000-byte jumbo frames. Each stream starts a few seconds later while Nightjar tests the network, and uses normal packets if the test fails. Leave it off unless your wired network is set up for jumbo frames.</string>
-    <string name="jumbo_frames_fallback">Jumbo video packets didn’t pass the test on this network, so the stream uses normal packets.</string>
+    <string name="title_jumbo_frames">Jumbo frames (9000-byte)</string>
+    <string name="summary_jumbo_frames">Uses larger 9000-byte packets on wired networks configured for jumbo frames. Adds a brief startup check; falls back automatically if unsupported.</string>
+    <string name="jumbo_frames_fallback">Jumbo frames failed the network check; using standard packets instead.</string>
     <string name="game_info_category">Artwork and game info</string>
     <string name="game_info_sgdb_title">SteamGridDB API key</string>
-    <string name="game_info_sgdb_summary">Covers from SteamGridDB for games your PC has none for. Your game names go to SteamGridDB; leave it empty to keep only your PC\'s covers.</string>
+    <string name="game_info_sgdb_summary">Fetch missing cover art from SteamGridDB (sends game names). Leave empty to use only covers from your PC.</string>
     <string name="game_info_igdb_id_title">IGDB client ID</string>
-    <string name="game_info_igdb_id_summary">Genres, themes and time to beat for each game, and library filters by genre and length, from IGDB. Your game names go to IGDB; leave it empty unless you have a Twitch developer app.</string>
+    <string name="game_info_igdb_id_summary">Fetch genres, themes, and playtimes from IGDB using a Twitch developer app (sends game names).</string>
     <string name="game_info_igdb_secret_title">IGDB client secret</string>
-    <string name="game_info_igdb_secret_summary">The client secret of the same Twitch developer app. Game facts need both.</string>
+    <string name="game_info_igdb_secret_summary">Client secret paired with your IGDB client ID above.</string>
     <string name="game_info_genres">Genres</string>
     <string name="game_info_themes">Themes</string>
     <string name="game_info_time_to_beat">Time to beat</string>
@@ -608,7 +608,7 @@
     <string name="frame_warp_overlay_confidence">%1$s, confidence %2$s%%</string>
     <string name="frame_warp_overlay_confidence_gyro">%1$s, confidence %2$s%%, gyro locked</string>
     <string name="title_hdr_format">HDR format</string>
-    <string name="summary_hdr_format">Automatic uses the best HDR format both sides take; the others leave out Dolby Vision, or everything beyond HDR10. Change it if a format looks wrong; with HDR10 only some PCs may still send HDR10+.</string>
+    <string name="summary_hdr_format">Automatic picks the best HDR format both sides support. Switch to No Dolby Vision or HDR10 only if HDR colors look wrong.</string>
     <string name="hdr_format_auto">Automatic</string>
     <string name="hdr_format_no_dolby_vision">No Dolby Vision</string>
     <string name="hdr_format_hdr10">HDR10 only</string>
@@ -647,7 +647,7 @@
     <string name="wake_relay_network">Nightjar could not open a connection on this network. Check your internet connection and try again.</string>
     <string name="wake_relay_none">%1$s can\'t be woken from outside your home network yet. To wake it from away, set up desktop Nightjar on an always-on computer at home as a wake relay.</string>
     <string name="settings_section_controller">Controller</string>
-    <string name="controller_editor_summary">Sticks, triggers, motion, vibration and buttons</string>
+    <string name="controller_editor_summary">Sticks, triggers, vibration, motion, and buttons</string>
     <string name="controller_settings_menu">Controller settings</string>
     <string name="controller_settings_stream_leaves">Opening controller settings leaves the stream; the game keeps running on the PC.</string>
     <string name="controller_studio_gyro">Gyro</string>
@@ -694,7 +694,7 @@
     <string name="party_audio_bt_a2dp_notice">Using your device’s built-in mic to keep Bluetooth headphones in stereo.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Outer %2$d%% · Trig %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Local mouse cursor</string>
-    <string name="summary_checkbox_local_mouse_cursor">Draws a physical mouse or touchpad cursor on this device at display refresh rate with no round-trip delay. Games that hide the cursor still receive raw relative movement.</string>
+    <string name="summary_checkbox_local_mouse_cursor">Draw the mouse or touchpad cursor locally at screen refresh rate for zero lag. Games that hide the cursor still get raw movement.</string>
     <string name="title_checkbox_report_device_battery">Report device battery</string>
-    <string name="summary_checkbox_report_device_battery">Reports this device’s battery level and charging state for controllers without a battery of their own (built-in handheld controls, USB-C grips and on-screen controls), so the PC and Steam can show it.</string>
+    <string name="summary_checkbox_report_device_battery">Report this device\'s battery status for built-in handheld controls, USB-C grips, and touch controls so Windows and Steam display it.</string>
 </resources>

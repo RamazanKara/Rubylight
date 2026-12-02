@@ -154,6 +154,9 @@ public class StreamSettings extends NightjarActivity {
     boolean anyPacePc;
     /** A saved PC offers more than stock 1400-byte video packets (MaxVideoPacket). */
     boolean anyJumboPc;
+    /** A saved PC advertises NVIDIA RTX HDR or RTX Video enhancement. */
+    boolean anyRtxHdrPc;
+    boolean anyRtxVideoPc;
     MaterialToolbar toolbar;
     String searchQuery = "";
     SearchView searchView;

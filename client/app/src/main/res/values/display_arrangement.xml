@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="summary_display_arrangement">The PC streams from a virtual display that matches the stream, or from its own monitor. The PC’s own setting keeps the PC’s display settings, Virtual display leaves the arrangement to the PC, and the other choices place it beside the PC’s monitors or switch them off during the stream. Needs PC support.</string>
+    <string name="summary_display_arrangement">Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.</string>
 </resources>

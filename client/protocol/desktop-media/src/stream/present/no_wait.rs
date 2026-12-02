@@ -96,20 +96,27 @@ pub(crate) fn egl_no_wait_sleep_ns(
     if rem_ns == 0 {
         return 0;
     }
-    if last_ust_us > 0
-        && refresh_hz.is_finite()
-        && refresh_hz > 1.0
-        && now_us >= last_ust_us as u64
+    if last_ust_us > 0 && refresh_hz.is_finite() && refresh_hz > 1.0 && now_us >= last_ust_us as u64
     {
         let period_ns = (1_000_000_000.0 / f64::from(refresh_hz)) as u64;
         let elapsed_ns = u128::from(now_us - last_ust_us as u64).saturating_mul(1_000);
         if period_ns > 0 && elapsed_ns >= u128::from(period_ns) {
             let into = (elapsed_ns % u128::from(period_ns)) as u64;
-            let step = if into <= NO_WAIT_TRAIL_NS { NO_WAIT_MIN_NS } else { NO_WAIT_FALLBACK_NS };
+            let step = if into <= NO_WAIT_TRAIL_NS {
+                NO_WAIT_MIN_NS
+            } else {
+                NO_WAIT_FALLBACK_NS
+            };
             return step.min(rem_ns);
         }
     }
-    no_wait_sleep_ns(remaining, refresh_hz, (last_ust_us > 0).then_some(last_ust_us), now_us, 1_000_000)
+    no_wait_sleep_ns(
+        remaining,
+        refresh_hz,
+        (last_ust_us > 0).then_some(last_ust_us),
+        now_us,
+        1_000_000,
+    )
 }
 
 /// Presents at the next refresh unless the last picture still waits for one, trying again for
@@ -257,7 +264,13 @@ mod tests {
         let sync = 1_000_000i64;
         // 2 ms after last vblank -> 8 ms left -> sleeps 7.5 ms (500 us lead before vblank).
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(sync), 1_020_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(sync),
+                1_020_000,
+                freq
+            ),
             7_500_000
         );
         // Clamped to remaining hold budget.
@@ -267,7 +280,13 @@ mod tests {
         );
         // Within 1 ms of vblank -> 500 us floor so we never spin.
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(sync), 1_093_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(sync),
+                1_093_000,
+                freq
+            ),
             500_000
         );
         // Missing or stale stats (>4 refreshes old) fall back to 1 ms instead of 0.5 ms polling.
@@ -276,7 +295,13 @@ mod tests {
             1_000_000
         );
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(sync), 1_500_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(sync),
+                1_500_000,
+                freq
+            ),
             1_000_000
         );
         // Zero remaining budget sleeps nothing.
@@ -307,17 +332,35 @@ mod tests {
         }
         // Same after wrapping across a refresh boundary (10.1 ms after last reported sync).
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(sync), 1_101_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(sync),
+                1_101_000,
+                freq
+            ),
             500_000
         );
         // Clamped to remaining budget inside the post-vblank window.
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_micros(200), 100.0, Some(sync), 1_001_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_micros(200),
+                100.0,
+                Some(sync),
+                1_001_000,
+                freq
+            ),
             200_000
         );
         // Past the 1.5 ms window (1.6 ms into refresh) -> sleeps once to next_vblank - 500 us.
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(sync), 1_016_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(sync),
+                1_016_000,
+                freq
+            ),
             7_900_000
         );
     }
@@ -328,22 +371,46 @@ mod tests {
         let freq = 10_000_000u64;
         // Sync 4 ms ahead -> sleeps 3.5 ms (500 us lead).
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(1_040_000), 1_000_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(1_040_000),
+                1_000_000,
+                freq
+            ),
             3_500_000
         );
         // Sync 0.3 ms ahead -> 500 us floor.
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(1_003_000), 1_000_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(1_003_000),
+                1_000_000,
+                freq
+            ),
             500_000
         );
         // Sync 9.5 ms ahead (0.5 ms after the previous vblank) -> post-vblank 500 us retry.
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(1_095_000), 1_000_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(1_095_000),
+                1_000_000,
+                freq
+            ),
             500_000
         );
         // Sync more than a refresh ahead -> 1 ms fallback.
         assert_eq!(
-            no_wait_sleep_ns(Duration::from_millis(10), 100.0, Some(1_200_000), 1_000_000, freq),
+            no_wait_sleep_ns(
+                Duration::from_millis(10),
+                100.0,
+                Some(1_200_000),
+                1_000_000,
+                freq
+            ),
             1_000_000
         );
     }
@@ -355,7 +422,10 @@ mod tests {
         let last_ust = 1_000_000i64;
         // Within the first refresh (4 ms after last completed swap): sleeps once to ~500 us before vblank.
         let within = egl_no_wait_sleep_ns(Duration::from_millis(8), hz, last_ust, 1_004_000);
-        assert!(within > 6_000_000 && within < 7_000_000, "expected single sleep to vblank lead, got {within} ns");
+        assert!(
+            within > 6_000_000 && within < 7_000_000,
+            "expected single sleep to vblank lead, got {within} ns"
+        );
         // Past the expected vblank by 1.7 ms (12.8 ms after last completed swap): MUST NOT wrap
         // modulo refresh and sleep the whole 8 ms hold past an overdue PresentCompleteNotify (#226).
         assert_eq!(
@@ -373,10 +443,19 @@ mod tests {
             300_000
         );
         // Zero or negative `last_ust_us` must fall back to 1 ms polling instead of synthesizing `Some(1)`.
-        assert_eq!(egl_no_wait_sleep_ns(Duration::from_millis(8), hz, 0, 2_000), 1_000_000);
-        assert_eq!(egl_no_wait_sleep_ns(Duration::from_millis(8), hz, -500, 2_000), 1_000_000);
+        assert_eq!(
+            egl_no_wait_sleep_ns(Duration::from_millis(8), hz, 0, 2_000),
+            1_000_000
+        );
+        assert_eq!(
+            egl_no_wait_sleep_ns(Duration::from_millis(8), hz, -500, 2_000),
+            1_000_000
+        );
         // Zero remaining budget sleeps nothing.
-        assert_eq!(egl_no_wait_sleep_ns(Duration::ZERO, hz, last_ust, 1_012_800), 0);
+        assert_eq!(
+            egl_no_wait_sleep_ns(Duration::ZERO, hz, last_ust, 1_012_800),
+            0
+        );
     }
 
     /// Alternating refused and shown frames never hit `REFUSED_IN_A_ROW`: once refusals keep
@@ -395,7 +474,10 @@ mod tests {
             assert_eq!(skipped.shown(), super::super::ShownOutcome::Unchanged);
         }
         assert_eq!(skipped.hold_us, 8_500);
-        assert!(skipped.waits(), "sustained alternating refusals past a refresh enter waiting mode");
+        assert!(
+            skipped.waits(),
+            "sustained alternating refusals past a refresh enter waiting mode"
+        );
         assert!(skipped.must_wait());
         // First shown() resets in_a_row but waiting mode stays active through PICTURES_SHORTEN - 1.
         for _ in 0..super::super::PICTURES_SHORTEN - 1 {
@@ -410,7 +492,10 @@ mod tests {
         );
         assert!(!skipped.waits());
         assert!(!skipped.must_wait());
-        assert_eq!(skipped.hold_us, 8_500, "keeps the longest hold on the first probe back");
+        assert_eq!(
+            skipped.hold_us, 8_500,
+            "keeps the longest hold on the first probe back"
+        );
         // Another clean window shortens the hold as usual and reports the shorter hold.
         for _ in 0..super::super::PICTURES_SHORTEN - 1 {
             assert_eq!(skipped.shown(), super::super::ShownOutcome::Unchanged);

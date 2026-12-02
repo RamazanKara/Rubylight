@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_usb_forwarding">Forward USB devices</string>
-    <string name="summary_usb_forwarding">Lets the Control Center hand a USB device plugged in here, such as a drawing tablet or security key, to the PC. Needs a PC that offers USB forwarding.</string>
+    <string name="title_usb_forwarding">USB forwarding</string>
+    <string name="summary_usb_forwarding">Forward plugged-in USB devices (such as drawing tablets or security keys) to the PC from the Control Center. Requires PC support.</string>
     <string name="stream_usb_devices">USB devices</string>
     <string name="usb_forwarding_pick_title">Forward a USB device</string>
     <string name="usb_forwarding_auto_button">Automatic</string>

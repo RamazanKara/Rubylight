@@ -230,7 +230,7 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
             &s.launch.warnings,
             request.bitrate_kbps,
             decision.result.bitrate_kbps,
-            "max_bitrate and the 500 Mbps runtime cap",
+            "max_bitrate and the 2 Gbps runtime cap",
         );
         s.set_client_bitrate(encoder_kbps);
     }

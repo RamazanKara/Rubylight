@@ -229,16 +229,31 @@ fn legacy_budget(
     }
     0
 }
+/// Steady slower-cadence ceiling for [`Interval`]: up to a 60 Hz frame period
+/// so a steady 24/30/60 fps source on a 120/240 Hz stream uses more of its
+/// bitrate for per-frame quality without creating multi-frame wire bursts.
+const STEADY_MAX_INTERVAL: Duration = Duration::from_micros(16_667);
+/// Consecutive fresh-frame intervals that must all be slow before [`Interval`]
+/// treats a cadence as steady (so a single pause or stutter never bursts).
+const STEADY_WINDOW: usize = 4;
+/// Maximum multiplier over `nominal` for steady slower-cadence scaling.
+const STEADY_MAX_MULTIPLIER: u32 = 4;
+
 /// The time each frame's budget pays for: the gap since the previous encode.
 /// A new picture right after a repeat of the old one would get only that short
 /// gap, a blurred frame; it gets at least the time since the previous new
-/// picture, up to one stream period. Critical FEC keeps every frame within one
-/// period, as Vibepollo's stable frame size does.
+/// picture, up to the active cap. Critical FEC keeps isolated pauses and
+/// repeats within one stream period (`stable`), while a steady slower source
+/// (such as 24–60 fps video on a 120–240 Hz stream) may scale up to the minimum
+/// of its recent fresh gaps, bounded by `4 × nominal` and `1/60 s`.
 pub struct Interval {
     nominal: Duration,
     stable: bool,
     previous: Option<Instant>,
     fresh: Option<Instant>,
+    fresh_gaps: [Duration; STEADY_WINDOW],
+    fresh_count: usize,
+    fresh_cursor: usize,
 }
 impl Interval {
     pub fn new(nominal: Duration, stable: bool) -> Self {
@@ -247,6 +262,9 @@ impl Interval {
             stable,
             previous: None,
             fresh: None,
+            fresh_gaps: [nominal; STEADY_WINDOW],
+            fresh_count: 0,
+            fresh_cursor: 0,
         }
     }
     pub fn next(&mut self, now: Instant, repeat: bool) -> Duration {
@@ -254,14 +272,45 @@ impl Interval {
         let since =
             |at: Option<Instant>| at.map_or(nominal, |at| now.saturating_duration_since(at));
         let mut interval = since(self.previous.replace(now));
-        if !repeat {
-            interval = interval.max(since(self.fresh.replace(now)).min(nominal));
-        }
+        let cap = if !repeat {
+            let fresh_gap = self
+                .fresh
+                .replace(now)
+                .map(|at| now.saturating_duration_since(at));
+            if let Some(gap) = fresh_gap {
+                self.fresh_gaps[self.fresh_cursor] = gap;
+                self.fresh_cursor = (self.fresh_cursor + 1) % STEADY_WINDOW;
+                self.fresh_count = (self.fresh_count + 1).min(STEADY_WINDOW);
+            }
+            let steady_cap = self.steady_cap();
+            let fresh_interval = fresh_gap.unwrap_or(nominal);
+            interval = interval.max(fresh_interval.min(steady_cap));
+            steady_cap
+        } else {
+            nominal
+        };
         if self.stable {
-            interval.min(nominal)
+            interval.min(cap)
         } else {
             interval
         }
+    }
+    fn steady_cap(&self) -> Duration {
+        if !self.stable || self.fresh_count < STEADY_WINDOW {
+            return self.nominal;
+        }
+        let min_gap = self
+            .fresh_gaps
+            .iter()
+            .copied()
+            .min()
+            .unwrap_or(self.nominal);
+        let limit = self
+            .nominal
+            .saturating_mul(STEADY_MAX_MULTIPLIER)
+            .min(STEADY_MAX_INTERVAL)
+            .max(self.nominal);
+        min_gap.clamp(self.nominal, limit)
     }
 }
 pub fn container(bitstream: &[u8], packets: &[(usize, usize)]) -> Result<Vec<u8>> {

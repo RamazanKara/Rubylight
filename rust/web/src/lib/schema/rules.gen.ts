@@ -136,7 +136,7 @@ export const locales: Option[] = [
 ];
 export const encryption: Option[] = [
   { value: '0', label: 'Off' },
-  { value: '1', label: 'When the device supports it' },
+  { value: '1', label: 'Optional (when supported)' },
   { value: '2', label: 'Required' },
 ];
 export const gripOptions: Option[] = [
@@ -167,8 +167,8 @@ export const tristate: Option[] = [
   { value: 'disabled', label: 'Off' },
 ];
 export const adjust: Option[] = [
-  { value: 'disabled', label: 'Leave as it is' },
-  { value: 'auto', label: 'Match the device' },
+  { value: 'disabled', label: 'Keep current' },
+  { value: 'auto', label: 'Match device' },
   { value: 'manual', label: 'Choose below' },
 ];
 export const scales: Option[] = [

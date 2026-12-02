@@ -2,7 +2,7 @@
 <resources>
     <!-- The row in Settings that opens the PIN lock page -->
     <string name="pin_lock_title">PIN lock</string>
-    <string name="pin_lock_summary">Asks for a PIN to open Nightjar or to start a stream.</string>
+    <string name="pin_lock_summary">Require a PIN to open Nightjar or start a stream.</string>
 
     <!-- The PIN lock page -->
     <string name="pin_set">Set PIN</string>

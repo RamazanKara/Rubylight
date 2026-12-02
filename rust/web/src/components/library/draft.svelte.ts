@@ -285,7 +285,7 @@ export class AppDraft {
       .map((device) => frameLimitError(this.deviceSetting(device, FRAME_LIMIT)) || gameFilesError(this.deviceFiles[device] ?? []))
       .find(Boolean) ?? '',
   );
-  readonly changed = $derived(stable(this.record()) !== this.#baseline);
+  readonly changed = $derived(stable(this.record()) !== this.#baseline || Object.values(this.cascadeInvalid).some(Boolean));
   readonly nameMissing = $derived(this.app.name.trim() === '');
   readonly invalid = $derived(
     this.nameMissing ||

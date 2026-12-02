@@ -42,7 +42,7 @@ pub(super) fn draw_video_sections(
         let smoothness_text = if smoothness_custom { tr("Custom") } else { tr(simple_smoothness_name(smoothness)) };
         rows.defer_reset();
         setting_row(ui, s, rows, &["simple_smoothness"], "Stream smoothness",
-            "Auto follows the screen and decoder: the newest picture at each refresh, with variable refresh rate where the screen offers it. Smoothest holds every frame for a steady cadence with a little more delay; Lowest delay never waits. Leave it on Auto unless a game judders or feels slow.",
+            "Auto balances smoothness and latency and uses VRR when available. Smoothest prioritizes even motion with slight extra delay; Lowest delay shows frames immediately.",
             |ui, s| {
                 let mut picked = None;
                 let response = Combo::from_id_salt("simple-smoothness").selected_text(smoothness_text).show_ui(ui, |ui| {
@@ -69,7 +69,7 @@ pub(super) fn draw_video_sections(
         let picture_text = if picture_custom { tr("Custom") } else { tr(simple_picture_name(picture)) };
         rows.defer_reset();
         setting_row(ui, s, rows, &["simple_picture"], "Picture quality",
-            "Sets the bitrate: Best spends more network for a sharper picture, Save data uses less and lowers quality when the link struggles. Leave it on Auto unless you need the extra sharpness or the lower data use.",
+            "Controls stream bitrate. Best uses more bandwidth for a sharper image; Save data uses less and scales quality down on weak networks.",
             |ui, s| {
                 let mut picked = None;
                 let response = Combo::from_id_salt("simple-picture").selected_text(picture_text).show_ui(ui, |ui| {
@@ -92,7 +92,7 @@ pub(super) fn draw_video_sections(
         // The screen the simple layer streams at: this one, read-only.
         rows.action("simple_screen");
         setting_row(ui, s, rows, &[], "Screen",
-            "This device's own resolution and refresh rate. Lower it under Video if the stream stutters.",
+            "Uses this display's native resolution and refresh rate. Lower them in Video if the stream stutters.",
             |ui, _| ui.label(RichText::new(trf("{0}×{1} at {2} Hz", &[&display.width, &display.height, &(display.refresh_hz.round() as u32)])).color(*ON_SURFACE)));
         // HDR
         let (mut choices, _) = simple_state(s, &display, &caps, vrr_offered);
@@ -101,7 +101,7 @@ pub(super) fn draw_video_sections(
         let hdr_text = if hdr_custom { tr("Custom") } else { tr(simple_hdr_name(hdr)) };
         rows.defer_reset();
         setting_row(ui, s, rows, &["simple_hdr"], "HDR",
-            "Brighter highlights and richer color on an HDR screen. Auto turns it on only where this screen, the decoder and the PC support it; leave it on Auto unless HDR looks washed out.",
+            "Enables brighter highlights and richer color on HDR displays. Auto turns HDR on only when your screen, decoder, and PC all support it.",
             |ui, s| {
                 let mut picked = None;
                 let response = Combo::from_id_salt("simple-hdr").selected_text(hdr_text).show_ui(ui, |ui| {
@@ -125,7 +125,7 @@ pub(super) fn draw_video_sections(
         rows.action("simple_console");
         let mut console = start_screen(s) == StartScreen::Home;
         setting_row(ui, s, rows, &[], "Console mode",
-            "Opens straight into your games, full screen, where a controller or remote can pick one. Leave it on for a TV or handheld; turn it off to open the list of PCs.",
+            "Opens directly into a full-screen game launcher designed for controllers and remotes. Turn off to start on the PC list instead.",
             |ui, s| {
                 let response = toggle(ui, &mut console);
                 if response.changed() {
@@ -137,7 +137,7 @@ pub(super) fn draw_video_sections(
         rows.action("simple_back");
         let mut back = false;
         setting_row(ui, s, rows, &[], "Back to recommended",
-            "Returns the three choices above to what this device does best; the settings they stand for change with them.",
+            "Resets the three choices above (and the settings they control) back to recommended defaults.",
             |ui, _| {
                 let response = button(ui, Some(Icon::Refresh), tr("Reset"), Tone::Quiet, Size::CHIP);
                 back = response.clicked();
@@ -166,7 +166,7 @@ pub(super) fn draw_video_sections(
         format!("{}x{}", s.width, s.height)
     };
     let mut chose = None;
-    setting_row(ui, s, rows, &["width", "height", "native_scale"], "Resolution", "The picture size the PC sends. Higher is sharper and needs more network and decoding power; lower it if the stream stutters.", |ui, s| {
+    setting_row(ui, s, rows, &["width", "height", "native_scale"], "Resolution", "Video resolution sent by the PC. Higher looks sharper but needs more bandwidth and decoding power.", |ui, s| {
         // Taller than egui's default menu; it scrolls where the window is shorter.
         Combo::from_id_salt("resolution")
             .selected_text(current)
@@ -222,7 +222,7 @@ pub(super) fn draw_video_sections(
         trf("{} fps", &[&s.fps])
     };
     let mut chose = None;
-    setting_row(ui, s, rows, &["fps"], "Frame rate", "Frames per second (FPS). Higher looks smoother and needs a faster network and more decoding power; lower it if the stream stutters.", |ui, s| {
+    setting_row(ui, s, rows, &["fps"], "Frame rate", "Stream frame rate (FPS). Higher looks smoother but needs more bandwidth and decoding power.", |ui, s| {
         Combo::from_id_salt("fps")
             .selected_text(fps_text)
             .height(640.0)
@@ -241,7 +241,7 @@ pub(super) fn draw_video_sections(
     if let Some(custom) = chose { *custom_fps_on = custom.then_some(screen); }
     if s.fps != 0 && (*custom_fps_on == Some(screen) || !FRAME_RATES.contains(&s.fps)) {
         let before = s.fps;
-        setting_row(ui, s, rows, &["fps"], "Custom frame rate", "Pictures per second.", |ui, s| {
+        setting_row(ui, s, rows, &["fps"], "Custom frame rate", "Target frames per second.", |ui, s| {
             step_value(ui, &mut s.fps, CUSTOM_FPS, 1.0, |d| d.suffix(" fps"))
         });
         if s.fps != before { *custom_fps_on = Some(screen); }
@@ -249,7 +249,7 @@ pub(super) fn draw_video_sections(
     let (w, h, fps, bitrate) = stream_mode(s, display);
     let recommended = stream_mode(&Settings { bitrate_kbps: 0, ..s.clone() }, display).3;
     let mut automatic = s.bitrate_kbps == 0;
-    setting_row(ui, s, rows, &["bitrate_kbps"], "Automatic bitrate", "Nightjar picks the bitrate for the resolution, frame rate and codec, and follows them when they change. Turn it off to set the bitrate yourself.", |ui, s| {
+    setting_row(ui, s, rows, &["bitrate_kbps"], "Automatic bitrate", "Automatically picks a bitrate matching your resolution, frame rate, and codec. Turn off to set a custom bitrate.", |ui, s| {
         let r = toggle(ui, &mut automatic);
         if r.changed() {
             s.bitrate_kbps = if automatic { 0 } else { recommended };
@@ -262,7 +262,7 @@ pub(super) fn draw_video_sections(
         if let Some(warning) = pyrowave_bitrate_warning(s, w, h, fps) {
             rows.note(warning, *WARN);
         }
-        setting_row(ui, s, rows, &["bitrate_kbps"], "Bitrate", "Video data per second. Higher is sharper and needs a faster network; lower it if the picture stutters or breaks up.", |ui, s| {
+        setting_row(ui, s, rows, &["bitrate_kbps"], "Bitrate", "Video bandwidth per second. Higher looks sharper; lower it if the stream stutters or drops frames.", |ui, s| {
             let r = log_slider(ui, &mut mbps, 0.5..=2000.0, 0.5, mbps_text,
                 |rail| rail.logarithmic(true).step_by(0.5),
                 |field| field.suffix(" Mbps").max_decimals(1).speed(0.5));
@@ -273,8 +273,8 @@ pub(super) fn draw_video_sections(
         });
     }
     rows.preview(Preview::Hdr);
-    setting_row(ui, s, rows, &["hdr"], "HDR", "Brighter highlights and richer color on an HDR screen. Turn it on if this screen shows HDR and HDR is on for the PC’s display.", |ui, s| toggle(ui, &mut s.hdr));
-    setting_row(ui, s, rows, &["lower_bitrate"], "Lower bitrate", "Never: keep my bitrate can freeze or break up the picture on a link that cannot carry it, and works only with a PC that accepts bitrate changes; choose it when the picture turns soft on a link that can carry more. By default the PC lowers the bitrate when frames are lost that it cannot repair and raises it again afterwards; Lower it sooner lowers it earlier, with a softer picture as the cost.", |ui, s| {
+    setting_row(ui, s, rows, &["hdr"], "HDR", "Enables HDR for brighter highlights and wider color. Requires an HDR display and HDR enabled on the PC.", |ui, s| toggle(ui, &mut s.hdr));
+    setting_row(ui, s, rows, &["lower_bitrate"], "Adaptive bitrate", "Off (fixed bitrate) can freeze on weak networks. PC default lowers bitrate on packet loss; Aggressive lowers it earlier to prevent stutter.", |ui, s| {
         let current = s.lower_bitrate;
         Combo::from_id_salt("lower-bitrate").selected_text(tr(lower_bitrate_name(current))).show_ui(ui, |ui| {
             for each in LowerBitrate::ALL {
@@ -284,7 +284,7 @@ pub(super) fn draw_video_sections(
     });
     if mobile_shown {
         rows.action("mobile_bitrate");
-        setting_row(ui, s, rows, &[], "Bitrate on mobile data", "The highest bitrate a stream uses on mobile data or a metered network, such as a phone hotspot: less data used, softer picture. Off uses the same bitrate on every network.", |ui, _| {
+        setting_row(ui, s, rows, &[], "Mobile data bitrate cap", "Maximum bitrate used on mobile data or metered hotspots to save data. Off uses your normal bitrate on all networks.", |ui, _| {
             Combo::from_id_salt("mobile-bitrate").selected_text(mobile_bitrate_name(mobile_limit)).show_ui(ui, |ui| {
                 // A cap set to another value on the Profiles page stays on the list.
                 let listed = MOBILE_BITRATES_KBPS.contains(&mobile_limit);
@@ -294,7 +294,7 @@ pub(super) fn draw_video_sections(
             }).response
         });
     }
-    setting_row(ui, s, rows, &["codec"], "Video codec", "How the video is compressed. Leave it on Automatic unless the picture stalls or breaks up; then try H.264, the most compatible codec.", |ui, s| {
+    setting_row(ui, s, rows, &["codec"], "Video codec", "Video compression format. Leave on Automatic unless video stalls; try H.264 for widest compatibility.", |ui, s| {
         Combo::from_id_salt("codec")
             .selected_text(codec_name(s.codec))
             .show_ui(ui, |ui| {
@@ -312,7 +312,7 @@ pub(super) fn draw_video_sections(
             .response
     });
     rows.when(s.hdr);
-    setting_row(ui, s, rows, &["hdr_format"], "HDR format", "Automatic uses the best HDR format both sides take; the others leave out Dolby Vision, or everything beyond HDR10. Change it if a format looks wrong; with HDR10 only some PCs may still send HDR10+.", |ui, s| {
+    setting_row(ui, s, rows, &["hdr_format"], "HDR format", "Automatic picks the best HDR format both sides support. Switch to No Dolby Vision or HDR10 only if HDR colors look wrong.", |ui, s| {
         Combo::from_id_salt("hdr-format").selected_text(hdr_format_name(s.hdr_format)).show_ui(ui, |ui| {
             for choice in HdrFormatChoice::ALL {
                 // Only the Windows app asks for Dolby Vision.
@@ -325,7 +325,7 @@ pub(super) fn draw_video_sections(
     rows.always();
     // PyroWave's 4:4:4 is a codec of its own.
     rows.when(!s.codec.is_pyrowave());
-    setting_row(ui, s, rows, &["prefer_yuv444", "experimental_packed_444"], "Sharper colored text", "Full color detail (4:4:4), so colored text and thin lines stay crisp. Turn it on if they look blurry; it takes more decoding power and needs PC and device support.", |ui, s| {
+    setting_row(ui, s, rows, &["prefer_yuv444", "experimental_packed_444"], "4:4:4 full color", "Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.", |ui, s| {
         let mut on = sharp_color(s);
         let response = Combo::from_id_salt("sharp-color").selected_text(sharp_color_name(on)).show_ui(ui, |ui| {
             for choice in [false, true] {
@@ -338,12 +338,12 @@ pub(super) fn draw_video_sections(
         response
     });
     rows.when(!s.hdr);
-    setting_row(ui, s, rows, &["sdr_10bit"], "Less color banding", "Streams non-HDR video in 10-bit, so skies and gradients show fewer bands. Turn it on if you see banding with HDR off; needs HEVC or AV1 and PC support.", |ui, s| toggle(ui, &mut s.sdr_10bit));
+    setting_row(ui, s, rows, &["sdr_10bit"], "10-bit SDR color", "Streams SDR video in 10-bit to reduce color banding in skies and gradients. Requires HEVC or AV1 and PC support.", |ui, s| toggle(ui, &mut s.sdr_10bit));
     rows.always();
     setting_row(ui, s, rows, &["frame_warp"], "Frame Warp",
-        "Shows mouse and right-stick camera turns on the next refresh by shifting the picture; the HUD stays in place, and edges are approximate while turning. Needs PC support.",
+        "Shifts the latest frame during mouse or right-stick camera turns for instant visual response. Requires PC support.",
         |ui, s| toggle(ui, &mut s.frame_warp));
-    setting_row(ui, s, rows, &["adaptive_quality"], "Automatic quality", "Lowers the resolution or frame rate while the network or this device can’t keep up, and raises it again after. The mode decides which goes first; needs PC support.", |ui, s| {
+    setting_row(ui, s, rows, &["adaptive_quality"], "Adaptive quality", "Automatically lowers resolution or FPS if the network or device struggles, then restores it when stable. Requires PC support.", |ui, s| {
         Combo::from_id_salt("quality").selected_text(tr(s.adaptive_quality.label())).show_ui(ui, |ui| {
             for mode in [crate::config::QualityMode::Off, crate::config::QualityMode::Motion, crate::config::QualityMode::Detail, crate::config::QualityMode::Battery] {
                 ui.selectable_value(&mut s.adaptive_quality, mode, tr(mode.label()));
@@ -353,9 +353,9 @@ pub(super) fn draw_video_sections(
     // Never left out: the stream menu's Stream size turns Automatic quality on for one stream, and a
     // PC's, game's or profile's settings for theirs, with these minimums (stream::mod).
     let quality = s.adaptive_quality != crate::config::QualityMode::Off;
-    let without_quality = || trf("Not used without {}", &[&tr("Automatic quality")]);
+    let without_quality = || trf("Not used without {}", &[&tr("Adaptive quality")]);
     rows.unused(quality, without_quality);
-    setting_row(ui, s, rows, &["quality_min_short_edge"], "Minimum resolution", "The lowest resolution Automatic quality goes to.", |ui, s| {
+    setting_row(ui, s, rows, &["quality_min_short_edge"], "Minimum resolution", "Lowest resolution Adaptive quality will drop to.", |ui, s| {
         Combo::from_id_salt("quality-min-size").selected_text(short_edge_name(s.quality_min_short_edge)).show_ui(ui, |ui| {
             for edge in nightjar_policy::quality::MIN_SHORT_EDGE_CHOICES {
                 ui.selectable_value(&mut s.quality_min_short_edge, edge, short_edge_name(edge));
@@ -363,7 +363,7 @@ pub(super) fn draw_video_sections(
         }).response
     });
     rows.unused(quality, without_quality);
-    setting_row(ui, s, rows, &["quality_min_fps"], "Minimum frame rate", "The lowest frame rate Automatic quality goes to.", |ui, s| {
+    setting_row(ui, s, rows, &["quality_min_fps"], "Minimum frame rate", "Lowest frame rate Adaptive quality will drop to.", |ui, s| {
         Combo::from_id_salt("quality-min-fps").selected_text(trf("{} fps", &[&s.quality_min_fps])).show_ui(ui, |ui| {
             for fps in nightjar_policy::quality::MIN_FPS_CHOICES {
                 ui.selectable_value(&mut s.quality_min_fps, fps, trf("{} fps", &[&fps]));
@@ -377,7 +377,7 @@ pub(super) fn draw_video_sections(
         if !wayland {
             rows.note(tr("Not used outside a Wayland desktop").to_owned(), *ON_SURFACE_VARIANT);
         }
-        setting_row(ui, s, rows, &["hdr_desktop_brightness"], "HDR brightness follows the desktop", "HDR streams get brighter or dimmer with the desktop’s brightness setting. Leave it off to show them at the brightness the PC sends.", |ui, s| {
+        setting_row(ui, s, rows, &["hdr_desktop_brightness"], "Match desktop HDR brightness", "Scales HDR stream brightness with your desktop brightness slider. Off shows the PC's native HDR brightness.", |ui, s| {
             toggle(ui, &mut s.hdr_desktop_brightness)
         });
         rows.always();
@@ -385,15 +385,27 @@ pub(super) fn draw_video_sections(
     // A PC's own settings and a game's on it offer its image enhancements where its host
     // reports them (NvidiaEnhancements); they override the PC's app setting for this
     // device's streams.
-    let enhancements = if let Screen::HostSettings(id) | Screen::AppSettings(id) = screen { view.hosts.get(id) } else { None }
-        .and_then(|h| h.info.as_ref())
-        .map_or(0, |i| i.capabilities.nvidia_enhancements());
+    let enhancements = match screen {
+        Screen::HostSettings(id) | Screen::AppSettings(id) => view
+            .hosts
+            .get(id)
+            .and_then(|h| h.info.as_ref())
+            .map_or(0, |i| i.capabilities.nvidia_enhancements()),
+        Screen::Settings => view
+            .hosts
+            .list
+            .iter()
+            .filter_map(|h| h.info.as_ref())
+            .fold(0, |acc, i| acc | i.capabilities.nvidia_enhancements()),
+        _ => 0,
+    };
     rows.when(enhancements & rubylight_protocol::nvidia_enhance::RTX_HDR != 0);
-    setting_row(ui, s, rows, &["rtx_hdr"], "RTX HDR", "Turns the PC game’s SDR picture into HDR in HDR streams.", |ui, s| {
+    setting_row(ui, s, rows, &["rtx_hdr"], "RTX HDR", "Uses NVIDIA RTX HDR on the PC to convert SDR games into HDR.", |ui, s| {
         enhancement_choice(ui, "rtx-hdr", &mut s.rtx_hdr)
     });
+    rows.always();
     rows.when(enhancements & rubylight_protocol::nvidia_enhance::RTX_VIDEO != 0);
-    setting_row(ui, s, rows, &["rtx_video"], "RTX Video", "Cleans up and sharpens the picture on the PC before it is encoded.", |ui, s| {
+    setting_row(ui, s, rows, &["rtx_video"], "RTX Video", "Uses NVIDIA RTX Video on the PC to sharpen and clean up video before encoding.", |ui, s| {
         enhancement_choice(ui, "rtx-video", &mut s.rtx_video)
     });
     rows.always();
@@ -405,13 +417,13 @@ pub(super) fn draw_video_sections(
     let window_help = if own_space {
         format!(
             "{} {}",
-            tr("Fullscreen switches the display to the stream’s resolution and refresh rate where it can; Borderless covers the display without changing it; Windowed is an ordinary window."),
-            tr("Own Space gives the stream a desktop of its own, reached with a three-finger swipe or Mission Control and listed by screen sharing; on a Mac with a notch the picture stops below the notch."),
+            tr("Fullscreen switches display mode for lowest latency; Borderless fills the screen without changing display mode; Windowed runs in a normal window."),
+            tr("Own Space puts the stream in its own macOS Space below the display notch."),
         )
     } else {
-        tr("Fullscreen switches the display to the stream’s resolution and refresh rate where it can; Borderless covers the display without changing it; Windowed is an ordinary window.").to_owned()
+        tr("Fullscreen switches display mode for lowest latency; Borderless fills the screen without changing display mode; Windowed runs in a normal window.").to_owned()
     };
-    setting_row(ui, s, rows, &["window_mode"], "Window", &window_help, |ui, s| {
+    setting_row(ui, s, rows, &["window_mode"], "Window mode", &window_help, |ui, s| {
         let modes = window_modes(cfg!(target_os = "macos"), ctx.layered);
         Combo::from_id_salt("window")
             .selected_text(window_name(s.window_mode))
@@ -431,7 +443,7 @@ pub(super) fn draw_video_sections(
     ) {
         rows.action("restart_nightjar");
         let mut restart = false;
-        setting_row(ui, s, rows, &[], "Restart Nightjar", "Own Space is switched on or off when Nightjar restarts.", |ui, _| {
+        setting_row(ui, s, rows, &[], "Restart Nightjar", "Restart Nightjar to apply the Own Space change.", |ui, _| {
             let button = quiet_button(ui, "Restart now");
             restart = button.clicked();
             button
@@ -439,7 +451,7 @@ pub(super) fn draw_video_sections(
         ctx.restart |= restart;
     }
     rows.preview(Preview::VideoSize);
-    setting_row(ui, s, rows, &["video_scaling"], "Video size", "How the picture fits a screen of another shape: Fit shows all of it with bars, Fill crops the edges, Stretch distorts it, 1:1 pixels shows it at its own size.", |ui, s| {
+    setting_row(ui, s, rows, &["video_scaling"], "Video scaling", "How video fits different aspect ratios: Fit adds black bars, Fill crops edges, Stretch fills without bars, and 1:1 shows unscaled pixels.", |ui, s| {
         use crate::config::VideoScaling;
         Combo::from_id_salt("video-scaling").selected_text(tr(s.video_scaling.label())).show_ui(ui, |ui| {
             for mode in [VideoScaling::Fit, VideoScaling::Fill, VideoScaling::Stretch, VideoScaling::Native] {
@@ -451,7 +463,7 @@ pub(super) fn draw_video_sections(
     // Windows, VRR shows each frame at once whatever the choice: the stream leaves host
     // times out, and the choice stays for the streams without it.
     rows.when(vrr_offered);
-    setting_row(ui, s, rows, &["vrr", "present_at_host_times", "vrr_tear_free"], "Variable refresh rate", "VRR: on a G-Sync, FreeSync or adaptive-refresh screen, frames are shown without waiting for the screen’s refresh. On shows each frame when the game drew it, and whole, so motion stays even; that adds about 1 to 4 ms of latency. Fastest shows each frame the moment it arrives, which can tear. Frame pacing is not used while VRR is on.", |ui, s| {
+    setting_row(ui, s, rows, &["vrr", "present_at_host_times", "vrr_tear_free"], "Variable refresh rate", "Syncs G-Sync, FreeSync, or adaptive displays to incoming frames (replaces Frame pacing). On prevents tearing with even motion; Fastest shows frames immediately and may tear.", |ui, s| {
         let current = vrr_choice(s);
         let mut choice = current;
         let response = Combo::from_id_salt("vrr").selected_text(vrr_choice_name(current)).show_ui(ui, |ui| {
@@ -468,7 +480,7 @@ pub(super) fn draw_video_sections(
     // Tear-free VRR's wait for the scan line is Windows'; Variable refresh rate's On asks for it.
     if cfg!(windows) {
         rows.when(s.vrr && s.vrr_tear_free && vrr_offered);
-        setting_row(ui, s, rows, &["vrr_wait"], "Whole frames under VRR", "Automatic shows each picture whole by waiting for the display’s scan line, and switches to Windows V-Sync on a display that does not refresh on present; Nightjar’s wait keeps the scan line’s wait, which can tear there, and presents with sync interval 1 when that wait would cost the next picture its turn, so the display shows it whole at the next refresh. Windows V-Sync can add up to one refresh of delay, so leave Automatic unless frames still tear.", |ui, s| {
+        setting_row(ui, s, rows, &["vrr_wait"], "VRR tear prevention", "Prevents screen tearing during VRR. Leave on Automatic; switch to Windows V-Sync only if tearing still appears (adds up to one frame of delay).", |ui, s| {
             let before = s.vrr_wait;
             let response = Combo::from_id_salt("vrr-wait")
                 .selected_text(tr(s.vrr_wait.label()))
@@ -493,7 +505,7 @@ pub(super) fn draw_video_sections(
     // A main row beside Variable refresh rate, as on Android. One choice over its three keys (`FramePacingChoice`, Android's own): Balanced's newest
     // frame or every frame, and the PC's frame times, which take over from the pacing.
     rows.preview(Preview::FramePacing);
-    setting_row(ui, s, rows, &["frame_pacing", "drop_late_frames", "host_frame_times"], "Frame pacing", "Lowest latency shows frames at once; the other choices wait for the screen’s refresh for steadier motion at more delay, keeping every frame adds more, and PC’s frame times shows each frame when the game drew it, a few milliseconds later. With V-Sync on, frames are timed to your screen where the PC supports it, sent to arrive just before each refresh; leave Lowest latency unless motion judders.", |ui, s| {
+    setting_row(ui, s, rows, &["frame_pacing", "drop_late_frames", "host_frame_times"], "Frame pacing", "Lowest latency displays frames immediately. Balanced and Smoothest wait for screen refreshes for steadier motion with slightly higher latency.", |ui, s| {
         let current = frame_pacing_choice(s);
         let mut choice = current;
         let response = Combo::from_id_salt("frame-pacing").selected_text(frame_pacing_choice_name(current)).show_ui(ui, |ui| {
@@ -526,7 +538,7 @@ pub(super) fn draw_video_sections(
             rows.note(reason, *ON_SURFACE_VARIANT);
         }
     }
-    setting_row(ui, s, rows, &["vsync", "fractional_vsync"], "V-Sync", &format!("{} {}", tr("Waits for the screen’s refresh, so the picture never tears; the wait adds latency. Turn it off for the lowest latency if tearing doesn’t bother you."), tr("On a screen at 2 to 4 times the stream’s frame rate (60 fps on 120 Hz), shows every frame for the same number of refreshes, so motion stays even. Each frame waits for its turn, which adds delay; turn it on if motion judders with V-Sync.")), |ui, s| {
+    setting_row(ui, s, rows, &["vsync", "fractional_vsync"], "V-Sync", &format!("{} {}", tr("Prevents screen tearing by syncing frames to display refreshes, adding slight latency. Turn off for lowest delay if tearing is acceptable."), tr("On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.")), |ui, s| {
         let current = vsync_choice(s);
         let mut choice = current;
         let response = Combo::from_id_salt("vsync").selected_text(vsync_name(current)).show_ui(ui, |ui| {
@@ -543,7 +555,7 @@ pub(super) fn draw_video_sections(
     rows.group(en("Image"));
     // The card follows the sharpness of the row under it too.
     rows.preview(Preview::Upscaling);
-    setting_row(ui, s, rows, &["upscaling"], "Upscaling", &if cfg!(target_os = "macos") { format!("{} {}", tr("How a stream smaller than the screen is enlarged. FSR and SGSR sharpen edges at some GPU time and battery. HDR streams are enlarged without them."), tr("MetalFX sharpens too and adds a few milliseconds of delay.")) } else { tr("How a stream smaller than the screen is enlarged. FSR and SGSR sharpen edges at some GPU time and battery. HDR streams are enlarged without them.").to_owned() }, |ui, s| {
+    setting_row(ui, s, rows, &["upscaling"], "Upscaling", &if cfg!(target_os = "macos") { format!("{} {}", tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only)."), tr("MetalFX also sharpens edges with a few milliseconds of extra latency.")) } else { tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only).").to_owned() }, |ui, s| {
         Combo::from_id_salt("upscaling").selected_text(tr(s.upscaling.label())).show_ui(ui, |ui| {
             // AI enhancement is offered only where the GPU's probe finds the vendor's super
             // resolution or RTX Video HDR. It loads the AMF runtime, so it runs once per
@@ -561,12 +573,12 @@ pub(super) fn draw_video_sections(
     let upscaler = tr(s.upscaling.label());
     // Never left out: a PC's, game's or profile's upscaler that sharpens takes this sharpness.
     rows.unused(s.upscaling.is_shader(), || trf("Not used with {}", &[&upscaler]));
-    setting_row(ui, s, rows, &["upscale_sharpness"], "Upscaling sharpness", "How much sharpening FSR or SGSR adds. Raise it for soft edges; lower it if edges show halos.", |ui, s| {
+    setting_row(ui, s, rows, &["upscale_sharpness"], "Upscaling sharpness", "Sharpness strength for FSR or SGSR. Lower if edges show bright halos.", |ui, s| {
         slider(ui, &mut s.upscale_sharpness, 0..=100, 5.0, percent, |rail| rail, |field| field.suffix("%"))
     });
     rows.always();
     rows.when(matches!(s.video_scaling, crate::config::VideoScaling::Fit | crate::config::VideoScaling::Native));
-    setting_row(ui, s, rows, &["align_video_top"], "Video position", "Where a Fit or 1:1 picture sits: center or top. Top leaves the space below the picture free.", |ui, s| {
+    setting_row(ui, s, rows, &["align_video_top"], "Video position", "Places Fit or 1:1 video in the center or aligned to the top of the screen.", |ui, s| {
         Combo::from_id_salt("video-position").selected_text(video_position_name(s.align_video_top)).show_ui(ui, |ui| {
             for top in [false, true] {
                 ui.selectable_value(&mut s.align_video_top, top, video_position_name(top));
@@ -574,7 +586,7 @@ pub(super) fn draw_video_sections(
         }).response
     });
     rows.always();
-    setting_row(ui, s, rows, &["full_range"], "Full color range", "Asks for full-range video, for full shadow and highlight detail. Blacks crush or highlights clip unless the PC and the screen both use full range; leave it off unless you know both do.", |ui, s| toggle(ui, &mut s.full_range));
+    setting_row(ui, s, rows, &["full_range"], "Full color range", "Requests full 0-255 color range. Leave off unless both PC and display use full range, or blacks and highlights may clip.", |ui, s| toggle(ui, &mut s.full_range));
     rows.group(en("PC display"));
     // A PC's own settings offer the arrangements only if its host takes them (HostDisplayModes);
     // the virtual display switch alone decides elsewhere.
@@ -588,7 +600,7 @@ pub(super) fn draw_video_sections(
         && nightjar_policy::http::HostDisplay::from(s.host_display).requests_virtual_display(s.virtual_display) != s.virtual_display {
         rows.note(trf("This PC doesn’t take display arrangements: it streams as shown here, not as {}", &[&tr(host_display_name(s.host_display))]), *ON_SURFACE_VARIANT);
     }
-    setting_row(ui, s, rows, &["host_display", "virtual_display"], "Display arrangement", "The PC streams from a virtual display that matches the stream, or from its own monitor. The PC’s own setting keeps the PC’s display settings, Virtual display leaves the arrangement to the PC, and the other choices place it beside the PC’s monitors or switch them off during the stream. Needs PC support.", |ui, s| {
+    setting_row(ui, s, rows, &["host_display", "virtual_display"], "PC display mode", "Choose whether the PC uses its physical monitor or a virtual display and how monitors behave during the stream. Requires PC support.", |ui, s| {
         let current = display_choice(s, modes);
         // Taller than egui's default menu, so all eight choices show.
         Combo::from_id_salt("host-display")
@@ -603,13 +615,13 @@ pub(super) fn draw_video_sections(
             }).response
     });
     rows.when(display_choice(s, modes).1);
-    setting_row(ui, s, rows, &["virtual_display_scale"], "PC render resolution", "The size the PC renders at, as a percent of the stream resolution; the video sent keeps its size. Above 100 the PC draws more pixels than it sends, below fewer.", |ui, s| {
+    setting_row(ui, s, rows, &["virtual_display_scale"], "PC render resolution", "Render resolution on the PC as a percentage of stream resolution. Above 100% supersamples for sharper detail; below 100% reduces GPU load.", |ui, s| {
         slider(ui, &mut s.virtual_display_scale, crate::config::RENDER_SCALE, 5.0, percent, |rail| rail.step_by(5.0), |field| field.suffix("%"))
     });
     rows.always();
     // A PC's own settings offer it only if its host reads rlDisplayScale (DisplayScale).
     rows.when(display_scale_gate(availability(nightjar_policy::http::Feature::DisplayScale)));
-    setting_row(ui, s, rows, &["virtual_display_dpi"], "PC display scaling", "Text and interface size on the PC’s virtual display; the resolution stays. Raise it if text is too small on this screen. PC’s own keeps the PC’s setting.", |ui, s| {
+    setting_row(ui, s, rows, &["virtual_display_dpi"], "PC display scaling", "Windows text and UI scaling on the PC's virtual display without changing resolution. Raise if text looks too small.", |ui, s| {
         Combo::from_id_salt("virtual-display-dpi")
             .selected_text(display_scale_name(s.virtual_display_dpi))
             .show_ui(ui, |ui| {

@@ -6,8 +6,27 @@
 
 use std::time::{Duration, Instant};
 
-/// AMF's existing blocking QueryOutput allowance.
+/// AMF's existing blocking QueryOutput allowance when querying on the stream thread.
 pub const QUERY_TIMEOUT: Duration = Duration::from_millis(1);
+/// AMF's blocking QueryOutput timeout when the dedicated `amf-output` thread owns queries:
+/// long enough to avoid 1 kHz driver wake-up churn while staying well inside teardown bounds.
+pub const OUTPUT_THREAD_QUERY_TIMEOUT: Duration = Duration::from_millis(50);
+/// Tighter overlap wake-up margin when `amd_output_thread` owns completion wakes via an OS
+/// event instead of 1 ms blocking `QueryOutput` polling.
+pub const OUTPUT_THREAD_OVERLAP_MARGIN: Duration = Duration::from_micros(500);
+
+/// Defer synthetic repeat-frame submission whenever the hardware encoder already has a frame
+/// in flight (unless a recovery/IDR/menu-update requires an immediate encode). Prevents high
+/// `minimum_fps_target` settings (e.g. 240 Hz) from filling the encoder queue with repeats
+/// behind real game frames when VCN/NVENC is saturated.
+#[must_use]
+pub const fn defer_repeat_for_busy_encoder(
+    is_repeat: bool,
+    recovering: bool,
+    encoder_pending: bool,
+) -> bool {
+    is_repeat && !recovering && encoder_pending
+}
 
 /// Whether a poll that can block for [`QUERY_TIMEOUT`] still returns by
 /// `deadline`; closer to it, the poll would overshoot the claim it precedes.
@@ -52,6 +71,12 @@ pub const AMF_SURFACE_LIMIT: usize = 8;
 pub struct AmfBacklog {
     lookahead: Option<usize>,
     startup_limit: usize,
+    /// Minimum steady-state admission depth (1 by default; 2 for high-Hz / async output-thread
+    /// streams so VCN stays saturated across back-to-back frames without idling between polls).
+    pipeline_floor: usize,
+    /// Wake-up jitter margin subtracted from timed overlap lead (`QUERY_TIMEOUT * 2` when
+    /// polling on the stream thread; [`OUTPUT_THREAD_OVERLAP_MARGIN`] with `amd_output_thread`).
+    overlap_margin: Duration,
     retained: Option<usize>,
     outstanding: usize,
     service_time: Option<Duration>,
@@ -71,6 +96,8 @@ impl AmfBacklog {
             startup_limit: lookahead.map_or(DEFAULT_LIMIT, |depth| {
                 (4 + depth * 2).min(AMF_SURFACE_LIMIT)
             }),
+            pipeline_floor: 1,
+            overlap_margin: QUERY_TIMEOUT * 2,
             retained: None,
             outstanding: 0,
             service_time: None,
@@ -81,9 +108,30 @@ impl AmfBacklog {
         }
     }
 
+    /// Enforce a minimum steady-state pipeline depth (`1..=DEFAULT_LIMIT`).
+    pub fn with_pipeline_floor(mut self, floor: usize) -> Self {
+        self.pipeline_floor = floor.clamp(1, DEFAULT_LIMIT);
+        self
+    }
+
+    /// Tighten the timed-overlap wake margin when `amd_output_thread` wakes the stream thread
+    /// via an OS event instead of 1 ms blocking `QueryOutput` polling. Keeps depth-1 latency
+    /// while starting the next frame's conversion right before VCN finishes.
+    pub fn with_output_thread(mut self, enabled: bool) -> Self {
+        self.overlap_margin = if enabled {
+            OUTPUT_THREAD_OVERLAP_MARGIN
+        } else {
+            QUERY_TIMEOUT * 2
+        };
+        self
+    }
+
     pub fn limit(&self) -> usize {
         self.retained.map_or(self.startup_limit, |depth| {
-            depth.saturating_add(1).min(AMF_SURFACE_LIMIT)
+            depth
+                .saturating_add(1)
+                .max(self.pipeline_floor)
+                .min(AMF_SURFACE_LIMIT)
         })
     }
 
@@ -169,8 +217,9 @@ impl AmfBacklog {
             self.service_time = Some(service);
             let total = encoding.saturating_add(preparation);
             self.frame_time = Some(self.frame_time.map_or(total, |old| old.min(total)));
-            // Leave another poll allowance for the driver's wake-up jitter.
-            let lead = service.saturating_sub(preparation + QUERY_TIMEOUT * 2);
+            // Leave a wake-up jitter margin before the predicted finish so conversion overlaps
+            // the end of the current encode without double-queuing behind split-frame VCN.
+            let lead = service.saturating_sub(preparation + self.overlap_margin);
             self.overlap_lead = Some(lead);
             self.overlap_at = Some(now + lead);
         }

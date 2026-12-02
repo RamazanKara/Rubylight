@@ -155,18 +155,46 @@ impl Pad {
     }
 
     pub(super) fn report(&self) -> Report {
-        Report { buttons: self.buttons, lt: self.lt, rt: self.rt, ls: self.ls, rs: self.rs }
+        let deck_extra = self
+            .deck_imu
+            .as_ref()
+            .map_or(0, |imu| imu.extra_buttons());
+        self.report_with_extra(deck_extra)
+    }
+
+    pub(super) fn report_with_extra(&self, deck_extra: u32) -> Report {
+        Report {
+            buttons: self.buttons | deck_extra,
+            lt: self.lt,
+            rt: self.rt,
+            ls: self.ls,
+            rs: self.rs,
+        }
     }
 
     pub(super) fn has_deck_imu(&self) -> bool {
         self.deck_imu.is_some()
     }
 
-    /// Whether this controller exposes gyro/accelerometer motion to the host. Steam Deck's
-    /// built-in controller keeps its Xbox layout under `Automatic` (`#221`) and only exposes IMU
-    /// sensors when pinned to PlayStation or Nintendo in Controller Studio.
+    pub(super) fn has_sdl_sensors(&self) -> bool {
+        // SAFETY: `self.handle` is an open `SDL_Gamepad` owned by `Pad`.
+        !self.handle.is_null()
+            && unsafe {
+                SDL_GamepadHasSensor(self.handle, SDL_SENSOR_ACCEL)
+                    || SDL_GamepadHasSensor(self.handle, SDL_SENSOR_GYRO)
+            }
+    }
+
+    /// Whether this controller advertises and emits SDL gyro/accelerometer motion to the host.
+    /// Native SDL sensors (including physical Steam Deck `28de:1205`) expose motion whenever not
+    /// explicitly pinned to Xbox; Game Mode's virtual pad (`28de:11ff`, no SDL sensors) keeps its
+    /// Xbox fallback on arrival under `Automatic` (`#221`) and advertises motion proactively only
+    /// when pinned to PlayStation or Nintendo.
     pub(super) fn exposes_motion(&self) -> bool {
-        if super::steam_deck_imu::is_steam_deck_pad(self.usb_id, &self.name) || self.has_deck_imu()
+        if self.has_sdl_sensors() {
+            !self.mapping.drops_motion_and_touchpad()
+        } else if super::steam_deck_imu::is_steam_deck_pad(self.usb_id, &self.name)
+            || self.has_deck_imu()
         {
             super::steam_deck_imu::wants_steam_deck_motion(self.mapping.connect_as)
         } else {
@@ -174,7 +202,18 @@ impl Pad {
         }
     }
 
+    /// Whether this controller accepts an explicit host `SetMotionEventState` request. Unlike
+    /// [`Self::exposes_motion`] (arrival advertisement), an explicit host motion request under
+    /// `Automatic` activates the Game Mode Steam Deck hidraw reader once the host attaches a
+    /// virtual Steam Deck (`usbip-win2`).
+    pub(super) fn accepts_motion_request(&self) -> bool {
+        !self.mapping.drops_motion_and_touchpad()
+    }
+
     pub(super) fn cancel_touchpad_contacts(&mut self, queue: &mut nightjar_core::input::InputQueue) {
+        if let Some(deck_imu) = &self.deck_imu {
+            deck_imu.cancel_touches(queue);
+        }
         for (touchpad, finger) in self.touchpad_contacts.drain(..) {
             if !self.refused && !self.mapping.drops_motion_and_touchpad() {
                 let _ = queue.send_controller_touch(

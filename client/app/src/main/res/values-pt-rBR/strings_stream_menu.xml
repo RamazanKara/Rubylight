@@ -56,7 +56,7 @@
     <string name="stream_menu_button_hide">Ocultar botão do menu</string>
     <string name="stream_menu_settings">Central de controle</string>
     <string name="title_floating_menu_button">Botão de menu flutuante</string>
-    <string name="summary_floating_menu_button">Um botão redondo sobre a transmissão que abre a Central de controle com um toque; arraste para movê-lo. Desnecessário se Voltar ou seu controle abre o menu.</string>
+    <string name="summary_floating_menu_button">Mostra um botão arrastável na tela que abre a Central de controle com um toque.</string>
     <string name="stream_tile_keyboard">Teclado</string>
     <string name="stream_tile_pc_keyboard">Teclado de PC</string>
     <string name="stream_tile_mouse">Mouse</string>

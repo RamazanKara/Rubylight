@@ -99,8 +99,9 @@ pub const fn supported_format(format: u32) -> bool {
 /// Fewest and most textures in a ring.
 pub const MIN_SLOTS: usize = 2;
 pub const MAX_SLOTS: usize = 8;
-/// What the host allocates: one slot being read, one newest, one being written, one spare.
-pub const DEFAULT_SLOTS: usize = 4;
+/// What the host allocates: one slot being read, one cached for cursor-only re-publishes,
+/// one newest, one being written, and two spares to absorb high-Hz GPU contention bursts.
+pub const DEFAULT_SLOTS: usize = 6;
 
 /// Keyed-mutex key under which the driver may write a texture (keyed-mutex ring only).
 pub const KEY_DRIVER: u64 = 0;

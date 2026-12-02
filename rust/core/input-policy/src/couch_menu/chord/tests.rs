@@ -333,7 +333,7 @@ fn couch_menu_corner_hold_takes_its_own_time() {
     let t0 = Instant::now();
     let mut never = || -> Option<(f32, f32)> { None };
     let mut corner = CornerHold::new(1920, 1080, 500 * MS);
-    corner.observe(&touch(TOUCH_DOWN, 1, 0.01, 0.01), t0, true);
+    corner.observe(&touch(TOUCH_DOWN, 1, 0.01, 0.01), t0, true, &mut never);
     assert!(!corner.fire(t0 + 499 * MS, &mut never));
     assert!(corner.fire(t0 + 500 * MS, &mut never));
 }
@@ -512,7 +512,7 @@ fn couch_menu_corner_hold_for_each_source() {
     for (name, down, leave, up) in sources {
         let mut corner = CornerHold::new(1920, 1080, CORNER_HOLD);
         for e in &down {
-            corner.observe(e, t0, true);
+            corner.observe(e, t0, true, &mut never);
         }
         assert_eq!(corner.next_due(), Some(t0 + 1500 * MS), "{name}");
         assert!(!corner.fire(t0 + 1499 * MS, &mut never), "{name}");
@@ -521,56 +521,78 @@ fn couch_menu_corner_hold_for_each_source() {
         for cancel in [leave, up] {
             let mut corner = CornerHold::new(1920, 1080, CORNER_HOLD);
             for e in &down {
-                corner.observe(e, t0, true);
+                corner.observe(e, t0, true, &mut never);
             }
-            corner.observe(&cancel, t0 + 700 * MS, true);
+            corner.observe(&cancel, t0 + 700 * MS, true, &mut never);
             assert_eq!(corner.next_due(), None, "{name}: {cancel:?}");
             assert!(!corner.fire(t0 + 2000 * MS, &mut never), "{name}");
         }
         let mut corner = CornerHold::new(1920, 1080, CORNER_HOLD);
         for e in &down {
-            corner.observe(e, t0, false);
+            corner.observe(e, t0, false, &mut never);
         }
         assert_eq!(corner.next_due(), None, "{name}: no hold while not armed");
     }
     // Outside the box nothing starts.
     let mut corner = CornerHold::new(1920, 1080, CORNER_HOLD);
-    corner.observe(&touch(TOUCH_DOWN, 1, 0.2, 0.2), t0, true);
-    corner.observe(&absolute(300, 300), t0, true);
-    corner.observe(&button(true), t0, true);
+    corner.observe(&touch(TOUCH_DOWN, 1, 0.2, 0.2), t0, true, &mut never);
+    corner.observe(&absolute(300, 300), t0, true, &mut never);
+    corner.observe(&button(true), t0, true, &mut never);
     assert_eq!(corner.next_due(), None);
     // A second finger cancels a touch hold.
     let mut corner = CornerHold::new(1920, 1080, CORNER_HOLD);
-    corner.observe(&touch(TOUCH_DOWN, 1, 0.01, 0.01), t0, true);
-    corner.observe(&touch(TOUCH_DOWN, 2, 0.5, 0.5), t0 + 10 * MS, true);
+    corner.observe(&touch(TOUCH_DOWN, 1, 0.01, 0.01), t0, true, &mut never);
+    corner.observe(
+        &touch(TOUCH_DOWN, 2, 0.5, 0.5),
+        t0 + 10 * MS,
+        true,
+        &mut never,
+    );
     assert_eq!(corner.next_due(), None);
 }
 
 #[test]
-fn couch_menu_relative_mouse_hold_reads_the_cursor_only_when_it_fires() {
+fn couch_menu_relative_mouse_hold_requires_corner_at_press_and_cancels_on_drag() {
     let t0 = Instant::now();
     let mut corner = CornerHold::new(1920, 1080, CORNER_HOLD);
-    let mut reads = 0;
-    corner.observe(&Input::Relative { x: -5, y: -5 }, t0, true);
-    corner.observe(&button(true), t0, true);
-    corner.observe(&Input::Relative { x: -5, y: -5 }, t0 + 100 * MS, true);
-    let mut in_corner = || {
-        reads += 1;
-        Some((0.01, 0.01))
-    };
-    assert!(!corner.fire(t0 + 1499 * MS, &mut in_corner));
-    assert!(corner.fire(t0 + 1500 * MS, &mut in_corner));
-    assert_eq!(reads, 1, "one read, when the hold was due");
-    // Cursor elsewhere or unknown: no open.
-    let mut reads = 0;
-    for p in [Some((0.5, 0.5)), None] {
-        corner.observe(&button(false), t0, true);
-        corner.observe(&button(true), t0, true);
-        let mut cursor = || {
-            reads += 1;
-            p
-        };
-        assert!(!corner.fire(t0 + 1500 * MS, &mut cursor));
-    }
-    assert_eq!(reads, 2);
+    let mut in_corner = || Some((0.01, 0.01));
+    let mut outside = || Some((0.5, 0.5));
+    let mut unknown = || None;
+    // Cursor outside the corner or unknown at LMB down never arms a corner hold.
+    corner.observe(&Input::Relative { x: -5, y: -5 }, t0, true, &mut outside);
+    corner.observe(&button(true), t0, true, &mut outside);
+    assert_eq!(corner.next_due(), None);
+    assert!(!corner.fire(t0 + 1500 * MS, &mut in_corner));
+    corner.observe(&button(false), t0 + 10 * MS, true, &mut unknown);
+    corner.observe(&button(true), t0 + 20 * MS, true, &mut unknown);
+    assert_eq!(corner.next_due(), None);
+    assert!(!corner.fire(t0 + 2000 * MS, &mut in_corner));
+
+    // Pressing LMB while already inside the corner box arms the hold; tiny jitter survives.
+    corner.observe(&button(false), t0 + 30 * MS, true, &mut in_corner);
+    let t1 = t0 + 40 * MS;
+    corner.observe(&button(true), t1, true, &mut in_corner);
+    assert_eq!(corner.next_due(), Some(t1 + 1500 * MS));
+    corner.observe(
+        &Input::Relative { x: -4, y: 3 },
+        t1 + 100 * MS,
+        true,
+        &mut in_corner,
+    );
+    assert!(!corner.fire(t1 + 1499 * MS, &mut in_corner));
+    assert!(corner.fire(t1 + 1500 * MS, &mut in_corner));
+
+    // Relative drag past slop cancels the hold before it fires.
+    let t2 = t1 + 2000 * MS;
+    corner.observe(&button(false), t2, true, &mut in_corner);
+    corner.observe(&button(true), t2, true, &mut in_corner);
+    assert_eq!(corner.next_due(), Some(t2 + 1500 * MS));
+    corner.observe(
+        &Input::Relative { x: 10, y: 10 },
+        t2 + 100 * MS,
+        true,
+        &mut in_corner,
+    );
+    assert_eq!(corner.next_due(), None);
+    assert!(!corner.fire(t2 + 1500 * MS, &mut in_corner));
 }

@@ -217,6 +217,28 @@ fn recording_devices() -> Vec<(SDL_AudioDeviceID, String)> {
     }
 }
 
+/// Unique non-empty recording device names in SDL's order for the settings picker.
+pub fn recording_device_names() -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    recording_devices()
+        .into_iter()
+        .map(|(_, name)| name)
+        .filter(|name| !name.is_empty() && seen.insert(name.clone()))
+        .collect()
+}
+
+/// Matches a saved recording device name against `devices`.
+pub fn resolve_recording_device(
+    wanted: &str,
+    devices: &[(SDL_AudioDeviceID, String)],
+) -> Option<SDL_AudioDeviceID> {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    devices.iter().find(|(_, name)| name == wanted).map(|(id, _)| *id)
+}
+
 /// Says, once a stream, that the microphone is sent without the echo cancellation that was asked
 /// for: a toast, besides the log line.
 fn without_echo_cancellation(shared: &Shared, text: String) {
@@ -296,7 +318,18 @@ impl Microphone {
     /// when the microphone is turned on mid-stream) never waits for it: [`Self::poll`] takes its
     /// answer. `gain` is "Microphone gain" in percent; `cleanup` is Noise suppression and
     /// Automatic gain.
-    pub fn open(shared: Arc<Shared>, echo: MicEcho, gain: u32, cleanup: Choice) -> Result<Self, String> {
+    pub fn open(shared: Arc<Shared>, echo: MicEcho, gain: u32, cleanup: Choice, input_device: &str) -> Result<Self, String> {
+        let chosen = input_device.trim();
+        if !chosen.is_empty() {
+            let devices = recording_devices();
+            if let Some(id) = resolve_recording_device(chosen, &devices) {
+                eprintln!("nightjar: the microphone records from chosen device {chosen:?}");
+                let mut microphone = Self::new(shared, gain, cleanup);
+                microphone.start_sdl(id)?;
+                return Ok(microphone);
+            }
+            eprintln!("nightjar: microphone {chosen:?} not found; falling back to system default");
+        }
         #[cfg(windows)]
         if echo != MicEcho::Off {
             return Self::open_voice(shared, echo, gain, cleanup);

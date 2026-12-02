@@ -26,7 +26,7 @@ export function asDebugSwitch(setting: Setting): Setting {
     origin: { category: ORIGIN_CATEGORY[setting.key] ?? setting.category, group: setting.group },
     category: 'advanced',
     group: DEBUG_GROUP,
-    description: 'On for everyone. Turning it off is only for troubleshooting.',
+    description: 'Enabled by default. Turn off only when troubleshooting.',
     details: [setting.description, setting.details].filter(Boolean).join(' '),
     pending: undefined,
   };
@@ -54,9 +54,9 @@ export function monitorsWhileStreaming(setting: Setting, current: ConfigValue): 
   if (other) options.push({ value: other.value, label: `Stay on: ${other.label}` });
   return {
     ...setting,
-    label: 'While streaming, your monitors',
+    label: 'Monitors while streaming',
     description:
-      'Turn off shows the game only on your device: your monitors go dark while you stream and come back when you stop. Stay on keeps them on, and games can open there instead of on the stream.',
+      'Turn off blanks your PC monitors during a stream so games open on your device, then restores them afterward. Stay on keeps your monitors active.',
     control: { kind: 'select', options },
   };
 }
@@ -70,7 +70,7 @@ export function streamPreset(setting: Setting): Setting {
   return {
     ...setting,
     description:
-      'The delay and picture quality of every stream in one choice. Balanced suits almost everyone; a setting you change in All settings still wins.',
+      'Balances latency and picture quality in one setting. Any individual setting changed in All settings overrides this preset.',
     control: {
       kind: 'select',
       options: setting.control.options.map((option) =>
@@ -88,11 +88,11 @@ export function streamPreset(setting: Setting): Setting {
 export function presetOutcome(id: string): string | undefined {
   switch (id) {
     case 'lowest_latency':
-      return 'Handles each frame as fast as it can. Some picture quality is lost.';
+      return 'Prioritizes lowest encoding delay at the cost of some picture quality.';
     case 'reference':
-      return 'Removes the size limit on recovery frames, so a loss costs more bandwidth; no picture-quality gain from it has been measured. Use it only on a fast, steady link.';
+      return 'Removes the keyframe size limit for fast, stable networks; uses more bandwidth on packet loss.';
     case 'balanced':
-      return 'Rubylight’s defaults: the safest choice for almost every game.';
+      return 'Default balance of low latency and crisp picture quality.';
   }
   return undefined;
 }
@@ -120,16 +120,16 @@ export function streamDisplay(
   let description: string;
   if (!os) {
     description =
-      'Streams show one of your monitors: this Windows cannot run Rubylight’s virtual display driver. Windows 11 23H2 or later can.';
+      'Streams use a physical monitor because this Windows version cannot run Rubylight’s virtual display driver (requires Windows 11 23H2 or later).';
   } else if (driver && !driver.capable) {
     description =
-      'Streams show one of your monitors: Rubylight’s virtual display driver is not available on this PC. The checks on Home say what is missing.';
+      'Streams use a physical monitor because Rubylight’s virtual display driver is not available on this PC. Check Home for details.';
   } else if (driver && !driver.ready) {
     description =
-      'Streams use a virtual display once the driver is ready; until then they show one of your monitors. The checks on Home say why it is not ready.';
+      'Streams will use a virtual display once the driver is ready; until then, they use a physical monitor. Check Home for status.';
   } else {
     description =
-      'Each stream gets an extra screen at the device’s resolution and refresh rate instead of a monitor. By default, this PC makes one for each device; a device’s or app’s choice wins.';
+      'Creates a virtual screen matching each device’s resolution and refresh rate instead of using a physical monitor. Per-device and per-app choices override this.';
   }
   return { ...setting, description };
 }
@@ -148,21 +148,21 @@ function resolutionText(value: string): string {
 export function streamResolution(setting: Setting, current: ConfigValue, values: Record<string, ConfigValue>): Setting {
   if (setting.control.kind !== 'select') return setting;
   const options: Option[] = [
-    { value: 'auto', label: 'Match the device' },
-    { value: 'disabled', label: 'Keep the current resolution' },
+    { value: 'auto', label: 'Match device' },
+    { value: 'disabled', label: 'Keep current' },
   ];
   if (current === 'manual') {
     const fixed = typeof values.dd_manual_resolution === 'string' ? values.dd_manual_resolution.trim() : '';
     options.push({
       value: 'manual',
-      label: fixed ? `Fixed: ${resolutionText(fixed)}` : 'Fixed resolution: set it in All settings',
+      label: fixed ? `Fixed: ${resolutionText(fixed)}` : 'Fixed resolution (set in All settings)',
     });
   }
   return {
     ...setting,
     label: 'Stream resolution',
     description:
-      'The resolution each stream runs at. Matching the device suits almost everyone: a streamed monitor switches to it and back, while a virtual display follows the device unless a fixed resolution is set.',
+      'Match device switches the streamed display to the client’s resolution and restores it afterward. Virtual displays always match the device unless fixed.',
     control: { kind: 'select', options },
   };
 }

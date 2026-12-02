@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">Ritmo dei fotogrammi PyroWave</string>
+    <string name="pace_calibration_title">Calibrazione ritmo PyroWave</string>
     <string name="network_tests_title">Test della connessione</string>
     <string name="pace_calibration_summary">PyroWave: trova la velocità più alta con cui il PC invia fotogrammi interi a questo dispositivo</string>
     <string name="pace_calibration_saved">Ritmo fotogrammi PyroWave: %1$d Mbps. Tocca per ricalibrare.</string>

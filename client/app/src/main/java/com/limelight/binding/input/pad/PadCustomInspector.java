@@ -259,13 +259,14 @@ final class PadCustomInspector {
         keySummaryButton.setOnClickListener(v -> {
             PadCustomButton current = editor.selectedButton();
             if (current == null) return;
-            PadKeyPickerSheet.show(context, current, updated -> {
+            androidx.appcompat.app.AlertDialog dialog = PadKeyPickerSheet.create(context, current, updated -> {
                 PadCustomButton target = editor.selectedButton();
                 if (target == null) return;
                 editor.recordCheckpoint();
                 target.copyFrom(updated);
                 editor.notifyEdited();
             });
+            if (dialog != null) editor.showSubDialog(dialog);
         });
         kbmSection.addView(keySummaryButton, marginLp(0, gap, 0, gap));
 

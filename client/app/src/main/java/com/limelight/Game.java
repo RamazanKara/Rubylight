@@ -767,7 +767,10 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
         controllerHandler.handleSteamSettings(controllerNumber, command, triples);
     }
 
-    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { streamConnection.startConnectionOnSurface(); }
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (decoderRenderer != null) decoderRenderer.updateRenderSize(width, height);
+        streamConnection.startConnectionOnSurface();
+    }
     @Override public void surfaceCreated(SurfaceHolder holder) { streamConnection.configureVideoSurface(holder.getSurface()); }
     @Override public void surfaceDestroyed(SurfaceHolder holder) { streamConnection.destroyVideoSurface(); }
 
@@ -792,6 +795,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
 
     @Override
     public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
+        if (decoderRenderer != null) decoderRenderer.updateRenderSize(width, height);
         texture.setDefaultBufferSize(prefConfig.upscalingMode == UpscalingPolicy.Mode.OFF ? prefConfig.width : width,
                 prefConfig.upscalingMode == UpscalingPolicy.Mode.OFF ? prefConfig.height : height);
     }

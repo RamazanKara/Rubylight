@@ -189,4 +189,5 @@ pub mod stream_preset;
 pub mod stutter_report;
 pub mod timing_record;
 pub mod topology;
+pub mod vdd_encode;
 pub mod virtual_output;

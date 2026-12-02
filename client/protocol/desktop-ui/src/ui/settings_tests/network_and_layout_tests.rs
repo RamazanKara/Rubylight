@@ -191,14 +191,14 @@ fn jumbo_video_packets_are_offered_only_by_a_pc_that_offers_them() {
     use egui::accesskit::Role;
     let mut plain = settings_read_with(Settings::default());
     in_section(&mut plain, "Streaming");
-    assert!(!shows(&plain, "Jumbo video packets"), "{:?}", plain.drawn);
+    assert!(!shows(&plain, "Jumbo frames (9000-byte)"), "{:?}", plain.drawn);
 
     let mut f = settings_with_pcs(&[("Desk", true, Reach::Online)]);
     in_section(&mut f, "Streaming");
-    assert!(shows(&f, "Jumbo video packets"), "{:?}", f.drawn);
+    assert!(shows(&f, "Jumbo frames (9000-byte)"), "{:?}", f.drawn);
     assert!(!f.l.settings.jumbo_frames, "off by default");
     let bounds = f.access.as_ref().expect("AccessKit is on").nodes.iter()
-        .find(|(_, n)| n.role() == Role::Switch && n.label() == Some("Jumbo video packets"))
+        .find(|(_, n)| n.role() == Role::Switch && n.label() == Some("Jumbo frames (9000-byte)"))
         .map(|(_, n)| n.bounds().expect("laid out"))
         .expect("the row's switch");
     let at = Pos2::new(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
@@ -209,7 +209,7 @@ fn jumbo_video_packets_are_offered_only_by_a_pc_that_offers_them() {
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     in_section(&mut f, "Streaming");
-    assert!(!shows(&f, "Jumbo video packets"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Jumbo frames (9000-byte)"), "{:?}", f.drawn);
 }
 
 /// A customer looked for the PyroWave calibration in Settings: Connection test is one of
@@ -231,7 +231,7 @@ fn the_connection_test_and_frame_pace_are_in_the_main_settings_and_a_pcs_own() {
         assert!(matches!(commands[..], [Command::NetworkTest { host, calibrate: false }] if host == id), "{page:?}: {} commands", commands.len());
         in_section(&mut f, "Debug");
         assert!(shows(&f, "Diagnostics"), "{page:?}: {:?}", f.drawn);
-        assert_eq!(row_words(&f, "PyroWave frame pace"), ["Calibrate"], "{page:?}: nothing to clear before a calibration");
+        assert_eq!(row_words(&f, "PyroWave pace calibration"), ["Calibrate"], "{page:?}: nothing to clear before a calibration");
         let commands = click_text(&mut f, "Calibrate");
         assert!(matches!(commands[..], [Command::NetworkTest { host, calibrate: true }] if host == id), "{page:?}: {} commands", commands.len());
     }
@@ -245,12 +245,12 @@ fn the_connection_test_and_frame_pace_are_in_the_main_settings_and_a_pcs_own() {
 
     let at = |name: &str| SETTINGS_SECTIONS.iter().position(|s| *s == name).unwrap();
     for (query, row, section) in [("connection test", "Connection test", "Streaming"), ("download speed", "Connection test", "Streaming"),
-        ("pyrowave frame pace", "PyroWave frame pace", "Debug"), ("diagnostics", "PyroWave frame pace", "Debug")] {
+        ("pyrowave pace", "PyroWave pace calibration", "Debug"), ("diagnostics", "PyroWave pace calibration", "Debug")] {
         f.l.settings_view.query = query.into();
         f.settle();
         assert!(shows(&f, row) && f.l.settings_view.found[at(section)] > 0, "{query}: {:?} {:?}", f.l.settings_view.found, f.drawn);
     }
-    f.l.settings_view.query = "pyrowave frame pace".into();
+    f.l.settings_view.query = "pyrowave pace".into();
     f.settle();
     assert!(!shows(&f, "Connection test"), "{:?}", f.drawn);
 }
@@ -277,7 +277,7 @@ fn the_main_settings_tests_choose_among_several_paired_pcs() {
     let words = row_words(&f, "Connection test");
     assert!(words.contains(&"Desk") && words.contains(&"Offline") && !words.contains(&"Test"), "{words:?}");
     in_section(&mut f, "Debug");
-    let words = row_words(&f, "PyroWave frame pace");
+    let words = row_words(&f, "PyroWave pace calibration");
     assert!(words.contains(&"Desk") && words.contains(&"Offline") && !words.contains(&"Calibrate"), "{words:?}");
     f.hosts.list[1].reach = Reach::Online;
     f.settle();
@@ -308,9 +308,9 @@ fn the_tests_have_no_row_without_a_pc_that_runs_them() {
     for pcs in [&[][..], &[("Loft", false, Reach::Online)][..]] {
         let mut f = settings_with_pcs(pcs);
         in_section(&mut f, "Streaming");
-        assert!(!shows(&f, "Connection test") && shows(&f, "Recover interrupted streams") && shows(&f, "Keep streaming when the network changes"), "{:?}", f.drawn);
+        assert!(!shows(&f, "Connection test") && shows(&f, "Auto-reconnect") && shows(&f, "Seamless network roaming"), "{:?}", f.drawn);
         in_section(&mut f, "Debug");
-        assert!(!shows(&f, "PyroWave frame pace") && shows(&f, "Show decode time after streaming"), "{:?}", f.drawn);
+        assert!(!shows(&f, "PyroWave pace calibration") && shows(&f, "Post-stream decode summary"), "{:?}", f.drawn);
         assert!(test_pcs(Screen::Settings, &f.hosts, Host::bandwidth_test).is_empty());
     }
     // A paired PC that never said it has a speed test (stock hosts): the delay test is there.
@@ -322,7 +322,7 @@ fn the_tests_have_no_row_without_a_pc_that_runs_them() {
     let commands = click_text(&mut f, "Test");
     assert!(matches!(commands[..], [Command::NetworkTest { host, calibrate: false }] if host == id), "{} commands", commands.len());
     in_section(&mut f, "Debug");
-    assert!(!shows(&f, "PyroWave frame pace"), "no calibration without PyroWave: {:?}", f.drawn);
+    assert!(!shows(&f, "PyroWave pace calibration"), "no calibration without PyroWave: {:?}", f.drawn);
 }
 
 /// Nightjar #87: system keys can go to the PC only while the stream is full screen. One row with
@@ -344,7 +344,7 @@ fn system_keys_only_in_full_screen_is_a_choice_of_send_system_keys() {
     assert_eq!(rows[at + 1], "right_alt_as_meta", "one row");
 }
 
-/// "Keyboard follows text fields", as on Android: on by default, also for a settings file from
+/// "Auto-open keyboard for text fields", as on Android: on by default, also for a settings file from
 /// before it, folded in Controls › Keyboard beside Clipboard sync, and a PC's own page has it too.
 #[test]
 fn keyboard_follows_text_fields_is_a_controls_setting_on_by_default() {
@@ -362,7 +362,7 @@ fn keyboard_follows_text_fields_is_a_controls_setting_on_by_default() {
         let rows = setting_keys(&f);
         let at = rows.iter().position(|key| *key == "keyboard_follows_text_fields").unwrap_or_else(|| panic!("{screen:?}: {rows:?}"));
         assert_eq!(rows[at + 1], "clipboard_sync", "{screen:?}: adjacent under Keyboard, as on Android");
-        assert!(shows(&f, "Keyboard follows text fields"), "{:?}", f.drawn);
+        assert!(shows(&f, "Auto-open keyboard for text fields"), "{:?}", f.drawn);
     }
     assert!(ANDROID_KEYS.contains(&("keyboard_follows_text_fields", "checkbox_keyboard_follows_text_fields")));
 }
@@ -414,9 +414,9 @@ fn paired_switches_read_as_one_choice() {
     assert_eq!(value("{}", "client_roaming"), "Except mobile data");
     assert_eq!(value(r#"{"roaming_metered":true}"#, "roaming_metered"), "Any network");
     assert_eq!(value(r#"{"client_roaming":false,"roaming_metered":true}"#, "client_roaming"), "Off");
-    assert_eq!(value("{}", "lower_bitrate"), "The PC decides");
-    assert_eq!(value(r#"{"lower_bitrate":"sooner"}"#, "lower_bitrate"), "Lower it sooner");
-    assert_eq!(value(r#"{"lower_bitrate":"keep"}"#, "lower_bitrate"), "Never: keep my bitrate");
+    assert_eq!(value("{}", "lower_bitrate"), "PC default");
+    assert_eq!(value(r#"{"lower_bitrate":"sooner"}"#, "lower_bitrate"), "Aggressive");
+    assert_eq!(value(r#"{"lower_bitrate":"keep"}"#, "lower_bitrate"), "Off (fixed bitrate)");
     // A PC's own value carries the key.
     let mut own_rate = Overrides::default();
     own_rate.capture(&Settings { lower_bitrate: LowerBitrate::Keep, ..Settings::default() }, &["lower_bitrate"]);
@@ -590,7 +590,7 @@ fn act_as_a_lan_wake_relay_shows_live_status_and_actions_in_streaming() {
     f.l.settings_view.section = "Streaming";
     open_folds(&mut f);
     f.settle();
-    assert!(shows(&f, "Act as a LAN wake relay"), "{:?}", f.drawn);
+    assert!(shows(&f, "Remote wake relay"), "{:?}", f.drawn);
     assert!(!shows(&f, "Re-enroll") && !shows(&f, "Leave"), "{:?}", f.drawn);
 
     f.l.settings.wake_relay = true;

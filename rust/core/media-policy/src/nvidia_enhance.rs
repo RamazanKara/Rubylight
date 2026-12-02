@@ -49,10 +49,10 @@ pub fn marker(key: &str) -> String {
     format!("__runtime_override_{key}")
 }
 
-/// RTX HDR is an app, device or stream opt-in, as in Vibepollo: the host's
-/// `rtx_hdr` alone never converts.
+/// RTX HDR is enabled when the effective stream configuration turns `rtx_hdr`
+/// on (from host settings, device/app overrides, or the launch parameter).
 pub fn rtx_hdr_enabled(config: &Config) -> bool {
-    config.boolean("rtx_hdr", false) && config.boolean(&marker("rtx_hdr"), false)
+    config.boolean("rtx_hdr", false)
 }
 
 /// The runtime value carrying what this host's GPU and driver offer
@@ -123,35 +123,25 @@ pub fn peak_nits(config: &Config) -> u32 {
 }
 
 /// The encoder's SDR white (nits) and linear scale for an RTX HDR picture.
-/// NGX reaches the device's peak itself, so the scale is 1.
+/// TrueHDR outputs FP16 (`pixel == 1`), where `color.hlsl` multiplies by
+/// `hdrScale` (`luminance[1]`), while overlays/cursors use `sdrWhiteScale`
+/// (`luminance[0] / 80.0`).
 pub fn rtx_luminance(config: &Config) -> (f32, f32) {
-    (
-        100. + config.integer("rtx_hdr_sdr_brightness", 0).clamp(0, 100) as f32,
-        1.,
-    )
+    let white = 100. + config.integer("rtx_hdr_sdr_brightness", 0).clamp(0, 100) as f32;
+    (white, white / 100.)
 }
 
 /// Driver profile tuning supplies RTX HDR's values for the game in front,
 /// where the app or device did not choose them, as NVIDIA's own overlay
-/// does; the desktop always uses the neutral values. It never turns RTX HDR
-/// on.
+/// does; when no tracked game is in front, the configured host/app values stay
+/// intact. It never turns RTX HDR on.
 pub fn resolve(
     config: &Config,
     foreground_matches: bool,
     profile: &BTreeMap<String, i64>,
 ) -> Config {
     let mut result = config.clone();
-    if !foreground_matches {
-        for (key, value) in [
-            ("rtx_hdr_contrast", 0),
-            ("rtx_hdr_saturation", 0),
-            ("rtx_hdr_middle_gray", 50),
-        ] {
-            if !config.boolean(&marker(key), false) {
-                result.values.insert(key.into(), value.to_string());
-            }
-        }
-    } else {
+    if foreground_matches {
         for (key, value) in profile {
             if key != "rtx_hdr" && !config.boolean(&marker(key), false) {
                 result.values.insert(key.clone(), value.to_string());
@@ -390,15 +380,15 @@ mod tests {
     }
 
     #[test]
-    fn rtx_hdr_needs_an_app_device_or_launch_opt_in() {
+    fn rtx_hdr_honors_host_default_and_app_device_overrides() {
         let mut c = config("rtx_hdr = true\n");
-        assert!(!rtx_hdr_enabled(&c));
-        let inherited = c.clone();
-        choose(&mut c, &inherited, "rtx_hdr", Some("true".into()));
         assert!(rtx_hdr_enabled(&c));
-        choose(&mut c, &inherited, "rtx_hdr", None);
+        let inherited = c.clone();
+        choose(&mut c, &inherited, "rtx_hdr", Some("false".into()));
         assert!(!rtx_hdr_enabled(&c));
-        assert!(c.boolean("rtx_hdr", false), "the host value is restored");
+        choose(&mut c, &inherited, "rtx_hdr", None);
+        assert!(rtx_hdr_enabled(&c), "the host value is restored");
+        assert!(!rtx_hdr_enabled(&config("")));
     }
 
     #[test]
@@ -606,8 +596,9 @@ hdr_peak_brightness = 1500
 hdr_peak_brightness = 2000
 "
             )),
-            (130., 1.)
+            (130., 1.3)
         );
+        assert_eq!(rtx_luminance(&config("")), (100., 1.));
     }
 
     #[test]
@@ -623,9 +614,15 @@ hdr_peak_brightness = 2000
         assert_eq!(resolved.integer("rtx_hdr_contrast", 0), 14);
         assert_eq!(resolved.integer("rtx_hdr_saturation", 0), 51);
         assert!(!resolved.boolean("rtx_hdr", false));
-        let desktop = resolve(&config("rtx_hdr_saturation = 9\n"), false, &profile);
-        assert_eq!(desktop.integer("rtx_hdr_saturation", 7), 0);
-        assert_eq!(desktop.integer("rtx_hdr_middle_gray", 7), 50);
+        // On desktop / untracked app, global host values stay intact and profile tuning is skipped.
+        let desktop = resolve(
+            &config("rtx_hdr_contrast = 12\nrtx_hdr_saturation = 9\nrtx_hdr_middle_gray = 65\n"),
+            false,
+            &profile,
+        );
+        assert_eq!(desktop.integer("rtx_hdr_contrast", 0), 12);
+        assert_eq!(desktop.integer("rtx_hdr_saturation", 0), 9);
+        assert_eq!(desktop.integer("rtx_hdr_middle_gray", 50), 65);
     }
 
     #[test]
@@ -678,17 +675,18 @@ hdr_peak_brightness = 2000
 
     #[test]
     fn any_runs_requires_offered_and_actually_enabled_enhancements() {
-        // Bare rtx_hdr without runtime override never runs, even when offered.
+        // Host-wide rtx_hdr = true runs whenever RTX_HDR is offered.
         let mut cfg = config("rtx_hdr = true\n");
-        cfg.values.insert(OFFERED_KEY.into(), ALL.to_string());
         assert!(!rtx_hdr_runs(&cfg));
         assert!(!any_runs(&cfg));
-
-        // Marked rtx_hdr runs only when RTX_HDR is offered.
-        cfg.values.insert(marker("rtx_hdr"), "true".into());
+        cfg.values.insert(OFFERED_KEY.into(), ALL.to_string());
         assert!(rtx_hdr_runs(&cfg));
         assert!(any_runs(&cfg));
         cfg.values.insert(OFFERED_KEY.into(), RTX_VIDEO.to_string());
+        assert!(!rtx_hdr_runs(&cfg));
+        assert!(!any_runs(&cfg));
+        cfg.values.insert(OFFERED_KEY.into(), ALL.to_string());
+        cfg.values.insert("rtx_hdr".into(), "false".into());
         assert!(!rtx_hdr_runs(&cfg));
         assert!(!any_runs(&cfg));
 

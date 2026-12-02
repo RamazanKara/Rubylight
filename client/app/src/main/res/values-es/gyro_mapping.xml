@@ -2,7 +2,7 @@
 <resources>
     <!-- Ajustes › Controles › Asignación del giroscopio (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Asignación del giroscopio</string>
-    <string name="summary_gyro_mapping">Orienta bien la puntería con movimiento y ajusta su velocidad en cada mando. Déjala en Estándar salvo que la puntería se mueva en el eje equivocado o gire demasiado rápido o despacio.</string>
+    <string name="summary_gyro_mapping">Ajusta los ejes y sensibilidad de apuntado por movimiento por mando. Déjalo en Estándar salvo que apunte al revés o muy rápido/lento.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">Giroscopio de %1$s</string>
     <string name="gyro_choice_standard">Estándar</string>
@@ -36,7 +36,7 @@
 
     <!-- Ajustes › Avanzado › Diagnóstico › Mostrar lecturas de movimiento (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Mostrar lecturas de movimiento</string>
-    <string name="summary_show_gyro_diagnostics">Muestra los valores de movimiento que envía cada mando durante la transmisión, con botones para grabarlos y compartirlos como archivo CSV. Cubre la esquina superior izquierda de la imagen. Déjalo desactivado salvo que la puntería con movimiento falle.</string>
+    <string name="summary_show_gyro_diagnostics">Superpone lecturas en directo del giroscopio del mando con grabación CSV en la esquina superior izquierda. Actívalo solo al diagnosticar el apuntado por movimiento.</string>
     <string name="gyro_diag_title">Lecturas de movimiento</string>
     <string name="gyro_diag_waiting">Esperando movimiento del mando…</string>
     <string name="gyro_diag_record">Grabar</string>

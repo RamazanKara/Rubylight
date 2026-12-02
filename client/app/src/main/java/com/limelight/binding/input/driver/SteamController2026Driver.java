@@ -210,6 +210,7 @@ public class SteamController2026Driver extends AbstractController {
     private final Object outputLock = new Object();
     private final ArrayDeque<Runnable> outputQueue = new ArrayDeque<>();
     private final AtomicBoolean stopQueued = new AtomicBoolean(false);
+    private final java.util.concurrent.CountDownLatch closeLatch = new java.util.concurrent.CountDownLatch(1);
 
     private UsbInterface hidInterface;
     private UsbEndpoint inEndpoint;
@@ -707,6 +708,7 @@ public class SteamController2026Driver extends AbstractController {
                 LimeLog.warning("SteamController2026: failed to claim HID interface on " + device.getDeviceName());
                 return false;
             }
+            registerPendingRelease(device.getDeviceName(), closeLatch);
             for (int i = 0; i < claimed.getEndpointCount(); i++) {
                 UsbEndpoint ep = claimed.getEndpoint(i);
                 if (ep.getType() != UsbConstants.USB_ENDPOINT_XFER_INT) {
@@ -720,6 +722,8 @@ public class SteamController2026Driver extends AbstractController {
             }
             if (foundIn == null) {
                 connection.releaseInterface(claimed);
+                closeLatch.countDown();
+                clearPendingRelease(device.getDeviceName(), closeLatch);
                 LimeLog.warning("SteamController2026: missing interrupt IN endpoint");
                 return false;
             }
@@ -824,16 +828,21 @@ public class SteamController2026Driver extends AbstractController {
     }
 
     private void closeUsbConnection() {
-        synchronized (usbWriteLock) {
-            if (closed) {
-                return;
+        try {
+            synchronized (usbWriteLock) {
+                if (closed) {
+                    return;
+                }
+                closed = true;
+                if (hidInterface != null) {
+                    connection.releaseInterface(hidInterface);
+                    hidInterface = null;
+                }
+                connection.close();
             }
-            closed = true;
-            if (hidInterface != null) {
-                connection.releaseInterface(hidInterface);
-                hidInterface = null;
-            }
-            connection.close();
+        } finally {
+            closeLatch.countDown();
+            clearPendingRelease(device.getDeviceName(), closeLatch);
         }
     }
 

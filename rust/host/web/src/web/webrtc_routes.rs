@@ -429,6 +429,8 @@ pub(super) fn app_file(
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("jpg" | "jpeg") => "image/jpeg",
         Some("ico") => "image/x-icon",
         Some("json") => "application/json",
         Some("woff2") => "font/woff2",

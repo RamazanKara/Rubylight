@@ -56,7 +56,7 @@
     <string name="stream_menu_button_hide">Сховати кнопку меню</string>
     <string name="stream_menu_settings">Центр керування</string>
     <string name="title_floating_menu_button">Плавна кнопка меню</string>
-    <string name="summary_floating_menu_button">Кругла кнопка поверх трансляції, що дотиком відкриває Центр керування; перетягніть її, щоб перемістити. Не потрібна, якщо меню відкриває «Назад» або контролер.</string>
+    <string name="summary_floating_menu_button">Показувати пересувну екранну кнопку, яка відкриває Центр керування одним дотиком.</string>
     <string name="stream_tile_keyboard">Клавіатура</string>
     <string name="stream_tile_pc_keyboard">Клавіатура ПК</string>
     <string name="stream_tile_mouse">Миша</string>

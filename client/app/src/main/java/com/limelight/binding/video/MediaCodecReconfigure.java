@@ -268,6 +268,8 @@ final class MediaCodecReconfigure {
         }
         r.expectedWidth = resize.width;
         r.expectedHeight = resize.height;
+        r.initialWidth = resize.width;
+        r.initialHeight = resize.height;
         r.reconfigureRequested = true;
         return restart;
     }

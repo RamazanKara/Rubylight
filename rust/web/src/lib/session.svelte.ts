@@ -80,7 +80,9 @@ export function signedOut() {
   statusFlight = null;
   metadataFlight = null;
   if (route.path !== '/login') {
-    const back = route.path === '/' ? '' : `?next=${encodeURIComponent(route.path + route.search)}`;
+    const hash = typeof location === 'undefined' ? '' : location.hash;
+    const target = route.path + route.search + hash;
+    const back = target === '/' ? '' : `?next=${encodeURIComponent(target)}`;
     navigate(`/login${back}`, { replace: true, force: true });
   }
 }

@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Continuar transmitindo ao trocar de rede</string>
+    <string name="title_client_roaming">Troca de rede contínua</string>
 </resources>

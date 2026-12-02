@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Giảm tốc độ bit</string>
-    <string name="lower_bitrate_pc">PC quyết định</string>
-    <string name="lower_bitrate_lost">Giảm sớm hơn</string>
-    <string name="lower_bitrate_keep">Không bao giờ: giữ tốc độ bit của tôi</string>
-    <string name="summary_lower_bitrate">“Không bao giờ: giữ tốc độ bit của tôi” có thể làm hình đứng hoặc vỡ trên kết nối không tải nổi, và chỉ hoạt động với PC chấp nhận thay đổi tốc độ bit; hãy chọn khi hình bị mềm trên kết nối tải được nhiều hơn. Mặc định, PC giảm tốc độ bit khi mất những khung hình mà nó không thể phục hồi rồi tăng lại sau đó; “Giảm sớm hơn” giảm sớm hơn, đổi lại hình mềm hơn.</string>
+    <string name="title_lower_bitrate">Tốc độ bit thích ứng</string>
+    <string name="lower_bitrate_pc">Mặc định của PC</string>
+    <string name="lower_bitrate_lost">Tích cực</string>
+    <string name="lower_bitrate_keep">Tắt (tốc độ bit cố định)</string>
+    <string name="summary_lower_bitrate">Tắt (tốc độ bit cố định) có thể bị đứng hình khi mạng yếu. Mặc định của PC giảm tốc độ bit khi mất gói; Tích cực giảm sớm hơn để tránh giật.</string>
     <string name="title_back_button">Nút Quay lại</string>
     <string name="back_button_back">Quay lại</string>
     <string name="back_button_menu">Trung tâm điều khiển</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">Việc nút Quay lại của tay cầm hoặc máy cầm tay làm: Quay lại đến PC dưới dạng Quay lại, Trung tâm điều khiển mở Trung tâm điều khiển, Guide gửi Guide (Home hoặc PS) đến PC. Để ở Quay lại nếu game của bạn dùng nút đó.</string>
+    <string name="summary_back_button">Chọn chức năng nút Back/Select: gửi Back tới PC, mở Trung tâm điều khiển hoặc gửi Guide (Home/PS).</string>
     <string name="settings_choice_off">Tắt</string>
     <string name="system_keys_always">Luôn luôn</string>
     <string name="system_keys_full_screen">Khi toàn màn hình</string>
-    <string name="summary_system_keys">Alt+Tab, phím Windows và các phím tương tự đi đến PC thay vì thiết bị này, ở nơi Android cho phép; “Khi toàn màn hình” giữ chúng ở đây khi stream đang ở trong cửa sổ. Chọn Tắt để giữ các phím tắt đó trên thiết bị này.</string>
+    <string name="summary_system_keys">Gửi phím tắt hệ thống như Alt+Tab và phím Windows tới PC khi Android cho phép. Chỉ khi toàn màn hình chỉ bắt phím lúc toàn màn hình.</string>
     <string name="roaming_not_metered">Trừ dữ liệu di động</string>
     <string name="roaming_any_network">Mọi mạng</string>
-    <string name="summary_roaming">Stream chuyển sang địa chỉ mới khi thiết bị này đổi mạng, thay vì chờ địa chỉ cũ; “Mọi mạng” còn chuyển stream sang dữ liệu di động hoặc mạng tính phí khác, vốn tốn nhiều dữ liệu. Để ở “Trừ dữ liệu di động”; cần PC hỗ trợ.</string>
+    <string name="summary_roaming">Giữ luồng hoạt động khi chuyển mạng thay vì ngắt kết nối. Mọi mạng sẽ chuyển cả sang dữ liệu di động; cần PC hỗ trợ.</string>
 </resources>

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_receive_coalescing">合併接收的影片封包</string>
-    <string name="summary_receive_coalescing">一次從網路接收多個視訊封包，在高位元速率下可節省處理負擔。請保持開啟；如果畫面出現方塊或黑畫面，請關閉。</string>
+    <string name="title_receive_coalescing">批次處理收到的視訊封包</string>
+    <string name="summary_receive_coalescing">批次讀取視訊封包以降低高位元速率下的 CPU 負載。若畫面出現方塊失真或黑畫面，請關閉。</string>
 </resources>

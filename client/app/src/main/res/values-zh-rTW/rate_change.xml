@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">此串流已停止依封包遺失調整位元速率：無法將變更傳送至電腦。</string>
     <string name="stream_rate_change_no_answer">電腦沒有回應此變更。</string>
     <string name="stream_rate_change_auto_no_answer">此串流已停止依封包遺失調整位元速率：電腦沒有回應一項變更。</string>
-    <string name="summary_rate_change_bitrate">一出現掉格就降低位元速率，連續幾秒沒有掉格後再調回，用來取代「網路忙碌時降低位元速率」。需要電腦支援。</string>
+    <string name="summary_rate_change_bitrate">出現掉格時立即降低位元速率，網路順暢後再提高，用來取代自適應位元速率。需要電腦支援。</string>
 </resources>

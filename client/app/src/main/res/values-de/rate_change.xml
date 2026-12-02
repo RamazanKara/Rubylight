@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">Verlustbasierte Bitrate für diesen Stream beendet: Eine Änderung konnte nicht an den PC gesendet werden.</string>
     <string name="stream_rate_change_no_answer">Der PC hat auf die Änderung nicht geantwortet.</string>
     <string name="stream_rate_change_auto_no_answer">Verlustbasierte Bitrate für diesen Stream beendet: Der PC hat auf eine Änderung nicht geantwortet.</string>
-    <string name="summary_rate_change_bitrate">Senkt die Bitrate, sobald Bilder fehlen, und hebt sie nach fehlerfreien Sekunden wieder an, anstelle von „Bitrate bei ausgelastetem Netzwerk senken“. Braucht Unterstützung durch den PC.</string>
+    <string name="summary_rate_change_bitrate">Senkt die Bitrate sofort bei Bildverlust und erhöht sie bei freiem Netzwerk wieder, anstelle von Adaptive Bitrate. Erfordert PC-Unterstützung.</string>
 </resources>

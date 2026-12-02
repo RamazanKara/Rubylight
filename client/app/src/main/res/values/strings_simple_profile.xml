@@ -8,27 +8,27 @@
 -->
 <resources>
     <string name="settings_section_simple">Recommended</string>
-    <string name="settings_section_simple_summary">The choices most people need; the sections below hold every detail.</string>
+    <string name="settings_section_simple_summary">Quick presets for smoothness, quality, and HDR.</string>
     <string name="title_simple_smoothness">Stream smoothness</string>
-    <string name="summary_simple_smoothness">Auto follows the screen and decoder: the newest picture at each refresh, with variable refresh rate only if you turned it on in Display &amp; image. Smoothest holds every frame for a steady cadence with a little more delay; Lowest delay never waits. Leave it on Auto unless a game judders or feels slow.</string>
+    <string name="summary_simple_smoothness">Auto balances smoothness and latency. Smoothest prioritizes even motion with slight extra delay; Lowest delay shows frames immediately.</string>
     <string name="simple_smoothest">Smoothest</string>
     <string name="simple_balanced">Balanced</string>
     <string name="simple_lowest_delay">Lowest delay</string>
     <string name="title_simple_picture">Picture quality</string>
-    <string name="summary_simple_picture">Sets the bitrate: Best spends more network for a sharper picture, Save data uses less and lowers quality when the link struggles. Leave it on Auto unless you need the extra sharpness or the lower data use.</string>
+    <string name="summary_simple_picture">Controls stream bitrate. Best uses more bandwidth for a sharper image; Save data uses less and scales quality down on weak networks.</string>
     <string name="simple_picture_auto">Auto (recommended)</string>
     <string name="simple_picture_best">Best</string>
     <string name="simple_picture_save_data">Save data</string>
     <string name="title_simple_screen">Screen</string>
-    <string name="summary_simple_screen">This device\'s own resolution and refresh rate. Lower it under Video if the stream stutters.</string>
+    <string name="summary_simple_screen">Uses this screen\'s native resolution and refresh rate. Lower them in Video if the stream stutters.</string>
     <string name="simple_screen_value">%1$d×%2$d at %3$d Hz</string>
     <string name="title_simple_hdr">HDR</string>
     <string name="simple_hdr_auto">Auto (recommended)</string>
-    <string name="summary_simple_hdr">Brighter highlights and richer color on an HDR screen. Auto turns it on only where this screen, the decoder and the PC support it; turning it on elsewhere looks washed out. Leave it on Auto unless the picture looks washed out.</string>
+    <string name="summary_simple_hdr">Enables brighter highlights and richer color on HDR displays. Auto turns HDR on only when your screen, decoder, and PC all support it.</string>
     <string name="title_simple_console">Console mode</string>
-    <string name="summary_simple_console">Opens straight into your games, full screen, where a controller or remote can pick one. Leave it on for a TV or handheld; turn it off to open the list of PCs.</string>
+    <string name="summary_simple_console">Opens directly into a full-screen game launcher designed for controllers and remotes. Turn off to start on the PC list instead.</string>
     <string name="simple_back_to_recommended">Back to recommended</string>
-    <string name="summary_simple_back_to_recommended">Returns the three choices above to what this device does best; the settings they stand for change with them.</string>
+    <string name="summary_simple_back_to_recommended">Resets the three choices above (and the settings they control) back to recommended defaults.</string>
     <string name="simple_profile_failed">The recommended settings could not be read on this device</string>
 
     <string-array name="simple_smoothness_names">

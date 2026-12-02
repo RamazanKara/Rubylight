@@ -53,6 +53,10 @@ pub struct PlatformHooks {
     pub local_day: fn(u64) -> i64,
     /// Puts text on the system clipboard; false when this session has none (a tty, KMSDRM).
     pub copy_text: fn(&str) -> bool,
+    /// Available OS audio playback device names for the Audio output device picker.
+    pub audio_playback_devices: fn() -> Vec<String>,
+    /// Available OS audio recording device names for the Microphone device picker.
+    pub audio_recording_devices: fn() -> Vec<String>,
 }
 
 impl Default for PlatformHooks {
@@ -70,6 +74,8 @@ impl Default for PlatformHooks {
             video_driver: String::new,
             local_day: |secs| (secs / 86_400) as i64,
             copy_text: |_| true,
+            audio_playback_devices: Vec::new,
+            audio_recording_devices: Vec::new,
         }
     }
 }
@@ -101,6 +107,8 @@ pub fn hooks() -> &'static PlatformHooks {
         video_driver: String::new,
         local_day: |secs| (secs / 86_400) as i64,
         copy_text: |_| true,
+        audio_playback_devices: Vec::new,
+        audio_recording_devices: Vec::new,
     };
     HOOKS.get().unwrap_or(&DEFAULT)
 }

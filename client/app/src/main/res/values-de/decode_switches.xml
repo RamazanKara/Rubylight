@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Frame-Übergabe beschleunigen</string>
-    <string name="summary_submit_hint">Zum Vergleichen. Die Leistungssteuerung erfasst auch die Threads, die den Decoder versorgen; das hat die Verzögerung auf einem TCL-TV gesenkt. Lass es an.</string>
-    <string name="title_covering_decoder_size">Decoder aufs Falten vorbereiten</string>
-    <string name="summary_covering_decoder_size">Für faltbare Geräte: Legt den Decoder vorab für den größeren Bildschirm aus, damit das erste Falten oder Drehen keinen Decoder-Neustart braucht. Schalte es wieder aus, wenn das Video stehen bleibt oder Fehler zeigt.</string>
-    <string name="title_codec_direct">Videodaten direkt zum Decoder</string>
-    <string name="summary_codec_direct">Zur Fehlersuche. Frames gehen direkt in den Decoder, was eine Kopie spart; lass es an und schalte es nur aus, wenn das Video auf diesem Gerät stehen bleibt oder Fehler zeigt.</string>
-    <string name="title_receive_decode_priority">Decoder-Priorität beim Empfang</string>
-    <string name="summary_receive_decode_priority">Standardmäßig an. Wenn „Stream-Daten bevorzugen“ an ist und Frames direkt zum Decoder gehen, läuft der Thread, der Video empfängt, mit der Priorität des Decoders; schalte es zum Vergleichen aus.</string>
+    <string name="title_submit_hint">Leistungshinweis für Decoder-Threads</string>
+    <string name="summary_submit_hint">Bezieht Decoder-Eingabe-Threads in Android-Leistungshinweise ein, um Übergabeverzögerung zu senken. Nur zur Fehlersuche ausschalten.</string>
+    <string name="title_covering_decoder_size">Decoder für Foldables vorab dimensionieren</string>
+    <string name="summary_covering_decoder_size">Reserviert den Decoder direkt für die aufgeklappte Bildschirmgröße, damit Klappen oder Drehen das Video nicht neu startet. Bei Videofehlern ausschalten.</string>
+    <string name="title_codec_direct">Direkte Decoder-Eingabe</string>
+    <string name="summary_codec_direct">Fehlersuche: Übergibt Videopakete ohne zusätzliche Kopie direkt an den Decoder. Nur ausschalten, wenn Video stoppt oder Fehler auftreten.</string>
+    <string name="title_receive_decode_priority">Videoempfang mit hoher Priorität</string>
+    <string name="summary_receive_decode_priority">Führt den Videoempfangs-Thread mit Decoder-Priorität aus, wenn Stream-Priorität und direkte Eingabe aktiv sind. Nur zur Fehlersuche ausschalten.</string>
 </resources>

@@ -140,16 +140,55 @@ pub fn lookup<'a>(language: &'a Dictionary, english: &str, path: Option<&str>) -
         .map(String::as_str)
 }
 
-/// A catalogue string by its path (`couch_menu/title`): German for a `de*`
-/// locale and English for every other one, the two the couch menu has.
+/// Locales whose shipped translations fit the Couch Menu's Latin-1 bitmap font.
+const COUCH_MENU_LOCALES: &[&str] = &["de", "es", "fr", "it", "pt", "pt_BR", "sv"];
+
+/// A catalogue string by its path (`couch_menu/title`): uses the requested locale
+/// when its shipped translations fit the Couch Menu's Latin-1 bitmap font, falling
+/// back to English for non-Latin-1 scripts or missing/uncovered entries.
 pub fn catalogue(raw_locale: &str, path: &str) -> Option<String> {
-    let language = if locale(raw_locale) == "de" {
-        "de"
-    } else {
-        "en"
-    };
-    dictionary(language)
-        .get(&format!("/{path}"))
+    let key = format!("/{path}");
+    let normalized = locale(raw_locale);
+    if COUCH_MENU_LOCALES.contains(&normalized)
+        && let Some(text) = dictionary(normalized)
+            .get(&key)
+            .filter(|text| {
+                !text.is_empty()
+                    && butterpollo_input_policy::couch_menu::font::uncovered(text).is_none()
+            })
+            .cloned()
+    {
+        return Some(text);
+    }
+    dictionary("en")
+        .get(&key)
         .filter(|text| !text.is_empty())
         .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn couch_menu_catalogue_uses_all_latin1_locales_and_falls_back_for_non_latin1() {
+        let english = catalogue("en", "couch_menu/title").expect("english couch_menu/title");
+        for code in COUCH_MENU_LOCALES {
+            let localized = catalogue(code, "couch_menu/title").expect("localized title");
+            assert!(
+                butterpollo_input_policy::couch_menu::font::uncovered(&localized).is_none(),
+                "{code}: {localized:?}"
+            );
+            assert_ne!(localized, english, "{code} should use localized text");
+        }
+        // Regional tags fall back to their Latin-1 base locale.
+        assert_eq!(
+            catalogue("fr-CA", "couch_menu/title"),
+            catalogue("fr", "couch_menu/title")
+        );
+        // Non-Latin-1 locales fall back to English so glyphs never render as boxes.
+        for code in ["ja", "ko", "ru", "zh", "zh_TW", "uk"] {
+            assert_eq!(catalogue(code, "couch_menu/title"), Some(english.clone()));
+        }
+    }
 }

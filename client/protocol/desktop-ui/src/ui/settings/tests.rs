@@ -6,9 +6,9 @@ use super::*;
 fn the_search_needs_every_word_somewhere_in_the_row() {
     let words = search_words("  Frame   RATE ");
     assert_eq!(words, ["frame", "rate"]);
-    assert!(found(&words, &["Frame rate", "Pictures per second.", "Video", ""]));
-    assert!(found(&search_words("video pictures"), &["Frame rate", "Pictures per second.", "Video", ""]), "words may come from the section and the description");
-    assert!(!found(&search_words("frame audio"), &["Frame rate", "Pictures per second.", "Video", ""]));
+    assert!(found(&words, &["Frame rate", "Target frames per second.", "Video", ""]));
+    assert!(found(&search_words("video frames"), &["Frame rate", "Target frames per second.", "Video", ""]), "words may come from the section and the description");
+    assert!(!found(&search_words("frame audio"), &["Frame rate", "Target frames per second.", "Video", ""]));
 }
 
 #[test]
@@ -44,8 +44,8 @@ fn every_listed_row_names_a_setting_and_says_its_value() {
     assert_eq!(value_text("overlay", &Settings { overlay_mode: crate::config::OverlayMode::Debug, ..Settings::default() }, &display, crate::glyphs::Style::Xbox), "Off");
     // The merged choices say the one value both keys make.
     let value = |s: Settings, key: &str| value_text(key, &s, &display, crate::glyphs::Style::Xbox);
-    assert_eq!(value(Settings::default(), "controllers"), "A player each");
-    assert_eq!(value(Settings { multi_controller: false, ..Settings::default() }, "controllers"), "One player");
+    assert_eq!(value(Settings::default(), "controllers"), "Separate players");
+    assert_eq!(value(Settings { multi_controller: false, ..Settings::default() }, "controllers"), "Single player");
     assert_eq!(value(Settings { controllers: false, ..Settings::default() }, "controllers"), "Off");
     assert_eq!(value(Settings::default(), "open_on_start"), "Home");
     assert_eq!(value(Settings { console_home: false, ..Settings::default() }, "open_on_start"), "Show my PCs");
@@ -120,7 +120,7 @@ fn choosing_variable_refresh_rate_writes_its_keys() {
     }
 }
 
-/// "When Nightjar opens" saves both of its keys, and each choice reads back as itself.
+/// "Startup screen" saves both of its keys, and each choice reads back as itself.
 #[test]
 fn when_nightjar_opens_writes_both_of_its_keys() {
     for screen in StartScreen::ALL {

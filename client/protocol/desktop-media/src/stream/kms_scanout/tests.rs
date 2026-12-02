@@ -33,7 +33,7 @@ fn pictures_stay_with_the_renderer_where_it_has_work_on_them() {
             prefer_yuv444: true,
             ..Settings::default()
         }),
-        Some("Sharper colored text")
+        Some("4:4:4 full color")
     );
 }
 

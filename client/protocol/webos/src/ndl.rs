@@ -141,10 +141,19 @@ static MODE_6CH: &CStr = c"6-channel";
 /// NDL's load takes a callback for its player's events; Nightjar acts on none of them.
 extern "C" fn load_callback(_kind: c_int, _value: i64, _text: *const c_char) {}
 
+static NDL: OnceLock<Result<Ndl, String>> = OnceLock::new();
+
 /// The TV's NDL, opened once; `Err` on a device or firmware without it.
 pub fn ndl() -> Result<&'static Ndl, String> {
-    static NDL: OnceLock<Result<Ndl, String>> = OnceLock::new();
     NDL.get_or_init(Ndl::open).as_ref().map_err(Clone::clone)
+}
+
+/// Unloads and quits NDL if it was opened and initialised. Called on process exit before SDL tears
+/// down.
+pub fn shutdown() {
+    if let Some(Ok(ndl)) = NDL.get() {
+        ndl.quit();
+    }
 }
 
 impl Ndl {
@@ -410,6 +419,9 @@ impl Ndl {
         if !state.loaded || generation == 0 || state.load_gen != generation {
             return;
         }
+        if state.hdr == hdr {
+            return;
+        }
         let had = state.hdr.is_some();
         state.hdr = hdr;
         match (hdr, self.api.set_hdr_info) {
@@ -444,25 +456,49 @@ impl Ndl {
         }
         false
     }
+
+    /// Unloads any active media load and calls `NDL_DirectMediaQuit` if NDL was initialised.
+    pub fn quit(&self) {
+        let mut state = self.write();
+        state.hdr = None;
+        if state.loaded {
+            // SAFETY: plain call; unload before quitting NDL.
+            unsafe { (self.api.unload)() };
+            state.loaded = false;
+        }
+        if state.initialized {
+            if let Some(quit) = self.api.quit {
+                // SAFETY: plain call; called once on exit before SDL_Quit.
+                unsafe { quit() };
+            }
+            state.initialized = false;
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Barrier};
 
-    static LOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
-    static UNLOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
-    static HDR_CALLS: AtomicUsize = AtomicUsize::new(0);
-    static VIDEO_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
-    static UNLOAD_SAW_VIDEO_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-    static BLOCK_VIDEO: AtomicBool = AtomicBool::new(false);
+    pub static LOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
+    pub static UNLOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
+    pub static QUIT_CALLS: AtomicUsize = AtomicUsize::new(0);
+    pub static HDR_CALLS: AtomicUsize = AtomicUsize::new(0);
+    pub static VIDEO_PLAY_CALLS: AtomicUsize = AtomicUsize::new(0);
+    pub static VIDEO_FAIL: AtomicBool = AtomicBool::new(false);
+    pub static VIDEO_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+    pub static UNLOAD_SAW_VIDEO_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    pub static BLOCK_VIDEO: AtomicBool = AtomicBool::new(false);
 
     // Serialize tests that touch the static fake-NDL counters.
-    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     unsafe extern "C" fn fake_init(_id: *const c_char) -> c_int {
+        0
+    }
+    unsafe extern "C" fn fake_quit() -> c_int {
+        QUIT_CALLS.fetch_add(1, Ordering::SeqCst);
         0
     }
     unsafe extern "C" fn fake_get_error() -> *const c_char {
@@ -480,12 +516,13 @@ mod tests {
         0
     }
     unsafe extern "C" fn fake_video_play(_data: *mut c_void, _len: u32, _pts: i64) -> c_int {
+        VIDEO_PLAY_CALLS.fetch_add(1, Ordering::SeqCst);
         VIDEO_IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
         while BLOCK_VIDEO.load(Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         VIDEO_IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
-        0
+        if VIDEO_FAIL.load(Ordering::SeqCst) { -1 } else { 0 }
     }
     unsafe extern "C" fn fake_audio_play(_data: *mut c_void, _len: u32, _pts: i64) -> c_int {
         0
@@ -500,17 +537,20 @@ mod tests {
         0
     }
 
-    fn fake_ndl() -> Ndl {
+    pub fn fake_ndl() -> Ndl {
         LOAD_CALLS.store(0, Ordering::SeqCst);
         UNLOAD_CALLS.store(0, Ordering::SeqCst);
+        QUIT_CALLS.store(0, Ordering::SeqCst);
         HDR_CALLS.store(0, Ordering::SeqCst);
+        VIDEO_PLAY_CALLS.store(0, Ordering::SeqCst);
+        VIDEO_FAIL.store(false, Ordering::SeqCst);
         VIDEO_IN_FLIGHT.store(0, Ordering::SeqCst);
         UNLOAD_SAW_VIDEO_IN_FLIGHT.store(false, Ordering::SeqCst);
         BLOCK_VIDEO.store(false, Ordering::SeqCst);
         Ndl::from_api(Api {
             _lib: None,
             init: fake_init,
-            quit: None,
+            quit: Some(fake_quit),
             get_error: fake_get_error,
             load: fake_load,
             unload: fake_unload,
@@ -521,6 +561,32 @@ mod tests {
             audio_support_multichannel: None,
             has_register_callback: false,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::*;
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn quit_unloads_active_media_and_calls_direct_media_quit_once() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let ndl = fake_ndl();
+        ndl.init("com.butterpollo.nightjar").expect("init");
+        let _gen = ndl.load(1920, 1080, VIDEO_H265, 2).expect("load");
+        assert_eq!(QUIT_CALLS.load(Ordering::SeqCst), 0);
+
+        ndl.quit();
+        assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(QUIT_CALLS.load(Ordering::SeqCst), 1);
+
+        // Idempotent: a second quit must not double-unload or double-quit.
+        ndl.quit();
+        assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(QUIT_CALLS.load(Ordering::SeqCst), 1);
     }
 
     #[test]

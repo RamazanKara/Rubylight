@@ -19,7 +19,7 @@
     /** Covers loaded so far, by app id, as `data:` URLs. */
     covers: Readonly<Record<string, string>>;
     loading: boolean;
-    onstart: (app: AppEntry) => void;
+    onstart: (app: AppEntry, gesture?: boolean) => void;
   } = $props();
 
   /** The tile with the focus or under the pointer; the first game until one has it. */
@@ -60,7 +60,7 @@
           class="tile"
           data-nav
           aria-label={app.running ? `${app.title}, running` : app.title}
-          onclick={() => onstart(app)}
+          onclick={(event) => onstart(app, event.isTrusted)}
           onfocus={() => (focusedId = app.id)}
           onpointerenter={() => (focusedId = app.id)}
         >

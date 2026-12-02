@@ -9,7 +9,7 @@ use crate::ui::settings::{frame_pacing_choice, set_frame_pacing_choice, FramePac
 /// The four rows with a card, with the section each is in.
 const CARDS: [(Preview, &str, &str); 4] = [
     (Preview::Hdr, "Video", "HDR"),
-    (Preview::VideoSize, "Display & image", "Video size"),
+    (Preview::VideoSize, "Display & image", "Video scaling"),
     (Preview::FramePacing, "Display & image", "Frame pacing"),
     (Preview::Upscaling, "Display & image", "Upscaling"),
 ];
@@ -42,7 +42,7 @@ fn each_shape(shape: &egui::Shape, visit: &mut dyn FnMut(&egui::Shape)) {
 /// The video as the Video size card draws it: the frame under the row with a ruby line two
 /// points wide.
 fn video_drawn(f: &Frames) -> Rect {
-    let row = f.placed.iter().find(|(t, ..)| t == "Video size").expect("the row").1;
+    let row = f.placed.iter().find(|(t, ..)| t == "Video scaling").expect("the row").1;
     let band = row.center().y + 20.0..row.center().y + 34.0 + crate::ui::settings_previews::CARD_H;
     let mut found = None;
     for clipped in &f.shapes {
@@ -78,11 +78,11 @@ fn each_card_sits_under_its_row_with_the_value_and_what_its_marks_mean() {
 fn a_card_shows_the_new_value_in_the_frame_that_chose_it() {
     let mut f = cards_page(Settings::default());
     in_section(&mut f, "Display & image");
-    assert_eq!(card_words(&f, "Video size")[0], "Fit");
-    click_value(&mut f, "Video size", "Fit");
+    assert_eq!(card_words(&f, "Video scaling")[0], "Fit");
+    click_value(&mut f, "Video scaling", "Fit");
     click_last(&mut f, "Stretch");
     assert_eq!(f.l.settings.video_scaling, VideoScaling::Stretch);
-    assert_eq!(card_words(&f, "Video size")[0], "Stretch");
+    assert_eq!(card_words(&f, "Video scaling")[0], "Stretch");
     // Frame pacing: one choice over three keys, and the card names the choice.
     click_value(&mut f, "Frame pacing", Preview::FramePacing.caption(&Settings::default()));
     click_last(&mut f, "Balanced");
@@ -135,7 +135,7 @@ fn a_search_finds_a_row_by_its_cards_words() {
         ("screen refresh", "Frame pacing"),
         ("what the game draws", "HDR"),
         ("stream pixels", "Upscaling"),
-        ("1:1 pixels", "Video size"),
+        ("1:1 pixels", "Video scaling"),
     ] {
         let mut f = cards_page(Settings::default());
         f.l.settings_view.query = query.into();
@@ -152,7 +152,7 @@ fn a_search_finds_a_row_by_its_cards_words() {
     assert!(shows(&f, "Stream pixels") && shows(&f, "Frames shown"));
     f.l.settings_view.query = "borderless".into();
     f.settle();
-    assert!(shows(&f, "Window") && !shows(&f, "Upscaling"), "{:?}", f.drawn);
+    assert!(shows(&f, "Window mode") && !shows(&f, "Upscaling"), "{:?}", f.drawn);
     assert!(!shows(&f, "Stream pixels") && !shows(&f, "Frames shown"), "a row left out leaves its card out: {:?}", f.drawn);
 }
 
@@ -165,7 +165,7 @@ fn a_row_that_does_not_apply_takes_its_card_along() {
     open_folds(&mut f);
     in_section(&mut f, "Display & image");
     assert!(!shows(&f, "Frame pacing") && !shows(&f, "Frames shown"), "{:?}", f.drawn);
-    assert!(shows(&f, "Video size") && shows(&f, "Stream pixels"), "the other cards stay: {:?}", f.drawn);
+    assert!(shows(&f, "Video scaling") && shows(&f, "Stream pixels"), "the other cards stay: {:?}", f.drawn);
 }
 
 /// A narrow window keeps the picture and wraps the words beside it; nothing leaves the card.
@@ -277,7 +277,7 @@ fn settings_preview_screenshots() {
         f.l.go(Screen::Settings);
         f.settle();
         f.settle();
-        scroll_row_to(&mut f, "Video size", 190.0);
+        scroll_row_to(&mut f, "Video scaling", 190.0);
         f.shoot(&dir, &format!("preview-size-pacing-{name}"));
         scroll_row_to(&mut f, "Upscaling", 190.0);
         f.shoot(&dir, &format!("preview-upscaling-{name}"));

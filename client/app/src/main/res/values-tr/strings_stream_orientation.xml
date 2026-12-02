@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">Yönlendirme</string>
-    <string name="summary_stream_orientation">Yayının hangi yöne dönebileceği. “Otomatik” telefonları yatay tutar, tabletlerin dönmesine izin verir; “Yatay”, “Ters yatay” ve “Dikey” yönü kilitler; “Cihazla döndür” cihazı izler. Yatay (her iki yön), döndürme kilitli olsa bile telefonla birlikte ters döner.</string>
+    <string name="summary_stream_orientation">Akış sırasında ekran döndürmeyi denetler. Otomatik, telefonları yataya kilitler ve tabletlerin dönmesine izin verir.</string>
     <string-array name="stream_orientation_names">
         <item>Otomatik</item>
         <item>Yatay</item>

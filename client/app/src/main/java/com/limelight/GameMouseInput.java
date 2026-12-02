@@ -52,9 +52,9 @@ final class GameMouseInput {
         // below like a mouse, and the touches go to the trackpad gesture handling.
         boolean hasActionButton = event.getActionButton() != 0;
 
-        return eventSource == InputDevice.SOURCE_MOUSE ||
+        return (eventSource & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE ||
                 ((eventSource & InputDevice.SOURCE_CLASS_POSITION) != 0 && hasActionButton) || // SOURCE_TOUCHPAD
-                eventSource == InputDevice.SOURCE_MOUSE_RELATIVE ||
+                (eventSource & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE ||
                 (event.getPointerCount() >= 1 &&
                         (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE ||
                                 event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
@@ -103,7 +103,7 @@ final class GameMouseInput {
         }
 
         // The touchpad's click rides on its frames, with the fingers on it.
-        if (eventSource == InputDevice.SOURCE_TOUCHPAD && touchpad.nativeTouchpad()) {
+        if ((eventSource & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD && touchpad.nativeTouchpad()) {
             touchpad.sendNativeTouchpadFrame(event);
             return;
         }

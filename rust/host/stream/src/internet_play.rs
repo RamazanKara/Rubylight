@@ -249,6 +249,7 @@ pub(crate) struct Hints {
     pub endpoints: Vec<SocketAddr>,
     pub nat: &'static str,
     pub ipv6: Vec<std::net::Ipv6Addr>,
+    pub lan_ipv4: Vec<Ipv4Addr>,
     pub external_ipv4: Option<Ipv4Addr>,
     pub mapped_ports: bool,
 }
@@ -261,6 +262,103 @@ fn mapped_ports(mapping: &MappingStatus) -> bool {
             .mapped
             .iter()
             .all(|port| port.external == Some(port.port))
+}
+
+/// Whether an IPv4 address lies in the CGNAT / Shared Address Space range (`100.64.0.0/10`,
+/// commonly used by Tailscale and carrier NATs).
+fn is_cgnat(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 100 && (b & 0xc0) == 64
+}
+
+/// Whether an interface name looks like a virtual bridge, container, or VPN tunnel rather than a
+/// physical LAN adapter.
+fn is_virtual_or_vpn_interface(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "vethernet",
+        "hyper-v",
+        "wsl",
+        "docker",
+        "tailscale",
+        "wireguard",
+        "zerotier",
+        "vpn",
+        "vmware",
+        "virtualbox",
+        "vboxnet",
+        "hamachi",
+        "radmin",
+        "loopback",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn lan_ipv4_priority(name: &str, ip: Ipv4Addr) -> u8 {
+    if ip.is_private() {
+        if is_virtual_or_vpn_interface(name) {
+            1
+        } else {
+            0
+        }
+    } else if is_cgnat(ip) {
+        2
+    } else {
+        3
+    }
+}
+
+fn prioritize_lan_ipv4(candidates: impl IntoIterator<Item = (String, Ipv4Addr)>) -> Vec<Ipv4Addr> {
+    let mut ranked: Vec<(u8, Ipv4Addr)> = Vec::new();
+    for (name, ip) in candidates {
+        if ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() {
+            continue;
+        }
+        let prio = lan_ipv4_priority(&name, ip);
+        if let Some(existing) = ranked.iter_mut().find(|(_, seen)| *seen == ip) {
+            existing.0 = existing.0.min(prio);
+        } else {
+            ranked.push((prio, ip));
+        }
+    }
+    ranked.sort_by_key(|(prio, _)| *prio);
+    ranked.truncate(4);
+    ranked.into_iter().map(|(_, ip)| ip).collect()
+}
+
+/// This PC's private/local IPv4 addresses on up interfaces, for a friend on the same network.
+/// Prioritizes RFC1918 LAN addresses ahead of virtual/VPN, CGNAT, and public addresses before
+/// keeping up to 4.
+fn lan_ipv4_addresses() -> Vec<Ipv4Addr> {
+    prioritize_lan_ipv4(
+        if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|interface| interface.oper_status == if_addrs::IfOperStatus::Up)
+            .filter_map(|interface| match interface.ip() {
+                IpAddr::V4(ip) => Some((interface.name, ip)),
+                IpAddr::V6(_) => None,
+            }),
+    )
+}
+
+/// Waits briefly for a freshly started rendezvous to complete its initial STUN discovery so an
+/// invite link created right away already carries the PC's public endpoints and NAT type.
+pub(crate) fn wait_for_stun(max_wait: Duration) {
+    let Some(service) = service() else { return };
+    let deadline = std::time::Instant::now() + max_wait;
+    loop {
+        let status = service.status();
+        if !status.public.is_empty() || status.stun_error.is_some() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50).min(deadline - now));
+    }
 }
 
 pub(crate) fn hints(config: &Config) -> Result<Hints> {
@@ -279,6 +377,7 @@ pub(crate) fn hints(config: &Config) -> Result<Hints> {
             .iter()
             .filter_map(|ip| ip.parse().ok())
             .collect(),
+        lan_ipv4: lan_ipv4_addresses(),
         external_ipv4: match external_ipv4() {
             Some(IpAddr::V4(ip)) => Some(ip),
             _ => None,
@@ -580,3 +679,31 @@ pub(crate) fn ensure(h: &Shared) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lan_priority_tests {
+    use super::*;
+
+    #[test]
+    fn lan_ipv4_prioritizes_rfc1918_lan_before_virtual_cgnat_and_public() {
+        let chosen = prioritize_lan_ipv4([
+            ("Tailscale".into(), Ipv4Addr::new(100, 100, 1, 5)),
+            ("vEthernet (WSL)".into(), Ipv4Addr::new(172, 24, 0, 1)),
+            ("DockerNAT".into(), Ipv4Addr::new(10, 0, 75, 1)),
+            ("WAN".into(), Ipv4Addr::new(203, 0, 113, 10)),
+            ("Loopback".into(), Ipv4Addr::LOCALHOST),
+            ("LinkLocal".into(), Ipv4Addr::new(169, 254, 10, 2)),
+            ("Ethernet".into(), Ipv4Addr::new(192, 168, 1, 42)),
+            ("Wi-Fi".into(), Ipv4Addr::new(192, 168, 1, 43)),
+        ]);
+        assert_eq!(
+            chosen,
+            vec![
+                Ipv4Addr::new(192, 168, 1, 42),
+                Ipv4Addr::new(192, 168, 1, 43),
+                Ipv4Addr::new(172, 24, 0, 1),
+                Ipv4Addr::new(10, 0, 75, 1),
+            ]
+        );
+    }
+}

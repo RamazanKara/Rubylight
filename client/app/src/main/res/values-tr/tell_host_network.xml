@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">Bu cihazın ağını PC’ye bildir</string>
-    <string name="summary_tell_host_network">Bu cihazın ne zaman Wi-Fi’de olduğunu ve kablolu portunun hızını PC’ye bildirir; böylece PC akışı ilk kareden itibaren buna göre ayarlar. Açık bırakın; yalnızca karşılaştırmak için kapatın.</string>
+    <string name="title_tell_host_network">Ağ türünü bilgisayara bildir</string>
+    <string name="summary_tell_host_network">Paket zamanlamasının anında ayarlanması için Wi-Fi durumunu ve Ethernet hızını bilgisayarla paylaşır. Yalnızca sorun giderirken kapatın.</string>
 </resources>

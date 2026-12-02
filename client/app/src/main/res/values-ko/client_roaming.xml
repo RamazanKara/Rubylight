@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">네트워크가 바뀌어도 스트리밍 유지</string>
+    <string name="title_client_roaming">끊김 없는 네트워크 전환</string>
 </resources>

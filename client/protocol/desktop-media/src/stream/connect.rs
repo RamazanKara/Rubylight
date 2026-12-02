@@ -354,7 +354,7 @@ pub(super) fn jumbo_preflight(
 }
 
 pub(super) fn jumbo_fallback_text() -> String {
-    tr("Jumbo video packets didn’t pass the test on this network, so the stream uses normal packets.").to_owned()
+    tr("Jumbo frames failed the network check; using standard packets instead.").to_owned()
 }
 
 pub(super) fn pyrowave_link_text(

@@ -211,10 +211,13 @@ export class GuestStream {
     for (const message of this.held.releaseAll()) this.send(message);
   }
 
-  /** Sends what changed on this browser's pads, when the invite allows them. */
-  pollPads(pads: readonly (PadSnapshot | null)[], now: number) {
+  /** Sends what changed on this browser's pads, when the invite allows them; `idle` sends them released. */
+  pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
     if (!this.joined || !gamepads(this.joined.permission) || this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;
-    const { control, gamepad } = this.pads.poll(pads, now);
+    const input = idle
+      ? pads.map((pad) => pad && { ...pad, buttons: pad.buttons.map(() => ({ pressed: false, value: 0 })), axes: pad.axes.map(() => 0) })
+      : pads;
+    const { control, gamepad } = this.pads.poll(input, now);
     for (const message of control) this.control.send(JSON.stringify(message));
     for (const message of gamepad) this.pad.send(JSON.stringify(message));
   }

@@ -160,6 +160,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "frame_pacing" | "drop_late_frames" | "host_frame_times" => frame_pacing_choice_name(frame_pacing_choice(s)).to_owned(),
         "mouse_mode" => mouse_name(s.mouse_mode).to_owned(),
         "mouse_speed" => format!("{}%", s.mouse_speed),
+        "mouse_emulation_sensitivity" => format!("{}%", s.mouse_emulation_sensitivity),
         "deadzone" => format!("{}%", s.deadzone),
         "stick_outer_deadzone" => format!("{}%", s.stick_outer_deadzone),
         "trigger_deadzone" => format!("{}%", s.trigger_deadzone),
@@ -171,8 +172,12 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "analog_scrolling" => scrolling_name(s.analog_scrolling).to_owned(),
         "guide_hold_ms" => guide_hold_name(s.guide_hold_ms),
         "audio" => audio_name(s.audio).to_owned(),
+        "audio_output_device" if s.audio_output_device.is_empty() => tr("System default").to_owned(),
+        "audio_output_device" => s.audio_output_device.clone(),
         "mic_echo_cancel" => tr(s.mic_echo_cancel.label()).to_owned(),
         "mic_gain" => format!("{}%", s.mic_gain),
+        "mic_input_device" if s.mic_input_device.is_empty() => tr("System default").to_owned(),
+        "mic_input_device" => s.mic_input_device.clone(),
         "overlay" | "overlay_mode" if s.overlay => tr(s.overlay_mode.label()).to_owned(),
         "overlay" | "overlay_mode" => tr("Off").to_owned(),
         "overlay_position" => tr(s.overlay_position.label()).to_owned(),
@@ -191,7 +196,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
             format!("{}%", crate::config::nearest_zoom(s.ui_zoom))
         },
         "control_center_scale" => if s.control_center_scale == 0 {
-            tr("Auto (follows Text and button size)").to_owned()
+            tr("Auto (follows Interface scale)").to_owned()
         } else {
             format!("{}%", crate::config::nearest_control_center_scale(s.control_center_scale))
         },
@@ -235,6 +240,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("lower_bitrate", "lower_bitrate"), ("mobile_bitrate", "list_mobile_bitrate_kbps"), ("codec", "video_format"),
     ("hdr", "checkbox_enable_hdr"), ("hdr_format", "list_hdr_format"), ("prefer_yuv444", "sharp_color"), ("sdr_10bit", "checkbox_enable_sdr_10bit"),
     ("frame_warp", "checkbox_frame_warp"),
+    ("rtx_hdr", "list_rtx_hdr"), ("rtx_video", "list_rtx_video"),
     ("adaptive_quality", "adaptive_quality_mode"), ("quality_min_short_edge", "adaptive_quality_min_resolution"),
     ("quality_min_fps", "adaptive_quality_min_fps"),
     // Display & image
@@ -254,7 +260,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("stick_outer_deadzone", "seekbar_stick_outer_deadzone"), ("trigger_deadzone", "seekbar_trigger_deadzone"),
     ("controller_motion", "checkbox_gamepad_motion_sensors"), ("disable_rumble", "list_rumble_feel"), ("rumble_feel", "list_rumble_feel"),
     ("controller_mouse", "checkbox_mouse_emulation"), ("analog_scrolling", "analog_scrolling"),
-    ("mouse_fixed_step", "checkbox_mouse_emulation_fixed_step"), ("gamepad_touchpad_as_mouse", "checkbox_gamepad_touchpad_as_mouse"),
+    ("mouse_fixed_step", "checkbox_mouse_emulation_fixed_step"), ("mouse_emulation_sensitivity", "seekbar_mouse_emulation_sensitivity"), ("gamepad_touchpad_as_mouse", "checkbox_gamepad_touchpad_as_mouse"),
     ("control_center_scale", "list_control_center_scale"),
     ("guide_hold_ms", "list_guide_menu_hold"), ("back_opens_menu", "back_button"),
     ("stream_menu_buttons", "list_stream_menu_button_y"), ("keyboard_shortcuts", "keyboard_shortcuts_editor"),

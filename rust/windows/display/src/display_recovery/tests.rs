@@ -645,3 +645,56 @@ fn releasing_a_display_clears_its_requested_scale() {
     let journal: Journal = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert!(journal.entries.is_empty());
 }
+
+#[test]
+fn reset_scope_replays_live_entries_owned_by_the_current_process() -> Result<()> {
+    use std::sync::atomic::AtomicUsize;
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn count_limiter(_: &Path) -> Result<()> {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    set_hooks(RecoveryHooks {
+        limiter: count_limiter,
+        audio: |_| Ok(()),
+        microphone: |_| Ok(()),
+    });
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let pid = std::process::id();
+    let owned = Journal {
+        pid,
+        started: identity(pid)?.unwrap(),
+        entries: BTreeMap::from([(
+            "external-limiter".into(),
+            Entry {
+                external: true,
+                stale: false,
+                ..Default::default()
+            },
+        )]),
+    };
+    butterpollo_session::state::write_json(&path, &owned)?;
+
+    // Startup/pending scope preserves live entries owned by the running process.
+    let before_stale = CALLS.load(Ordering::Relaxed);
+    recover_with_scope(&path, RecoverScope::StaleOnlyIfOwned)?;
+    assert_eq!(CALLS.load(Ordering::Relaxed), before_stale);
+    assert!(
+        read_journal(&path)?
+            .entries
+            .contains_key("external-limiter"),
+        "StaleOnlyIfOwned must keep live entries owned by the current host"
+    );
+
+    // Explicit reset scope replays and clears live entries owned by the running process.
+    recover_with_scope(&path, RecoverScope::All)?;
+    assert_eq!(CALLS.load(Ordering::Relaxed), before_stale + 1);
+    assert!(
+        !path.exists() || read_journal(&path)?.entries.is_empty(),
+        "RecoverScope::All must replay and clear live entries owned by the current host"
+    );
+    Ok(())
+}

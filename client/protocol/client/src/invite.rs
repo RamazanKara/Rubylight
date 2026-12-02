@@ -12,7 +12,10 @@ use crate::internet::{self, InternetPath};
 use rubylight_protocol::{invite_uri::InviteUri, pairing_uri::PairingUri};
 use rubylight_traverse::invite::{pairing_pin, rendezvous_secret, PASSPHRASE};
 use serde_json::json;
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 
 /// The words for a link that is no invite.
 pub const NOT_AN_INVITE: &str = "This is not a Nightjar invite link";
@@ -62,9 +65,11 @@ impl std::fmt::Debug for Redeemed {
     }
 }
 
-/// Reads a link the user opened or pasted.
+/// Reads a link the user opened or pasted (extracting it from a multi-line invite message too).
 pub fn parse(text: &str) -> Result<InviteUri, &'static str> {
-    InviteUri::parse(text).ok_or(NOT_AN_INVITE)
+    InviteUri::extract(text)
+        .and_then(InviteUri::parse)
+        .ok_or(NOT_AN_INVITE)
 }
 
 /// The internet play reply a link stands for until the PC gives this device its own: the PC's
@@ -121,10 +126,23 @@ fn pair_error(error: &Error) -> String {
 }
 
 /// Opens `link` (blocking, up to the punched path's wait and a pairing): the PC answers on the
-/// first path that works, pairs this device as an invited guest and gives it its own internet
-/// play details. `now` is the time in unix seconds.
+/// first path that works (local network first when known, then IPv6, forwarded IPv4, or punched),
+/// pairs this device as an invited guest and gives it its own internet play details. `now` is the
+/// time in unix seconds.
 pub fn redeem(
     link: &InviteUri,
+    identity: Arc<ClientIdentity>,
+    device_name: &str,
+    now: u64,
+) -> Result<Redeemed, String> {
+    redeem_with_lan(link, &[], identity, device_name, now)
+}
+
+/// Like [`redeem`], also trying `extra_lan` addresses (e.g. already discovered via mDNS on this
+/// network) before falling back to internet paths.
+pub fn redeem_with_lan(
+    link: &InviteUri,
+    extra_lan: &[IpAddr],
     identity: Arc<ClientIdentity>,
     device_name: &str,
     now: u64,
@@ -132,7 +150,9 @@ pub fn redeem(
     if link.expired(now) {
         return Err(EXPIRED.to_owned());
     }
-    if !internet::enabled() {
+    let lan = lan_candidates(link, extra_lan);
+    let allow_internet = internet::enabled();
+    if !allow_internet && lan.is_empty() {
         return Err(INTERNET_OFF.to_owned());
     }
     // A tunnel this device already has to that PC is the PC's own, and stays. One this redeem
@@ -140,32 +160,77 @@ pub fn redeem(
     // the link names: unless the invite works, it must not stay there, where a PC of the list
     // with that ID would be looked for through it until Nightjar restarts.
     let own_tunnel = internet::active(&link.unique_id);
-    let redeemed = redeem_over(link, identity, device_name);
+    let redeemed = redeem_over(link, &lan, allow_internet, identity, device_name);
     if redeemed.is_err() && !own_tunnel {
         internet::stop(&link.unique_id);
     }
     redeemed
 }
 
+/// Builds the [`InternetPlay`] details passed to [`internet::reach`]: when `allow_internet` is
+/// false, strips all non-LAN addresses (`ipv6`, `external_ipv4`, `mapped_ports`, `endpoints`,
+/// `secret`) so only local-network probes run.
+fn reach_info(link: &InviteUri, allow_internet: bool) -> Result<InternetPlay, String> {
+    let mut info = InternetPlay::parse(&reply_of(link)).map_err(|e| e.to_string())?;
+    if !allow_internet {
+        info.ipv6.clear();
+        info.external_ipv4 = None;
+        info.mapped_ports = false;
+        info.endpoints.clear();
+    }
+    Ok(info)
+}
+
+fn lan_candidates(link: &InviteUri, extra_lan: &[IpAddr]) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    for &ip in extra_lan {
+        if !ip.is_loopback() && !internet::is_tunnel(ip) && !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    for &ip in &link.lan {
+        let addr = IpAddr::V4(ip);
+        if !addr.is_loopback() && !out.contains(&addr) {
+            out.push(addr);
+        }
+    }
+    out
+}
+
 /// [`redeem`] once the link may be tried: reaches the PC, pairs and fetches this device's own
 /// internet play details.
 fn redeem_over(
     link: &InviteUri,
+    lan: &[IpAddr],
+    allow_internet: bool,
     identity: Arc<ClientIdentity>,
     device_name: &str,
 ) -> Result<Redeemed, String> {
-    let info = InternetPlay::parse(&reply_of(link)).map_err(|e| e.to_string())?;
+    let info = reach_info(link, allow_internet)?;
     let mut answered = None;
-    let (path, address) = internet::reach(&link.unique_id, &[], Some(&info), true, |at| {
-        let found = HostClient::new(&at.ip().to_string(), at.port(), identity.clone())
-            .and_then(|client| client.server_info_http(true));
-        match found {
-            // Another PC at that address is no answer.
-            Ok(server) if server.unique_id == link.unique_id => {
-                answered = Some(server);
-                true
+    let (path, address) = internet::reach(
+        &link.unique_id,
+        lan,
+        Some(&info),
+        allow_internet,
+        |at| {
+            let found = HostClient::new(&at.ip().to_string(), at.port(), identity.clone())
+                .and_then(|client| client.server_info_http(true));
+            match found {
+                // Another PC at that address is no answer.
+                Ok(server) if server.unique_id == link.unique_id => {
+                    answered = Some(server);
+                    true
+                }
+                _ => false,
             }
-            _ => false,
+        },
+    )
+    .map_err(|err| {
+        if !allow_internet {
+            INTERNET_OFF.to_owned()
+        } else {
+            err
         }
     })?;
     let server = answered.ok_or("the PC did not answer")?;
@@ -286,6 +351,7 @@ mod tests {
             endpoints: vec!["203.0.113.5:40000".parse().unwrap()],
             nat: "cone".into(),
             ipv6: vec!["2001:db8::2".parse().unwrap()],
+            lan: Vec::new(),
             external_ipv4: None,
             mapped_ports: false,
         }
@@ -369,5 +435,26 @@ mod tests {
         assert_eq!(summary["name"], "Den PC");
         assert_eq!(summary["expired"], true);
         assert_eq!(parse("rubylight://pair?v=1").unwrap_err(), NOT_AN_INVITE);
+        let copied = format!(
+            "Join my game with Nightjar: open this link in Nightjar, or copy it and paste it under Add PC.\n{}",
+            link().to_uri()
+        );
+        assert_eq!(parse(&copied).unwrap(), link());
+        let with_lan = InviteUri {
+            lan: vec!["192.168.1.50".parse().unwrap()],
+            ..link()
+        };
+        let extra: Vec<IpAddr> = vec![
+            "192.168.1.50".parse().unwrap(),
+            "10.0.0.5".parse().unwrap(),
+            "127.0.0.1".parse().unwrap(),
+        ];
+        assert_eq!(
+            lan_candidates(&with_lan, &extra),
+            vec![
+                "192.168.1.50".parse::<IpAddr>().unwrap(),
+                "10.0.0.5".parse::<IpAddr>().unwrap(),
+            ]
+        );
     }
 }

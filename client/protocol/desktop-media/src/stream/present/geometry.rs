@@ -7,8 +7,9 @@ use super::Decoded;
 /// A decoded H.264, HEVC or AV1 picture, which may carry an encoder's alignment padding; not a
 /// PyroWave or packed 4:4:4 one, whose size the setup gives.
 pub(super) fn plain(decoded: &Decoded) -> bool {
-    decoded.setup.chroma_packing == 0 && decoded.setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_PYROWAVE == 0
-        && decoded.picture.frame().is_some()
+    decoded.setup.chroma_packing == 0
+        && decoded.setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_PYROWAVE == 0
+        && decoded.picture.is_plain_video()
 }
 
 /// The `visible` part of a `texture`-sized texture to show, when it is less than the texture;
@@ -44,7 +45,10 @@ pub fn whole_pixel_shift(shift: [f32; 2], picture: (i32, i32)) -> [f32; 2] {
     if !(width > 0.0 && height > 0.0 && shift[0].is_finite() && shift[1].is_finite()) {
         return [0.0; 2];
     }
-    [(shift[0] * width).round() / width, (shift[1] * height).round() / height]
+    [
+        (shift[0] * width).round() / width,
+        (shift[1] * height).round() / height,
+    ]
 }
 
 /// The largest rectangle of the picture's aspect ratio inside `area`, centred.
@@ -53,24 +57,42 @@ pub fn letterbox(picture: (i32, i32), area: (i32, i32)) -> SDL_FRect {
     viewport(picture, area, crate::config::VideoScaling::Fit, false)
 }
 
-pub fn viewport(picture: (i32, i32), area: (i32, i32), scaling: crate::config::VideoScaling, top: bool) -> SDL_FRect {
+pub fn viewport(
+    picture: (i32, i32),
+    area: (i32, i32),
+    scaling: crate::config::VideoScaling,
+    top: bool,
+) -> SDL_FRect {
     use crate::config::VideoScaling;
     let (aw, ah) = (area.0 as f32, area.1 as f32);
     if picture.0 <= 0 || picture.1 <= 0 || area.0 <= 0 || area.1 <= 0 {
-        return SDL_FRect { x: 0.0, y: 0.0, w: aw.max(1.0), h: ah.max(1.0) };
+        return SDL_FRect {
+            x: 0.0,
+            y: 0.0,
+            w: aw.max(1.0),
+            h: ah.max(1.0),
+        };
     }
     let (pw, ph) = (picture.0 as f32, picture.1 as f32);
     let (w, h) = match scaling {
         VideoScaling::Stretch => (aw, ah),
         VideoScaling::Native => (pw, ph),
         VideoScaling::Fit | VideoScaling::Fill => {
-            let scale = if scaling == VideoScaling::Fit { (aw / pw).min(ah / ph) } else { (aw / pw).max(ah / ph) };
+            let scale = if scaling == VideoScaling::Fit {
+                (aw / pw).min(ah / ph)
+            } else {
+                (aw / pw).max(ah / ph)
+            };
             ((pw * scale).round(), (ph * scale).round())
         }
     };
     SDL_FRect {
         x: ((aw - w) / 2.0).trunc(),
-        y: if top && matches!(scaling, VideoScaling::Fit | VideoScaling::Native) { 0.0 } else { ((ah - h) / 2.0).trunc() },
+        y: if top && matches!(scaling, VideoScaling::Fit | VideoScaling::Native) {
+            0.0
+        } else {
+            ((ah - h) / 2.0).trunc()
+        },
         w,
         h,
     }

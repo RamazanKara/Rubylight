@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Keep streaming when the network changes</string>
+    <string name="title_client_roaming">Seamless network roaming</string>
 </resources>

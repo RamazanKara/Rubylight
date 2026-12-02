@@ -113,7 +113,7 @@
         <Field
           label="Stream preset"
           id="{uid}-{device}-preset"
-          hint="Fills in the encoder settings you have not set yourself, for this game on this device."
+          hint="Sets encoder defaults for this game on this device without overriding explicit settings."
         >
           <select
             id="{uid}-{device}-preset"
@@ -133,7 +133,7 @@
         <Field
           label="Frame limit"
           id="{uid}-{device}-limit"
-          hint="Games are capped at this rate on this device; 0 is the stream’s frame rate. Empty uses the game’s or the host’s."
+          hint="Caps the game frame rate on this device (0 matches the stream rate). Leave empty to use the game or host limit."
           error={frameLimitError(limit) || undefined}
         >
           <span class="number">
@@ -152,7 +152,7 @@
         <Field
           label="What to stream"
           id="{uid}-{device}-capture"
-          hint="The display, or only the game’s window, on this device."
+          hint="Stream the full display or only the game’s window on this device."
         >
           <select
             id="{uid}-{device}-capture"
@@ -166,13 +166,13 @@
             {/if}
             <option value="display">The display</option>
             <option value="window">The game’s window</option>
-            <option value="window_focus">The game’s window, the display while it’s in the background</option>
+            <option value="window_focus">The game’s window, or display when in background</option>
           </select>
         </Field>
         <Field
           label="Driver preset"
           id="{uid}-{device}-radeon"
-          hint="The graphics driver settings for this game on this device, in place of the game’s own Driver preset. Off changes none."
+          hint="Graphics driver profile for this game on this device. Off leaves driver settings unchanged."
         >
           <select
             id="{uid}-{device}-radeon"

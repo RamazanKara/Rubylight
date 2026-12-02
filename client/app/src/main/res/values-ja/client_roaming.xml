@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">ネットワークが変わってもストリーミングを継続</string>
+    <string name="title_client_roaming">シームレスなネットワーク切り替え</string>
 </resources>

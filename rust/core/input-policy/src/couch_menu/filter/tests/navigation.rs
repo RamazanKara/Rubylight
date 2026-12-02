@@ -98,10 +98,27 @@ fn couch_menu_filter_navigation_and_repeat_timings() {
             Nav::Point { x: 0.25, y: 0.75 },
         ]
     );
-    // A relative mouse clicks at the host cursor.
-    let mut batch = vec![Input::Relative { x: 1, y: 1 }, mouse(MOUSE_LEFT, true)];
+    // Relative mouse movement updates the virtual menu cursor from its prior position and clamps to [0, 1].
+    let mut batch = vec![Input::Relative { x: 192, y: 108 }, mouse(MOUSE_LEFT, true)];
     let out = filter.apply(open, &mut batch, || Some((0.1, 0.2)));
-    assert_eq!(out.nav, [Nav::Point { x: 0.1, y: 0.2 }]);
+    assert_eq!(out.nav.len(), 1);
+    let Nav::Point { x, y } = out.nav[0] else {
+        panic!("expected Nav::Point, got {:?}", out.nav);
+    };
+    assert!((x - 0.6).abs() < 1e-4, "expected x ~ 0.6, got {x}");
+    assert!((y - 0.35).abs() < 1e-4, "expected y ~ 0.35, got {y}");
+
+    // Relative mouse seeded from host cursor on a fresh menu open moves and clamps cleanly.
+    let (_, mut fresh) = setup();
+    let fresh_open = open_by_pad(&mut fresh, t0);
+    let mut batch = vec![Input::Relative { x: 192, y: -540 }, mouse(MOUSE_LEFT, true)];
+    let out = fresh.apply(fresh_open, &mut batch, || Some((0.1, 0.2)));
+    assert_eq!(out.nav.len(), 1);
+    let Nav::Point { x, y } = out.nav[0] else {
+        panic!("expected Nav::Point, got {:?}", out.nav);
+    };
+    assert!((x - 0.2).abs() < 1e-4, "expected x ~ 0.2, got {x}");
+    assert_eq!(y, 0.0, "clamped to [0, 1]");
 }
 
 #[test]

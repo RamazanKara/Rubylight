@@ -23,9 +23,11 @@ pub(crate) fn bump_decoder_generation() -> u64 {
 mod audio;
 mod audio_list;
 mod ffmpeg;
+#[cfg(target_os = "macos")]
+mod macos_vt_direct;
 mod shared;
 
-pub use audio::{audio_renderer, passthrough_codecs, Audio};
+pub use audio::{audio_renderer, passthrough_codecs, playback_device_names, resolve_playback_device, Audio};
 pub(super) use audio::AudioDecoder;
 pub use audio_list::{GuardedList, Lockable};
 pub use ffmpeg::MAC_CPU_INSTEAD;
@@ -68,6 +70,9 @@ pub struct Decoder {
     dmabuf: bool,
     /// The pictures go straight onto a display plane (`kms_scanout`), which takes 10-bit too.
     kms_planes: bool,
+    /// Whether SDL's active renderer is `"metal"` (required for macOS direct VideoToolbox).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    metal_renderer: bool,
     /// Keeps `hardware`'s device alive while this decoder may open on it.
     _device: media::DeviceRef,
     /// Measurement: where the first `PYROWAVE_DUMP_FRAMES` envelopes go (`NIGHTJAR_PYROWAVE_DUMP`),
@@ -75,6 +80,9 @@ pub struct Decoder {
     dump: Option<(std::path::PathBuf, u32)>,
     /// Frames that failed since the last picture.
     failing: Failing,
+    /// Last `shared.counters.decoded` value observed by `submit`, so asynchronous decoder
+    /// callbacks (direct VideoToolbox) completing between submits reset `self.failing`.
+    last_seen_decoded: u64,
     /// The frame being submitted failed for data lost on the way (`Failure::Loss`).
     lost: bool,
     /// A PyroWave GPU decode failed on its device since the decoder was installed: the stream
@@ -114,6 +122,13 @@ pub struct Decoder {
     d3d11_rebuilt: bool,
     /// D3D11 removal observed during `decode_frame`, consumed by `submit`.
     pub(super) last_d3d11_removal: media::D3d11Removal,
+    /// Direct macOS `VTDecompressionSession` decoder (bypasses FFmpeg's synchronous wrapper).
+    #[cfg(target_os = "macos")]
+    vt_direct: Option<macos_vt_direct::VtDirect>,
+    /// Direct VideoToolbox failed or was refused by the presenter for this stream: fall back to
+    /// FFmpeg for the remainder of the stream.
+    #[cfg(target_os = "macos")]
+    vt_direct_refused: bool,
 }
 
 impl Decoder {
@@ -123,6 +138,7 @@ impl Decoder {
         // threads, so the cap is the stream's slice count, not this machine's cores. More threads
         // also cannot help a one-slice 1080p stream, and frame threading would add frames of latency.
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(4)) as i32;
+        let last_seen_decoded = shared.counters.decoded.load(Ordering::Relaxed);
         Self {
             shared,
             hardware,
@@ -135,9 +151,11 @@ impl Decoder {
             gpu: None,
             dmabuf: false,
             kms_planes: false,
+            metal_renderer: false,
             _device: media::DeviceRef::default(),
             dump: std::env::var_os("NIGHTJAR_PYROWAVE_DUMP").filter(|dir| !dir.is_empty()).map(|dir| (dir.into(), 0)),
             failing: Failing::default(),
+            last_seen_decoded,
             lost: false,
             pyrowave_failed: false,
             pool_waiting: media::EXTRA_HW_FRAMES as usize - media::HELD_BEYOND_WAITING,
@@ -152,6 +170,10 @@ impl Decoder {
             installed_us: 0,
             d3d11_rebuilt: false,
             last_d3d11_removal: media::D3d11Removal::None,
+            #[cfg(target_os = "macos")]
+            vt_direct: None,
+            #[cfg(target_os = "macos")]
+            vt_direct_refused: false,
         }
     }
 
@@ -164,6 +186,22 @@ impl Decoder {
     fn frame_failed(&mut self, now_us: u64) {
         let frames = self.failing.frames + 1;
         let for_ms = self.failing.since_us.map_or(0, |since| now_us.saturating_sub(since) / 1000);
+        #[cfg(target_os = "macos")]
+        if self.vt_direct.is_some() {
+            match self.failing.failed(now_us, true, true) {
+                Escalation::Wait => {}
+                Escalation::Reopen | Escalation::Rebuild => {
+                    eprintln!("nightjar: direct VideoToolbox failed {frames} frames in a row over {for_ms} ms; resetting session");
+                    if let Some(vt) = self.vt_direct.as_mut() {
+                        vt.reset_session();
+                    }
+                }
+                Escalation::GiveUp => {
+                    self.fallback_from_vt_direct("it kept failing frames");
+                }
+            }
+            return;
+        }
         let rebuildable = self.decoder.as_ref().is_some_and(|decoder| match decoder.hardware {
             Hardware::Vaapi | Hardware::Cuda | Hardware::V4l2m2m => true,
             #[cfg(target_os = "macos")]
@@ -206,6 +244,22 @@ impl Decoder {
                 eprintln!("nightjar: the video decoder failed {frames} frames in a row over {for_ms} ms with no picture; ending the stream");
                 self.shared.notify(Notice::DecoderFailed(trf("The video decoder stopped working: no picture for {} s.", &[&for_ms.div_ceil(1000)])));
             }
+        }
+    }
+
+    /// Drops the direct VideoToolbox decoder for this stream and falls back to FFmpeg's decoder
+    /// chain (FFmpeg VideoToolbox or software).
+    #[cfg(target_os = "macos")]
+    pub(super) fn fallback_from_vt_direct(&mut self, reason: &str) {
+        eprintln!("nightjar: direct VideoToolbox unavailable ({reason}); falling back to FFmpeg");
+        self.vt_direct = None;
+        self.vt_direct_refused = true;
+        self.failing = Failing::default();
+        bump_decoder_generation();
+        if let Some(setup) = self.setup
+            && (self.setup_with_notice(&setup, true).is_err() || self.decoder.is_none())
+        {
+            self.failing.given_up = true;
         }
     }
 
@@ -373,6 +427,11 @@ impl Decoder {
         self
     }
 
+    pub fn with_metal_renderer(mut self, metal_renderer: bool) -> Self {
+        self.metal_renderer = metal_renderer;
+        self
+    }
+
     pub fn with_device(mut self, device: media::DeviceRef) -> Self {
         self._device = device;
         self
@@ -451,8 +510,8 @@ impl Decoder {
 /// its Vulkan images could not be set up or failed; the reason, in English, is in the log.
 const CUDA_FALLBACK_TOAST: &str = crate::strings::en("NVDEC pictures can’t be copied into the renderer’s images on the graphics card, so each one goes through memory, which takes longer. The log says why.");
 
-/// The end of a stream whose packed 4:4:4 ("Sharper colored text") has no hardware decoder.
-const PACKED_NEEDS_HARDWARE: &str = crate::strings::en("Sharper colored text needs a hardware decoder. Choose one under Decoder in Settings, or turn off Sharper colored text, then start the stream again.");
+/// The end of a stream whose packed 4:4:4 has no hardware decoder.
+const PACKED_NEEDS_HARDWARE: &str = crate::strings::en("4:4:4 full color requires a hardware decoder. Pick one under Decoder in Settings, or turn off 4:4:4 full color, then restart the stream.");
 
 /// The end of a stream no decoder opens for: the setup's failure, which the failed start shows.
 fn no_decoder(shared: &Shared, error: &dyn std::fmt::Display) {
@@ -542,6 +601,31 @@ impl Decoder {
             }
             return Err(-1);
         }
+        #[cfg(target_os = "macos")]
+        if self.metal_renderer
+            && !self.vt_direct_refused
+            && let Some(vt_codec) = super::macos_vt::direct_eligible(
+                setup.format,
+                setup.chroma_packing,
+                self.hardware == Hardware::None,
+                super::macos_vt::vt_direct_enabled(),
+            )
+        {
+            let name = format!("{} videotoolbox (direct)", vt_codec.label());
+            eprintln!("nightjar: video decoder {name}");
+            *lock(&self.shared.decoder_name) = name;
+            *lock(&self.shared.packed_from_memory) = None;
+            self.decoder = None;
+            self.vt_direct = Some(macos_vt_direct::VtDirect::new(
+                vt_codec,
+                *setup,
+                Arc::clone(&self.shared),
+            ));
+            self.in_flight.clear();
+            self.pictured = false;
+            self.installed_us = session::now_us();
+            return Ok(());
+        }
         let codec = codec_of(setup);
         let pictures = self.pictures(setup);
         let order = self.hardware.order();
@@ -612,6 +696,10 @@ impl VideoDecoder for Decoder {
     }
 
     fn recovers_with_rfi(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.vt_direct.is_some() {
+            return recovers_with_rfi(Some(Hardware::VideoToolbox));
+        }
         recovers_with_rfi(self.decoder.as_ref().map(|decoder| decoder.hardware))
     }
 
@@ -639,11 +727,12 @@ impl VideoDecoder for Decoder {
     }
 
     fn submit(&mut self, frame: &Frame) -> DecodeStatus {
-        let pictures = self.shared.counters.decoded.load(Ordering::Relaxed);
         self.lost = false;
         self.last_d3d11_removal = media::D3d11Removal::None;
         let status = self.decode_frame(frame);
-        let decoded = self.shared.counters.decoded.load(Ordering::Relaxed) != pictures;
+        let decoded_now = self.shared.counters.decoded.load(Ordering::Relaxed);
+        let decoded = decoded_now != self.last_seen_decoded;
+        self.last_seen_decoded = decoded_now;
         let removed = std::mem::take(&mut self.last_d3d11_removal);
         self.after_frame_checked(decoded, status == DecodeStatus::NeedIdr, removed, session::now_us());
         status
@@ -707,6 +796,10 @@ impl VideoDecoder for Decoder {
                 }
         }
         self.decoder = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.vt_direct = None;
+        }
         self.pyrowave = None;
         if !keep {
             crate::media::wavelet_pool::clear();

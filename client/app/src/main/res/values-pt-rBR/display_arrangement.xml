@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="summary_display_arrangement">O PC transmite de uma tela virtual que combina com a transmissão, ou do próprio monitor. “Configuração do próprio PC” mantém as configurações de tela do PC, “Tela virtual” deixa a disposição com o PC, e as outras opções a colocam ao lado dos monitores do PC ou os desligam durante a transmissão. Requer um PC compatível.</string>
+    <string name="summary_display_arrangement">Escolha se o PC usa o monitor físico ou uma tela virtual e como os monitores se comportam durante a transmissão. Requer suporte do PC.</string>
 </resources>

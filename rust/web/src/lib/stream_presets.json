@@ -14,7 +14,7 @@
     {
       "id": "lowest_latency",
       "label": "Lowest latency",
-      "description": "Keeps the encoder on its fastest settings, limits every frame, recovery keyframes included, to one frame's share of the bitrate, and asks NVENC to split HEVC and AV1 frames across its engines where supported: faster encoding, with some picture quality lost.",
+      "description": "Uses fastest encoder presets, caps every frame (including recovery keyframes) to one frame's bitrate budget, and enables NVENC split-frame encoding for lowest latency with slightly lower image quality.",
       "settings": {
         "amd_max_frame_size": "1",
         "amd_quality": "speed",
@@ -37,14 +37,14 @@
     {
       "id": "balanced",
       "label": "Balanced",
-      "description": "The defaults. Nothing is changed.",
+      "description": "Default Rubylight encoder settings.",
       "settings": {},
       "evidence": {}
     },
     {
       "id": "reference",
       "label": "Reference quality",
-      "description": "Removes the size limit on recovery keyframes, so they are larger on the wire. It suits a fast, steady link; no picture quality gain was measured. Rate control, quality preset and pre-analysis stay at the defaults.",
+      "description": "Removes the size limit on recovery keyframes for fast, stable links. Uses more bandwidth during packet loss; rate control and quality presets stay at defaults.",
       "settings": {
         "amd_max_frame_size": "0",
         "nvenc_vbv_increase": "400"

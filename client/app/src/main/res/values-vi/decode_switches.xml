@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Tăng tốc chuyển khung hình</string>
-    <string name="summary_submit_hint">Dùng để so sánh. Gợi ý hiệu năng bao gồm cả các luồng cấp dữ liệu cho bộ giải mã, giúp giảm độ trễ trên TV TCL. Nên để bật.</string>
-    <string name="title_covering_decoder_size">Chuẩn bị bộ giải mã khi gập</string>
-    <string name="summary_covering_decoder_size">Dành cho máy màn hình gập: đặt sẵn kích thước bộ giải mã cho màn hình lớn hơn, nên lần gập hoặc xoay đầu tiên không cần khởi động lại bộ giải mã. Tắt lại nếu video dừng hoặc bị lỗi hình.</string>
-    <string name="title_codec_direct">Dữ liệu video thẳng vào bộ giải mã</string>
-    <string name="summary_codec_direct">Dùng để khắc phục sự cố. Khung hình đi thẳng vào bộ giải mã, bớt một lần sao chép; nên để bật, chỉ tắt nếu video dừng hoặc bị lỗi hình trên thiết bị này.</string>
-    <string name="title_receive_decode_priority">Ưu tiên bộ giải mã khi nhận</string>
-    <string name="summary_receive_decode_priority">Bật theo mặc định. Khi “Ưu tiên lưu lượng stream” bật và khung hình đi thẳng vào bộ giải mã, luồng nhận video chạy với mức ưu tiên của bộ giải mã; tắt để so sánh.</string>
+    <string name="title_submit_hint">Gợi ý hiệu năng luồng giải mã</string>
+    <string name="summary_submit_hint">Đưa luồng đầu vào bộ giải mã vào gợi ý hiệu năng Android để giảm trễ bàn giao khung hình. Chỉ tắt khi khắc phục sự cố.</string>
+    <string name="title_covering_decoder_size">Định cỡ trước bộ giải mã cho máy gập</string>
+    <string name="summary_covering_decoder_size">Cấp phát trước bộ giải mã theo kích cỡ màn hình mở để khi gập hoặc xoay không khởi động lại video. Tắt nếu xảy ra lỗi video.</string>
+    <string name="title_codec_direct">Đầu vào bộ giải mã trực tiếp</string>
+    <string name="summary_codec_direct">Khắc phục sự cố: đưa gói video trực tiếp vào bộ giải mã mà không sao chép thêm. Chỉ tắt nếu video dừng hoặc báo lỗi.</string>
+    <string name="title_receive_decode_priority">Nhận video ưu tiên cao</string>
+    <string name="summary_receive_decode_priority">Chạy luồng nhận video ở mức ưu tiên bộ giải mã khi bật ưu tiên luồng và đầu vào trực tiếp. Chỉ tắt khi khắc phục sự cố.</string>
 </resources>

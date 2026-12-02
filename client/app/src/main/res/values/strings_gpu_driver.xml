@@ -1,7 +1,7 @@
 <resources>
     <string name="gpu_driver_title">Custom GPU driver</string>
     <string name="gpu_driver_system">System GPU driver</string>
-    <string name="gpu_driver_explanation">PyroWave and Vulkan video rendering can use a custom Adreno or Mali (MediaTek) Vulkan driver ZIP with meta.json and arm64 libraries. Choose a package you trust that supports your GPU and Android version. Changes apply to the next stream and only affect this app. If loading fails, the app uses the system driver. After a crash with a custom driver, the next launch returns to the system driver. Compatibility and performance still depend on your device and driver.</string>
+    <string name="gpu_driver_explanation">Loads a custom Adreno or Mali (MediaTek) Vulkan driver ZIP (with meta.json and arm64 libraries) for PyroWave and Vulkan rendering. Use only packages you trust that match your GPU and Android version. Applies on the next stream to Nightjar only, and falls back to the system driver after a load error or crash.</string>
     <string name="gpu_driver_unsupported">Custom drivers require Android 10 or newer, a 64-bit arm64 app and an Adreno or Mali (MediaTek) GPU. This device uses the system GPU driver.</string>
     <string name="gpu_driver_system_fallback">Using the system GPU driver after a custom-driver failure.</string>
     <string name="gpu_driver_import">Import driver ZIP</string>

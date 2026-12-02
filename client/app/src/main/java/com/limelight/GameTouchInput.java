@@ -396,13 +396,13 @@ final class GameTouchInput {
         }
         else if ((eventSource & InputDevice.SOURCE_CLASS_POINTER) != 0 ||
                  (eventSource & InputDevice.SOURCE_CLASS_POSITION) != 0 ||
-                 eventSource == InputDevice.SOURCE_MOUSE_RELATIVE)
+                 (eventSource & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE)
         {
             if (GameMouseInput.isMouseOrNonFingerEvent(event, eventSource)) {
                 mouseInput.handleMouseOrStylusEvent(view, event, eventSource, physicalTouchpad);
                 return true;
             }
-            if (eventSource == InputDevice.SOURCE_TOUCHPAD) {
+            if ((eventSource & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD) {
                 return physicalTouchpad.handleFingerEvent(event);
             }
             return fingerTouch.handleFingerEvent(view, event, touchMode(), usesTrackpadGestures());

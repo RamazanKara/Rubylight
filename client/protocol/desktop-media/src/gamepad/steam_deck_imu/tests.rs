@@ -396,3 +396,201 @@ fn refresh_deck_imu_backs_off_failed_probes_until_cooldown_or_change() {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }
+
+fn full_deck_packet(
+    buttons_l: u32,
+    buttons_h: u32,
+    left_pad: (i16, i16, u16),
+    right_pad: (i16, i16, u16),
+    accel: [i16; 3],
+    gyro: [i16; 3],
+) -> [u8; 64] {
+    let mut report = deck_packet(accel, gyro);
+    report[8..12].copy_from_slice(&buttons_l.to_le_bytes());
+    report[12..16].copy_from_slice(&buttons_h.to_le_bytes());
+    report[16..18].copy_from_slice(&left_pad.0.to_le_bytes());
+    report[18..20].copy_from_slice(&left_pad.1.to_le_bytes());
+    report[20..22].copy_from_slice(&right_pad.0.to_le_bytes());
+    report[22..24].copy_from_slice(&right_pad.1.to_le_bytes());
+    report[56..58].copy_from_slice(&left_pad.2.to_le_bytes());
+    report[58..60].copy_from_slice(&right_pad.2.to_le_bytes());
+    report
+}
+
+#[test]
+fn parses_trackpads_and_back_grips_with_exact_host_roundtrip() {
+    let pkt = full_deck_packet(
+        DECK_BTN_L_LEFT_PAD_TOUCH
+            | DECK_BTN_L_RIGHT_PAD_TOUCH
+            | DECK_BTN_L_L5
+            | DECK_BTN_L_R5
+            | DECK_BTN_L_RIGHT_PAD_CLICK,
+        DECK_BTN_H_L4 | DECK_BTN_H_R4,
+        (-16384, -16384, 16383),
+        (32767, 32767, 32767),
+        [0, 0, 0],
+        [0, 0, 0],
+    );
+    let sample = parse_deck_hid_report(&pkt).expect("valid full packet");
+    assert_eq!(
+        sample.extra_buttons,
+        button::PADDLE1 | button::PADDLE2 | button::PADDLE3 | button::PADDLE4 | button::TOUCHPAD
+    );
+    assert!(sample.pads[0].touching);
+    assert!(sample.pads[1].touching);
+    // Roundtrip against `rust/core/input-policy/src/steam_deck.rs::pad_axis`.
+    let pad_axis = |v: f32| ((v.clamp(0.0, 1.0) - 0.5) * 65536.0).round().clamp(-32768.0, 32767.0) as i16;
+    assert_eq!(pad_axis(sample.pads[0].x), -16384);
+    assert_eq!(pad_axis(1.0 - sample.pads[0].y), -16384);
+    assert_eq!((sample.pads[0].pressure * 32767.0).round() as u16, 16383);
+    assert_eq!(pad_axis(sample.pads[1].x), 32767);
+    assert_eq!(pad_axis(1.0 - sample.pads[1].y), 32767);
+    assert_eq!((sample.pads[1].pressure * 32767.0).round() as u16, 32767);
+}
+
+#[test]
+fn host_requested_automatic_mode_emits_motion_trackpads_and_back_grips() {
+    let shared = DeckImuShared::default();
+    shared.sending.store(true, Ordering::Release);
+    shared.host_requested.store(true, Ordering::Release);
+    shared.sent_as.store(0, Ordering::Release);
+    shared.accel_rate_hz.store(250, Ordering::Release);
+    shared.gyro_rate_hz.store(250, Ordering::Release);
+    // `Automatic` (`CTYPE_UNKNOWN`) mapping.
+    assert_eq!(shared.mapping.lock().unwrap().connect_as, CTYPE_UNKNOWN);
+
+    let (mut ag, mut gg) = (RateGate::default(), RateGate::default());
+    let mut tracker = DeckTouchTracker::default();
+    let pkt = full_deck_packet(
+        DECK_BTN_L_RIGHT_PAD_TOUCH | DECK_BTN_L_RIGHT_PAD_CLICK | DECK_BTN_L_L5,
+        DECK_BTN_H_R4,
+        (0, 0, 0),
+        (16384, 8192, 20000),
+        [100, 200, 300],
+        [400, 500, 600],
+    );
+
+    let first = shared
+        .prepare_hid(&pkt, 0, &mut ag, &mut gg, &mut tracker)
+        .expect("Automatic + host_requested emits motion and trackpads");
+    assert!(first.accel.is_some());
+    assert!(first.gyro.is_some());
+    assert!(first.touches[0].is_none());
+    assert_eq!(first.touches[1].unwrap().event, touch_event::DOWN);
+    assert_eq!(first.touches[1].unwrap().touchpad, 1);
+    assert_eq!(
+        shared.extra_buttons.load(Ordering::Acquire),
+        button::PADDLE1 | button::PADDLE4 | button::TOUCHPAD
+    );
+    assert!(shared.buttons_dirty.swap(false, Ordering::AcqRel));
+
+    // Moving right trackpad emits MOVE; unchanged frame emits no touch event.
+    let moved = full_deck_packet(
+        DECK_BTN_L_RIGHT_PAD_TOUCH | DECK_BTN_L_L5,
+        DECK_BTN_H_R4,
+        (0, 0, 0),
+        (20000, 8192, 20000),
+        [100, 200, 300],
+        [400, 500, 600],
+    );
+    let second = shared
+        .prepare_hid(&moved, 4_000, &mut ag, &mut gg, &mut tracker)
+        .unwrap();
+    assert_eq!(second.touches[1].unwrap().event, touch_event::MOVE);
+    let third = shared
+        .prepare_hid(&moved, 8_000, &mut ag, &mut gg, &mut tracker)
+        .unwrap();
+    assert!(third.touches[1].is_none(), "unchanged touch omits redundant MOVE");
+
+    // `touchpad_as_mouse` suppresses raw trackpad touches (cancelling active) and right-pad click,
+    // while keeping motion and back grips active.
+    shared.touchpad_as_mouse.store(true, Ordering::Release);
+    let cancelled = shared
+        .prepare_hid(&moved, 12_000, &mut ag, &mut gg, &mut tracker)
+        .unwrap();
+    assert_eq!(cancelled.touches[1].unwrap().event, touch_event::CANCEL);
+    assert_eq!(
+        shared.extra_buttons.load(Ordering::Acquire),
+        button::PADDLE1 | button::PADDLE4
+    );
+
+    // Explicit Xbox pin suppresses motion, trackpads, and back grips even when host_requested.
+    shared.touchpad_as_mouse.store(false, Ordering::Release);
+    shared.mapping.lock().unwrap().connect_as = CTYPE_XBOX;
+    assert!(
+        shared
+            .prepare_hid(&pkt, 16_000, &mut ag, &mut gg, &mut tracker)
+            .is_none()
+    );
+    assert_eq!(shared.extra_buttons.load(Ordering::Acquire), 0);
+
+    // Pausing (`sending = false`) cancels active touches and clears extra buttons.
+    shared.mapping.lock().unwrap().connect_as = CTYPE_UNKNOWN;
+    let down_again = shared
+        .prepare_hid(&pkt, 20_000, &mut ag, &mut gg, &mut tracker)
+        .unwrap();
+    assert_eq!(down_again.touches[1].unwrap().event, touch_event::DOWN);
+    shared.sending.store(false, Ordering::Release);
+    let paused = shared
+        .cancel_when_paused(&mut tracker)
+        .expect("pause must cancel active touches");
+    assert_eq!(paused.touches[1].unwrap().event, touch_event::CANCEL);
+    assert_eq!(shared.extra_buttons.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn on_demand_attach_keeps_xbox_arrival_and_clears_on_reset() {
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; descriptors outlive attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Steam Virtual Gamepad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+
+        let mut pads = Gamepads::default();
+        pads.configure(&crate::config::Settings::default());
+        pads.added(id).unwrap();
+
+        // Under Automatic, proactive refresh does not attach hidraw (preserves #221 Xbox default).
+        pads.refresh_deck_imu_with(Instant::now(), || Some(PathBuf::from("test-deck-hidraw")));
+        assert!(!pads.pads[0].has_deck_imu());
+
+        // Host motion request attaches on demand, survives refresh_deck_imu, accepts set_motion,
+        // merges extra buttons into Pad::report, and drops on stream reset so the next stream
+        // starts clean.
+        assert!(pads.attach_deck_imu_on_demand_with(0, Instant::now(), || {
+            Some(PathBuf::from("test-deck-hidraw"))
+        }));
+        assert!(pads.pads[0].has_deck_imu());
+        pads.refresh_deck_imu();
+        assert!(pads.pads[0].has_deck_imu(), "host-requested DeckImu stays attached");
+        pads.set_motion(0, motion_type::GYRO, 250, None);
+        assert_eq!(pads.pads[0].motion_rates[1].get(), 250);
+
+        pads.pads[0]
+            .deck_imu
+            .as_ref()
+            .unwrap()
+            .shared
+            .update_extra_buttons(button::PADDLE2);
+        assert_eq!(pads.pads[0].report().buttons & button::PADDLE2, button::PADDLE2);
+
+        pads.reset();
+        assert!(
+            !pads.pads[0].has_deck_imu(),
+            "host-requested Automatic DeckImu clears on stream reset to preserve Xbox arrival default"
+        );
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}

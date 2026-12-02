@@ -148,11 +148,15 @@ pub async fn approve(
         }
         None => None,
     };
-    h.device_guests
-        .approve(body.id, permission, lifetime)
-        .map_err(failed)?;
-    tracing::info!(by = %client.name, request = body.id, "join approved from a device");
-    answer(&h, &client)
+    tokio::task::spawn_blocking(move || {
+        h.device_guests
+            .approve(body.id, permission, lifetime)
+            .map_err(failed)?;
+        tracing::info!(by = %client.name, request = body.id, "join approved from a device");
+        answer(&h, &client)
+    })
+    .await
+    .map_err(|_| Failure::new(ErrorCode::Internal, "Approving the guest failed."))?
 }
 
 pub async fn deny(
@@ -161,8 +165,12 @@ pub async fn deny(
     request: Request,
 ) -> Reply {
     let (client, body): (_, GuestId) = manager(&h, &c, request).await?;
-    h.device_guests.deny(body.id).map_err(failed)?;
-    answer(&h, &client)
+    tokio::task::spawn_blocking(move || {
+        h.device_guests.deny(body.id).map_err(failed)?;
+        answer(&h, &client)
+    })
+    .await
+    .map_err(|_| Failure::new(ErrorCode::Internal, "Denying the guest failed."))?
 }
 
 pub async fn kick(
@@ -171,8 +179,12 @@ pub async fn kick(
     request: Request,
 ) -> Reply {
     let (client, body): (_, GuestId) = manager(&h, &c, request).await?;
-    h.device_guests.kick(&h, body.id).map_err(failed)?;
-    answer(&h, &client)
+    tokio::task::spawn_blocking(move || {
+        h.device_guests.kick(&h, body.id).map_err(failed)?;
+        answer(&h, &client)
+    })
+    .await
+    .map_err(|_| Failure::new(ErrorCode::Internal, "Removing the guest failed."))?
 }
 
 pub async fn revoke(
@@ -181,8 +193,12 @@ pub async fn revoke(
     request: Request,
 ) -> Reply {
     let (client, body): (_, GuestId) = manager(&h, &c, request).await?;
-    h.device_guests.revoke(&h, body.id).map_err(failed)?;
-    answer(&h, &client)
+    tokio::task::spawn_blocking(move || {
+        h.device_guests.revoke(&h, body.id).map_err(failed)?;
+        answer(&h, &client)
+    })
+    .await
+    .map_err(|_| Failure::new(ErrorCode::Internal, "Revoking the guest failed."))?
 }
 
 pub async fn set_permission(
@@ -192,10 +208,14 @@ pub async fn set_permission(
 ) -> Reply {
     let (client, body): (_, GuestPermission) = manager(&h, &c, request).await?;
     let permission = permission(&body.permission)?;
-    h.device_guests
-        .set_permission(&h, body.id, permission)
-        .map_err(failed)?;
-    answer(&h, &client)
+    tokio::task::spawn_blocking(move || {
+        h.device_guests
+            .set_permission(&h, body.id, permission)
+            .map_err(failed)?;
+        answer(&h, &client)
+    })
+    .await
+    .map_err(|_| Failure::new(ErrorCode::Internal, "Updating guest permission failed."))?
 }
 
 pub async fn keyboard_mouse(

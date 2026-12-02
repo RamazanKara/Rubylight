@@ -7,6 +7,7 @@ mod encode;
 mod inline_send;
 mod rebuild;
 mod timings;
+mod vdd_direct;
 
 use super::setup::{Captured, Configured, Started, StreamDisplay};
 use super::*;
@@ -15,13 +16,28 @@ use encode::{EncodeStep, encode_frame, sync_stream_output};
 use inline_send::{InlineSender, SendContext};
 use rebuild::{RebuildOutcome, apply_pending_reconfigure, rebuild_encoder_now};
 use timings::TimingsWindow;
+pub(super) use vdd_direct::{FallbackState, RunMedia, VddDirectExit};
+
+/// Hysteresis before promoting a live host-fallback stream back to in-driver VDD encoding
+/// once temporary blockers (such as the Couch Menu overlay) clear.
+const VDD_RETURN_HYSTERESIS: Duration = Duration::from_millis(1500);
+
+/// Outcome of the host capture + encode session loop.
+pub(super) enum RunExit {
+    /// Stream stopped normally.
+    Stopped,
+    /// Temporary fallback conditions cleared; hand the live [`InlineSender`] back to
+    /// `spawn_session` to close `idd-push` and re-open in-driver VDD encoding seamlessly.
+    PromoteToVddDirect(Box<FallbackState>),
+}
 
 // The moved code still borrows `m`, `h`, `s` and the other values it now receives by
 // reference, as it did when it owned them.
 #[allow(clippy::needless_borrow)]
 impl SessionThread<'_> {
-    /// Streams until the session stops or fails, continuing the setup phases' values.
+    /// Streams until the session stops, fails, or promotes back to in-driver VDD encoding.
     /// They are bound in the order the phases created them, so they drop in reverse.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run(
         &self,
         encoder: &mut Option<Encoder>,
@@ -29,8 +45,9 @@ impl SessionThread<'_> {
         config: Configured,
         display: StreamDisplay,
         capture: Captured<'_>,
-        media: Started,
-    ) -> Result<()> {
+        media: RunMedia,
+        vdd_return_eligible: bool,
+    ) -> Result<RunExit> {
         let SessionThread { m, h, s } = *self;
         let Workers {
             pyrowave_sender,
@@ -55,28 +72,59 @@ impl SessionThread<'_> {
             gpu_adapter,
         } = capture;
         let mut staging = None;
-        let Started {
-            automatic_pacing,
-            packetizer,
-            next_wire_frame,
-            claims,
-            start,
-            present_stamper,
-        } = media;
-        let mut recovery_packetizer = packetizer.clone();
         let trace_send = tracing::enabled!(target: "pacing", tracing::Level::TRACE);
-        let mut inline_sender = InlineSender::new(
-            &s,
-            &c,
-            encoder,
-            workers,
-            automatic_pacing,
-            packetizer,
-            next_wire_frame,
-            start,
-            present_stamper,
-            trace_send,
-        );
+        let (start, claims, mut inline_sender) = match media {
+            RunMedia::Fresh(started) => {
+                let Started {
+                    automatic_pacing,
+                    packetizer,
+                    next_wire_frame,
+                    claims,
+                    start,
+                    present_stamper,
+                } = *started;
+                let inline_sender = InlineSender::new(
+                    &s,
+                    &c,
+                    encoder,
+                    workers,
+                    automatic_pacing,
+                    packetizer,
+                    next_wire_frame,
+                    start,
+                    present_stamper,
+                    trace_send,
+                );
+                (start, claims, inline_sender)
+            }
+            RunMedia::Continued {
+                start,
+                claims,
+                inline_sender,
+            } => {
+                let mut inline_sender = *inline_sender;
+                if let Some(active) = encoder.as_mut() {
+                    let next_frame = match inline_sender.video_sender.get() {
+                        Some(sender) => sender.next_wire_frame()?,
+                        None => inline_sender.next_wire_frame.get(),
+                    };
+                    active.set_next_frame(next_frame);
+                    let enc_slices = usize::from(active.slice_delivery());
+                    if inline_sender.video_sender.get().is_some() {
+                        // Match the already-spawned `video_send` thread's slice configuration.
+                        if inline_sender.delivery.blocks() == 0 && enc_slices > 0 {
+                            active.join_slices();
+                        }
+                    } else {
+                        inline_sender.update_slice_blocks(enc_slices);
+                    }
+                } else {
+                    inline_sender.update_slice_blocks(0);
+                }
+                (start, claims, inline_sender)
+            }
+        };
+        let mut recovery_packetizer = inline_sender.packetizer.clone();
         // The stream's size and rate. A client whose display changes can ask
         // for others mid-stream (0x5532); the encoder is rebuilt from this copy.
         // The host's `max_stream_resolution` cap shrinks only the coded picture.
@@ -261,6 +309,8 @@ impl SessionThread<'_> {
         // packet size and FEC choice it was found at.
         let mut fec_whole = ((usize::MAX, 0, false), 0);
         let mut fec_whole_due = Instant::now();
+        let mut vdd_eligible_since: Option<Instant> = None;
+        let mut promote_to_vdd = false;
 
         macro_rules! send_ctx {
             ($stream_period:expr, $cfg:expr) => {
@@ -333,6 +383,26 @@ impl SessionThread<'_> {
                     &inline_sender.link_watch,
                     webrtc_sender,
                 );
+                if vdd_return_eligible
+                    && switching.is_none()
+                    && backend == "idd-push"
+                    && vdd_direct::can_promote_to_vdd_direct(
+                        s,
+                        &runtime_config,
+                        &prepared,
+                        &output,
+                        &stream,
+                    )
+                {
+                    let now = Instant::now();
+                    let since = *vdd_eligible_since.get_or_insert(now);
+                    if now.saturating_duration_since(since) >= VDD_RETURN_HYSTERESIS {
+                        promote_to_vdd = true;
+                        break;
+                    }
+                } else {
+                    vdd_eligible_since = None;
+                }
             }
             // The client's display changed and it asked for another size or
             // rate (0x5532). Its latest request is applied here, between
@@ -805,7 +875,34 @@ impl SessionThread<'_> {
                 (stream.width, stream.height),
             );
         }
-        Ok(())
+        if promote_to_vdd && !s.stopping() && !h.stop.load(Ordering::Acquire) {
+            tracing::info!(
+                client = %s.launch.client.name,
+                %output,
+                "host fallback conditions cleared; promoting back to in-driver virtual display encode"
+            );
+            // Release host encoder and GPU resources before `spawn_session` drops `idd-push`.
+            *encoder = None;
+            drop(last_image);
+            drop(staging);
+            drop(enhancer);
+            drop(frame_warp);
+            return Ok(RunExit::PromoteToVddDirect(Box::new(FallbackState {
+                config: Configured {
+                    config_version,
+                    c: base_config,
+                    timer,
+                },
+                display: StreamDisplay { prepared, output },
+                media: RunMedia::Continued {
+                    start,
+                    claims,
+                    inline_sender: Box::new(inline_sender),
+                },
+                permanent: false,
+            })));
+        }
+        Ok(RunExit::Stopped)
     }
 }
 

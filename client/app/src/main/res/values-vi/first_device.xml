@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="report_problem">Báo cáo sự cố</string>
-    <string name="report_problem_summary">Chia sẻ báo cáo đã loại bỏ thông tin cá nhân.</string>
+    <string name="report_problem_summary">Chia sẻ báo cáo chẩn đoán đã xóa thông tin cá nhân.</string>
     <string name="report_problem_details">Chia sẻ báo cáo đã loại bỏ thông tin cá nhân.\nBạn chọn nơi gửi báo cáo.</string>
     <string name="report_problem_share">Chia sẻ báo cáo sự cố</string>
     <string name="report_problem_failed">Không thể chia sẻ báo cáo.\nHãy kiểm tra bộ nhớ và cài đặt một ứng dụng chia sẻ tệp.</string>
@@ -11,9 +11,9 @@
     <string name="crash_report_not_now">Để sau</string>
     <string name="stream_restore_help">Stream bị gián đoạn.\nMở danh sách ứng dụng của PC để tiếp tục.</string>
     <string name="stream_presets">Cấu hình sẵn</string>
-    <string name="stream_presets_help">Gốc stream ở độ phân giải và tần số quét của màn hình này, bật mọi cài đặt độ trễ.\nTV mượt dùng cùng độ phân giải và tần số quét, nhịp khung hình mượt nhất.\nWi-Fi / Đi xa stream ở hai phần ba độ phân giải đó với 60 fps, cho mạng yếu hơn.\nTiết kiệm pin giữ độ phân giải đó ở 30 fps.\nCấu hình riêng của PC vẫn được ưu tiên.</string>
-    <string name="summary_frame_pacing">“Độ trễ thấp nhất” hiện mọi khung hình ngay; “Cân bằng” và “Video mượt nhất” chờ màn hình làm mới để chuyển động đều hơn nhưng trễ hơn, giữ mọi khung hình còn trễ thêm, và “Nhịp khung hình của PC” hiện mỗi khung hình đúng lúc trò chơi đã vẽ, chậm vài mili giây. Khi PC căn khung hình theo màn hình của bạn, “Cân bằng” hiện một khung hình mỗi lần làm mới với hình ảnh đều khi luồng có cùng tốc độ với màn hình, trễ hơn “Độ trễ thấp nhất” khoảng một lần làm mới (25 so với 17 ms ở 120 Hz); chọn nó khi chuyển động bị giật ở tốc độ của màn hình, và “Độ trễ thấp nhất” nếu muốn trễ ít nhất.</string>
-    <string name="summary_language">Ngôn ngữ của các menu trong Nightjar.</string>
+    <string name="stream_presets_help">Gốc: độ phân giải và tần số quét màn hình với mặc định độ trễ thấp.\nTV mượt: độ phân giải và tần số quét màn hình tối ưu cho chuyển động mượt nhất.\nWi-Fi / Đi xa: 2/3 độ phân giải ở 60 FPS cho mạng yếu hơn.\nTiết kiệm pin: 2/3 độ phân giải ở 30 FPS.\nCài đặt ghi đè theo từng PC vẫn được ưu tiên.</string>
+    <string name="summary_frame_pacing">Độ trễ thấp nhất hiển thị khung hình ngay lập tức. Cân bằng và Mượt nhất chờ nhịp làm tươi màn hình để chuyển động đều hơn với độ trễ nhỉnh hơn chút.</string>
+    <string name="summary_language">Ngôn ngữ hiển thị cho menu Nightjar.</string>
     <string name="overlay_mode_help">Tắt sẽ ẩn lớp phủ. Thu gọn hiển thị một dòng: FPS đã kết xuất, thời gian khứ hồi mạng (RTT) và tỷ lệ mất khung hình, cạnh một chấm chuyển sang màu hổ phách hoặc đỏ khi stream gặp khó khăn. Thống kê hiển thị số đo stream trực tiếp. Gỡ lỗi bổ sung phân vị thời gian và chẩn đoán trình giải mã; cuộn để xem toàn bộ chi tiết. Bạn cũng có thể đổi từ Trung tâm điều khiển.</string>
     <string name="overlay_statistics">Thống kê</string>
     <string name="overlay_debug">Gỡ lỗi</string>

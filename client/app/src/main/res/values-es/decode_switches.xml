@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Acelerar la entrega de fotogramas</string>
-    <string name="summary_submit_hint">Para comparar. La indicación de rendimiento también cubre los hilos que alimentan al decodificador; eso redujo la latencia en un TCL TV. Déjalo activado.</string>
-    <string name="title_covering_decoder_size">Preparar el decodificador para plegar</string>
-    <string name="summary_covering_decoder_size">Para plegables: dimensiona el decodificador de antemano para la pantalla más grande, así el primer plegado o giro no requiere reiniciar el decodificador. Desactívalo de nuevo si el vídeo se detiene o muestra errores.</string>
-    <string name="title_codec_direct">Datos de vídeo directos al decodificador</string>
-    <string name="summary_codec_direct">Para solucionar problemas. Los fotogramas van directamente al decodificador, lo que ahorra una copia; déjalo activado y desactívalo solo si el vídeo se detiene o muestra errores en este dispositivo.</string>
-    <string name="title_receive_decode_priority">Prioridad de decodificador al recibir</string>
-    <string name="summary_receive_decode_priority">Activado por defecto. Con «Priorizar el tráfico de la transmisión» activado y los fotogramas yendo directamente al decodificador, el hilo que recibe el vídeo usa la prioridad del decodificador; desactívalo para comparar.</string>
+    <string name="title_submit_hint">Indicación de rendimiento de hilos del decodificador</string>
+    <string name="summary_submit_hint">Incluye los hilos de entrada del decodificador en las indicaciones de rendimiento de Android para reducir retrasos de entrega. Desactívalo solo para diagnóstico.</string>
+    <string name="title_covering_decoder_size">Dimensionar decodificador para plegables</string>
+    <string name="summary_covering_decoder_size">Asigna de inicio el decodificador al tamaño desplegado para que plegar o girar no reinicie el vídeo. Desactívalo si aparecen errores de vídeo.</string>
+    <string name="title_codec_direct">Entrada directa al decodificador</string>
+    <string name="summary_codec_direct">Diagnóstico: envía paquetes de vídeo directamente al decodificador sin copia adicional. Desactívalo solo si el vídeo se detiene o da errores.</string>
+    <string name="title_receive_decode_priority">Recepción de vídeo de alta prioridad</string>
+    <string name="summary_receive_decode_priority">Ejecuta el hilo de recepción de vídeo con prioridad de decodificador cuando la prioridad de transmisión y la entrada directa están activas. Desactívalo solo para diagnóstico.</string>
 </resources>

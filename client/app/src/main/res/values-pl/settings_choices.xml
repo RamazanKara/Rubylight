@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Obniżaj szybkość transmisji</string>
-    <string name="lower_bitrate_pc">Decyduje komputer</string>
-    <string name="lower_bitrate_lost">Obniżaj wcześniej</string>
-    <string name="lower_bitrate_keep">Nigdy: zachowaj moją szybkość transmisji</string>
-    <string name="summary_lower_bitrate">„Nigdy: zachowaj moją szybkość transmisji” może zawieszać lub rozbijać obraz na łączu, które jej nie uniesie, i działa tylko z komputerem, który przyjmuje zmiany szybkości transmisji; wybierz to, gdy obraz robi się miękki na łączu, które uniesie więcej. Domyślnie komputer obniża szybkość transmisji, gdy tracone są klatki, których nie da się naprawić, a potem ją podnosi; „Obniżaj wcześniej” robi to wcześniej, kosztem łagodniejszego obrazu.</string>
+    <string name="title_lower_bitrate">Adaptacyjna przepływność</string>
+    <string name="lower_bitrate_pc">Domyślne ustawienie komputera</string>
+    <string name="lower_bitrate_lost">Agresywna</string>
+    <string name="lower_bitrate_keep">Wyłączone (stała przepływność)</string>
+    <string name="summary_lower_bitrate">Wyłączone (stała przepływność) może zamrażać obraz w słabej sieci. Domyślne ustawienie komputera obniża przepływność przy utracie pakietów; Agresywna obniża ją wcześniej, aby zapobiec zacięciom.</string>
     <string name="title_back_button">Przycisk Wstecz</string>
     <string name="back_button_back">Wstecz</string>
     <string name="back_button_menu">Centrum sterowania</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">Co robi przycisk Wstecz kontrolera lub konsoli przenośnej: Wstecz trafia do komputera jako Wstecz, Centrum sterowania otwiera Centrum sterowania, Guide wysyła do komputera Guide (Home lub PS). Zostaw Wstecz, jeśli twoje gry używają tego przycisku.</string>
+    <string name="summary_back_button">Wybierz działanie przycisku Back/Select: wyślij Back do komputera, otwórz Centrum sterowania lub wyślij Guide (Home/PS).</string>
     <string name="settings_choice_off">Wyłączone</string>
     <string name="system_keys_always">Zawsze</string>
     <string name="system_keys_full_screen">Na pełnym ekranie</string>
-    <string name="summary_system_keys">Alt+Tab, klawisz Windows i podobne trafiają do komputera zamiast do tego urządzenia, tam gdzie Android na to pozwala; „Na pełnym ekranie” zostawia je tutaj, gdy strumień jest w oknie. Wybierz Wyłączone, aby te skróty działały na tym urządzeniu.</string>
+    <string name="summary_system_keys">Wysyłaj skróty systemowe jak Alt+Tab i klawisz Windows do komputera, gdy Android na to pozwala. Tylko na pełnym ekranie przechwytuje je wyłącznie w trybie pełnoekranowym.</string>
     <string name="roaming_not_metered">Oprócz danych komórkowych</string>
     <string name="roaming_any_network">Dowolna sieć</string>
-    <string name="summary_roaming">Gdy to urządzenie zmienia sieć, strumień przenosi się na nowy adres, zamiast czekać na stary; „Dowolna sieć” przenosi go też na dane komórkowe lub inną sieć z limitem, co zużywa dużo danych. Zostaw „Oprócz danych komórkowych”; wymaga obsługi przez komputer.</string>
+    <string name="summary_roaming">Utrzymuje strumień przy zmianie sieci zamiast go zrywać. Dowolna sieć przełącza również na dane komórkowe; wymaga wsparcia komputera.</string>
 </resources>

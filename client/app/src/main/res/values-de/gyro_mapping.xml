@@ -2,7 +2,7 @@
 <resources>
     <!-- Einstellungen › Steuerung › Gyroskop-Zuordnung (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Gyroskop-Zuordnung</string>
-    <string name="summary_gyro_mapping">Richtet das Zielen per Bewegung für jeden Controller richtig aus und legt seine Geschwindigkeit fest. Lass es auf Standard, außer das Zielen bewegt sich auf der falschen Achse oder dreht zu schnell oder zu langsam.</string>
+    <string name="summary_gyro_mapping">Passt Achsen und Empfindlichkeit der Bewegungssteuerung pro Controller an. Auf Standard belassen, außer Zielen geht falsch herum oder ist zu schnell/langsam.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">Gyroskop von %1$s</string>
     <string name="gyro_choice_standard">Standard</string>
@@ -36,7 +36,7 @@
 
     <!-- Einstellungen › Erweitert › Diagnose › Bewegungswerte anzeigen (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Bewegungswerte anzeigen</string>
-    <string name="summary_show_gyro_diagnostics">Zeigt die Bewegungswerte, die jeder Controller beim Streamen sendet, mit Schaltflächen zum Aufzeichnen und Teilen als CSV-Datei. Deckt die linke obere Ecke des Bildes ab. Lass es aus, außer das Zielen per Bewegung verhält sich falsch.</string>
+    <string name="summary_show_gyro_diagnostics">Blendet Live-Gyroskopwerte des Controllers mit CSV-Aufzeichnung oben links ein. Nur zur Fehlersuche bei Bewegungssteuerung aktivieren.</string>
     <string name="gyro_diag_title">Bewegungswerte</string>
     <string name="gyro_diag_waiting">Warte auf Controller-Bewegung…</string>
     <string name="gyro_diag_record">Aufzeichnen</string>

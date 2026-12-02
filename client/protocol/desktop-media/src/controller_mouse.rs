@@ -16,10 +16,13 @@ pub struct Mouse {
     step: u8,
 }
 
-fn movement(stick: (i16, i16)) -> (i16, i16) {
+fn movement(stick: (i16, i16), sensitivity_percent: u32) -> (i16, i16) {
     let (x, y) = (f32::from(stick.0) * 4.0 / 32766.0, f32::from(stick.1) * 4.0 / 32766.0);
-    let speed = x * x + y * y;
-    ((x * speed) as i16, (y * speed) as i16)
+    let clamped = nightjar_policy::controller::state_machine::clamp_mouse_sensitivity_percent(
+        if sensitivity_percent == 0 { 100 } else { sensitivity_percent as i32 },
+    );
+    let speed = (x * x + y * y) * (clamped as f32 / 100.0);
+    ((x * speed).round() as i16, (y * speed).round() as i16)
 }
 
 impl Mouse {
@@ -71,7 +74,7 @@ impl Mouse {
         changed
     }
 
-    pub fn tick(&mut self, report: Report, scrolling: AnalogScrolling, precision: bool, now: Instant, queue: &mut InputQueue) {
+    pub fn tick(&mut self, report: Report, scrolling: AnalogScrolling, precision: bool, sensitivity_percent: u32, now: Instant, queue: &mut InputQueue) {
         if !self.active || self.last_tick.is_some_and(|at| now.duration_since(at) < Duration::from_millis(50)) { return; }
         self.last_tick = Some(now);
         let (pointer, scroll) = match scrolling {
@@ -81,12 +84,12 @@ impl Mouse {
         };
         let step = if precision && self.buttons & button::X != 0 { i16::from(self.step.max(1)) } else { 0 };
         for stick in [Some(pointer), (scrolling == AnalogScrolling::Off).then_some(report.rs)].into_iter().flatten() {
-            let (mut x, mut y) = movement(stick);
+            let (mut x, mut y) = movement(stick, sensitivity_percent);
             if step != 0 { x = x.signum() * step; y = y.signum() * step; }
             if x != 0 || y != 0 { let _ = queue.send_mouse_move(x, -y); }
         }
         if let Some(stick) = scroll {
-            let (x, y) = movement(stick);
+            let (x, y) = movement(stick, 100);
             if x != 0 { let _ = queue.send_high_res_hscroll(x); }
             if y != 0 { let _ = queue.send_high_res_scroll(y); }
         }
@@ -222,9 +225,12 @@ mod tests {
 
     #[test]
     fn stick_response_and_precision_steps_match_android() {
-        assert_eq!(movement((0, 0)), (0, 0));
-        assert_eq!(movement((16383, 0)), (8, 0));
-        assert_eq!(movement((32766, -32766)), (128, -128));
+        assert_eq!(movement((0, 0), 100), (0, 0));
+        assert_eq!(movement((16383, 0), 100), (8, 0));
+        assert_eq!(movement((32766, -32766), 100), (128, -128));
+        assert_eq!(movement((32766, -32766), 50), (64, -64));
+        assert_eq!(movement((32766, -32766), 200), (256, -256));
+        assert_eq!(movement((32766, -32766), 0), (128, -128));
         let mut mouse = Mouse { active: true, ..Default::default() };
         let mut queue = InputQueue::new(&nightjar_core::control::HostCapabilities::default());
         let now = Instant::now();
@@ -233,9 +239,9 @@ mod tests {
             assert_eq!(mouse.step, expected);
             mouse.update(Report::default(), true, true, now, &mut queue);
         }
-        mouse.tick(Report { ls: (32766, 0), ..Default::default() }, AnalogScrolling::Right, false, now, &mut queue);
+        mouse.tick(Report { ls: (32766, 0), ..Default::default() }, AnalogScrolling::Right, false, 100, now, &mut queue);
         let queued = queue.len();
-        mouse.tick(Report { ls: (32766, 0), ..Default::default() }, AnalogScrolling::Right, false, now + Duration::from_millis(49), &mut queue);
+        mouse.tick(Report { ls: (32766, 0), ..Default::default() }, AnalogScrolling::Right, false, 100, now + Duration::from_millis(49), &mut queue);
         assert_eq!(queue.len(), queued);
     }
 }

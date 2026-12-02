@@ -7,7 +7,8 @@ use butterpollo_win_display::{
     display::{
         self, RenderAdapter,
         rubylight_vdd::{
-            self, MonitorStatus, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
+            self, EncodeCtlRequest, MonitorStatus, SetEncodeReply, SetEncodeRequest,
+            SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
         },
     },
     display_recovery::{self, RecoveryHooks},
@@ -127,6 +128,12 @@ impl VddControl for HostVddControl {
     }
     fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()> {
         self.0.clear_hardware_cursor(session_id, generation)
+    }
+    fn set_encode(&self, request: &SetEncodeRequest) -> Result<SetEncodeReply> {
+        self.0.set_encode(request)
+    }
+    fn encode_ctl(&self, request: &EncodeCtlRequest) -> Result<()> {
+        self.0.encode_ctl(request)
     }
 }
 

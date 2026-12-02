@@ -42,26 +42,69 @@ struct RtssChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_clamped: Option<BTreeMap<String, Option<u32>>>,
 }
+fn default_value(key: &str) -> u32 {
+    u32::from(key == "LimitDenominator")
+}
+
+fn values_match(
+    key: &str,
+    current: &BTreeMap<String, Option<u32>>,
+    expected: &BTreeMap<String, Option<u32>>,
+) -> bool {
+    let expected_val = match expected.get(key) {
+        Some(Some(val)) => *val,
+        Some(None) => default_value(key),
+        None => return false,
+    };
+    if matches!(key, "Limit" | "LimitDenominator") {
+        let cur_limit = current
+            .get("Limit")
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| default_value("Limit"));
+        let cur_denom = current
+            .get("LimitDenominator")
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| default_value("LimitDenominator"));
+        let exp_limit = expected
+            .get("Limit")
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| default_value("Limit"));
+        let exp_denom = expected
+            .get("LimitDenominator")
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| default_value("LimitDenominator"));
+        return rtss::equivalent_cap(cur_limit, cur_denom, exp_limit, exp_denom);
+    }
+    let current_val = current
+        .get(key)
+        .copied()
+        .flatten()
+        .unwrap_or_else(|| default_value(key));
+    current_val == expected_val
+}
+
 impl RtssChange {
     /// Whether the profile's `key` still holds a value this host wrote. A user's edit made
-    /// after it takes precedence.
+    /// after it takes precedence. Equivalent rational caps (`2997/25` vs `11988/100`) and
+    /// omitted RTSS defaults (`LimitDenominator=1`, `Limit=0`, `SyncLimiter=0`) still match.
     fn ours(&self, key: &str, current: &BTreeMap<String, Option<u32>>) -> bool {
-        current.get(key) == self.applied.get(key)
+        values_match(key, current, &self.applied)
             || self
                 .stood_down
                 .as_ref()
-                .and_then(|values| values.get(key))
-                .is_some_and(|value| current.get(key) == Some(value))
+                .is_some_and(|values| values_match(key, current, values))
             || self
                 .clamped
                 .as_ref()
-                .and_then(|values| values.get(key))
-                .is_some_and(|value| current.get(key) == Some(value))
+                .is_some_and(|values| values_match(key, current, values))
             || self
                 .previous_clamped
                 .as_ref()
-                .and_then(|values| values.get(key))
-                .is_some_and(|value| current.get(key) == Some(value))
+                .is_some_and(|values| values_match(key, current, values))
     }
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -83,6 +126,8 @@ struct State {
     message: String,
     /// The automatic cap [`follow_display`] takes off and puts back.
     follow: Option<Follow>,
+    /// Monotonic token for single-stream live retargeting (`retarget_rate`).
+    retarget_gen: u64,
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -410,6 +455,7 @@ impl Lease {
         state.rate = None;
         state.message.clear();
         state.follow = None;
+        state.retarget_gen = state.retarget_gen.wrapping_add(1);
         if let Err(error) = recover(directory) {
             state.active = "rtss".into();
             state.rate = None;
@@ -511,6 +557,7 @@ impl Drop for Lease {
             return;
         }
         state.follow = None;
+        state.retarget_gen = state.retarget_gen.wrapping_add(1);
         sync_flags(state);
         match restore(&state.directory, &mut state.process) {
             Ok(()) => {
@@ -525,6 +572,235 @@ impl Drop for Lease {
             }
         }
     }
+}
+/// Retarget an active single-stream RTSS frame limit after a live stream FPS or mode change.
+/// Runs asynchronously on a worker thread so the encode loop never stalls on RTSS IPC.
+pub fn retarget_rate(config: &Config, policy: &Policy) {
+    let clamp_on = queue_clamp_enabled(config);
+    let root = rtss::root(config);
+    let enabled = policy.enabled;
+    let provider = policy.provider;
+    let rate = policy.rate;
+    let sync_limiter = policy.sync_limiter;
+    let follows_display = policy.follows_display;
+    let generation = {
+        let mut state = state().lock().unwrap();
+        if state.users != 1
+            || state.follow.as_ref().is_some_and(|follow| follow.shared)
+            || (state.active != "rtss" && state.active != "none")
+        {
+            return;
+        }
+        if state.active == "rtss"
+            && enabled
+            && matches!(provider, Provider::Auto | Provider::Rtss)
+            && state.rate == Some(rate)
+            && state.follow.as_ref().is_none_or(|follow| {
+                !follow.standing_down
+                    && follow.clamped_rate.is_none()
+                    && follow.follows_display == follows_display
+            })
+        {
+            return;
+        }
+        state.retarget_gen = state.retarget_gen.wrapping_add(1);
+        state.retarget_gen
+    };
+    let spawned = std::thread::Builder::new()
+        .name("limiter-retarget".into())
+        .spawn(move || {
+            let mut guard = state().lock().unwrap();
+            let state = &mut *guard;
+            if state.users != 1
+                || state.retarget_gen != generation
+                || state.follow.as_ref().is_some_and(|follow| follow.shared)
+            {
+                return;
+            }
+            let use_rtss = enabled
+                && matches!(provider, Provider::Auto | Provider::Rtss)
+                && rtss::available(&root);
+            if state.active == "rtss" {
+                if !use_rtss {
+                    if let Err(error) = stand_down_for_retarget(&state.directory, &root) {
+                        tracing::warn!(error = %format!("{error:#}"), "RTSS frame limiter could not stand down after live mode change");
+                        return;
+                    }
+                    state.rate = None;
+                    if let Some(follow) = state.follow.as_mut() {
+                        follow.standing_down = true;
+                        follow.clamped_rate = None;
+                        follow.changing = false;
+                    }
+                    sync_flags(state);
+                    tracing::info!("RTSS frame limiter stood down after live mode change");
+                    return;
+                }
+                match apply_retarget_cap(&state.directory, &root, (rate, sync_limiter)) {
+                    Ok(unsupported) => {
+                        state.rate = Some(rate);
+                        state.message = if unsupported.is_empty() {
+                            String::new()
+                        } else {
+                            unconfirmed_message(&unsupported)
+                        };
+                        state.follow = (follows_display || clamp_on).then(|| Follow {
+                            id: next_follow(),
+                            root: root.clone(),
+                            rate,
+                            follows_display,
+                            standing_down: false,
+                            queue_clamp: clamp_on,
+                            clamped_rate: None,
+                            changing: false,
+                            failed: false,
+                            shared: false,
+                        });
+                        sync_flags(state);
+                        tracing::info!(
+                            rate = ?rate.rational(),
+                            sync_limiter,
+                            "RTSS frame limit retargeted after live FPS change"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            rate = ?rate.rational(),
+                            error = %format!("{error:#}"),
+                            "RTSS frame limiter could not retarget after live FPS change"
+                        );
+                    }
+                }
+            } else if state.active == "none" && use_rtss {
+                let Ok(mut journal) = load(&state.directory) else {
+                    return;
+                };
+                if journal.rtss.is_some() {
+                    return;
+                }
+                match apply_cap(
+                    &state.directory,
+                    &mut journal,
+                    &root,
+                    (rate, sync_limiter),
+                    &mut state.process,
+                ) {
+                    Ok(unsupported) => {
+                        state.active = "rtss".into();
+                        state.rate = Some(rate);
+                        state.message = if unsupported.is_empty() {
+                            String::new()
+                        } else {
+                            unconfirmed_message(&unsupported)
+                        };
+                        state.follow = (follows_display || clamp_on).then(|| Follow {
+                            id: next_follow(),
+                            root: root.clone(),
+                            rate,
+                            follows_display,
+                            standing_down: false,
+                            queue_clamp: clamp_on,
+                            clamped_rate: None,
+                            changing: false,
+                            failed: false,
+                            shared: false,
+                        });
+                        sync_flags(state);
+                        tracing::info!(
+                            rate = ?rate.rational(),
+                            sync_limiter,
+                            "RTSS frame limit applied after live FPS change"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            rate = ?rate.rational(),
+                            error = %format!("{error:#}"),
+                            "RTSS frame limiter could not be applied after live FPS change"
+                        );
+                        if journal.rtss.is_some() {
+                            let _ = restore(&state.directory, &mut state.process);
+                        }
+                    }
+                }
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "the frame limiter could not retarget: no thread");
+    }
+}
+fn apply_retarget_cap(
+    directory: &Path,
+    root: &Path,
+    (rate, sync_limiter): (Rate, u32),
+) -> Result<Vec<String>> {
+    let mut journal = load(directory)?;
+    let Some(change) = journal.rtss.as_mut().filter(|change| change.root == root) else {
+        bail!("the stream's frame limit is no longer in the recovery journal");
+    };
+    let current = rtss::properties(&rtss::read(root)?)?;
+    let (numerator, denominator) = rate.rational();
+    let wanted: BTreeMap<String, Option<u32>> = BTreeMap::from([
+        ("Limit".into(), Some(numerator)),
+        ("LimitDenominator".into(), Some(denominator)),
+        ("SyncLimiter".into(), Some(sync_limiter)),
+    ]);
+    if let Some(key) = wanted.keys().find(|key| !change.ours(key, &current)) {
+        bail!("RTSS's {key} was changed during the stream");
+    }
+    // Keep the previously live cap in `previous_clamped` until RTSS confirms the new cap so
+    // a crash or failed write mid-transition still recognizes both caps as host-owned.
+    change.previous_clamped = change
+        .clamped
+        .take()
+        .or_else(|| Some(change.applied.clone()));
+    change.applied = wanted.clone();
+    persist(directory, &journal)?;
+    let reply = rtss::apply(root, &wanted, Some(false))?;
+    if reply.flags & 4 != 0 {
+        bail!("RTSS did not confirm the requested rational frame limit");
+    }
+    let unsupported = confirmed(&wanted, &reply.values, true)
+        .map_err(|key| anyhow::anyhow!("RTSS did not confirm {key}"))?;
+    warn_unsupported(&unsupported);
+    if let Some(change) = journal.rtss.as_mut() {
+        let pruned = change.stood_down.take().is_some()
+            | change.clamped.take().is_some()
+            | change.previous_clamped.take().is_some();
+        if pruned {
+            let _ = persist(directory, &journal);
+        }
+    }
+    Ok(unsupported)
+}
+fn stand_down_for_retarget(directory: &Path, root: &Path) -> Result<()> {
+    let mut journal = load(directory)?;
+    let Some(change) = journal.rtss.as_mut().filter(|change| change.root == root) else {
+        bail!("the stream's frame limit is no longer in the recovery journal");
+    };
+    let current = rtss::properties(&rtss::read(root)?)?;
+    let wanted: BTreeMap<String, Option<u32>> = BTreeMap::from([
+        ("Limit".into(), Some(0)),
+        ("LimitDenominator".into(), Some(1)),
+    ]);
+    if let Some(key) = wanted.keys().find(|key| !change.ours(key, &current)) {
+        bail!("RTSS's {key} was changed during the stream");
+    }
+    if change.stood_down.is_none() {
+        change.stood_down = Some(wanted.clone());
+        persist(directory, &journal)?;
+    }
+    let reply = rtss::apply(root, &wanted, None)?;
+    let unsupported = confirmed(&wanted, &reply.values, false)
+        .map_err(|key| anyhow::anyhow!("RTSS did not confirm {key}"))?;
+    warn_unsupported(&unsupported);
+    if let Some(change) = journal.rtss.as_mut() {
+        let pruned = change.clamped.take().is_some() | change.previous_clamped.take().is_some();
+        if pruned {
+            let _ = persist(directory, &journal);
+        }
+    }
+    Ok(())
 }
 /// Journal RTSS's values as they are and give it a stream's cap. `process`: the RTSS this
 /// host started, if it had to.

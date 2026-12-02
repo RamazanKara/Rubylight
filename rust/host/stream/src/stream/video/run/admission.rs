@@ -155,8 +155,10 @@ pub(super) fn check_admission(
     // at once. Grid pacing serves it at the next slot.
     // A changed menu panel is encoded at once, like a recovery.
     menu.poll(&s.couch_menu, [stream.width, stream.height]);
-    let recovering =
-        menu.dirty || s.idr.load(Ordering::Acquire) || s.invalidation.lock().unwrap().is_some();
+    let recovering = menu.dirty
+        || s.idr.load(Ordering::Acquire)
+        || s.dvr.keyframe_pending()
+        || s.invalidation.lock().unwrap().is_some();
     // A still resend spends a claim's credit, so under arrival
     // pacing it waits as a claim would: on its slot grid a late
     // resend and an on-time one came closer than the spacing.
@@ -177,13 +179,16 @@ pub(super) fn check_admission(
     } else {
         Instant::now()
     };
-    if !rebuild_encoder
+    let is_repeat = last_image
+        .as_ref()
+        .is_some_and(|previous| std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)));
+    let encoder_busy = encoder.as_ref().is_some_and(|e| recovery.pending(e));
+    let busy_repeat =
+        encoder_backlog::defer_repeat_for_busy_encoder(is_repeat, recovering, encoder_busy);
+    let timed_repeat = is_repeat
         && (s.config.vrr_low_latency || rates.limit_static_rate || arrival_pacing)
-        && last_image
-            .as_ref()
-            .is_some_and(|previous| std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)))
-        && Instant::now() < reencode_at
-    {
+        && Instant::now() < reencode_at;
+    if !rebuild_encoder && (timed_repeat || busy_repeat) {
         AdmissionTrace::measure(admission_trace, AdmissionWait::Repeat, || -> Result<()> {
             if encoder.as_ref().is_some_and(|e| recovery.pending(e)) {
                 let output = recovery.collect(encoder, &s.launch.warnings, Instant::now)?;
@@ -197,7 +202,13 @@ pub(super) fn check_admission(
                 )?;
             }
             let now = Instant::now();
-            let cap = reencode_at.min(now + period);
+            let cap = if now < reencode_at {
+                reencode_at.min(now + period)
+            } else {
+                // Deferred only because the encoder already has a frame in flight: wake
+                // immediately on either a new capture or encoder output completion.
+                now + OUTPUT_EVENT_WATCHDOG.min(period)
+            };
             let (until, output) = if encoder.as_ref().is_some_and(|e| recovery.pending(e)) {
                 output_wait(encoder.as_ref(), now, cap)
             } else {

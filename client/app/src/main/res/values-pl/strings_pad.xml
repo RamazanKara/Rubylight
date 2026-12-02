@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">„Floating” ustawia środek gałki tam, gdzie dotknie kciuk, więc nie musisz w nią dokładnie trafiać. Wybierz „Fixed”, jeśli wolisz celować w narysowaną gałkę.</string>
+    <string name="title_list_osc_stick_mode">Zachowanie ekranowego drążka</string>
+    <string name="summary_list_osc_stick_mode">Pływający ustawia środek drążka w miejscu dotknięcia kciukiem. Stały trzyma drążek zakotwiczony w jednym miejscu.</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">Jak daleko musi przesunąć się kciuk, zanim gałka zareaguje. Zwiększ, jeśli spoczywający kciuk przesuwa kamerę lub postać; zmniejsz, aby celować dokładniej.</string>
+    <string name="title_seekbar_osc_stick_deadzone">Martwa strefa ekranowego drążka</string>
+    <string name="summary_seekbar_osc_stick_deadzone">Ruch kciuka ignorowany blisko środka drążka. Zwiększ, aby uniknąć przypadkowego przesuwania; zmniejsz dla precyzyjniejszego celowania.</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">Ukrywaj sterowanie ekranowe, gdy kontroler jest podłączony</string>
-    <string name="summary_osc_auto_hide">Zwalnia miejsce na ekranie, gdy chwycisz pada, i przywraca sterowanie po rozłączeniu. Zostaw włączone, chyba że używasz sterowania dotykowego i kontrolera naraz.</string>
+    <string name="title_osc_auto_hide">Automatycznie ukrywaj sterowanie ekranowe</string>
+    <string name="summary_osc_auto_hide">Automatycznie ukrywaj przyciski dotykowe po podłączeniu fizycznego kontrolera i pokazuj je ponownie po odłączeniu.</string>
     <string name="pad_edit_preset">Szablon</string>
     <string name="pad_edit_glyphs">Symbole przycisków</string>
     <string name="pad_pointer_touchpad">Touchpad wskaźnika</string>

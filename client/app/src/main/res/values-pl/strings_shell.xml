@@ -62,21 +62,21 @@
     <string name="host_update_failed">Aktualizacja na komputerze nie powiodła się.</string>
     <string name="host_update_old_version">Komputer wrócił z wersją %1$s; aktualizacja nie została zainstalowana.</string>
     <string name="settings_category_accessibility">Ułatwienia dostępu</string>
-    <string name="title_ui_scale">Rozmiar tekstu i przycisków</string>
-    <string name="summary_ui_scale">Powiększa lub pomniejsza menu Nightjar; strumień nie jest skalowany.</string>
+    <string name="title_ui_scale">Skala interfejsu</string>
+    <string name="summary_ui_scale">Skaluje tekst i przyciski menu bez wpływu na obraz strumienia.</string>
     <string name="title_high_contrast">Wysoki kontrast</string>
-    <string name="summary_high_contrast">Czarne powierzchnie, wyraźniejszy tekst i grubsze ramki fokusa.</string>
+    <string name="summary_high_contrast">Czysto czarne tło, wyższy kontrast tekstu i grubsze obramowania zaznaczenia.</string>
     <string name="title_reduce_motion">Ogranicz ruch</string>
-    <string name="summary_reduce_motion">Wyłącza przenikania, przesunięcia i powiększenia; „Zgodnie z systemem” używa ustawienia systemu.</string>
+    <string name="summary_reduce_motion">Wyłącz animacje i przejścia w menu lub użyj ustawienia systemowego.</string>
     <string name="reduce_motion_system">Zgodnie z systemem</string>
     <string name="reduce_motion_reduce">Ogranicz</string>
     <string name="reduce_motion_full">Pełny</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Układ interfejsu</string>
-    <string name="summary_ui_mode">„Automatyczny” dopasowuje się do urządzenia. Wybierz „TV” dla telefonu lub konsoli przenośnej podłączonych do telewizora: większe wiersze, z myślą o pilocie lub kontrolerze. „Przenośny” daje układ dotykowy.</string>
+    <string name="summary_ui_mode">Automatycznie dopasowuje się do urządzenia. Wybierz TV dla dużych rzędów pod kontroler na ekranach zewnętrznych lub Konsola przenośna dla układu dotykowego.</string>
     <string name="ui_mode_auto">Automatyczny</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Przenośny</string>
     <string name="title_control_center_scale">Rozmiar Centrum sterowania</string>
-    <string name="summary_control_center_scale">Zmniejsza lub powiększa Centrum sterowania podczas strumienia bez skalowania obrazu. Automatycznie podąża za ustawieniem Rozmiar tekstu i przycisków.</string>
+    <string name="summary_control_center_scale">Zmienia rozmiar Centrum sterowania w strumieniu bez skalowania obrazu gry. Automatycznie podąża za skalą interfejsu.</string>
 </resources>

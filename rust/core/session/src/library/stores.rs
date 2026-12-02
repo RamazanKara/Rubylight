@@ -214,6 +214,18 @@ pub fn ubisoft(id: &str, folder: &Path, name: &str) -> Result<Game> {
         }),
     ))
 }
+/// Trims trailing path separators from non-root GOG install folders so `/path="..."` never
+/// ends with a backslash that escapes the closing quote on Windows command lines.
+fn gog_path_arg(folder: &Path) -> String {
+    let text = folder.to_string_lossy();
+    let trimmed = text.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        text.into_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 pub fn gog(bytes: &[u8], folder: &Path, galaxy: Option<&Path>) -> Result<Option<Game>> {
     let record: Value = serde_json::from_slice(bytes)?;
     let id = record["gameId"]
@@ -252,7 +264,7 @@ pub fn gog(bytes: &[u8], folder: &Path, galaxy: Option<&Path>) -> Result<Option<
             program: galaxy.to_string_lossy().into_owned(),
             arguments: format!(
                 "/launchViaAutostart /gameId={id} /command=runGame /path=\"{}\"",
-                folder.display()
+                gog_path_arg(folder)
             ),
         }
     } else {
@@ -319,4 +331,31 @@ pub fn gog_registry(values: &BTreeMap<String, String>) -> Result<Option<Game>> {
         game.working_dir = working.into();
     }
     Ok(Some(game))
+}
+
+#[cfg(test)]
+mod gog_path_tests {
+    use super::*;
+
+    #[test]
+    fn gog_galaxy_launch_trims_trailing_backslash_on_non_root_install_folder() {
+        let info = br#"{
+            "gameId": "1207658924",
+            "name": "The Witcher 3",
+            "playTasks": [{ "isPrimary": true, "type": "FileTask", "path": "bin\\x64\\witcher3.exe" }]
+        }"#;
+        let galaxy = Path::new(r"C:\Program Files (x86)\GOG Galaxy\GalaxyClient.exe");
+        let game = gog(info, Path::new(r"C:\GOG Games\Witcher 3\"), Some(galaxy))
+            .unwrap()
+            .unwrap();
+        let Some(Launch::Program { arguments, .. }) = game.launch else {
+            panic!("expected Galaxy program launch");
+        };
+        assert_eq!(
+            arguments,
+            r#"/launchViaAutostart /gameId=1207658924 /command=runGame /path="C:\GOG Games\Witcher 3""#
+        );
+        // Root drive paths keep their separator.
+        assert_eq!(gog_path_arg(Path::new(r"C:\")), r"C:\");
+    }
 }

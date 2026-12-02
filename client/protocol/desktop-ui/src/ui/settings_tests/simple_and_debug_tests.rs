@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn display_arrangement_holds_virtual_display_and_a_pick_writes_both_keys() {
     use crate::config::HostDisplay;
-    let row = "Display arrangement";
+    let row = "PC display mode";
     // A pair the old rows could leave: shown as it streams, and left as it is until a pick.
     let saved = Settings { host_display: HostDisplay::Physical, virtual_display: true, ..Settings::default() };
     let mut f = settings_with(saved.clone());
@@ -28,7 +28,7 @@ fn display_arrangement_holds_virtual_display_and_a_pick_writes_both_keys() {
     f.settle();
     assert_eq!((f.l.settings.host_display, f.l.settings.virtual_display), (HostDisplay::Exclusive, true));
     click_value(&mut f, row, "Virtual display only");
-    click_last(&mut f, "The PC’s own setting");
+    click_last(&mut f, "Use PC setting");
     f.settle();
     assert_eq!((f.l.settings.host_display, f.l.settings.virtual_display), (HostDisplay::HostDefault, false));
     assert!(!shows(&f, "Virtual display"), "no row of its own: {:?}", f.drawn);
@@ -48,11 +48,11 @@ fn a_pc_without_display_modes_offers_only_the_virtual_display_switch() {
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
-    let row = "Display arrangement";
+    let row = "PC display mode";
     let note = "This PC doesn’t take display arrangements: it streams as shown here, not as Virtual display only";
-    assert_eq!(row_words(&f, row), ["The PC’s own setting"]);
+    assert_eq!(row_words(&f, row), ["Use PC setting"]);
     assert!(shows(&f, note), "the row says why: {:?}", f.drawn);
-    click_value(&mut f, row, "The PC’s own setting");
+    click_value(&mut f, row, "Use PC setting");
     assert!(shows(&f, "Virtual display") && !shows(&f, "Virtual display only"), "two choices: {:?}", f.drawn);
     click_last(&mut f, "Virtual display");
     f.settle();
@@ -75,7 +75,7 @@ fn a_layer_holding_one_key_of_a_row_keeps_it_alone_until_a_value_is_chosen() {
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
     f.settle();
-    let row = "Display arrangement";
+    let row = "PC display mode";
     assert!(row_words(&f, row).contains(&"Virtual display only"), "it streams the inherited arrangement: {:?}", row_words(&f, row));
     assert!(!f.l.edit_overrides.has(&["host_display"]), "drawing the page adds nothing to the PC's layer");
     assert!(f.l.edit_overrides.has(&["virtual_display"]));
@@ -98,10 +98,10 @@ fn an_arrangement_picked_on_a_pcs_page_leaves_its_virtual_display_switch_to_the_
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
-    let row = "Display arrangement";
+    let row = "PC display mode";
     // An arrangement: only host_display goes into the PC's settings, so Remote Monitor there keeps
     // following the main settings' switch, as before the merge.
-    click_value(&mut f, row, "The PC’s own setting");
+    click_value(&mut f, row, "Use PC setting");
     click_last(&mut f, "Extend");
     f.settle();
     assert_eq!(f.l.edit_settings.host_display, HostDisplay::Extended);
@@ -492,14 +492,14 @@ fn row_counts_at_defaults() {
 
 /// The main settings' rows at their defaults, every fold open, the new "Show debug settings" included.
 /// Each platform lists only the rows its build can use, so the number is its own: macOS has no
-/// "Group incoming video packets" and none of Linux' renderer, display output, video planes and
+/// "Batch incoming video packets" and none of Linux' renderer, display output, video planes and
 /// GPU power rows; Windows has rows of its own in their place.
 const ROWS_AT_DEFAULTS: usize = if cfg!(windows) {
-    104
-} else if cfg!(target_os = "macos") {
-    101
-} else {
     106
+} else if cfg!(target_os = "macos") {
+    103
+} else {
+    108
 };
 
 /// Debug is listed only with "Show debug settings", while one of its settings is changed, while it
@@ -521,12 +521,12 @@ fn debug_is_listed_on_request_or_while_a_debug_setting_is_changed() {
     // A search looks everywhere, Debug included.
     f.l.settings_view.query = "error correction".into();
     f.settle();
-    assert!(shows(&f, "Error correction") && rail_entries(&f).contains(&"Debug"), "{:?}", f.drawn);
+    assert!(shows(&f, "Error correction (FEC)") && rail_entries(&f).contains(&"Debug"), "{:?}", f.drawn);
     // A link that leads into it keeps it listed while it shows.
     f.l.settings_view.query.clear();
     f.l.settings_view.section = "Debug";
     f.settle();
-    assert!(rail_entries(&f).contains(&"Debug") && shows(&f, "Error correction"));
+    assert!(rail_entries(&f).contains(&"Debug") && shows(&f, "Error correction (FEC)"));
 }
 
 /// A PC's settings list Debug by the same rule, and while the PC sets one of its settings.
@@ -567,8 +567,8 @@ fn show_debug_settings_is_an_app_row_and_its_value_is_kept() {
 fn rows_another_layer_can_make_act_stay_with_their_reason() {
     type Change = fn(&mut Settings);
     let rows: [(&str, &str, &str, Change); 5] = [
-        ("Video", "Minimum resolution", "Not used without Automatic quality", |s| s.adaptive_quality = crate::config::QualityMode::Motion),
-        ("Video", "Minimum frame rate", "Not used without Automatic quality", |s| s.adaptive_quality = crate::config::QualityMode::Motion),
+        ("Video", "Minimum resolution", "Not used without Adaptive quality", |s| s.adaptive_quality = crate::config::QualityMode::Motion),
+        ("Video", "Minimum frame rate", "Not used without Adaptive quality", |s| s.adaptive_quality = crate::config::QualityMode::Motion),
         ("Display & image", "Upscaling sharpness", "Not used with Bilinear", |s| s.upscaling = crate::config::Upscaling::Fsr1),
         ("Streaming", "Overlay position", "Not used without Performance overlay", |s| s.overlay = true),
         ("Streaming", "Second screen resolution", "Not used without Dual screen mode", |s| s.dual_screen = true),

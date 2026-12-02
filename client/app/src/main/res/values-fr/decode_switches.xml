@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Accélérer la remise des images</string>
-    <string name="summary_submit_hint">Pour comparer. L’indication de performances couvre aussi les threads qui alimentent le décodeur, ce qui a réduit le délai sur un TCL TV. Laissez-le activé.</string>
-    <string name="title_covering_decoder_size">Préparer le décodeur au pliage</string>
-    <string name="summary_covering_decoder_size">Pour les appareils pliables : dimensionne d’emblée le décodeur pour le plus grand écran, pour que le premier pliage ou la première rotation ne redémarre pas le décodeur. Désactivez-le à nouveau si la vidéo s’arrête ou affiche des erreurs.</string>
-    <string name="title_codec_direct">Données vidéo directes au décodeur</string>
-    <string name="summary_codec_direct">Pour le dépannage. Les images vont directement dans le décodeur, ce qui économise une copie ; laissez-le activé et ne le désactivez que si la vidéo s’arrête ou affiche des erreurs sur cet appareil.</string>
-    <string name="title_receive_decode_priority">Priorité du décodeur à la réception</string>
-    <string name="summary_receive_decode_priority">Activé par défaut. Avec « Prioriser le trafic du stream » activé et les images envoyées directement au décodeur, le thread qui reçoit la vidéo tourne à la priorité du décodeur ; désactivez-le pour comparer.</string>
+    <string name="title_submit_hint">Indice de performance des threads du décodeur</string>
+    <string name="summary_submit_hint">Inclut les threads d’entrée du décodeur dans les indices de performance d’Android pour réduire le délai de transfert. Désactivez uniquement pour le dépannage.</string>
+    <string name="title_covering_decoder_size">Pré-dimensionner le décodeur pour écrans pliables</string>
+    <string name="summary_covering_decoder_size">Alloue dès le départ le décodeur à la taille dépliée afin que plier ou tourner l’appareil ne redémarre pas la vidéo. Désactivez en cas d’erreur vidéo.</string>
+    <string name="title_codec_direct">Entrée directe du décodeur</string>
+    <string name="summary_codec_direct">Dépannage : envoie les paquets vidéo directement au décodeur sans copie supplémentaire. Désactivez uniquement si la vidéo s’arrête ou renvoie des erreurs.</string>
+    <string name="title_receive_decode_priority">Réception vidéo haute priorité</string>
+    <string name="summary_receive_decode_priority">Exécute le thread de réception vidéo à la priorité du décodeur lorsque la priorité du flux et l’entrée directe sont actives. Désactivez uniquement pour le dépannage.</string>
 </resources>

@@ -52,7 +52,7 @@ final class MediaCodecVulkanHelper {
     volatile boolean frameWarp;
     private boolean frameWarpNoticeShown;
     // The decoder's presentation time per output buffer index, for the GLES presenter's Frame Warp.
-    private long[] frameWarpOutputPtsUs = new long[16];
+    private volatile long[] frameWarpOutputPtsUs = new long[16];
     private final Hdr10PlusSei.Scratch hdr10PlusScratch = new Hdr10PlusSei.Scratch();
     boolean packingFailed;
 
@@ -523,10 +523,14 @@ final class MediaCodecVulkanHelper {
 
     void recordFrameWarpPts(int index, long ptsUs) {
         if (frameWarp && index >= 0) {
-            if (index >= frameWarpOutputPtsUs.length) {
-                frameWarpOutputPtsUs = Arrays.copyOf(frameWarpOutputPtsUs, index + 16);
+            long[] pts = frameWarpOutputPtsUs;
+            if (index >= pts.length) {
+                long[] grown = Arrays.copyOf(pts, index + 16);
+                grown[index] = ptsUs;
+                frameWarpOutputPtsUs = grown;
+            } else {
+                pts[index] = ptsUs;
             }
-            frameWarpOutputPtsUs[index] = ptsUs;
         }
     }
 

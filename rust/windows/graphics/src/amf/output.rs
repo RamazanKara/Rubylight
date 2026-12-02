@@ -271,45 +271,76 @@ impl Encoder {
                 }
                 return Ok(false);
             }
-            let (code, data, more) = match &self.output_thread {
+            let (queued, more) = match &self.output_thread {
                 // Its queue answers at once; empty, it reads as a query that
                 // found nothing.
-                Some(thread) => thread.next_with_more(),
+                Some(thread) => thread.next_output_with_more(),
                 None => {
                     let mut data = ptr::null_mut();
                     let code = timed("AMF QueryOutput", || {
                         ((*(*self.component).pVtbl).QueryOutput.unwrap())(self.component, &mut data)
                     });
-                    (code, data, false)
+                    (output_thread::QueuedOutput::Raw(code, data as usize), false)
                 }
             };
-            self.last_query = Some(code);
-            if code == AMF_RESULT_AMF_REPEAT
-                || code == AMF_RESULT_AMF_EOF
-                || code == AMF_RESULT_AMF_NEED_MORE_INPUT
-            {
-                // A late caller does not mean the GPU stopped producing.
-                // Query first, preserving ready pictures and their timestamps;
-                // only an empty query can retire an unanswered submission.
-                self.expire_unreturned();
-                return Ok(more);
-            }
-            check(code)?;
-            if data.is_null() {
-                self.expire_unreturned();
-                return Ok(more);
-            }
-            let buffer = data as *mut AMFBuffer;
-            let pts = ((*(*data).pVtbl).GetPts.unwrap())(data);
-            if self.unit_log.is_some() && self.log_unit(buffer, pts) {
-                return Ok(more);
-            }
-            // In slice output mode a frame stays in flight until its last unit.
-            let kind = if self.slice_blocks > 0 {
-                Self::buffer_kind(self.codec, buffer)
-            } else {
-                None
+            let (pts, kind, picture_type, mut extracted_bytes, raw_buffer) = match queued {
+                output_thread::QueuedOutput::Extracted(ex) => {
+                    self.last_query = Some(AMF_RESULT_AMF_OK);
+                    (
+                        ex.pts,
+                        ex.kind,
+                        ex.picture_type,
+                        Some(ex.bytes),
+                        ptr::null_mut(),
+                    )
+                }
+                output_thread::QueuedOutput::Raw(code, data_addr) => {
+                    let data = data_addr as *mut AMFData;
+                    self.last_query = Some(code);
+                    if code == AMF_RESULT_AMF_REPEAT
+                        || code == AMF_RESULT_AMF_EOF
+                        || code == AMF_RESULT_AMF_NEED_MORE_INPUT
+                    {
+                        // A late caller does not mean the GPU stopped producing.
+                        // Query first, preserving ready pictures and their timestamps;
+                        // only an empty query can retire an unanswered submission.
+                        self.expire_unreturned();
+                        return Ok(more);
+                    }
+                    check(code)?;
+                    if data.is_null() {
+                        self.expire_unreturned();
+                        return Ok(more);
+                    }
+                    let buffer = data as *mut AMFBuffer;
+                    let pts = ((*(*data).pVtbl).GetPts.unwrap())(data);
+                    if self.unit_log.is_some() && self.log_unit(buffer, pts) {
+                        return Ok(more);
+                    }
+                    let kind = if self.slice_blocks > 0 {
+                        output_thread::read_buffer_kind(self.codec, buffer)
+                    } else {
+                        None
+                    };
+                    let v = &*(*buffer).pVtbl;
+                    let mut picture: AMFVariantStruct = std::mem::zeroed();
+                    let prop = match self.codec {
+                        0 => "OutputDataType",
+                        1 => "HevcOutputDataType",
+                        _ => "Av1OutputFrameType",
+                    };
+                    let _ =
+                        (v.GetProperty.unwrap())(buffer, static_wide(prop).as_ptr(), &mut picture);
+                    self.focus_feedback(buffer, pts, kind != Some(1));
+                    let picture_type = if picture.type_ == AMF_VARIANT_TYPE_AMF_VARIANT_INT64 {
+                        Some(picture.__bindgen_anon_1.int64Value)
+                    } else {
+                        None
+                    };
+                    (pts, kind, picture_type, None, buffer)
+                }
             };
+            // In slice output mode a frame stays in flight until its last unit.
             let last = kind != Some(1);
             let (submission, finished, newest) = match_in_flight(
                 &mut self.in_flight,
@@ -352,25 +383,23 @@ impl Encoder {
             let reencoded = submission.as_ref().is_some_and(|s| s.reencoded);
             let after_invalidation = submission.is_some_and(|s| s.after_invalidation);
             let skipped = submission.map_or(0, |s| s.skipped);
-            let v = &*(*buffer).pVtbl;
-            let size = (v.GetSize.unwrap())(buffer);
-            let raw = (v.GetNative.unwrap())(buffer) as *const u8;
-            let mut picture: AMFVariantStruct = std::mem::zeroed();
-            let prop = match self.codec {
-                0 => "OutputDataType",
-                1 => "HevcOutputDataType",
-                _ => "Av1OutputFrameType",
+            let release_raw = |raw_buffer: *mut AMFBuffer| {
+                if !raw_buffer.is_null() {
+                    let v = &*(*raw_buffer).pVtbl;
+                    (v.Release.unwrap())(raw_buffer);
+                }
             };
-            let _ = (v.GetProperty.unwrap())(buffer, static_wide(prop).as_ptr(), &mut picture);
-            self.focus_feedback(buffer, pts, last);
-            if size > 64 * 1024 * 1024 || raw.is_null() {
-                (v.Release.unwrap())(buffer);
-                bail!("invalid AMF output buffer");
-            }
-            let picture_type = if picture.type_ == AMF_VARIANT_TYPE_AMF_VARIANT_INT64 {
-                Some(picture.__bindgen_anon_1.int64Value)
+            let (raw_slice_ptr, size) = if let Some(ref bytes) = extracted_bytes {
+                (bytes.as_ptr(), bytes.len())
             } else {
-                None
+                let v = &*(*raw_buffer).pVtbl;
+                let size = (v.GetSize.unwrap())(raw_buffer);
+                let raw = (v.GetNative.unwrap())(raw_buffer) as *const u8;
+                if size > 64 * 1024 * 1024 || raw.is_null() {
+                    release_raw(raw_buffer);
+                    bail!("invalid AMF output buffer");
+                }
+                (raw, size)
             };
             let idr = output_is_idr(picture_type, requested_idr);
             if idr && !requested_idr {
@@ -388,7 +417,10 @@ impl Encoder {
             }) {
                 match self.reencode_as_idr(cut) {
                     Ok(()) => {
-                        (v.Release.unwrap())(buffer);
+                        release_raw(raw_buffer);
+                        if let Some(bytes) = extracted_bytes.take() {
+                            crate::frame_pool::give(bytes);
+                        }
                         // poll() asks again at once, for the keyframe.
                         self.unit_held = true;
                         return Ok(more);
@@ -405,11 +437,14 @@ impl Encoder {
             }
             let Some(sent) = self.repaired(
                 pts,
-                std::slice::from_raw_parts(raw, size),
+                std::slice::from_raw_parts(raw_slice_ptr, size),
                 skipped,
                 idr && requested_idr,
             ) else {
-                (v.Release.unwrap())(buffer);
+                release_raw(raw_buffer);
+                if let Some(bytes) = extracted_bytes.take() {
+                    crate::frame_pool::give(bytes);
+                }
                 if self.slice_blocks > 0 {
                     self.units.forget(pts);
                 }
@@ -464,7 +499,10 @@ impl Encoder {
                         streamed: streamable,
                         idr,
                     });
-                (v.Release.unwrap())(buffer);
+                release_raw(raw_buffer);
+                if let Some(bytes) = extracted_bytes.take() {
+                    crate::frame_pool::give(bytes);
+                }
                 // Whether a frame is a keyframe is read from its first slice.
                 // If a later one says otherwise, that assumption is wrong for
                 // this driver: say so, once, rather than stream a keyframe.
@@ -530,11 +568,16 @@ impl Encoder {
                 });
                 return Ok(more);
             }
-            // The sender outlives this AMF buffer reference. Own the compressed
-            // bytes before Release makes its native storage available for reuse:
-            // borrowed frames copy linearly with dynamic metadata already in
-            // place; rewritten frames already own a pooled buffer with headroom.
-            // H.264 carries no dynamic metadata (`dynamic::wanted`).
+            // Move the already-extracted pooled buffer directly when header repair
+            // left the bytes untouched, avoiding a second copy on the session thread.
+            let sent = match (sent, extracted_bytes.take()) {
+                (std::borrow::Cow::Borrowed(_), Some(owned)) => std::borrow::Cow::Owned(owned),
+                (std::borrow::Cow::Owned(rewritten), Some(unused)) => {
+                    crate::frame_pool::give(unused);
+                    std::borrow::Cow::Owned(rewritten)
+                }
+                (sent, None) => sent,
+            };
             let (bytes, frame_cap_bytes) = if self.codec == 0 && idr && self.references.enabled() {
                 let mut recovered = crate::frame_pool::take(sent.len());
                 butterpollo_media_policy::bitstream::h264_reference_recovery_into(
@@ -554,7 +597,7 @@ impl Encoder {
                     idr,
                 )
             };
-            (v.Release.unwrap())(buffer);
+            release_raw(raw_buffer);
             self.frame_completed(timing, !bytes.is_empty());
             output.push(Encoded {
                 framing: None,
@@ -589,21 +632,8 @@ impl Encoder {
     /// # Safety
     /// `buffer` is a live AMF buffer.
     unsafe fn buffer_kind(codec: u8, buffer: *mut AMFBuffer) -> Option<i64> {
-        // SAFETY: The caller passes the live buffer; the property storage is
-        // initialized and only an INT64 tag is read.
-        unsafe {
-            let v = &*(*buffer).pVtbl;
-            let name = match codec {
-                0 => "OutputBufferType",
-                1 => "HevcOutputBufferType",
-                _ => "AV1OutputBufferType",
-            };
-            let mut value: AMFVariantStruct = std::mem::zeroed();
-            ((v.GetProperty.unwrap())(buffer, static_wide(name).as_ptr(), &mut value)
-                == AMF_RESULT_AMF_OK
-                && value.type_ == AMF_VARIANT_TYPE_AMF_VARIANT_INT64)
-                .then_some(value.__bindgen_anon_1.int64Value)
-        }
+        // SAFETY: Caller guarantees `buffer` is a live AMFBuffer.
+        unsafe { output_thread::read_buffer_kind(codec, buffer) }
     }
     /// The backlog learns from every frame AMF finishes.
     fn frame_completed(&mut self, timing: Option<(Instant, Duration)>, produced: bool) {

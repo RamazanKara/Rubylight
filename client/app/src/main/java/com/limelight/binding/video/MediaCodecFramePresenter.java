@@ -2,6 +2,7 @@ package com.limelight.binding.video;
 
 import android.media.MediaCodec;
 import android.media.MediaCodec.BufferInfo;
+import android.media.MediaFormat;
 import android.os.Build;
 import android.os.SystemClock;
 
@@ -71,6 +72,11 @@ final class MediaCodecFramePresenter {
 
     private static int queueDepth(int framesIn, int framesOut, int base) {
         return Math.max(0, framesIn - framesOut - base);
+    }
+
+    private int dequeueOutputNonBlocking(BufferInfo info) {
+        return r.asyncMode.isActive() ? r.asyncMode.pollPendingOutput(info) :
+                r.videoDecoder.dequeueOutputBuffer(info, 0);
     }
 
     private PacingPolicyCache pacingPolicy() {
@@ -148,8 +154,12 @@ final class MediaCodecFramePresenter {
     }
 
     void onOutputFormatChanged() {
+        onOutputFormatChanged(r.videoDecoder.getOutputFormat());
+    }
+
+    void onOutputFormatChanged(MediaFormat format) {
         LimeLog.info("Output format changed");
-        r.outputFormat = r.videoDecoder.getOutputFormat();
+        r.outputFormat = format;
         LimeLog.info("New output format: " + r.outputFormat);
         r.vulkanHelper.checkUpscalingOutputFormat();
         checkFullRangeOutputFormat();
@@ -272,7 +282,7 @@ final class MediaCodecFramePresenter {
                         r.elapsedNs() - outputDrainStartNs,
                         r.streamFrameRateMilliHz) &&
                 wantsCatchUp(lastIndex, drained, scheduled) &&
-                (outIndex = r.videoDecoder.dequeueOutputBuffer(info, 0)) >= 0) {
+                (outIndex = dequeueOutputNonBlocking(info)) >= 0) {
             noteDecoderOutput(outIndex, info.presentationTimeUs, r.nowNs());
             r.frameLatencyStats.onOutputDropped(lastIndex, catchUpReason, r.nowNs(), reportsRenderTimes());
             r.videoDecoder.releaseOutputBuffer(lastIndex, false);
@@ -295,12 +305,8 @@ final class MediaCodecFramePresenter {
         // Capture debt.shouldDrop() at most once per frame instead of re-crossing JNI up to 3 times.
         int debtShouldDropState = -1;
         if (canRecoverDebt) {
-            long refreshNs;
-            boolean adaptive;
-            synchronized (r.vsyncMonitor) {
-                refreshNs = r.vsyncIntervalNs;
-                adaptive = r.prefs.vrr || r.vsyncPacer.adaptiveInUse();
-            }
+            long refreshNs = r.vsyncIntervalNs;
+            boolean adaptive = r.prefs.vrr || r.vsyncPacer.adaptiveInUse();
             if (!adaptive) {
                 int depth = queueDepth(r.numFramesIn, r.numFramesOut, r.decoderDepthBase);
                 PacingCadenceGuard.Action guardAction = cadenceGuard.evaluateResidency(
@@ -335,7 +341,12 @@ final class MediaCodecFramePresenter {
                     return outIndex;
                 }
                 if (depth >= 1) {
-                    int newer = r.videoDecoder.dequeueOutputBuffer(info, DecoderQueuePolicy.Debt.WAIT_US);
+                    // In async mode, check already-coalesced outputs without blocking callbackThread.
+                    // Never call onNoNewer() on a zero-wait async check, or debt gets falsely baked
+                    // into the baseline instead of waiting for a coalesced recovery window.
+                    boolean async = r.asyncMode.isActive();
+                    int newer = async ? r.asyncMode.pollPendingOutput(info) :
+                            r.videoDecoder.dequeueOutputBuffer(info, DecoderQueuePolicy.Debt.WAIT_US);
                     if (newer >= 0) {
                         long nowNs = r.nowNs();
                         noteDecoderOutput(newer, info.presentationTimeUs, nowNs);
@@ -349,7 +360,7 @@ final class MediaCodecFramePresenter {
                         noteDebt(lastIndex);
                     } else if (newer == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         outIndex = newer;
-                    } else {
+                    } else if (!async) {
                         r.debt.onNoNewer();
                         logDebtEvent();
                     }
@@ -398,18 +409,14 @@ final class MediaCodecFramePresenter {
         // now is when it was ready in either mode, not when it is shown.
         r.vsyncPacer.reportPhaseSlack(r.nowNs());
 
-        if (shown) r.activeWindowVideoStats.totalFramesRendered++;
+        if (shown) r.noteFrameRendered();
         return outIndex;
     }
 
     boolean displayQueueDropDue(long nowNs) {
         if (!r.prefs.displayQueueRecovery) return false;
-        long refreshNs;
-        boolean arr;
-        synchronized (r.vsyncMonitor) {
-            refreshNs = r.vsyncIntervalNs;
-            arr = r.vsyncPacer.adaptiveInUse();
-        }
+        long refreshNs = r.vsyncIntervalNs;
+        boolean arr = r.vsyncPacer.adaptiveInUse();
         boolean settingOn = r.prefs.displayQueueRecovery;
         boolean latencyOrBalanced = r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_MIN_LATENCY ||
                 r.prefs.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED;

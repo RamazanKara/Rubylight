@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">Orientacja</string>
-    <string name="summary_stream_orientation">W którą stronę strumień może się obracać. „Automatyczna” trzyma telefony w poziomie i pozwala obracać tablety; „Poziomo”, „Poziomo (odwrócone)” i „Pionowo” blokują orientację; „Obracaj z urządzeniem” podąża za urządzeniem. Poziomo (obie strony) obraca się razem z telefonem, nawet gdy obrót jest zablokowany.</string>
+    <string name="summary_stream_orientation">Steruje obrotem ekranu podczas strumienia. Automatycznie blokuje telefony w poziomie i pozwala na obrót na tabletach.</string>
     <string-array name="stream_orientation_names">
         <item>Automatyczna</item>
         <item>Poziomo</item>

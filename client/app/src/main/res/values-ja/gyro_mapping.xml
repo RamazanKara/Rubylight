@@ -2,7 +2,7 @@
 <resources>
     <!-- 設定 › コントロール › ジャイロの割り当て (GyroProfileEditor) -->
     <string name="title_gyro_mapping">ジャイロの割り当て</string>
-    <string name="summary_gyro_mapping">モーションによる照準を正しい向きにし、速さを設定します（コントローラごと）。照準が違う軸に動く場合や、速すぎる・遅すぎる場合以外は標準のままにしてください。</string>
+    <string name="summary_gyro_mapping">コントローラーごとにモーションエイムの軸と感度を調整します。向きが逆だったり速すぎ・遅すぎなければ「標準」のままにしてください。</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">%1$s のジャイロ</string>
     <string name="gyro_choice_standard">標準</string>
@@ -36,7 +36,7 @@
 
     <!-- 設定 › 詳細 › 診断 › モーションの値を表示 (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">モーションの値を表示</string>
-    <string name="summary_show_gyro_diagnostics">ストリーム中に各コントローラが送るモーションの値を表示し、記録して CSV ファイルとして共有するボタンがあります。画面の左上に重なります。モーションの照準に問題がある場合以外はオフのままにしてください。</string>
+    <string name="summary_show_gyro_diagnostics">左上にコントローラーのジャイロ測定値と CSV 記録をオーバーレイ表示します。モーションエイムのトラブルシューティング時のみオンにしてください。</string>
     <string name="gyro_diag_title">モーションの値</string>
     <string name="gyro_diag_waiting">コントローラの動きを待っています…</string>
     <string name="gyro_diag_record">記録</string>

@@ -3,7 +3,7 @@
     <!-- Named profiles (Settings → Video → Profiles) -->
     <string name="profiles_title">プロファイル</string>
     <string name="profiles_subtitle">プロファイル</string>
-    <string name="profiles_summary_none">なし：ストリームはメイン設定を使用します</string>
+    <string name="profiles_summary_none">なし（メイン設定を使用）</string>
     <string name="profiles_summary_in_use">使用中：%1$s</string>
     <string name="profiles_summary_auto">ストリーム開始時にネットワークで選択</string>
     <string name="profiles_section_list">マイプロファイル</string>
@@ -60,13 +60,13 @@
     <string name="profiles_location_continue">続行</string>
     <string name="profiles_location_denied">位置情報へのアクセスがないため、すべての Wi-Fi がその他の Wi-Fi として扱われます。後から Android のアプリ設定で許可できます。</string>
     <string name="profiles_wifi_unreadable">Wi-Fi の名前を読み取れません。このデバイスが Wi-Fi に接続され、位置情報がオンになっていることを確認するか、名前を入力してください。</string>
-    <string name="profiles_order">ストリーム開始時、各値は次の順で最初に設定されているものが使われます：このゲーム、この PC、プロファイル、メイン設定。モバイルデータでは、さらに「モバイルデータのビットレート」でビットレートが制限されます。変更は実行中のストリームには適用されません。</string>
+    <string name="profiles_order">設定は「ゲーム → PC → プロファイル → 基本設定」の順に適用されます。モバイルデータ時は「モバイルデータ時のビットレート上限」が上限になります。変更は次のストリームから反映されます。</string>
     <string name="profiles_order_no_mobile">ストリーム開始時、各値は次の順で最初に設定されているものが使われます：このゲーム、この PC、プロファイル、メイン設定。変更は実行中のストリームには適用されません。</string>
     <string name="profiles_privacy">自宅の Wi-Fi の名前はこのデバイス内にとどまり、送信や記録されることはありません。</string>
 
     <!-- Bitrate on mobile data (Settings → Video) -->
-    <string name="title_mobile_bitrate">モバイルデータのビットレート</string>
-    <string name="summary_mobile_bitrate">モバイルデータや、スマートフォンのテザリングなどの従量制ネットワークでストリームが使う最大ビットレートです。データ使用量は減りますが、映像はややぼやけます。「オフ」ではどのネットワークでも同じビットレートを使います。</string>
+    <string name="title_mobile_bitrate">モバイルデータ時のビットレート上限</string>
+    <string name="summary_mobile_bitrate">データ通信量を抑えるため、モバイルデータや従量制ホットスポットで使用する最大ビットレートです。オフにするとすべてのネットワークで通常のビットレートを使用します。</string>
     <string name="mobile_bitrate_off">オフ</string>
 
     <!-- Stream values of a profile or a game (the PC settings screen in another mode) -->

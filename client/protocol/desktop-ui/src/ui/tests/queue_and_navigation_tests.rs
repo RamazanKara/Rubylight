@@ -469,8 +469,8 @@ fn settings_show_a_sections_main_rows_then_a_counted_fold() {
     let mut f = Frames::new(record("PC", true, false), Reach::Online);
     f.size = vec2(1280.0, 12000.0);
     video_settings(&mut f);
-    assert!(shows(&f, "HDR") && !shows(&f, "Lower bitrate") && !shows(&f, "Automatic quality"), "{:?}", f.drawn);
-    assert!(!shows(&f, "Recover interrupted streams") && !shows(&f, "Fine-tuning"), "one section at a time, no catch-all group");
+    assert!(shows(&f, "HDR") && !shows(&f, "Adaptive bitrate") && !shows(&f, "Adaptive quality"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Auto-reconnect") && !shows(&f, "Fine-tuning"), "one section at a time, no catch-all group");
     let fold = |f: &Frames| f.drawn.iter().find(|t| (t.starts_with("More ") || t.starts_with("Fewer ")) && *t != "More settings").cloned();
     let id = f.hosts.list[0].id;
     for screen in [Screen::Settings, Screen::HostSettings(id)] {
@@ -506,7 +506,7 @@ fn settings_show_a_sections_main_rows_then_a_counted_fold() {
     f.l.settings_view.section = "Streaming";
     f.l.edit_overrides.capture(&Settings { client_roaming: false, ..Settings::default() }, &["client_roaming"]);
     f.settle();
-    assert!(shows(&f, "Keep streaming when the network changes") && shows(&f, "Dual screen mode"), "{:?}", f.drawn);
+    assert!(shows(&f, "Seamless network roaming") && shows(&f, "Dual screen mode"), "{:?}", f.drawn);
 }
 
 #[test]
@@ -579,7 +579,7 @@ fn the_pc_render_resolution_is_named_and_ranged_as_on_android() {
     let row = f.placed.iter().find(|(t, ..)| t == "PC render resolution").unwrap_or_else(|| panic!("{:?}", f.drawn)).1;
     f.frame(vec![egui::Event::PointerMoved(row.center())]);
     f.settle();
-    assert!(shows(&f, "The size the PC renders at, as a percent of the stream resolution; the video sent keeps its size. Above 100 the PC draws more pixels than it sends, below fewer."), "{:?}", f.drawn);
+    assert!(shows(&f, "Render resolution on the PC as a percentage of stream resolution. Above 100% supersamples for sharper detail; below 100% reduces GPU load."), "{:?}", f.drawn);
     // The old name and description went to the Windows scale, a row of its own.
     assert!(!f.drawn.iter().any(|t| t == "Text and interface size on the virtual display."), "{:?}", f.drawn);
     assert!(shows(&f, "PC display scaling"));
@@ -617,7 +617,7 @@ fn a_pcs_own_display_scaling_is_offered_only_by_hosts_that_read_it() {
         let id = f.hosts.list[0].id;
         f.l.go(Screen::HostSettings(id));
         f.settle();
-        assert!(shows(&f, "Display arrangement"), "{host}: {:?}", f.drawn);
+        assert!(shows(&f, "PC display mode"), "{host}: {:?}", f.drawn);
         assert_eq!(shows(&f, "PC display scaling"), drawn, "{host}: {:?}", f.drawn);
     }
 }

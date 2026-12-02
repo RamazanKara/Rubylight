@@ -38,12 +38,12 @@ pub(super) use color::{interleaved_flags, planar_hlg, planar_parameters, vulkan_
 #[cfg(any(unix, test))]
 pub(super) use color::hlg_through_planes;
 use color::*;
-pub use geometry::{draws_one_to_one, viewport, whole_pixel_shift};
 #[cfg(test)]
 pub use geometry::letterbox;
+pub use geometry::{draws_one_to_one, viewport, whole_pixel_shift};
 use geometry::{plain, visible_part};
 pub use pacer::*;
-pub use video_only::{VideoOnly, VideoOnlyFrame, VIDEO_ONLY_ENVIRONMENT};
+pub use video_only::{VIDEO_ONLY_ENVIRONMENT, VideoOnly, VideoOnlyFrame};
 
 /// How long the presenter waits for a GPU-decoded picture's fence before the stream ends. The
 /// decoder thread has already waited for the decode, so this is only a bound on a broken device.
@@ -54,7 +54,10 @@ const PLANES_DECODE_DEADLINE: std::time::Duration = std::time::Duration::from_mi
 #[cfg(windows)]
 enum PlanesHold {
     /// A GPU decoder's plane set, once the decode fence reaches `fence_value`.
-    Lease { lease: super::gpu_planes::Lease, fence_value: u64 },
+    Lease {
+        lease: super::gpu_planes::Lease,
+        fence_value: u64,
+    },
     /// The planes the pass uploaded into its own textures (`PlanesPass::upload_frame`).
     Frame,
     /// A 4:4:4 decoder surface bound in the pass (`PlanesPass::bind_surface`): `held` is the
@@ -179,6 +182,13 @@ pub struct VideoTexture {
     /// next picture replaces it.
     #[cfg(unix)]
     held: Option<media::Frame>,
+    /// Retained `CVPixelBufferRef` and metadata from the direct macOS VideoToolbox decoder, kept
+    /// alive while the Metal `SDL_Texture` samples its IOSurface.
+    #[cfg(target_os = "macos")]
+    held_vt: Option<(
+        super::macos_vt::native::RetainedPixelBuffer,
+        super::macos_vt::VtFrameMeta,
+    )>,
     /// A picture could not be imported: the stream's pictures are mapped to memory from then on.
     #[cfg(unix)]
     dmabuf_declined: bool,
@@ -282,7 +292,9 @@ impl Default for VideoTexture {
             hdr_frame: false,
             hlg_frame: false,
             centred_chroma: false,
-            pyrowave_stages: super::stage_times::Stages::new(super::pyrowave_gpu::UPLOAD_AND_PASSES),
+            pyrowave_stages: super::stage_times::Stages::new(
+                super::pyrowave_gpu::UPLOAD_AND_PASSES,
+            ),
             packed_format: None,
             white_level: 1.0,
             texture_headroom: None,
@@ -296,6 +308,8 @@ impl Default for VideoTexture {
             importer: None,
             #[cfg(unix)]
             held: None,
+            #[cfg(target_os = "macos")]
+            held_vt: None,
             #[cfg(unix)]
             dmabuf_declined: false,
             #[cfg(windows)]
@@ -338,15 +352,25 @@ impl Default for VideoTexture {
 
 /// The pass for the renderer's device, made on first use or after the device changed.
 #[cfg(windows)]
-fn direct_pass(direct: &mut Option<(usize, super::direct::Direct)>, renderer: *mut SDL_Renderer) -> Result<&mut super::direct::Direct, String> {
-    let device = crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_DEVICE_POINTER);
-    if !direct.as_ref().is_some_and(|(made_on, _)| *made_on == device as usize) {
+fn direct_pass(
+    direct: &mut Option<(usize, super::direct::Direct)>,
+    renderer: *mut SDL_Renderer,
+) -> Result<&mut super::direct::Direct, String> {
+    let device = crate::render_device::live_renderer_pointer(
+        renderer,
+        SDL_PROP_RENDERER_D3D11_DEVICE_POINTER,
+    );
+    if !direct
+        .as_ref()
+        .is_some_and(|(made_on, _)| *made_on == device as usize)
+    {
         *direct = None;
         // SAFETY: The renderer's live device, used on the presenting thread.
         let made = unsafe {
             use windows::core::Interface;
-            let device = windows::Win32::Graphics::Direct3D11::ID3D11Device::from_raw_borrowed(&device)
-                .ok_or("the renderer has no Direct3D 11 device")?;
+            let device =
+                windows::Win32::Graphics::Direct3D11::ID3D11Device::from_raw_borrowed(&device)
+                    .ok_or("the renderer has no Direct3D 11 device")?;
             super::direct::Direct::new(device)?
         };
         *direct = Some((device as usize, made));
@@ -359,7 +383,13 @@ fn direct_pass(direct: &mut Option<(usize, super::direct::Direct)>, renderer: *m
 #[cfg(windows)]
 fn lock_for(held: &Option<media::Frame>, texture: *mut c_void, submit: &mut dyn FnMut()) {
     match held {
-        Some(frame) if frame.d3d11_surface().is_some_and(|surface| surface.texture == texture) => frame.with_decoder_lock(submit),
+        Some(frame)
+            if frame
+                .d3d11_surface()
+                .is_some_and(|surface| surface.texture == texture) =>
+        {
+            frame.with_decoder_lock(submit)
+        }
         _ => submit(),
     }
 }
@@ -367,7 +397,12 @@ fn lock_for(held: &Option<media::Frame>, texture: *mut c_void, submit: &mut dyn 
 impl VideoTexture {
     /// `hdr_stream`: the session negotiated HDR.
     pub fn new(_direct_packed: bool, hdr_stream: bool) -> Self {
-        Self { #[cfg(windows)] direct_packed: _direct_packed, hdr_stream, ..Default::default() }
+        Self {
+            #[cfg(windows)]
+            direct_packed: _direct_packed,
+            hdr_stream,
+            ..Default::default()
+        }
     }
 
     pub fn destroy_epoch(&self) -> u64 {
@@ -417,15 +452,22 @@ impl VideoTexture {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn hdr_metadata(&self) -> Option<nightjar_core::control::HdrMetadata> {
         // HLG carries no mastering metadata and keeps today's path.
-        self.hdr_metadata.filter(|_| self.hdr_mode == Some(true) && !self.hlg_frame)
+        self.hdr_metadata
+            .filter(|_| self.hdr_mode == Some(true) && !self.hlg_frame)
     }
 
     /// What a display plane (`kms_scanout`) shows `decoded` as: None for SDR, the host's mastering
     /// metadata (empty before it sent any) for an HDR10 picture. HLG and 8-bit HDR pictures stay
     /// with the renderer, which converts them.
     #[cfg(target_os = "linux")]
-    pub fn scanout_hdr(&self, decoded: &super::pipeline::Decoded) -> Result<Option<nightjar_core::control::HdrMetadata>, String> {
-        let trc = decoded.picture.frame().map_or(0, |frame| frame.info().color_trc);
+    pub fn scanout_hdr(
+        &self,
+        decoded: &super::pipeline::Decoded,
+    ) -> Result<Option<nightjar_core::control::HdrMetadata>, String> {
+        let trc = decoded
+            .picture
+            .frame()
+            .map_or(0, |frame| frame.info().color_trc);
         if !shows_hdr(self.hdr_mode, self.hdr_stream, trc) {
             return Ok(None);
         }
@@ -435,7 +477,11 @@ impl VideoTexture {
         if decoded.setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT == 0 {
             return Err("an 8-bit HDR picture is converted by the renderer".into());
         }
-        Ok(Some(self.hdr_metadata.filter(|_| self.hdr_mode == Some(true)).unwrap_or_default()))
+        Ok(Some(
+            self.hdr_metadata
+                .filter(|_| self.hdr_mode == Some(true))
+                .unwrap_or_default(),
+        ))
     }
 
     /// The picture's size: the texture's, less the alignment padding of a decoded picture.
@@ -449,7 +495,12 @@ impl VideoTexture {
     pub fn source_rect(&self, texture: *mut SDL_Texture) -> Option<SDL_FRect> {
         let (w, h) = self.size();
         (!texture.is_null() && texture == self.texture && (w, h) != (self.width, self.height))
-            .then_some(SDL_FRect { x: 0.0, y: 0.0, w: w as f32 - 0.5, h: h as f32 - 0.5 })
+            .then_some(SDL_FRect {
+                x: 0.0,
+                y: 0.0,
+                w: w as f32 - 0.5,
+                h: h as f32 - 0.5,
+            })
     }
 
     /// The picture AI enhancement can read: a hardware-decoded NV12 or P010 Direct3D 11 texture.
@@ -461,7 +512,12 @@ impl VideoTexture {
             _ => return None,
         };
         (!self.texture.is_null() && !self.d3d11.is_null()).then_some(super::enhance::Source {
-            texture: self.texture, d3d11: self.d3d11, picture: self.size(), ten_bit, colorspace: self.colorspace, transfer: self.transfer(),
+            texture: self.texture,
+            d3d11: self.d3d11,
+            picture: self.size(),
+            ten_bit,
+            colorspace: self.colorspace,
+            transfer: self.transfer(),
         })
     }
 
@@ -472,14 +528,24 @@ impl VideoTexture {
     #[cfg(windows)]
     pub fn sdl_texture(&mut self, renderer: *mut SDL_Renderer) -> *mut SDL_Texture {
         self.materialize_planes();
-        if self.texture.is_null() || !self.d3d11_picture || !sdl_needs_rgb(self.format, self.transfer()) {
+        if self.texture.is_null()
+            || !self.d3d11_picture
+            || !sdl_needs_rgb(self.format, self.transfer())
+        {
             self.copy_held();
             return self.texture;
         }
         if !self.converted_current {
             if let Err(error) = self.convert(renderer) {
-                let what = if self.transfer() == super::direct::Transfer::Hlg { "an HLG" } else { "a 10-bit SDR" };
-                self.fail(format!("converting {what} picture for SDL failed: {error}"), "the GPU conversion failed".into());
+                let what = if self.transfer() == super::direct::Transfer::Hlg {
+                    "an HLG"
+                } else {
+                    "a 10-bit SDR"
+                };
+                self.fail(
+                    format!("converting {what} picture for SDL failed: {error}"),
+                    "the GPU conversion failed".into(),
+                );
                 self.copy_held();
                 return self.texture;
             }
@@ -491,7 +557,10 @@ impl VideoTexture {
     #[cfg(unix)]
     pub fn sdl_texture(&mut self, renderer: *mut SDL_Renderer) -> *mut SDL_Texture {
         if let Err(error) = self.draw_pending_planes(renderer) {
-            self.fail(format!("drawing the picture's planes into the video texture failed: {error}"), error);
+            self.fail(
+                format!("drawing the picture's planes into the video texture failed: {error}"),
+                error,
+            );
         }
         self.texture
     }
@@ -509,8 +578,11 @@ impl VideoTexture {
         // packed pictures SDL draws; 10-bit SDR gamma-coded RGB.
         let linear = picture.transfer == super::direct::Transfer::Hlg;
         // SAFETY: A live texture of this renderer.
-        let made_for = (!self.converted.is_null()).then(|| unsafe { ((*self.converted).w, (*self.converted).h) });
-        if !self.converted.is_null() && (self.converted_linear != linear || made_for != Some(self.size())) {
+        let made_for = (!self.converted.is_null())
+            .then(|| unsafe { ((*self.converted).w, (*self.converted).h) });
+        if !self.converted.is_null()
+            && (self.converted_linear != linear || made_for != Some(self.size()))
+        {
             self.converted_view = None;
             // SAFETY: a texture we created.
             unsafe { SDL_DestroyTexture(self.converted) };
@@ -519,35 +591,90 @@ impl VideoTexture {
         if self.converted.is_null() {
             // SAFETY: SDL calls on the presenting thread's live renderer.
             unsafe {
-                let (format, space) = if linear { (SDL_PIXELFORMAT_RGBA64_FLOAT, SDL_COLORSPACE_SRGB_LINEAR) } else { (SDL_PIXELFORMAT_ABGR2101010, SDL_COLORSPACE_SRGB) };
+                let (format, space) = if linear {
+                    (SDL_PIXELFORMAT_RGBA64_FLOAT, SDL_COLORSPACE_SRGB_LINEAR)
+                } else {
+                    (SDL_PIXELFORMAT_ABGR2101010, SDL_COLORSPACE_SRGB)
+                };
                 let props = SDL_CreateProperties();
-                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, i64::from(format.0));
-                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, i64::from(SDL_TEXTUREACCESS_TARGET.0));
-                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, i64::from(self.size().0));
-                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, i64::from(self.size().1));
-                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, i64::from(space.0));
+                SDL_SetNumberProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                    i64::from(format.0),
+                );
+                SDL_SetNumberProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                    i64::from(SDL_TEXTUREACCESS_TARGET.0),
+                );
+                SDL_SetNumberProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER,
+                    i64::from(self.size().0),
+                );
+                SDL_SetNumberProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER,
+                    i64::from(self.size().1),
+                );
+                SDL_SetNumberProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
+                    i64::from(space.0),
+                );
                 self.converted = SDL_CreateTextureWithProperties(renderer, props);
                 self.converted_linear = linear;
                 SDL_DestroyProperties(props);
-                if self.converted.is_null() { return Err(format!("SDL could not make the RGB texture: {}", crate::sdl::error())); }
+                if self.converted.is_null() {
+                    return Err(format!(
+                        "SDL could not make the RGB texture: {}",
+                        crate::sdl::error()
+                    ));
+                }
                 SDL_SetTextureScaleMode(self.converted, SDL_SCALEMODE_LINEAR);
-                let raw = SDL_GetPointerProperty(SDL_GetTextureProperties(self.converted), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, std::ptr::null_mut());
-                let texture = windows::Win32::Graphics::Direct3D11::ID3D11Texture2D::from_raw_borrowed(&raw).ok_or("the RGB texture has no Direct3D 11 texture")?;
+                let raw = SDL_GetPointerProperty(
+                    SDL_GetTextureProperties(self.converted),
+                    SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER,
+                    std::ptr::null_mut(),
+                );
+                let texture =
+                    windows::Win32::Graphics::Direct3D11::ID3D11Texture2D::from_raw_borrowed(&raw)
+                        .ok_or("the RGB texture has no Direct3D 11 texture")?;
                 let mut view = None;
-                texture.GetDevice().and_then(|device| device.CreateRenderTargetView(texture, None, Some(&mut view)))
+                texture
+                    .GetDevice()
+                    .and_then(|device| {
+                        device.CreateRenderTargetView(texture, None, Some(&mut view))
+                    })
                     .map_err(|e| format!("the RGB texture's view: {e}"))?;
                 self.converted_view = view;
             }
         }
-        let view = self.converted_view.clone().ok_or("the RGB texture has no view")?;
-        let (size, white_nits) = ((self.size().0 as u32, self.size().1 as u32), 80.0 * self.white_level);
+        let view = self
+            .converted_view
+            .clone()
+            .ok_or("the RGB texture has no view")?;
+        let (size, white_nits) = (
+            (self.size().0 as u32, self.size().1 as u32),
+            80.0 * self.white_level,
+        );
         // SAFETY: The live renderer belongs to the presenting thread.
-        let headroom = unsafe { SDL_GetFloatProperty(SDL_GetRendererProperties(renderer), SDL_PROP_RENDERER_HDR_HEADROOM_FLOAT, 1.0) };
+        let headroom = unsafe {
+            SDL_GetFloatProperty(
+                SDL_GetRendererProperties(renderer),
+                SDL_PROP_RENDERER_HDR_HEADROOM_FLOAT,
+                1.0,
+            )
+        };
         self.wait_held_d3d11(picture.texture)?;
         let pass = direct_pass(&mut self.direct, renderer)?;
         let held = &self.held;
         // SAFETY: The picture's texture and the view belong to the renderer's device.
-        unsafe { pass.convert(&view, size, &picture, white_nits, headroom, |submit| lock_for(held, picture.texture, submit)) }
+        unsafe {
+            pass.convert(&view, size, &picture, white_nits, headroom, |submit| {
+                lock_for(held, picture.texture, submit)
+            })
+        }
     }
 
     /// The current D3D11VA picture for the pass: the held decoder slice or the copied texture.
@@ -562,13 +689,21 @@ impl VideoTexture {
             return None;
         }
         let (texture, slice) = match &self.held {
-            Some(frame) => frame.d3d11_surface().map(|surface| (surface.texture, surface.slice))?,
+            Some(frame) => frame
+                .d3d11_surface()
+                .map(|surface| (surface.texture, surface.slice))?,
             None if self.copied && !self.d3d11.is_null() => (self.d3d11, 0),
             None => return None,
         };
         let (matrix, full_range) = direct_matrix(self.colorspace);
         Some(super::direct::Picture {
-            texture, slice, size: (self.size().0 as u32, self.size().1 as u32), ten_bit, full_range, matrix, transfer: self.transfer(),
+            texture,
+            slice,
+            size: (self.size().0 as u32, self.size().1 as u32),
+            ten_bit,
+            full_range,
+            matrix,
+            transfer: self.transfer(),
             centred_chroma: self.centred_chroma,
         })
     }
@@ -582,25 +717,39 @@ impl VideoTexture {
     /// would make its `ResizeBuffers` fail.
     #[cfg(windows)]
     pub fn release_back_buffers(&mut self) {
-        if let Some(pass) = &mut self.planes { pass.release_back_buffer(); }
-        if let Some((_, pass)) = &mut self.direct { pass.release_back_buffer(); }
+        if let Some(pass) = &mut self.planes {
+            pass.release_back_buffer();
+        }
+        if let Some((_, pass)) = &mut self.direct {
+            pass.release_back_buffer();
+        }
     }
 
     pub fn draw(&mut self, renderer: *mut SDL_Renderer, destination: &SDL_FRect) -> bool {
         #[cfg(windows)]
         if self.texture.is_null()
-            && let Some(packed) = &mut self.packed {
-                return packed.present_warped(
-                    renderer,
-                    self.packed_format.as_ref().unwrap(),
-                    destination,
-                    &self.warp,
-                );
-            }
+            && let Some(packed) = &mut self.packed
+        {
+            return packed.present_warped(
+                renderer,
+                self.packed_format.as_ref().unwrap(),
+                destination,
+                &self.warp,
+            );
+        }
         if !self.texture.is_null() {
             let source = self.source_rect(self.texture);
             // SAFETY: The renderer and its video texture are live on this thread.
-            unsafe { super::frame_warp::render_texture(renderer, self.texture, source.as_ref(), destination, &self.warp, &mut self.warp_mesh) };
+            unsafe {
+                super::frame_warp::render_texture(
+                    renderer,
+                    self.texture,
+                    source.as_ref(),
+                    destination,
+                    &self.warp,
+                    &mut self.warp_mesh,
+                )
+            };
         }
         true
     }
@@ -610,9 +759,13 @@ impl VideoTexture {
         #[cfg(windows)]
         self.finish_direct();
         #[cfg(any(windows, unix))]
-        { self.planes = None; }
+        {
+            self.planes = None;
+        }
         #[cfg(target_os = "linux")]
-        { self.ui_pq = None; }
+        {
+            self.ui_pq = None;
+        }
         self.pyrowave = None;
         self.pyrowave_format = None;
         self.packed = None;
@@ -628,7 +781,10 @@ impl VideoTexture {
             unsafe { SDL_DestroyTexture(self.converted) };
         }
         // The stage timers belong to the whole stream, not to one texture.
-        let stages = std::mem::replace(&mut self.pyrowave_stages, super::stage_times::Stages::new(super::pyrowave_gpu::UPLOAD_AND_PASSES));
+        let stages = std::mem::replace(
+            &mut self.pyrowave_stages,
+            super::stage_times::Stages::new(super::pyrowave_gpu::UPLOAD_AND_PASSES),
+        );
         let next_epoch = self.destroy_epoch.wrapping_add(1);
         *self = Self {
             #[cfg(windows)]
@@ -654,7 +810,10 @@ impl VideoTexture {
             video_only: std::mem::replace(&mut self.video_only, VideoOnly::of(None)),
             // The pass outlives the texture; the next pictures are a new scene to it.
             #[cfg(windows)]
-            direct: self.direct.take().map(|(device, mut pass)| { pass.reset(); (device, pass) }),
+            direct: self.direct.take().map(|(device, mut pass)| {
+                pass.reset();
+                (device, pass)
+            }),
             #[cfg(windows)]
             direct_failed: self.direct_failed,
             #[cfg(windows)]
@@ -674,8 +833,18 @@ impl VideoTexture {
 /// them), so the last good picture stays on screen and SDL never draws the texture the planes
 /// were never drawn into.
 #[cfg_attr(not(unix), allow(dead_code))]
-fn planes_after_upload(uploaded: bool, new: Option<[u32; 8]>, last: Option<[u32; 8]>, held: bool, pass_format: Option<[u32; 8]>) -> Option<[u32; 8]> {
-    if uploaded || new.is_some() || !held || pass_format != last { new } else { last }
+fn planes_after_upload(
+    uploaded: bool,
+    new: Option<[u32; 8]>,
+    last: Option<[u32; 8]>,
+    held: bool,
+    pass_format: Option<[u32; 8]>,
+) -> Option<[u32; 8]> {
+    if uploaded || new.is_some() || !held || pass_format != last {
+        new
+    } else {
+        last
+    }
 }
 
 /// Whether an existing Linux/macOS `PlanesPass` of `current` mode must be recreated before running
@@ -698,7 +867,9 @@ pub(super) fn visible_after_upload(
     has_texture: bool,
 ) -> Option<(i32, i32)> {
     if uploaded {
-        visible.filter(|_| is_plain).and_then(|v| visible_part(v, texture_size))
+        visible
+            .filter(|_| is_plain)
+            .and_then(|v| visible_part(v, texture_size))
     } else if has_texture {
         previous
     } else {
@@ -716,9 +887,18 @@ pub(crate) mod tests;
 #[cfg(target_os = "macos")]
 impl VideoTexture {
     pub(super) fn metalfx_source(&self) -> Option<(*mut c_void, media::FrameInfo)> {
+        if self.is_hdr() {
+            return None;
+        }
+        if let Some((buffer, meta)) = self.held_vt.as_ref() {
+            let ptr = buffer.as_ptr();
+            return (!ptr.is_null()).then_some((ptr, meta.to_frame_info()));
+        }
         let frame = self.held.as_ref()?;
         let info = frame.info();
-        if info.kind != media::FRAME_VIDEOTOOLBOX || self.is_hdr() { return None; }
+        if info.kind != media::FRAME_VIDEOTOOLBOX {
+            return None;
+        }
         let raw = frame.raw_ptr()?;
         let buffer: *mut c_void = unsafe { (*raw).data[3].cast() };
         (!buffer.is_null()).then_some((buffer, info))

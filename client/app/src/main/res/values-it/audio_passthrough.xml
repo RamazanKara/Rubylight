@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_checkbox_audio_passthrough">Passthrough audio</string>
-    <string name="summary_checkbox_audio_passthrough">Per un ricevitore AV, una soundbar o una TV che riproduce Dolby o PCM multicanale così com’è: il PC invia quel formato. Il Dolby arriva fino a circa 30 ms più tardi. Richiede il supporto del PC.</string>
+    <string name="summary_checkbox_audio_passthrough">Invia Dolby nativo o PCM multicanale direttamente a TV, soundbar o ricevitori compatibili. Dolby aggiunge fino a ~30 ms di ritardo; richiede supporto sul PC.</string>
 </resources>

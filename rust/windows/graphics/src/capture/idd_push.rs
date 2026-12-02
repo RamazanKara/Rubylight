@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::HANDLE;
 
 mod vdd;
-use vdd::Remote;
+pub(crate) use vdd::Remote;
 pub(super) use vdd::wanted_for;
 pub use vdd::{VddBridge, VddControl, VddOwned};
 

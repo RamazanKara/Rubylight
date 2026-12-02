@@ -1,9 +1,7 @@
-//! `amd_output_thread`: a thread of its own waits in AMF's QueryOutput and
-//! queues what it returns, so the stream thread takes finished frames without
-//! waiting in the driver. AMF allows submission and output on separate
-//! threads, as its own samples do. Everything a returned buffer means (frame
-//! bookkeeping, re-encoding a cut as a keyframe, header repair, frame caps)
-//! stays on the stream thread: this thread only queries.
+//! `amd_output_thread`: a thread of its own waits in AMF's QueryOutput,
+//! extracts bitstream bytes and metadata off the stream thread (releasing the
+//! `AMFBuffer` back to VCN immediately), and queues the finished output so the
+//! stream thread never blocks on driver queries or write-combined buffer copies.
 use super::*;
 use std::collections::VecDeque;
 use std::sync::{
@@ -19,13 +17,34 @@ const PAUSE: Duration = Duration::from_micros(100);
 /// How long an idle thread sleeps between checks; a submission wakes it.
 const IDLE: Duration = Duration::from_millis(5);
 
+/// Bitstream bytes and metadata extracted on the `amf-output` thread after
+/// `AMFBuffer::Release` has already returned the driver's buffer to VCN.
+pub(super) struct ExtractedOutput {
+    pub(super) pts: i64,
+    pub(super) kind: Option<i64>,
+    pub(super) picture_type: Option<i64>,
+    pub(super) bytes: Vec<u8>,
+}
+
+/// One queued item produced by [`OutputThread`].
+pub(super) enum QueuedOutput {
+    /// Raw `AMFData*` handle (used when focus feedback or unit logging needs
+    /// direct buffer properties, and in unit tests).
+    Raw(AMF_RESULT, usize),
+    /// Fully extracted bitstream bytes with `AMFBuffer` already released.
+    Extracted(ExtractedOutput),
+}
+
 struct Shared {
-    /// Each result with its buffer, whose reference the queue holds.
-    queue: Mutex<VecDeque<(AMF_RESULT, usize)>>,
+    /// Queued outputs from `amf-output`.
+    queue: Mutex<VecDeque<QueuedOutput>>,
     /// Set while the queue holds output.
     ready: crate::timing::Signal,
     /// Frames are in flight: query them.
     wanted: AtomicBool,
+    /// Whether `amf-output` may extract bitstream bytes and immediately release `AMFBuffer`.
+    /// Turned off when unit logging or Encoder Focus QP-map feedback needs raw buffer properties.
+    extract: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -43,29 +62,123 @@ pub(super) struct OutputThread {
     waiter: crate::timing::Timer,
 }
 
+/// Read `OutputBufferType` (0 frame, 1 slice/tile, 2 last slice/tile) from a live `AMFBuffer`.
+///
+/// # Safety
+/// `buffer` is a live `AMFBuffer`.
+pub(super) unsafe fn read_buffer_kind(codec: u8, buffer: *mut AMFBuffer) -> Option<i64> {
+    // SAFETY: caller guarantees `buffer` is live; property storage is zeroed and
+    // only an INT64 variant tag is read.
+    unsafe {
+        let v = &*(*buffer).pVtbl;
+        let name = match codec {
+            0 => "OutputBufferType",
+            1 => "HevcOutputBufferType",
+            _ => "AV1OutputBufferType",
+        };
+        let mut value: AMFVariantStruct = std::mem::zeroed();
+        ((v.GetProperty.unwrap())(buffer, static_wide(name).as_ptr(), &mut value)
+            == AMF_RESULT_AMF_OK
+            && value.type_ == AMF_VARIANT_TYPE_AMF_VARIANT_INT64)
+            .then_some(value.__bindgen_anon_1.int64Value)
+    }
+}
+
+/// Extract bitstream bytes and metadata from `data` into a pooled buffer and release `data`.
+///
+/// # Safety
+/// `data` is a non-null owned `AMFData` returned by `QueryOutput`.
+unsafe fn extract_and_release(
+    codec: u8,
+    read_kind: bool,
+    data: *mut AMFData,
+) -> Result<ExtractedOutput, AMF_RESULT> {
+    // SAFETY: `data` is an owned `AMFBuffer` (inherits `AMFData`) returned by `QueryOutput`.
+    // We validate size and native pointer before copying, and always Release before returning.
+    unsafe {
+        let buffer = data as *mut AMFBuffer;
+        let pts = ((*(*data).pVtbl).GetPts.unwrap())(data);
+        let kind = if read_kind {
+            read_buffer_kind(codec, buffer)
+        } else {
+            None
+        };
+        let v = &*(*buffer).pVtbl;
+        let size = (v.GetSize.unwrap())(buffer);
+        let raw = (v.GetNative.unwrap())(buffer) as *const u8;
+        let mut picture: AMFVariantStruct = std::mem::zeroed();
+        let prop = match codec {
+            0 => "OutputDataType",
+            1 => "HevcOutputDataType",
+            _ => "Av1OutputFrameType",
+        };
+        let _ = (v.GetProperty.unwrap())(buffer, static_wide(prop).as_ptr(), &mut picture);
+        let picture_type = if picture.type_ == AMF_VARIANT_TYPE_AMF_VARIANT_INT64 {
+            Some(picture.__bindgen_anon_1.int64Value)
+        } else {
+            None
+        };
+        if size > 64 * 1024 * 1024 || raw.is_null() {
+            (v.Release.unwrap())(buffer);
+            return Err(AMF_RESULT_AMF_INVALID_POINTER);
+        }
+        let mut bytes = crate::frame_pool::take(size);
+        bytes.extend_from_slice(std::slice::from_raw_parts(raw, size));
+        (v.Release.unwrap())(buffer);
+        Ok(ExtractedOutput {
+            pts,
+            kind,
+            picture_type,
+            bytes,
+        })
+    }
+}
+
 impl OutputThread {
     /// # Safety
     /// `component` is initialized and stays live until this is dropped.
-    pub(super) unsafe fn for_component(component: *mut AMFComponent) -> Result<Self> {
+    pub(super) unsafe fn for_component(
+        component: *mut AMFComponent,
+        codec: u8,
+        read_kind: bool,
+        extract_on_thread: bool,
+    ) -> Result<Self> {
         let component = Component(component);
-        Self::start(move |data| {
-            let component = &component;
-            // SAFETY: Per this function's contract the component is live;
-            // QueryOutput hands over one reference to the buffer, which the
-            // queue keeps.
-            timed("AMF QueryOutput", || unsafe {
-                ((*(*component.0).pVtbl).QueryOutput.unwrap())(component.0, data)
-            })
-        })
+        Self::start_with_mode(
+            move |data| {
+                let component = &component;
+                // SAFETY: Per this function's contract the component is live;
+                // QueryOutput hands over one reference to the buffer, which the
+                // queue (or `extract_and_release`) consumes.
+                // `QueryTimeout` on the dedicated thread is `OUTPUT_THREAD_QUERY_TIMEOUT` (50 ms),
+                // so warn only when the driver exceeds `OUTPUT_THREAD_QUERY_TIMEOUT + SLOW_CALL`.
+                timed_with(
+                    "AMF QueryOutput",
+                    OUTPUT_THREAD_QUERY_TIMEOUT + SLOW_CALL,
+                    || unsafe { ((*(*component.0).pVtbl).QueryOutput.unwrap())(component.0, data) },
+                )
+            },
+            Some((codec, read_kind)),
+            extract_on_thread,
+        )
     }
-    /// The thread, querying with `query`.
-    fn start(
+
+    /// The thread, querying with `query` (raw `AMFData*` mode, used by tests).
+    #[cfg(test)]
+    fn start(query: impl FnMut(*mut *mut AMFData) -> AMF_RESULT + Send + 'static) -> Result<Self> {
+        Self::start_with_mode(query, None, false)
+    }
+
+    fn start_with_mode(
         mut query: impl FnMut(*mut *mut AMFData) -> AMF_RESULT + Send + 'static,
+        extract_cfg: Option<(u8, bool)>,
+        extract_initial: bool,
     ) -> Result<Self> {
         let shared = Arc::new(Shared {
             queue: Mutex::new(VecDeque::new()),
             ready: crate::timing::Signal::new()?,
             wanted: AtomicBool::new(false),
+            extract: AtomicBool::new(extract_initial),
             stop: AtomicBool::new(false),
         });
         let worker = shared.clone();
@@ -99,15 +212,33 @@ impl OutputThread {
                         }
                         continue;
                     }
+                    let (item, fatal) = if code == AMF_RESULT_AMF_OK && !data.is_null() {
+                        if let Some((codec, read_kind)) =
+                            extract_cfg.filter(|_| worker.extract.load(Ordering::Acquire))
+                        {
+                            // SAFETY: `data` is a non-null owned `AMFData` from `QueryOutput`.
+                            match unsafe { extract_and_release(codec, read_kind, data) } {
+                                Ok(extracted) => (QueuedOutput::Extracted(extracted), false),
+                                Err(err_code) => (QueuedOutput::Raw(err_code, 0), true),
+                            }
+                        } else {
+                            (QueuedOutput::Raw(code, data as usize), false)
+                        }
+                    } else {
+                        (
+                            QueuedOutput::Raw(code, data as usize),
+                            code != AMF_RESULT_AMF_OK,
+                        )
+                    };
                     {
                         let mut queue = worker.queue.lock().unwrap_or_else(PoisonError::into_inner);
                         let was_empty = queue.is_empty();
-                        queue.push_back((code, data as usize));
+                        queue.push_back(item);
                         if was_empty {
                             let _ = worker.ready.set();
                         }
                     }
-                    if code != AMF_RESULT_AMF_OK {
+                    if fatal {
                         // The stream thread reports the failure and recreates
                         // the encoder; querying further gains nothing.
                         break;
@@ -121,6 +252,7 @@ impl OutputThread {
             waiter: crate::timing::Timer::new()?,
         })
     }
+
     /// Frames are (or are no longer) in flight. A submission wakes an idle
     /// thread at once.
     pub(super) fn want(&self, wanted: bool) {
@@ -132,37 +264,57 @@ impl OutputThread {
             thread.thread().unpark();
         }
     }
+
+    /// Enable or disable off-thread bitstream extraction.
+    pub(super) fn set_extract(&self, extract: bool) {
+        self.shared.extract.store(extract, Ordering::Release);
+    }
+
     #[cfg(test)]
     pub(super) fn wanted(&self) -> bool {
         self.shared.wanted.load(Ordering::Acquire)
     }
-    /// The oldest result the thread queued and whether more results remain
-    /// behind it: its code and buffer (null for a failure), or `None` while
-    /// there is none. Resets `ready` when the queue drains to empty.
-    pub(super) fn take_with_more(&self) -> Option<(AMF_RESULT, *mut AMFData, bool)> {
+
+    /// The oldest queued output and whether more items remain behind it.
+    /// Resets `ready` when the queue drains to empty.
+    pub(super) fn take_output_with_more(&self) -> Option<(QueuedOutput, bool)> {
         let mut queue = self
             .shared
             .queue
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let (code, data) = queue.pop_front()?;
+        let item = queue.pop_front()?;
         let more = !queue.is_empty();
         if !more {
             let _ = self.shared.ready.reset();
         }
-        Some((code, data as *mut AMFData, more))
+        Some((item, more))
     }
-    /// The oldest result the thread queued: its code and buffer (null for a
-    /// failure), or `None` while there is none.
+
+    #[cfg(test)]
+    pub(super) fn take_with_more(&self) -> Option<(AMF_RESULT, *mut AMFData, bool)> {
+        let (item, more) = self.take_output_with_more()?;
+        match item {
+            QueuedOutput::Raw(code, data) => Some((code, data as *mut AMFData, more)),
+            QueuedOutput::Extracted(mut ex) => {
+                crate::frame_pool::give(std::mem::take(&mut ex.bytes));
+                Some((AMF_RESULT_AMF_OK, ptr::null_mut(), more))
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn take(&self) -> Option<(AMF_RESULT, *mut AMFData)> {
         self.take_with_more().map(|(code, data, _)| (code, data))
     }
+
     /// The event a wait for output adds: maintained on empty <-> non-empty
     /// transitions under the queue's lock, so returning it needs neither a
     /// mutex lock nor an event syscall.
     pub(super) fn event(&self) -> &crate::timing::Signal {
         &self.shared.ready
     }
+
     /// Wait up to `timeout` for output.
     pub(super) fn wait(&self, timeout: Duration) {
         let deadline = Instant::now() + timeout;
@@ -175,32 +327,46 @@ impl OutputThread {
             std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
         }
     }
-    /// The next result as a query on the stream thread would return it:
-    /// an empty queue reads as a query that found nothing.
+
     #[cfg(test)]
     pub(super) fn next(&self) -> (AMF_RESULT, *mut AMFData) {
         self.take()
             .unwrap_or((AMF_RESULT_AMF_REPEAT, ptr::null_mut()))
     }
-    /// The next result as a query on the stream thread would return it (an
-    /// empty queue reads as `AMF_REPEAT`), together with whether another
-    /// result is already queued right behind it.
+
+    #[cfg(test)]
     pub(super) fn next_with_more(&self) -> (AMF_RESULT, *mut AMFData, bool) {
         self.take_with_more()
             .unwrap_or((AMF_RESULT_AMF_REPEAT, ptr::null_mut(), false))
     }
+
+    /// The next queued item (or `Raw(AMF_REPEAT, 0)` when empty), together with
+    /// whether another item is already queued behind it.
+    pub(super) fn next_output_with_more(&self) -> (QueuedOutput, bool) {
+        self.take_output_with_more()
+            .unwrap_or((QueuedOutput::Raw(AMF_RESULT_AMF_REPEAT, 0), false))
+    }
+
     /// With nothing in flight: release what the thread queued for frames
     /// already given up, and report a failed query, which would otherwise
     /// wait unseen until the next frame's stall.
     pub(super) fn check_idle(&self) -> Result<()> {
         let mut failure = Ok(());
-        while let Some((code, data)) = self.take() {
-            if !data.is_null() {
-                // SAFETY: The queue held the one reference QueryOutput handed over.
-                unsafe { ((*(*data).pVtbl).Release.unwrap())(data) };
-            }
-            if failure.is_ok() && code != AMF_RESULT_AMF_OK {
-                failure = check(code).context("AMF output thread QueryOutput");
+        while let Some((item, _)) = self.take_output_with_more() {
+            match item {
+                QueuedOutput::Raw(code, data) => {
+                    let data = data as *mut AMFData;
+                    if !data.is_null() {
+                        // SAFETY: The queue held the one reference QueryOutput handed over.
+                        unsafe { ((*(*data).pVtbl).Release.unwrap())(data) };
+                    }
+                    if failure.is_ok() && code != AMF_RESULT_AMF_OK {
+                        failure = check(code).context("AMF output thread QueryOutput");
+                    }
+                }
+                QueuedOutput::Extracted(ex) => {
+                    crate::frame_pool::give(ex.bytes);
+                }
             }
         }
         failure
@@ -210,7 +376,7 @@ impl OutputThread {
 impl Drop for OutputThread {
     /// Before the encoder terminates the component: stop and join the
     /// thread (its query returns within the query timeout), then release
-    /// the buffers nobody took.
+    /// any buffers nobody took.
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
@@ -224,11 +390,18 @@ impl Drop for OutputThread {
             .queue
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for (_, data) in queue.drain(..) {
-            let data = data as *mut AMFData;
-            if !data.is_null() {
-                // SAFETY: The queue holds the one reference QueryOutput handed over.
-                unsafe { ((*(*data).pVtbl).Release.unwrap())(data) };
+        for item in queue.drain(..) {
+            match item {
+                QueuedOutput::Raw(_, data) => {
+                    let data = data as *mut AMFData;
+                    if !data.is_null() {
+                        // SAFETY: The queue held the one reference QueryOutput handed over.
+                        unsafe { ((*(*data).pVtbl).Release.unwrap())(data) };
+                    }
+                }
+                QueuedOutput::Extracted(ex) => {
+                    crate::frame_pool::give(ex.bytes);
+                }
             }
         }
     }
@@ -268,8 +441,6 @@ mod tests {
             thread.take(),
             Some((AMF_RESULT_AMF_OK, FRAME as *mut AMFData))
         );
-        // No longer wanted, it stops querying within one query; wanted
-        // again, it resumes.
         thread.want(false);
         let mut stopped = queried.load(Ordering::SeqCst);
         for _ in 0..400 {
@@ -295,13 +466,10 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        // An empty queue resets the event: a wait now runs to its timeout.
         let started = Instant::now();
         thread.wait(Duration::from_millis(5));
         assert!(started.elapsed() >= Duration::from_millis(4));
         assert_eq!(thread.next(), (AMF_RESULT_AMF_REPEAT, ptr::null_mut()));
-        // A failure is queued and ends the thread's querying; with nothing
-        // in flight it is reported by the next poll's idle check.
         assert!(thread.check_idle().is_ok());
         answers.send((AMF_RESULT_AMF_FAIL, 0)).unwrap();
         thread.wait(Duration::from_secs(2));
@@ -339,7 +507,6 @@ mod tests {
         thread.want(true);
         answers.send((AMF_RESULT_AMF_OK, FRAME)).unwrap();
         answers.send((AMF_RESULT_AMF_OK, FRAME + 0x10)).unwrap();
-        // Wait until both items have been queued.
         let deadline = Instant::now() + Duration::from_secs(2);
         while thread.shared.queue.lock().unwrap().len() < 2 {
             assert!(Instant::now() < deadline, "worker did not queue two items");

@@ -125,7 +125,7 @@ impl Launcher {
         let mapping = &mut self.controller_mapping;
         column(ui, SETTINGS_W, |ui| {
             // While it is on, the controller's input shows here instead of moving the focus.
-            row(ui, "Controller test", "Shows the buttons, sticks and triggers a controller sends.", |ui| toggle(ui, &mut self.controller_test));
+            row(ui, "Controller test", "Test live button presses, stick movement, triggers, rumble, and motion sensors.", |ui| toggle(ui, &mut self.controller_test));
             if self.controller_test {
                 let connected: Vec<_> = pads.pads.iter().filter(|p| p.key == self.controller_key).collect();
                 if connected.is_empty() { ui.label(tr("This controller is disconnected.")); }
@@ -148,7 +148,7 @@ impl Launcher {
             row(ui, "Stick dead zone", "Ignore small movements near the center, then scale smoothly to full travel.", |ui| {
                 slider(ui, &mut mapping.deadzone, 0..=50, 1.0, percent, |rail| rail, |field| field.suffix("%"))
             });
-            row(ui, "Stick outer dead zone", "Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", |ui| {
+            row(ui, "Stick outer dead zone", "Reaches 100% stick input before hitting the outer rim. Raise only if a worn stick cannot reach full speed at the edge.", |ui| {
                 slider(ui, &mut mapping.stick_outer_deadzone, 0..=crate::gamepad_types::MAX_STICK_OUTER_DEADZONE, 1.0, percent, |rail| rail, |field| field.suffix("%"))
             });
             row(ui, "Trigger dead zone", "Ignore light trigger presses, then scale smoothly to full travel. Raise it if a resting trigger presses by itself.", |ui| {

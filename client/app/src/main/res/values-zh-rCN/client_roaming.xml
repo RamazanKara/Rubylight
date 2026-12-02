@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">网络切换时继续串流</string>
+    <string name="title_client_roaming">无缝网络漫游</string>
 </resources>

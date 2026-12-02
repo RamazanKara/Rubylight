@@ -208,12 +208,16 @@
       return run?.result ?? null;
     };
     let steamError: unknown = null;
+    const steamSource = catalog?.sources.find((source) => source.source === 'steam');
+    const syncSteam = Boolean(steamSource && steamSource.state !== 'disabled' && !notInstalled(steamSource, catalog?.games ?? []));
     try {
       const [steam, launchers] = await Promise.all([
-        api.steam.sync().catch((err: unknown) => {
-          steamError = err;
-          return null;
-        }),
+        syncSteam
+          ? api.steam.sync().catch((err: unknown) => {
+              steamError = err;
+              return null;
+            })
+          : Promise.resolve(null),
         api.library.sync(),
       ]);
       const played = await reportPlaynite();
@@ -221,8 +225,12 @@
       if (steamError) {
         failed('Syncing Steam failed', steamError);
       } else if (announce) {
-        const changed = (steam?.changed ?? false) || launchers.added + launchers.removed > 0 || (played?.changed ?? false);
-        notify(changed ? 'Your library is up to date with your launchers.' : 'Nothing new: your library already has every game.', 'ok');
+        if (launchers?.playnite && !playnite?.active) {
+          notify('Playnite manages your library — open Playnite to sync games.');
+        } else {
+          const changed = (steam?.changed ?? false) || launchers.added + launchers.removed > 0 || (played?.changed ?? false);
+          notify(changed ? 'Your library is up to date with your launchers.' : 'Nothing new: your library already has every game.', 'ok');
+        }
       }
       await load();
       return true;

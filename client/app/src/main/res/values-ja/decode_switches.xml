@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">フレーム受け渡しの高速化</string>
-    <string name="summary_submit_hint">比較用です。パフォーマンス ヒントの対象に、デコーダーへデータを渡すスレッドも含めます。これにより TCL TV での遅延が減りました。オンのままにしてください。</string>
-    <string name="title_covering_decoder_size">折りたたみに備えたデコーダー</string>
-    <string name="summary_covering_decoder_size">折りたたみデバイス向けです。あらかじめ大きいほうの画面に合わせてデコーダーのサイズを確保し、最初の折りたたみや回転でデコーダーを再起動せずに済むようにします。映像が止まる、またはエラーが出る場合はオフに戻してください。</string>
-    <string name="title_codec_direct">映像データをデコーダーへ直接</string>
-    <string name="summary_codec_direct">トラブルシューティング用です。フレームをデコーダーへ直接渡し、コピーを 1 回減らします。オンのままにし、このデバイスで映像が止まる、またはエラーが出る場合にのみオフにしてください。</string>
-    <string name="title_receive_decode_priority">受信にデコーダーの優先度</string>
-    <string name="summary_receive_decode_priority">既定でオンです。「ストリームの通信を優先」がオンで、映像データがデコーダーへ直接送られる場合、映像を受信するスレッドをデコーダーと同じ優先度で動かし、比較するときだけオフにしてください。</string>
+    <string name="title_submit_hint">デコーダースレッドのパフォーマンスヒント</string>
+    <string name="summary_submit_hint">フレーム引き渡し遅延を減らすため、デコーダー入力スレッドを Android パフォーマンスヒントに含めます。トラブルシューティング時のみオフにしてください。</string>
+    <string name="title_covering_decoder_size">折りたたみ端末向けにデコーダーを事前確保</string>
+    <string name="summary_covering_decoder_size">開閉や回転で映像が再起動しないよう、開いた画面サイズで事前にデコーダーを確保します。映像エラーが出る場合はオフにしてください。</string>
+    <string name="title_codec_direct">直接デコーダー入力</string>
+    <string name="summary_codec_direct">トラブルシューティング: 余分なコピーなしで映像パケットを直接デコーダーに渡します。映像が止まる・エラーが出る場合のみオフにしてください。</string>
+    <string name="title_receive_decode_priority">高優先度での映像受信</string>
+    <string name="summary_receive_decode_priority">ストリーム優先度と直接入力が有効な時、映像受信スレッドをデコーダー優先度で実行します。トラブルシューティング時のみオフにしてください。</string>
 </resources>

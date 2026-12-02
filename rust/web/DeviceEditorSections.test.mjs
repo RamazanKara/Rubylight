@@ -29,7 +29,7 @@ test('an invalid display mode or an unknown preset still opens its section', () 
 
 test('the display scale says a scale the device asks for comes first', () => {
   // Nightjar's PC display scaling (rlDisplayScale) wins over this override on the virtual display.
-  assert.match(editor({}), /A scale the device asks for itself \(Nightjar(&#39;|')s PC display scaling\) comes first on its virtual display\./);
+  assert.match(editor({}), /a scale requested by Nightjar takes precedence on virtual displays\./);
 });
 
 test('a layout a stream learned is named on the device page, with a way to clear it', () => {

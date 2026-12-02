@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_mouse_emulation_fixed_step">Souris précise à la manette</string>
-    <string name="summary_checkbox_mouse_emulation_fixed_step">En mode souris de la manette, maintenir X déplace le pointeur par pas fixes de pixels, pour les petites cibles. Y double le pas, de 1 à 128 pixels.</string>
+    <string name="title_checkbox_mouse_emulation_fixed_step">Souris manette pas à pas</string>
+    <string name="summary_checkbox_mouse_emulation_fixed_step">En mode souris à la manette, maintenez X pour déplacer le curseur par pas fixes en pixels sur les petits éléments. Appuyez sur Y pour changer le pas (1–128 px).</string>
     <string name="stream_mouse_step">Pas de la souris : %1$d px</string>
     <string name="title_checkbox_capture_system_keys">Envoyer les touches système</string>
     <string name="title_checkbox_back_as_meta">Retour du clavier en touche Windows</string>
-    <string name="summary_checkbox_back_as_meta">La touche Retour d’un clavier physique envoie au PC la touche Windows au lieu de Retour ou Esc. Le geste Retour d’Android et le raccourci du Centre de contrôle ouvrent toujours le Centre de contrôle.</string>
+    <string name="summary_checkbox_back_as_meta">Associe la touche Retour d’un clavier physique à la touche Windows au lieu d’Esc. Le geste Retour d’Android et le raccourci du Centre de contrôle restent actifs.</string>
     <string name="title_checkbox_right_alt_as_meta">Alt droite comme touche Windows</string>
-    <string name="summary_checkbox_right_alt_as_meta">Alt droite envoie la touche Windows, qu’un Mac utilise comme touche Commande. Laissez-le désactivé si vous tapez des caractères avec AltGr : Alt droite ne fonctionne alors plus comme AltGr.</string>
-    <string name="title_checkbox_keyboard_follows_text_fields">Le clavier suit les champs de texte</string>
-    <string name="summary_checkbox_keyboard_follows_text_fields">Ouvre le clavier à l’écran quand vous sélectionnez un champ de texte sur le PC et le referme ensuite. Nécessite un PC qui signale les champs de texte ; désactivez-le pour l’ouvrir vous-même.</string>
+    <string name="summary_checkbox_right_alt_as_meta">Associe Alt droit à la touche Windows/Command. Laissez désactivé si vous utilisez AltGr pour les caractères spéciaux.</string>
+    <string name="title_checkbox_keyboard_follows_text_fields">Ouvrir automatiquement le clavier dans les champs texte</string>
+    <string name="summary_checkbox_keyboard_follows_text_fields">Ouvre automatiquement le clavier à l’écran lorsqu’un champ texte est sélectionné sur le PC et le referme ensuite. Nécessite la prise en charge du PC.</string>
 
     <!-- Controller test page -->
     <string name="controller_test_title">Test de la manette</string>
-    <string name="controller_test_summary">Affiche les boutons, sticks, gâchettes, vibrations, lumières et mouvements qu’envoie une manette.</string>
+    <string name="controller_test_summary">Testez en direct boutons, sticks, gâchettes, vibrations, lumières et capteurs de mouvement.</string>
     <string name="controller_test_open">Tester la manette</string>
     <string name="controller_test_hint">Appuyez sur des boutons et bougez les sticks. La croix directionnelle et A permettent aussi de naviguer dans cette page ; maintenez B ou Back une seconde pour quitter.</string>
     <string name="controller_test_waiting">Connectez une manette et appuyez sur un bouton.</string>
@@ -52,8 +52,8 @@
 
     <!-- USB Switch Pro driver -->
     <string name="title_usb_switch_pro">Pilote Switch Pro USB</string>
-    <string name="summary_usb_switch_pro">Nightjar lit lui-même une Switch Pro Controller filaire, pour que le gyroscope, les vibrations, Home et Capture fonctionnent. Android demande l’accès USB pendant un stream ; le Bluetooth et les Joy-Con restent gérés par Android.</string>
+    <string name="summary_usb_switch_pro">Utilise le pilote USB de Nightjar pour le gyroscope, les vibrations, Home et Capture d’une Switch Pro filaire. Bluetooth utilise l’entrée Android standard.</string>
     <string name="usb_switch_pro_denied">Pas d’accès USB ; la Switch Pro Controller reste sur l’entrée d’Android.\nRebranchez le câble pour réessayer.</string>
     <string name="title_seekbar_mouse_emulation_sensitivity">Sensibilité de la souris à la manette</string>
-    <string name="summary_seekbar_mouse_emulation_sensitivity">Ajuste la vitesse à laquelle les sticks déplacent le pointeur en mode souris de la manette. Une valeur plus basse facilite la visée précise.</string>
+    <string name="summary_seekbar_mouse_emulation_sensitivity">Vitesse du curseur en mode souris à la manette. Des valeurs basses facilitent la précision.</string>
 </resources>

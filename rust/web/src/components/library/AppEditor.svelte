@@ -416,38 +416,38 @@
       </div>
     </Panel>
 
-    <Panel collapsible title="Behavior" description="What the PC does while the app runs.">
+    <Panel collapsible title="Behavior" description="How the PC manages this app’s lifecycle and commands.">
       {#snippet facts()}{@render foldMeta(customized.behavior)}{/snippet}
       <div class="toggles">
-        {@render flag('elevated', 'Run as administrator', 'Leave it off unless the program needs administrator rights. Detached commands run as administrator too.')}
+        {@render flag('elevated', 'Run as administrator', 'Grants administrator rights to this app and its detached commands.')}
         {@render flag(
           'auto-detach',
-          'Keep the stream when a launcher exits within 5 seconds',
-          'For launchers that start the game and quit.',
+          'Keep streaming after launcher exits',
+          'Keeps the stream open when a game launcher exits within 5 seconds after starting the game.',
         )}
         {@render flag(
           'wait-all',
-          'Wait for every process the app starts',
-          'The app counts as running until the last one exits.',
+          'Wait for all app processes',
+          'Treats the app as running until every process it launched exits.',
         )}
         {@render flag(
           'allow-client-commands',
-          'Run devices’ connect and disconnect commands',
-          'The commands each device has under Devices. Turned off, devices also get no PC commands in their stream menu while this app runs.',
+          'Run device connect and disconnect commands',
+          'Runs each device’s connect and disconnect commands. Turning this off also hides PC commands from the stream menu while this app runs.',
         )}
         {@render flag(
           'exclude-global-state-cmd',
-          'Skip the global pause and resume commands',
-          'The ones set in Settings.',
+          'Skip global pause and resume commands',
+          'Skips the host-wide pause and resume commands configured in Settings.',
         )}
         {@render flag(
           'background-stream',
           'Stream in the background',
-          'Runs in the co-op helper while someone uses the PC: the game’s own window, game sound only, controllers only. A game the co-op helper cannot run this way, such as one with anti-cheat, is refused with the reason. Devices can turn this on for every app under Devices.',
+          'Runs in the co-op helper window while someone uses the PC, with game audio and controllers only. Unsupported games (such as anti-cheat) are refused.',
         )}
       </div>
       <div class="form-grid behaviour-numbers">
-        <Field label="Quit the game when the last device disconnects" id="{uid}-terminate">
+        <Field label="Close app on disconnect" id="{uid}-terminate">
           <select
             id="{uid}-terminate"
             class="select"
@@ -459,16 +459,16 @@
             <option value="off">Off</option>
           </select>
           <p class="hint" id="{uid}-terminate-hint">
-            On quits this game once no device streams it, which may lose unsaved progress. Off keeps it running so
-            a device can reconnect. Global default:
+            On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to
+            resume later. Global default:
             <a href={APP_BEHAVIOR} use:link>All settings › Games</a>.
           </p>
         </Field>
         <NumberField
           {draft}
           key="exit-timeout"
-          label="Exit timeout"
-          hint="How long the app gets to close by itself when Rubylight ends it, before it is ended by force: 0 to 300, and 0 ends it at once. Empty uses the default under All settings › Games › App behavior."
+          label="App shutdown timeout"
+          hint="Seconds the app gets to exit cleanly before Rubylight forces it closed (0 to 300; 0 closes immediately). Empty uses the global default under All settings › Games › App behavior."
           placeholder="Default"
           unit="s"
         />

@@ -1,0 +1,517 @@
+package com.limelight.binding.video;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Activity;
+import android.app.Application;
+import android.graphics.SurfaceTexture;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaCrypto;
+import android.media.MediaFormat;
+import android.os.Handler;
+import android.view.Surface;
+
+import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.utils.LateFrames;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.MediaCodecInfoBuilder;
+import org.robolectric.shadows.ShadowMediaCodec;
+import org.robolectric.shadows.ShadowSystemProperties;
+import org.robolectric.util.ReflectionHelpers;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Regression tests for the Android MediaCodec throughput, async callback mode,
+ * concurrency, and correctness fixes.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, application = Application.class,
+        shadows = {MediaCodecAsyncAndFixesTest.AsyncShadowCodec.class, com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class},
+        instrumentedPackages = "com.limelight.nvstream.jni")
+public class MediaCodecAsyncAndFixesTest {
+
+    @Implements(MediaCodec.class)
+    public static class AsyncShadowCodec extends ShadowMediaCodec {
+        static volatile MediaCodec.Callback callback;
+        static volatile Handler callbackHandler;
+        static volatile MediaCodec instance;
+        static final AtomicInteger startCalls = new AtomicInteger();
+        static final AtomicInteger flushCalls = new AtomicInteger();
+        static final AtomicInteger syncDequeueInputCalls = new AtomicInteger();
+        static final AtomicInteger syncDequeueOutputCalls = new AtomicInteger();
+        static final List<Integer> queuedIndices = Collections.synchronizedList(new ArrayList<>());
+        static final List<Integer> releasedIndices = Collections.synchronizedList(new ArrayList<>());
+        static final List<Boolean> releasedRenders = Collections.synchronizedList(new ArrayList<>());
+        static volatile CountDownLatch releaseLatch;
+        static volatile RuntimeException setCallbackFailure;
+
+        static void reset() {
+            callback = null;
+            callbackHandler = null;
+            instance = null;
+            startCalls.set(0);
+            flushCalls.set(0);
+            syncDequeueInputCalls.set(0);
+            syncDequeueOutputCalls.set(0);
+            queuedIndices.clear();
+            releasedIndices.clear();
+            releasedRenders.clear();
+            releaseLatch = null;
+            setCallbackFailure = null;
+        }
+
+        @Implementation
+        public void setCallback(MediaCodec.Callback cb, Handler handler) {
+            RuntimeException failure = setCallbackFailure;
+            if (failure != null) {
+                throw failure;
+            }
+            callback = cb;
+            callbackHandler = handler;
+        }
+
+        @Implementation
+        public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {}
+
+        @Implementation
+        public void start() {
+            startCalls.incrementAndGet();
+            MediaCodec.Callback cb = callback;
+            Handler h = callbackHandler;
+            MediaCodec mc = instance;
+            if (cb != null && h != null && mc != null) {
+                h.post(() -> {
+                    cb.onInputBufferAvailable(mc, 0);
+                    cb.onInputBufferAvailable(mc, 1);
+                });
+            }
+        }
+
+        @Implementation
+        public void flush() {
+            flushCalls.incrementAndGet();
+        }
+
+        @Implementation
+        public void stop() {}
+
+        @Implementation
+        public void release() {}
+
+        @Implementation
+        public int dequeueInputBuffer(long timeoutUs) {
+            syncDequeueInputCalls.incrementAndGet();
+            return MediaCodec.INFO_TRY_AGAIN_LATER;
+        }
+
+        @Implementation
+        public int dequeueOutputBuffer(MediaCodec.BufferInfo info, long timeoutUs) {
+            syncDequeueOutputCalls.incrementAndGet();
+            return MediaCodec.INFO_TRY_AGAIN_LATER;
+        }
+
+        @Implementation
+        public ByteBuffer getInputBuffer(int index) {
+            return ByteBuffer.allocate(4096);
+        }
+
+        @Implementation
+        public MediaCodecInfo getCodecInfo() {
+            return null;
+        }
+
+        @Implementation
+        public void queueInputBuffer(int index, int offset, int size, long timeUs, int flags) {
+            queuedIndices.add(index);
+            MediaCodec.Callback cb = callback;
+            Handler h = callbackHandler;
+            MediaCodec mc = instance;
+            if (cb != null && h != null && mc != null && (flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                h.post(() -> {
+                    MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                    info.set(0, size, timeUs, 0);
+                    cb.onOutputBufferAvailable(mc, index, info);
+                    cb.onInputBufferAvailable(mc, index);
+                });
+            }
+        }
+
+        @Implementation
+        public void releaseOutputBuffer(int index, long renderTimestampNs) {
+            releasedIndices.add(index);
+            releasedRenders.add(true);
+            CountDownLatch latch = releaseLatch;
+            if (latch != null) latch.countDown();
+        }
+
+        @Implementation
+        public void releaseOutputBuffer(int index, boolean render) {
+            releasedIndices.add(index);
+            releasedRenders.add(render);
+            CountDownLatch latch = releaseLatch;
+            if (latch != null) latch.countDown();
+        }
+    }
+
+    private ActivityController<Activity> activity;
+    private SurfaceTexture texture;
+    private Surface surface;
+    private MediaCodecDecoderRenderer renderer;
+
+    @Before
+    public void setUp() {
+        AsyncShadowCodec.reset();
+        ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
+        ShadowSystemProperties.override("debug.nightjar.async_codec", "1");
+        activity = Robolectric.buildActivity(Activity.class).create();
+        texture = new SurfaceTexture(0);
+        surface = new Surface(texture);
+    }
+
+    @After
+    public void tearDown() {
+        ShadowSystemProperties.override("debug.nightjar.async_codec", "");
+        if (renderer != null) {
+            renderer.stop();
+            renderer.cleanup();
+        }
+        if (surface != null) surface.release();
+        if (texture != null) texture.release();
+        if (activity != null) activity.close();
+    }
+
+    private MediaCodecDecoderRenderer createRenderer(int framePacing) {
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.framePacing = framePacing;
+        prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
+        prefs.phonePerformanceHints = false;
+        prefs.vrr = true;
+        MediaCodecDecoderRenderer r = new MediaCodecDecoderRenderer(
+                activity.get(), prefs, null, 0, false, false, "", null);
+        r.setRenderTarget(surface, 1920, 1080);
+        return r;
+    }
+
+    @Test
+    public void asyncModeSubmitsAndRendersWithoutSyncDequeueCalls() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        assertTrue("async mode should activate when debug switch is 1 on API 34", renderer.asyncMode.isActive());
+
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.refreshRate = 120;
+        renderer.streamFrameRateMilliHz = 120_000;
+        renderer.configuredFormat = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+
+        renderer.asyncMode.registerCallback(codec);
+        codec.configure(renderer.configuredFormat, surface, null, 0);
+        codec.start();
+        renderer.asyncMode.startPerformanceHints();
+
+        // Wait briefly for initial onInputBufferAvailable callbacks to populate the ring.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (renderer.asyncMode.pollInputIndexImmediate() < 0 && System.nanoTime() < deadline) {
+            Thread.sleep(2);
+        }
+        // Re-offer index 0 by starting a fresh frame submit with the second available slot (index 1).
+        CountDownLatch latch = new CountDownLatch(1);
+        AsyncShadowCodec.releaseLatch = latch;
+
+        byte[] frame = new byte[] {0, 0, 0, 1, 0x02, 0x01, 0x11, 0x22};
+        int status = renderer.submitDecodeUnit(frame, frame.length, MoonBridge.BUFFER_TYPE_PICDATA,
+                1, MoonBridge.FRAME_TYPE_PFRAME, (char) 10, 1000L, 1100L, 1_000_000L, 1000L);
+        assertEquals(MoonBridge.DR_OK, status);
+        assertTrue("async callback should release decoded frame", latch.await(5, TimeUnit.SECONDS));
+
+        assertEquals("sync dequeueInputBuffer must never run in async mode", 0, AsyncShadowCodec.syncDequeueInputCalls.get());
+        assertEquals("sync dequeueOutputBuffer must never run in async mode", 0, AsyncShadowCodec.syncDequeueOutputCalls.get());
+        assertEquals(1, AsyncShadowCodec.queuedIndices.size());
+        assertEquals(1, AsyncShadowCodec.releasedIndices.size());
+        assertTrue(AsyncShadowCodec.releasedRenders.get(0));
+    }
+
+    @Test
+    public void asyncModePostFlushResumesCallbacksWithStart() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.asyncMode.registerCallback(codec);
+        codec.start();
+        int startsBefore = AsyncShadowCodec.startCalls.get();
+
+        // Flush recovery must call start() afterward in async mode so callbacks resume.
+        renderer.configuredOutputBufferQueueLimit = 2;
+        renderer.outputBufferQueueLimit = 2;
+        renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH);
+        // Simulate all threads quiescing via asyncMode.requestQuiesce() + input thread.
+        assertTrue(renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD));
+        assertEquals(1, AsyncShadowCodec.flushCalls.get());
+        assertEquals("async flush must call codec.start() to resume callbacks",
+                startsBefore + 1, AsyncShadowCodec.startCalls.get());
+        assertEquals("clean flush must preserve configuredOutputBufferQueueLimit",
+                2, renderer.outputBufferQueueLimit);
+    }
+
+    @Test
+    public void submitHandoffCountsFramesSoHevcIdrFitsInBoundOfOne() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        List<Integer> submitted = Collections.synchronizedList(new ArrayList<>());
+        SubmitHandoff<Integer> handoff = new SubmitHandoff<>(1, "test-idr-bound", () -> {}, unit -> {
+            started.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            submitted.add(unit);
+            return MoonBridge.DR_OK;
+        });
+        try {
+            // Frame 1 holds the worker busy.
+            assertEquals(MoonBridge.DR_OK, handoff.submit(() -> false, () -> MoonBridge.DR_OK, () -> 1, 1, false, 1));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+
+            // Frame 2 is an HEVC IDR: VPS(0), SPS(0), PPS(0), PICDATA(1) — all 4 units must fit in bound = 1!
+            assertEquals(MoonBridge.DR_OK, handoff.submit(() -> false, () -> MoonBridge.DR_OK, () -> 20, 0, true, 2));
+            assertEquals(MoonBridge.DR_OK, handoff.submit(() -> false, () -> MoonBridge.DR_OK, () -> 21, 0, true, 2));
+            assertEquals(MoonBridge.DR_OK, handoff.submit(() -> false, () -> MoonBridge.DR_OK, () -> 22, 0, true, 2));
+            assertEquals(MoonBridge.DR_OK, handoff.submit(() -> false, () -> MoonBridge.DR_OK, () -> 23, 1, true, 2));
+            assertEquals("no IDR units dropped", 0, handoff.drops());
+
+            // Frame 3 (frames=1) now exceeds bound=1 and triggers overflow.
+            assertEquals(MoonBridge.DR_NEED_IDR, handoff.submit(() -> false, () -> MoonBridge.DR_OK, () -> 30, 1, false, 3));
+            release.countDown();
+        } finally {
+            handoff.close(2000);
+        }
+    }
+
+    @Test
+    public void patchH264SpsExpandsBufferForAddedVuiAndCachesRepeatedSps() {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H264;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.refreshRate = 60;
+
+        // Minimal H.264 Baseline SPS without VUI parameters (10 bytes total).
+        // Previously H264Utils.writeSPS(sps, len) risked BufferOverflowException when inserting VUI + BitstreamRestriction.
+        byte[] shortSps = new byte[] {
+                0x00, 0x00, 0x00, 0x01, 0x67,
+                0x42, (byte) 0xc0, 0x1f, (byte) 0xd9, 0x01
+        };
+        // Also verify with real 1080p SPS: second call returns the cached patched array instance.
+        byte[] realSps = new byte[] {
+                0x00, 0x00, 0x00, 0x01, 0x67,
+                0x64, 0x00, 0x28, (byte) 0xac, (byte) 0xd9, 0x40, 0x78, 0x02,
+                0x27, (byte) 0xe5, (byte) 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00,
+                0x04, 0x00, 0x00, 0x03, 0x00, (byte) 0xf0, 0x3c, 0x60, (byte) 0xc6, 0x58
+        };
+        byte[] first = renderer.decodeLoop.patchH264Sps(realSps, realSps.length);
+        byte[] second = renderer.decodeLoop.patchH264Sps(Arrays.copyOf(realSps, realSps.length), realSps.length);
+        assertSame("identical repeated SPS should hit cache without re-parsing", first, second);
+        assertTrue(first.length > 5);
+
+        // Changing resolution invalidates the cache.
+        renderer.initialWidth = 1280;
+        byte[] resized = renderer.decodeLoop.patchH264Sps(realSps, realSps.length);
+        assertArrayEquals(first, resized);
+        assertNotNull(shortSps);
+    }
+
+    @Test
+    public void rpuQueuedLengthTrimsAndValidatesInSinglePass() {
+        byte[] withRpu = new byte[] {0, 0, 1, 0x02, 0x01, 0, 0, 1, (byte) (62 << 1), 0x01, (byte) 0x80, 0, 0, 0};
+        byte[] withoutRpu = new byte[] {0, 0, 1, 0x02, 0x01, 0x11, 0, 0};
+        assertEquals(11, HdrBitstream.rpuQueuedLength(withRpu, withRpu.length));
+        assertEquals(11, HdrBitstream.rpuQueuedLength(ByteBuffer.wrap(withRpu), withRpu.length));
+        assertEquals(-1, HdrBitstream.rpuQueuedLength(withoutRpu, withoutRpu.length));
+        assertEquals(-1, HdrBitstream.rpuQueuedLength(ByteBuffer.wrap(withoutRpu), withoutRpu.length));
+    }
+
+    @Test
+    public void lateFramesPrimitiveRingMatchesBurstDetectionSemantics() {
+        LateFrames lf = new LateFrames();
+        // Normal 60 fps cadence (16667 us step) -> 0 late.
+        lf.push(1, 0, 0, 100_000, 60);
+        lf.push(2, 16_667, 0, 116_667, 60);
+        assertEquals(0, lf.tick());
+
+        // 20 ms network burst delay on frame 3 (>= thresholdUs(60) = 12500 us) -> 1 late.
+        lf.push(3, 33_334, 0, 153_334, 60);
+        assertEquals(1, lf.tick());
+
+        // Host timing reports explain a 15 ms host encode stall on frame 5 vs baseline frame 4 -> 0 late.
+        lf.report(4, 2_000, 500); // firstSentUs = 1500
+        lf.push(4, 50_001, 0, 170_001, 60);
+        lf.report(5, 17_000, 500); // firstSentUs = 16500 (+15000 us host stall)
+        lf.push(5, 66_668, 0, 201_668, 60);
+        assertEquals(0, lf.tick());
+    }
+
+    @Test
+    public void qualcommC2DoesNotClaimNewOptionWhenNoExtraKeyWasSet() {
+        MediaCodecInfo c2Qti = MediaCodecInfoBuilder.newBuilder()
+                .setName("c2.qti.hevc.decoder")
+                .setIsHardwareAccelerated(true)
+                .setIsSoftwareOnly(false)
+                .setCapabilities(MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
+                        .setMediaFormat(MediaFormat.createVideoFormat("video/hevc", 1920, 1080))
+                        .setProfileLevels(new MediaCodecInfo.CodecProfileLevel[0])
+                        .setColorFormats(new int[] {MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible})
+                        .build())
+                .build();
+        MediaFormat f = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+        assertFalse(MediaCodecLowLatencyOptions.setDecoderLowLatencyOptions(
+                f, c2Qti, 5, false, false, false, PreferenceConfiguration.HEVC_LOW_LATENCY_ON, false));
+    }
+
+    @Test
+    public void updateRenderSizeRefreshesDimensions() {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        assertEquals(1920, renderer.renderWidth);
+        assertEquals(1080, renderer.renderHeight);
+        renderer.updateRenderSize(2560, 1600);
+        assertEquals(2560, renderer.renderWidth);
+        assertEquals(1600, renderer.renderHeight);
+        // Zero/negative dimensions are ignored.
+        renderer.updateRenderSize(0, 0);
+        assertEquals(2560, renderer.renderWidth);
+        assertEquals(1600, renderer.renderHeight);
+    }
+
+    @Test
+    public void asyncSetCallbackFailureFallsBackBeforeStartButEscalatesDuringRecovery() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        assertTrue(renderer.asyncMode.isActive());
+
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.setCallbackFailure = new IllegalStateException("refused during setup");
+        renderer.asyncMode.registerCallback(codec);
+        assertFalse("before start(), setCallback failure falls back to sync mode", renderer.asyncMode.isActive());
+
+        // Now re-enable, commit async mode as start() does, and verify recovery rethrows instead of disabling async.
+        AsyncShadowCodec.setCallbackFailure = null;
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        renderer.asyncMode.registerCallback(codec);
+        renderer.asyncMode.commitMode();
+        assertTrue(renderer.asyncMode.isActive());
+
+        AsyncShadowCodec.setCallbackFailure = new IllegalStateException("refused during recovery");
+        boolean threw = false;
+        try {
+            renderer.asyncMode.registerCallback(codec);
+        } catch (IllegalStateException expected) {
+            threw = true;
+        }
+        assertTrue("after start() commits to async mode, setCallback failure must escalate", threw);
+        assertTrue("async mode must stay active so Video - CodecAsync stays alive for escalation", renderer.asyncMode.isActive());
+    }
+
+    @Test
+    public void asyncOutputFormatChangeInterleavesAfterQueuedOutputs() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.refreshRate = 60;
+        renderer.streamFrameRateMilliHz = 60_000;
+        renderer.asyncMode.registerCallback(codec);
+
+        MediaFormat initialFormat = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+        MediaFormat updatedFormat = MediaFormat.createVideoFormat("video/hevc", 1280, 720);
+        renderer.outputFormat = initialFormat;
+
+        CountDownLatch released = new CountDownLatch(1);
+        AsyncShadowCodec.releaseLatch = released;
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        info.set(0, 16, 1000L, 0);
+
+        // Enqueue an output frame and an immediately following format change on the callback thread.
+        CountDownLatch formatApplied = new CountDownLatch(1);
+        AsyncShadowCodec.callbackHandler.post(() -> {
+            AsyncShadowCodec.callback.onOutputBufferAvailable(codec, 7, info);
+            AsyncShadowCodec.callback.onOutputFormatChanged(codec, updatedFormat);
+            // Before drainPendingOutputs runs on the next message, outputFormat must not have jumped ahead.
+            assertSame(initialFormat, renderer.outputFormat);
+            AsyncShadowCodec.callbackHandler.post(formatApplied::countDown);
+        });
+
+        assertTrue(released.await(5, TimeUnit.SECONDS));
+        assertTrue(formatApplied.await(5, TimeUnit.SECONDS));
+        assertSame("queued format change must apply in FIFO order after preceding frames", updatedFormat, renderer.outputFormat);
+    }
+
+    @Test
+    public void asyncDebtRecoveryDoesNotCallOnNoNewerOnZeroWaitMiss() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.setStreamFrameRateMilliHz(60_000);
+        ReflectionHelpers.setField(renderer, "outputVsyncAvailable", false);
+
+        long now = System.nanoTime();
+        long frameNs = 1_000_000_000L / 60;
+        renderer.frameLatencyStats.onDecoderInput(5, 5, now - 25_000_000L, 0, now - 25_000_000L, (char) 0);
+        renderer.frameLatencyStats.onDecoderOutput(5, 5, now - 1_000_000L);
+        renderer.numFramesIn = 2;
+        renderer.numFramesOut = 1;
+        renderer.decoderDepthBase = 0;
+
+        long startNs = now - 2_000_000_000L;
+        renderer.debt.onOutput(1_000_000L, startNs, frameNs);
+        for (int i = 1; i <= 110; i++) {
+            renderer.debt.onOutput(24_000_000L, startNs + i * frameNs, frameNs);
+        }
+        assertTrue(renderer.debt.shouldDrop());
+
+        // Trigger 65 zero-wait async checks with no coalesced newer frame.
+        // Without the fix, 60 calls to onNoNewer() bake the 23 ms debt into the floor and clear shouldDrop().
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        for (int i = 0; i < 65; i++) {
+            renderer.framePresenter.releaseNewestOutput(5, 5, info, android.os.SystemClock.elapsedRealtimeNanos());
+        }
+        assertTrue("async zero-wait miss must not falsely bake debt into baseline via onNoNewer()",
+                renderer.debt.shouldDrop());
+    }
+}

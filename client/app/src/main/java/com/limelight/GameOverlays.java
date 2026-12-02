@@ -295,9 +295,10 @@ final class GameOverlays {
         return ((View) game.performanceOverlayView.getParent()).findViewById(R.id.performanceOverlayColumn2);
     }
 
-    // Nothing scrolls the overlay without a touchscreen: a TV's remote goes to the PC during a stream, so it has to fit.
+    // Only Debug mode scrolls (on touchscreens): Compact and Statistics always fit on screen via OverlayFit.
     private boolean overlayCanScroll() {
-        return game.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+        return isDebugOverlay()
+                && game.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
                 && !game.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
     }
 

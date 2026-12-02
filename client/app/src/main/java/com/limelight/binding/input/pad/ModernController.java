@@ -4,11 +4,14 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+
+import androidx.core.view.ViewCompat;
 
 import com.limelight.R;
 import com.limelight.binding.input.HeldInputState;
@@ -60,6 +63,7 @@ public final class ModernController {
     private final View.OnLayoutChangeListener resize;
     private PadLayout layout;
     private boolean perGame, shown = true, landscape;
+    private int lastPadL, lastPadT, lastPadR, lastPadB;
     private PadEditor editor;
     private final float[] box = new float[4];
     private TouchSink touchSink;
@@ -106,7 +110,11 @@ public final class ModernController {
         this.landscape = landscape();
         resend = gamepad::resend;
         resize = (v, l, t, r, b, ol, ot, or, ob) -> {
-            if (r - l != or - ol || b - t != ob - ot) place();
+            if (r - l != or - ol || b - t != ob - ot
+                    || frame.getPaddingLeft() != lastPadL || frame.getPaddingTop() != lastPadT
+                    || frame.getPaddingRight() != lastPadR || frame.getPaddingBottom() != lastPadB) {
+                place();
+            }
         };
         ClassicLayoutMigration.carryOverOnce(context, store, prefs.flipFaceButtons);
         load();

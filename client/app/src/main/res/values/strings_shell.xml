@@ -67,12 +67,12 @@
     <string name="host_update_old_version">The PC came back on version %1$s; the update didn’t install.</string>
     <!-- Accessibility: interface size, high contrast and reduced motion. -->
     <string name="settings_category_accessibility">Accessibility</string>
-    <string name="title_ui_scale">Text and button size</string>
-    <string name="summary_ui_scale">Makes Nightjar’s menus bigger or smaller; the stream is not scaled.</string>
+    <string name="title_ui_scale">Interface scale</string>
+    <string name="summary_ui_scale">Scale menu text and buttons without affecting stream video.</string>
     <string name="title_high_contrast">High contrast</string>
-    <string name="summary_high_contrast">Black surfaces, stronger text and thicker focus rings.</string>
+    <string name="summary_high_contrast">Pure black backgrounds, higher text contrast, and thicker focus outlines.</string>
     <string name="title_reduce_motion">Reduce motion</string>
-    <string name="summary_reduce_motion">Turns off fades, slides and zooms; Follow system uses the system’s setting.</string>
+    <string name="summary_reduce_motion">Disable menu animations and transitions, or follow your system preference.</string>
     <string name="reduce_motion_system">Follow system</string>
     <string name="reduce_motion_reduce">Reduce</string>
     <string name="reduce_motion_full">Full</string>
@@ -84,12 +84,12 @@
     <string-array name="reduce_motion_values" translatable="false"><item>system</item><item>reduce</item><item>full</item></string-array>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Interface layout</string>
-    <string name="summary_ui_mode">Automatic follows the device. Choose TV for a phone or handheld connected to a TV: bigger rows, made for a remote or controller. Handheld gives the touch layout.</string>
+    <string name="summary_ui_mode">Automatic matches your device. Pick TV for large controller-friendly rows on external screens, or Handheld for touch layout.</string>
     <string name="ui_mode_auto">Automatic</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Handheld</string>
     <string-array name="ui_mode_names"><item>@string/ui_mode_auto</item><item>@string/ui_mode_tv</item><item>@string/ui_mode_handheld</item></string-array>
     <string-array name="ui_mode_values" translatable="false"><item>auto</item><item>tv</item><item>handheld</item></string-array>
     <string name="title_control_center_scale">Control Center size</string>
-    <string name="summary_control_center_scale">Makes the in-stream Control Center smaller or larger without scaling the stream. Automatic follows Text and button size.</string>
+    <string name="summary_control_center_scale">Adjusts the size of the in-stream Control Center without scaling the game video. Automatic follows Interface scale.</string>
 </resources>

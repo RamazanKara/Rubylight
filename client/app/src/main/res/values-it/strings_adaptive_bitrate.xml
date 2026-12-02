@@ -3,13 +3,13 @@
     <string name="stream_auto_bitrate_help">Adatta il bitrate alla connessione.\nSalvato per questo PC; le modifiche manuali lo disattivano.</string>
     <string name="stream_pyrowave_bitrate_help">Regola PyroWave automaticamente per questo PC.\nIl bitrate manuale lo disattiva.</string>
     <string name="stream_auto_bitrate_failed">Errore temporaneo nell’aggiornamento del bitrate. Nuovo tentativo automatico.</string>
-    <string name="stream_auto_bitrate_unavailable">Questo PC non comunica il bitrate dello stream. «Riduci il bitrate se la rete è congestionata» è disattivato per questo stream.</string>
+    <string name="stream_auto_bitrate_unavailable">Questo PC non segnala il bitrate dello stream. Bitrate adattivo è disattivato per questo stream.</string>
     <string name="stream_auto_bitrate_status">Bitrate attuale: %1$.1f Mbps</string>
     <string name="stream_bitrate_busy">PC occupato. Riprova tra poco.</string>
     <string name="stream_host_abr_failed">Il PC non ha avviato il suo bitrate automatico: %1$s</string>
-    <string name="title_auto_bitrate">Riduci il bitrate se la rete è congestionata</string>
+    <string name="title_auto_bitrate">Bitrate adattivo</string>
     <string name="title_thermal_protection">Protezione termica</string>
-    <string name="dialog_thermal_protection">Riduce bitrate e risoluzione finché il dispositivo è caldo, se è attivo «Riducilo prima» o «Qualità automatica». Attivalo solo se il dispositivo rallenta per il calore o si surriscalda.</string>
+    <string name="dialog_thermal_protection">Riduce bitrate e risoluzione quando il dispositivo si scalda (richiede Bitrate adattivo Aggressivo o Qualità adattiva). Attiva se il dispositivo si surriscalda.</string>
     <string name="title_automatic_bitrate">Bitrate automatico</string>
-    <string name="dialog_automatic_bitrate">Nightjar sceglie il bitrate in base a risoluzione, frame rate e codec e lo adegua quando cambiano. Disattivalo per impostare il bitrate da te.</string>
+    <string name="dialog_automatic_bitrate">Sceglie automaticamente un bitrate adatto a risoluzione, frequenza dei fotogrammi e codec. Disattiva per impostare un bitrate personalizzato.</string>
 </resources>

@@ -155,11 +155,18 @@ struct NavPad {
 pub struct Filter {
     shared: Arc<Shared>,
     open_with: OpenWith,
+    /// Target stream dimensions, used to translate relative mouse deltas while
+    /// the menu is open.
+    width: u32,
+    height: u32,
     /// Whether this filter has seen the menu open (it follows `shared`).
     open: bool,
     seen_opens: u64,
     pads: PadChord,
     corner: CornerHold,
+    /// Virtual menu cursor in stream coordinates (`0..=1`), updated by
+    /// `Input::Relative` and `Input::Absolute` while the menu is open.
+    menu_cursor: Option<(f32, f32)>,
     held: Held,
     /// Held at the last close and not yet let go.
     masked: Held,
@@ -181,10 +188,13 @@ impl Filter {
         Self {
             shared,
             open_with,
+            width: width.max(1),
+            height: height.max(1),
             open: false,
             seen_opens: 0,
             pads: PadChord::new(open_with.pad_chord, open_with.pad_hold),
             corner: CornerHold::new(width, height, open_with.corner_hold),
+            menu_cursor: None,
             held: Held::default(),
             masked: Held::default(),
             masking: false,
@@ -201,6 +211,8 @@ impl Filter {
     /// Follows a new stream size (0x5532): the corner box keeps its share of
     /// the shorter side. A corner hold in progress starts over.
     pub fn resize(&mut self, width: u32, height: u32) {
+        self.width = width.max(1);
+        self.height = height.max(1);
         self.corner = CornerHold::new(width, height, self.open_with.corner_hold);
     }
     /// When the control loop must call [`Filter::apply`] again without new
@@ -265,6 +277,7 @@ impl Filter {
         self.masking = false;
         self.pads.cancel();
         self.corner.cancel();
+        self.menu_cursor = None;
         for (nav, buttons) in self.nav_pads.iter_mut().zip(self.held.pads) {
             *nav = NavPad {
                 buttons,
@@ -281,6 +294,7 @@ impl Filter {
         self.masking = !self.masked.is_empty();
         self.pads.cancel();
         self.corner.cancel();
+        self.menu_cursor = None;
         self.scroll_y = 0;
         self.repeat = None;
     }
@@ -354,7 +368,7 @@ impl Filter {
             self.pads.update(id, buttons, now);
         }
         self.corner
-            .observe(event, now, !self.open && self.open_with.touch);
+            .observe(event, now, !self.open && self.open_with.touch, pointer);
         if self.open {
             self.navigate(now, event, key_chord, pointer, out);
             return match event {
@@ -427,11 +441,36 @@ impl Filter {
                 };
                 out.nav.push(nav);
             }
+            Input::Absolute {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                self.menu_cursor = Some((
+                    (f32::from(x) / f32::from(width.max(1))).clamp(0.0, 1.0),
+                    (f32::from(y) / f32::from(height.max(1))).clamp(0.0, 1.0),
+                ));
+            }
+            Input::Relative { x, y } => {
+                let (cx, cy) = self
+                    .menu_cursor
+                    .or_else(|| self.corner.last_absolute())
+                    .or_else(&mut *pointer)
+                    .unwrap_or((0.5, 0.5));
+                let nx = (cx + f32::from(x) / self.width as f32).clamp(0.0, 1.0);
+                let ny = (cy + f32::from(y) / self.height as f32).clamp(0.0, 1.0);
+                self.menu_cursor = Some((nx, ny));
+            }
             Input::MouseButton {
                 button: MOUSE_LEFT,
                 down: true,
             } => {
-                if let Some((x, y)) = self.corner.last_absolute().or_else(&mut *pointer) {
+                if let Some((x, y)) = self
+                    .menu_cursor
+                    .or_else(|| self.corner.last_absolute())
+                    .or_else(&mut *pointer)
+                {
                     out.nav.push(Nav::Point { x, y });
                 }
             }

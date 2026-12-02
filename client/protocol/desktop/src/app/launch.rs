@@ -75,6 +75,7 @@ impl App {
         // only kept alive, not drawn on.
         plan.hardware = self.hardware(&plan.settings);
         plan.gpu_decoder = plan.gpu_decoder.and(self.gpu_device());
+        plan.metal_renderer = sdl::renderer_is(self.renderer, "metal");
         plan.device = media::DeviceRef::of_device(self.renderer_device());
         plan.display_luminance = sdl::launch_luminance(self.renderer);
         let mask = self.pads.launch_mask(&plan.settings);
@@ -662,6 +663,7 @@ impl App {
             device: media::DeviceRef::of_device(self.renderer_device()),
             dmabuf: self.dmabuf_import(),
             kms_planes: kms_planned(&settings, self.renderer),
+            metal_renderer: sdl::renderer_is(self.renderer, "metal"),
             gpu_decoder,
             packed_modes,
             color_decodable,

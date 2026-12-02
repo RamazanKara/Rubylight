@@ -2,18 +2,18 @@
 <!-- Settings shared with desktop Nightjar: Sharper colored text, Controllers, Mouse mode, When Nightjar
      opens, group names, row hints and notices. -->
 <resources>
-    <string name="title_sharp_color">Texte en couleur plus net</string>
-    <string name="summary_sharp_color">Tout le détail des couleurs (4:4:4), pour que le texte en couleur et les traits fins restent nets. Activez-le s’ils paraissent flous ; demande plus de puissance de décodage, et un PC et un appareil compatibles.</string>
+    <string name="title_sharp_color">Couleur complète 4:4:4</string>
+    <string name="summary_sharp_color">Utilise le détail couleur complet 4:4:4 afin que le texte coloré et les lignes fines restent nets. Demande plus de puissance de décodage et la prise en charge du PC.</string>
     <string-array name="sharp_color_names">
         <item>Désactivé</item>
         <item>Activé</item>
     </string-array>
     <string name="title_controllers">Manettes</string>
-    <string name="summary_controllers">« Un joueur par manette » fait de chaque manette un joueur à part et convient à presque tout le monde. « Un seul joueur » fait de chaque manette le joueur 1 ; « Désactivé » n’envoie aucune manette au PC.</string>
+    <string name="summary_controllers">Joueurs séparés attribue un emplacement à chaque manette. Joueur unique regroupe toutes les manettes sur le Joueur 1 ; Désactivé coupe l’entrée manette.</string>
     <string-array name="controllers_names">
         <item>Désactivé</item>
-        <item>Un seul joueur</item>
-        <item>Un joueur par manette</item>
+        <item>Joueur unique</item>
+        <item>Joueurs séparés</item>
     </string-array>
     <string-array name="mouse_mode_names">
         <item>Capturée</item>
@@ -25,26 +25,26 @@
         <item>Reprendre mon dernier jeu</item>
         <item>Un jeu choisi</item>
     </string-array>
-    <string name="summary_pace_calibration_row">Trouve et enregistre le rythme le plus rapide auquel les images PyroWave d’un PC arrivent entières, pour les liaisons qui perdent la fin des images, comme une station d’accueil USB Ethernet. Prend une à trois minutes.</string>
-    <string name="summary_network_tests">Mesure le ping, la gigue et les pertes, ainsi que la vitesse de téléchargement si le PC le permet.</string>
+    <string name="summary_pace_calibration_row">Mesure et enregistre la cadence de paquets PyroWave la plus rapide et fiable pour votre réseau (utile sur docks USB Ethernet). Prend 1 à 3 minutes.</string>
+    <string name="summary_network_tests">Teste la latence réseau, la gigue, la perte de paquets et le débit descendant vers votre PC.</string>
     <string name="settings_category_touch_mouse">Tactile et souris</string>
     <string name="settings_category_connection">Connexion</string>
-    <string name="sharp_color_unavailable_pc">Le texte en couleur plus net n’est pas disponible avec ce PC.</string>
-    <string name="sharp_color_unavailable_device">Le texte en couleur plus net n’est pas disponible sur cet appareil.</string>
-    <string name="sharp_color_stopped">Le texte en couleur plus net s’est arrêté. Reconnexion sans cette option.</string>
-    <string name="sharp_color_hdr_dropped">Ce stream est en SDR : le HDR n’est pas disponible avec le texte en couleur plus net sur ce PC.</string>
-    <string name="hint_show_onscreen_controls">Une manette tactile dessinée au-dessus du stream, pour jouer sans manette physique. Elle couvre une partie de l’image ; baissez « Opacité » pour voir davantage le jeu.</string>
-    <string name="hint_mouse_speed">La vitesse à laquelle une souris physique déplace le pointeur du PC. Les modes tactiles ont leurs propres réglages de vitesse.</string>
-    <string name="hint_trackpad_speed">De combien un glissement déplace le pointeur dans les modes tactiles Pavé tactile et sur le pavé tactile à l’écran, et de combien il fait tourner la caméra dans le mode Caméra de ce pavé. Plus c’est haut, plus c’est rapide mais moins précis ; à modifier si le pointeur ou la caméra semble trop lent ou trop rapide.</string>
-    <string name="hint_local_cursor_speed">La vitesse du pointeur dans le mode tactile « Curseur local ». À la valeur par défaut, le pointeur parcourt la même distance que votre doigt.</string>
-    <string name="hint_pc_keyboard_size">La part de la hauteur de l’écran qu’occupe le clavier PC à l’écran. Plus grand, les touches sont plus grosses ; plus petit, le stream reste plus visible.</string>
-    <string name="hint_pc_keyboard_opacity">La transparence du clavier PC à l’écran. Une valeur plus basse laisse mieux voir le stream derrière.</string>
-    <string name="hint_vibrate_osc">Vibre quand vous appuyez sur les commandes à l’écran, si le retour tactile du système est activé, et pour les vibrations d’un jeu quand aucune manette physique ne les prend.</string>
-    <string name="hint_show_guide_button">Ajoute un bouton Guide (Home ou PS) aux commandes à l’écran.</string>
-    <string name="hint_host_audio">Le son reste aussi sur les haut-parleurs du PC pendant le streaming.</string>
-    <string name="hint_overlay_position">Le coin où se place la superposition des performances.</string>
-    <string name="summary_reset_all">Rétablit tous les paramètres par défaut ; les PC, jeux, profils et la langue sont conservés.</string>
+    <string name="sharp_color_unavailable_pc">La couleur complète 4:4:4 n’est pas prise en charge par ce PC.</string>
+    <string name="sharp_color_unavailable_device">La couleur complète 4:4:4 n’est pas prise en charge sur cet appareil.</string>
+    <string name="sharp_color_stopped">La couleur complète 4:4:4 s’est arrêtée. Reconnexion en couleur standard.</string>
+    <string name="sharp_color_hdr_dropped">Diffusion en SDR car ce PC ne prend pas en charge le HDR avec la couleur complète 4:4:4.</string>
+    <string name="hint_show_onscreen_controls">Affiche une manette tactile pour jouer sans manette physique. Baissez l’Opacité pour mieux voir le jeu.</string>
+    <string name="hint_mouse_speed">Vitesse du curseur pour une souris physique. Les modes tactiles ont leurs propres réglages de vitesse.</string>
+    <string name="hint_trackpad_speed">Vitesse du pointeur et de la caméra dans les modes tactiles Pavé tactile et sur le pavé tactile à l’écran. Plus élevé va plus vite mais est moins précis.</string>
+    <string name="hint_local_cursor_speed">Vitesse du pointeur en mode tactile Curseur local. La valeur par défaut suit le doigt en 1:1.</string>
+    <string name="hint_pc_keyboard_size">Hauteur du clavier PC à l’écran. Plus grand offre de plus grosses touches ; plus petit laisse voir plus du jeu.</string>
+    <string name="hint_pc_keyboard_opacity">Transparence du clavier PC à l’écran. Des valeurs basses laissent mieux voir le jeu derrière.</string>
+    <string name="hint_vibrate_osc">Vibre à l’appui sur les boutons tactiles (si le retour tactile système est actif) et pour les vibrations du jeu sans manette physique.</string>
+    <string name="hint_show_guide_button">Ajoute un bouton Guide (Home/PS) à la manette à l’écran.</string>
+    <string name="hint_host_audio">Continue de diffuser l’audio du jeu sur les haut-parleurs du PC en plus de cet appareil.</string>
+    <string name="hint_overlay_position">Coin de l’écran pour la superposition de performances.</string>
+    <string name="summary_reset_all">Réinitialise tous les paramètres par défaut. Les PC associés, jeux, profils et la langue sont conservés.</string>
     <string name="stream_controllers_off">Manettes est désactivé dans les Paramètres, donc aucune manette n’atteint le PC.</string>
-    <string name="title_compact_overlay_device_info">Afficher la batterie et l’horloge dans la superposition compacte</string>
-    <string name="summary_compact_overlay_device_info">Ajoute le pourcentage de batterie et l’heure locale de cet appareil à la superposition des performances compacte.</string>
+    <string name="title_compact_overlay_device_info">Batterie et horloge dans la superposition compacte</string>
+    <string name="summary_compact_overlay_device_info">Affiche le pourcentage de batterie et l’heure locale dans la superposition compacte.</string>
 </resources>

@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="fps_show_supported">Mostrar solo las velocidades de fotogramas compatibles</string>
-    <string name="title_adaptive_quality_setting">Calidad automática</string>
-    <string name="summary_adaptive_quality_setting">Baja la resolución o la velocidad de fotogramas mientras la red o este dispositivo no dan abasto, y las vuelve a subir después. El modo decide cuál baja primero; requiere un PC compatible.</string>
+    <string name="title_adaptive_quality_setting">Calidad adaptable</string>
+    <string name="summary_adaptive_quality_setting">Reduce automáticamente resolución o FPS si la red o el dispositivo van justos, y los restaura al estabilizarse. Requiere soporte en el PC.</string>
     <string name="title_low_latency_customize">Personalizar</string>
     <string name="low_latency_customize_closed">Elige qué partes de la baja latencia están activas</string>
     <string name="low_latency_customize_open">Ocultar los interruptores individuales</string>
     <string name="settings_category_compatibility">Compatibilidad</string>
-    <string name="summary_sops_short">Permite que el PC ajuste la configuración del juego</string>
+    <string name="summary_sops_short">Permitir al PC ajustar la configuración del juego</string>
     <string name="theme_high_contrast_note">El contraste alto mantiene la app en negro</string>
     <string name="title_performance_overlay">Superposición de rendimiento</string>
     <string name="overlay_off">Desactivada</string>

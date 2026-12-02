@@ -2,18 +2,18 @@
 <!-- Settings shared with desktop Nightjar: Sharper colored text, Controllers, Mouse mode, When Nightjar
      opens, group names, row hints and notices. -->
 <resources>
-    <string name="title_sharp_color">Sharper colored text</string>
-    <string name="summary_sharp_color">Full color detail (4:4:4), so colored text and thin lines stay crisp. Turn it on if they look blurry; it takes more decoding power and needs PC and device support.</string>
+    <string name="title_sharp_color">4:4:4 full color</string>
+    <string name="summary_sharp_color">Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.</string>
     <string-array name="sharp_color_names">
         <item>Off</item>
         <item>On</item>
     </string-array>
     <string name="title_controllers">Controllers</string>
-    <string name="summary_controllers">A player each makes every controller its own player and suits almost everyone. One player makes every controller player 1; Off sends no controller to the PC.</string>
+    <string name="summary_controllers">Separate players assigns each controller its own slot. Single player combines all controllers into Player 1; Off disables controller input.</string>
     <string-array name="controllers_names">
         <item>Off</item>
-        <item>One player</item>
-        <item>A player each</item>
+        <item>Single player</item>
+        <item>Separate players</item>
     </string-array>
     <string-array name="mouse_mode_names">
         <item>Captured</item>
@@ -25,27 +25,27 @@
         <item>Continue my last game</item>
         <item>A chosen game</item>
     </string-array>
-    <string name="summary_pace_calibration_row">Finds and saves the fastest pace at which a PC’s PyroWave frames arrive whole, for links that lose frame ends, such as a USB Ethernet dock. Takes one to three minutes.</string>
-    <string name="summary_network_tests">Measures ping, jitter and loss, and download speed where the PC supports it.</string>
+    <string name="summary_pace_calibration_row">Measures and saves the fastest safe PyroWave packet pace for your network (useful for USB Ethernet docks). Takes 1-3 minutes.</string>
+    <string name="summary_network_tests">Tests network latency, jitter, packet loss, and download speed to your PC.</string>
     <string name="settings_category_touch_mouse">Touch &amp; mouse</string>
     <string name="settings_category_connection">Connection</string>
-    <string name="sharp_color_unavailable_pc">Sharper colored text isn’t available with this PC.</string>
-    <string name="sharp_color_unavailable_device">Sharper colored text isn’t available on this device.</string>
-    <string name="sharp_color_stopped">Sharper colored text stopped. Reconnecting without it.</string>
-    <string name="sharp_color_hdr_dropped">This stream is in SDR: HDR isn’t available with sharper colored text on this PC.</string>
-    <string name="hint_show_onscreen_controls">A touch gamepad drawn over the stream, for playing without a physical controller. It covers part of the picture; lower Opacity to see more of the game.</string>
-    <string name="hint_mouse_speed">How fast a physical mouse moves the PC’s pointer. The touch modes have their own speed settings.</string>
-    <string name="hint_trackpad_speed">How far a swipe moves the pointer in the Trackpad touch modes and on the on-screen touchpad, and how far it turns the camera in that touchpad’s Camera mode. Higher is faster but aims less finely; change it when the pointer or the camera feels too slow or too fast.</string>
-    <string name="hint_local_cursor_speed">Pointer speed in the Local cursor touch mode. At the default the pointer moves as far as your finger.</string>
-    <string name="hint_pc_keyboard_size">How much of the screen height the on-screen PC keyboard takes. Larger gives bigger keys; smaller leaves more of the stream visible.</string>
-    <string name="hint_pc_keyboard_opacity">How see-through the on-screen PC keyboard is. A lower value shows more of the stream behind it.</string>
-    <string name="hint_vibrate_osc">Vibrates when you press on-screen controls if the system’s touch feedback is on, and for a game’s rumble when no physical controller takes it.</string>
-    <string name="hint_show_guide_button">Adds a Guide button (Home or PS) to the on-screen controls.</string>
-    <string name="hint_host_audio">Keeps sound on the PC’s speakers while streaming.</string>
-    <string name="hint_overlay_position">The corner the performance overlay sits in.</string>
-    <string name="summary_reset_all">Puts every setting back to its default; PCs, games, profiles and language stay.</string>
+    <string name="sharp_color_unavailable_pc">4:4:4 full color is not supported by this PC.</string>
+    <string name="sharp_color_unavailable_device">4:4:4 full color is not supported on this device.</string>
+    <string name="sharp_color_stopped">4:4:4 full color stopped. Reconnecting in standard color.</string>
+    <string name="sharp_color_hdr_dropped">Streaming in SDR because this PC does not support HDR with 4:4:4 full color.</string>
+    <string name="hint_show_onscreen_controls">Show a touch gamepad overlay for playing without a physical controller. Lower Opacity to see more of the game.</string>
+    <string name="hint_mouse_speed">Cursor speed for a physical mouse. Touch modes have separate speed settings.</string>
+    <string name="hint_trackpad_speed">Pointer and camera speed in Trackpad touch modes and the on-screen touchpad. Higher moves faster with less fine precision.</string>
+    <string name="hint_local_cursor_speed">Pointer speed in Local cursor touch mode. Default matches finger movement 1:1.</string>
+    <string name="hint_pc_keyboard_size">Height of the on-screen PC keyboard. Larger gives bigger keys; smaller shows more of the game.</string>
+    <string name="hint_pc_keyboard_opacity">Transparency of the on-screen PC keyboard. Lower values let more of the game show through.</string>
+    <string name="hint_vibrate_osc">Vibrate on touch button presses (if system touch feedback is enabled) and for game rumble when no physical controller is connected.</string>
+    <string name="hint_show_guide_button">Add a Guide (Home/PS) button to the on-screen gamepad.</string>
+    <string name="hint_host_audio">Keep game audio playing on the PC\'s speakers as well as this device.</string>
+    <string name="hint_overlay_position">Screen corner for the performance overlay.</string>
+    <string name="summary_reset_all">Reset all settings to defaults. Paired PCs, games, profiles, and language are kept.</string>
     <!-- Said at a stream's start when controllers are connected but Controllers is Off. -->
     <string name="stream_controllers_off">Controllers is Off in Settings, so no controller reaches the PC.</string>
-    <string name="title_compact_overlay_device_info">Show battery and clock in compact overlay</string>
-    <string name="summary_compact_overlay_device_info">Add this device’s battery percentage and local time to the compact performance overlay.</string>
+    <string name="title_compact_overlay_device_info">Battery and clock in compact overlay</string>
+    <string name="summary_compact_overlay_device_info">Display battery percentage and local time inside the compact performance overlay.</string>
 </resources>

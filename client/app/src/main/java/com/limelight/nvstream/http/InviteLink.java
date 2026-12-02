@@ -43,7 +43,9 @@ public final class InviteLink {
         String raw = NightjarJni.uriCall(Json.obj().put("op", "invite_parse").put("text", text).toString());
         Json.Obj reply = Json.parseObject(raw);
         if (reply.isNull("ok")) return null;
-        return new InviteLink(reply.getObject("ok"), text.trim());
+        Json.Obj ok = reply.getObject("ok");
+        String extracted = ok.optString("extracted", text.trim());
+        return new InviteLink(ok, extracted.isEmpty() ? text.trim() : extracted);
     }
 
     public String shownName() { return shownName; }

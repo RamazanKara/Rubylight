@@ -68,7 +68,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
     &[&["controllers", "multi_controller"], &["deadzone"], &["trigger_deadzone"], &["disable_rumble", "rumble_feel"],
         &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
-        &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["gamepad_touchpad_as_mouse"], &["background_controllers"],
+        &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["mouse_emulation_sensitivity"], &["gamepad_touchpad_as_mouse"], &["background_controllers"],
         &["gamepad_menu_combo"], &["control_center_scale"], &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],
     // Mouse & keyboard: pointer, touchpad and keyboard rows.
@@ -76,8 +76,8 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["mouse_speed"], &["mouse_nav_buttons"], &["native_touchpad"],
         &["keyboard_follows_text_fields"], &["clipboard_sync"],
         &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"]],
-    &[&["audio"], &["play_audio_on_host"], &["microphone"], &["mic_echo_cancel"], &["mic_noise_suppression"], &["mic_auto_gain"], &["mic_gain"],
-        &["mute_audio"], &["audio_passthrough"]],
+    &[&["audio"], &["play_audio_on_host"], &["microphone"], &["mic_input_device"], &["mic_echo_cancel"], &["mic_noise_suppression"], &["mic_auto_gain"], &["mic_gain"],
+        &["audio_output_device"], &["mute_audio"], &["audio_passthrough"]],
     &[&["overlay", "overlay_mode"], &["overlay_position"], &["auto_reconnect"],
         &["client_roaming", "roaming_metered"], &["network_grace_ms"], &["receive_coalescing"], &["jumbo_frames"], &["internet_play"], &["hide_connection_warnings"],
         &["compact_overlay_device_info"], &["dual_screen"], &["second_screen_width", "second_screen_height"], &["input_only_any_host"], &["wake_relay"]],

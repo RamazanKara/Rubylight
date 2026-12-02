@@ -22,6 +22,16 @@ if ((Test-Path -LiteralPath $e2e) -and (& $fresh $e2e)) {
     # now. A release request is spent once read; one still here and fresh has not been served.
     if (-not ((Test-Path -LiteralPath $release) -and (& $fresh $release))) { return }
 }
+$vddDir = Join-Path $root 'vdd-bench'
+$vdd = Join-Path $vddDir 'request.json'
+foreach ($path in $vddDir, $vdd) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "$path is a link or junction; refusing it" }
+}
+if ((Test-Path -LiteralPath $vdd) -and (& $fresh $vdd)) {
+    & (Join-Path $PSScriptRoot 'vdd-bench-elevated.ps1')
+    if (-not ((Test-Path -LiteralPath $release) -and (& $fresh $release))) { return }
+}
 $request = Get-Content -LiteralPath $release -Raw | ConvertFrom-Json
 Remove-Item -LiteralPath $release -Force
 $version = [string]$request.version

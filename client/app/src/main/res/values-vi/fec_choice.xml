@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_fec_choice">Sửa lỗi</string>
-    <string name="summary_fec_choice">FEC: dữ liệu bổ sung PC thêm vào để sửa các gói bị mất, lấy từ tốc độ bit của hình ảnh. Nên để “Cài đặt của PC”; thử “Tự động” nếu hình hay bị vỡ.</string>
+    <string name="title_fec_choice">Sửa lỗi gói (FEC)</string>
+    <string name="summary_fec_choice">Dữ liệu khôi phục bổ sung để sửa gói tin bị mất (chia sẻ chung tốc độ bit video). Hãy thử Tự động nếu hình ảnh hay bị vỡ.</string>
     <string name="fec_choice_host">Cài đặt của PC</string>
     <string name="fec_choice_auto">Tự động</string>
 </resources>

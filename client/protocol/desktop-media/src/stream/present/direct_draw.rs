@@ -8,7 +8,11 @@ impl VideoTexture {
     /// back buffer (`draw_direct`), else the texture.
     #[cfg(unix)]
     pub(super) fn planes_target(&self) -> *mut SDL_Texture {
-        if self.direct_planes_failed { self.texture } else { std::ptr::null_mut() }
+        if self.direct_planes_failed {
+            self.texture
+        } else {
+            std::ptr::null_mut()
+        }
     }
 
     /// Notes a picture the plane pass drew into `target` with `parameters`.
@@ -19,8 +23,13 @@ impl VideoTexture {
 
     /// Draws the copied planes into the texture, once per picture.
     #[cfg(unix)]
-    pub(super) fn draw_pending_planes(&mut self, renderer: *mut SDL_Renderer) -> Result<(), String> {
-        let Some(parameters) = self.planes_pending.take() else { return Ok(()) };
+    pub(super) fn draw_pending_planes(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+    ) -> Result<(), String> {
+        let Some(parameters) = self.planes_pending.take() else {
+            return Ok(());
+        };
         let step = std::time::Instant::now();
         let texture = self.texture;
         let pass = self.planes.as_mut().ok_or("the plane pass is gone")?;
@@ -35,7 +44,8 @@ impl VideoTexture {
     #[cfg(unix)]
     pub(super) fn passes_drawn(&mut self, step: std::time::Instant) {
         if std::mem::take(&mut self.pyrowave_stages_open) {
-            self.pyrowave_stages.add(super::super::pyrowave_gpu::PASSES, step);
+            self.pyrowave_stages
+                .add(super::super::pyrowave_gpu::PASSES, step);
             self.pyrowave_stages.commit();
         }
     }
@@ -44,7 +54,10 @@ impl VideoTexture {
     /// fails then): its planes are pending, the pass is there and has not failed.
     #[cfg(target_os = "linux")]
     pub fn draws_planes_direct(&self) -> bool {
-        self.planes_pending.is_some() && self.planes.is_some() && !self.texture.is_null() && !self.direct_planes_failed
+        self.planes_pending.is_some()
+            && self.planes.is_some()
+            && !self.texture.is_null()
+            && !self.direct_planes_failed
     }
 
     /// Whether SDL settled this frame as video only: `draw_direct` then writes PQ (`VideoOnly`).
@@ -72,7 +85,9 @@ impl VideoTexture {
                 Ok(ui) => self.ui_pq = Some(ui),
                 Err(error) => {
                     self.ui_pq_failed = true;
-                    eprintln!("nightjar: HDR frames with the overlay or the menu go through the back buffer and its PQ pass: {error}");
+                    eprintln!(
+                        "nightjar: HDR frames with the overlay or the menu go through the back buffer and its PQ pass: {error}"
+                    );
                 }
             }
         }
@@ -98,13 +113,25 @@ impl VideoTexture {
     /// upscaler's output, a picture that is not planes, or after a failure, which is logged once).
     /// The pass does what SDL's draw of the RGBA64F texture would: its tone map and colour scale.
     #[cfg(unix)]
-    pub fn draw_direct(&mut self, renderer: *mut SDL_Renderer, destination: &SDL_FRect, texture: *mut SDL_Texture) -> bool {
-        let Some(parameters) = self.planes_pending.filter(|_| texture == self.texture && !texture.is_null()) else { return false };
+    pub fn draw_direct(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        destination: &SDL_FRect,
+        texture: *mut SDL_Texture,
+    ) -> bool {
+        let Some(parameters) = self
+            .planes_pending
+            .filter(|_| texture == self.texture && !texture.is_null())
+        else {
+            return false;
+        };
         // As on Windows (issue 120): a scaled picture is converted into the texture first and
         // SDL scales it in linear light; the pass would filter its colour codes.
         if !super::draws_one_to_one(destination, self.size()) {
             if !std::mem::replace(&mut self.direct_planes_scaled_said, true) {
-                eprintln!("nightjar: the stream's pictures are drawn through the video texture: the display does not place them one texel to one pixel, the only way the plane pass draws them exactly (scaling their colour codes instead of the converted picture shifts the levels)");
+                eprintln!(
+                    "nightjar: the stream's pictures are drawn through the video texture: the display does not place them one texel to one pixel, the only way the plane pass draws them exactly (scaling their colour codes instead of the converted picture shifts the levels)"
+                );
             }
             return false;
         }
@@ -112,18 +139,27 @@ impl VideoTexture {
         // SAFETY: The live renderer and texture of the presenting thread.
         let look = unsafe { super::super::planes_gpu::SdlLook::of(renderer, texture) };
         #[cfg(target_os = "linux")]
-        let look = super::super::planes_gpu::SdlLook { pq_target: self.pq_target, ..look };
+        let look = super::super::planes_gpu::SdlLook {
+            pq_target: self.pq_target,
+            ..look
+        };
         let visible = self.size();
         let warp = unix_direct_warp(&self.warp, visible);
-        let Some(pass) = self.planes.as_mut() else { return false };
+        let Some(pass) = self.planes.as_mut() else {
+            return false;
+        };
         // SAFETY: The pass copied the current picture's planes on this renderer, for `parameters`.
-        match unsafe { pass.draw_direct_warped(renderer, &parameters, destination, visible, look, &warp) } {
+        match unsafe {
+            pass.draw_direct_warped(renderer, &parameters, destination, visible, look, &warp)
+        } {
             Ok(()) => {
                 self.passes_drawn(step);
                 true
             }
             Err(error) => {
-                eprintln!("nightjar: drawing the picture's planes into the back buffer failed: {error}; they go through the video texture from now on");
+                eprintln!(
+                    "nightjar: drawing the picture's planes into the back buffer failed: {error}; they go through the video texture from now on"
+                );
                 self.direct_planes_failed = true;
                 false
             }
@@ -136,7 +172,12 @@ impl VideoTexture {
         super::super::direct_planes::goes_direct(super::super::direct_planes::Conditions {
             switch: super::super::direct_planes::enabled(),
             failed: self.direct_planes_failed,
-            swap_chain: !self.d3d11.is_null() && !crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER).is_null(),
+            swap_chain: !self.d3d11.is_null()
+                && !crate::render_device::live_renderer_pointer(
+                    renderer,
+                    SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER,
+                )
+                .is_null(),
             partial,
         })
     }
@@ -144,11 +185,19 @@ impl VideoTexture {
     /// Says once which way the stream's `what` pictures are drawn.
     #[cfg(windows)]
     pub(super) fn say_planes_path(&mut self, direct: bool, what: &str) {
-        if std::mem::replace(&mut self.direct_planes_said, true) { return; }
+        if std::mem::replace(&mut self.direct_planes_said, true) {
+            return;
+        }
         if direct {
-            eprintln!("nightjar: {what} pictures are converted and scaled straight into the back buffer in one pass ({}=0 draws them through the video texture)", super::super::direct_planes::SWITCH);
+            eprintln!(
+                "nightjar: {what} pictures are converted and scaled straight into the back buffer in one pass ({}=0 draws them through the video texture)",
+                super::super::direct_planes::SWITCH
+            );
         } else if !super::super::direct_planes::enabled() {
-            eprintln!("nightjar: {what} pictures are drawn through the video texture ({}=0)", super::super::direct_planes::SWITCH);
+            eprintln!(
+                "nightjar: {what} pictures are drawn through the video texture ({}=0)",
+                super::super::direct_planes::SWITCH
+            );
         } else {
             eprintln!("nightjar: {what} pictures are drawn through the video texture");
         }
@@ -166,29 +215,42 @@ impl VideoTexture {
     /// behind the last draw of it.
     #[cfg(windows)]
     pub(super) fn finish_direct(&mut self) {
-        let Some(DirectPlanes { source: PlanesHold::Lease { lease, .. }, .. }) = self.direct_planes.take() else { return };
+        let Some(DirectPlanes {
+            source: PlanesHold::Lease { lease, .. },
+            ..
+        }) = self.direct_planes.take()
+        else {
+            return;
+        };
         if let Some(pass) = &self.planes
-            && let Err(error) = pass.give_back(&lease) {
-                eprintln!("nightjar: {error}");
-            }
+            && let Err(error) = pass.give_back(&lease)
+        {
+            eprintln!("nightjar: {error}");
+        }
     }
 
     /// Draws the current picture's waiting planes into the video texture, once, for what reads
     /// the texture (an upscaler, AI enhancement, or SDL after a failed or scaled direct draw).
     #[cfg(windows)]
     pub(super) fn materialize_planes(&mut self) {
-        let Some(mut picture) = self.direct_planes.take() else { return };
+        let Some(mut picture) = self.direct_planes.take() else {
+            return;
+        };
         if !picture.in_texture {
             let parameters = picture.parameters;
             let step = std::time::Instant::now();
             let drawn = match (&picture.source, self.planes.as_mut()) {
                 (_, None) => Err("the plane pass is gone".to_string()),
-                (PlanesHold::Lease { lease, fence_value }, Some(pass)) => pass.draw_held(lease, *fence_value, &parameters, PLANES_DECODE_DEADLINE),
+                (PlanesHold::Lease { lease, fence_value }, Some(pass)) => {
+                    pass.draw_held(lease, *fence_value, &parameters, PLANES_DECODE_DEADLINE)
+                }
                 (PlanesHold::Frame, Some(pass)) => pass.draw_uploaded_frame(&parameters),
-                (PlanesHold::Surface { held, .. }, Some(pass)) => pass.draw_bound_surface(&mut |submit| match held {
-                    Some(frame) => frame.with_decoder_lock(submit),
-                    None => submit(),
-                }),
+                (PlanesHold::Surface { held, .. }, Some(pass)) => {
+                    pass.draw_bound_surface(&mut |submit| match held {
+                        Some(frame) => frame.with_decoder_lock(submit),
+                        None => submit(),
+                    })
+                }
             };
             match drawn {
                 Ok(()) => {
@@ -196,11 +258,15 @@ impl VideoTexture {
                     // The conversion is the picture's "passes" stage, as when `upload_planes` draws
                     // it there for a stream that does not go direct.
                     if matches!(picture.source, PlanesHold::Lease { .. }) {
-                        self.pyrowave_stages.add(super::super::pyrowave_gpu::PASSES, step);
+                        self.pyrowave_stages
+                            .add(super::super::pyrowave_gpu::PASSES, step);
                         self.pyrowave_stages.commit();
                     }
                 }
-                Err(error) => self.fail(format!("drawing the picture's planes into the video texture failed: {error}"), error),
+                Err(error) => self.fail(
+                    format!("drawing the picture's planes into the video texture failed: {error}"),
+                    error,
+                ),
             }
         }
         self.direct_planes = Some(picture);
@@ -211,22 +277,39 @@ impl VideoTexture {
     /// a picture the display scales, or after a failure, which is logged once and keeps the texture
     /// for the stream).
     #[cfg(windows)]
-    fn draw_planes_direct(&mut self, renderer: *mut SDL_Renderer, destination: &SDL_FRect, texture: *mut SDL_Texture) -> bool {
-        if texture.is_null() || texture != self.texture { return false; }
-        let what = self.direct_planes.as_ref().map_or("", |picture| picture.what);
+    fn draw_planes_direct(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        destination: &SDL_FRect,
+        texture: *mut SDL_Texture,
+    ) -> bool {
+        if texture.is_null() || texture != self.texture {
+            return false;
+        }
+        let what = self
+            .direct_planes
+            .as_ref()
+            .map_or("", |picture| picture.what);
         // Only a picture that lands on the output one texel to one pixel is drawn here: the pass
         // filters the picture's colour codes where SDL filters the converted, linear picture, so a
         // scaled picture would come out dark or bright by the scale (issue 120). It goes through
         // the video texture instead, which `render_flip` draws with SDL.
         if !super::super::direct_planes::draws_one_to_one(destination, self.size()) {
             if !std::mem::replace(&mut self.direct_planes_scaled_said, true) {
-                eprintln!("nightjar: {what} pictures are drawn through the video texture: the display does not place them one texel to one pixel, the only way the plane pass draws them exactly (scaling their colour codes instead of the converted picture shifts the levels)");
+                eprintln!(
+                    "nightjar: {what} pictures are drawn through the video texture: the display does not place them one texel to one pixel, the only way the plane pass draws them exactly (scaling their colour codes instead of the converted picture shifts the levels)"
+                );
             }
             return false;
         }
         let step = std::time::Instant::now();
-        let swap_chain = crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER);
-        if swap_chain.is_null() { return false; }
+        let swap_chain = crate::render_device::live_renderer_pointer(
+            renderer,
+            SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER,
+        );
+        if swap_chain.is_null() {
+            return false;
+        }
         let mut output = (0, 0);
         // SAFETY: The live renderer and texture of the presenting thread.
         let (look, flushed) = unsafe {
@@ -241,9 +324,26 @@ impl VideoTexture {
         let viewport = {
             let x = destination.x.max(0.0);
             let y = destination.y.max(0.0);
-            [x, y, (destination.x + destination.w).min(output.0 as f32) - x, (destination.y + destination.h).min(output.1 as f32) - y]
+            [
+                x,
+                y,
+                (destination.x + destination.w).min(output.0 as f32) - x,
+                (destination.y + destination.h).min(output.1 as f32) - y,
+            ]
         };
-        let (Some(pass), Some(picture)) = (self.planes.as_mut(), self.direct_planes.as_ref()) else { return false };
+        if output.0 <= 0
+            || output.1 <= 0
+            || !viewport[2].is_finite()
+            || !viewport[3].is_finite()
+            || viewport[2] <= 0.0
+            || viewport[3] <= 0.0
+        {
+            return false;
+        }
+        let (Some(pass), Some(picture)) = (self.planes.as_mut(), self.direct_planes.as_ref())
+        else {
+            return false;
+        };
         if !self.warp.is_identity() {
             // The picture is drawn at its own size, so its shift goes in whole pixels
             // (`packed444.hlsl` rounds it the same way): a fractional one would filter the codes
@@ -258,30 +358,62 @@ impl VideoTexture {
             Err(format!("SDL_FlushRenderer: {}", crate::sdl::error()))
         } else {
             // SAFETY: The renderer's swap chain, on the device the pass was made on.
-            unsafe { pass.back_buffer(swap_chain, output) }.and_then(|target| match &picture.source {
-                PlanesHold::Lease { lease, fence_value } => {
-                    let source = super::super::d3d11::DirectSource::Lease { lease, fence_value: *fence_value, deadline: PLANES_DECODE_DEADLINE };
-                    pass.draw_direct(&target, viewport, &source, &picture.parameters, &constants, &mut |submit| submit())
+            unsafe { pass.back_buffer(swap_chain, output) }.and_then(|target| {
+                match &picture.source {
+                    PlanesHold::Lease { lease, fence_value } => {
+                        let source = super::super::d3d11::DirectSource::Lease {
+                            lease,
+                            fence_value: *fence_value,
+                            deadline: PLANES_DECODE_DEADLINE,
+                        };
+                        pass.draw_direct(
+                            &target,
+                            viewport,
+                            &source,
+                            &picture.parameters,
+                            &constants,
+                            &mut |submit| submit(),
+                        )
+                    }
+                    PlanesHold::Frame => pass.draw_direct(
+                        &target,
+                        viewport,
+                        &super::super::d3d11::DirectSource::Frame,
+                        &picture.parameters,
+                        &constants,
+                        &mut |submit| submit(),
+                    ),
+                    PlanesHold::Surface { held, .. } => pass.draw_direct(
+                        &target,
+                        viewport,
+                        &super::super::d3d11::DirectSource::Surface,
+                        &picture.parameters,
+                        &constants,
+                        &mut |submit| match held {
+                            Some(frame) => frame.with_decoder_lock(submit),
+                            None => submit(),
+                        },
+                    ),
                 }
-                PlanesHold::Frame => pass.draw_direct(&target, viewport, &super::super::d3d11::DirectSource::Frame, &picture.parameters, &constants, &mut |submit| submit()),
-                PlanesHold::Surface { held, .. } => pass.draw_direct(&target, viewport, &super::super::d3d11::DirectSource::Surface, &picture.parameters, &constants, &mut |submit| match held {
-                    Some(frame) => frame.with_decoder_lock(submit),
-                    None => submit(),
-                }),
             })
         };
         match drawn {
             Ok(()) => {
                 self.say_planes_path(true, what);
                 if let Some(picture) = self.direct_planes.as_mut()
-                    && matches!(picture.source, PlanesHold::Lease { .. }) && !std::mem::replace(&mut picture.timed, true) {
-                        self.pyrowave_stages.add(super::super::pyrowave_gpu::PASSES, step);
-                        self.pyrowave_stages.commit();
-                    }
+                    && matches!(picture.source, PlanesHold::Lease { .. })
+                    && !std::mem::replace(&mut picture.timed, true)
+                {
+                    self.pyrowave_stages
+                        .add(super::super::pyrowave_gpu::PASSES, step);
+                    self.pyrowave_stages.commit();
+                }
                 true
             }
             Err(error) => {
-                eprintln!("nightjar: drawing the picture's planes into the back buffer failed: {error}; they go through the video texture from now on");
+                eprintln!(
+                    "nightjar: drawing the picture's planes into the back buffer failed: {error}; they go through the video texture from now on"
+                );
                 self.direct_planes_failed = true;
                 false
             }
@@ -289,7 +421,12 @@ impl VideoTexture {
     }
 
     #[cfg(windows)]
-    pub fn draw_direct(&mut self, renderer: *mut SDL_Renderer, destination: &SDL_FRect, texture: *mut SDL_Texture) -> bool {
+    pub fn draw_direct(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        destination: &SDL_FRect,
+        texture: *mut SDL_Texture,
+    ) -> bool {
         if self.direct_planes.is_some() {
             return self.draw_planes_direct(renderer, destination, texture);
         }
@@ -297,11 +434,18 @@ impl VideoTexture {
     }
 
     #[cfg(windows)]
-    fn try_draw_direct(&mut self, renderer: *mut SDL_Renderer, destination: &SDL_FRect, texture: *mut SDL_Texture) -> bool {
+    fn try_draw_direct(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        destination: &SDL_FRect,
+        texture: *mut SDL_Texture,
+    ) -> bool {
         if self.direct_failed || texture.is_null() || !super::super::direct::enabled() {
             return false;
         }
-        let Some(mut picture) = self.picture() else { return false };
+        let Some(mut picture) = self.picture() else {
+            return false;
+        };
         if texture != self.texture {
             // AMF's HQ Scaler output: the same picture as NV12 or P010 at the output size.
             // SAFETY: A live texture of this renderer.
@@ -310,7 +454,13 @@ impl VideoTexture {
                 return false;
             }
             // SAFETY: A live texture of this renderer.
-            picture.texture = unsafe { SDL_GetPointerProperty(SDL_GetTextureProperties(texture), SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER, std::ptr::null_mut()) };
+            picture.texture = unsafe {
+                SDL_GetPointerProperty(
+                    SDL_GetTextureProperties(texture),
+                    SDL_PROP_TEXTURE_D3D11_TEXTURE_POINTER,
+                    std::ptr::null_mut(),
+                )
+            };
             if picture.texture.is_null() {
                 return false;
             }
@@ -323,24 +473,39 @@ impl VideoTexture {
             white_nits,
             dolby_vision: self.dolby_vision,
             hdr10_plus: self.hdr10_plus,
-            static_peak: hdr_properties(true, self.white_level, metadata).headroom.map(|headroom| headroom * white_nits),
+            static_peak: hdr_properties(true, self.white_level, metadata)
+                .headroom
+                .map(|headroom| headroom * white_nits),
         };
         let drawn = direct_pass(&mut self.direct, renderer).and_then(|pass| {
             let held = &self.held;
             let bridge_id = held.as_ref().and_then(media::Frame::d3d11_bridge_id);
             pass.sync_decoder_generation(super::super::pipeline::decoder_generation(), bridge_id);
             if let Some(frame) = held
-                && frame.d3d11_surface().is_some_and(|s| s.texture == picture.texture)
+                && frame
+                    .d3d11_surface()
+                    .is_some_and(|s| s.texture == picture.texture)
             {
                 frame.wait_d3d11_ready()?;
             }
             // SAFETY: The picture's texture and the renderer belong to the pass's device.
-            unsafe { pass.present(renderer, destination, &picture, tone, &self.warp, |submit| lock_for(held, picture.texture, submit)) }
+            unsafe {
+                pass.present(
+                    renderer,
+                    destination,
+                    &picture,
+                    tone,
+                    &self.warp,
+                    |submit| lock_for(held, picture.texture, submit),
+                )
+            }
         });
         match drawn {
             Ok(()) => true,
             Err(error) => {
-                eprintln!("nightjar: drawing the decoder's pictures directly failed: {error}; SDL draws them from now on");
+                eprintln!(
+                    "nightjar: drawing the decoder's pictures directly failed: {error}; SDL draws them from now on"
+                );
                 self.direct_failed = true;
                 self.direct = None;
                 false
@@ -366,7 +531,11 @@ impl VideoTexture {
             if let Some(frame) = &self.held {
                 frame.mark_d3d11_flushed();
             }
-            if let Some(DirectPlanes { source: PlanesHold::Surface { held: Some(frame) }, .. }) = &self.direct_planes {
+            if let Some(DirectPlanes {
+                source: PlanesHold::Surface { held: Some(frame) },
+                ..
+            }) = &self.direct_planes
+            {
                 frame.mark_d3d11_flushed();
             }
         }
@@ -377,7 +546,10 @@ impl VideoTexture {
 /// whole pixels, as on Windows (`draw_planes_direct`), since a fractional one would filter the
 /// codes the pass converts afterwards.
 #[cfg(unix)]
-pub(super) fn unix_direct_warp(warp: &super::super::frame_warp::WarpDraw, visible: (i32, i32)) -> super::super::frame_warp::WarpDraw {
+pub(super) fn unix_direct_warp(
+    warp: &super::super::frame_warp::WarpDraw,
+    visible: (i32, i32),
+) -> super::super::frame_warp::WarpDraw {
     let mut warp = warp.clone();
     if !warp.is_identity() {
         warp.shift = super::whole_pixel_shift(warp.shift, visible);

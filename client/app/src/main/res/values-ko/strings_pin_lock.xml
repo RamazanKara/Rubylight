@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pin_lock_title">PIN 잠금</string>
-    <string name="pin_lock_summary">Nightjar를 열거나 스트림을 시작할 때 PIN을 요청합니다.</string>
+    <string name="pin_lock_summary">Nightjar를 열거나 스트림을 시작할 때 PIN 입력을 요구합니다.</string>
     <string name="pin_set">PIN 설정</string>
     <string name="pin_change">PIN 변경</string>
     <string name="pin_remove">PIN 삭제</string>

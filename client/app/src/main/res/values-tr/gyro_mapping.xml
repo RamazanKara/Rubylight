@@ -2,7 +2,7 @@
 <resources>
     <!-- Ayarlar › Kontroller › Jiroskop eşlemesi (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Jiroskop eşlemesi</string>
-    <string name="summary_gyro_mapping">Hareketle nişan almayı doğru yöne çevirir ve hızını belirler; her kumanda için geçerlidir. Nişan yanlış eksende hareket etmiyorsa ya da çok hızlı veya yavaş dönmüyorsa Standartta bırakın.</string>
+    <string name="summary_gyro_mapping">Kumanda başına hareketle nişan alma eksenlerini ve hassasiyetini ayarlar. Nişan alma ters gitmiyorsa veya çok hızlı/yavaş değilse Standart bırakın.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">%1$s jiroskopu</string>
     <string name="gyro_choice_standard">Standart</string>
@@ -36,7 +36,7 @@
 
     <!-- Ayarlar › Gelişmiş › Tanılama › Hareket değerlerini göster (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Hareket değerlerini göster</string>
-    <string name="summary_show_gyro_diagnostics">Yayın sırasında her kumandanın gönderdiği hareket değerlerini, bunları kaydetme ve CSV dosyası olarak paylaşma düğmeleriyle gösterir. Görüntünün sol üst köşesini kaplar. Hareketle nişan alma sorun çıkarmıyorsa kapalı bırakın.</string>
+    <string name="summary_show_gyro_diagnostics">Sol üst köşede CSV kayıtlı canlı kumanda jiroskop okumalarını gösterir. Yalnızca hareketle nişan alma sorunlarını giderirken açın.</string>
     <string name="gyro_diag_title">Hareket değerleri</string>
     <string name="gyro_diag_waiting">Kumanda hareketi bekleniyor…</string>
     <string name="gyro_diag_record">Kaydet</string>

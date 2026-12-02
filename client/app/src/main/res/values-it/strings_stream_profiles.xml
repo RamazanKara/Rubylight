@@ -3,7 +3,7 @@
     <!-- Named profiles (Settings → Video → Profiles) -->
     <string name="profiles_title">Profili</string>
     <string name="profiles_subtitle">Profilo</string>
-    <string name="profiles_summary_none">Nessuno: gli stream usano le impostazioni principali</string>
+    <string name="profiles_summary_none">Nessuno (impostazioni principali attive)</string>
     <string name="profiles_summary_in_use">In uso: %1$s</string>
     <string name="profiles_summary_auto">Scelto in base alla rete all’avvio dello stream</string>
     <string name="profiles_section_list">I tuoi profili</string>
@@ -61,13 +61,13 @@
     <string name="profiles_location_continue">Continua</string>
     <string name="profiles_location_denied">Nessun accesso alla posizione: ogni Wi-Fi conta come altra Wi-Fi. Puoi consentirlo in seguito nelle impostazioni app di Android.</string>
     <string name="profiles_wifi_unreadable">Impossibile leggere il nome della Wi-Fi. Verifica che questo dispositivo sia connesso alla Wi-Fi e che la posizione sia attiva, oppure digita il nome.</string>
-    <string name="profiles_order">All’avvio di uno stream, ogni valore viene dal primo di questi livelli che lo imposta: questo gioco, questo PC, il profilo e infine le impostazioni principali. Con i dati mobili, Bitrate con dati mobili limita poi il bitrate. Le modifiche non si applicano mai a uno stream già in corso.</string>
+    <string name="profiles_order">Le impostazioni si applicano in ordine: gioco, PC, profilo, poi impostazioni principali. Su rete mobile, Limite bitrate su rete mobile limita il bitrate. Le modifiche si applicano al prossimo stream.</string>
     <string name="profiles_order_no_mobile">All’avvio di uno stream, ogni valore viene dal primo di questi livelli che lo imposta: questo gioco, questo PC, il profilo e infine le impostazioni principali. Le modifiche non si applicano mai a uno stream già in corso.</string>
     <string name="profiles_privacy">I nomi delle Wi-Fi di casa restano su questo dispositivo e non vengono mai inviati né registrati.</string>
 
     <!-- Bitrate on mobile data (Settings → Video) -->
-    <string name="title_mobile_bitrate">Bitrate con dati mobili</string>
-    <string name="summary_mobile_bitrate">Il bitrate massimo di uno stream con i dati mobili o su una rete a consumo, come l’hotspot di un telefono: meno dati consumati, immagine meno nitida. «Disattivato» usa lo stesso bitrate su ogni rete.</string>
+    <string name="title_mobile_bitrate">Limite bitrate su rete mobile</string>
+    <string name="summary_mobile_bitrate">Bitrate massimo su dati mobili o hotspot a consumo per risparmiare traffico. Disattivato usa il bitrate normale su tutte le reti.</string>
     <string name="mobile_bitrate_off">Disattivato</string>
 
     <!-- Stream values of a profile or a game (the PC settings screen in another mode) -->

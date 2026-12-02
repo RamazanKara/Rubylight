@@ -22,6 +22,9 @@ use rubylight_vdisplay_proto::edid;
 use rubylight_vdisplay_proto::modes::{self, IdError, Mode, flatten};
 use wdk_sys::{NTSTATUS, WDFOBJECT, call_unsafe_wdf_function_binding, iddcx};
 
+use crate::direct_3d_device::Direct3DDevice;
+use crate::encode::EncodeSession;
+use crate::encode::pool::EncodePool;
 use crate::frame_ring::RingHandles;
 use crate::hardware_cursor::{CursorHandles, HardwareCursor};
 use crate::registry::{self, lock};
@@ -87,6 +90,13 @@ pub struct Monitor {
     cursor_event: Mutex<Option<Arc<OwnedHandle>>>,
     /// Opt-in hardware-cursor worker; dropping it joins `rlvd-cursor` (always outside locks).
     cursor: Mutex<Option<HardwareCursor>>,
+    /// Live in-driver encode session; stopping/dropping always happens outside this lock.
+    encode: Mutex<Option<Arc<EncodeSession>>>,
+    /// Serializes `IOCTL_SET_ENCODE`, `ENCODE_CTL_RESET`, and `ENCODE_CTL_CLOSE` per monitor
+    /// so concurrent lifecycle IOCTLs can never race on `encode` or `encode_pool`.
+    encode_op: Mutex<()>,
+    /// Shared zero-copy bypass / 3-slot encode pool on the monitor's current render device.
+    encode_pool: Mutex<Option<Arc<EncodePool>>>,
     /// Render LUID of the last swap-chain assignment, packed; `0` = none yet.
     render_luid: AtomicI64,
     pub stats: Stats,
@@ -129,6 +139,9 @@ impl Monitor {
             ring_handoff: RingHandoff::new(),
             cursor_event: Mutex::new(None),
             cursor: Mutex::new(None),
+            encode: Mutex::new(None),
+            encode_op: Mutex::new(()),
+            encode_pool: Mutex::new(None),
             render_luid: AtomicI64::new(0),
             stats: Stats::default(),
             gone: AtomicBool::new(false),
@@ -151,6 +164,85 @@ impl Monitor {
     pub fn set_render_luid(&self, luid: windows::Win32::Foundation::LUID) {
         self.render_luid
             .store(crate::direct_3d_device::luid_key(luid), Ordering::Release);
+    }
+
+    pub fn render_luid(&self) -> Option<windows::Win32::Foundation::LUID> {
+        let key = self.render_luid.load(Ordering::Acquire);
+        if key == 0 {
+            return None;
+        }
+        Some(windows::Win32::Foundation::LUID {
+            LowPart: key as u32,
+            HighPart: (key >> 32) as i32,
+        })
+    }
+
+    pub fn encode(&self) -> Option<Arc<EncodeSession>> {
+        lock(&self.encode).clone()
+    }
+
+    pub fn lock_encode_op(&self) -> std::sync::MutexGuard<'_, ()> {
+        lock(&self.encode_op)
+    }
+
+    pub fn is_encode_live(&self, session: &Arc<EncodeSession>) -> bool {
+        lock(&self.encode)
+            .as_ref()
+            .is_some_and(|cur| Arc::ptr_eq(cur, session))
+    }
+
+    pub fn set_encode(
+        &self,
+        session: Arc<EncodeSession>,
+    ) -> Result<Option<Arc<EncodeSession>>, Arc<EncodeSession>> {
+        let mut slot = lock(&self.encode);
+        if self.gone.load(Ordering::SeqCst) || !crate::adapter::powered() {
+            return Err(session);
+        }
+        let displaced = slot.replace(session);
+        drop(slot);
+        self.wake_swap();
+        Ok(displaced)
+    }
+
+    pub fn take_encode(&self) -> Option<Arc<EncodeSession>> {
+        let prev = lock(&self.encode).take();
+        if prev.is_some() {
+            self.wake_swap();
+        }
+        prev
+    }
+
+    pub fn take_encode_if(&self, generation: u32) -> Option<Arc<EncodeSession>> {
+        let mut slot = lock(&self.encode);
+        let matches = slot
+            .as_ref()
+            .is_some_and(|s| generation == 0 || s.generation == generation);
+        let prev = if matches { slot.take() } else { None };
+        drop(slot);
+        if prev.is_some() {
+            self.wake_swap();
+        }
+        prev
+    }
+
+    pub fn encode_pool(&self) -> Option<Arc<EncodePool>> {
+        lock(&self.encode_pool).clone()
+    }
+
+    pub fn get_or_create_encode_pool(
+        &self,
+        device: &Arc<Direct3DDevice>,
+    ) -> Option<Arc<EncodePool>> {
+        let mut slot = lock(&self.encode_pool);
+        if let Some(pool) = slot.as_ref()
+            && Arc::ptr_eq(pool.device(), device)
+        {
+            return Some(pool.clone());
+        }
+        let pool = Arc::new(EncodePool::new(device.clone())?);
+        *slot = Some(pool.clone());
+        Some(pool)
     }
 
     pub fn object(&self) -> Option<iddcx::IDDCX_MONITOR> {
@@ -441,6 +533,9 @@ impl Monitor {
         if self.stats.hardware_cursor_active.load(Ordering::Acquire) {
             flags |= control::MONITOR_HARDWARE_CURSOR;
         }
+        if lock(&self.encode).is_some() {
+            flags |= control::MONITOR_IN_DRIVER_ENCODE;
+        }
         let luid = self.render_luid.load(Ordering::Acquire);
         let size = self.stats.surface_size.load(Ordering::Acquire);
         let head = flatten(&self.modes()).next();
@@ -483,6 +578,12 @@ impl Monitor {
             .hardware_cursor_active
             .store(false, Ordering::Release);
         drop(take(&self.cursor));
+        if let Some(enc) = take(&self.encode) {
+            let _ = enc.stop();
+        }
+        if let Some(pool) = take(&self.encode_pool) {
+            pool.reclaim(0);
+        }
         drop(take(&self.swap));
         drop(take(&self.ring));
         let took = started.elapsed();
@@ -804,6 +905,12 @@ pub fn suspend_capture() {
         // Never invoke `IddCxMonitorSetupHardwareCursor` during `EvtDeviceD0Exit`; only stop
         // the worker and drop host handles, matching `take_swap`/`take_ring`.
         monitor.clear_hardware_cursor_local(0, false);
+        if let Some(enc) = monitor.take_encode() {
+            let _ = enc.stop();
+        }
+        if let Some(pool) = take(&monitor.encode_pool) {
+            pool.reclaim(0);
+        }
         drop(monitor.take_swap());
         drop(monitor.take_ring());
     }

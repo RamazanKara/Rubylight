@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">Orientação</string>
-    <string name="summary_stream_orientation">Para que lado a transmissão pode girar. Automática mantém celulares na horizontal e deixa tablets girarem; Horizontal, Horizontal invertido e Vertical travam a orientação; Girar com o dispositivo acompanha o dispositivo. Paisagem (ambos os lados) vira junto com o celular, mesmo com a rotação bloqueada.</string>
+    <string name="summary_stream_orientation">Controla a rotação da tela durante transmissões. Automático fixa celulares na horizontal e permite rotação em tablets.</string>
     <string-array name="stream_orientation_names">
         <item>Automática</item>
         <item>Horizontal</item>

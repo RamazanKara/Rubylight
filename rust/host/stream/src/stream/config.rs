@@ -95,6 +95,65 @@ pub fn plays_host_audio(config: &Config, launch: &Launch) -> bool {
         && (launch.host_audio || config.boolean("play_audio_on_pc", false))
 }
 
+/// Tracks the pre-launch effective `(rtx_hdr, rtx_video)` values for launches that
+/// supplied client launch parameters (`rlRtxHdr` / `rlRtxVideo`), so a live host/app/device
+/// toggle made in the console during the stream wins over the stale launch-time parameter
+/// instead of being clobbered on every `effective_config` reload.
+fn launch_enhancement_offered(launch: &Launch, config: &Config, offered: u8) -> u8 {
+    use butterpollo_media_policy::nvidia_enhance as ne;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    struct Baseline {
+        launch_id: String,
+        hdr: bool,
+        hdr_overridden: bool,
+        video: bool,
+        video_overridden: bool,
+    }
+
+    let has_hdr_param = launch.options.contains_key(ne::RTX_HDR_PARAMETER);
+    let has_video_param = launch.options.contains_key(ne::RTX_VIDEO_PARAMETER);
+    if !has_hdr_param && !has_video_param {
+        return offered;
+    }
+
+    static BASELINES: Mutex<VecDeque<Baseline>> = Mutex::new(VecDeque::new());
+    let pre_hdr = ne::rtx_hdr_enabled(config);
+    let pre_video = config.boolean("rtx_video", false);
+    let mut baselines = BASELINES.lock().unwrap();
+    let entry = if let Some(existing) = baselines.iter_mut().find(|b| b.launch_id == launch.id) {
+        if pre_hdr != existing.hdr {
+            existing.hdr_overridden = true;
+        }
+        if pre_video != existing.video {
+            existing.video_overridden = true;
+        }
+        existing
+    } else {
+        if baselines.len() >= 64 {
+            baselines.pop_front();
+        }
+        baselines.push_back(Baseline {
+            launch_id: launch.id.clone(),
+            hdr: pre_hdr,
+            hdr_overridden: false,
+            video: pre_video,
+            video_overridden: false,
+        });
+        baselines.back_mut().unwrap()
+    };
+
+    let mut launch_offered = offered;
+    if entry.hdr_overridden {
+        launch_offered &= !ne::RTX_HDR;
+    }
+    if entry.video_overridden {
+        launch_offered &= !ne::RTX_VIDEO;
+    }
+    launch_offered
+}
+
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let mut config = h.config.read().unwrap().clone();
@@ -194,11 +253,17 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
         apply_overrides(&mut config, overrides)?;
     }
     // The device's choice for this stream (`rlRtxHdr`, `rlRtxVideo`) replaces
-    // the app's, for what this host offers.
+    // the app's at launch, for what this host offers — unless the user toggled
+    // the enhancement live in the console during the stream.
     let offered = h
         .nvidia_enhancements
         .load(std::sync::atomic::Ordering::Acquire);
-    butterpollo_media_policy::nvidia_enhance::apply_launch(&mut config, &launch.options, offered);
+    let launch_offered = launch_enhancement_offered(launch, &config, offered);
+    butterpollo_media_policy::nvidia_enhance::apply_launch(
+        &mut config,
+        &launch.options,
+        launch_offered,
+    );
     // And its `rlHdrDynamic=0` turns HDR10+ and HDR Vivid off for this stream.
     butterpollo_media_policy::extensions::apply_hdr_dynamic(&mut config, &launch.options)?;
     config.values.insert(
@@ -526,6 +591,33 @@ pub(super) fn video_max_batch_size_kb(config: &Config) -> usize {
     }
 }
 
+pub(super) fn vdd_in_driver_encode(config: &Config) -> bool {
+    config.vdd_in_driver_encode()
+}
+
+pub(super) fn encoder_setting(config: &Config) -> &str {
+    config.get("encoder", "")
+}
+
+pub(super) fn encoder_focus_enabled(config: &Config) -> bool {
+    !matches!(
+        config
+            .get("encoder_focus", "off")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "" | "off" | "none" | "false" | "0"
+    )
+}
+
+pub(super) fn hdr_dynamic_metadata(config: &Config) -> bool {
+    config.hdr_dynamic_metadata()
+}
+
+pub(super) fn explicit_subframe_delivery(config: &Config) -> bool {
+    matches!(config.get("video_slice_delivery", "auto"), "2" | "4")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -720,5 +812,44 @@ mod tests {
             .insert("phase-lock".into(), serde_json::json!(false));
         let app_off = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
         assert!(!phase_lock_enabled(&app_off));
+    }
+
+    #[test]
+    fn rtx_hdr_host_setting_and_live_console_toggle_work_with_launch_parameter() {
+        use butterpollo_media_policy::nvidia_enhance as ne;
+        let f = crate::state::test_support::Fixture::new();
+        f.host.nvidia_enhancements.store(
+            ne::RTX_HDR | ne::RTX_VIDEO,
+            std::sync::atomic::Ordering::Release,
+        );
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = true\n").unwrap();
+        let client = f.client(u32::MAX);
+
+        // Host-wide rtx_hdr = true works without needing a per-app/per-device marker.
+        let plain_launch = f.launch(client.clone(), Role::Stream);
+        let plain = effective_config(&f.host, &plain_launch).unwrap();
+        assert!(ne::rtx_hdr_enabled(&plain));
+
+        // Client launch parameter rlRtxHdr=0 overrides at startup, then a live console
+        // toggle on host/app takes precedence for the remainder of that launch (even if
+        // toggled back to its initial value).
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = false\n").unwrap();
+        let mut launch = f.launch(client, Role::Stream);
+        launch
+            .options
+            .insert(ne::RTX_HDR_PARAMETER.into(), "1".into());
+        let at_start = effective_config(&f.host, &launch).unwrap();
+        assert!(ne::rtx_hdr_enabled(&at_start));
+
+        // User enables rtx_hdr in host settings mid-stream -> live toggle wins.
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = true\n").unwrap();
+        let toggled_on = effective_config(&f.host, &launch).unwrap();
+        assert!(ne::rtx_hdr_enabled(&toggled_on));
+
+        // User turns rtx_hdr OFF in host settings mid-stream -> stays OFF instead of
+        // snapping back to stale launch rlRtxHdr=1.
+        *f.host.config.write().unwrap() = Config::parse("rtx_hdr = false\n").unwrap();
+        let toggled_off = effective_config(&f.host, &launch).unwrap();
+        assert!(!ne::rtx_hdr_enabled(&toggled_off));
     }
 }

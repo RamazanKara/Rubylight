@@ -39,9 +39,16 @@ fn the_front_picture_says_which_raced_frame_it_is_and_when_it_is_due() {
 #[test]
 fn host_times_bound_the_wait_for_late_frames() {
     let pacer = Pacer::new(PacingMode::HostTimes, 6_944);
-    assert_eq!(pacer.clock.settings.max_spread_us, Some(rubylight_protocol::present_clock::ADAPTIVE_SPREAD_US));
+    assert_eq!(
+        pacer.clock.settings.max_spread_us,
+        Some(rubylight_protocol::present_clock::ADAPTIVE_SPREAD_US)
+    );
     assert_eq!(pacer.clock.settings.min_interval_us, 6_944);
-    assert_eq!(pacer.clock.settings.max_hold_us, ClockSettings::default().max_hold_us, "the backlog bound is unchanged");
+    assert_eq!(
+        pacer.clock.settings.max_hold_us,
+        ClockSettings::default().max_hold_us,
+        "the backlog bound is unchanged"
+    );
 }
 
 // Regression (nightjar#80): PC's frame times held pictures by the lateness a decoder behind
@@ -58,7 +65,9 @@ fn host_times_show_a_picture_at_once_while_the_decoder_is_behind() {
         picture.rtp = rtp;
         pacer.set_decode_queue(queued);
         pacer.accept(picture);
-        let last = crate::stream::pipeline::lock(&pacer.pending).back().map(|p| (p.present_us, p.hold_us));
+        let last = crate::stream::pipeline::lock(&pacer.pending)
+            .back()
+            .map(|p| (p.present_us, p.hold_us));
         (rtp, ready, last.unwrap())
     };
     // Review of nightjar#80: a network burst of three frames leaves the queue non-empty for
@@ -66,7 +75,11 @@ fn host_times_show_a_picture_at_once_while_the_decoder_is_behind() {
     for queued in [2, 1, 0] {
         let (rtp, ready, got) = accept(&mut pacer, queued);
         let s = reference.schedule(rtp, ready);
-        assert_eq!(got, (s.present_us, s.hold_us), "burst frame with {queued} queued");
+        assert_eq!(
+            got,
+            (s.present_us, s.hold_us),
+            "burst frame with {queued} queued"
+        );
     }
     // A decoder that cannot keep up keeps the queue non-empty: after a few frames each
     // picture is shown as soon as it is ready and its lateness is not learnt.
@@ -89,14 +102,38 @@ fn host_times_show_a_picture_at_once_while_the_decoder_is_behind() {
 /// VRR stream keeps its own pacing.
 #[test]
 fn the_pcs_frame_times_without_vrr_wait_for_the_refresh() {
-    let host = crate::config::Settings { vrr: false, vsync: false, host_frame_times: true, ..Default::default() };
+    let host = crate::config::Settings {
+        vrr: false,
+        vsync: false,
+        host_frame_times: true,
+        ..Default::default()
+    };
     assert_eq!(pacing(&host, true), (PacingMode::Vsync, false));
     assert_eq!(without_vrr(&host), PacingMode::Vsync);
-    let vrr = crate::config::Settings { host_frame_times: true, ..Default::default() };
-    assert_eq!(pacing(&vrr, true), (PacingMode::HostTimes, true), "VRR's own On");
-    assert_eq!(without_vrr(&vrr), PacingMode::Vsync, "and its fall back on a fixed refresh");
+    let vrr = crate::config::Settings {
+        host_frame_times: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        pacing(&vrr, true),
+        (PacingMode::HostTimes, true),
+        "VRR's own On"
+    );
+    assert_eq!(
+        without_vrr(&vrr),
+        PacingMode::Vsync,
+        "and its fall back on a fixed refresh"
+    );
     let grid = refresh_grid(1_000, 8_333_333);
-    assert_eq!((grid.anchor_us, grid.interval_us, grid.lead_us, grid.slack_us), (1_000, 8_333, 2_083, 4_166));
+    assert_eq!(
+        (
+            grid.anchor_us,
+            grid.interval_us,
+            grid.lead_us,
+            grid.slack_us
+        ),
+        (1_000, 8_333, 2_083, 4_166)
+    );
 }
 
 /// A picture of the PC's frame times goes out on the refresh grid: the deadline plus the lead
@@ -106,7 +143,9 @@ fn the_pcs_frame_times_without_vrr_wait_for_the_refresh() {
 fn the_pcs_frame_times_place_pictures_on_the_refresh_grid() {
     let interval = 8_333;
     let deadline = 5_000;
-    let mut pacer = Pacer::new(PacingMode::Vsync, interval).with_frame_pacing(FramePacing::Smoothness, 120).with_host_frame_times(true);
+    let mut pacer = Pacer::new(PacingMode::Vsync, interval)
+        .with_frame_pacing(FramePacing::Smoothness, 120)
+        .with_host_frame_times(true);
     assert!(pacer.host_grid());
     let grid = refresh_grid(0, interval * 1000);
     pacer.set_grid(Some(grid), deadline);
@@ -120,18 +159,34 @@ fn the_pcs_frame_times_place_pictures_on_the_refresh_grid() {
         picture.rtp = (host * 9 / 100) as u32;
         let rtp = picture.rtp;
         pacer.accept(picture);
-        let p = crate::stream::pipeline::lock(&pacer.pending).pop_back().unwrap();
+        let p = crate::stream::pipeline::lock(&pacer.pending)
+            .pop_back()
+            .unwrap();
         let s = reference.schedule_on_grid_queued(rtp, ready + deadline as u64, grid, 0);
-        assert_eq!(p.present_us, s.release_us.saturating_sub(deadline as u64).max(ready), "picture {i}");
+        assert_eq!(
+            p.present_us,
+            s.release_us.saturating_sub(deadline as u64).max(ready),
+            "picture {i}"
+        );
         assert!(p.present_us >= ready, "never before it is ready");
         if s.release_us > ready + deadline as u64 {
             // Held: it goes out the lead and the deadline before its refresh.
-            assert_eq!(p.present_us + deadline as u64 + grid.lead_us as u64, s.vsync_us, "picture {i}");
+            assert_eq!(
+                p.present_us + deadline as u64 + grid.lead_us as u64,
+                s.vsync_us,
+                "picture {i}"
+            );
         }
-        if i > 128 { refreshes.push(s.vsync_index); }
+        if i > 128 {
+            refreshes.push(s.vsync_index);
+        }
     }
     refreshes.dedup();
-    assert_eq!(refreshes.len(), 112, "one picture a refresh once the delay is learnt");
+    assert_eq!(
+        refreshes.len(),
+        112,
+        "one picture a refresh once the delay is learnt"
+    );
     // The lowest latency's newest picture: the in-order pacing under it is not used.
     assert!(pacer.skips_instead_of_waiting(120.0));
     assert!(!pacer.paced(FramePacing::Smoothness));
@@ -148,12 +203,18 @@ fn the_pcs_frame_times_without_display_timing_present_at_their_time() {
     let mut picture = decoded(20_000);
     picture.rtp = 900;
     pacer.accept(picture);
-    let p = crate::stream::pipeline::lock(&pacer.pending).pop_back().unwrap();
+    let p = crate::stream::pipeline::lock(&pacer.pending)
+        .pop_back()
+        .unwrap();
     let s = reference.schedule_queued(900, 25_000, 0);
     assert_eq!(p.present_us, s.present_us.saturating_sub(5_000).max(20_000));
     // Off, or a VRR stream: no grid.
     assert!(!Pacer::new(PacingMode::Vsync, 8_333).host_grid());
-    assert!(!Pacer::new(PacingMode::HostTimes, 8_333).with_host_frame_times(true).host_grid());
+    assert!(
+        !Pacer::new(PacingMode::HostTimes, 8_333)
+            .with_host_frame_times(true)
+            .host_grid()
+    );
 }
 
 /// A VRR stream with the PC's frame times that the display check turns to V-Sync learns its
@@ -172,7 +233,14 @@ fn the_pcs_frame_times_start_their_delay_again_between_vrr_and_the_grid() {
         picture.rtp = (host * 9 / 100) as u32;
         let (rtp, ready) = (picture.rtp, picture.ready_us);
         pacer.accept(picture);
-        (crate::stream::pipeline::lock(&pacer.pending).pop_back().unwrap().present_us, rtp, ready)
+        (
+            crate::stream::pipeline::lock(&pacer.pending)
+                .pop_back()
+                .unwrap()
+                .present_us,
+            rtp,
+            ready,
+        )
     };
     for _ in 0..60 {
         next(&mut pacer);
@@ -182,7 +250,13 @@ fn the_pcs_frame_times_start_their_delay_again_between_vrr_and_the_grid() {
     let mut fresh = pacer.clock.clone();
     fresh.reset();
     let (present, rtp, ready) = next(&mut pacer);
-    assert_eq!(present, fresh.schedule_on_grid_queued(rtp, ready, grid, 0).release_us.max(ready));
+    assert_eq!(
+        present,
+        fresh
+            .schedule_on_grid_queued(rtp, ready, grid, 0)
+            .release_us
+            .max(ready)
+    );
     for _ in 0..60 {
         next(&mut pacer);
     }
@@ -202,49 +276,88 @@ fn lowest_and_balanced_pacing_show_the_newest_due_picture() {
             pacer.accept(decoded(ready));
         }
         let (picture, dropped) = pacer.take_due(17_000);
-        assert_eq!((picture.unwrap().decoded.ready_us, dropped), (17_000, 2), "{mode:?}");
+        assert_eq!(
+            (picture.unwrap().decoded.ready_us, dropped),
+            (17_000, 2),
+            "{mode:?}"
+        );
     }
 }
 
 #[test]
 fn balanced_without_keep_only_the_newest_frame_shows_each_picture_in_turn() {
-    let mut pacer = Pacer::new(PacingMode::Vsync, 8_333).with_frame_pacing(FramePacing::Balanced, 60).with_drop_late_frames(false);
+    let mut pacer = Pacer::new(PacingMode::Vsync, 8_333)
+        .with_frame_pacing(FramePacing::Balanced, 60)
+        .with_drop_late_frames(false);
     for ready in [1_000, 9_000, 17_000] {
         pacer.accept(decoded(ready));
     }
     let (picture, dropped) = pacer.take_due(17_000);
-    assert_eq!((picture.unwrap().decoded.ready_us, dropped), (1_000, 0), "the oldest due one, as Android's queue");
-    assert!(!pacer.skips_instead_of_waiting(60.0), "a kept picture waits its turn");
+    assert_eq!(
+        (picture.unwrap().decoded.ready_us, dropped),
+        (1_000, 0),
+        "the oldest due one, as Android's queue"
+    );
+    assert!(
+        !pacer.skips_instead_of_waiting(60.0),
+        "a kept picture waits its turn"
+    );
     // The switch is Balanced's: the lowest latency pacing and VRR always take the newest.
-    for (mode, pacing) in [(PacingMode::Vsync, FramePacing::Latency), (PacingMode::Immediate, FramePacing::Balanced)] {
-        let mut pacer = Pacer::new(mode, 8_333).with_frame_pacing(pacing, 60).with_drop_late_frames(false);
+    for (mode, pacing) in [
+        (PacingMode::Vsync, FramePacing::Latency),
+        (PacingMode::Immediate, FramePacing::Balanced),
+    ] {
+        let mut pacer = Pacer::new(mode, 8_333)
+            .with_frame_pacing(pacing, 60)
+            .with_drop_late_frames(false);
         for ready in [1_000, 9_000, 17_000] {
             pacer.accept(decoded(ready));
         }
         assert_eq!(pacer.take_due(17_000).1, 2, "{mode:?} {pacing:?}");
     }
     let on = Pacer::new(PacingMode::Vsync, 8_333).with_frame_pacing(FramePacing::Balanced, 60);
-    assert!(on.skips_instead_of_waiting(60.0), "on, the default, keeps today's skip");
+    assert!(
+        on.skips_instead_of_waiting(60.0),
+        "on, the default, keeps today's skip"
+    );
 }
 
 #[test]
 fn smoothest_pacing_shows_each_picture_in_turn_and_skips_only_stale_ones() {
-    let mut pacer = Pacer::new(PacingMode::Vsync, 8_333).with_frame_pacing(FramePacing::Smoothness, 60);
+    let mut pacer =
+        Pacer::new(PacingMode::Vsync, 8_333).with_frame_pacing(FramePacing::Smoothness, 60);
     for ready in [1_000, 9_000, 17_000] {
         pacer.accept(decoded(ready));
     }
     let (picture, dropped) = pacer.take_due(17_000);
-    assert_eq!((picture.unwrap().decoded.ready_us, dropped), (1_000, 0), "16 ms old: still within a frame");
+    assert_eq!(
+        (picture.unwrap().decoded.ready_us, dropped),
+        (1_000, 0),
+        "16 ms old: still within a frame"
+    );
     let (picture, dropped) = pacer.take_due(26_000);
-    assert_eq!((picture.unwrap().decoded.ready_us, dropped), (17_000, 1), "17 ms old with a newer one due: skipped");
+    assert_eq!(
+        (picture.unwrap().decoded.ready_us, dropped),
+        (17_000, 1),
+        "17 ms old with a newer one due: skipped"
+    );
     assert!(pacer.next_due().is_none());
     pacer.accept(decoded(30_000));
     let (picture, dropped) = pacer.take_due(60_000);
-    assert_eq!((picture.unwrap().decoded.ready_us, dropped), (30_000, 0), "a lone late picture still shows");
-    let mut vrr = Pacer::new(PacingMode::Immediate, 8_333).with_frame_pacing(FramePacing::Smoothness, 60);
+    assert_eq!(
+        (picture.unwrap().decoded.ready_us, dropped),
+        (30_000, 0),
+        "a lone late picture still shows"
+    );
+    let mut vrr =
+        Pacer::new(PacingMode::Immediate, 8_333).with_frame_pacing(FramePacing::Smoothness, 60);
     vrr.accept(decoded(1_000));
     vrr.accept(decoded(2_000));
-    assert_eq!(vrr.take_due(2_000).1, 1, "without V-Sync the setting does not apply");
+    assert_eq!(
+        vrr.take_due(2_000).1,
+        1,
+        "without V-Sync the setting does not apply"
+    );
 }
 
 #[test]
@@ -256,16 +369,39 @@ fn the_fps_limit_gives_each_picture_its_own_slot_holding_it_at_most_a_frame() {
     }
     let (picture, dropped) = pacer.take_due(12_000);
     let picture = picture.unwrap();
-    assert_eq!((picture.decoded.ready_us, picture.present_us, picture.hold_us, dropped), (10_000, 10_000, 0, 0));
-    assert_eq!(pacer.next_due(), Some(26_666), "the early one waits for the next slot");
+    assert_eq!(
+        (
+            picture.decoded.ready_us,
+            picture.present_us,
+            picture.hold_us,
+            dropped
+        ),
+        (10_000, 10_000, 0, 0)
+    );
+    assert_eq!(
+        pacer.next_due(),
+        Some(26_666),
+        "the early one waits for the next slot"
+    );
     assert!(pacer.take_due(20_000).0.is_none());
     let (picture, dropped) = pacer.take_due(26_666);
     let picture = picture.unwrap();
-    assert_eq!((picture.decoded.ready_us, picture.hold_us, dropped), (12_000, 14_666, 0));
-    assert_eq!(pacer.next_due(), Some(60_000), "a late picture starts the slots again");
+    assert_eq!(
+        (picture.decoded.ready_us, picture.hold_us, dropped),
+        (12_000, 14_666, 0)
+    );
+    assert_eq!(
+        pacer.next_due(),
+        Some(60_000),
+        "a late picture starts the slots again"
+    );
     pacer.accept(decoded(60_500));
     pacer.accept(decoded(61_000));
-    assert_eq!(pacer.take_due(100_000).1, 2, "pictures more than a frame old give way to the newest due one");
+    assert_eq!(
+        pacer.take_due(100_000).1,
+        2,
+        "pictures more than a frame old give way to the newest due one"
+    );
 }
 
 /// The phase report, the lock and the hold, end to end with the stream loop: the report aims at the
@@ -286,7 +422,8 @@ fn a_steered_stream_meets_its_hold_at_the_present_lead() {
     const LOCK_US: i64 = PhaseLock::DEFAULT_MARGIN_NS / 1_000;
     let lead = phase::held_present_lead_us(REFRESH_US, GUARD_US);
     assert_eq!(lead, REFRESH_US - GUARD_US);
-    let mut pacer = Pacer::new(PacingMode::Vsync, i64::from(HELD) * REFRESH_US as i64).with_frame_pacing(FramePacing::Latency, 60);
+    let mut pacer = Pacer::new(PacingMode::Vsync, i64::from(HELD) * REFRESH_US as i64)
+        .with_frame_pacing(FramePacing::Latency, 60);
     let mut anchor = phase::HeldAnchor::default();
     // The last picture was shown at refresh 100 (t = 833_300): the next turn is refresh 102.
     let mut shown = Some(100u32);
@@ -296,26 +433,64 @@ fn a_steered_stream_meets_its_hold_at_the_present_lead() {
         let ready_us = turn_us - lead - LOCK_US as u64;
         pacer.accept(decoded(ready_us));
         let (picture, replaced) = pacer.take_due(ready_us);
-        assert!(picture.is_some() && replaced == 0, "the lock delivers the picture when its turn is due");
+        assert!(
+            picture.is_some() && replaced == 0,
+            "the lock delivers the picture when its turn is due"
+        );
         // The report latches on the latest grid refresh at the delivery, and the lock reads its own
         // margin one report period on from the aim.
         let latest = (ready_us / REFRESH_US) as u32;
-        let (latch_us, report_period_us) = phase::held_latch(latest as u64 * REFRESH_US, latest, shown, HELD, REFRESH_US);
-        let (aimed_latch, report_period_ns) = phase::aimed(Some((latch_us as i64, (report_period_us * 1_000) as i64)), lead as i64).unwrap();
-        assert_eq!(report_period_ns / 1_000, (u64::from(HELD) * REFRESH_US) as i64, "the report's period is the hold");
-        assert_eq!(aimed_latch - ready_us as i64 + report_period_ns / 1_000, LOCK_US, "the lock's margin, one period on");
-        let wait = anchor.hold(ready_us, latest as u64 * REFRESH_US, latest, shown, HELD, REFRESH_US, MARGIN_US, GUARD_US,
-            phase::EARLY_SPARE_US, phase::EARLY_FOR_US);
-        assert_eq!(wait as i64, LOCK_US, "the picture is ready before its hold: the hold waits the lock's margin");
+        let (latch_us, report_period_us) =
+            phase::held_latch(latest as u64 * REFRESH_US, latest, shown, HELD, REFRESH_US);
+        let (aimed_latch, report_period_ns) = phase::aimed(
+            Some((latch_us as i64, (report_period_us * 1_000) as i64)),
+            lead as i64,
+        )
+        .unwrap();
+        assert_eq!(
+            report_period_ns / 1_000,
+            (u64::from(HELD) * REFRESH_US) as i64,
+            "the report's period is the hold"
+        );
+        assert_eq!(
+            aimed_latch - ready_us as i64 + report_period_ns / 1_000,
+            LOCK_US,
+            "the lock's margin, one period on"
+        );
+        let wait = anchor.hold(
+            ready_us,
+            latest as u64 * REFRESH_US,
+            latest,
+            shown,
+            HELD,
+            REFRESH_US,
+            MARGIN_US,
+            GUARD_US,
+            phase::EARLY_SPARE_US,
+            phase::EARLY_FOR_US,
+        );
+        assert_eq!(
+            wait as i64, LOCK_US,
+            "the picture is ready before its hold: the hold waits the lock's margin"
+        );
         let present = ready_us + wait;
-        assert_eq!(present, turn_us - lead, "the present goes out just after the refresh that opens the turn");
+        assert_eq!(
+            present,
+            turn_us - lead,
+            "the present goes out just after the refresh that opens the turn"
+        );
         presents.push(present);
         anchor.presented(turn - 100);
         // The display shows it at that turn's refresh, where the next grid counts from.
         shown = Some(present.div_ceil(REFRESH_US) as u32);
         assert_eq!(shown, Some(turn));
     }
-    assert!(presents.windows(2).all(|pair| pair[1] - pair[0] == u64::from(HELD) * REFRESH_US), "one hold apart: {presents:?}");
+    assert!(
+        presents
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] == u64::from(HELD) * REFRESH_US),
+        "one hold apart: {presents:?}"
+    );
 }
 
 /// A stream faster than the held rate, in the renderer's order: the loop sleeps until the oldest
@@ -335,11 +510,13 @@ fn a_stream_faster_than_the_hold_shows_one_picture_a_turn_in_the_renderers_order
     // 240 fps: a picture every 4 167 µs, four to a turn of 16 666.
     const PICTURE_US: u64 = 4_167;
     let lead = phase::held_present_lead_us(REFRESH_US, GUARD_US);
-    let mut pacer = Pacer::new(PacingMode::Vsync, i64::from(HELD) * REFRESH_US as i64).with_frame_pacing(FramePacing::Latency, 60);
+    let mut pacer = Pacer::new(PacingMode::Vsync, i64::from(HELD) * REFRESH_US as i64)
+        .with_frame_pacing(FramePacing::Latency, 60);
     let mut anchor = phase::HeldAnchor::default();
     let (mut next_ready, mut now) = (100_000u64, 100_000u64);
     let mut last: Option<u32> = None;
-    let (mut accepted, mut count, mut shown, mut dropped, mut presents) = (0u32, 0u32, Vec::new(), 0u32, Vec::new());
+    let (mut accepted, mut count, mut shown, mut dropped, mut presents) =
+        (0u32, 0u32, Vec::new(), 0u32, Vec::new());
     for _ in 0..12 {
         // The receive side delivers the pictures whose time has come; the loop then waits for the
         // oldest one it has, or for the next picture when nothing waits.
@@ -348,14 +525,30 @@ fn a_stream_faster_than_the_hold_shows_one_picture_a_turn_in_the_renderers_order
             accepted += 1;
             next_ready += PICTURE_US;
         }
-        let Some(due) = pacer.next_due() else { now = next_ready; continue };
-        if due > now { now = due; continue; }
+        let Some(due) = pacer.next_due() else {
+            now = next_ready;
+            continue;
+        };
+        if due > now {
+            now = due;
+            continue;
+        }
         let (picture, replaced) = pacer.take_due(now);
         dropped += replaced;
         let Some(picture) = picture else { continue };
         let latest = (now / REFRESH_US) as u32;
-        let wait = anchor.hold(now, u64::from(latest) * REFRESH_US, latest, last, HELD, REFRESH_US, MARGIN_US, GUARD_US,
-            phase::EARLY_SPARE_US, phase::EARLY_FOR_US);
+        let wait = anchor.hold(
+            now,
+            u64::from(latest) * REFRESH_US,
+            latest,
+            last,
+            HELD,
+            REFRESH_US,
+            MARGIN_US,
+            GUARD_US,
+            phase::EARLY_SPARE_US,
+            phase::EARLY_FOR_US,
+        );
         now += wait;
         count += 1;
         anchor.presented(count);
@@ -367,19 +560,35 @@ fn a_stream_faster_than_the_hold_shows_one_picture_a_turn_in_the_renderers_order
         now += 1;
     }
     assert!(shown.len() >= 6, "a few turns: {shown:?}");
-    assert_eq!(accepted as usize, shown.len() + dropped as usize, "every picture shown or dropped: {shown:?} dropped {dropped}");
+    assert_eq!(
+        accepted as usize,
+        shown.len() + dropped as usize,
+        "every picture shown or dropped: {shown:?} dropped {dropped}"
+    );
     assert!(dropped > 0, "the pictures a hold replaces are dropped");
     // Every present after the first startup one goes out just after the refresh that opens a turn,
     // a whole hold after the one before.
     for pair in presents[1..].windows(2) {
-        assert_eq!(pair[1] - pair[0], u64::from(HELD) * REFRESH_US, "one turn apart: {presents:?}");
+        assert_eq!(
+            pair[1] - pair[0],
+            u64::from(HELD) * REFRESH_US,
+            "one turn apart: {presents:?}"
+        );
     }
-    assert!(presents[1..].iter().all(|present| (present + lead).is_multiple_of(REFRESH_US)), "at the present lead: {presents:?}");
+    assert!(
+        presents[1..]
+            .iter()
+            .all(|present| (present + lead).is_multiple_of(REFRESH_US)),
+        "at the present lead: {presents:?}"
+    );
     // A picture shown at a turn was waiting before the previous turn's present went out: the take
     // after that present keeps the newest picture that came during the hold and drops the older ones,
     // so a turn shows a picture up to a hold after it was the newest.
     for (at, ready) in shown.iter().enumerate().skip(2) {
-        assert!(*ready < presents[at - 1], "a picture waiting from before the previous present took the next turn: {shown:?} at {presents:?}");
+        assert!(
+            *ready < presents[at - 1],
+            "a picture waiting from before the previous present took the next turn: {shown:?} at {presents:?}"
+        );
     }
 }
 
@@ -389,7 +598,8 @@ fn a_stream_faster_than_the_hold_shows_one_picture_a_turn_in_the_renderers_order
 #[test]
 fn smoothness_on_fractional_panel_does_not_falsely_drop_one_refresh_old_frames() {
     // 89.89 Hz panel -> min_interval_us = 11_125 us, 90 fps stream -> frame_us = 11_111 us.
-    let mut pacer = Pacer::new(PacingMode::Vsync, 11_125).with_frame_pacing(FramePacing::Smoothness, 90);
+    let mut pacer =
+        Pacer::new(PacingMode::Vsync, 11_125).with_frame_pacing(FramePacing::Smoothness, 90);
     pacer.accept(decoded(10_000));
     pacer.accept(decoded(21_111));
     // 11_500 us old (> 11_111 us frame_us, <= 11_125 + 2_000 us stale_frame_us): kept in order!
@@ -400,7 +610,8 @@ fn smoothness_on_fractional_panel_does_not_falsely_drop_one_refresh_old_frames()
     let (picture, dropped) = pacer.take_due(35_000);
     assert_eq!((picture.unwrap().decoded.ready_us, dropped), (32_222, 1));
     // 59.94 Hz panel (16_683 us) @ 60 fps (16_666 us): same protection.
-    let mut ntsc = Pacer::new(PacingMode::Vsync, 16_683).with_frame_pacing(FramePacing::Smoothness, 60);
+    let mut ntsc =
+        Pacer::new(PacingMode::Vsync, 16_683).with_frame_pacing(FramePacing::Smoothness, 60);
     ntsc.accept(decoded(1_000));
     ntsc.accept(decoded(17_666));
     let (picture, dropped) = ntsc.take_due(18_200);
@@ -409,20 +620,44 @@ fn smoothness_on_fractional_panel_does_not_falsely_drop_one_refresh_old_frames()
 
 #[test]
 fn in_order_pacing_is_the_pacers_keep_every_picture_at_v_sync() {
-    let pacings = [FramePacing::Latency, FramePacing::Balanced, FramePacing::CapFps, FramePacing::Smoothness];
+    let pacings = [
+        FramePacing::Latency,
+        FramePacing::Balanced,
+        FramePacing::CapFps,
+        FramePacing::Smoothness,
+    ];
     for pacing in pacings {
         for drop_late in [false, true] {
             for host_times in [false, true] {
                 let in_order = in_order_pacing(pacing, drop_late, host_times);
-                for mode in [PacingMode::Vsync, PacingMode::Immediate, PacingMode::HostTimes, PacingMode::BeamRace] {
-                    let pacer = Pacer::new(mode, 8_333).with_frame_pacing(pacing, 60).with_drop_late_frames(drop_late).with_host_frame_times(host_times);
-                    assert_eq!(pacer.in_order(), in_order, "{pacing:?} drop {drop_late} host {host_times}");
-                    assert_eq!(pacer.keeps_every_picture(), mode == PacingMode::Vsync && in_order, "{mode:?} {pacing:?} drop {drop_late} host {host_times}");
+                for mode in [
+                    PacingMode::Vsync,
+                    PacingMode::Immediate,
+                    PacingMode::HostTimes,
+                    PacingMode::BeamRace,
+                ] {
+                    let pacer = Pacer::new(mode, 8_333)
+                        .with_frame_pacing(pacing, 60)
+                        .with_drop_late_frames(drop_late)
+                        .with_host_frame_times(host_times);
+                    assert_eq!(
+                        pacer.in_order(),
+                        in_order,
+                        "{pacing:?} drop {drop_late} host {host_times}"
+                    );
+                    assert_eq!(
+                        pacer.keeps_every_picture(),
+                        mode == PacingMode::Vsync && in_order,
+                        "{mode:?} {pacing:?} drop {drop_late} host {host_times}"
+                    );
                 }
             }
         }
     }
-    assert!(!in_order_pacing(FramePacing::Smoothness, true, true), "the PC's frame times take the newest picture");
+    assert!(
+        !in_order_pacing(FramePacing::Smoothness, true, true),
+        "the PC's frame times take the newest picture"
+    );
 }
 
 #[test]
@@ -435,7 +670,10 @@ fn set_min_interval_us_propagates_to_present_clock() {
         let mut picture = decoded(1_000_000 + host_us);
         picture.rtp = (host_us * 9 / 100) as u32;
         pacer.accept(picture);
-        crate::stream::pipeline::lock(&pacer.pending).pop_back().unwrap().present_us
+        crate::stream::pipeline::lock(&pacer.pending)
+            .pop_back()
+            .unwrap()
+            .present_us
     };
     for _ in 0..20 {
         host += 33_333;
@@ -448,5 +686,9 @@ fn set_min_interval_us_propagates_to_present_clock() {
     let first = push(&mut pacer, host);
     host += 1_000;
     let second = push(&mut pacer, host);
-    assert_eq!(second - first, 4_167, "HostTimes uses updated 240 Hz floor, not initial 60 Hz");
+    assert_eq!(
+        second - first,
+        4_167,
+        "HostTimes uses updated 240 Hz floor, not initial 60 Hz"
+    );
 }

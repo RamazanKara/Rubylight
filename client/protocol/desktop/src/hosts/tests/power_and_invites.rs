@@ -78,6 +78,7 @@ fn invite_link(name: &str) -> rubylight_protocol::invite_uri::InviteUri {
         endpoints: Vec::new(),
         nat: String::new(),
         ipv6: Vec::new(),
+        lan: Vec::new(),
         external_ipv4: None,
         mapped_ports: false,
     }
@@ -93,6 +94,23 @@ fn add_pc_reads_invites_and_refuses_a_broken_one_as_an_invite() {
     );
     assert_eq!(
         parse_entry(&pasted),
+        Ok(Entry::Invite(Box::new(invite.clone())))
+    );
+    // Pasting the full two-line message from "Copy invite" (or single-line flattened paste) works.
+    let copy_message = format!(
+        "Join my game with Nightjar: open this link in Nightjar, or copy it and paste it under Add PC.\n{}",
+        invite.to_uri()
+    );
+    assert_eq!(
+        parse_entry(&copy_message),
+        Ok(Entry::Invite(Box::new(invite.clone())))
+    );
+    let flattened = format!(
+        "Join my game with Nightjar: open this link in Nightjar, or copy it and paste it under Add PC.{}",
+        invite.to_uri()
+    );
+    assert_eq!(
+        parse_entry(&flattened),
         Ok(Entry::Invite(Box::new(invite.clone())))
     );
     let broken = invite.to_uri().replace("&perm=controller", "&perm=admin");

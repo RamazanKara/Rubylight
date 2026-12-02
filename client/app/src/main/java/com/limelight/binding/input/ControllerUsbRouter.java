@@ -514,6 +514,8 @@ final class ControllerUsbRouter {
                 }
             }
             handler.slots.releaseControllerNumber(context);
+            handler.waveformControllers.remove((short) context.controllerNumber, context.device);
+            handler.waveformControllers.values().removeIf(c -> c == context.device);
             handler.usbDeviceContexts.remove(controller.getControllerId(), context);
             context.destroy();
             if (context.assignedControllerNumber) handler.slots.announceBuiltInControls(context.controllerNumber);

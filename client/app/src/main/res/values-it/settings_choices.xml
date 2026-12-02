@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Riduci il bitrate</string>
-    <string name="lower_bitrate_pc">Decide il PC</string>
-    <string name="lower_bitrate_lost">Riducilo prima</string>
-    <string name="lower_bitrate_keep">Mai: mantieni il mio bitrate</string>
-    <string name="summary_lower_bitrate">«Mai: mantieni il mio bitrate» può bloccare o frammentare l’immagine su una connessione che non regge quel bitrate, e funziona solo con un PC che accetta cambi di bitrate; sceglilo quando l’immagine diventa morbida su una connessione che regge di più. Di norma il PC riduce il bitrate quando si perdono fotogrammi che non riesce a riparare e lo rialza dopo; «Riducilo prima» lo riduce prima, a costo di un’immagine più morbida.</string>
+    <string name="title_lower_bitrate">Bitrate adattivo</string>
+    <string name="lower_bitrate_pc">Predefinito del PC</string>
+    <string name="lower_bitrate_lost">Aggressivo</string>
+    <string name="lower_bitrate_keep">Disattivato (bitrate fisso)</string>
+    <string name="summary_lower_bitrate">Disattivato (bitrate fisso) può bloccarsi su reti deboli. Predefinito del PC abbassa il bitrate se perde pacchetti; Aggressivo lo abbassa prima per evitare scatti.</string>
     <string name="title_back_button">Pulsante Indietro</string>
     <string name="back_button_back">Indietro</string>
     <string name="back_button_menu">Centro di controllo</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">Cosa fa il pulsante Indietro del controller o della console portatile: Indietro arriva al PC come Indietro, Centro di controllo apre il Centro di controllo, Guide invia Guide (Home o PS) al PC. Lascialo su Indietro se i tuoi giochi usano quel pulsante.</string>
+    <string name="summary_back_button">Scegli l’azione del tasto Back/Select: invia Back al PC, apri il Centro di controllo o invia Guide (Home/PS).</string>
     <string name="settings_choice_off">Disattivata</string>
     <string name="system_keys_always">Sempre</string>
     <string name="system_keys_full_screen">A schermo intero</string>
-    <string name="summary_system_keys">Alt+Tab, il tasto Windows e simili vanno al PC invece che a questo dispositivo, dove Android lo consente; «A schermo intero» li lascia qui mentre lo stream è in una finestra. Scegli Disattivata per tenere queste scorciatoie su questo dispositivo.</string>
+    <string name="summary_system_keys">Invia scorciatoie di sistema come Alt+Tab e tasto Windows al PC dove Android lo consente. Solo a schermo intero le cattura solo in quella modalità.</string>
     <string name="roaming_not_metered">Tranne i dati mobili</string>
     <string name="roaming_any_network">Qualsiasi rete</string>
-    <string name="summary_roaming">Lo stream passa al nuovo indirizzo quando questo dispositivo cambia rete, invece di aspettare il vecchio; «Qualsiasi rete» lo sposta anche sui dati mobili o su un’altra rete a consumo, che usa molti dati. Lascialo su «Tranne i dati mobili»; richiede un PC compatibile.</string>
+    <string name="summary_roaming">Mantiene attivo lo stream quando cambi rete invece di interromperlo. Qualsiasi rete passa anche ai dati mobili; richiede supporto sul PC.</string>
 </resources>

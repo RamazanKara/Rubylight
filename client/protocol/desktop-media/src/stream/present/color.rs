@@ -25,15 +25,48 @@ pub(super) fn shows_hdr(hdr_mode: Option<bool>, hdr_stream: bool, color_trc: i32
 /// An HDR picture with the HLG transfer gets the shader's HLG flag (128), never PQ, with the
 /// display it is drawn for (`planar_hlg`) in place of the wavelet pass's level and operation,
 /// and that display's white as the SDR white.
-pub(in crate::stream) fn planar_parameters(info: &FrameInfo, layout: media::PlanarLayout, hdr: bool, white_level: f32, headroom: f32) -> [u32; 8] {
-    let matrix = match info.color_space { 5 | 6 => 0, 9 | 10 => 2, _ => 1 };
+pub(in crate::stream) fn planar_parameters(
+    info: &FrameInfo,
+    layout: media::PlanarLayout,
+    hdr: bool,
+    white_level: f32,
+    headroom: f32,
+) -> [u32; 8] {
+    let matrix = match info.color_space {
+        5 | 6 => 0,
+        9 | 10 => 2,
+        _ => 1,
+    };
     let hlg = planar_hlg(info, hdr, white_level, headroom);
-    let flags = u32::from(info.color_range == 2) | (u32::from(hdr) << 1) | (matrix << 2) | (u32::from(layout.ten_bit) << 4)
-        | (u32::from(layout.chroma444) << 5) | (u32::from(layout.ten_bit) << 6) | (u32::from(hlg.is_some()) << 7)
+    let flags = u32::from(info.color_range == 2)
+        | (u32::from(hdr) << 1)
+        | (matrix << 2)
+        | (u32::from(layout.ten_bit) << 4)
+        | (u32::from(layout.chroma444) << 5)
+        | (u32::from(layout.ten_bit) << 6)
+        | (u32::from(hlg.is_some()) << 7)
         | (u32::from(info.centred_chroma) << 14);
     match hlg {
-        Some(display) => [layout.width, layout.height, layout.width, layout.height, display.peak.to_bits(), display.gamma.to_bits(), flags, (display.white / 80.0).to_bits()],
-        None => [layout.width, layout.height, layout.width, layout.height, 0, 3, flags, white_level.to_bits()],
+        Some(display) => [
+            layout.width,
+            layout.height,
+            layout.width,
+            layout.height,
+            display.peak.to_bits(),
+            display.gamma.to_bits(),
+            flags,
+            (display.white / 80.0).to_bits(),
+        ],
+        None => [
+            layout.width,
+            layout.height,
+            layout.width,
+            layout.height,
+            0,
+            3,
+            flags,
+            white_level.to_bits(),
+        ],
     }
 }
 
@@ -42,7 +75,11 @@ pub(in crate::stream) fn planar_parameters(info: &FrameInfo, layout: media::Plan
 /// (no `planes`), or the reverse, as when a new decoder's map fails.
 // Both Linux and macOS use the Vulkan/Metal plane paths; tested everywhere.
 #[cfg(any(unix, test))]
-pub(super) fn packed_path_changed(reconstruction: bool, vulkan_picture: bool, planes: bool) -> bool {
+pub(super) fn packed_path_changed(
+    reconstruction: bool,
+    vulkan_picture: bool,
+    planes: bool,
+) -> bool {
     reconstruction && vulkan_picture != planes
 }
 
@@ -58,7 +95,10 @@ pub(in crate::stream) fn vulkan_flags(mut parameters: [u32; 8], vulkan: bool) ->
 /// `vulkan_flags` for the one copied image of a mapped 4:4:4 VAAPI picture when `interleaved`
 /// (`media::FRAME_VULKAN_INTERLEAVED444`): flag 2048 in place of 256, Y, Cb and Cr read from one
 /// texel, its 10-bit samples whole.
-pub(in crate::stream) fn interleaved_flags(mut parameters: [u32; 8], interleaved: bool) -> [u32; 8] {
+pub(in crate::stream) fn interleaved_flags(
+    mut parameters: [u32; 8],
+    interleaved: bool,
+) -> [u32; 8] {
     if interleaved {
         parameters[6] = parameters[6] & !256 | 2048;
     }
@@ -69,8 +109,14 @@ pub(in crate::stream) fn interleaved_flags(mut parameters: [u32; 8], interleaved
 /// Windows draw pass draws it (`hlg::hlg_display`): an HDR output's own peak (`headroom` over the
 /// SDR white of `white_level` x 80 nits), else HLG's 1000-nit reference display with its
 /// reference white at SDR white, which SDL's tone map brings into SDR. None for other pictures.
-pub(in crate::stream) fn planar_hlg(info: &FrameInfo, hdr: bool, white_level: f32, headroom: f32) -> Option<crate::stream::hlg::HlgDisplay> {
-    (hdr && info.color_trc == TRC_HLG).then(|| crate::stream::hlg::hlg_display(headroom, 80.0 * white_level))
+pub(in crate::stream) fn planar_hlg(
+    info: &FrameInfo,
+    hdr: bool,
+    white_level: f32,
+    headroom: f32,
+) -> Option<crate::stream::hlg::HlgDisplay> {
+    (hdr && info.color_trc == TRC_HLG)
+        .then(|| crate::stream::hlg::hlg_display(headroom, 80.0 * white_level))
 }
 
 /// Whether a picture SDL would show (NV12 or P010 from memory, an imported VAAPI surface, or a
@@ -99,7 +145,11 @@ pub(super) fn colorspace(info: &FrameInfo) -> SDL_Colorspace {
     // is an RGB space with the identity matrix: SDL's D3D11 renderer cannot make a P010 texture in it
     // ("Unsupported YUV colorspace"), which showed as "Cannot show d3d11 pictures".
     if info.color_trc == 16 {
-        return if full { SDL_COLORSPACE_BT2020_FULL } else { SDL_COLORSPACE_BT2020_LIMITED };
+        return if full {
+            SDL_COLORSPACE_BT2020_FULL
+        } else {
+            SDL_COLORSPACE_BT2020_LIMITED
+        };
     }
     match (info.color_space, full) {
         (9 | 10, false) => SDL_COLORSPACE_BT2020_LIMITED,
@@ -130,10 +180,24 @@ pub(super) fn direct_matrix(space: SDL_Colorspace) -> (u32, bool) {
 /// HDR), a picture with the HLG transfer is HLG and any other P010 picture PQ, even when the
 /// bitstream does not signal PQ. Everything else is SDR: an NV12 picture is never PQ.
 #[cfg(windows)]
-pub(super) fn picture_transfer(format: SDL_PixelFormat, hdr_mode: Option<bool>, hdr_stream: bool, hdr_frame: bool, hlg_frame: bool) -> crate::stream::direct::Transfer {
+pub(super) fn picture_transfer(
+    format: SDL_PixelFormat,
+    hdr_mode: Option<bool>,
+    hdr_stream: bool,
+    hdr_frame: bool,
+    hlg_frame: bool,
+) -> crate::stream::direct::Transfer {
     use crate::stream::direct::Transfer;
-    let trc = if hlg_frame { TRC_HLG } else if hdr_frame { TRC_PQ } else { 0 };
-    if !matches!(format, SDL_PIXELFORMAT_P010 | SDL_PIXELFORMAT_NV12) || !shows_hdr(hdr_mode, hdr_stream, trc) {
+    let trc = if hlg_frame {
+        TRC_HLG
+    } else if hdr_frame {
+        TRC_PQ
+    } else {
+        0
+    };
+    if !matches!(format, SDL_PIXELFORMAT_P010 | SDL_PIXELFORMAT_NV12)
+        || !shows_hdr(hdr_mode, hdr_stream, trc)
+    {
         Transfer::Sdr
     } else if hlg_frame {
         Transfer::Hlg
@@ -147,9 +211,16 @@ pub(super) fn picture_transfer(format: SDL_PixelFormat, hdr_mode: Option<bool>, 
 /// SDL's D3D11 shaders decode every P010 texture as PQ and NV12 as gamma, and know no HLG: a
 /// picture whose `picture_transfer` differs reaches SDL converted to RGB by the pass.
 #[cfg(windows)]
-pub(super) fn sdl_needs_rgb(format: SDL_PixelFormat, transfer: crate::stream::direct::Transfer) -> bool {
+pub(super) fn sdl_needs_rgb(
+    format: SDL_PixelFormat,
+    transfer: crate::stream::direct::Transfer,
+) -> bool {
     use crate::stream::direct::Transfer;
-    let sdl_reads = if format == SDL_PIXELFORMAT_P010 { Transfer::Pq } else { Transfer::Sdr };
+    let sdl_reads = if format == SDL_PIXELFORMAT_P010 {
+        Transfer::Pq
+    } else {
+        Transfer::Sdr
+    };
     sdl_reads != transfer
 }
 
@@ -196,10 +267,17 @@ pub(super) unsafe fn hdr_white_level(renderer: *mut SDL_Renderer) -> f32 {
 
 /// The white point and headroom a texture is created with. `white_level` is the renderer's SDR
 /// white as a multiple of 80 nits; a value that is not a positive finite number is not passed on.
-pub(super) fn hdr_properties(hdr10: bool, white_level: f32, metadata: Option<nightjar_core::control::HdrMetadata>) -> HdrProperties {
+pub(super) fn hdr_properties(
+    hdr10: bool,
+    white_level: f32,
+    metadata: Option<nightjar_core::control::HdrMetadata>,
+) -> HdrProperties {
     let white_nits = 80.0 * white_level;
     if !white_nits.is_finite() || white_nits <= 0.0 {
-        return HdrProperties { white_point: None, headroom: None };
+        return HdrProperties {
+            white_point: None,
+            headroom: None,
+        };
     }
     let headroom = metadata.and_then(|metadata| {
         let peak = if metadata.max_content_light_level != 0 {
@@ -209,7 +287,10 @@ pub(super) fn hdr_properties(hdr10: bool, white_level: f32, metadata: Option<nig
         };
         (peak > 0).then(|| f32::from(peak) / white_nits)
     });
-    HdrProperties { white_point: hdr10.then_some(white_nits), headroom }
+    HdrProperties {
+        white_point: hdr10.then_some(white_nits),
+        headroom,
+    }
 }
 
 pub(super) fn pixel_format_name(format: SDL_PixelFormat) -> String {
@@ -218,5 +299,7 @@ pub(super) fn pixel_format_name(format: SDL_PixelFormat) -> String {
         return format!("format {:#x}", format.0);
     }
     // SAFETY: checked non-null above.
-    unsafe { std::ffi::CStr::from_ptr(name) }.to_string_lossy().into_owned()
+    unsafe { std::ffi::CStr::from_ptr(name) }
+        .to_string_lossy()
+        .into_owned()
 }

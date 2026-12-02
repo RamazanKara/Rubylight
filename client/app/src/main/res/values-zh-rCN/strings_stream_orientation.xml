@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">屏幕方向</string>
-    <string name="summary_stream_orientation">串流画面可以转向哪个方向。“自动”让手机保持横屏，平板可以旋转；“横屏”、“反向横屏”和“竖屏”会锁定方向；“随设备旋转”跟随设备。 横向（双向）即使锁定了旋转，也会随手机翻转。</string>
+    <string name="summary_stream_orientation">控制串流期间的屏幕旋转。自动会将手机锁定为横屏，并允许平板旋转。</string>
     <string-array name="stream_orientation_names">
         <item>自动</item>
         <item>横屏</item>

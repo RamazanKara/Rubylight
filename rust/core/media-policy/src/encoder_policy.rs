@@ -447,16 +447,17 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
             required,
         })
     };
-    let usage = match config.get("amd_usage", "ultralowlatency") {
-        "auto" => None,
-        "transcoding" => Some(0),
-        "lowlatency" => Some(if codec == 2 { 1 } else { 2 }),
-        "webcam" => Some(3),
-        "high_quality" => Some(4),
-        "lowlatency_high_quality" => Some(5),
+    let usage_raw = config.get("amd_usage", "ultralowlatency");
+    let (usage_key, usage) = match usage_raw {
+        "auto" => ("auto", None),
+        "transcoding" => ("transcoding", Some(0)),
+        "lowlatency" => ("lowlatency", Some(if codec == 2 { 1 } else { 2 })),
+        "webcam" => ("webcam", Some(3)),
+        "high_quality" => ("high_quality", Some(4)),
+        "lowlatency_high_quality" => ("lowlatency_high_quality", Some(5)),
         other => {
             butterpollo_config::config::fallback("amd_usage", other, "ultralowlatency");
-            Some(if codec == 2 { 2 } else { 1 })
+            ("ultralowlatency", Some(if codec == 2 { 2 } else { 1 }))
         }
     };
     if let Some(value) = usage {
@@ -575,6 +576,13 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
             false,
         );
     }
+    if codec == 0 || codec == 1 {
+        // Engage VCN's internal low-latency scheduling on low-latency usages, matching
+        // punktfunk's AMF setup; optional so older drivers without the property keep working.
+        if matches!(usage_key, "ultralowlatency" | "lowlatency") {
+            add("LowLatencyInternal".into(), Value::Boolean(true), false);
+        }
+    }
     if codec == 0 {
         add("Profile".into(), Value::Integer(100), true);
         match config.get("amd_coder", "auto") {
@@ -587,18 +595,24 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
         if let Some(on) = tristate(config, "amd_av1_screen_content", None) {
             add("Av1ScreenContentTools".into(), Value::Boolean(on), true);
         }
-        let mode = match config.get("amd_av1_latency_mode", "auto") {
-            "none" => Some(0),
-            "power_saving" => Some(1),
-            "realtime" => Some(2),
-            "lowest" => Some(3),
+        let (mode, required) = match config.get("amd_av1_latency_mode", "auto") {
+            "auto" if matches!(usage_key, "ultralowlatency" | "lowlatency") => (Some(3), false),
+            "auto" => (None, false),
+            "none" => (Some(0), true),
+            "power_saving" => (Some(1), true),
+            "realtime" => (Some(2), true),
+            "lowest" => (Some(3), true),
             other => {
                 butterpollo_config::config::fallback("amd_av1_latency_mode", other, "auto");
-                None
+                (None, false)
             }
         };
         if let Some(mode) = mode {
-            add("Av1EncodingLatencyMode".into(), Value::Integer(mode), true);
+            add(
+                "Av1EncodingLatencyMode".into(),
+                Value::Integer(mode),
+                required,
+            );
         }
         // Experiment, not in the console: whether frames carry their adapted
         // entropy contexts forward. The driver decides unless these are set;

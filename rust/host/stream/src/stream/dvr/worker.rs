@@ -302,8 +302,7 @@ impl Worker {
                 Ok(RecordingStep::Restart(first)) => self.next_part(first),
                 Err(reason) => {
                     tracing::warn!(reason = reason.as_str(), "stream dvr: recording stopped");
-                    self.stop_recording(None);
-                    self.fail(reason);
+                    self.auto_stop_recording(reason);
                 }
             }
         }
@@ -325,6 +324,7 @@ impl Worker {
         if let Err(reason) = recording.finish() {
             self.fail(reason);
         }
+        self.refresh_quota();
         match Recording::start(
             self.h.clone(),
             &self.shared.clips_dir,
@@ -344,7 +344,17 @@ impl Worker {
                     .unwrap_or_else(PoisonError::into_inner) = Some(recording.id.clone());
                 self.recording = Some(recording);
             }
-            Err(reason) => self.fail(reason),
+            Err(reason) => {
+                *self
+                    .shared
+                    .recording_id
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
+                self.fail(reason);
+                if self.shared.client_speaks.load(Ordering::Acquire) {
+                    self.post_clip(0, Outcome::Failed, reason, None);
+                }
+            }
         }
     }
 
@@ -576,6 +586,24 @@ impl Worker {
         }
     }
 
+    fn auto_stop_recording(&mut self, reason: Reason) {
+        self.pending_recording = None;
+        let saved = self
+            .recording
+            .take()
+            .and_then(|recording| recording.finish().ok());
+        *self
+            .shared
+            .recording_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        self.refresh_quota();
+        self.fail(reason);
+        if self.shared.client_speaks.load(Ordering::Acquire) {
+            self.post_clip(0, Outcome::Failed, reason, saved.as_ref());
+        }
+    }
+
     fn answer(
         &mut self,
         reply: Reply,
@@ -719,8 +747,7 @@ impl Worker {
                     buffered_bytes = buffered,
                     "stream dvr: recording stopped because buffered bytes exceeded quota"
                 );
-                self.stop_recording(None);
-                self.fail(reason);
+                self.auto_stop_recording(reason);
             }
         }
     }
@@ -741,8 +768,7 @@ impl Worker {
         }
         if let Some(reason) = self.recording.as_ref().and_then(Recording::error) {
             tracing::warn!(reason = reason.as_str(), "stream dvr: recording stopped");
-            self.stop_recording(None);
-            self.fail(reason);
+            self.auto_stop_recording(reason);
         }
         self.enforce_buffered_quota();
         self.update_live();

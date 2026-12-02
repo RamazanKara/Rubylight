@@ -75,6 +75,7 @@ final class MediaCodecTelemetry {
     private volatile long videoReceiveBuffer = -1;
 
     private HandlerThread latencyThread;
+    private HandlerThread renderCallbackThread;
     private boolean latencyCsvFailed;
     final AtomicBoolean phaseFlushQueued = new AtomicBoolean();
     final Runnable flushPhaseLockReport = new Runnable() {
@@ -175,6 +176,11 @@ final class MediaCodecTelemetry {
 
     void startLatencyThread() {
         r.frameLatencyStats.setLiveCsvCaptureEnabled(liveLatencyCsvEnabled());
+        // Dedicated lightweight thread for OnFrameRenderedListener so 1 Hz flash CSV I/O and
+        // summary sorting on Video - Latency never delay frame-rendered callbacks or inflate in-flight count.
+        renderCallbackThread = new HandlerThread("Video - FrameRendered", Process.THREAD_PRIORITY_DISPLAY);
+        renderCallbackThread.start();
+        r.renderCallbackHandler = new Handler(renderCallbackThread.getLooper());
         // Default, not background: the decode thread shares the timing lock with this one.
         latencyThread = new HandlerThread("Video - Latency", Process.THREAD_PRIORITY_DEFAULT);
         latencyThread.start();
@@ -191,6 +197,19 @@ final class MediaCodecTelemetry {
     }
 
     void stopLatencyThread() {
+        boolean interrupted = false;
+        if (renderCallbackThread != null) {
+            renderCallbackThread.quitSafely();
+            while (renderCallbackThread.isAlive()) {
+                try {
+                    renderCallbackThread.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            r.renderCallbackHandler = null;
+            renderCallbackThread = null;
+        }
         if (r.latencyHandler != null) {
             r.latencyHandler.removeCallbacks(flushPhaseLockReport);
             phaseFlushQueued.set(false);
@@ -218,7 +237,6 @@ final class MediaCodecTelemetry {
                     latencyThread.quitSafely();
                 }
             });
-            boolean interrupted = false;
             while (latencyThread.isAlive()) {
                 try {
                     latencyThread.join();
@@ -228,9 +246,9 @@ final class MediaCodecTelemetry {
             }
             r.latencyHandler = null;
             latencyThread = null;
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -452,10 +470,15 @@ final class MediaCodecTelemetry {
                     (r.pyroWaveRenderer.hasMaxClocks() ? '\n' + r.context.getString(R.string.title_gpu_max_clocks) + ": " +
                             r.context.getString(R.string.stream_enabled) : "");
         } else {
-            String mimeType = r.configuredFormat.getString(MediaFormat.KEY_MIME);
-            String[] options = MediaCodecHelper.getDecoderLowLatencyOptions(r.configuredFormat, r.session.inputFormat,
-                    MediaCodecHelper.getIntegerVendorParameters(r.videoDecoder.getName()),
-                    MediaCodecHelper.decoderSupportsAndroidRLowLatency(r.videoDecoder.getCodecInfo(), mimeType));
+            android.media.MediaCodec decoder = r.videoDecoder;
+            MediaFormat format = r.configuredFormat;
+            if (decoder == null || format == null) {
+                return;
+            }
+            String mimeType = format.getString(MediaFormat.KEY_MIME);
+            String[] options = MediaCodecHelper.getDecoderLowLatencyOptions(format, r.session.inputFormat,
+                    MediaCodecHelper.getIntegerVendorParameters(decoder.getName()),
+                    MediaCodecHelper.decoderSupportsAndroidRLowLatency(decoder.getCodecInfo(), mimeType));
             int mode;
             switch (options[2]) {
                 case "android+vendor": mode = R.string.perf_overlay_low_latency_android_vendor; break;
@@ -465,7 +488,7 @@ final class MediaCodecTelemetry {
                 default: mode = R.string.perf_overlay_low_latency_off; break;
             }
             decoderDiagnostics = r.context.getString(R.string.perf_overlay_decoder,
-                    r.videoDecoder.getName() + " (" + mimeType + ")") + '\n' +
+                    decoder.getName() + " (" + mimeType + ")") + '\n' +
                     r.context.getString(R.string.perf_overlay_low_latency, r.context.getString(mode)) + '\n' +
                     r.context.getString(R.string.perf_overlay_low_latency_keys, options[0]) + '\n' +
                     r.context.getString(R.string.perf_overlay_low_latency_unconfirmed, options[1]);
@@ -530,6 +553,7 @@ final class MediaCodecTelemetry {
             pyroWaveSkippedFrames = pyroWaveDecodedFrames = 0;
         }
         r.vulkanHelper.onFlipStatsWindow();
+        r.activeWindowVideoStats.totalFramesRendered += r.pendingRenderedFrames.getAndSet(0);
         decodeTimeMs = r.frameLatencyStats.takeDecodeTimeMs();
         boolean pyroWave = (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
         if (!pyroWave) {

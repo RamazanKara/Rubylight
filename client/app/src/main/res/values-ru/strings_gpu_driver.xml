@@ -2,7 +2,7 @@
 <resources>
     <string name="gpu_driver_title">Пользовательский драйвер GPU</string>
     <string name="gpu_driver_system">Системный драйвер GPU</string>
-    <string name="gpu_driver_explanation">PyroWave и рендеринг видео через Vulkan могут использовать пользовательский ZIP-архив драйвера Vulkan для Adreno или Mali (MediaTek) с файлом meta.json и библиотеками arm64. Выбирайте проверенный пакет, поддерживающий ваш GPU и версию Android. Изменения вступят в силу со следующего стрима и затронут только это приложение. При ошибке загрузки будет использован системный драйвер. После сбоя с пользовательским драйвером следующий запуск вернётся к системному драйверу. Совместимость и производительность зависят от устройства и драйвера.</string>
+    <string name="gpu_driver_explanation">Загружает пользовательский ZIP-архив драйвера Vulkan для Adreno или Mali (MediaTek) (с meta.json и библиотеками arm64) для PyroWave и рендеринга Vulkan. Используйте только проверенные пакеты, подходящие к вашему GPU и версии Android. Применяется со следующей трансляции только в Nightjar и возвращается к системному драйверу после ошибки загрузки или сбоя.</string>
     <string name="gpu_driver_unsupported">Пользовательские драйверы требуют Android 10 или новее, 64-разрядное приложение arm64 и GPU Adreno или Mali (MediaTek). На этом устройстве используется системный драйвер GPU.</string>
     <string name="gpu_driver_system_fallback">Используется системный драйвер GPU после сбоя стороннего драйвера.</string>
     <string name="gpu_driver_import">Импортировать ZIP драйвера</string>

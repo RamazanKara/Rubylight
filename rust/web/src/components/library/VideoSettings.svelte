@@ -12,11 +12,11 @@
   const generates = $derived(draft.text('frame-generation-mode').trim() !== '');
 
   const GENERATION: Choice[] = [
-    { value: 'game-provided', label: 'Provided by the game', hint: 'The game adds generated frames, e.g. FSR frame generation.' },
+    { value: 'game-provided', label: 'Provided by the game', hint: 'The game generates its own frames (such as FSR or DLSS frame generation).' },
     {
       value: 'lossless-scaling',
       label: 'Lossless Scaling',
-      hint: 'Lossless Scaling adds generated frames; the game is limited to half the target. See Lossless Scaling below.',
+      hint: 'Lossless Scaling generates frames while capping the game to half the target rate. Configure under Lossless Scaling below.',
     },
   ];
 
@@ -25,13 +25,13 @@
     { value: 'vhf_xbox_one', label: 'Xbox One' },
     { value: 'vhf_xbox', label: 'Xbox Series' },
     { value: 'vhf_ds4', label: 'DualShock 4' },
-    { value: 'vhf_ds5', label: 'DualSense', hint: 'Some games read the controller’s name and can treat this pad as an unknown controller, so the camera or cursor can drift with no input; for such a game choose DualSense with waveform haptics (USB/IP) or Xbox Series instead.' },
+    { value: 'vhf_ds5', label: 'DualSense', hint: 'If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.' },
     { value: 'usbip_ds5', label: 'DualSense with waveform haptics (USB/IP)', hint: 'Requires usbip-win2 on the host. Start the game after connecting the controller.' },
     { value: 'usbip_switch2', label: 'Switch 2 Pro (USB/IP)', hint: 'Requires usbip-win2 on the host. Start the game after connecting the controller.' },
     { value: 'vhf_switch', label: 'Switch Pro' },
-    { value: 'vhf_steam', label: 'Steam Controller', hint: 'Requires the current virtual gamepad driver; run Rubylight setup again if the stream says the driver lacks it.' },
-    { value: 'vigem_x360', label: 'Xbox 360 (ViGEmBus)', hint: 'Requires ViGEmBus on the host, for tools such as reWASD that may not see the other types.' },
-    { value: 'vigem_ds4', label: 'DualShock 4 (ViGEmBus)', hint: 'Requires ViGEmBus on the host, for tools such as reWASD that may not see the other types. Keeps the touchpad, motion and lightbar.' },
+    { value: 'vhf_steam', label: 'Steam Controller', hint: 'Requires the latest virtual gamepad driver; re-run Rubylight setup if unavailable.' },
+    { value: 'vigem_x360', label: 'Xbox 360 (ViGEmBus)', hint: 'Requires ViGEmBus on the host for tools such as reWASD.' },
+    { value: 'vigem_ds4', label: 'DualShock 4 (ViGEmBus)', hint: 'Requires ViGEmBus on the host for tools such as reWASD. Keeps touchpad, motion, and lightbar.' },
   ];
 </script>
 
@@ -40,7 +40,7 @@
     <Field
       label="Prefer 10-bit SDR"
       id="{uid}-sdr"
-      hint="When on, a device that asks for HDR gets 10-bit SDR instead and the display stays in SDR: less banding, but no HDR picture. Needs HEVC or AV1."
+      hint="Sends 10-bit SDR instead of HDR when a device requests HDR (less banding, no HDR output). Requires HEVC or AV1."
     >
       <select
         id="{uid}-sdr"
@@ -56,29 +56,29 @@
       {draft}
       key="frame-generation-mode"
       label="Frame generation"
-      hint="Tells the host that this app’s frames are generated, so its frame limiter keeps the stream in pace. Leave it on None unless the game or Lossless Scaling generates frames."
+      hint="Tells the host this app generates frames so the frame limiter paces the stream correctly."
       empty="None"
       options={GENERATION}
     />
     <ChoiceField
       {draft}
       key="gamepad"
-      label="Controller type"
-      hint="Automatic matches each device’s controller: DualSense for PlayStation or for motion and touchpad input, Switch Pro for Nintendo, Xbox Series otherwise. A choice here uses that controller for this app. If a game drifts the camera or cursor with no input, it may read the controller’s name: choose DualSense with waveform haptics (USB/IP) or Xbox Series for this app."
+      label="Virtual controller type"
+      hint="Controller model shown to games for this app. Automatic matches each client’s physical controller; choose Xbox Series or DualSense (USB/IP) if a game has phantom camera drift."
       options={GAMEPADS}
     />
     <NumberField
       {draft}
       key="absolute-left-release-delay"
       label="Touch and pen click delay"
-      hint="How long a tap on a touch screen or a pen holds its left-button release back, in milliseconds: 0 to 1000. Raise it if a game misses taps or reads them as a drag; leave it empty to use the host setting."
+      hint="Delay (0 to 1000 ms) before releasing a touch or pen tap. Raise if a game misses taps; leave empty to use the host setting."
       placeholder="10"
       unit="ms"
     />
     <Field
       label="Native pen and touch"
       id="{uid}-native-pen-touch"
-      hint="Send pen and touch input from paired devices to Windows as pen and touch. Turn it off for games that handle them badly; devices then send touch as mouse input."
+      hint="Send stylus and touchscreen input directly to Windows as native pen and touch events. Turn off to fall back to mouse input."
     >
       <select
         id="{uid}-native-pen-touch"
@@ -97,7 +97,7 @@
       label="Legacy frame generation capture fix"
       hint={generates
         ? 'Not used: Frame generation above is set and takes its place.'
-        : 'An older way to mark the app as generating frames, so the host’s frame limiter paces it on a streamed monitor. Choose Frame generation above for new apps.'}
+        : 'Legacy pacing fix for generated frames on physical monitors. Prefer Frame generation above for new apps.'}
       disabled={generates}
       bind:checked={() => draft.flag('gen1-framegen-fix'), (value) => draft.setFlag('gen1-framegen-fix', value)}
     />

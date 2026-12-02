@@ -106,9 +106,7 @@ final class HostStreamSettingDialogs {
                                 HostStreamProfile.Field field, int title) {
         Boolean own = field == HostStreamProfile.Field.RTX_HDR ? activity.overrides.rtxHdr : activity.overrides.rtxVideo;
         Boolean below = field == HostStreamProfile.Field.RTX_HDR ? activity.global.rtxHdr : activity.global.rtxVideo;
-        CharSequence first = activity.mode == HostStreamSettings.Mode.GAME
-                ? sameAs(activity, enhancementText(activity, below))
-                : enhancementText(activity, null);
+        CharSequence first = sameAs(activity, enhancementText(activity, below));
         CharSequence[] items = {first, onOff(activity, true), onOff(activity, false)};
         int checked = own == null ? 0 : own ? 1 : 2;
         new NavigationDialogBuilder(activity).setTitle(title)

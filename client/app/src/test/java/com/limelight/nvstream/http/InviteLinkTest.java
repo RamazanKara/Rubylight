@@ -34,6 +34,11 @@ public class InviteLinkTest {
         assertNotNull(InviteLink.parse(shell));
         assertNotNull(InviteLink.parse("  " + LINK + "\n"));
         assertTrue(InviteLink.looksLikeLink(shell));
+        String message = "Join my game with Nightjar: open this link in Nightjar, or copy it and paste it under Add PC.\n" + LINK;
+        assertTrue(InviteLink.looksLikeLink(message));
+        InviteLink fromMessage = InviteLink.parse(message);
+        assertNotNull(fromMessage);
+        assertEquals(LINK, fromMessage.text);
         assertFalse(InviteLink.looksLikeLink("rubylight://pair?v=1"));
         assertFalse(InviteLink.looksLikeLink(null));
     }

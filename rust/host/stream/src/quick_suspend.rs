@@ -248,7 +248,14 @@ fn permitted(h: &Host, who: Who<'_>) -> Result<String, Reason> {
 fn session_owner_for(h: &Host, who: Who<'_>) -> Option<String> {
     match who {
         Who::Device(client) if !butterpollo_session::native::host_control(client) => {
-            h.with_session(|machine, _, _| machine.owner().map(str::to_owned))
+            let app_owner = h
+                .current_app
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .filter(|app| !app.owner.is_empty())
+                .map(|app| app.owner.clone());
+            app_owner.or_else(|| h.with_session(|machine, _, _| machine.owner().map(str::to_owned)))
         }
         _ => None,
     }
@@ -343,7 +350,15 @@ pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
         if let Some(suspended) = slot.as_ref() {
             return Ok((suspended_status(suspended), h.quick_suspend.revision()));
         }
-        let suspended = freeze(h, by, &mut suspend::Thaw)?;
+        let suspended = match freeze(h, by, &mut suspend::Thaw) {
+            Ok(suspended) => suspended,
+            Err((refused, Some(leftover))) => {
+                *slot = Some(leftover);
+                let _ = h.quick_suspend.changed();
+                return Err(refused);
+            }
+            Err((refused, None)) => return Err(refused),
+        };
         let answer = suspended_status(&suspended);
         *slot = Some(suspended);
         let revision = h.quick_suspend.changed();
@@ -372,25 +387,33 @@ pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
 }
 
 /// Pick, journal and suspend the game's processes. What was suspended is
-/// resumed again when a later process refuses.
-fn freeze(h: &Host, by: String, thaw: &mut impl Thaw) -> Result<Suspended, Refused> {
+/// resumed again when a later process refuses. If any process cannot be resumed
+/// during rollback, the still-frozen remainder is returned alongside the
+/// refusal so the caller stores it in the tracker slot for later resume retries.
+fn freeze(
+    h: &Host,
+    by: String,
+    thaw: &mut impl Thaw,
+) -> Result<Suspended, (Refused, Option<Suspended>)> {
     let os = |error: anyhow::Error| {
         tracing::warn!(error = %format!("{error:#}"), "Quick Suspend failed");
-        refusal(Reason::IoOrOsError)
+        (refusal(Reason::IoOrOsError), None)
     };
-    leftovers(h, thaw)?;
+    leftovers(h, thaw).map_err(|refused| (refused, None))?;
     // Listed before `current_app` is locked, as every owner of that lock does.
     let session = crate::process::session_processes().map_err(os)?;
     let all = butterpollo_win_io::process::processes().map_err(os)?;
     let (roots, title) = {
         let app = h.current_app.lock().unwrap_or_else(PoisonError::into_inner);
-        let app = app.as_ref().ok_or_else(|| refusal(Reason::NoSession))?;
+        let app = app
+            .as_ref()
+            .ok_or_else(|| (refusal(Reason::NoSession), None))?;
         let roots = app
             .suspend_roots(&session)
-            .map_err(|_| refusal(Reason::NoOwnedProcess))?;
+            .map_err(|_| (refusal(Reason::NoOwnedProcess), None))?;
         (roots, app.name.clone())
     };
-    let plan = plan_for_roots(&roots, &all, std::process::id())?;
+    let plan = plan_for_roots(&roots, &all, std::process::id()).map_err(|r| (r, None))?;
     let mut journal = Journal::new(suspend_watch::me(), &title, now_ms());
     journal.processes = plan
         .targets
@@ -420,21 +443,39 @@ fn freeze(h: &Host, by: String, thaw: &mut impl Thaw) -> Result<Suspended, Refus
                 let mut undone = journal.clone();
                 undone.processes = done.iter().map(|record| (*record).clone()).collect();
                 let recovery = recover(&undone, thaw);
-                settle(h, &undone, &recovery, "a suspend failed partway");
+                let leftover = if settle(h, &undone, &recovery, "a suspend failed partway") {
+                    None
+                } else {
+                    let mut remaining = undone;
+                    remaining.processes = recovery
+                        .failed
+                        .iter()
+                        .map(|(record, _)| record.clone())
+                        .collect();
+                    let count = remaining.processes.len();
+                    Some(Suspended {
+                        journal: remaining,
+                        count,
+                        by,
+                    })
+                };
                 let reason = match error {
                     suspend::SuspendError::Protected => Reason::ProtectedProcess,
                     _ => Reason::IoOrOsError,
                 };
-                return Err(Refused {
-                    reason,
-                    program: Some(record.name.clone()),
-                });
+                return Err((
+                    Refused {
+                        reason,
+                        program: Some(record.name.clone()),
+                    },
+                    leftover,
+                ));
             }
         }
     }
     if done.is_empty() {
         forget(h);
-        return Err(refusal(Reason::NoOwnedProcess));
+        return Err((refusal(Reason::NoOwnedProcess), None));
     }
     let count = done.len();
     tracing::info!(
@@ -619,7 +660,20 @@ fn thaw_with(
 ) -> Result<(), ThawError> {
     let mut slot = h.quick_suspend.lock();
     if slot.is_none() {
-        return Ok(());
+        if !h
+            .directory
+            .join(butterpollo_session::quick_suspend::FILE)
+            .exists()
+        {
+            return Ok(());
+        }
+        if let Some((who, owner)) = caller {
+            permitted_for_owner(who, owner).map_err(ThawError::Denied)?;
+        }
+        return match leftovers(h, thaw) {
+            Ok(()) => Ok(()),
+            Err(refused) => Err(ThawError::Failed(refused.program.unwrap_or_default())),
+        };
     }
     if let Some((who, owner)) = caller {
         permitted_for_owner(who, owner).map_err(ThawError::Denied)?;

@@ -115,10 +115,15 @@ pub fn virtual_key_for(key: &Key) -> Option<u16> {
     virtual_key(key.scancode).or_else(|| virtual_key(keycode_position(key)))
 }
 
-pub fn nav_for_button(button: u8) -> Option<Nav> {
+pub fn nav_for_button(button: u8, swap_face_buttons: bool) -> Option<Nav> {
+    let (ok, back) = if swap_face_buttons {
+        (pad::B, pad::A)
+    } else {
+        (pad::A, pad::B)
+    };
     Some(match button {
-        pad::A => Nav::Ok,
-        pad::B | pad::BACK => Nav::Back,
+        b if b == ok => Nav::Ok,
+        b if b == back || b == pad::BACK => Nav::Back,
         pad::Y | pad::START => Nav::Menu,
         pad::DPAD_UP => Nav::Up,
         pad::DPAD_DOWN => Nav::Down,
@@ -126,6 +131,40 @@ pub fn nav_for_button(button: u8) -> Option<Nav> {
         pad::DPAD_RIGHT => Nav::Right,
         _ => return None,
     })
+}
+
+/// LT and RT while the Control Center is open: one tab step for each trigger pull, with hysteresis
+/// so a held or half-released trigger never double-steps.
+#[derive(Default)]
+pub struct Triggers {
+    held: [bool; 2],
+}
+
+impl Triggers {
+    /// Past this a trigger counts as pulled.
+    pub const PULLED: i16 = 16_000;
+    /// Under this it was let go, and the next pull counts again.
+    pub const RELEASED: i16 = 8_000;
+
+    /// Seeds trigger state when the Control Center opens so an already-pulled trigger must be
+    /// released before stepping.
+    pub fn prime(&mut self, held: [bool; 2]) {
+        self.held = held;
+    }
+
+    /// The left (`right = false`) or right (`right = true`) trigger now reads `value`:
+    /// `Some(forward)` the moment it crosses [`Self::PULLED`].
+    pub fn pull(&mut self, right: bool, value: i16) -> Option<bool> {
+        let held = &mut self.held[usize::from(right)];
+        if !*held && value > Self::PULLED {
+            *held = true;
+            return Some(right);
+        }
+        if value < Self::RELEASED {
+            *held = false;
+        }
+        None
+    }
 }
 
 /// A Windows virtual key for an SDL scancode, as moonlight-qt maps them.
@@ -222,4 +261,38 @@ pub fn mouse_button_for(sdl_button: u8) -> Option<u8> {
         5 => mouse_button::X2,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nav_for_button_honors_swap_face_buttons() {
+        assert_eq!(nav_for_button(pad::A, false), Some(Nav::Ok));
+        assert_eq!(nav_for_button(pad::B, false), Some(Nav::Back));
+        assert_eq!(nav_for_button(pad::A, true), Some(Nav::Back));
+        assert_eq!(nav_for_button(pad::B, true), Some(Nav::Ok));
+        assert_eq!(nav_for_button(pad::BACK, true), Some(Nav::Back));
+        assert_eq!(nav_for_button(pad::Y, true), Some(Nav::Menu));
+    }
+
+    #[test]
+    fn triggers_step_once_per_pull_with_hysteresis() {
+        let mut triggers = Triggers::default();
+        assert_eq!(triggers.pull(true, 4_000), None);
+        assert_eq!(triggers.pull(true, 20_000), Some(true));
+        assert_eq!(triggers.pull(true, 32_767), None);
+        assert_eq!(triggers.pull(true, 10_000), None);
+        assert_eq!(triggers.pull(true, 25_000), None);
+        assert_eq!(triggers.pull(false, 22_000), Some(false));
+        assert_eq!(triggers.pull(true, 0), None);
+        assert_eq!(triggers.pull(true, 22_000), Some(true));
+
+        // Primed held trigger must be released first.
+        triggers.prime([true, false]);
+        assert_eq!(triggers.pull(false, 25_000), None);
+        assert_eq!(triggers.pull(false, 0), None);
+        assert_eq!(triggers.pull(false, 25_000), Some(false));
+    }
 }

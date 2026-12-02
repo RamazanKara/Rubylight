@@ -239,8 +239,8 @@ fn encoder_share_kbps(stream: &Negotiated, ceiling: u64) -> u32 {
     share_breakdown(stream, ceiling).encoder_kbps
 }
 
-fn codec_runtime_cap_kbps(codec: u8) -> u32 {
-    if codec == 3 { 2_000_000 } else { 500_000 }
+fn codec_runtime_cap_kbps(_codec: u8) -> u32 {
+    crate::rtsp::MAX_BITRATE_KBPS
 }
 
 /// Explain the effective encoder bitrate and link-rate ceiling at stream start,
@@ -364,15 +364,16 @@ pub fn report_bitrate(
 }
 
 /// The bitrate a client may set during a stream when the caller does not
-/// differentiate codecs: `max_bitrate` caps it, and 500 Mbps keeps it inside
-/// H.264/HEVC/AV1 rate fields.
+/// differentiate codecs: `max_bitrate` caps it, up to the 2 Gbps protocol limit
+/// (`rtsp::MAX_BITRATE_KBPS`), with the hardware encoder's own ceiling enforcing
+/// its driver limit.
 pub fn runtime_bitrate_kbps(config: &Config, requested: u32) -> u32 {
     runtime_bitrate_kbps_for(config, 0, requested)
 }
 
 /// The bitrate a client may set during a stream for `codec`: `max_bitrate`
-/// caps it, PyroWave allows up to 2 Gbps, and other codecs keep the 500 Mbps
-/// cap inside their encoders' rate fields.
+/// caps it, up to the 2 Gbps protocol limit (`rtsp::MAX_BITRATE_KBPS`), with
+/// AMF/NVENC enforcing each GPU driver's real `MaxBitrate` ceiling.
 pub fn runtime_bitrate_kbps_for(config: &Config, codec: u8, requested: u32) -> u32 {
     let ceiling = config.integer("max_bitrate", 0);
     let applied = requested.min(codec_runtime_cap_kbps(codec));

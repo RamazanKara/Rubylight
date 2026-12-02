@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_checkbox_audio_passthrough">오디오 패스스루</string>
-    <string name="summary_checkbox_audio_passthrough">Dolby나 멀티채널 PCM을 그대로 재생하는 AV 리시버, 사운드바, TV용입니다. PC가 그 형식으로 소리를 보냅니다. Dolby는 최대 약 30 ms 늦게 도착합니다. PC 지원이 필요합니다.</string>
+    <string name="summary_checkbox_audio_passthrough">호환되는 TV, 사운드바, 리시버로 네이티브 Dolby 또는 멀티채널 PCM을 직접 전송합니다. Dolby는 최대 약 30 ms 지연이 추가되며 PC 지원이 필요합니다.</string>
 </resources>

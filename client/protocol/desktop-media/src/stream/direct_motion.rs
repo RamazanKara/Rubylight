@@ -594,7 +594,7 @@ impl Drop for PollPauseGuard<'_> {
     }
 }
 
-struct UpdateGuard<'a> {
+pub(crate) struct UpdateGuard<'a> {
     barrier: &'a PollBarrier,
 }
 
@@ -611,6 +611,14 @@ impl Drop for UpdateGuard<'_> {
 fn global_poll_barrier() -> &'static Arc<PollBarrier> {
     static BARRIER: OnceLock<Arc<PollBarrier>> = OnceLock::new();
     BARRIER.get_or_init(|| Arc::new(PollBarrier::new()))
+}
+
+/// Enters an SDL gamepad/HID operation section if the gamepad subsystem is not currently
+/// suspended (e.g. during Windows `SDL_QuitSubSystem(SDL_INIT_GAMEPAD)` for USB forwarding).
+/// Keeps `begin_gamepad_subsystem_suspend` waiting until the returned guard drops.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) fn try_enter_gamepad_subsystem() -> Option<UpdateGuard<'static>> {
+    global_poll_barrier().try_enter_update()
 }
 
 /// Pauses `nightjar-controllers` and waits for any in-flight `SDL_UpdateJoysticks()` to finish

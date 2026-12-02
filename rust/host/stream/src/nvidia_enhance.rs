@@ -291,7 +291,11 @@ impl Enhancer {
         image: &GpuImage,
     ) -> Enhancement {
         let device = image.gpu.key();
-        let stream_hdr = s.hdr_active();
+        // Check negotiated HDR for non-WebRTC streams so toggling RTX HDR back ON
+        // mid-stream after an SDR fallback can re-select RtxHdr and restore HDR.
+        let stream_hdr = s.hdr_active()
+            || (s.config.hdr
+                && s.launch.transport != butterpollo_session::session::Transport::WebRtc);
         if self
             .inner
             .parsed

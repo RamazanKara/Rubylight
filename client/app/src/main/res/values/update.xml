@@ -10,9 +10,9 @@
     <string name="host_update_stream_confirm">This ends your stream and restarts the PC’s streaming app to install version %1$s.</string>
     <string name="update_stream_notice">Nightjar %1$s is available. Open Nightjar Settings to update.</string>
     <string name="title_check_updates">Check for updates automatically</string>
-    <string name="summary_check_updates">Looks for a newer version when Nightjar opens; nothing installs by itself.</string>
+    <string name="summary_check_updates">Check for updates automatically at startup without installing anything on its own.</string>
     <string name="title_check_updates_now">Check for updates now</string>
-    <string name="summary_check_updates_now">Looks for a newer version now.</string>
+    <string name="summary_check_updates_now">Check immediately for a newer Nightjar release.</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_up_to_date">You have the latest version</string>
     <string name="update_check_failed">Couldn’t check for updates</string>

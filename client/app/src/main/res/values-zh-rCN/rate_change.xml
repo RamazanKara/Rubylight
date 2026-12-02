@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">此串流已停止基于丢包的码率调整：无法将更改发送到电脑。</string>
     <string name="stream_rate_change_no_answer">电脑没有响应此更改。</string>
     <string name="stream_rate_change_auto_no_answer">此串流已停止基于丢包的码率调整：电脑没有响应一项更改。</string>
-    <string name="summary_rate_change_bitrate">一出现丢帧就降低码率，连续几秒没有丢帧后再调回，用来代替“网络繁忙时降低码率”。需要电脑支持。</string>
+    <string name="summary_rate_change_bitrate">出现掉帧时立即降低码率，网络恢复后再提高，替代自适应码率。需要电脑支持。</string>
 </resources>

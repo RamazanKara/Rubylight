@@ -88,6 +88,7 @@
   function editNumber(input: HTMLInputElement) {
     const text = input.value;
     numberText = text;
+    editingCustom = true;
     // Browsers expose incomplete numbers (for example "1e") as an empty
     // value with badInput. Keep that distinct from intentionally clearing it.
     if (numberError(setting, text, input.validity.badInput)) {
@@ -123,6 +124,8 @@
   });
   /** Custom was chosen in the menu, so its field stays open whatever is typed. */
   let customChosen = $state(false);
+  /** Set while the custom input itself changes the value or invalid draft, which keeps Custom open. */
+  let editingCustom = false;
   /** The daily choice was made in the menu, so its time field stays open while it is empty. */
   let dailyChosen = $state(false);
   /** Set while the time field itself empties the time, which keeps the daily choice. */
@@ -149,6 +152,25 @@
       return number === null ? '' : (presets.find((preset) => Number(preset.value) === number)?.value ?? '');
     }
     return presets.find((preset) => preset.value === current.trim())?.value ?? '';
+  });
+  let lastValue = untrack(() => value);
+  let lastInvalid = untrack(() => invalidText);
+  // An external reset (Undo, Reset, Discard) back to a named preset closes Custom.
+  $effect(() => {
+    const nextValue = value;
+    const nextInvalid = invalidText;
+    const matchedPreset = presetValue;
+    untrack(() => {
+      const changedExternally =
+        !editingCustom &&
+        (!sameValue(nextValue, lastValue) || (lastInvalid !== undefined && nextInvalid === undefined));
+      if (changedExternally && matchedPreset !== '' && nextInvalid === undefined) {
+        customChosen = false;
+      }
+      lastValue = nextValue;
+      lastInvalid = nextInvalid;
+      editingCustom = false;
+    });
   });
   const hasValue = $derived(invalidText !== undefined || (control.kind === 'number' ? toNumber(value) !== null : current.trim() !== ''));
   /** The field for a value of one's own shows. */
@@ -198,6 +220,7 @@
   const fieldValue = $derived(isTime ? timeOfDay(textShown) : textShown);
 
   function editText(text: string) {
+    editingCustom = true;
     if (textError(setting, text)) {
       oninvalid?.(text);
     } else {

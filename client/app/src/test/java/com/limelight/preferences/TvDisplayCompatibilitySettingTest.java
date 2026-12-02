@@ -96,7 +96,7 @@ public class TvDisplayCompatibilitySettingTest {
             StreamSettings screen = controller.get();
             assertFalse(visible(open(screen, "advanced")).contains(KEY));
             // As every row that can do nothing here: search finds it and says why (SettingRules.WHEN_ROWS).
-            Preference found = screenResult(search(screen, "Keep TV video smooth"));
+            Preference found = screenResult(search(screen, "TV compositor compatibility"));
             assertNotNull(found);
             assertTrue(String.valueOf(found.getSummary()),
                     String.valueOf(found.getSummary()).endsWith(context().getString(com.limelight.R.string.tag_tv_only)));
@@ -145,7 +145,7 @@ public class TvDisplayCompatibilitySettingTest {
             assertTrue(visible(advanced).contains(KEY));
             assertTrue("a rarely needed row", StreamSettings.foldsInSection(context(), "advanced", KEY));
             assertFalse(((TwoStatePreference) advanced.findPreference(KEY)).isChecked());
-            assertNotNull("search finds it", resultGroup(search(screen, "Keep TV video smooth"), KEY));
+            assertNotNull("search finds it", resultGroup(search(screen, "TV compositor compatibility"), KEY));
         }
     }
 }

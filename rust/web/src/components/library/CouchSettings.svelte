@@ -12,9 +12,9 @@
 
 <div class="form-grid">
   <Field
-    label="Play audio on this PC too"
+    label="Keep PC audio playing"
     id="{uid}-host-audio"
-    hint="Keeps sound playing on this PC's speakers or AV receiver for this app instead of switching to virtual speakers, in place of Settings."
+    hint="Keep audio playing on this PC's speakers for this app instead of muting them with virtual speakers."
   >
     <select
       id="{uid}-host-audio"
@@ -29,7 +29,7 @@
   <Field
     label="Night mode"
     id="{uid}-night"
-    hint="Evens out loud and quiet passages for this app, in place of Night mode in Settings."
+    hint="Reduces loud spikes and boosts quiet dialogue for this app."
   >
     <select
       id="{uid}-night"
@@ -44,7 +44,7 @@
   <Field
     label="Headphone surround"
     id="{uid}-surround"
-    hint="For a device that plays stereo, renders the PC's surround channels for headphones so sound keeps its direction, in place of Headphone surround in Settings."
+    hint="Converts PC surround sound into directional stereo audio for headphones for this app. Turn off for speakers."
   >
     <select
       id="{uid}-surround"
@@ -59,7 +59,7 @@
   <Field
     label="Couch menu"
     id="{uid}-couch"
-    hint="The menu the PC draws over this app's stream, in place of Couch menu in Settings. Choose Off for a game that uses the buttons that open it."
+    hint="On-screen overlay menu rendered by this PC over this app's stream. Choose Off if the game uses the trigger buttons."
   >
     <select
       id="{uid}-couch"
@@ -74,14 +74,14 @@
   <ChoiceField
     {draft}
     key="couch-menu-open-with"
-    label="Open the couch menu with"
-    hint="The ways to open it in this app, in place of the host's."
+    label="Couch menu triggers"
+    hint="Inputs that can open the couch menu in this app."
     options={COUCH_OPEN_WITH_OPTIONS}
   />
   <Field
-    label="Controller chord"
+    label="Controller shortcut"
     id="{uid}-chord"
-    hint="The buttons held together on one controller, joined with +, such as l3+r3 or select. Leave it empty to use the host's."
+    hint="Buttons to hold together to open the couch menu, joined with + (for example, l3+r3 or select). Leave empty to use the host setting."
   >
     <input
       id="{uid}-chord"
@@ -95,24 +95,24 @@
   <NumberField
     {draft}
     key="couch-menu-hold-ms"
-    label="Controller chord hold"
-    hint="How long the chord is held before the menu opens, 300 to 3000 ms. Leave it empty to use the host's."
+    label="Controller hold duration"
+    hint="How long to hold the controller shortcut before opening the couch menu (300 to 3000 ms). Leave empty to use the host setting."
     placeholder="1000"
     unit="ms"
   />
   <NumberField
     {draft}
     key="couch-menu-corner-hold-ms"
-    label="Corner hold"
-    hint="How long a touch, pen or mouse button holds the top-left corner before the menu opens, 500 to 3000 ms. Leave it empty to use the host's."
+    label="Corner hold duration"
+    hint="How long to hold the top-left corner with touch, pen, or mouse before opening the couch menu (500 to 3000 ms). Leave empty to use the host setting."
     placeholder="1500"
     unit="ms"
   />
   <ChoiceField
     {draft}
     key="couch-menu-keyboard-chord"
-    label="Keyboard chord"
-    hint="The keys that open the menu from a keyboard, in place of the host's."
+    label="Keyboard shortcut"
+    hint="Keyboard combination that opens the couch menu in this app."
     options={COUCH_KEYBOARD_CHORDS}
   />
 </div>

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The modern on-screen controller and its layout editor. -->
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">Floating centers a stick where your thumb lands, so you need not hit it exactly. Pick Fixed if you prefer to aim at the drawn stick.</string>
+    <string name="title_list_osc_stick_mode">On-screen stick behavior</string>
+    <string name="summary_list_osc_stick_mode">Floating centers the stick wherever your thumb touches. Fixed keeps the stick anchored in one spot.</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">How far a thumb moves before a stick answers. Raise it if a resting thumb drifts the camera or character; lower it for finer aim.</string>
+    <string name="title_seekbar_osc_stick_deadzone">On-screen stick dead zone</string>
+    <string name="summary_seekbar_osc_stick_deadzone">Thumb movement ignored near the stick center. Raise to prevent accidental drift; lower for tighter aim.</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -33,8 +33,8 @@
     <string name="pad_glyph_xbox">Xbox</string>
     <string name="pad_glyph_playstation">PlayStation</string>
     <string name="pad_glyph_nintendo">Nintendo</string>
-    <string name="title_osc_auto_hide">Hide on-screen controls while a controller is connected</string>
-    <string name="summary_osc_auto_hide">Makes room on the screen when you pick up a gamepad, and brings the controls back when it disconnects. Leave it on unless you use the touch controls and a controller at once.</string>
+    <string name="title_osc_auto_hide">Auto-hide on-screen controls</string>
+    <string name="summary_osc_auto_hide">Automatically hide touch controls while a physical controller is connected and show them again when disconnected.</string>
     <string name="pad_edit_done">Done</string>
     <string name="pad_edit_move_panel">Move panel</string>
     <string name="pad_edit_split">Split</string>

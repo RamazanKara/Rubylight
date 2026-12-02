@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_fec_choice">Корекція помилок</string>
-    <string name="summary_fec_choice">FEC: додаткові дані, які ПК додає для відновлення втрачених пакетів коштом бітрейту зображення. Залиште «Налаштування ПК»; спробуйте «Автоматично», якщо зображення часто розсипається.</string>
+    <string name="title_fec_choice">Корекція помилок (FEC)</string>
+    <string name="summary_fec_choice">Додаткові дані відновлення для ремонту втрачених пакетів (ділять бітрейт відео). Спробуйте Автоматично, якщо зображення часто розсипається.</string>
     <string name="fec_choice_host">Налаштування ПК</string>
     <string name="fec_choice_auto">Автоматично</string>
 </resources>

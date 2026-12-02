@@ -444,6 +444,18 @@ fn has_image_etag(if_none_match: Option<&str>, tag: &str) -> bool {
     })
 }
 
+fn sniff_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "image/png"
+    }
+}
+
 /// Reads an image file once inside a blocking task, honoring `If-None-Match` without reading
 /// the body when unchanged.
 fn read_image(path: &std::path::Path, most: u64, if_none_match: Option<&str>) -> Option<Response> {
@@ -469,11 +481,12 @@ fn read_image(path: &std::path::Path, most: u64, if_none_match: Option<&str>) ->
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.read_to_end(&mut bytes).ok()?;
+    let mime = sniff_image_mime(&bytes);
     match tag {
         Some(tag) => Some(
             (
                 [
-                    (header::CONTENT_TYPE, "image/png"),
+                    (header::CONTENT_TYPE, mime),
                     (header::CACHE_CONTROL, kept),
                     (header::ETAG, tag.as_str()),
                 ],
@@ -481,7 +494,7 @@ fn read_image(path: &std::path::Path, most: u64, if_none_match: Option<&str>) ->
             )
                 .into_response(),
         ),
-        None => Some(([(header::CONTENT_TYPE, "image/png")], bytes).into_response()),
+        None => Some(([(header::CONTENT_TYPE, mime)], bytes).into_response()),
     }
 }
 
@@ -776,3 +789,19 @@ fn apps_with_install_state(h: &Shared) -> anyhow::Result<Value> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod image_mime_tests {
+    use super::sniff_image_mime;
+
+    #[test]
+    fn sniff_image_mime_detects_png_jpeg_and_webp() {
+        assert_eq!(sniff_image_mime(b"\x89PNG\r\n\x1a\nrest"), "image/png");
+        assert_eq!(sniff_image_mime(b"\xff\xd8\xff\xe0jpeg"), "image/jpeg");
+        assert_eq!(
+            sniff_image_mime(b"RIFF\x12\x00\x00\x00WEBPVP8 "),
+            "image/webp"
+        );
+        assert_eq!(sniff_image_mime(b"fallback"), "image/png");
+    }
+}

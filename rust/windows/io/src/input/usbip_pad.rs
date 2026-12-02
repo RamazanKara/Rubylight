@@ -150,6 +150,11 @@ impl<D: Device> UsbPad<D> {
 }
 impl<D: Device> Drop for UsbPad<D> {
     fn drop(&mut self) {
+        #[cfg(test)]
+        if self.exe.as_os_str().is_empty() {
+            drop(self.export.take());
+            return;
+        }
         let port = self.port.to_string();
         if let Err(error) = usbip(&self.exe, &["detach", "--port", &port]) {
             tracing::warn!(error = format!("{error:#}"), "USB controller detach failed");
@@ -158,6 +163,18 @@ impl<D: Device> Drop for UsbPad<D> {
         // attach the controller again.
         drop(self.export.take());
         let _ = stop(&self.exe, &self.tcp, BUS_ID);
+    }
+}
+
+#[cfg(test)]
+impl<D: Device> UsbPad<D> {
+    pub(super) fn stub() -> Self {
+        Self {
+            export: None,
+            exe: PathBuf::new(),
+            tcp: String::new(),
+            port: 0,
+        }
     }
 }
 

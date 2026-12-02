@@ -23,7 +23,7 @@ mod watcher;
 
 pub use dpi::{DpiBaseline, settle_scale, while_leasing};
 pub use hooks::{RecoveryHooks, initialize_with, set_hooks, wait_and_recover_with};
-use restore::recover;
+use restore::{RecoverScope, recover, recover_with_scope};
 #[cfg(test)]
 use restore::{restore_mode_needed, restore_scale_needed, restored, restored_all};
 pub use watcher::wait_and_recover;
@@ -512,7 +512,7 @@ pub fn activation(
 pub fn reset() -> Result<()> {
     let path = PATH.get().context("display recovery is not initialized")?;
     let guard = lock(path)?;
-    let result = recover(path);
+    let result = recover_with_scope(path, RecoverScope::All);
     PENDING_STARTUP.store(path_has_pending_recovery(path), Ordering::Release);
     drop(guard);
     if path.exists() {

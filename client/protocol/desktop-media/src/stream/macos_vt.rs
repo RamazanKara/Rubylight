@@ -29,6 +29,209 @@ pub enum VtCodec {
     Av1,
 }
 
+impl VtCodec {
+    /// Short lowercase codec name for logs and overlay labels.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
+        }
+    }
+}
+
+/// Maps a Moonlight `VIDEO_FORMAT_*` bitmask to its direct VideoToolbox codec family,
+/// returning `None` for PyroWave.
+pub const fn codec_for_format(format: u32) -> Option<VtCodec> {
+    if format & nightjar_core::sdp::VIDEO_FORMAT_MASK_PYROWAVE != 0 {
+        None
+    } else if format & nightjar_core::sdp::VIDEO_FORMAT_MASK_AV1 != 0 {
+        Some(VtCodec::Av1)
+    } else if format & nightjar_core::sdp::VIDEO_FORMAT_MASK_H265 != 0 {
+        Some(VtCodec::Hevc)
+    } else {
+        Some(VtCodec::H264)
+    }
+}
+
+/// Whether a stream may open the direct VideoToolbox decode path on macOS: enabled via
+/// [`vt_direct_enabled`], hardware decoding requested (`!software_only`), standard 4:2:0
+/// H.264/HEVC/AV1 (not PyroWave, not packed 4:4:4, not native 4:4:4).
+pub const fn direct_eligible(
+    format: u32,
+    chroma_packing: u8,
+    software_only: bool,
+    direct_enabled: bool,
+) -> Option<VtCodec> {
+    if !direct_enabled
+        || software_only
+        || chroma_packing != 0
+        || format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0
+    {
+        return None;
+    }
+    codec_for_format(format)
+}
+
+/// Canonical parameter-set key extracted from an access unit when it carries complete
+/// codec headers (SPS+PPS for H.264, VPS+SPS+PPS for HEVC, `av1C` for AV1). Returns
+/// `None` for inter frames without headers.
+pub fn parameter_set_key(codec: VtCodec, bitstream: &[u8]) -> Option<Vec<u8>> {
+    match codec {
+        VtCodec::H264 => {
+            let sets = extract_h264_parameter_sets(bitstream);
+            if !sets.is_complete() {
+                return None;
+            }
+            let mut key = Vec::new();
+            for unit in sets.sps.iter().chain(sets.pps.iter()) {
+                key.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+                key.extend_from_slice(unit);
+            }
+            Some(key)
+        }
+        VtCodec::Hevc => {
+            let sets = extract_hevc_parameter_sets(bitstream);
+            if !sets.is_complete() {
+                return None;
+            }
+            let mut key = Vec::new();
+            for unit in sets
+                .vps
+                .iter()
+                .chain(sets.sps.iter())
+                .chain(sets.pps.iter())
+            {
+                key.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+                key.extend_from_slice(unit);
+            }
+            Some(key)
+        }
+        VtCodec::Av1 => extract_av1c_config(bitstream).map(|cfg| cfg.bytes),
+    }
+}
+
+/// Per-buffer CoreVideo color attachments read from a decoded `CVPixelBufferRef` (`0` / `None`
+/// indicates the attachment was absent and the caller should fall back to `VideoSetup`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VtColorInfo {
+    pub color_space: i32,
+    pub color_range: i32,
+    pub color_trc: i32,
+    pub ten_bit: Option<i32>,
+}
+
+/// Thread-safe (`Send + Sync + Copy`) picture metadata for a direct VideoToolbox `CVPixelBuffer`,
+/// convertible into [`crate::media::FrameInfo`] on the presenting thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VtFrameMeta {
+    pub width: i32,
+    pub height: i32,
+    pub ten_bit: i32,
+    pub pts: i64,
+    pub color_space: i32,
+    pub color_range: i32,
+    pub color_trc: i32,
+}
+
+impl VtFrameMeta {
+    /// Builds metadata from coded pixel-buffer dimensions and the negotiated [`VideoSetup`].
+    pub const fn from_setup(
+        width: i32,
+        height: i32,
+        setup: &nightjar_core::session::VideoSetup,
+        pts: i64,
+    ) -> Self {
+        let ten_bit = if setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0 {
+            1
+        } else {
+            0
+        };
+        let color_space = match setup.color_space {
+            nightjar_core::sdp::COLORSPACE_REC_601 => 5, // AVCOL_SPC_BT470BG
+            nightjar_core::sdp::COLORSPACE_REC_2020 => 9, // AVCOL_SPC_BT2020_NCL
+            _ => 1,                                      // AVCOL_SPC_BT709
+        };
+        let color_range = if setup.color_range == nightjar_core::sdp::COLOR_RANGE_FULL {
+            2 // AVCOL_RANGE_JPEG
+        } else {
+            1 // AVCOL_RANGE_MPEG
+        };
+        let color_trc =
+            if setup.color_space == nightjar_core::sdp::COLORSPACE_REC_2020 && ten_bit != 0 {
+                16 // AVCOL_TRC_SMPTE2084 (PQ)
+            } else {
+                1 // AVCOL_TRC_BT709
+            };
+        Self {
+            width,
+            height,
+            ten_bit,
+            pts,
+            color_space,
+            color_range,
+            color_trc,
+        }
+    }
+
+    /// Builds metadata preferring per-frame CoreVideo buffer attachments (`color`) and falling back
+    /// to [`VideoSetup`] only for fields absent from the decoded pixel buffer.
+    pub const fn from_buffer_or_setup(
+        width: i32,
+        height: i32,
+        color: VtColorInfo,
+        setup: &nightjar_core::session::VideoSetup,
+        pts: i64,
+    ) -> Self {
+        let fallback = Self::from_setup(width, height, setup, pts);
+        let ten_bit = match color.ten_bit {
+            Some(v) => v,
+            None => fallback.ten_bit,
+        };
+        let color_space = if color.color_space > 0 {
+            color.color_space
+        } else {
+            fallback.color_space
+        };
+        let color_range = if color.color_range > 0 {
+            color.color_range
+        } else {
+            fallback.color_range
+        };
+        let color_trc = if color.color_trc > 0 {
+            color.color_trc
+        } else {
+            fallback.color_trc
+        };
+        Self {
+            width,
+            height,
+            ten_bit,
+            pts,
+            color_space,
+            color_range,
+            color_trc,
+        }
+    }
+
+    /// Converts into the presenter's [`crate::media::FrameInfo`].
+    pub const fn to_frame_info(self) -> crate::media::FrameInfo {
+        crate::media::FrameInfo {
+            width: self.width,
+            height: self.height,
+            kind: crate::media::FRAME_VIDEOTOOLBOX,
+            ten_bit: self.ten_bit,
+            pts: self.pts,
+            data: [std::ptr::null_mut(); 3],
+            linesize: [0; 3],
+            color_space: self.color_space,
+            color_range: self.color_range,
+            color_trc: self.color_trc,
+            centred_chroma: false,
+        }
+    }
+}
+
 /// CoreVideo pixel format (`OSType` FourCC) requested from `VTDecompressionSession`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VtPixelFormat {
@@ -129,7 +332,11 @@ pub fn split_annex_b(bitstream: &[u8]) -> Vec<AnnexBUnit<'_>> {
     let mut units = Vec::with_capacity(starts.len());
     for idx in 0..starts.len() {
         let payload_start = starts[idx].1;
-        let payload_end = starts.get(idx + 1).map_or(bitstream.len(), |&(sc, _)| sc);
+        let mut payload_end = starts.get(idx + 1).map_or(bitstream.len(), |&(sc, _)| sc);
+        // Trim Annex-B trailing_zero_8bits padding between NAL units or at AU end.
+        while payload_end > payload_start && bitstream[payload_end - 1] == 0 {
+            payload_end -= 1;
+        }
         if payload_start < payload_end {
             units.push(AnnexBUnit {
                 payload: &bitstream[payload_start..payload_end],
@@ -197,13 +404,13 @@ pub fn extract_hevc_parameter_sets(bitstream: &[u8]) -> HevcParameterSets {
 }
 
 /// Converts an Annex-B H.264 or HEVC access unit into 4-byte big-endian length-prefixed AVCC/HVCC
-/// sample data, stripping in-band parameter sets and AUD/SEI prefixes when `strip_param_sets` is
-/// set so `VTDecompressionSessionDecodeFrame` sees clean VCL slices.
-pub fn annex_b_to_length_prefixed(
+/// sample data, returning `Ok(None)` when the access unit contained only stripped parameter sets /
+/// AUDs so callers can update `CMVideoFormatDescription` without flagging a decode error.
+pub fn annex_b_to_length_prefixed_au(
     codec: VtCodec,
     bitstream: &[u8],
     strip_param_sets: bool,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<Option<Vec<u8>>, &'static str> {
     if codec == VtCodec::Av1 {
         return Err("AV1 uses raw OBU framing rather than 4-byte length-prefixed NAL units");
     }
@@ -212,6 +419,7 @@ pub fn annex_b_to_length_prefixed(
         return Err("no Annex-B NAL start codes in access unit");
     }
     let mut out = Vec::with_capacity(bitstream.len());
+    let mut saw_stripped = false;
     for unit in units {
         let is_param = match codec {
             VtCodec::H264 => matches!(unit.payload[0] & 0x1F, 7..=9),
@@ -219,6 +427,7 @@ pub fn annex_b_to_length_prefixed(
             VtCodec::Av1 => false,
         };
         if strip_param_sets && is_param {
+            saw_stripped = true;
             continue;
         }
         let len =
@@ -227,9 +436,68 @@ pub fn annex_b_to_length_prefixed(
         out.extend_from_slice(unit.payload);
     }
     if out.is_empty() {
-        return Err("access unit contained only stripped parameter sets");
+        return if saw_stripped {
+            Ok(None)
+        } else {
+            Err("access unit contained no decodable NAL units")
+        };
     }
-    Ok(out)
+    Ok(Some(out))
+}
+
+/// Converts an Annex-B H.264 or HEVC access unit into 4-byte big-endian length-prefixed AVCC/HVCC
+/// sample data, stripping in-band parameter sets and AUD/SEI prefixes when `strip_param_sets` is
+/// set so `VTDecompressionSessionDecodeFrame` sees clean VCL slices.
+pub fn annex_b_to_length_prefixed(
+    codec: VtCodec,
+    bitstream: &[u8],
+    strip_param_sets: bool,
+) -> Result<Vec<u8>, &'static str> {
+    annex_b_to_length_prefixed_au(codec, bitstream, strip_param_sets)?
+        .ok_or("access unit contained only stripped parameter sets")
+}
+
+/// Strips `OBU_TEMPORAL_DELIMITER` (`obu_type == 2`) OBUs from an AV1 temporal unit before
+/// wrapping it in a CoreMedia `CMSampleBuffer` (per AV1 ISO BMFF / CoreMedia sample rules).
+pub fn strip_av1_temporal_delimiters(obu_stream: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(obu_stream.len());
+    let mut offset = 0usize;
+    while offset < obu_stream.len() {
+        let header = obu_stream[offset];
+        if header & 0x80 != 0 {
+            return obu_stream.to_vec();
+        }
+        let obu_type = (header >> 3) & 0x0F;
+        let has_extension = (header & 0x04) != 0;
+        let has_size = (header & 0x02) != 0;
+        let mut cursor = offset + 1;
+        if has_extension {
+            if cursor >= obu_stream.len() {
+                return obu_stream.to_vec();
+            }
+            cursor += 1;
+        }
+        let payload_len = if has_size {
+            let Some((len, used)) = read_leb128(&obu_stream[cursor..]) else {
+                return obu_stream.to_vec();
+            };
+            cursor += used;
+            len
+        } else {
+            obu_stream.len() - cursor
+        };
+        let Some(end) = cursor.checked_add(payload_len) else {
+            return obu_stream.to_vec();
+        };
+        if end > obu_stream.len() {
+            return obu_stream.to_vec();
+        }
+        if obu_type != 2 {
+            out.extend_from_slice(&obu_stream[offset..end]);
+        }
+        offset = end;
+    }
+    out
 }
 
 /// Minimal ISO BMFF `av1C` codec configuration record built from an AV1 temporal unit's Sequence
@@ -239,6 +507,8 @@ pub struct Av1ConfigRecord {
     pub seq_profile: u8,
     pub seq_level_idx_0: u8,
     pub seq_tier_0: u8,
+    pub max_frame_width: u32,
+    pub max_frame_height: u32,
     pub high_bitdepth: bool,
     pub twelve_bit: bool,
     pub monochrome: bool,
@@ -315,6 +585,8 @@ struct ParsedSeqHeader {
     seq_profile: u8,
     seq_level_idx_0: u8,
     seq_tier_0: u8,
+    max_frame_width: u32,
+    max_frame_height: u32,
     high_bitdepth: bool,
     twelve_bit: bool,
     monochrome: bool,
@@ -376,7 +648,8 @@ fn parse_av1_sequence_header(payload: &[u8]) -> Option<ParsedSeqHeader> {
 
     let frame_width_bits_minus_1 = br.read_bits(4)? as usize;
     let frame_height_bits_minus_1 = br.read_bits(4)? as usize;
-    br.skip_bits((frame_width_bits_minus_1 + 1) + (frame_height_bits_minus_1 + 1))?;
+    let max_frame_width = br.read_bits(frame_width_bits_minus_1 + 1)?.saturating_add(1);
+    let max_frame_height = br.read_bits(frame_height_bits_minus_1 + 1)?.saturating_add(1);
 
     let frame_id_numbers_present = if reduced_still { false } else { br.read_bit()? };
     if frame_id_numbers_present {
@@ -459,6 +732,8 @@ fn parse_av1_sequence_header(payload: &[u8]) -> Option<ParsedSeqHeader> {
         seq_profile,
         seq_level_idx_0,
         seq_tier_0,
+        max_frame_width,
+        max_frame_height,
         high_bitdepth,
         twelve_bit,
         monochrome,
@@ -525,6 +800,8 @@ pub fn extract_av1c_config(obu_stream: &[u8]) -> Option<Av1ConfigRecord> {
                 seq_profile: parsed.seq_profile,
                 seq_level_idx_0: parsed.seq_level_idx_0,
                 seq_tier_0: parsed.seq_tier_0,
+                max_frame_width: parsed.max_frame_width,
+                max_frame_height: parsed.max_frame_height,
                 high_bitdepth: parsed.high_bitdepth,
                 twelve_bit: parsed.twelve_bit,
                 monochrome: parsed.monochrome,
@@ -603,12 +880,21 @@ pub mod native {
     use std::sync::{Arc, Mutex};
 
     use super::{
-        VtCodec, VtPixelFormat, ZeroReorderQueue, annex_b_to_length_prefixed, extract_av1c_config,
-        extract_h264_parameter_sets, extract_hevc_parameter_sets,
+        VtCodec, VtColorInfo, VtPixelFormat, ZeroReorderQueue, annex_b_to_length_prefixed_au,
+        extract_av1c_config, extract_h264_parameter_sets, extract_hevc_parameter_sets,
+        strip_av1_temporal_delimiters,
     };
 
-    type VtOutputCallback =
-        unsafe extern "C" fn(ctx: *mut c_void, pixel_buffer: *mut c_void, pts_us: u64, status: i32);
+    /// `kVTDecodeInfo_FrameDropped` (`1 << 1`) from `<VideoToolbox/VTErrors.h>`.
+    const VT_DECODE_INFO_FRAME_DROPPED: u32 = 1 << 1;
+
+    type VtOutputCallback = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        pixel_buffer: *mut c_void,
+        pts_us: u64,
+        status: i32,
+        info_flags: u32,
+    );
 
     unsafe extern "C" {
         fn nj_vt_create_h264(
@@ -652,6 +938,20 @@ pub mod native {
         ) -> *mut c_void;
 
         fn nj_vt_decode(session: *mut c_void, data: *const u8, len: usize, pts_us: u64) -> i32;
+        fn nj_vt_retain_pixel_buffer(pixel_buffer: *mut c_void) -> *mut c_void;
+        fn nj_vt_pixel_buffer_size(pixel_buffer: *mut c_void, width: *mut i32, height: *mut i32);
+        fn nj_vt_pixel_buffer_clean_rect(
+            pixel_buffer: *mut c_void,
+            width: *mut i32,
+            height: *mut i32,
+        );
+        fn nj_vt_pixel_buffer_color(
+            pixel_buffer: *mut c_void,
+            color_space: *mut i32,
+            color_range: *mut i32,
+            color_trc: *mut i32,
+            ten_bit: *mut i32,
+        );
         fn nj_vt_release_pixel_buffer(pixel_buffer: *mut c_void);
         fn nj_vt_destroy(session: *mut c_void);
     }
@@ -669,6 +969,51 @@ pub mod native {
         pub fn as_ptr(&self) -> *mut c_void {
             self.raw
         }
+
+        /// Retains an additional reference to the underlying `CVPixelBufferRef`.
+        pub fn clone_ref(&self) -> Self {
+            // SAFETY: `self.raw` is a live retained `CVPixelBufferRef`.
+            let raw = unsafe { nj_vt_retain_pixel_buffer(self.raw) };
+            Self { raw }
+        }
+
+        /// Coded width and height of the underlying `CVPixelBufferRef`.
+        pub fn size(&self) -> (i32, i32) {
+            let (mut width, mut height) = (0, 0);
+            // SAFETY: `self.raw` is a live retained `CVPixelBufferRef` and outputs are valid locals.
+            unsafe { nj_vt_pixel_buffer_size(self.raw, &mut width, &mut height) };
+            (width, height)
+        }
+
+        /// Visible clean aperture dimensions from `CVImageBufferGetCleanRect`, if positive.
+        pub fn clean_size(&self) -> Option<(i32, i32)> {
+            let (mut width, mut height) = (0, 0);
+            // SAFETY: `self.raw` is a live retained `CVPixelBufferRef` and outputs are valid locals.
+            unsafe { nj_vt_pixel_buffer_clean_rect(self.raw, &mut width, &mut height) };
+            (width > 0 && height > 0).then_some((width, height))
+        }
+
+        /// Per-buffer CoreVideo color attachments (`YCbCrMatrix`, `TransferFunction`,
+        /// `ColorPrimaries`, and pixel-format full-vs-video range / bit depth).
+        pub fn color_info(&self) -> VtColorInfo {
+            let (mut color_space, mut color_range, mut color_trc, mut ten_bit) = (0, 0, 0, -1);
+            // SAFETY: `self.raw` is a live retained `CVPixelBufferRef` and outputs are valid locals.
+            unsafe {
+                nj_vt_pixel_buffer_color(
+                    self.raw,
+                    &mut color_space,
+                    &mut color_range,
+                    &mut color_trc,
+                    &mut ten_bit,
+                );
+            }
+            VtColorInfo {
+                color_space,
+                color_range,
+                color_trc,
+                ten_bit: (ten_bit >= 0).then_some(ten_bit),
+            }
+        }
     }
 
     impl Drop for RetainedPixelBuffer {
@@ -681,9 +1026,12 @@ pub mod native {
         }
     }
 
+    type OutputSink = Box<dyn Fn(u64, RetainedPixelBuffer) + Send + Sync>;
+
     struct CallbackState {
         queue: Mutex<ZeroReorderQueue<RetainedPixelBuffer>>,
         last_error: Mutex<Option<i32>>,
+        sink: Option<OutputSink>,
     }
 
     unsafe extern "C" fn on_vt_output(
@@ -691,6 +1039,7 @@ pub mod native {
         pixel_buffer: *mut c_void,
         pts_us: u64,
         status: i32,
+        info_flags: u32,
     ) {
         if ctx.is_null() {
             if !pixel_buffer.is_null() {
@@ -702,9 +1051,16 @@ pub mod native {
         // SAFETY: `ctx` is an `Arc::as_ptr` kept alive by `VtSession` until `nj_vt_destroy`
         // completes `VTDecompressionSessionWaitForAsynchronousFrames` and invalidates the session.
         let state = unsafe { &*(ctx as *const CallbackState) };
+        if status == 0
+            && pixel_buffer.is_null()
+            && (info_flags & VT_DECODE_INFO_FRAME_DROPPED) != 0
+        {
+            // Real-time frame drop reported with `noErr`: do not flag a decode error.
+            return;
+        }
         if status != 0 || pixel_buffer.is_null() {
             if let Ok(mut err) = state.last_error.lock() {
-                *err = Some(status);
+                *err = Some(if status != 0 { status } else { -1 });
             }
             if !pixel_buffer.is_null() {
                 // SAFETY: release buffer on error status.
@@ -713,12 +1069,15 @@ pub mod native {
             return;
         }
         let retained = RetainedPixelBuffer { raw: pixel_buffer };
-        if let Ok(mut queue) = state.queue.lock() {
+        if let Some(sink) = &state.sink {
+            sink(pts_us, retained);
+        } else if let Ok(mut queue) = state.queue.lock() {
             let _ = queue.push(pts_us, retained);
         }
     }
 
-    /// Live `VTDecompressionSession` handle paired with a depth-1 zero-reorder output slot.
+    /// Live `VTDecompressionSession` handle paired with a depth-1 zero-reorder output slot
+    /// or a direct callback sink for immediate async handoff.
     pub struct VtSession {
         raw: *mut c_void,
         codec: VtCodec,
@@ -739,9 +1098,32 @@ pub mod native {
             pixel_format: VtPixelFormat,
             require_hw: bool,
         ) -> Result<Self, String> {
+            Self::from_keyframe_with_sink(
+                codec,
+                width,
+                height,
+                bitstream,
+                pixel_format,
+                require_hw,
+                None,
+            )
+        }
+
+        /// Creates a direct VideoToolbox session that hands each decoded `CVPixelBufferRef`
+        /// directly to `sink` on VideoToolbox's async callback thread when provided.
+        pub fn from_keyframe_with_sink(
+            codec: VtCodec,
+            width: i32,
+            height: i32,
+            bitstream: &[u8],
+            pixel_format: VtPixelFormat,
+            require_hw: bool,
+            sink: Option<OutputSink>,
+        ) -> Result<Self, String> {
             let state = Arc::new(CallbackState {
                 queue: Mutex::new(ZeroReorderQueue::default()),
                 last_error: Mutex::new(None),
+                sink,
             });
             let ctx = Arc::as_ptr(&state) as *mut c_void;
             let fourcc = pixel_format.fourcc();
@@ -805,11 +1187,19 @@ pub mod native {
                 VtCodec::Av1 => {
                     let av1c = extract_av1c_config(bitstream)
                         .ok_or_else(|| "AV1 keyframe missing Sequence Header OBU".to_owned())?;
+                    let av1_width = i32::try_from(av1c.max_frame_width)
+                        .ok()
+                        .filter(|&w| w > 0)
+                        .unwrap_or(width);
+                    let av1_height = i32::try_from(av1c.max_frame_height)
+                        .ok()
+                        .filter(|&h| h > 0)
+                        .unwrap_or(height);
                     // SAFETY: `av1c.bytes` stays alive across `nj_vt_create_av1`; `state` outlives `raw`.
                     unsafe {
                         nj_vt_create_av1(
-                            width,
-                            height,
+                            av1_width,
+                            av1_height,
                             av1c.bytes.as_ptr(),
                             av1c.bytes.len(),
                             fourcc,
@@ -827,13 +1217,25 @@ pub mod native {
         }
 
         /// Submits one Annex-B (H.264/HEVC) or OBU (AV1) access unit for real-time hardware decode.
-        pub fn decode(&mut self, bitstream: &[u8], pts_us: u64) -> Result<(), String> {
+        /// Returns `Ok(false)` when the access unit carried only stripped parameter sets /
+        /// temporal delimiters and did not submit a picture.
+        pub fn decode(&mut self, bitstream: &[u8], pts_us: u64) -> Result<bool, String> {
             let owned;
             let payload = match self.codec {
-                VtCodec::Av1 => bitstream,
+                VtCodec::Av1 => {
+                    owned = strip_av1_temporal_delimiters(bitstream);
+                    if owned.is_empty() {
+                        return Ok(false);
+                    }
+                    owned.as_slice()
+                }
                 VtCodec::H264 | VtCodec::Hevc => {
-                    owned = annex_b_to_length_prefixed(self.codec, bitstream, true)
-                        .map_err(str::to_owned)?;
+                    let Some(framed) = annex_b_to_length_prefixed_au(self.codec, bitstream, true)
+                        .map_err(str::to_owned)?
+                    else {
+                        return Ok(false);
+                    };
+                    owned = framed;
                     owned.as_slice()
                 }
             };
@@ -842,7 +1244,7 @@ pub mod native {
             if status != 0 {
                 return Err(format!("VTDecompressionSessionDecodeFrame status {status}"));
             }
-            Ok(())
+            Ok(true)
         }
 
         /// Takes the latest decoded `CVPixelBufferRef` from the zero-reorder queue.

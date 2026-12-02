@@ -134,7 +134,7 @@ pub struct Launcher {
     pub recents: Vec<crate::config::Recent>,
     /// Starred games, newest star first.
     pub favourites: Vec<crate::config::Favourite>,
-    /// The game chosen for "When Nightjar opens".
+    /// The game chosen for "Startup screen".
     pub open_game: Option<crate::config::OpenGame>,
     /// Whether Nightjar starts at sign-in; None hides the row (no way to set it here).
     pub sign_in: Option<bool>,
@@ -638,7 +638,7 @@ impl Launcher {
             Screen::Apps(id) | Screen::HostDetails(id) | Screen::Files(id) => view.hosts.get(id).map_or("", |h| h.display_name()).to_owned(),
             Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_) => self.edit_name.clone(),
             Screen::Profiles => tr("Profiles").to_owned(),
-            Screen::Controllers => tr("Controller buttons").to_owned(),
+            Screen::Controllers => tr("Button remapping").to_owned(),
             Screen::Shortcuts => tr("Keyboard shortcuts").to_owned(),
             Screen::StreamHotkeys => tr("Stream hotkeys").to_owned(),
             Screen::About => tr("About").to_owned(),

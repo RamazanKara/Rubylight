@@ -11,7 +11,7 @@ use nightjar_core::sdp::{
 use nightjar_core::session::{
     AudioRenderer, AudioSetup, DecodeStatus, VideoDecoder, VideoSetup,
 };
-use nightjar_core::video::Frame;
+use nightjar_core::video::{Frame, FrameType};
 
 use crate::logf;
 use crate::ndl::{self, HdrInfo};
@@ -83,6 +83,7 @@ pub struct MediaShared {
     error: Mutex<String>,
     codec: Mutex<&'static str>,
     hdr_active: AtomicBool,
+    pending_hdr: Mutex<Option<HdrInfo>>,
     need_idr: AtomicBool,
     pub frames: AtomicU64,
     /// The control messages the host announced for this stream (launch curtain, Quick Suspend,
@@ -106,6 +107,7 @@ impl MediaShared {
             error: Mutex::new(String::new()),
             codec: Mutex::new("?"),
             hdr_active: AtomicBool::new(false),
+            pending_hdr: Mutex::new(None),
             need_idr: AtomicBool::new(false),
             frames: AtomicU64::new(0),
             control_messages: Mutex::new(Vec::new()),
@@ -155,18 +157,55 @@ impl MediaShared {
     }
 
     /// The host turned HDR on or off; its metadata (Sunshine sends it) goes to the decoder.
+    /// Persists the requested HDR state even if `NdlVideo::setup()` has not loaded NDL yet so it
+    /// is applied immediately once `ndl.load()` completes (and after any channel reload).
     pub fn set_hdr(&self, enabled: bool, metadata: Option<HdrMetadata>) {
-        let Ok(ndl) = ndl::ndl() else {
+        self.set_hdr_with(ndl::ndl().ok(), enabled, metadata);
+    }
+
+    fn set_hdr_with(&self, ndl: Option<&ndl::Ndl>, enabled: bool, metadata: Option<HdrMetadata>) {
+        let active = enabled && self.hdr_asked;
+        let next = active.then(|| hdr_info(metadata.as_ref()));
+        let (was, generation) = {
+            let mut pending = self.pending_hdr.lock().unwrap_or_else(|p| p.into_inner());
+            *pending = next;
+            let was = self.hdr_active.swap(active, Ordering::Relaxed);
+            let generation = self.load_gen.load(Ordering::Acquire);
+            (was, generation)
+        };
+        let Some(ndl) = ndl else {
             return;
         };
-        let generation = self.load_gen.load(Ordering::Acquire);
-        let was = self.hdr_active.swap(enabled && self.hdr_asked, Ordering::Relaxed);
-        if enabled && self.hdr_asked {
-            ndl.set_hdr_generation(generation, Some(hdr_info(metadata.as_ref())));
+        if generation == 0 {
+            return;
+        }
+        if let Some(info) = next {
+            ndl.set_hdr_generation(generation, Some(info));
         } else if was {
             ndl.set_hdr_generation(generation, None);
             // Leaving HDR reloads the decoder: the next picture must be a key frame.
-            self.need_idr.store(true, Ordering::Relaxed);
+            self.need_idr.store(true, Ordering::Release);
+        }
+    }
+
+    /// Publishes `generation` after `ndl.load()` succeeds and applies any HDR metadata that
+    /// arrived earlier on the control stream.
+    fn on_ndl_loaded(&self, ndl: &ndl::Ndl, generation: u64) {
+        let pending = {
+            let pending = self.pending_hdr.lock().unwrap_or_else(|p| p.into_inner());
+            self.load_gen.store(generation, Ordering::Release);
+            *pending
+        };
+        if let Some(info) = pending {
+            ndl.set_hdr_generation(generation, Some(info));
+        }
+    }
+
+    /// Re-applies persisted HDR metadata after an NDL reload (such as `ensure_channels`).
+    fn reapply_pending_hdr(&self, ndl: &ndl::Ndl, generation: u64) {
+        let pending = *self.pending_hdr.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(info) = pending {
+            ndl.set_hdr_generation(generation, Some(info));
         }
     }
 
@@ -253,7 +292,7 @@ impl VideoDecoder for NdlVideo {
                 self.shared.fail(e);
                 -1
             })?;
-        self.shared.load_gen.store(generation, Ordering::Release);
+        self.shared.on_ndl_loaded(ndl, generation);
         logf!(
             "video: {}x{} @ {} {name}, format 0x{:x}",
             setup.width,
@@ -268,8 +307,34 @@ impl VideoDecoder for NdlVideo {
         let Ok(ndl) = ndl::ndl() else {
             return DecodeStatus::NeedIdr;
         };
-        if self.shared.need_idr.swap(false, Ordering::Relaxed) {
-            return DecodeStatus::NeedIdr;
+        self.submit_with(ndl, frame)
+    }
+
+    /// A lost frame is recovered with reference frame invalidation (HEVC and AV1, announced in
+    /// `stream.rs`), as Aurora does on the same decoder: the PC sends a frame from an older
+    /// reference instead of a full key frame, 4 to 8 times larger, that stalls the stream.
+    fn recovers_with_rfi(&self) -> bool {
+        true
+    }
+
+    fn cleanup(&mut self) {
+        self.shared.unload();
+    }
+}
+
+impl NdlVideo {
+    fn submit_with(&self, ndl: &ndl::Ndl, frame: &Frame) -> DecodeStatus {
+        let waiting_idr = self.shared.need_idr.load(Ordering::Acquire);
+        if waiting_idr {
+            if frame.frame_type != FrameType::Idr {
+                return DecodeStatus::NeedIdr;
+            }
+            let _ = self.shared.need_idr.compare_exchange(
+                true,
+                false,
+                Ordering::AcqRel,
+                Ordering::Relaxed,
+            );
         }
         let data = frame.data();
         let start = nightjar_core::session::now_us();
@@ -303,23 +368,15 @@ impl VideoDecoder for NdlVideo {
                 DecodeStatus::Ok
             }
             Err(e) => {
+                if waiting_idr {
+                    self.shared.need_idr.store(true, Ordering::Release);
+                }
                 if self.shared.video_errors.fetch_add(1, Ordering::Relaxed) < 10 {
                     logf!("video: NDL refused frame {}: {e}", frame.number);
                 }
                 DecodeStatus::NeedIdr
             }
         }
-    }
-
-    /// A lost frame is recovered with reference frame invalidation (HEVC and AV1, announced in
-    /// `stream.rs`), as Aurora does on the same decoder: the PC sends a frame from an older
-    /// reference instead of a full key frame, 4 to 8 times larger, that stalls the stream.
-    fn recovers_with_rfi(&self) -> bool {
-        true
-    }
-
-    fn cleanup(&mut self) {
-        self.shared.unload();
     }
 }
 
@@ -341,7 +398,8 @@ impl AudioRenderer for NdlAudio {
             match ndl.ensure_channels(generation, channels) {
                 Ok(true) => {
                     logf!("audio: reloaded for {channels} channels");
-                    self.shared.need_idr.store(true, Ordering::Relaxed);
+                    self.shared.reapply_pending_hdr(ndl, generation);
+                    self.shared.need_idr.store(true, Ordering::Release);
                 }
                 Ok(false) => {}
                 Err(e) => {
@@ -390,4 +448,76 @@ pub fn audio_renderer(shared: Arc<MediaShared>) -> Box<dyn AudioRenderer> {
         decoder: None,
         pcm: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ndl::test_support::*;
+
+    #[test]
+    fn early_hdr_mode_before_ndl_load_is_persisted_and_applied_on_load_and_channel_reload() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let ndl = fake_ndl();
+        let shared = MediaShared::new(AudioConfiguration::STEREO, true);
+
+        // HdrMode arrives on the control stream before NdlVideo::setup() has loaded NDL.
+        shared.set_hdr_with(Some(&ndl), true, None);
+        assert!(shared.hdr_active());
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 0, "NDL is not loaded yet");
+
+        // NdlVideo::setup() loads NDL -> persisted HDR must be applied immediately.
+        let generation = ndl.load(3840, 2160, ndl::VIDEO_H265, 2).expect("load");
+        shared.on_ndl_loaded(&ndl, generation);
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 1, "early HDR must be applied right after load");
+
+        // Reloading NDL for 6-channel audio preserves HDR and reapplies cleanly without losing it.
+        assert_eq!(ndl.ensure_channels(generation, 6), Ok(true));
+        shared.reapply_pending_hdr(&ndl, generation);
+        assert_eq!(HDR_CALLS.load(Ordering::SeqCst), 2, "HDR must be re-applied across channel reload");
+    }
+
+    #[test]
+    fn need_idr_drops_p_frames_and_decodes_first_idr() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let ndl = fake_ndl();
+        let shared = MediaShared::new(AudioConfiguration::STEREO, true);
+        let generation = ndl.load(1920, 1080, ndl::VIDEO_H265, 2).expect("load");
+        shared.on_ndl_loaded(&ndl, generation);
+        shared.need_idr.store(true, Ordering::Release);
+
+        let video = NdlVideo { shared: Arc::clone(&shared) };
+        let p_frame = Frame {
+            number: 1,
+            frame_type: FrameType::P,
+            ..Default::default()
+        };
+        let idr_frame = Frame {
+            number: 2,
+            frame_type: FrameType::Idr,
+            ..Default::default()
+        };
+
+        // Two consecutive P-frames must be dropped while keeping need_idr armed.
+        assert_eq!(video.submit_with(&ndl, &p_frame), DecodeStatus::NeedIdr);
+        assert_eq!(video.submit_with(&ndl, &p_frame), DecodeStatus::NeedIdr);
+        assert!(shared.need_idr.load(Ordering::Acquire));
+        assert_eq!(VIDEO_PLAY_CALLS.load(Ordering::SeqCst), 0);
+
+        // If NDL refuses the IDR, need_idr stays armed.
+        VIDEO_FAIL.store(true, Ordering::SeqCst);
+        assert_eq!(video.submit_with(&ndl, &idr_frame), DecodeStatus::NeedIdr);
+        assert!(shared.need_idr.load(Ordering::Acquire));
+        assert_eq!(VIDEO_PLAY_CALLS.load(Ordering::SeqCst), 1);
+
+        // Next valid IDR is decoded and clears need_idr.
+        VIDEO_FAIL.store(false, Ordering::SeqCst);
+        assert_eq!(video.submit_with(&ndl, &idr_frame), DecodeStatus::Ok);
+        assert!(!shared.need_idr.load(Ordering::Acquire));
+        assert_eq!(VIDEO_PLAY_CALLS.load(Ordering::SeqCst), 2);
+
+        // Subsequent P-frame decodes normally.
+        assert_eq!(video.submit_with(&ndl, &p_frame), DecodeStatus::Ok);
+        assert_eq!(VIDEO_PLAY_CALLS.load(Ordering::SeqCst), 3);
+    }
 }

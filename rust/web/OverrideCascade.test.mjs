@@ -171,7 +171,7 @@ test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfa
     },
   }).body;
   // Rendered once in Sound, never duplicated as a cascade card in Stream settings.
-  assert.equal((deviceHtml.match(/Play audio on this PC too/g) ?? []).length, 1);
+  assert.equal((deviceHtml.match(/Keep PC audio playing/g) ?? []).length, 1);
   assert.doesNotMatch(deviceHtml, /id="[^"]*-cascade-play_audio_on_pc"/);
 
   // App-level play-audio-on-pc appears under "This game" in Per-device overrides cascade preview.
@@ -185,7 +185,7 @@ test('DeviceEditor does not duplicate play_audio_on_pc and DeviceOverrides surfa
     'device-overrides': { tv: {} },
   });
   const overridesHtml = render(DeviceOverrides, { props: { draft } }).body;
-  assert.match(overridesHtml, /Play audio on this PC too[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
+  assert.match(overridesHtml, /Keep PC audio playing[\s\S]*?App override[\s\S]*?This game[\s\S]*?On/);
 });
 
 test('the game page opens with a cover-lit header: launcher, name, state, stream profile and quick actions', () => {

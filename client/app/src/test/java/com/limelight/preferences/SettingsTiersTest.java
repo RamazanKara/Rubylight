@@ -281,7 +281,7 @@ public class SettingsTiersTest {
             assertTrue(StreamSettings.foldsInSection(screen, "streaming", key));
             assertFalse(visible(openFolded(screen, "streaming")).contains(key));
 
-            StreamSettings.SettingsFragment results = search(screen, "Wait through network dropouts");
+            StreamSettings.SettingsFragment results = search(screen, "Network dropout timeout");
             Preference result = results.getPreferenceScreen().findPreference("search_result_" + key);
             assertNotNull("search finds the folded row", result);
             assertNull("search lists no More row", results.getPreferenceScreen().findPreference("search_result_more_streaming"));
@@ -344,13 +344,13 @@ public class SettingsTiersTest {
     public void lowerBitrateSaysThePcAdaptsWhileItIsOff() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
-            String line = "The PC decides";
+            String line = "PC default";
             StreamSettings.SettingsFragment video = SettingsStructureTest.open(screen, "video");
             android.preference.ListPreference lower =
                     (android.preference.ListPreference) video.findPreference(AutoBitrateChoice.SETTINGS_KEY);
             assertEquals(line, String.valueOf(lower.getEntry()));
 
-            Preference result = search(screen, "Lower bitrate").getPreferenceScreen()
+            Preference result = search(screen, "Adaptive bitrate").getPreferenceScreen()
                     .findPreference("search_result_" + AutoBitrateChoice.SETTINGS_KEY);
             assertNotNull(result);
         }
@@ -362,12 +362,12 @@ public class SettingsTiersTest {
             StreamSettings screen = controller.get();
             assertNull("the loss-based switch left Debug",
                     SettingsStructureTest.open(screen, "debug").findPreference("checkbox_rate_change_bitrate"));
-            assertArrayEquals(new String[] {"The PC decides", "Lower it sooner", "Never: keep my bitrate"},
+            assertArrayEquals(new String[] {"PC default", "Aggressive", "Off (fixed bitrate)"},
                     screen.getResources().getStringArray(R.array.lower_bitrate_names));
             PreferenceScreen results = search(screen, "bitrate").getPreferenceScreen();
             Preference lower = results.findPreference("search_result_" + AutoBitrateChoice.SETTINGS_KEY);
             assertNotNull(lower);
-            assertEquals("Lower bitrate", String.valueOf(lower.getTitle()));
+            assertEquals("Adaptive bitrate", String.valueOf(lower.getTitle()));
             assertNull(results.findPreference("search_result_checkbox_rate_change_bitrate"));
         }
     }

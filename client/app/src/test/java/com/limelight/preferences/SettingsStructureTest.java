@@ -370,7 +370,7 @@ public class SettingsStructureTest {
     public void groupingIncomingVideoPacketsIsOnInConnection() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
-            assertNotNull(resultGroup(search(screen, "Group incoming video packets"), "checkbox_receive_coalescing"));
+            assertNotNull(resultGroup(search(screen, "Batch incoming video packets"), "checkbox_receive_coalescing"));
             ((SearchView) screen.findViewById(R.id.settings_search)).setQuery("", false);
             settle(screen);
             PreferenceGroup connection = (PreferenceGroup) open(screen, "streaming").getPreferenceScreen()
@@ -389,7 +389,7 @@ public class SettingsStructureTest {
             PreferenceScreen controls = open(controller.get(), StreamSettings.CONTROLLER_SECTION).getPreferenceScreen();
             SwitchPreference forwarding = (SwitchPreference) controls.findPreference("checkbox_usb_forwarding");
             assertFalse(forwarding.isChecked());
-            assertEquals("Forward USB devices", String.valueOf(forwarding.getTitle()));
+            assertEquals("USB forwarding", String.valueOf(forwarding.getTitle()));
         }
     }
 

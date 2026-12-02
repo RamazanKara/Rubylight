@@ -61,19 +61,24 @@ final class GameMenuActions {
     }
 
     void showStreamDialog(android.app.Dialog dialog) {
-        showStreamDialog(dialog, false);
+        showStreamDialog(dialog, false, null);
+    }
+
+    void showStreamDialog(android.app.Dialog dialog, Runnable onDismiss) {
+        showStreamDialog(dialog, false, onDismiss);
     }
 
     void showTerminalDialog(android.app.Dialog dialog) {
-        showStreamDialog(dialog, true);
+        showStreamDialog(dialog, true, null);
     }
 
-    private void showStreamDialog(android.app.Dialog dialog, boolean terminal) {
+    private void showStreamDialog(android.app.Dialog dialog, boolean terminal, Runnable onDismiss) {
         if (game.streamMenu == dialog) {
             streamMenuTerminal = terminal;
             return;
         }
         game.keyboardInput.hidePcKeyboard();
+        game.keyboardInput.hideKeyboardOverlay();
         if (game.streamMenu == null) {
             game.restoreInputAfterMenu = game.grabbedInput;
         }
@@ -88,6 +93,9 @@ final class GameMenuActions {
             previous.dismiss();
         }
         dialog.setOnDismissListener(ignored -> {
+            if (onDismiss != null) {
+                onDismiss.run();
+            }
             boolean wasCurrent = game.streamMenu == dialog;
             if (wasCurrent) {
                 game.streamMenu = null;

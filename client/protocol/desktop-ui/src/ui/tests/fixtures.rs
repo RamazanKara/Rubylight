@@ -449,6 +449,7 @@ pub(super) fn invite(name: &str, expires: u64) -> rubylight_protocol::invite_uri
         endpoints: Vec::new(),
         nat: String::new(),
         ipv6: Vec::new(),
+        lan: Vec::new(),
         external_ipv4: None,
         mapped_ports: false,
     }

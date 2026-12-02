@@ -29,9 +29,10 @@ pub const VERSION: u32 = 1;
 pub const MAX_LEN: usize = crate::pairing_uri::MAX_LEN;
 /// What a guest may do, as the link and the host's API spell it.
 pub const PERMISSIONS: [&str; 3] = ["view", "controller", "controller-keyboard-mouse"];
-/// At most this many public endpoints and IPv6 addresses are read.
+/// At most this many public endpoints, IPv6 addresses and LAN IPv4 addresses are read.
 const MAX_ENDPOINTS: usize = 4;
 const MAX_IPV6: usize = 2;
+const MAX_LAN: usize = 4;
 /// The longest host ID read.
 const MAX_ID_LEN: usize = 64;
 
@@ -72,6 +73,9 @@ pub struct InviteUri {
     pub nat: String,
     /// The host's global IPv6 addresses.
     pub ipv6: Vec<Ipv6Addr>,
+    /// The host's local-network IPv4 addresses, so a friend on the same network connects directly
+    /// instead of punching through the router.
+    pub lan: Vec<Ipv4Addr>,
     /// The router's public IPv4 address.
     pub external_ipv4: Option<Ipv4Addr>,
     /// Every streaming port is forwarded under its own number.
@@ -179,6 +183,11 @@ impl InviteUri {
                 .take(MAX_IPV6)
                 .map(|a| alloc::format!("{a}")),
         );
+        joined(
+            &mut out,
+            "&lan=",
+            &mut self.lan.iter().take(MAX_LAN).map(|a| alloc::format!("{a}")),
+        );
         if let Some(ip) = self.external_ipv4 {
             let _ = write!(out, "&ip4={ip}");
         }
@@ -192,6 +201,40 @@ impl InviteUri {
     pub fn is_link(text: &str) -> bool {
         let text = text.trim();
         text.starts_with(PREFIX) || text.starts_with(SHELL_PREFIX)
+    }
+
+    /// Finds a Rubylight invite link inside pasted text (such as the two-line message
+    /// "Copy invite" copies, or a chat message containing the link), returning the URI slice.
+    /// Scans past malformed prefix occurrences until a valid invite link is found.
+    pub fn extract(text: &str) -> Option<&str> {
+        let mut offset = 0;
+        let mut fallback: Option<&str> = None;
+        while offset < text.len() {
+            let slice = &text[offset..];
+            let rel = match (slice.find(PREFIX), slice.find(SHELL_PREFIX)) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => break,
+            };
+            let start = offset + rel;
+            let rest = &text[start..];
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let token = rest[..end].trim_end_matches(|c| {
+                matches!(
+                    c,
+                    '>' | '"' | '\'' | ')' | ']' | '}' | '.' | ',' | ';' | '`' | '*' | '!'
+                )
+            });
+            if Self::parse(token).is_some() {
+                return Some(token);
+            }
+            if fallback.is_none() && Self::is_link(token) {
+                fallback = Some(token);
+            }
+            offset = start + 1;
+        }
+        fallback
     }
 
     /// Parses a link. Another scheme, more than [`MAX_LEN`] bytes, a version other than 1, a
@@ -249,6 +292,7 @@ impl InviteUri {
         };
         let endpoints = list::<SocketAddr>(&take("e").unwrap_or_default(), MAX_ENDPOINTS)?;
         let ipv6 = list::<Ipv6Addr>(&take("v6").unwrap_or_default(), MAX_IPV6)?;
+        let lan = list::<Ipv4Addr>(&take("lan").unwrap_or_default(), MAX_LAN)?;
         let external_ipv4 = match take("ip4") {
             Some(text) => Some(text.parse().ok()?),
             None => None,
@@ -277,6 +321,7 @@ impl InviteUri {
             endpoints,
             nat,
             ipv6,
+            lan,
             external_ipv4,
             mapped_ports: take("mapped").is_some_and(|value| value == "1"),
         })
@@ -331,6 +376,7 @@ mod tests {
             ],
             nat: "cone".into(),
             ipv6: vec!["2001:db8::2".parse().unwrap()],
+            lan: vec!["192.168.1.50".parse().unwrap()],
             external_ipv4: Some("203.0.113.5".parse().unwrap()),
             mapped_ports: true,
         }
@@ -343,17 +389,33 @@ mod tests {
         assert!(!uri.contains('?'), "nothing before the fragment: {uri}");
         assert!(uri.contains("&name=Wohnzimmer-PC%20%C3%A4"));
         assert!(uri.contains("&ports=47989,47984,48010,47998,48000,47999,0"));
+        assert!(uri.contains("&lan=192.168.1.50"));
         assert_eq!(InviteUri::parse(&uri), Some(invite()));
         let bare = InviteUri {
             session: None,
             endpoints: Vec::new(),
             nat: String::new(),
             ipv6: Vec::new(),
+            lan: Vec::new(),
             external_ipv4: None,
             mapped_ports: false,
             ..invite()
         };
         assert_eq!(InviteUri::parse(&bare.to_uri()), Some(bare));
+    }
+
+    #[test]
+    fn extract_finds_invite_inside_copied_message_and_chat_text() {
+        let uri = invite().to_uri();
+        let message = format!(
+            "Join my game with Nightjar: open this link in Nightjar, or copy it and paste it under Add PC.\n{uri}"
+        );
+        assert_eq!(InviteUri::extract(&message), Some(uri.as_str()));
+        let flattened = format!("Paste under Add PC.{uri}");
+        assert_eq!(InviteUri::extract(&flattened), Some(uri.as_str()));
+        let bracketed = format!("Here: <{uri}>.");
+        assert_eq!(InviteUri::extract(&bracketed), Some(uri.as_str()));
+        assert_eq!(InviteUri::extract("192.168.1.50:47989"), None);
     }
 
     #[test]

@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">Kayba dayalı bit hızı bu yayın için durduruldu: bir değişiklik bilgisayara gönderilemedi.</string>
     <string name="stream_rate_change_no_answer">Bilgisayar değişikliğe yanıt vermedi.</string>
     <string name="stream_rate_change_auto_no_answer">Kayba dayalı bit hızı bu yayın için durduruldu: bilgisayar bir değişikliğe yanıt vermedi.</string>
-    <string name="summary_rate_change_bitrate">“Ağ yoğunken bit hızını düşür” yerine çalışır: kareler kaybolmaya başlar başlamaz bit hızını düşürür, kayıpsız geçen saniyelerden sonra yeniden yükseltir. Bilgisayar desteği gerekir.</string>
+    <string name="summary_rate_change_bitrate">Kareler düşer düşmez bit hızını azaltır ve ağ rahatlayınca yükseltir; Uyarlanabilir bit hızı yerine çalışır. Bilgisayar desteği gerekir.</string>
 </resources>

@@ -55,6 +55,9 @@ pub(super) fn apply_pending_reconfigure(
             if (to.width, to.height) != (from.width, from.height) {
                 thread.follow_size(prepared, stream.display_size());
             }
+            if to.fps_millihz != from.fps_millihz {
+                follow_rate_change(thread, runtime_config, prepared, stream);
+            }
             s.rebuild_link_rate(
                 stream,
                 runtime_config.link_rate_adaptation(),
@@ -95,6 +98,9 @@ pub(super) fn rollback_mode_switch(
     if (to.width, to.height) != (from.width, from.height) {
         thread.follow_size(prepared, stream.display_size());
     }
+    if to.fps_millihz != from.fps_millihz {
+        follow_rate_change(thread, c, prepared, stream);
+    }
     refuse_switch(
         s,
         from,
@@ -108,6 +114,185 @@ pub(super) fn rollback_mode_switch(
         error = %format!("{error:#}"),
         "{message}"
     );
+}
+
+/// Re-resolves frame-limiter policy, retargets the active RTSS lease, and retimes an owned
+/// virtual display off the encode thread when a live reconfigure changes the stream FPS.
+fn follow_rate_change(
+    thread: &SessionThread<'_>,
+    runtime_config: &Config,
+    prepared: &Arc<crate::display_session::Ready>,
+    stream: &butterpollo_media_policy::rtsp::Negotiated,
+) {
+    use butterpollo_media_policy::framegen::{Policy, Rate};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let s = thread.s;
+    if s.launch.nucleus.is_some() || prepared.is_game_window() {
+        return;
+    }
+    let app = crate::stream::launch_app(thread.h, &s.launch);
+    if let Err(error) = prepared.follow_settings(app.as_ref(), &s.launch, stream, runtime_config) {
+        tracing::warn!(
+            client = %s.launch.client.name,
+            error = %format!("{error:#}"),
+            "could not refresh display session settings after live FPS change"
+        );
+    }
+
+    let output = prepared.prepared_display_target().0;
+    let is_virtual = !output.is_empty()
+        && butterpollo_win_display::display::monitors()
+            .ok()
+            .and_then(|monitors| monitors.into_iter().find(|m| m.matches(&output)))
+            .is_some_and(|m| m.is_rubylight());
+
+    let option = |key: &str| {
+        app.as_ref()
+            .and_then(|a| a.extra.get(key))
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let generation = option("frame-generation-mode")
+        .or_else(|| option("frame-generation-provider"))
+        .unwrap_or("none");
+    let generation_enabled = if option("frame-generation-mode").is_some() {
+        butterpollo_media_policy::framegen::generation_provider(generation) != "none"
+    } else {
+        app.as_ref().is_some_and(|a| {
+            [
+                "frame-generation-enabled",
+                "gen1-framegen-fix",
+                "gen2-framegen-fix",
+                "frame-generation-capture-fix",
+            ]
+            .iter()
+            .any(|key| crate::process::app_bool(a, key, false))
+        })
+    };
+    let device_mode = s
+        .launch
+        .client
+        .extra
+        .get("display_mode")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .and_then(butterpollo_media_policy::display_policy::parse_display_mode);
+    let rtss_limit_type_overridden = s
+        .launch
+        .client
+        .extra
+        .get("config_overrides")
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|o| o.contains_key("rtss_frame_limit_type"))
+        || app
+            .as_ref()
+            .and_then(|a| a.extra.get("config-overrides"))
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|o| o.contains_key("rtss_frame_limit_type"));
+
+    let Ok(mut framegen) = Policy::resolve(
+        runtime_config,
+        Rate(stream.fps_millihz()),
+        is_virtual,
+        generation,
+        generation_enabled,
+        rtss_limit_type_overridden,
+    ) else {
+        return;
+    };
+    if let Some((_, _, rate)) = device_mode {
+        framegen.display_rate = butterpollo_media_policy::framegen::display_rate(
+            rate,
+            is_virtual,
+            butterpollo_media_policy::framegen::virtual_refresh(runtime_config),
+        );
+    }
+    framegen = framegen.with_vrr(
+        runtime_config,
+        is_virtual,
+        stream.vrr_low_latency || s.launch.vrr_requested,
+    );
+    if let Some(limit) = app
+        .as_ref()
+        .and_then(|a| serde_json::to_value(a).ok())
+        .and_then(|a| {
+            butterpollo_media_policy::lossless::options(
+                &a,
+                runtime_config,
+                f64::from(stream.fps_millihz()) / 1000.,
+            )
+        })
+        .and_then(|options| options.frame_limit)
+    {
+        framegen.rate = Rate(limit.saturating_mul(1000).min(1_000_000));
+        framegen.enabled = true;
+        framegen.follows_display = false;
+    }
+    let provider = butterpollo_win_io::limiter::provider_usable(runtime_config);
+    framegen = framegen.with_provider_available(provider);
+    if framegen.enabled {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let nvidia = butterpollo_win_graphics::capture::stream_gpu_vendor(runtime_config)
+            .is_some_and(butterpollo_media_policy::encoder_gpu::is_nvidia);
+        #[cfg(any(test, feature = "test-support"))]
+        let nvidia = false;
+        framegen = framegen.for_gpu(nvidia);
+    }
+
+    butterpollo_win_io::limiter::retarget_rate(runtime_config, &framegen);
+
+    if is_virtual && !prepared.has_monitor_override() && prepared.active_streams() <= 1 {
+        let (width, height) = stream.display_size();
+        let target_rate = if device_mode.is_some() {
+            framegen.display_rate
+        } else {
+            butterpollo_media_policy::display_policy::display_request_rate(
+                runtime_config,
+                width,
+                height,
+                framegen.display_rate,
+                stream.hdr,
+                true,
+            )
+            .ok()
+            .and_then(|request| request.refresh)
+            .map_or(framegen.display_rate, Rate)
+        };
+        static RETIME_GEN: AtomicU64 = AtomicU64::new(0);
+        let gen_token = RETIME_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+        let client_name = s.launch.client.name.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("retime-display".into())
+            .spawn(move || {
+                if RETIME_GEN.load(Ordering::Acquire) != gen_token {
+                    return;
+                }
+                let result = butterpollo_win_io::input::on_input_desktop(|| {
+                    butterpollo_win_display::display::Topology::set_mode_rate(
+                        &output,
+                        width,
+                        height,
+                        target_rate,
+                    )
+                });
+                if let Err(error) = result {
+                    tracing::warn!(
+                        client = %client_name,
+                        output = %output,
+                        width,
+                        height,
+                        rate = ?target_rate.rational(),
+                        error = %format!("{error:#}"),
+                        "virtual display refresh could not follow live FPS change"
+                    );
+                }
+            })
+        {
+            tracing::warn!(%error, "could not spawn virtual display retime thread");
+        }
+    }
 }
 
 /// Outcome of attempting to rebuild the encoder inside the session loop.

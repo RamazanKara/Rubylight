@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Kontynuuj strumień po zmianie sieci</string>
+    <string name="title_client_roaming">Płynne przełączanie sieci</string>
 </resources>

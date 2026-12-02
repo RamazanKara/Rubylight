@@ -2,7 +2,7 @@
 <resources>
     <!-- Show debug settings, and why a row Settings leaves out does nothing now (SettingRules.whenReason). -->
     <string name="title_show_debug_settings">Mostrar ajustes de depuración</string>
-    <string name="summary_show_debug_settings">Muestra la sección Depuración, con interruptores para comparar ajustes o descartar una causa. Déjalo desactivado salvo que el soporte te lo pida o quieras comparar; un ajuste de Depuración que hayas cambiado se muestra igualmente.</string>
+    <string name="summary_show_debug_settings">Muestra la sección Depuración para diagnóstico y pruebas de rendimiento. Cualquier ajuste modificado en Depuración sigue visible incluso al desactivarla.</string>
     <string name="tag_unused_no_touchpad">No se usa: no hay ningún panel táctil conectado</string>
     <string name="tag_unused_no_mouse">No se usa: no hay ningún ratón conectado</string>
     <string name="tag_unused_no_mouse_or_touchpad">No se usa: no hay ningún ratón ni panel táctil conectado</string>

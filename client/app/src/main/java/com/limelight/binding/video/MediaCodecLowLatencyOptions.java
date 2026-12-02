@@ -381,12 +381,13 @@ final class MediaCodecLowLatencyOptions {
             // debug.nightjar.qti_frame_drop 1 turns it on for A/B runs.
             if (MediaCodecCapabilities.debugSwitch("qti_frame_drop", false)) {
                 videoFormat.setInteger("vendor.qti-ext-dec-frame-drop.enable", 1);
+                setNewOption = true;
             }
             if (decoderInfo.getName().toLowerCase(Locale.ROOT).startsWith("omx.qcom")) {
                 videoFormat.setInteger("vendor.qti-ext-dec-dpb-output-delay.enable", 0);
                 videoFormat.setInteger("vendor.qti-ext-dec-picture-type.enable", 0);
+                setNewOption = true;
             }
-            setNewOption = true;
         }
 
         return setNewOption;

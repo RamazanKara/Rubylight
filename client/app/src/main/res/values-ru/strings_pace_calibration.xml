@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">Темп кадров PyroWave</string>
+    <string name="pace_calibration_title">Калибровка темпа PyroWave</string>
     <string name="network_tests_title">Тест подключения</string>
     <string name="pace_calibration_summary">PyroWave: найти наибольшую скорость, с которой ПК передаёт кадры этому устройству целиком</string>
     <string name="pace_calibration_saved">Темп кадров PyroWave: %1$d Мбит/с. Нажмите, чтобы откалибровать снова.</string>

@@ -56,20 +56,33 @@ public final class HdrBitstream {
      * and Android with it, on frames without one (nightjar#193).
      */
     public static boolean endsInRpu(byte[] data, int length) {
-        int end = queuedLength(true, data, length);
-        for (int i = end - 4; i >= Math.max(0, end - RPU_SEARCH_BYTES); i--) {
-            if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) return isRpu(data[i + 3]);
-        }
-        return false;
+        return rpuQueuedLength(data, length) >= 0;
     }
 
     /** {@link #endsInRpu(byte[], int)} for a frame handed over in place. */
     public static boolean endsInRpu(ByteBuffer data, int length) {
+        return rpuQueuedLength(data, length) >= 0;
+    }
+
+    /**
+     * Trims trailing zero bytes and verifies the last NAL unit is an HEVC Dolby Vision RPU in one
+     * pass. Returns the trimmed length if an RPU is found, or -1 if not.
+     */
+    public static int rpuQueuedLength(byte[] data, int length) {
         int end = queuedLength(true, data, length);
         for (int i = end - 4; i >= Math.max(0, end - RPU_SEARCH_BYTES); i--) {
-            if (data.get(i) == 0 && data.get(i + 1) == 0 && data.get(i + 2) == 1) return isRpu(data.get(i + 3));
+            if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) return isRpu(data[i + 3]) ? end : -1;
         }
-        return false;
+        return -1;
+    }
+
+    /** {@link #rpuQueuedLength(byte[], int)} for a frame handed over in place. */
+    public static int rpuQueuedLength(ByteBuffer data, int length) {
+        int end = queuedLength(true, data, length);
+        for (int i = end - 4; i >= Math.max(0, end - RPU_SEARCH_BYTES); i--) {
+            if (data.get(i) == 0 && data.get(i + 1) == 0 && data.get(i + 2) == 1) return isRpu(data.get(i + 3)) ? end : -1;
+        }
+        return -1;
     }
 
     private static boolean isRpu(byte nalHeader) {

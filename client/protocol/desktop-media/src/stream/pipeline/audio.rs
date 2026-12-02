@@ -45,13 +45,72 @@ pub fn passthrough_codecs(enabled: bool, mute: bool) -> u8 {
     if enabled && !mute { rubylight_protocol::audio_ext::CODEC_PCM } else { 0 }
 }
 
+/// SDL's playback devices and their names.
+pub fn playback_devices() -> Vec<(SDL_AudioDeviceID, String)> {
+    let mut count = 0;
+    // SAFETY: SDL returns an array of `count` ids or null; it is freed below.
+    unsafe {
+        let ids = SDL_GetAudioPlaybackDevices(&mut count);
+        if ids.is_null() {
+            return Vec::new();
+        }
+        let devices = std::slice::from_raw_parts(ids, count.max(0) as usize)
+            .iter()
+            .map(|&id| {
+                let name = SDL_GetAudioDeviceName(id);
+                (
+                    id,
+                    if name.is_null() {
+                        String::new()
+                    } else {
+                        std::ffi::CStr::from_ptr(name).to_string_lossy().into_owned()
+                    },
+                )
+            })
+            .collect();
+        SDL_free(ids.cast());
+        devices
+    }
+}
+
+/// Unique non-empty playback device names in SDL's order for the settings picker.
+pub fn playback_device_names() -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    playback_devices()
+        .into_iter()
+        .map(|(_, name)| name)
+        .filter(|name| !name.is_empty() && seen.insert(name.clone()))
+        .collect()
+}
+
+/// Matches a saved playback device name against `devices`, falling back to the OS default.
+pub fn resolve_playback_device(
+    wanted: &str,
+    devices: &[(SDL_AudioDeviceID, String)],
+) -> SDL_AudioDeviceID {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    }
+    if let Some((id, _)) = devices.iter().find(|(_, name)| name == wanted) {
+        return *id;
+    }
+    eprintln!("nightjar: audio output {wanted:?} not found; falling back to system default");
+    SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK
+}
+
 /// The stream's audio renderer: [`Audio`] on this device's output, or with Mute audio one that
 /// opens none and plays nothing (`session::SilentAudio`). The audio is received either way.
-pub fn audio_renderer(shared: Arc<Shared>, passthrough: u8, mute: bool) -> Box<dyn AudioRenderer> {
+pub fn audio_renderer(
+    shared: Arc<Shared>,
+    passthrough: u8,
+    mute: bool,
+    output_device: String,
+) -> Box<dyn AudioRenderer> {
     if mute {
         Box::new(session::SilentAudio)
     } else {
-        Box::new(Audio::new(shared, passthrough))
+        Box::new(Audio::new(shared, passthrough, output_device))
     }
 }
 
@@ -62,6 +121,8 @@ pub struct Audio {
     playout: Option<Arc<Mutex<Playout>>>,
     /// The passthrough codecs the stream asked for (`passthrough_codecs`).
     passthrough: u8,
+    /// Preferred SDL playback device name; empty opens the OS default.
+    output_device: String,
     stream: *mut SDL_AudioStream,
     /// 7.1.4's output instead of `stream`: SDL opens at most 8 channels.
     #[cfg(windows)]
@@ -75,11 +136,12 @@ pub struct Audio {
 unsafe impl Send for Audio {}
 
 impl Audio {
-    pub fn new(shared: Arc<Shared>, passthrough: u8) -> Self {
+    pub fn new(shared: Arc<Shared>, passthrough: u8, output_device: String) -> Self {
         Self {
             shared,
             playout: None,
             passthrough,
+            output_device,
             stream: std::ptr::null_mut(),
             #[cfg(windows)]
             wasapi: None,
@@ -253,9 +315,14 @@ impl AudioRenderer for Audio {
         };
         // SAFETY: SDL's audio subsystem is initialised; the spec outlives the call. The
         // callback's reference is released in cleanup, after the stream is destroyed.
+        let device_id = if self.output_device.trim().is_empty() {
+            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK
+        } else {
+            resolve_playback_device(&self.output_device, &playback_devices())
+        };
         unsafe {
             self.stream = SDL_OpenAudioDeviceStream(
-                SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+                device_id,
                 &spec,
                 None,
                 std::ptr::null_mut(),
@@ -379,7 +446,7 @@ mod drop_tests {
         let shared = Shared::new(Arc::new(|| {}), 4);
         let playout = Arc::new(Mutex::new(Playout::new(AudioDecoder::Pcm { channels: 2 }, 5, 0)));
         let weak = Arc::downgrade(&playout);
-        let mut audio = Audio::new(shared, 0);
+        let mut audio = Audio::new(shared, 0, String::new());
         audio.playout = Some(playout.clone());
         audio.callback = Arc::into_raw(playout);
         assert_eq!(weak.strong_count(), 2, "playout plus leaked callback reference");
@@ -393,7 +460,7 @@ mod drop_tests {
         let shared = Shared::new(Arc::new(|| {}), 4);
         let playout = Arc::new(Mutex::new(Playout::new(AudioDecoder::Pcm { channels: 2 }, 5, 0)));
         let weak = Arc::downgrade(&playout);
-        let mut audio = Audio::new(shared, 0);
+        let mut audio = Audio::new(shared, 0, String::new());
         audio.playout = Some(playout.clone());
         audio.callback = Arc::into_raw(playout);
 

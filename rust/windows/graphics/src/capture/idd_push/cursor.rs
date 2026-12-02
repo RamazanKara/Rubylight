@@ -462,9 +462,9 @@ mod tests {
             butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
             butterpollo_media_policy::nvidia_enhance::ALL.to_string(),
         );
-        // Bare host rtx_hdr without runtime override marker never runs and does not arm.
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
-        // With runtime override marker and RTX_HDR offered: arms.
+        // Host rtx_hdr with RTX_HDR offered runs and arms hardware cursor separation.
+        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
+        // With runtime override marker and RTX_HDR offered: also arms.
         rtx_hdr_only.values.insert(
             butterpollo_media_policy::nvidia_enhance::marker("rtx_hdr"),
             "true".into(),

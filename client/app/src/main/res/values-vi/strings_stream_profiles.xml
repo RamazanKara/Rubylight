@@ -3,7 +3,7 @@
     <!-- Named profiles (Settings → Video → Profiles) -->
     <string name="profiles_title">Hồ sơ</string>
     <string name="profiles_subtitle">Hồ sơ</string>
-    <string name="profiles_summary_none">Không có: stream dùng cài đặt chính</string>
+    <string name="profiles_summary_none">Không (dùng cài đặt chính)</string>
     <string name="profiles_summary_in_use">Đang dùng: %1$s</string>
     <string name="profiles_summary_auto">Chọn theo mạng khi stream bắt đầu</string>
     <string name="profiles_section_list">Hồ sơ của bạn</string>
@@ -60,13 +60,13 @@
     <string name="profiles_location_continue">Tiếp tục</string>
     <string name="profiles_location_denied">Không có quyền truy cập vị trí: mọi Wi-Fi đều được tính là Wi-Fi khác. Bạn có thể cho phép sau trong phần cài đặt ứng dụng của Android.</string>
     <string name="profiles_wifi_unreadable">Không đọc được tên Wi-Fi. Hãy kiểm tra thiết bị này đang kết nối Wi-Fi và vị trí đang bật, hoặc nhập tên.</string>
-    <string name="profiles_order">Khi stream bắt đầu, mỗi giá trị được lấy từ nguồn đầu tiên đặt giá trị đó: trò chơi này, PC này, hồ sơ, rồi đến cài đặt chính. Khi dùng dữ liệu di động, “Tốc độ bit trên dữ liệu di động” sẽ giới hạn tốc độ bit sau đó. Thay đổi không bao giờ áp dụng cho stream đang chạy.</string>
+    <string name="profiles_order">Thứ tự áp dụng cài đặt: game, PC, hồ sơ, rồi cài đặt chính. Khi dùng dữ liệu di động, Giới hạn tốc độ bit dữ liệu di động sẽ giới hạn tốc độ bit. Thay đổi áp dụng ở luồng tiếp theo.</string>
     <string name="profiles_order_no_mobile">Khi stream bắt đầu, mỗi giá trị được lấy từ nguồn đầu tiên đặt giá trị đó: trò chơi này, PC này, hồ sơ, rồi đến cài đặt chính. Thay đổi không bao giờ áp dụng cho stream đang chạy.</string>
     <string name="profiles_privacy">Tên Wi-Fi gia đình chỉ lưu trên thiết bị này và không bao giờ được gửi đi hay ghi vào nhật ký.</string>
 
     <!-- Bitrate on mobile data (Settings → Video) -->
-    <string name="title_mobile_bitrate">Tốc độ bit trên dữ liệu di động</string>
-    <string name="summary_mobile_bitrate">Tốc độ bit cao nhất mà stream dùng trên dữ liệu di động hoặc mạng có đo lượng dữ liệu, chẳng hạn điểm phát sóng của điện thoại: tốn ít dữ liệu hơn, hình bớt nét. “Tắt” dùng cùng một tốc độ bit trên mọi mạng.</string>
+    <string name="title_mobile_bitrate">Giới hạn tốc độ bit dữ liệu di động</string>
+    <string name="summary_mobile_bitrate">Tốc độ bit tối đa khi dùng dữ liệu di động hoặc điểm phát sóng tính phí để tiết kiệm dữ liệu. Tắt sẽ dùng tốc độ bit bình thường trên mọi mạng.</string>
     <string name="mobile_bitrate_off">Tắt</string>
 
     <!-- Stream values of a profile or a game (the PC settings screen in another mode) -->

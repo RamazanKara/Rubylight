@@ -280,6 +280,27 @@ async fn a_co_op_or_background_game_is_not_taken() {
 }
 
 #[tokio::test]
+async fn a_console_launched_game_reports_playing_on_to_other_devices() {
+    let s = Setup::new();
+    s.run_game();
+    // Simulate a game launched from the Console (owner == "", no active stream).
+    s.host()
+        .current_app
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .owner
+        .clear();
+    let (_, tv_connection) = device(&s, "tv", "TV", ALL);
+    let playing = session_of(&s, &tv_connection)
+        .await
+        .playing_on
+        .expect("a console-launched game advertises playing_on so Nightjar offers Join");
+    assert!(!playing.device.is_empty());
+}
+
+#[tokio::test]
 async fn a_stream_that_ended_in_the_meantime_is_no_failure() {
     let s = Setup::new();
     let phone = s.streaming();

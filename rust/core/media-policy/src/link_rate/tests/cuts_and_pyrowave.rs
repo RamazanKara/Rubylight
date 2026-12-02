@@ -299,7 +299,11 @@ fn a_pyrowave_stream_above_500_mbps_keeps_its_ceiling() {
     );
     assert_eq!(
         LinkRate::new(true, &stream(1_200_000), 0, 20).ceiling_kbps(),
-        500_000
+        1_200_000
+    );
+    assert_eq!(
+        LinkRate::new(true, &stream(3_000_000), 0, 20).ceiling_kbps(),
+        2_000_000
     );
     let mut rig = Rig::with(lr, 1_200_000);
     rig.clean(1_000);

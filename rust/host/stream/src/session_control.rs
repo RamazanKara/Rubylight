@@ -341,6 +341,16 @@ impl Host {
         self.notes
             .fill(&mut snapshot, |device| self.radeon.holds(device));
         snapshot.holder = self.session_holder(&snapshot);
+        if snapshot.app.is_none()
+            && snapshot.holder.is_some()
+            && let Some((id, name)) = locked(&self.current_app)
+                .as_ref()
+                .filter(|app| !app.background)
+                .map(|app| (app.id, app.name.clone()))
+        {
+            let apps = self.apps.read().unwrap_or_else(PoisonError::into_inner);
+            snapshot.app = Some(session_app(&apps, id, &name));
+        }
         snapshot
     }
     /// The session state without waiting for an action that holds the

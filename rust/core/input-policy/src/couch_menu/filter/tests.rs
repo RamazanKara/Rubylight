@@ -190,25 +190,35 @@ fn couch_menu_filter_corner_hold_opens_and_reads_the_cursor_only_when_due() {
     let (_, out) = run(&mut filter, t0 + 1500 * MS, &[]);
     assert!(out.release_game);
 
-    // A relative mouse: one cursor read, when the hold is due.
+    // A relative mouse checks the cursor at press and only arms inside the corner.
     let (_, mut filter) = setup();
     let mut reads = 0;
     let mut batch = vec![Input::Relative { x: -3, y: 0 }, mouse(MOUSE_LEFT, true)];
     filter.apply(t0, &mut batch, || {
         reads += 1;
-        None
+        Some((0.5, 0.5))
     });
-    assert_eq!((batch.len(), reads), (2, 0));
-    filter.apply(t0 + 1499 * MS, &mut vec![], || {
+    assert_eq!((batch.len(), reads), (2, 1));
+    assert_eq!(filter.next_due(), None, "outside corner does not arm");
+
+    let (_, mut filter) = setup();
+    let mut reads = 0;
+    let mut batch = vec![Input::Relative { x: -3, y: 0 }, mouse(MOUSE_LEFT, true)];
+    filter.apply(t0, &mut batch, || {
         reads += 1;
-        None
+        Some((0.02, 0.02))
     });
-    assert_eq!(reads, 0);
-    let out = filter.apply(t0 + 1500 * MS, &mut vec![], || {
+    assert_eq!((batch.len(), reads), (2, 1));
+    filter.apply(t0 + 1499 * MS, &mut vec![], || {
         reads += 1;
         Some((0.02, 0.02))
     });
     assert_eq!(reads, 1);
+    let out = filter.apply(t0 + 1500 * MS, &mut vec![], || {
+        reads += 1;
+        Some((0.02, 0.02))
+    });
+    assert_eq!(reads, 2);
     assert!(out.release_game);
 }
 
@@ -493,16 +503,13 @@ fn couch_menu_filter_masks_what_is_held_after_close_until_let_go() {
     let t0 = Instant::now();
     let (shared, mut filter) = setup();
     // Held from before the open: W, the left mouse button, a finger, A on pad 1.
-    run(
-        &mut filter,
-        t0,
-        &[
-            key(0x57, 0, true),
-            mouse(MOUSE_LEFT, true),
-            touch(TOUCH_DOWN, 3, 0.5, 0.5),
-            pad(1, BUTTON_A),
-        ],
-    );
+    let mut initial = vec![
+        key(0x57, 0, true),
+        mouse(MOUSE_LEFT, true),
+        touch(TOUCH_DOWN, 3, 0.5, 0.5),
+        pad(1, BUTTON_A),
+    ];
+    filter.apply(t0, &mut initial, || Some((0.5, 0.5)));
     let opened = open_by_pad(&mut filter, t0);
     // Pressed while open: Enter, and X on pad 1.
     let (passed, _) = run(

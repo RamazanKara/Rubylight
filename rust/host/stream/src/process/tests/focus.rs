@@ -88,37 +88,39 @@ fn a_launched_games_window_is_never_taken_from_another_program_the_user_uses() {
     let mut app = launching_app();
     let now = std::time::Instant::now();
     let game = vec![(30, false)];
-    // A program that is no store client's is the user's, and stays in front, even if the game
-    // minimised when the user switched to it.
-    for foreground in [Some(50), None] {
-        assert_eq!(
-            app.bring_back(now, game.clone(), foreground, |_| false),
-            None
-        );
-        assert_eq!(
-            app.bring_back(
-                now + Duration::from_secs(2),
-                game.clone(),
-                foreground,
-                |_| false
-            ),
-            None
-        );
-    }
+    // A visible (non-minimized) game behind a non-store user program stays behind it.
+    assert_eq!(
+        app.bring_back(now, game.clone(), Some(50), |_| false),
+        None
+    );
+    assert_eq!(
+        app.bring_back(now + Duration::from_secs(2), game.clone(), Some(50), |_| {
+            false
+        }),
+        None
+    );
+    // Behind only the desktop/taskbar (foreground=None), the newly launched game IS focused.
+    assert_eq!(
+        app.bring_back(now + Duration::from_secs(4), game, None, |_| false),
+        Some(30)
+    );
+    // Minimised on launch (even if another window previously had focus) IS restored.
     assert_eq!(
         app.bring_back(
-            now + Duration::from_secs(4),
+            now + Duration::from_secs(8),
             vec![(30, true)],
             Some(50),
             |_| false
         ),
-        None
+        Some(30)
     );
-    // Minimised with only the desktop/shell in front (foreground=None) IS restored.
     assert_eq!(
-        app.bring_back(now + Duration::from_secs(6), vec![(30, true)], None, |_| {
-            false
-        }),
+        app.bring_back(
+            now + Duration::from_secs(12),
+            vec![(30, true)],
+            None,
+            |_| false
+        ),
         Some(30)
     );
 }

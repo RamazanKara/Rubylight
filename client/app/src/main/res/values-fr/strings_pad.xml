@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">« Floating » centre un stick là où votre pouce se pose, sans avoir à le viser exactement. Choisissez « Fixed » si vous préférez viser le stick dessiné.</string>
+    <string name="title_list_osc_stick_mode">Comportement des sticks à l’écran</string>
+    <string name="summary_list_osc_stick_mode">Flottant centre le stick là où votre pouce se pose. Fixe maintient le stick ancré au même endroit.</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">La distance que parcourt le pouce avant qu’un stick réagisse. Augmentez-la si un pouce au repos fait dériver la caméra ou le personnage ; baissez-la pour viser plus finement.</string>
+    <string name="title_seekbar_osc_stick_deadzone">Zone morte des sticks à l’écran</string>
+    <string name="summary_seekbar_osc_stick_deadzone">Mouvement du pouce ignoré près du centre du stick. Augmentez contre les dérives ; baissez pour une visée plus précise.</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">Masquer les commandes à l’écran quand une manette est connectée</string>
-    <string name="summary_osc_auto_hide">Libère l’écran quand vous prenez une manette et ramène les commandes quand elle se déconnecte. Laissez-la active, sauf si vous utilisez les commandes tactiles et une manette en même temps.</string>
+    <string name="title_osc_auto_hide">Masquer automatiquement les commandes à l’écran</string>
+    <string name="summary_osc_auto_hide">Masque les commandes tactiles lorsqu’une manette physique est connectée et les réaffiche dès qu’elle est déconnectée.</string>
     <string name="pad_edit_preset">Modèle</string>
     <string name="pad_edit_glyphs">Symboles des boutons</string>
     <string name="pad_pointer_touchpad">Pavé tactile du pointeur</string>

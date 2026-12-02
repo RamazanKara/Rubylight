@@ -254,8 +254,8 @@ public class AdvancedOptionsTest {
             assertEquals("debug", sections.get(sections.size() - 1));
             assertEquals("Debug", screen.getString(StreamSettings.sectionTitle("debug")));
             // The overview says what each holds now that input settings left Advanced.
-            assertEquals("Rarely needed settings for troubleshooting", root(screen).findPreference("debug").getSummary().toString());
-            assertEquals("Decoding and diagnostics", root(screen).findPreference("advanced").getSummary().toString());
+            assertEquals("Troubleshooting and diagnostics", root(screen).findPreference("debug").getSummary().toString());
+            assertEquals("Decoding, compatibility, and artwork", root(screen).findPreference("advanced").getSummary().toString());
             PreferenceScreen debugRows = open(screen, "debug").getPreferenceScreen();
             assertEquals(DEBUG_MAIN, SettingsStructureTest.keys((PreferenceGroup) debugRows.findPreference("category_debug")));
             assertNull(debugRows.findPreference("category_debug_pyrowave"));
@@ -274,7 +274,7 @@ public class AdvancedOptionsTest {
             assertEquals("Debug", resultGroup(search(screen, "Error correction"), "list_fec_choice").toString());
             assertEquals("Debug", resultGroup(search(screen, "Prioritize stream traffic"), "checkbox_network_priority").toString());
             assertEquals("Debug · " + screen.getString(R.string.settings_category_decoder),
-                    resultGroup(search(screen, "Video data straight"), "checkbox_codec_direct").toString());
+                    resultGroup(search(screen, "Direct decoder input"), "checkbox_codec_direct").toString());
         }
     }
 
@@ -372,7 +372,7 @@ public class AdvancedOptionsTest {
             MaterialSwitchPreference boost = (MaterialSwitchPreference) advanced.findPreference(GPU_BOOST);
             assertEquals("Boost GPU performance for PyroWave", boost.getTitle().toString());
             assertEquals(screen.getString(R.string.summary_gpu_max_clocks), boost.getSummary().toString());
-            assertEquals("Higher GPU clocks for faster PyroWave decoding, at more power and heat. Leave it off unless PyroWave decoding is too slow.",
+            assertEquals("Run the GPU at higher clocks for faster PyroWave decoding at the cost of extra heat and battery.",
                     boost.getSummary().toString());
             assertNull(boost.getExplanation());
             assertFalse(boost.isChecked());

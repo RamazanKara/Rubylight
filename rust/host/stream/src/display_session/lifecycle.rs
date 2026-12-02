@@ -455,6 +455,10 @@ impl Ready {
         self.game_window
     }
 
+    pub fn active_streams(&self) -> usize {
+        self.active.load(Ordering::Acquire)
+    }
+
     pub fn display_target(&self) -> (String, u64) {
         self.target.display_target()
     }

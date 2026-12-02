@@ -176,7 +176,16 @@
   /** The Games page's Sync now, from anywhere: every launcher that is on, and Playnite when it runs. */
   async function sync() {
     notify('Syncing your games with the launchers…');
-    const playnite = await api.playnite.status().catch(() => null);
+    const [playnite, discovery] = await Promise.all([
+      api.playnite.status().catch(() => null),
+      api.library.discovery().catch(() => null),
+    ]);
+    const steamSource = discovery?.sources?.find((source) => source.source === 'steam');
+    const syncSteam = Boolean(
+      steamSource &&
+        steamSource.state !== 'disabled' &&
+        !(steamSource.state === 'unavailable' && !(discovery?.games ?? []).some((game) => game.source === 'steam')),
+    );
     const played = playnite?.active
       ? api.playnite.sync().catch((error: unknown) => {
           failed('Syncing Playnite failed', error);
@@ -184,9 +193,17 @@
         })
       : Promise.resolve(null);
     try {
-      const [steam, launchers] = await Promise.all([api.steam.sync().catch(() => null), api.library.sync()]);
-      const changed = (steam?.changed ?? false) || launchers.added + launchers.removed > 0 || ((await played)?.changed ?? false);
-      notify(changed ? 'Your library is up to date with your launchers.' : 'Nothing new: your library already has every game.', 'ok');
+      const [steam, launchers] = await Promise.all([
+        syncSteam ? api.steam.sync().catch(() => null) : Promise.resolve(null),
+        api.library.sync(),
+      ]);
+      const playniteResult = await played;
+      if (launchers?.playnite && !playnite?.active) {
+        notify('Playnite manages your library — open Playnite to sync games.');
+      } else {
+        const changed = (steam?.changed ?? false) || launchers.added + launchers.removed > 0 || (playniteResult?.changed ?? false);
+        notify(changed ? 'Your library is up to date with your launchers.' : 'Nothing new: your library already has every game.', 'ok');
+      }
       onlibrarychanged?.();
     } catch (error) {
       await played;

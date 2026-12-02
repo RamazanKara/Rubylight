@@ -2,7 +2,7 @@
 <resources>
     <string name="gpu_driver_title">自訂 GPU 驅動程式</string>
     <string name="gpu_driver_system">系統 GPU 驅動程式</string>
-    <string name="gpu_driver_explanation">PyroWave 與 Vulkan 視訊算繪可以使用含有 meta.json 和 arm64 程式庫的自訂 Adreno 或 Mali (MediaTek) Vulkan 驅動程式 ZIP。請選擇你信任且支援你的 GPU 和 Android 版本的套件。變更會在下次串流時套用，且只會影響這個應用程式。如果載入失敗，應用程式會使用系統驅動程式。使用自訂驅動程式發生當機後，下次啟動時會改回系統驅動程式。相容性和效能仍取決於你的裝置和驅動程式。</string>
+    <string name="gpu_driver_explanation">為 PyroWave 與 Vulkan 算繪載入自訂 Adreno 或 Mali (MediaTek) Vulkan 驅動程式 ZIP（含 meta.json 與 arm64 程式庫）。請僅使用可信且符合你的 GPU 與 Android 版本的套件。變更會在下次串流時僅套用於 Nightjar，載入錯誤或當機後會自動改回系統驅動程式。</string>
     <string name="gpu_driver_unsupported">自訂驅動程式需要 Android 10 以上版本、64 位元 arm64 應用程式和 Adreno 或 Mali (MediaTek) GPU。這部裝置使用系統 GPU 驅動程式。</string>
     <string name="gpu_driver_system_fallback">自訂驅動程式失敗，正在使用系統 GPU 驅動程式。</string>
     <string name="gpu_driver_import">匯入驅動程式 ZIP</string>

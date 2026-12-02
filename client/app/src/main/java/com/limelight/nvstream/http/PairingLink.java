@@ -51,7 +51,9 @@ public final class PairingLink {
         String raw = NightjarJni.uriCall(Json.obj().put("op", "pairing_parse").put("text", text).toString());
         Json.Obj reply = Json.parseObject(raw);
         if (reply.isNull("ok")) return null;
-        return new PairingLink(reply.getObject("ok"), text.trim());
+        Json.Obj ok = reply.getObject("ok");
+        String extracted = ok.optString("extracted", text.trim());
+        return new PairingLink(ok, extracted.isEmpty() ? text.trim() : extracted);
     }
 
     public String shownName() { return shownName; }

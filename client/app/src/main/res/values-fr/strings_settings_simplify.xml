@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="fps_show_supported">Afficher seulement les fréquences d’images prises en charge</string>
-    <string name="title_adaptive_quality_setting">Qualité automatique</string>
-    <string name="summary_adaptive_quality_setting">Baisse la résolution ou la fréquence d’images tant que le réseau ou cet appareil ne suit pas, puis la remonte ensuite. Le mode décide laquelle baisse en premier ; nécessite un PC compatible.</string>
+    <string name="title_adaptive_quality_setting">Qualité adaptative</string>
+    <string name="summary_adaptive_quality_setting">Baisse automatiquement la résolution ou les FPS si le réseau ou l’appareil peine, puis les rétablit dès que tout est stable. Nécessite la prise en charge du PC.</string>
     <string name="title_low_latency_customize">Personnaliser</string>
     <string name="low_latency_customize_closed">Choisir les éléments de faible latence actifs</string>
     <string name="low_latency_customize_open">Masquer les options individuelles</string>
     <string name="settings_category_compatibility">Compatibilité</string>
-    <string name="summary_sops_short">Autorise le PC à ajuster les réglages du jeu</string>
+    <string name="summary_sops_short">Autoriser le PC à ajuster les paramètres du jeu</string>
     <string name="theme_high_contrast_note">Le contraste élevé garde l’app en noir</string>
     <string name="title_performance_overlay">Superposition des performances</string>
     <string name="overlay_off">Désactivée</string>

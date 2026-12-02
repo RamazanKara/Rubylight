@@ -35,7 +35,7 @@ pub(super) fn draw_controller_section(
         crate::ui::controller_studio::show(ui, s, style, pads, layered, &studio_labels());
         ui.add_space(space::M);
     }
-    setting_row(ui, s, rows, &["controllers", "multi_controller"], "Controllers", "A player each makes every controller its own player and suits almost everyone. One player makes every controller player 1; Off sends no controller to the PC.", |ui, s| {
+    setting_row(ui, s, rows, &["controllers", "multi_controller"], "Controllers", "Separate players assigns each controller its own slot. Single player combines all controllers into Player 1; Off disables controller input.", |ui, s| {
         let current = Controllers::from_saved(s.controllers, s.multi_controller);
         let mut choice = current;
         let response = Combo::from_id_salt("controllers").selected_text(tr(controllers_name(current))).show_ui(ui, |ui| {
@@ -50,14 +50,14 @@ pub(super) fn draw_controller_section(
     });
     if !layered {
         rows.action("controller_buttons");
-        setting_row(ui, s, rows, &[], "Controller buttons", "Remaps a controller model’s buttons and sticks and sets the type the PC sees (Xbox, PlayStation or Nintendo), for when a game shows the wrong buttons.", |ui, _| {
-            let button = quiet_button(ui, "Controller buttons");
+        setting_row(ui, s, rows, &[], "Button remapping", "Remap buttons and sticks or change the controller type reported to the PC when games show the wrong button icons.", |ui, _| {
+            let button = quiet_button(ui, "Button remapping");
             if button.clicked() { *open_controllers = Some(false); }
             links.push(("controllers-link", button.clone()));
             button
         });
         rows.action("controller_test");
-        setting_row(ui, s, rows, &[], "Controller test", "Shows the buttons, sticks and triggers a controller sends.", |ui, _| {
+        setting_row(ui, s, rows, &[], "Controller test", "Test live button presses, stick movement, triggers, rumble, and motion sensors.", |ui, _| {
             let button = quiet_button(ui, "Test");
             if button.clicked() { *open_controllers = Some(true); }
             links.push(("controller-test-link", button.clone()));
@@ -67,14 +67,14 @@ pub(super) fn draw_controller_section(
     // Main rows while controllers reach the PC, then the rest of the group behind the fold.
     rows.when(s.controllers);
     // For every controller whose buttons page sets none of its own.
-    setting_row(ui, s, rows, &["deadzone"], "Stick dead zone", "Ignores small stick movements near the center. Raise it if a resting stick drifts; lower it so small movements register. Games can add their own dead zone on top.", |ui, s| {
+    setting_row(ui, s, rows, &["deadzone"], "Stick dead zone", "Ignores small stick movement near the center. Raise to fix stick drift; games may still apply their own dead zone.", |ui, s| {
         slider(ui, &mut s.deadzone, crate::config::DEADZONE, 1.0, percent, |rail| rail, |field| field.suffix("%"))
     });
-    setting_row(ui, s, rows, &["trigger_deadzone"], "Trigger dead zone", "Ignores light trigger presses. Raise it if a resting trigger presses by itself; lower it so light presses register. Games can add their own dead zone on top.", |ui, s| {
+    setting_row(ui, s, rows, &["trigger_deadzone"], "Trigger dead zone", "Ignores accidental light trigger touches. Raise if triggers activate on their own.", |ui, s| {
         slider(ui, &mut s.trigger_deadzone, 0..=u32::from(crate::gamepad_types::MAX_TRIGGER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
     });
     // Off stops every vibration a game asks for; the others shape it. Stored in the two fields as before.
-    setting_row(ui, s, rows, &["disable_rumble", "rumble_feel"], "Vibration", "Strong makes weak vibration strong enough for a small motor to show; Subtle caps strong vibration and softens weak. Either one changes the balance of weak and strong rumble the game chose, so leave it on Standard unless vibration is too faint or too harsh.", |ui, s| {
+    setting_row(ui, s, rows, &["disable_rumble", "rumble_feel"], "Vibration", "Adjusts rumble intensity. Standard uses the game's original vibration; Strong boosts weak rumble for small motors, Subtle softens harsh rumble.", |ui, s| {
         let current = vibration_choice(s);
         let mut choice = current;
         let response = Combo::from_id_salt("vibration").selected_text(vibration_name(current)).show_ui(ui, |ui| {
@@ -89,12 +89,12 @@ pub(super) fn draw_controller_section(
     });
     rows.group(en("Controllers"));
     rows.when(s.controllers);
-    setting_row(ui, s, rows, &["stick_outer_deadzone"], "Stick outer dead zone", "Reaches full stick deflection before the physical edge. Raise it if a stick falls short of full speed at the rim; it reduces room for fine outer aim, so leave it at 0 otherwise.", |ui, s| {
+    setting_row(ui, s, rows, &["stick_outer_deadzone"], "Stick outer dead zone", "Reaches 100% stick input before hitting the outer rim. Raise only if a worn stick cannot reach full speed at the edge.", |ui, s| {
         slider(ui, &mut s.stick_outer_deadzone, 0..=u32::from(crate::gamepad_types::MAX_STICK_OUTER_DEADZONE), 1.0, percent, |rail| rail, |field| field.suffix("%"))
     });
-    setting_row(ui, s, rows, &["controller_motion"], "Motion controls", "Sends the controller’s gyro and accelerometer to games, for motion aiming. The PC may then treat it as a PlayStation controller; turn it off if games show the wrong buttons.", |ui, s| toggle(ui, &mut s.controller_motion));
-    setting_row(ui, s, rows, &["swap_face_buttons"], "Nintendo button layout", "Swaps A with B and X with Y. Turn on if a Nintendo-style controller’s buttons should send the letters printed on them.", |ui, s| toggle(ui, &mut s.swap_face_buttons));
-    setting_row(ui, s, rows, &["gamepad_quit_combo"], "Buttons to leave the stream", "Hold these buttons together to leave the stream from the controller, without opening the Control Center. Pick a combination your games don’t use.", |ui, s| {
+    setting_row(ui, s, rows, &["controller_motion"], "Motion controls", "Sends controller gyro and accelerometer data for motion aiming. Turn off if games switch to wrong PlayStation button prompts.", |ui, s| toggle(ui, &mut s.controller_motion));
+    setting_row(ui, s, rows, &["swap_face_buttons"], "Nintendo button layout", "Swaps A/B and X/Y so Nintendo controllers match the letters printed on their buttons.", |ui, s| toggle(ui, &mut s.swap_face_buttons));
+    setting_row(ui, s, rows, &["gamepad_quit_combo"], "Stream exit shortcut", "Hold this button combo to exit the stream without opening the Control Center. Pick a combo your games do not use.", |ui, s| {
         // The stream menu's combo is not offered here: one combination does one thing.
         let menu = s.gamepad_menu_combo;
         Combo::from_id_salt("gamepad-quit-combo").selected_text(style.quit_combo(s.gamepad_quit_combo)).show_ui(ui, |ui| {
@@ -103,9 +103,9 @@ pub(super) fn draw_controller_section(
             }
         }).response
     });
-    setting_row(ui, s, rows, &["controller_mouse"], "Controller mouse mode", "Holding Start switches the controller between gamepad and mouse. Turn it off if that happens by accident in a game; the Control Center’s Mouse tile still switches it.", |ui, s| toggle(ui, &mut s.controller_mouse));
+    setting_row(ui, s, rows, &["controller_mouse"], "Controller mouse mode", "Hold Start to toggle between gamepad and mouse mode. Turn off if triggered accidentally; the Control Center Mouse tile still works.", |ui, s| toggle(ui, &mut s.controller_mouse));
     rows.when(s.controller_mouse);
-    setting_row(ui, s, rows, &["analog_scrolling"], "Stick for scrolling", "The stick that scrolls in controller mouse mode; the other stick moves the pointer. Without a scroll stick, both move the pointer.", |ui, s| {
+    setting_row(ui, s, rows, &["analog_scrolling"], "Mouse-mode scroll stick", "Choose which stick scrolls in controller mouse mode while the other moves the cursor.", |ui, s| {
         use crate::config::AnalogScrolling;
         Combo::from_id_salt("analog-scrolling").selected_text(scrolling_name(s.analog_scrolling)).show_ui(ui, |ui| {
             for stick in [AnalogScrolling::Off, AnalogScrolling::Left, AnalogScrolling::Right] {
@@ -113,11 +113,23 @@ pub(super) fn draw_controller_section(
             }
         }).response
     });
-    setting_row(ui, s, rows, &["mouse_fixed_step"], "Precise controller mouse", "In controller mouse mode, holding X moves the pointer in fixed pixel steps, for small targets. Each press of Y doubles the step, from 1 to 128 pixels.", |ui, s| toggle(ui, &mut s.mouse_fixed_step));
+    setting_row(ui, s, rows, &["mouse_fixed_step"], "Step-based controller mouse", "In controller mouse mode, hold X to nudge the cursor in fixed pixel steps for tiny UI targets. Press Y to cycle step size (1-128 px).", |ui, s| toggle(ui, &mut s.mouse_fixed_step));
+    setting_row(ui, s, rows, &["mouse_emulation_sensitivity"], "Controller mouse sensitivity", "Cursor speed in controller mouse mode. Lower values make fine aiming easier.", |ui, s| {
+        slider(
+            ui,
+            &mut s.mouse_emulation_sensitivity,
+            (nightjar_policy::controller::state_machine::MIN_MOUSE_SENSITIVITY_PERCENT as u32)
+                ..=(nightjar_policy::controller::state_machine::MAX_MOUSE_SENSITIVITY_PERCENT as u32),
+            5.0,
+            percent,
+            |rail| rail,
+            |field| field.suffix("%"),
+        )
+    });
     rows.always();
     rows.when(s.controllers);
-    setting_row(ui, s, rows, &["gamepad_touchpad_as_mouse"], "Controller touchpad as mouse", "The controller’s touchpad (DualSense and similar) moves the PC’s pointer like a mouse. Games then no longer get its touches; leave it off for games that use the touchpad.", |ui, s| toggle(ui, &mut s.gamepad_touchpad_as_mouse));
-    setting_row(ui, s, rows, &["background_controllers"], "Input in the background", "Controllers keep working in the stream while another window is active. Presses meant for another app then also reach the PC; turn on only to play with Nightjar in the background.", |ui, s| {
+    setting_row(ui, s, rows, &["gamepad_touchpad_as_mouse"], "Controller touchpad as mouse", "Use a DualSense or DualShock touchpad as a mouse. Turn off for games that use native touchpad input.", |ui, s| toggle(ui, &mut s.gamepad_touchpad_as_mouse));
+    setting_row(ui, s, rows, &["background_controllers"], "Background controller input", "Keep sending controller input to the stream even when Nightjar is not the focused window.", |ui, s| {
         toggle(ui, &mut s.background_controllers)
     });
     rows.always();
@@ -125,7 +137,7 @@ pub(super) fn draw_controller_section(
     // floating menu button has no desktop row: a window has a pointer and keys to open the menu.
     rows.group(en("Control Center"));
     rows.when(s.controllers);
-    setting_row(ui, s, rows, &["gamepad_menu_combo"], "Buttons to show/hide the stream menu", "Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", |ui, s| {
+    setting_row(ui, s, rows, &["gamepad_menu_combo"], "Buttons to show/hide the stream menu", "Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", |ui, s| {
         // The quit combo is not offered here: one combination does one thing.
         let quit = s.gamepad_quit_combo;
         Combo::from_id_salt("gamepad-menu-combo").selected_text(menu_combo_name(s.gamepad_menu_combo, style)).show_ui(ui, |ui| {
@@ -136,9 +148,9 @@ pub(super) fn draw_controller_section(
         }).response
     });
     rows.always();
-    setting_row(ui, s, rows, &["control_center_scale"], "Control Center size", "Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", |ui, s| {
+    setting_row(ui, s, rows, &["control_center_scale"], "Control Center size", "Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale.", |ui, s| {
         let name = |scale: u32| if scale == 0 {
-            tr("Auto (follows Text and button size)").to_owned()
+            tr("Auto (follows Interface scale)").to_owned()
         } else {
             format!("{}%", crate::config::nearest_control_center_scale(scale))
         };
@@ -153,14 +165,14 @@ pub(super) fn draw_controller_section(
             .response
     });
     rows.when(s.controllers);
-    setting_row(ui, s, rows, &["guide_hold_ms"], "Hold Guide to open the Control Center", "How long Guide is held to open the Control Center; a shorter press goes to the PC. Choose Off if a game or the PC needs a long Guide press.", |ui, s| {
+    setting_row(ui, s, rows, &["guide_hold_ms"], "Guide hold for Control Center", "How long to hold the Guide button to open the Control Center (short presses go to the PC). Set to Off if games use long Guide presses.", |ui, s| {
         Combo::from_id_salt("guide-hold").selected_text(guide_hold_name(s.guide_hold_ms)).show_ui(ui, |ui| {
             for ms in crate::config::GUIDE_HOLD_MS {
                 ui.selectable_value(&mut s.guide_hold_ms, ms, guide_hold_name(ms));
             }
         }).response
     });
-    setting_row(ui, s, rows, &["back_opens_menu", "back_as_guide"], "Back button", "What the controller’s or handheld’s Back button does: Back reaches the PC as Back, Control Center opens the Control Center, Guide sends Guide (Home or PS) to the PC. Leave it on Back if your games use that button.", |ui, s| {
+    setting_row(ui, s, rows, &["back_opens_menu", "back_as_guide"], "Back button", "Choose what the Back/Select button does: send Back to the PC, open Control Center, or send Guide (Home/PS).", |ui, s| {
         let current = BackButton::from_saved(s.back_opens_menu, s.back_as_guide);
         let mut choice = current;
         let response = Combo::from_id_salt("back-button").selected_text(tr(back_button_name(current))).show_ui(ui, |ui| {
@@ -182,7 +194,7 @@ pub(super) fn draw_controller_section(
         let differs = s.stream_menu_buttons.get(&hotkey) != rows.defaults.stream_menu_buttons.get(&hotkey);
         rows.defer_reset();
         rows.custom_reset(en("Default"), differs);
-        setting_row(ui, s, rows, &["stream_menu_buttons"], label, "What this button runs while the Control Center is open. Default runs the tile marked with this button in its corner; an action that leaves the stream, such as Disconnect, asks first.", |ui, s| stream_menu_button(ui, s, hotkey));
+        setting_row(ui, s, rows, &["stream_menu_buttons"], label, "Shortcut action for this button while the Control Center is open. Actions that leave the stream ask for confirmation first.", |ui, s| stream_menu_button(ui, s, hotkey));
         if rows.take_reset() {
             match rows.defaults.stream_menu_buttons.get(&hotkey) {
                 Some(v) => {
@@ -197,11 +209,11 @@ pub(super) fn draw_controller_section(
     rows.always();
     rows.group(en("USB"));
     rows.when(s.controllers);
-    setting_row(ui, s, rows, &["controller_audio"], "USB DualSense audio and haptics", "A wired DualSense plays the game’s haptics (waveform vibration), and its speaker, headset and microphone work with the PC. Needs a PC that supports them.", |ui, s| {
+    setting_row(ui, s, rows, &["controller_audio"], "USB DualSense audio and haptics", "Enables waveform haptics, speaker, headset, and microphone on a wired DualSense controller. Requires PC support.", |ui, s| {
         toggle(ui, &mut s.controller_audio)
     });
     rows.always();
-    setting_row(ui, s, rows, &["usb_forwarding"], "Forward USB devices", "Lets the Control Center hand a USB device plugged in here, such as a drawing tablet or security key, to the PC. Needs a PC that offers USB forwarding.", |ui, s| {
+    setting_row(ui, s, rows, &["usb_forwarding"], "USB forwarding", "Forward plugged-in USB devices (such as drawing tablets or security keys) to the PC from the Control Center. Requires PC support.", |ui, s| {
         toggle(ui, &mut s.usb_forwarding)
     });
 }

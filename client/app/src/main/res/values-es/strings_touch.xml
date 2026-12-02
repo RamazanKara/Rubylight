@@ -3,15 +3,15 @@
     <string name="stream_touch_off_help">El táctil está desactivado. Desliza hacia atrás o pulsa Atrás para abrir el Centro de control.</string>
     <string name="title_local_cursor_speed">Velocidad del cursor local</string>
     <string name="title_trackpad_acceleration">Aceleración del trackpad</string>
-    <string name="summary_trackpad_acceleration">Los movimientos lentos del dedo apuntan con precisión y los deslizamientos rápidos llegan más lejos. Déjala activada salvo que prefieras que el puntero siga el dedo uno a uno; Trackpad y Cursor local la aplican desde la próxima transmisión.</string>
+    <string name="summary_trackpad_acceleration">Los gestos lentos apuntan con precisión y los rápidos recorren más distancia. Desactívalo para movimiento 1:1; se aplica en la próxima transmisión.</string>
     <string-array name="trackpad_acceleration_curve_names">
         <item>@string/settings_choice_off</item>
         <item>Suave</item>
         <item>Media</item>
         <item>Fuerte</item>
     </string-array>
-    <string name="title_trackpad_momentum">Deslizamiento tras un toque rápido</string>
-    <string name="summary_trackpad_momentum">Tras un deslizamiento rápido, el puntero sigue moviéndose y se va frenando; tocar la pantalla lo detiene al instante. Modos táctiles Trackpad y Cursor local.</string>
+    <string name="title_trackpad_momentum">Inercia al deslizar en trackpad</string>
+    <string name="summary_trackpad_momentum">Deja que el cursor siga deslizándose brevemente tras un gesto rápido; vuelve a tocar para frenarlo al instante. Se aplica a Trackpad y Cursor local.</string>
     <string-array name="trackpad_momentum_glide_names">
         <item>@string/settings_choice_off</item>
         <item>Corta</item>
@@ -19,7 +19,7 @@
         <item>Larga</item>
     </string-array>
     <string name="title_trackpad_area">Área del trackpad</string>
-    <string name="summary_trackpad_area">La parte de la pantalla donde pueden empezar los gestos de Trackpad y Cursor local; los toques que empiezan en otro sitio se ignoran. Elige una mitad para apoyar el pulgar en el otro lado.</string>
+    <string name="summary_trackpad_area">Zona de la pantalla que responde a gestos de Trackpad y Cursor local. Elige una mitad para apoyar el otro pulgar libremente.</string>
     <string-array name="trackpad_area_names">
         <item>Pantalla completa</item>
         <item>Mitad derecha</item>
@@ -28,7 +28,7 @@
         <item>Mitad superior</item>
     </string-array>
     <string name="title_three_finger_tap">Toque con tres dedos</string>
-    <string name="summary_three_finger_tap">Lo que hace un toque rápido con tres dedos. Teclado del sistema es el de Android; Teclado de PC tiene teclas F, Ctrl y Win; Teclado y ratón es un panel con teclas y un trackpad.</string>
+    <string name="summary_three_finger_tap">Acción para un toque rápido de tres dedos: Teclado de Android, Teclado de PC (con teclas F/Ctrl/Win), Panel de teclado y ratón, Clic central o Desactivado.</string>
     <string-array name="three_finger_tap_names">
         <item>@string/desktop_controls_system_keyboard</item>
         <item>Clic central</item>
@@ -38,11 +38,11 @@
     </string-array>
     <string name="stream_cursor_shape_rejected">Nightjar no puede dibujar la forma del cursor del PC y muestra la flecha predeterminada.</string>
     <string name="title_four_finger_tap">Toque con cuatro dedos</string>
-    <string name="summary_four_finger_tap">Lo que hace un toque rápido con cuatro dedos. Teclado del sistema es el de Android; Teclado de PC tiene teclas F, Ctrl y Win; Teclado y ratón es un panel con teclas y un trackpad.</string>
-    <string name="title_multi_touch_finger_taps">Toques con varios dedos en Multitáctil</string>
-    <string name="title_finger_tap_on_cancel">Toques con dedos cancelados por el sistema</string>
-    <string name="summary_finger_tap_on_cancel">Los toques con tres y cuatro dedos que el sistema cancela, como ocurre en algunos teléfonos Oppo y ColorOS, siguen ejecutando su acción si los dedos cayeron juntos y quietos; en Android 13 y posteriores solo cuentan las cancelaciones que el sistema marca como propias, y en Android 12 y anteriores, cualquier cancelación en ese intervalo. Actívalo solo si los toques con tres o cuatro dedos no hacen nada cuando los dedos están juntos.</string>
-    <string name="summary_multi_touch_finger_taps">En el modo Multitáctil, los toques con tres y cuatro dedos ejecutan sus acciones y dejan de llegar al PC como toques. Déjalo desactivado si algo en el PC usa esos toques.</string>
+    <string name="summary_four_finger_tap">Acción para un toque rápido de cuatro dedos: Teclado de Android, Teclado de PC (con teclas F/Ctrl/Win), Panel de teclado y ratón, Clic central o Desactivado.</string>
+    <string name="title_multi_touch_finger_taps">Toques de dedos en modo multitáctil</string>
+    <string name="title_finger_tap_on_cancel">Recuperar toques multidedo cancelados</string>
+    <string name="summary_finger_tap_on_cancel">Ejecuta acciones de tres y cuatro dedos aunque Android cancele el gesto antes de tiempo. Actívalo solo si estos toques no se detectan.</string>
+    <string name="summary_multi_touch_finger_taps">Activa los atajos de tres y cuatro dedos en modo multitáctil en lugar de enviar esos toques al PC.</string>
     <string name="title_pinch_to_zoom">Pellizcar para hacer zoom</string>
-    <string name="summary_pinch_to_zoom">Pellizca con dos dedos en la transmisión para ampliar y desplazar en cualquier momento mientras el modo táctil está activado. Déjalo desactivado para limitar los gestos de dos dedos al desplazamiento del panel táctil o activa Zoom temporalmente en el Centro de control.</string>
+    <string name="summary_pinch_to_zoom">Pellizca con dos dedos para acercar y mover la imagen en modo Táctil. Déjalo desactivado para reservar los gestos de dos dedos al desplazamiento.</string>
 </resources>

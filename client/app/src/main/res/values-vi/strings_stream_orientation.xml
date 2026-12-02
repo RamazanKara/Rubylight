@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">Hướng màn hình</string>
-    <string name="summary_stream_orientation">Stream có thể xoay theo hướng nào. “Tự động” giữ điện thoại ở chiều ngang và cho máy tính bảng xoay; “Ngang”, “Ngang đảo ngược” và “Dọc” khóa hướng; “Xoay theo thiết bị” đi theo thiết bị. Ngang (cả hai chiều) lật theo điện thoại ngay cả khi đã khóa xoay.</string>
+    <string name="summary_stream_orientation">Điều khiển xoay màn hình khi truyền phát. Tự động khóa điện thoại ở ngang và cho phép máy tính bảng xoay.</string>
     <string-array name="stream_orientation_names">
         <item>Tự động</item>
         <item>Ngang</item>

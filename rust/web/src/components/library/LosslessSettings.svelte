@@ -151,7 +151,7 @@
         placeholder="8"
         unit="s"
       />
-      <Field label="Let Lossless Scaling start by itself" id="{uid}-auto-detect">
+      <Field label="Use Lossless Scaling auto-scale" id="{uid}-auto-detect">
         <select
           id="{uid}-auto-detect"
           class="select"
@@ -164,8 +164,8 @@
           <option value="off">Off</option>
         </select>
         <p class="hint" id="{uid}-auto-detect-hint">
-          On, Lossless Scaling starts scaling by itself (its auto scale) and keeps its window open, instead of
-          Rubylight pressing its hotkey. Try On if scaling does not start. PC setting:
+          Lets Lossless Scaling trigger automatically instead of Rubylight pressing its hotkey (keeps its window open).
+          Try On if scaling fails to activate. PC setting:
           <a href="/settings/games#lossless-scaling" use:link>All settings › Games</a>.
         </p>
       </Field>

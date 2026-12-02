@@ -62,21 +62,21 @@
     <string name="host_update_failed">Das Update ist auf dem PC fehlgeschlagen.</string>
     <string name="host_update_old_version">Der PC ist mit Version %1$s zurückgekommen; das Update wurde nicht installiert.</string>
     <string name="settings_category_accessibility">Bedienungshilfen</string>
-    <string name="title_ui_scale">Größe von Text und Schaltflächen</string>
-    <string name="summary_ui_scale">Macht die Menüs von Nightjar größer oder kleiner; der Stream wird nicht skaliert.</string>
+    <string name="title_ui_scale">Oberflächengröße</string>
+    <string name="summary_ui_scale">Skaliert Menütext und Schaltflächen ohne Auswirkung auf das Stream-Video.</string>
     <string name="title_high_contrast">Hoher Kontrast</string>
-    <string name="summary_high_contrast">Schwarze Flächen, kräftigerer Text und dickere Fokusrahmen.</string>
+    <string name="summary_high_contrast">Rein schwarze Hintergründe, höherer Textkontrast und deutlichere Fokusrahmen.</string>
     <string name="title_reduce_motion">Bewegung reduzieren</string>
-    <string name="summary_reduce_motion">Schaltet Überblendungen, Gleit- und Zoomeffekte aus; „Systemeinstellung“ folgt der Einstellung des Systems.</string>
+    <string name="summary_reduce_motion">Deaktiviert Menüanimationen und Übergänge oder folgt deiner Systemeinstellung.</string>
     <string name="reduce_motion_system">Systemeinstellung</string>
     <string name="reduce_motion_reduce">Reduziert</string>
     <string name="reduce_motion_full">Voll</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Oberfläche</string>
-    <string name="summary_ui_mode">„Automatisch“ richtet sich nach dem Gerät. Wähle „TV“ für ein Handy oder Handheld am Fernseher: größere Zeilen, gemacht für Fernbedienung oder Controller. „Handheld“ ist das Touch-Layout.</string>
+    <string name="summary_ui_mode">Automatisch passt sich deinem Gerät an. Wähle TV für große controllerfreundliche Zeilen auf externen Bildschirmen oder Handheld für Touch-Layout.</string>
     <string name="ui_mode_auto">Automatisch</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Handheld</string>
     <string name="title_control_center_scale">Größe des Kontrollzentrums</string>
-    <string name="summary_control_center_scale">Verkleinert oder vergrößert das Kontrollzentrum im Stream, ohne den Stream zu skalieren. Automatisch folgt der Text- und Schaltflächengröße.</string>
+    <string name="summary_control_center_scale">Passt die Größe des Kontrollzentrums im Stream an, ohne das Spielvideo zu skalieren. Automatisch folgt der Oberflächengröße.</string>
 </resources>

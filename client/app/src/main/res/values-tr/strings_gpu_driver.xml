@@ -2,7 +2,7 @@
 <resources>
     <string name="gpu_driver_title">Özel GPU sürücüsü</string>
     <string name="gpu_driver_system">Sistem GPU sürücüsü</string>
-    <string name="gpu_driver_explanation">PyroWave ve Vulkan video işleme, meta.json ile arm64 kitaplıkları içeren özel bir Adreno veya Mali (MediaTek) Vulkan sürücü ZIP paketi kullanabilir. GPU’nuzu ve Android sürümünüzü destekleyen güvenilir bir paket seçin. Değişiklikler bir sonraki yayında geçerli olur ve yalnızca bu uygulamayı etkiler. Yükleme başarısız olursa uygulama sistem sürücüsünü kullanır. Özel sürücüyle çökme yaşanırsa sonraki açılışta sistem sürücüsüne dönülür. Uyumluluk ve performans yine cihazınıza ve sürücüye bağlıdır.</string>
+    <string name="gpu_driver_explanation">PyroWave ve Vulkan işleme için özel bir Adreno veya Mali (MediaTek) Vulkan sürücü ZIP’i (meta.json ve arm64 kitaplıklarıyla) yükler. Yalnızca GPU’nuz ve Android sürümünüzle uyumlu güvendiğiniz paketleri kullanın. Sonraki yayından itibaren yalnızca Nightjar için geçerlidir; yükleme hatası veya çökme sonrası sistem sürücüsüne döner.</string>
     <string name="gpu_driver_unsupported">Özel sürücüler için Android 10 veya üzeri, 64 bit arm64 uygulaması ve Adreno veya Mali (MediaTek) GPU gerekir. Bu cihaz sistem GPU sürücüsünü kullanır.</string>
     <string name="gpu_driver_system_fallback">Özel sürücü hatası nedeniyle sistem GPU sürücüsü kullanılıyor.</string>
     <string name="gpu_driver_import">Sürücü ZIP’i içe aktar</string>

@@ -393,11 +393,15 @@ impl DeviceGuests {
     /// meanwhile.
     pub fn gate(&self, h: &Shared, join: &Join) -> Result<Gate, Refusal> {
         let config = h.config_snapshot();
-        // A device paired from an invite only ever joins the game being played, as a guest the
-        // player lets in, with its invite's permission, whatever `guest_join` says.
+        // A device paired from an invite only ever joins the game being played, as a guest with
+        // its invite's permission. It asks even when `guest_join` is off, and joins immediately
+        // when the owner explicitly chose `allow` ("Let in without asking").
         let invited = crate::invites::invited(join.client);
         let join_policy = if invited.is_some() {
-            JoinPolicy::Ask
+            match JoinPolicy::from_config(&config) {
+                JoinPolicy::Allow => JoinPolicy::Allow,
+                JoinPolicy::Off | JoinPolicy::Ask => JoinPolicy::Ask,
+            }
         } else {
             JoinPolicy::from_config(&config)
         };

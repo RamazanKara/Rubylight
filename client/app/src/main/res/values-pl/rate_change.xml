@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">Szybkość transmisji zależna od strat zatrzymana dla tego strumienia: nie udało się wysłać zmiany do komputera.</string>
     <string name="stream_rate_change_no_answer">Komputer nie odpowiedział na zmianę.</string>
     <string name="stream_rate_change_auto_no_answer">Szybkość transmisji zależna od strat zatrzymana dla tego strumienia: komputer nie odpowiedział na zmianę.</string>
-    <string name="summary_rate_change_bitrate">Obniża szybkość transmisji, gdy tylko giną klatki, i podnosi ją po kilku sekundach bez strat, zamiast opcji „Obniżaj szybkość transmisji przy obciążonej sieci”. Wymaga obsługi przez komputer.</string>
+    <string name="summary_rate_change_bitrate">Obniża szybkość transmisji, gdy tylko giną klatki, i podnosi ją, gdy sieć się odciąży, zastępując opcję Adaptacyjna przepływność. Wymaga obsługi przez komputer.</string>
 </resources>

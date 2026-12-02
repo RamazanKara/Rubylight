@@ -2,7 +2,7 @@
 <resources>
     <!-- Settings › Controls › Gyroscope mapping (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Gyroscope mapping</string>
-    <string name="summary_gyro_mapping">Turns motion aiming the right way and sets its speed, for each controller. Leave it on Standard unless aiming moves on the wrong axis or turns too fast or too slowly.</string>
+    <string name="summary_gyro_mapping">Adjust motion-aiming axes and sensitivity per controller. Leave on Standard unless aiming moves the wrong way or feels too fast or slow.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">Gyroscope of %1$s</string>
     <string name="gyro_choice_standard">Standard</string>
@@ -36,7 +36,7 @@
 
     <!-- Settings › Debug › Diagnostics › Show motion readings (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Show motion readings</string>
-    <string name="summary_show_gyro_diagnostics">Shows the motion values each controller sends while streaming, with buttons to record them and share them as a CSV file. Covers the top left of the picture. Leave it off unless motion aiming misbehaves.</string>
+    <string name="summary_show_gyro_diagnostics">Overlay live controller gyro readings with CSV recording in the top-left corner. Enable only when troubleshooting motion aiming.</string>
     <string name="gyro_diag_title">Motion readings</string>
     <string name="gyro_diag_waiting">Waiting for controller motion…</string>
     <string name="gyro_diag_record">Record</string>

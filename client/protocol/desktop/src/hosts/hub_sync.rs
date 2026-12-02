@@ -58,6 +58,29 @@ impl Host {
     }
 }
 
+/// Builds a host-valid copy profile ID (`^[a-z0-9][a-z0-9_-]{0,62}$`) from `base_id` and `now_ms`
+/// without slicing mid-codepoint on non-ASCII inputs.
+pub(crate) fn copy_profile_id(base_id: &str, now_ms: u64) -> String {
+    let suffix = (now_ms % 100_000).to_string();
+    let max_prefix = 63usize.saturating_sub(suffix.len() + 1);
+    let sanitized: String = base_id
+        .chars()
+        .filter_map(|c| {
+            let lower = c.to_ascii_lowercase();
+            (lower.is_ascii_lowercase() || lower.is_ascii_digit() || matches!(lower, '_' | '-'))
+                .then_some(lower)
+        })
+        .skip_while(|c| matches!(c, '_' | '-'))
+        .take(max_prefix)
+        .collect();
+    let prefix = if sanitized.is_empty() {
+        "profile"
+    } else {
+        sanitized.as_str()
+    };
+    format!("{prefix}-{suffix}")
+}
+
 fn status_after_local_mutation(host: &Host) -> SyncStatus {
     if host.hub_engine.outbox.is_empty() {
         if host.hub_engine.conflict.is_some() {
@@ -219,9 +242,7 @@ impl Hosts {
             HubConflictChoice::SaveAsCopy => {
                 let conflict = host.hub_engine.conflict.as_ref();
                 let base_id = conflict.map_or("profile", |c| c.id.as_str());
-                let suffix = (now % 100_000).to_string();
-                let prefix_len = base_id.len().min(63 - suffix.len() - 1);
-                let new_id = format!("{}-{suffix}", &base_id[..prefix_len]);
+                let new_id = copy_profile_id(base_id, now);
                 let base_name = conflict.map_or("Profile", |c| c.local.name.as_str());
                 let new_name = capped_copy_name(base_name);
                 ConflictChoice::SaveAsCopy { new_id, new_name }

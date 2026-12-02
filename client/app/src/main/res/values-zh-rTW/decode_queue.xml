@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_decode_queue_frames">等待解碼器的影格數</string>
-    <string name="summary_decode_queue_frames">影格數越少，解碼器跟不上時就越早捨棄等待中的影格，延遲不會累積，但畫面更容易卡頓。除非在較慢的裝置上畫面越來越落後，否則請保持 15。大多數硬體解碼器會直接接收每個影格、沒有佇列，因此這個選項對它們無效。</string>
+    <string name="title_decode_queue_frames">解碼器佇列上限</string>
+    <string name="summary_decode_queue_frames">解碼落後時丟棄影格前最多緩衝的影格數。較低值可避免慢速裝置延遲累積；直接硬體解碼器會忽略此項。</string>
     <string name="decode_queue_frames_3">3 個影格</string>
     <string name="decode_queue_frames_5">5 個影格</string>
     <string name="decode_queue_frames_8">8 個影格</string>

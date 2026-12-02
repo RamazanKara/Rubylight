@@ -133,7 +133,7 @@
     wheelInput = new Wheel();
     if (joined && gamepads(joined.permission)) {
       const tick = (now: number) => {
-        stream?.pollPads(navigator.getGamepads?.() ?? [], now);
+        stream?.pollPads(navigator.getGamepads?.() ?? [], now, document.hidden);
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
@@ -150,7 +150,7 @@
     stream = null;
     joined = null;
     paused = false;
-    if (document.fullscreenElement) void document.exitFullscreen();
+    if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
     if (video) video.srcObject = null;
   }
 
@@ -178,8 +178,18 @@
 
   /** The bar goes with the picture into full screen, so the stage is what fills the screen. */
   function toggleFullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-    else player?.requestFullscreen?.().catch(() => {});
+    if (document.fullscreenElement) {
+      void document.exitFullscreen()?.catch(() => {});
+    } else {
+      player
+        ?.requestFullscreen?.()
+        .then(() =>
+          (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard
+            ?.lock?.(['Escape'])
+            .catch(() => {}),
+        )
+        .catch(() => {});
+    }
     surface?.focus();
   }
 
@@ -265,6 +275,9 @@
   function blurred() {
     surfaceFocused = false;
     stream?.releaseAll();
+    if (joined && gamepads(joined.permission)) {
+      stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
+    }
     buttons = 0;
   }
 
@@ -281,6 +294,7 @@
 
 <!-- Leaving the page ends the stream and lets go of its tracks. -->
 <svelte:window
+  onblur={blurred}
   onresize={syncCursor}
   onpagehide={() => {
     stream?.leave();
@@ -291,6 +305,9 @@
   onfullscreenchange={() => {
     fullscreen = !!document.fullscreenElement;
     syncCursor();
+  }}
+  onvisibilitychange={() => {
+    if (document.hidden) blurred();
   }}
 />
 

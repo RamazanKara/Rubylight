@@ -638,3 +638,13 @@ cases:
     pass: fDenyTSConnections 1; no DWMFRAMEINTERVAL or RemoteDesktop_SuppressWhenMinimized; no "Rubylight child session*" rule; no Remote Desktop rule on; nothing listens on 3389; no windows-settings\child_session_setup.json; no child-session-password.bin or .tmp under C:\Users\ramaz\AppData\Local\Rubylight; no config\child-session; the log has the restore line and no error; Maintenance shows no banner; a second service start logs nothing about child sessions
     output: the host log (C:\ProgramData\Butterpollo\config\logs\butterpollo.log), the reg and Get-NetFirewallRule output, one Maintenance screenshot
     status: pending
+
+  - id: vdd-bench
+    device: desktop
+    title: Isolated 4K120/240 virtual-display A/B throughput benchmark (host fallback vs in-driver encode)
+    command: '& {{python}} rust\release\vdd_bench.py --out {{out}}; exit $LASTEXITCODE'
+    preconditions: [isolated-ports, system, gpu-lock]
+    verdict: review
+    pass: 'exit 0 (exit 3 is an AMD encoder hang — stop, never retry); summary-all.json shows in-driver encoder opened with bypass_frames > 0 on in-driver arms and compares FPS and p95/p99 frame gaps against host fallback'
+    output: '{{out}}\summary-all.json'
+    note: stages driver and host from D:\CodexArtifacts\vdd-bench into C:\src\butterpollo-release\vdd-bench and uses ButterpolloReleaseElevated (vdd-bench-elevated.ps1) to install rubylight-vdisplay and launch the isolated SYSTEM test host on 127.0.0.1:48523

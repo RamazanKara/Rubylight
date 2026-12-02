@@ -490,9 +490,14 @@ fn launch_back_half(
         if let (Some(permission), Some(paired)) = (required_permission, paired.as_ref()) {
             let uuid = butterpollo_session::state::device_uuid(&launch.client.uuid);
             let valid = paired.clients.iter().any(|c| {
+                let permitted = if permission == 1 << 25 {
+                    c.perm & VIEW != 0
+                } else {
+                    c.allows(permission)
+                };
                 c.uuid == uuid
                     && c.enabled
-                    && c.allows(permission)
+                    && permitted
                     && crypto::equal(c.cert.as_bytes(), launch.client.cert.as_bytes())
             });
             if !valid {
@@ -750,12 +755,20 @@ pub fn launch_webrtc(
                 )
                 .into());
             }
-            if h.sessions.lock().unwrap().held_by_other(
-                Role::Stream,
-                Transport::WebRtc,
-                &request.client.uuid,
-            ) {
-                return Err(LaunchFailure(409, "Another device is streaming over WebRTC").into());
+            {
+                let sessions = h.sessions.lock().unwrap();
+                if sessions.held_by_other(Role::Stream, Transport::WebRtc, &request.client.uuid) {
+                    return Err(
+                        LaunchFailure(409, "Another device is streaming over WebRTC").into(),
+                    );
+                }
+                if resolved.3.is_none()
+                    && plain_gamestream_held_by_other(&sessions, &request.client.uuid)
+                {
+                    return Err(
+                        LaunchFailure(409, "Another device is streaming over Moonlight").into(),
+                    );
+                }
             }
             resolved
         };
@@ -841,6 +854,22 @@ fn no_encoder(h: &Shared, uuid: &str) -> anyhow::Error {
     h.record_launch_failure(uuid, &cause);
     refused.context(cause)
 }
+/// Whether another device holds a live or pending plain GameStream (Moonlight) stream:
+/// symmetric with [`Sessions::plain_webrtc_held_by_other`].
+pub(super) fn plain_gamestream_held_by_other(sessions: &Sessions, client: &str) -> bool {
+    let other = |l: &Launch| {
+        l.plain_stream()
+            && !l.is_guest_room()
+            && l.transport == Transport::GameStream
+            && l.client.uuid != client
+    };
+    sessions.pending.values().any(|p| p.live() && other(p))
+        || sessions
+            .active
+            .values()
+            .any(|s| !s.stopping() && other(&s.launch))
+}
+
 /// A failed app lookup keeps its own status: only an unknown app is a 404.
 pub(super) fn launch_app_error(error: anyhow::Error) -> anyhow::Error {
     if error.downcast_ref::<LaunchFailure>().is_none() && error.to_string() == APPLICATION_NOT_FOUND

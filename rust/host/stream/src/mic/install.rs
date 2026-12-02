@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// After an install that did not bring the device, the next one waits this
-/// long: each holds the audio routes while it waits for the device.
+/// long so failed driver installs do not loop on every connection.
 pub(super) const INSTALL_BACKOFF: Duration = Duration::from_secs(120);
 
 /// Whether Steam Streaming Microphone may be installed now.

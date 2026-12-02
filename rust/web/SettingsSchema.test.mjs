@@ -88,7 +88,7 @@ test('HLG is a live, normal setting that leaves packed 4:4:4 streams on HDR10', 
   assert.equal(setting.default, true);
   assert.equal(setting.control.kind, 'toggle');
   assert.deepEqual([setting.category, setting.group], ['hdr', 'HDR']);
-  assert.equal(setting.label, 'HLG');
+  assert.equal(setting.label, 'HLG HDR');
   assert.match(setting.details, /Packed 4:4:4 streams stay HDR10/);
   assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details}`, /experimental|Foundation/i);
   assert.equal(pending.some(candidate => candidate.key === 'hdr_hlg'), false);
@@ -473,9 +473,9 @@ test('the troubleshooting fold counts customized and unsaved settings and opens 
 test('bitrate and pacing controllers say which one wins', () => {
   // The finer points live behind More; descriptions are capped at two short sentences.
   const says = (key, pattern) => assert.match(settings.get(key).details, pattern, key);
-  says('bitrate_adaptation', /A device that sets its own bitrate takes over/);
-  says('packet_pacing', /turns the adaptive pacing and Slow down after video loss off/);
-  says('keyframe_loss_pacing', /A fixed Packet pacing rate or the adaptive controller/);
+  says('bitrate_adaptation', /Client-managed bitrate overrides this/);
+  says('packet_pacing', /fixed pacing cap/);
+  says('keyframe_loss_pacing', /Packet pacing is not fixed or adaptive/);
   // The retired host bitrate controller no longer switches the others off.
   for (const key of ['packet_pacing', 'keyframe_loss_pacing', 'bitrate_adaptation']) {
     const setting = settings.get(key);
@@ -486,8 +486,8 @@ test('bitrate and pacing controllers say which one wins', () => {
 
 test('the still-picture resend rate is not named like a floor on game frame rate', () => {
   const setting = settings.get('minimum_fps_target');
-  assert.equal(setting.label, 'Still-picture resend rate');
-  assert.match(setting.description, /unchanged picture/);
+  assert.equal(setting.label, 'Static screen refresh rate');
+  assert.match(setting.description, /unchanged screen/);
 });
 
 test('activating a virtual display is offered only where it changes the stream', () => {
@@ -545,7 +545,7 @@ test('every launcher has its switch and games to leave out in a group of its own
     const group = `${name} options`;
     const enabled = settings.get(`library_${id}_enabled`);
     assert.equal(enabled.label, `${name} library`);
-    assert.match(enabled.description, /^Adds the games installed with .+ to the library/, id);
+    assert.match(enabled.description, /^Sync installed .+ into your library/, id);
     assert.equal(enabled.group, group, id);
     assert.equal(enabled.default, true, id);
     const exclude = settings.get(`${id}_exclude_games`);
@@ -657,7 +657,7 @@ test('the keyboard follows text fields without their text, typing with the devic
     assert.equal(setting.visibleWhen({ keyboard: false }), false, setting.key);
     assert.equal(setting.visibleWhen({}), true, setting.key);
   }
-  assert.match(surrounding.description, /never from password fields/);
+  assert.match(surrounding.description, /Never reads password fields/);
   assert.equal(surrounding.visibleWhen({ keyboard_follows_focus: false }), false);
 });
 
@@ -712,7 +712,7 @@ test('settings still pending stay out of the console, and shipped ones are in it
 test('touch profiles are unlabelled and their options show only as a mouse or trackpad', () => {
   const mode = settings.get('touch_mode');
   assert.doesNotMatch(mode.label, /Experimental/);
-  assert.match(mode.description, /Needs native pen and touch/);
+  assert.match(mode.description, /Requires Native pen and touch/);
   assert.equal(mode.default, 'client');
   for (const key of ['touch_sensitivity', 'touch_gestures']) {
     const setting = settings.get(key);
@@ -726,7 +726,7 @@ test('touch profiles are unlabelled and their options show only as a mouse or tr
 test('QR pairing is always on: only a troubleshooting switch, on by default, no Experimental label', () => {
   const setting = pending.find(item => item.key === 'qr_pairing');
   assert.equal(shipped.get('qr_pairing').group, 'Debug switches');
-  assert.match(shipped.get('qr_pairing').description, /only for troubleshooting/);
+  assert.match(shipped.get('qr_pairing').description, /when troubleshooting/);
   assert.equal(setting.default, true);
   assert.doesNotMatch(setting.label + setting.description, /Experimental/);
 });
@@ -759,8 +759,8 @@ test('PCM and Dolby Digital audio defaults on, keeps Opus for other devices and 
   assert.equal(setting.default, true);
   assert.equal(setting.control.kind, 'toggle');
   assert.equal(setting.category, 'audio');
-  assert.match(setting.description, /Other devices keep Opus/);
-  assert.match(setting.details, /refused with the reason/);
+  assert.match(setting.description, /instead of Opus/);
+  assert.match(setting.details, /PCM supports stereo/);
   assert.equal(setting.visibleWhen({}), true);
   assert.equal(setting.visibleWhen({ stream_audio: false }), false);
   assert.equal(differsFromDefault(setting, {}, {}), false);
@@ -836,7 +836,7 @@ test('every launcher adds every installed game unless the shared setting is fals
 
 test('the host virtual display scale says a device that asks for its own scale gets it', () => {
   // rlDisplayScale (Nightjar's PC display scaling) wins over dd_virtual_display_scale.
-  assert.match(settings.get('dd_virtual_display_scale').details, /A device that asks for its own scale \(PC display scaling in Nightjar\) gets that one\./);
+  assert.match(settings.get('dd_virtual_display_scale').details, /Client display scaling requests take priority\./);
 });
 
 // Issue 56: a settings file with Usage and Quality preset on "Driver default" ran AMD's transcoding profile
@@ -865,9 +865,9 @@ test('AMF values that cost the stream say so; the defaults and costless choices 
   for (const [config, key, text] of [
     [{ amd_usage: 'transcoding' }, 'amd_usage', /queues frames/],
     [{ amd_usage: 'lowlatency_high_quality' }, 'amd_usage', /0\.9 ms per AV1 frame/],
-    [{ amd_quality: 'quality' }, 'amd_quality', /12 ms on AV1/],
+    [{ amd_quality: 'quality' }, 'amd_quality', /especially on AV1/],
     [{ amd_rc: 'qvbr' }, 'amd_rc', /pre-analysis/],
-    [{ amd_preanalysis: true }, 'amd_preanalysis', /20 ms per 4K frame/],
+    [{ amd_preanalysis: true }, 'amd_preanalysis', /~20 ms of latency/],
     [{ amd_av1_latency_mode: 'none' }, 'amd_av1_latency_mode', /1\.3 ms per AV1 frame/],
   ]) {
     assert.deepEqual(costs(config), [key], JSON.stringify(config));
@@ -885,15 +885,15 @@ test('a value that exposes the PC, loses progress or adds delay says so; the def
     handSetCautions(schema.settings, currentValues(schema.settings, {}, config), {}, config).map(({ setting }) => setting.key);
   assert.deepEqual(risks({}), []);
   for (const [config, key, text] of [
-    [{ upnp: 'enabled' }, 'upnp', /open to the internet/],
-    [{ wan_encryption_mode: 0 }, 'wan_encryption_mode', /unencrypted/],
-    [{ origin_web_ui_allowed: 'wan' }, 'origin_web_ui_allowed', /addresses on the internet/],
-    [{ enable_dsu_server: 'enabled', dsu_server_lan: 'enabled' }, 'dsu_server_lan', /No password/],
-    [{ dd_configuration_option: 'ensure_only_display' }, 'dd_configuration_option', /other monitors are off/],
-    [{ terminate_on_pause: 'enabled' }, 'terminate_on_pause', /Unsaved progress/],
-    [{ exit_timeout: 0 }, 'exit_timeout', /by force at once/],
-    [{ guest_join: 'allow' }, 'guest_join', /nobody is asked/],
-    [{ frame_pacing: 'grid' }, 'frame_pacing', /Adds delay/],
+    [{ upnp: 'enabled' }, 'upnp', /exposed to the internet/],
+    [{ wan_encryption_mode: 0 }, 'wan_encryption_mode', /without encryption/],
+    [{ origin_web_ui_allowed: 'wan' }, 'origin_web_ui_allowed', /reachable from the internet/],
+    [{ enable_dsu_server: 'enabled', dsu_server_lan: 'enabled' }, 'dsu_server_lan', /Unauthenticated/],
+    [{ dd_configuration_option: 'ensure_only_display' }, 'dd_configuration_option', /monitors will turn off/],
+    [{ terminate_on_pause: 'enabled' }, 'terminate_on_pause', /Unsaved game progress/],
+    [{ exit_timeout: 0 }, 'exit_timeout', /force-closed immediately/],
+    [{ guest_join: 'allow' }, 'guest_join', /without asking/],
+    [{ frame_pacing: 'grid' }, 'frame_pacing', /Adds latency/],
   ]) {
     assert.deepEqual(risks(config), [key], JSON.stringify(config));
     assert.match(caution(settings.get(key), currentValues(schema.settings, {}, config)), text, key);
@@ -907,20 +907,20 @@ test('a value that exposes the PC, loses progress or adds delay says so; the def
 test('the DSU server is on this PC unless local-network access is turned on', () => {
   const server = settings.get('enable_dsu_server');
   assert.equal(server.restart, true);
-  assert.match(server.description, /leave it off unless you use one/);
+  assert.match(server.description, /Turn off unless you use emulators/);
   assert.match(server.details, /127\.0\.0\.1/);
-  assert.match(server.details, /this PC only/);
-  assert.match(server.details, /unless Motion server on the local network is on/);
+  assert.match(server.details, /no password/);
+  assert.match(server.details, /Enable LAN access below/);
   assert.equal(server.cautionWhen, undefined);
   const lan = settings.get('dsu_server_lan');
   assert.deepEqual([lan.category, lan.group, lan.default], ['input', 'Controllers', false]);
   assert.equal(lan.restart, true);
-  assert.match(lan.description, /emulator runs on another PC on a network you trust/);
-  assert.match(lan.description, /no password/);
-  assert.match(lan.description, /any device on the network can read input/);
-  assert.match(lan.details, /no password/i);
-  assert.match(lan.details, /network you trust/i);
-  assert.match(lan.cautionWhen({ dsu_server_lan: 'enabled' }), /No password/);
+  assert.match(lan.description, /emulators on other PCs/);
+  assert.match(lan.description, /unauthenticated/i);
+  assert.match(lan.description, /read controller input/);
+  assert.match(lan.details, /read controller input/i);
+  assert.match(lan.details, /trusted networks/i);
+  assert.match(lan.cautionWhen({ dsu_server_lan: 'enabled' }), /Unauthenticated/);
   assert.equal(lan.cautionWhen({ dsu_server_lan: 'disabled' }), undefined);
   // It only appears once controllers and the DSU server are on.
   assert.equal(lan.visibleWhen({}), false);
@@ -963,7 +963,7 @@ test('retired PyroWave encode overlap and Playnite focus-exit-on-first settings 
 test('Frame Warp is a live Frame pacing switch, on by default, without an Experimental label', () => {
   const setting = settings.get('frame_warp');
   assert.deepEqual([setting.category, setting.group, setting.control.kind, setting.default], ['video', 'Frame pacing', 'toggle', true]);
-  assert.equal(setting.label, 'Let devices use Frame Warp');
+  assert.equal(setting.label, 'Frame Warp');
   assert.equal(setting.pending, undefined);
   assert.equal(pending.some(candidate => candidate.key === 'frame_warp'), false);
   assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details ?? ''}`, /Experimental/);
@@ -1194,7 +1194,7 @@ test('the retired switches have no row, and the minimum QPs are off by default',
   }
   for (const key of ['nvenc_min_qp_h264', 'nvenc_min_qp_hevc', 'nvenc_min_qp_av1']) {
     assert.equal(settings.get(key).default, 0, key);
-    assert.match(settings.get(key).description, /0 is off/, key);
+    assert.match(settings.get(key).description, /0 to disable/, key);
   }
 });
 
@@ -1223,7 +1223,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 287);
+  assert.equal(parts.length, 290);
 });
 
 test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and is overridable', () => {
@@ -1235,4 +1235,17 @@ test('Phase lock is a visible Picture / Frame pacing toggle that defaults on and
   assert.equal(ALWAYS_ON.includes('phase_lock'), false);
   assert.equal(differsFromDefault(setting, {}, {}), false);
   assert.equal(differsFromDefault(setting, {}, { phase_lock: false }), true);
+});
+
+test('In-driver virtual display encoding is a visible Streamed display toggle defaulting on with automatic fallback copy', () => {
+  const setting = shipped.get('vdd_in_driver_encode');
+  assert.ok(setting);
+  assert.equal(setting.default, true);
+  assert.equal(setting.control.kind, 'toggle');
+  assert.deepEqual([setting.category, setting.group], ['display', 'Streamed display']);
+  assert.equal(ALWAYS_ON.includes('vdd_in_driver_encode'), false);
+  assert.match(setting.details, /falls back to the host encoder/);
+  assert.doesNotMatch(`${setting.label} ${setting.description} ${setting.details}`, /experimental|punktfunk/i);
+  assert.equal(differsFromDefault(setting, {}, {}), false);
+  assert.equal(differsFromDefault(setting, {}, { vdd_in_driver_encode: false }), true);
 });

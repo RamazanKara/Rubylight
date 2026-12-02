@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">PyroWave kare temposu</string>
+    <string name="pace_calibration_title">PyroWave hız kalibrasyonu</string>
     <string name="network_tests_title">Bağlantı testi</string>
     <string name="pace_calibration_summary">PyroWave: bilgisayarın bu cihaza kareleri eksiksiz gönderebildiği en yüksek hızı bul</string>
     <string name="pace_calibration_saved">PyroWave kare temposu: %1$d Mbps. Yeniden kalibre etmek için dokunun.</string>

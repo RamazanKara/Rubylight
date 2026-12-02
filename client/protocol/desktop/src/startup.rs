@@ -297,6 +297,8 @@ pub(crate) fn register_hooks() {
         clear_scan_sync: stream::scan_sync::clear_all,
         metalfx_supported: stream::metalfx_supported,
         offers_714: stream::offers_714,
+        audio_playback_devices: stream::audio_playback_devices,
+        audio_recording_devices: stream::audio_recording_devices,
         self_update_checks: || self_update::current().checks(),
         kms_active: kms::active,
         fullscreen_spaces: sdl::fullscreen_spaces_on,

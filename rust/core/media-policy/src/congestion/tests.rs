@@ -913,3 +913,110 @@ fn send_ledger_record_mask_records_only_non_dropped_interior_indices() {
         }
     }
 }
+
+#[test]
+fn loss_bps_recovers_at_low_packet_rate_with_zero_loss_and_under_fec_repaired_loss() {
+    let max = 30_000_000;
+    let rtt = Duration::from_millis(10);
+    let rtt_us = rtt.as_micros() as u64;
+    let make_batch = |start_us: u64, count: usize, drop_every: usize| -> Vec<PacketResult> {
+        (0..count)
+            .map(|i| {
+                let sent_us = start_us + i as u64 * 400;
+                let lost = drop_every != 0 && (i + 1).is_multiple_of(drop_every);
+                PacketResult {
+                    sent_us,
+                    arrival_us: (!lost).then_some(CLIENT_OFFSET + sent_us + 2_000),
+                    wire_bytes: PACKET,
+                }
+            })
+            .collect()
+    };
+
+    // Case 1: Low-packet-rate clean stream (< LOSS_MIN_PACKETS in window) still recovers `loss_bps`.
+    let mut low_rate = Congestion::new(2_000_000, max);
+    let burst = make_batch(0, 120, 1);
+    low_rate.on_feedback(
+        50_000,
+        Feedback {
+            packets: &burst,
+            stride: 1,
+            late: 0,
+            skipped: 0,
+        },
+        240,
+    );
+    low_rate.tick(50_000, rtt, 20);
+    assert_eq!(low_rate.counters().loss_cuts, 1);
+    let cut_loss_bps = low_rate.loss_bps;
+    assert!(cut_loss_bps < max as f64);
+
+    // Send only 2 clean packets every 50 ms (40 pkt/s < LOSS_MIN_PACKETS = 100).
+    let mut now = 50_000 + rtt_us + 50_000;
+    for _ in 0..40 {
+        let batch = make_batch(now.saturating_sub(2_000), 2, 0);
+        low_rate.on_feedback(
+            now,
+            Feedback {
+                packets: &batch,
+                stride: 1,
+                late: 0,
+                skipped: 0,
+            },
+            24,
+        );
+        low_rate.tick(now, rtt, 20);
+        now += 50_000;
+    }
+    assert_eq!(low_rate.loss(), None, "still below LOSS_MIN_PACKETS");
+    assert!(
+        low_rate.loss_bps > cut_loss_bps,
+        "loss_bps must recover on clean low-rate traffic: {} vs {}",
+        low_rate.loss_bps,
+        cut_loss_bps
+    );
+
+    // Case 2: 4% background loss (> LOSS_LOW = 2%, < 0.5 * loss_threshold = 6.25% at 20% FEC)
+    // must allow `loss_bps` to climb back after a brief burst.
+    let mut fec_loss = Congestion::new(2_000_000, max);
+    fec_loss.on_feedback(
+        50_000,
+        Feedback {
+            packets: &burst,
+            stride: 1,
+            late: 0,
+            skipped: 0,
+        },
+        240,
+    );
+    fec_loss.tick(50_000, rtt, 20);
+    let cut_fec_loss_bps = fec_loss.loss_bps;
+    let mut now = 50_000 + rtt_us + 50_000;
+    for _ in 0..40 {
+        // 1 lost out of 25 = 4% pre-FEC loss.
+        let batch = make_batch(now.saturating_sub(20_000), 25, 25);
+        fec_loss.on_feedback(
+            now,
+            Feedback {
+                packets: &batch,
+                stride: 1,
+                late: 0,
+                skipped: 0,
+            },
+            70,
+        );
+        fec_loss.tick(now, rtt, 20);
+        now += 50_000;
+    }
+    let measured_loss = fec_loss.loss().expect("enough packets for loss ratio");
+    assert!(
+        (0.035..0.045).contains(&measured_loss),
+        "measured loss {measured_loss}"
+    );
+    assert!(
+        fec_loss.loss_bps > cut_fec_loss_bps,
+        "loss_bps must recover under FEC-repaired 4% loss: {} vs {}",
+        fec_loss.loss_bps,
+        cut_fec_loss_bps
+    );
+}

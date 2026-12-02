@@ -155,7 +155,7 @@ test('a preset value shows as its name; any other value as Custom with its own f
   assert.match(custom, /<option[^>]*selected[^>]*>Custom/);
   assert.match(custom, /type="number"/);
   assert.match(custom, /value="7200"/);
-  assert.match(custom, /aria-label="Check how often, custom value"/);
+  assert.match(custom, /aria-label="Update check frequency, custom value"/);
   // A text preset works the same way.
   const resolution = settings.get('dd_manual_resolution');
   const text = render(SettingControl, { props: { setting: resolution, id: resolution.key, value: '2560x1440', onchange: () => {} } }).body;

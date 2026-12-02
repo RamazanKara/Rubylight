@@ -1,8 +1,5 @@
 package com.limelight.utils;
 
-import java.util.ArrayDeque;
-import java.util.Iterator;
-
 /**
  * Frames that arrived at least {@link #thresholdUs} later than the host's timestamps put them after
  * the frame before, for the stream doctor's BURSTS vote (nightjar-policy's stats::LateFrames): a
@@ -31,32 +28,32 @@ public final class LateFrames {
     public static final long REPORT_WAIT_US = 250_000;
     /** Frames waiting for reports past this count without them: a quarter second at 2000 fps. */
     private static final int MAX_PENDING = 512;
+    /** Power-of-two capacity (> MAX_PENDING) for zero-allocation primitive ring storage. */
+    private static final int PENDING_CAP = 1024;
+    private static final int PENDING_MASK = PENDING_CAP - 1;
     /** Reports kept for frames that have not arrived yet. */
     private static final int MAX_EARLY = 64;
 
-    private static final class Arrival {
-        final int frame;
-        final long ptsUs, processingUs, receiveUs;
-        final int fps;
-        /** The timing report's present to first packet sent, -1 until it comes. */
-        long firstSentUs;
+    // Primitive ring buffer for pending frames (zero per-frame heap allocation on VideoRecv).
+    private final int[] pendingFrame = new int[PENDING_CAP];
+    private final long[] pendingPtsUs = new long[PENDING_CAP];
+    private final long[] pendingProcessingUs = new long[PENDING_CAP];
+    private final long[] pendingReceiveUs = new long[PENDING_CAP];
+    private final int[] pendingFps = new int[PENDING_CAP];
+    private final long[] pendingFirstSentUs = new long[PENDING_CAP];
+    private int pendingHead;
+    private int pendingSize;
 
-        Arrival(int frame, long ptsUs, long processingUs, long receiveUs, int fps, long firstSentUs) {
-            this.frame = frame;
-            this.ptsUs = ptsUs;
-            this.processingUs = processingUs;
-            this.receiveUs = receiveUs;
-            this.fps = fps;
-            this.firstSentUs = firstSentUs;
-        }
-    }
+    // Primitive array for early reports (MAX_EARLY = 64, compact on match/evict).
+    private final int[] earlyFrame = new int[MAX_EARLY];
+    private final long[] earlyFirstSentUs = new long[MAX_EARLY];
+    private int earlySize;
 
-    /** The last frame judged, null before the first. */
-    private Arrival last;
-    /** Frames waiting for their timing report, oldest first. */
-    private final ArrayDeque<Arrival> pending = new ArrayDeque<>();
-    /** Reports that came before their frame: frame number and present to first packet sent. */
-    private final ArrayDeque<long[]> early = new ArrayDeque<>();
+    // Last judged frame state.
+    private boolean hasLast;
+    private int lastFrame;
+    private long lastPtsUs, lastProcessingUs, lastReceiveUs, lastFirstSentUs;
+
     /** The host sends timing reports: frames wait for theirs. */
     private boolean reports;
     private int count;
@@ -81,15 +78,26 @@ public final class LateFrames {
      */
     public synchronized void push(int frame, long ptsUs, long processingUs, long receiveUs, int fps) {
         long firstSentUs = -1;
-        for (Iterator<long[]> it = early.iterator(); it.hasNext(); ) {
-            long[] report = it.next();
-            if ((int) report[0] == frame) {
-                firstSentUs = report[1];
-                it.remove();
+        for (int i = 0; i < earlySize; i++) {
+            if (earlyFrame[i] == frame) {
+                firstSentUs = earlyFirstSentUs[i];
+                int tail = earlySize - i - 1;
+                if (tail > 0) {
+                    System.arraycopy(earlyFrame, i + 1, earlyFrame, i, tail);
+                    System.arraycopy(earlyFirstSentUs, i + 1, earlyFirstSentUs, i, tail);
+                }
+                earlySize--;
                 break;
             }
         }
-        pending.addLast(new Arrival(frame, ptsUs, processingUs, receiveUs, fps, firstSentUs));
+        int slot = (pendingHead + pendingSize) & PENDING_MASK;
+        pendingFrame[slot] = frame;
+        pendingPtsUs[slot] = ptsUs;
+        pendingProcessingUs[slot] = processingUs;
+        pendingReceiveUs[slot] = receiveUs;
+        pendingFps[slot] = fps;
+        pendingFirstSentUs[slot] = firstSentUs;
+        pendingSize++;
         settle(receiveUs);
     }
 
@@ -100,18 +108,25 @@ public final class LateFrames {
     public synchronized void report(int frame, long hostUs, long sendUs) {
         reports = true;
         long firstSentUs = Math.max(0, hostUs - sendUs);
-        Arrival waiting = null;
-        for (Arrival arrival : pending) {
-            if (arrival.frame == frame) {
-                waiting = arrival;
+        int matched = -1;
+        for (int i = 0; i < pendingSize; i++) {
+            int slot = (pendingHead + i) & PENDING_MASK;
+            if (pendingFrame[slot] == frame) {
+                matched = slot;
                 break;
             }
         }
-        if (waiting != null) {
-            waiting.firstSentUs = firstSentUs;
-        } else if (last == null || frame - last.frame > 0) {
-            if (early.size() == MAX_EARLY) early.removeFirst();
-            early.addLast(new long[] {frame, firstSentUs});
+        if (matched >= 0) {
+            pendingFirstSentUs[matched] = firstSentUs;
+        } else if (!hasLast || frame - lastFrame > 0) {
+            if (earlySize == MAX_EARLY) {
+                System.arraycopy(earlyFrame, 1, earlyFrame, 0, MAX_EARLY - 1);
+                System.arraycopy(earlyFirstSentUs, 1, earlyFirstSentUs, 0, MAX_EARLY - 1);
+                earlySize--;
+            }
+            earlyFrame[earlySize] = frame;
+            earlyFirstSentUs[earlySize] = firstSentUs;
+            earlySize++;
         }
         settle(-1);
     }
@@ -121,36 +136,43 @@ public final class LateFrames {
      * at {@code nowUs} (-1 for none), or need none because the host sends no reports.
      */
     private void settle(long nowUs) {
-        while (!pending.isEmpty()) {
-            Arrival next = pending.getFirst();
-            boolean ready = !reports || next.firstSentUs >= 0 ||
-                    (nowUs >= 0 && nowUs - next.receiveUs >= REPORT_WAIT_US) || pending.size() > MAX_PENDING;
+        while (pendingSize > 0) {
+            int slot = pendingHead;
+            boolean ready = !reports || pendingFirstSentUs[slot] >= 0 ||
+                    (nowUs >= 0 && nowUs - pendingReceiveUs[slot] >= REPORT_WAIT_US) || pendingSize > MAX_PENDING;
             if (!ready) break;
-            pending.removeFirst();
-            judge(next);
+            pendingHead = (pendingHead + 1) & PENDING_MASK;
+            pendingSize--;
+            judge(pendingFrame[slot], pendingPtsUs[slot], pendingProcessingUs[slot],
+                    pendingReceiveUs[slot], pendingFps[slot], pendingFirstSentUs[slot]);
         }
     }
 
-    private void judge(Arrival frame) {
-        if (last != null) {
-            long hostUs = frame.ptsUs - last.ptsUs;
-            if (hostUs > 0 && hostUs <= MAX_HOST_STEP_US && frame.receiveUs >= last.receiveUs) {
+    private void judge(int frame, long ptsUs, long processingUs, long receiveUs, int fps, long firstSentUs) {
+        if (hasLast) {
+            long hostUs = ptsUs - lastPtsUs;
+            if (hostUs > 0 && hostUs <= MAX_HOST_STEP_US && receiveUs >= lastReceiveUs) {
                 // Only a change of the host's own time moves the arrival, and only when both are known:
                 // from the reports, else from the headers.
                 long hostStepUs;
-                if (frame.firstSentUs >= 0 && last.firstSentUs >= 0) {
-                    hostStepUs = frame.firstSentUs - last.firstSentUs;
-                } else if (frame.processingUs > 0 && last.processingUs > 0) {
-                    hostStepUs = frame.processingUs - last.processingUs;
+                if (firstSentUs >= 0 && lastFirstSentUs >= 0) {
+                    hostStepUs = firstSentUs - lastFirstSentUs;
+                } else if (processingUs > 0 && lastProcessingUs > 0) {
+                    hostStepUs = processingUs - lastProcessingUs;
                 } else {
                     hostStepUs = 0;
                 }
-                if (frame.receiveUs - last.receiveUs - hostUs - hostStepUs >= thresholdUs(frame.fps)) {
+                if (receiveUs - lastReceiveUs - hostUs - hostStepUs >= thresholdUs(fps)) {
                     count++;
                 }
             }
         }
-        last = frame;
+        hasLast = true;
+        lastFrame = frame;
+        lastPtsUs = ptsUs;
+        lastProcessingUs = processingUs;
+        lastReceiveUs = receiveUs;
+        lastFirstSentUs = firstSentUs;
     }
 
     /** {@link #tick(long)} without a time: no waiting frame times out. */

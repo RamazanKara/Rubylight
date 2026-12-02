@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">‘Floating’은 엄지가 닿은 곳을 스틱 중심으로 삼아 정확히 맞춰 누를 필요가 없습니다. 화면에 그려진 스틱을 직접 누르는 편이 좋다면 ‘Fixed’를 선택하세요.</string>
+    <string name="title_list_osc_stick_mode">화면 스틱 동작</string>
+    <string name="summary_list_osc_stick_mode">플로팅은 엄지가 닿는 곳을 스틱 중심으로 잡습니다. 고정은 스틱을 한 위치에 고정합니다.</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">스틱이 반응하기 전까지 엄지가 움직이는 거리입니다. 엄지를 올려 두기만 해도 시점이나 캐릭터가 움직이면 높이고, 더 세밀하게 조준하려면 낮추세요.</string>
+    <string name="title_seekbar_osc_stick_deadzone">화면 스틱 데드존</string>
+    <string name="summary_seekbar_osc_stick_deadzone">스틱 중앙 부근에서 무시되는 엄지 움직임 범위입니다. 의도치 않은 쏠림을 막으려면 높이고, 더 정밀한 조준을 원하면 낮추세요.</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">컨트롤러가 연결되어 있으면 화면 컨트롤 숨기기</string>
-    <string name="summary_osc_auto_hide">게임패드를 들면 화면 공간을 넓히고, 연결이 끊기면 컨트롤을 다시 표시합니다. 터치 컨트롤과 컨트롤러를 동시에 사용하는 경우가 아니면 켜 두세요.</string>
+    <string name="title_osc_auto_hide">화면 컨트롤 자동 숨기기</string>
+    <string name="summary_osc_auto_hide">물리 컨트롤러가 연결되면 터치 컨트롤을 자동으로 숨기고, 연결이 해제되면 다시 표시합니다.</string>
     <string name="pad_edit_preset">프리셋</string>
     <string name="pad_edit_glyphs">버튼 글리프</string>
     <string name="pad_pointer_touchpad">포인터 터치패드</string>

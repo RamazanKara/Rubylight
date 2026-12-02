@@ -296,7 +296,7 @@ mod tests {
             .find(|setting| setting.key == "frame_warp")
             .unwrap();
         assert!(matches!(setting.control, Bool));
-        assert_eq!(setting.label, "Let devices use Frame Warp");
+        assert_eq!(setting.label, "Allow Frame Warp");
         assert!(butterpollo_config::config::override_allowed("frame_warp"));
         let mut fields = Fields::new();
         fields.insert("cfg_frame_warp".into(), "false".into());

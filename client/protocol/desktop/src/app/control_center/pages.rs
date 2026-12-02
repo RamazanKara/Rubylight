@@ -324,7 +324,7 @@ impl Host<'_> {
             menu_style::group(ui, |ui| {
                 if adaptive {
                     let mut enabled = s.adaptive_bitrate;
-                    if ui.add_enabled_ui(!s.bitrate_busy, |ui| menu_style::switch(ui, Icon::Gauge, tr("Lower bitrate when the network is busy"), &mut enabled)).inner.changed() {
+                    if ui.add_enabled_ui(!s.bitrate_busy, |ui| menu_style::switch(ui, Icon::Gauge, tr("Adaptive bitrate"), &mut enabled)).inner.changed() {
                         s.enable_adaptive_bitrate(enabled);
                     }
                 }
@@ -421,7 +421,7 @@ impl Host<'_> {
                 }
                 let current = s.video_scaling();
                 let (mut scaling, top) = current;
-                cards::stacked(ui, Icon::Screen, tr("Video size"), |ui, width| {
+                cards::stacked(ui, Icon::Screen, tr("Video scaling"), |ui, width| {
                     Combo::from_id_salt("stream-scaling").width(width).selected_text(tr(scaling.label())).show_ui(ui, |ui| {
                         use config::VideoScaling;
                         for mode in [VideoScaling::Fit, VideoScaling::Fill, VideoScaling::Stretch, VideoScaling::Native] {

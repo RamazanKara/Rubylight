@@ -2,7 +2,7 @@
 <resources>
     <!-- Show debug settings, and why a row Settings leaves out does nothing now (SettingRules.whenReason). -->
     <string name="title_show_debug_settings">Показувати налаштування налагодження</string>
-    <string name="summary_show_debug_settings">Показує розділ «Налагодження» з перемикачами для порівняння налаштувань або виключення причини. Залиште вимкненим, якщо про це не просить підтримка і ви не хочете порівняти; змінене налаштування налагодження показується в будь-якому разі.</string>
+    <string name="summary_show_debug_settings">Показати розділ Налагодження для діагностики й тестів. Будь-який змінений параметр Налагодження залишається видимим, навіть коли розділ вимкнено.</string>
     <string name="tag_unused_no_touchpad">Не використовується: тачпад не під’єднано</string>
     <string name="tag_unused_no_mouse">Не використовується: мишу не під’єднано</string>
     <string name="tag_unused_no_mouse_or_touchpad">Не використовується: мишу й тачпад не під’єднано</string>

@@ -365,6 +365,20 @@ pub(super) fn scan_ubisoft(
     available
 }
 
+/// Trims surrounding whitespace/quotes and trailing path separators on non-root GOG install
+/// folders so registry/uninstall paths like `C:\GOG Games\Game\` do not escape the closing quote
+/// in Galaxy's `/path="..."` argument.
+fn normalize_gog_folder(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let trimmed = text.trim().trim_matches('"').trim();
+    let without_sep = trimmed.trim_end_matches(['\\', '/']);
+    if without_sep.is_empty() || without_sep.ends_with(':') {
+        PathBuf::from(trimmed)
+    } else {
+        PathBuf::from(without_sep)
+    }
+}
+
 pub(super) fn scan_gog(
     installs: &[Installed],
     program_folders: &[PathBuf],
@@ -408,10 +422,8 @@ pub(super) fn scan_gog(
     let mut folders: BTreeSet<PathBuf> = registered
         .iter()
         .filter_map(|values| values.get("path"))
-        .map(|path| path.trim())
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .filter(|path| super::on_this_pc(path))
+        .map(|path| normalize_gog_folder(Path::new(path)))
+        .filter(|path| !path.as_os_str().is_empty() && super::on_this_pc(path))
         .collect();
     folders.extend(
         installs
@@ -419,7 +431,7 @@ pub(super) fn scan_gog(
             .filter(|item| {
                 item.publisher.to_lowercase().contains("gog") && item.key.ends_with("_is1")
             })
-            .map(|item| item.folder.clone())
+            .map(|item| normalize_gog_folder(&item.folder))
             .filter(|path| !path.as_os_str().is_empty() && super::on_this_pc(path)),
     );
     let available = galaxy.is_some() || !folders.is_empty();

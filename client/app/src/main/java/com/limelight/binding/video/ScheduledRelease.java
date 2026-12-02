@@ -72,7 +72,7 @@ final class ScheduledRelease {
             // The clock learns lateness against this time; it must be the same for every frame.
             long basisNs = timing.grid ? readyNs + Math.max(0, timing.deadlineNs) : readyNs;
             late = scheduler.isLate(ptsUs, basisNs, contentIntervalNs);
-            if (PresentScheduler.dropLate(late, true, dropped)) {
+            if (late && !dropped) {
                 attemptedReplace = true;
                 if (replace("late", basisNs)) {
                     dropped = true;

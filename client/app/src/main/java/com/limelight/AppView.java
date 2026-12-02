@@ -263,8 +263,17 @@ public class AppView extends NightjarActivity implements AdapterFragmentCallback
                     updated.rawAppList = previous.rawAppList;
                 }
                 computer = updated;
-                if (appGridAdapter != null) {
-                    appGridAdapter.updateComputer(updated);
+                AppGridAdapter adapter = appGridAdapter;
+                if (adapter != null) {
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        adapter.updateComputer(updated);
+                    } else {
+                        mainHandler.post(() -> {
+                            if (inForeground && !isFinishing() && !isDestroyed() && appGridAdapter == adapter) {
+                                adapter.updateComputer(updated);
+                            }
+                        });
+                    }
                 }
                 ComputerManagerService.ComputerManagerBinder binder = managerBinder;
                 if (runningPolling && binder != null && details.state == ComputerDetails.State.ONLINE) {

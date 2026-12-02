@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">このデバイスのネットワークをPCに伝える</string>
-    <string name="summary_tell_host_network">このデバイスがWi-Fiに接続しているか、有線ポートの速度はどれくらいかをPCに伝え、最初のフレームからそれに合わせて配信します。通常はオンのままにし、比較するときだけオフにしてください。</string>
+    <string name="title_tell_host_network">ネットワーク種別を PC に通知</string>
+    <string name="summary_tell_host_network">パケット間隔を即座に調整できるよう Wi-Fi 状態と有線速度を PC に共有します。トラブルシューティング時のみオフにしてください。</string>
 </resources>

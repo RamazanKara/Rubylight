@@ -711,8 +711,13 @@ public final class StreamMenu {
             showHeader(o);
             modulePage.showEncoderLoad(o.encoderLoad);
         } else if (!sliding) {
+            int scrollY = view.scroll().getScrollY();
+            boolean onRail = dock.railFocused();
             boolean focusSlider = slider != null && slider.hasFocus();
             render(page, o, focusSlider ? null : currentFocusedItem(), focusSlider);
+            if (onRail) dock.focusRail();
+            view.scroll().scrollTo(0, scrollY);
+            view.scroll().post(() -> view.scroll().scrollTo(0, scrollY));
         }
     }
 

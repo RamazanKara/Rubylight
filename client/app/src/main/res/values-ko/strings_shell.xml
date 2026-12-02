@@ -62,21 +62,21 @@
     <string name="host_update_failed">PC에서 업데이트에 실패했습니다.</string>
     <string name="host_update_old_version">PC가 버전 %1$s(으)로 돌아왔습니다. 업데이트가 설치되지 않았습니다.</string>
     <string name="settings_category_accessibility">접근성</string>
-    <string name="title_ui_scale">텍스트 및 버튼 크기</string>
-    <string name="summary_ui_scale">Nightjar 메뉴를 크게 또는 작게 합니다. 스트림 크기는 바뀌지 않습니다.</string>
+    <string name="title_ui_scale">인터페이스 배율</string>
+    <string name="summary_ui_scale">스트림 영상에는 영향을 주지 않고 메뉴 글자와 버튼 크기를 조절합니다.</string>
     <string name="title_high_contrast">고대비</string>
-    <string name="summary_high_contrast">검은 배경, 더 선명한 글자, 더 굵은 포커스 링을 사용합니다.</string>
+    <string name="summary_high_contrast">순수 검정 배경, 더 높은 글자 대비, 더 굵은 포커스 테두리를 적용합니다.</string>
     <string name="title_reduce_motion">동작 줄이기</string>
-    <string name="summary_reduce_motion">페이드, 슬라이드, 확대 효과를 끕니다. 시스템 설정 따르기는 시스템 설정을 사용합니다.</string>
+    <string name="summary_reduce_motion">메뉴 애니메이션과 전환 효과를 끄거나 시스템 설정을 따릅니다.</string>
     <string name="reduce_motion_system">시스템 설정 따르기</string>
     <string name="reduce_motion_reduce">줄이기</string>
     <string name="reduce_motion_full">전체</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">화면 레이아웃</string>
-    <string name="summary_ui_mode">‘자동’은 기기에 맞춥니다. 휴대전화나 휴대용 게임기를 TV에 연결했다면 ‘TV’를 선택하세요. 항목이 커지고 리모컨이나 컨트롤러로 조작하기 좋습니다. ‘휴대용’은 터치 레이아웃을 사용합니다.</string>
+    <string name="summary_ui_mode">자동은 기기에 맞춰 선택합니다. 외부 화면에서 컨트롤러용 큰 행을 쓰려면 TV를, 터치 레이아웃을 쓰려면 핸드헬드를 선택하세요.</string>
     <string name="ui_mode_auto">자동</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">휴대용</string>
     <string name="title_control_center_scale">제어 센터 크기</string>
-    <string name="summary_control_center_scale">스트림 크기를 바꾸지 않고 스트림 내 제어 센터를 작거나 크게 조절합니다. 자동은 텍스트 및 버튼 크기를 따릅니다.</string>
+    <string name="summary_control_center_scale">게임 영상을 확대·축소하지 않고 스트림 내 제어 센터 크기만 조절합니다. 자동은 인터페이스 배율을 따릅니다.</string>
 </resources>

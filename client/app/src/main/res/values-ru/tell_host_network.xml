@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">Сообщать ПК о сети этого устройства</string>
-    <string name="summary_tell_host_network">Сообщает ПК, когда устройство подключено по Wi-Fi и какова скорость его проводного порта, чтобы он настроил поток с первого кадра. Оставьте включённым; выключайте только для сравнения.</string>
+    <string name="title_tell_host_network">Сообщать ПК тип сети</string>
+    <string name="summary_tell_host_network">Передавать ПК статус Wi-Fi и скорость LAN для мгновенной настройки темпа пакетов. Выключайте только для диагностики.</string>
 </resources>

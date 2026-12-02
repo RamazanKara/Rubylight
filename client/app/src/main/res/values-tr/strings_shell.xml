@@ -62,21 +62,21 @@
     <string name="host_update_failed">Güncelleme PC’de başarısız oldu.</string>
     <string name="host_update_old_version">PC %1$s sürümüyle geri döndü; güncelleme yüklenmedi.</string>
     <string name="settings_category_accessibility">Erişilebilirlik</string>
-    <string name="title_ui_scale">Metin ve düğme boyutu</string>
-    <string name="summary_ui_scale">Nightjar’ın menülerini büyütür veya küçültür; yayın ölçeklenmez.</string>
+    <string name="title_ui_scale">Arayüz ölçeği</string>
+    <string name="summary_ui_scale">Akış videosunu etkilemeden menü metinlerini ve düğmelerini ölçekler.</string>
     <string name="title_high_contrast">Yüksek kontrast</string>
-    <string name="summary_high_contrast">Siyah yüzeyler, daha belirgin metin ve daha kalın odak halkaları.</string>
+    <string name="summary_high_contrast">Saf siyah arka planlar, daha yüksek metin kontrastı ve daha kalın odak çerçeveleri.</string>
     <string name="title_reduce_motion">Hareketi azalt</string>
-    <string name="summary_reduce_motion">Solma, kayma ve yakınlaştırma animasyonlarını kapatır; “Sistemi izle” sistemin ayarını kullanır.</string>
+    <string name="summary_reduce_motion">Menü animasyonlarını ve geçişlerini kapatır veya sistem tercihinizi izler.</string>
     <string name="reduce_motion_system">Sistemi izle</string>
     <string name="reduce_motion_reduce">Azalt</string>
     <string name="reduce_motion_full">Tam</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Arayüz düzeni</string>
-    <string name="summary_ui_mode">“Otomatik” cihaza uyar. TV’ye bağlı bir telefon veya el konsolu için “TV” seçin: uzaktan kumandaya veya oyun kumandasına göre daha büyük satırlar. “El cihazı” dokunmatik düzeni verir.</string>
+    <string name="summary_ui_mode">Otomatik cihazınıza uyar. Harici ekranlarda kumanda dostu büyük satırlar için TV, dokunmatik düzen için El konsolu seçin.</string>
     <string name="ui_mode_auto">Otomatik</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">El cihazı</string>
     <string name="title_control_center_scale">Kontrol Merkezi boyutu</string>
-    <string name="summary_control_center_scale">Yayını ölçeklemeden yayın içi Kontrol Merkezi’ni küçültür veya büyütür. Otomatik, Metin ve düğme boyutunu izler.</string>
+    <string name="summary_control_center_scale">Oyun videosunu ölçeklemeden akış içi Kontrol Merkezinin boyutunu ayarlar. Otomatik, Arayüz ölçeğini izler.</string>
 </resources>

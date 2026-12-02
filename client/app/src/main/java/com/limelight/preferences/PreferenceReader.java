@@ -409,6 +409,8 @@ final class PreferenceReader {
         config.virtualDisplay = prefs.getBoolean(VIRTUAL_DISPLAY_PREF_STRING, false);
         config.virtualDisplayScale = Math.max(50, Math.min(200, prefs.getInt(VIRTUAL_DISPLAY_SCALE_PREF_STRING, 100)));
         config.virtualDisplayDpi = PreferenceResolution.virtualDisplayDpi(prefs.getString(VIRTUAL_DISPLAY_DPI_PREF_STRING, "0"));
+        config.rtxHdr = parseEnhancementChoice(prefs.getString(RTX_HDR_PREF_STRING, "host"));
+        config.rtxVideo = parseEnhancementChoice(prefs.getString(RTX_VIDEO_PREF_STRING, "host"));
         config.enableYuv444 = config.experimentalPacked444;
         config.vrr = prefs.getBoolean(VRR_PREF_STRING, false)
                 && com.limelight.binding.video.DisplayFrameRatePolicy.vrrOffered(context);
@@ -430,5 +432,12 @@ final class PreferenceReader {
         if (config.hostFrameTimes) {
             config.framePacing = FRAME_PACING_MIN_LATENCY;
         }
+    }
+
+    /** Parses a global RTX enhancement preference ("on", "off", or "host"/null). */
+    static Boolean parseEnhancementChoice(String value) {
+        if ("on".equals(value)) return Boolean.TRUE;
+        if ("off".equals(value)) return Boolean.FALSE;
+        return null;
     }
 }

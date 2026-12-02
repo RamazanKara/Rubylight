@@ -266,7 +266,7 @@ fn the_app_and_diagnostics_rows_from_android_do_what_they_say() {
     assert_eq!(f.l.settings.home_card_size, crate::config::CardSize::Medium);
     let small_box_art = |f: &Frames| {
         f.access.as_ref().expect("AccessKit is on").nodes.iter()
-            .find(|(_, n)| n.label() == Some("Use small box art") && n.toggled().is_some())
+            .find(|(_, n)| n.label() == Some("Compact game grid") && n.toggled().is_some())
             .map(|(_, n)| (n.toggled(), n.bounds().expect("laid out")))
             .expect("the Use small box art switch")
     };
@@ -312,7 +312,7 @@ fn the_app_and_diagnostics_rows_from_android_do_what_they_say() {
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.l.settings_view.section = "Debug";
     f.settle();
-    assert!(!shows(&f, "Show decode time after streaming") && !shows(&f, "Latency benchmark") && !shows(&f, "Export latency CSV"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Post-stream decode summary") && !shows(&f, "Latency benchmark") && !shows(&f, "Export latency CSV"), "{:?}", f.drawn);
 }
 
 /// A game's own settings offer the PC's image enhancements as the PC's own settings do, and
@@ -338,8 +338,16 @@ fn a_games_settings_offer_the_rtx_enhancements_its_host_reports() {
     assert_eq!(rows(&mut f, Screen::AppSettings(id)), (false, false), "a host without them offers neither");
     info.capabilities = nightjar_policy::http::HostCapabilities::from_evidence(nightjar_policy::http::Evidence { nvidia_enhancements: rubylight_protocol::nvidia_enhance::ALL, ..Default::default() });
     f.hosts.list[0].info = Some(info);
-    for page in [Screen::HostSettings(id), Screen::AppSettings(id)] {
-        assert_eq!(rows(&mut f, page), (true, true), "{page:?} offers RTX HDR and RTX Video");
+    for page in [Screen::Settings, Screen::HostSettings(id), Screen::AppSettings(id)] {
+        if page == Screen::Settings {
+            f.l.go(Screen::Settings);
+            open_folds(&mut f);
+            in_section(&mut f, SETTINGS_SECTIONS[at]);
+            let keys = setting_keys(&mut f);
+            assert_eq!((keys.contains(&"rtx_hdr"), keys.contains(&"rtx_video")), (true, true), "Settings offers RTX HDR and RTX Video when a paired host supports them");
+        } else {
+            assert_eq!(rows(&mut f, page), (true, true), "{page:?} offers RTX HDR and RTX Video");
+        }
     }
 }
 
@@ -489,5 +497,5 @@ fn display_arrangement_shows_every_saved_pair_as_the_choice_that_streams_the_sam
         }
     }
     assert_eq!(display_choice_name((HostDisplay::HostDefault, true)), "Virtual display");
-    assert_eq!(display_choice_name((HostDisplay::HostDefault, false)), "The PC’s own setting");
+    assert_eq!(display_choice_name((HostDisplay::HostDefault, false)), "Use PC setting");
 }

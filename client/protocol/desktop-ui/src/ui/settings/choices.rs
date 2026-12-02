@@ -173,7 +173,7 @@ pub(in crate::ui) fn display_choice_name(choice: (HostDisplay, bool)) -> &'stati
 
 pub(in crate::ui) fn host_display_name(mode: HostDisplay) -> &'static str {
     match mode {
-        HostDisplay::HostDefault => en("The PC’s own setting"),
+        HostDisplay::HostDefault => en("Use PC setting"),
         HostDisplay::Exclusive => en("Virtual display only"),
         HostDisplay::ExtendedPrimary => en("Extend as primary"),
         HostDisplay::Extended => en("Extend"),
@@ -271,17 +271,17 @@ pub(super) fn scrolling_name(stick: crate::config::AnalogScrolling) -> &'static 
 pub(super) fn controllers_name(choice: Controllers) -> &'static str {
     match choice {
         Controllers::Off => en("Off"),
-        Controllers::OnePlayer => en("One player"),
-        Controllers::PlayerEach => en("A player each"),
+        Controllers::OnePlayer => en("Single player"),
+        Controllers::PlayerEach => en("Separate players"),
     }
 }
 
-/// "Lower bitrate" as the list says each choice (English; the caller translates).
+/// "Adaptive bitrate" as the list says each choice (English; the caller translates).
 pub(super) fn lower_bitrate_name(choice: LowerBitrate) -> &'static str {
     match choice {
-        LowerBitrate::Off => en("The PC decides"),
-        LowerBitrate::WhenFramesLost => en("Lower it sooner"),
-        LowerBitrate::Keep => en("Never: keep my bitrate"),
+        LowerBitrate::Off => en("PC default"),
+        LowerBitrate::WhenFramesLost => en("Aggressive"),
+        LowerBitrate::Keep => en("Off (fixed bitrate)"),
     }
 }
 
@@ -303,7 +303,7 @@ pub(super) fn system_keys_name(choice: SystemKeys) -> &'static str {
     }
 }
 
-/// "Keep streaming when the network changes" as the list says each choice (English; the caller
+/// "Seamless network roaming" as the list says each choice (English; the caller
 /// translates).
 pub(super) fn roaming_name(choice: Roaming) -> &'static str {
     match choice {
@@ -313,7 +313,7 @@ pub(super) fn roaming_name(choice: Roaming) -> &'static str {
     }
 }
 
-/// "Sharper colored text" is On while either of its two keys is on (`nightjar_policy::sharp_color`).
+/// "4:4:4 full color" is On while either of its two keys is on (`nightjar_policy::sharp_color`).
 pub(in crate::ui) fn sharp_color(s: &Settings) -> bool {
     s.prefer_yuv444 || s.experimental_packed_444
 }

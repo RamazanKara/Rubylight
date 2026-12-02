@@ -80,9 +80,19 @@ pub const IOCTL_SET_HARDWARE_CURSOR: u32 = ctl_code(0xB0D);
 /// returns to compositing the OS cursor into the swap chain. Input
 /// [`ClearHardwareCursorRequest`]. Present when the driver reports [`CAP_HARDWARE_CURSOR`].
 pub const IOCTL_CLEAR_HARDWARE_CURSOR: u32 = ctl_code(0xB0E);
+/// Open or replace an in-driver hardware encoder session on a monitor, mapping the host's
+/// unnamed AU shared-memory section and adopting its ready event on success. Input
+/// [`crate::encode::SetEncodeRequest`], output [`crate::encode::SetEncodeReply`]. Present
+/// when the driver reports [`CAP_IN_DRIVER_ENCODE`].
+pub const IOCTL_SET_ENCODE: u32 = ctl_code(0xB0F);
+/// Control an active in-driver encoder session (request keyframe, invalidate references,
+/// reconfigure bitrate, update HDR10 metadata, flush, reset, or generation-scoped close).
+/// Input [`crate::encode::EncodeCtlRequest`]. Present when the driver reports
+/// [`CAP_IN_DRIVER_ENCODE`].
+pub const IOCTL_ENCODE_CTL: u32 = ctl_code(0xB10);
 
 /// Every IOCTL this protocol defines, for the uniqueness test and the driver's dispatch.
-pub const ALL_IOCTLS: [u32; 15] = [
+pub const ALL_IOCTLS: [u32; 17] = [
     IOCTL_GET_INFO,
     IOCTL_ADD,
     IOCTL_REMOVE,
@@ -98,6 +108,8 @@ pub const ALL_IOCTLS: [u32; 15] = [
     IOCTL_SET_FENCE_RING,
     IOCTL_SET_HARDWARE_CURSOR,
     IOCTL_CLEAR_HARDWARE_CURSOR,
+    IOCTL_SET_ENCODE,
+    IOCTL_ENCODE_CTL,
 ];
 
 /// NTSTATUS values the driver completes requests with, and the Win32 error each becomes in
@@ -228,6 +240,11 @@ pub const CAP_FENCE_RING: u32 = 1 << 4;
 /// opt a monitor into hardware cursor separation via [`crate::cursor`]. Hosts talk to older
 /// drivers without this bit by leaving the OS cursor composited in the swap chain.
 pub const CAP_HARDWARE_CURSOR: u32 = 1 << 5;
+/// [`InfoReply::caps`]: [`IOCTL_SET_ENCODE`] and [`IOCTL_ENCODE_CTL`] encode acquired
+/// swap-chain surfaces directly inside `WUDFHost` and publish compressed access units over
+/// the shared AU section (`crate::encode::au`). Older drivers without this bit keep using
+/// the host-side frame ring (`idd-push`).
+pub const CAP_IN_DRIVER_ENCODE: u32 = 1 << 6;
 
 /// [`IOCTL_GET_INFO`] reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -519,6 +536,8 @@ pub const MONITOR_RING: u32 = 1 << 2;
 pub const MONITOR_RING_OPEN: u32 = 1 << 3;
 /// [`MonitorStatus::flags`]: hardware cursor separation is currently active on this monitor.
 pub const MONITOR_HARDWARE_CURSOR: u32 = 1 << 4;
+/// [`MonitorStatus::flags`]: an in-driver hardware encoder session is active on this monitor.
+pub const MONITOR_IN_DRIVER_ENCODE: u32 = 1 << 5;
 
 /// [`IOCTL_QUERY_MONITOR`] output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

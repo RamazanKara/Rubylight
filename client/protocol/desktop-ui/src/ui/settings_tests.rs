@@ -290,18 +290,18 @@ fn the_search_finds_rows_in_every_section_and_says_when_nothing_matches() {
     f.l.settings_view.query = "microphone".into();
     f.settle();
     // Rows behind a closed fold too.
-    for text in ["Results for “microphone”", "Audio", "Send microphone to the PC", "Echo cancellation", "Microphone gain", "Controller", "USB DualSense audio and haptics"] {
+    for text in ["Results for “microphone”", "Audio", "Microphone forwarding", "Echo cancellation", "Microphone gain", "Controller", "USB DualSense audio and haptics"] {
         assert!(shows(&f, text), "{text} is found: {:?}", f.drawn);
     }
-    assert!(!shows(&f, "Resolution") && !shows(&f, "Channels"), "rows without the word hide: {:?}", f.drawn);
+    assert!(!shows(&f, "Resolution") && !shows(&f, "Audio channels"), "rows without the word hide: {:?}", f.drawn);
     assert_eq!(fold_words(&f), None, "a search draws no fold");
     // A section's name finds its rows; every word must match somewhere.
     f.l.settings_view.query = "audio channels".into();
     f.settle();
-    assert!(shows(&f, "Channels") && !shows(&f, "Send microphone to the PC"), "{:?}", f.drawn);
+    assert!(shows(&f, "Audio channels") && !shows(&f, "Microphone forwarding"), "{:?}", f.drawn);
     f.l.settings_view.query = "zzzz".into();
     f.settle();
-    assert!(shows(&f, "No settings match “zzzz”") && !shows(&f, "Channels"), "{:?}", f.drawn);
+    assert!(shows(&f, "No settings match “zzzz”") && !shows(&f, "Audio channels"), "{:?}", f.drawn);
     click_text(&mut f, "Clear search");
     assert!(f.l.settings_view.query.is_empty() && shows(&f, "Resolution"), "Clear search goes back to the section: {:?}", f.drawn);
 }
@@ -345,9 +345,9 @@ fn ctrl_f_reaches_the_search_and_escape_leaves_it_before_the_page() {
 #[test]
 fn a_section_opens_from_its_entry_by_mouse_and_by_controller() {
     let mut f = settings_with(Settings::default());
-    assert!(shows(&f, "Resolution") && !shows(&f, "Channels"));
+    assert!(shows(&f, "Resolution") && !shows(&f, "Audio channels"));
     click_text(&mut f, "Audio");
-    assert!(shows(&f, "Channels") && !shows(&f, "Resolution"), "{:?}", f.drawn);
+    assert!(shows(&f, "Audio channels") && !shows(&f, "Resolution"), "{:?}", f.drawn);
     // The D-pad: from the rows left to the list, down to Streaming, A opens it.
     f.l.go(Screen::Settings);
     f.l.settings_view.section = "Video";
@@ -363,7 +363,7 @@ fn a_section_opens_from_its_entry_by_mouse_and_by_controller() {
     f.l.settings_view.query = "bitrate".into();
     f.settle();
     click_text(&mut f, "Audio");
-    assert!(f.l.settings_view.query.is_empty() && shows(&f, "Channels"), "{:?}", f.drawn);
+    assert!(f.l.settings_view.query.is_empty() && shows(&f, "Audio channels"), "{:?}", f.drawn);
 }
 
 /// Each section shows its main rows (Android's `settings_tiers.xml`), then one row that says how
@@ -374,10 +374,10 @@ fn a_sections_fold_counts_its_rows_and_opens_and_closes() {
     let video = SETTINGS_SECTIONS.iter().position(|s| *s == "Video").unwrap();
     assert_eq!(f.l.settings_view.more, [false; crate::ui::settings::SECTION_COUNT]);
     assert!(f.l.settings_view.drawn.iter().all(|(_, folded)| !folded), "only main rows: {:?}", f.l.settings_view.drawn);
-    assert!(!shows(&f, "Sharper colored text"), "{:?}", f.drawn);
+    assert!(!shows(&f, "4:4:4 full color"), "{:?}", f.drawn);
     let more = fold_words(&f).expect("Video has a fold");
     click_text(&mut f, &more);
-    assert!(f.l.settings_view.more[video] && shows(&f, "Fewer Video settings") && shows(&f, "Sharper colored text"), "{:?}", f.drawn);
+    assert!(f.l.settings_view.more[video] && shows(&f, "Fewer Video settings") && shows(&f, "4:4:4 full color"), "{:?}", f.drawn);
     let drawn = f.l.settings_view.drawn.clone();
     let folded = drawn.iter().filter(|(_, folded)| *folded).count();
     assert_eq!(more, format!("More Video settings ({folded})"), "the count is the rows it opens: {drawn:?}");
@@ -385,14 +385,14 @@ fn a_sections_fold_counts_its_rows_and_opens_and_closes() {
     assert!(drawn[first..].iter().all(|(_, folded)| *folded), "the main rows come first: {drawn:?}");
     // A fold is the section's own: Audio's stays closed.
     click_text(&mut f, "Audio");
-    assert!(shows(&f, "Channels") && !shows(&f, "Mute audio") && fold_words(&f).is_some_and(|w| w.starts_with("More Audio settings")), "{:?}", f.drawn);
+    assert!(shows(&f, "Audio channels") && !shows(&f, "Mute audio") && fold_words(&f).is_some_and(|w| w.starts_with("More Audio settings")), "{:?}", f.drawn);
     click_text(&mut f, "Video");
     click_text(&mut f, "Fewer Video settings");
-    assert!(!f.l.settings_view.more[video] && !shows(&f, "Sharper colored text"), "{:?}", f.drawn);
+    assert!(!f.l.settings_view.more[video] && !shows(&f, "4:4:4 full color"), "{:?}", f.drawn);
     // The search finds a folded row, and draws no fold.
     f.l.settings_view.query = "colored text".into();
     f.settle();
-    assert!(shows(&f, "Sharper colored text") && fold_words(&f).is_none(), "{:?}", f.drawn);
+    assert!(shows(&f, "4:4:4 full color") && fold_words(&f).is_none(), "{:?}", f.drawn);
 }
 
 /// A row shows its label and value; its one-line hint comes while the pointer is over it or focus
@@ -400,8 +400,8 @@ fn a_sections_fold_counts_its_rows_and_opens_and_closes() {
 #[test]
 fn a_rows_hint_shows_on_hover_and_focus_only() {
     let mut f = settings_with(Settings::default());
-    let (size_hint, rate_hint) = ("The picture size the PC sends. Higher is sharper and needs more network and decoding power; lower it if the stream stutters.",
-        "Frames per second (FPS). Higher looks smoother and needs a faster network and more decoding power; lower it if the stream stutters.");
+    let (size_hint, rate_hint) = ("Video resolution sent by the PC. Higher looks sharper but needs more bandwidth and decoding power.",
+        "Stream frame rate (FPS). Higher looks smoother but needs more bandwidth and decoding power.");
     // Resolution has focus on arrival.
     assert!(shows(&f, size_hint) && !shows(&f, rate_hint), "{:?}", f.drawn);
     let y = |f: &Frames, text: &str| f.placed.iter().find(|(t, ..)| t == text).unwrap_or_else(|| panic!("{text}")).1.top();
@@ -413,7 +413,7 @@ fn a_rows_hint_shows_on_hover_and_focus_only() {
     assert!(y(&f, "HDR") >= below - 0.5, "the rows below never move up");
     // Under the pointer no row changes size, however narrow the room: the hint keeps one line,
     // cut (its whole text is the tooltip), and the rows below stay where they are.
-    f.size = vec2(980.0, 4000.0);
+    f.size = vec2(740.0, 4000.0);
     f.settle();
     let below = y(&f, "HDR");
     let rate = f.placed.iter().find(|(t, ..)| t == "Frame rate").expect("the row").1;
@@ -448,7 +448,7 @@ fn the_focused_rows_hint_is_drawn_whole_at_1280_by_800() {
     f.l.input_source = crate::input_source::InputSource::Keyboard;
     f.size = vec2(1280.0, 800.0);
     f.settle();
-    let size_hint = "The picture size the PC sends. Higher is sharper and needs more network and decoding power; lower it if the stream stutters.";
+    let size_hint = "Video resolution sent by the PC. Higher looks sharper but needs more bandwidth and decoding power.";
     assert!(shows(&f, size_hint), "Resolution has focus on arrival: {:?}", f.drawn);
     assert!(!hint_elided(&f, size_hint));
     let hint = f.placed.iter().find(|(t, ..)| t == size_hint).unwrap().1;
@@ -537,7 +537,7 @@ fn a_section_without_matches_shows_no_count_and_opens_from_its_entry() {
     assert_eq!(counts, expected, "only the sections with matches show a count");
     click_text(&mut f, "Display & image");
     assert!(f.l.settings_view.query.is_empty() && f.l.settings_view.section == "Display & image", "{:?}", f.l.settings_view.query);
-    assert!(shows(&f, "Video size") && !shows(&f, "Automatic bitrate"), "{:?}", f.drawn);
+    assert!(shows(&f, "Video scaling") && !shows(&f, "Automatic bitrate"), "{:?}", f.drawn);
 }
 
 /// Profiles sit above the sections, a page of their own as on Android; a PC's settings have none.

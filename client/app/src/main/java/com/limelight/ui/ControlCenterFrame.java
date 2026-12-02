@@ -239,10 +239,10 @@ final class ControlCenterFrame extends ViewGroup implements NestedScrollingParen
 
     // Whether the finger's move became the sheet's drag or the page's swipe.
     private boolean claims(MotionEvent event) {
-        if (!sheet || downOutside || dragging || swiping) return dragging || swiping;
+        if (downOutside || dragging || swiping) return dragging || swiping;
         float dx = event.getX() - downX, dy = event.getY() - downY;
         // A drag that starts in the page is the page's own scroll, which hands over what it cannot use (onNestedScroll).
-        if (!downInPage && dy > slop && Math.abs(dy) > Math.abs(dx)) {
+        if (sheet && !downInPage && dy > slop && Math.abs(dy) > Math.abs(dx)) {
             dragging = true;
             lastY = event.getY();
         } else if (downOnPage && Math.abs(dx) > slop * 2 && Math.abs(dx) > Math.abs(dy) * 2) {

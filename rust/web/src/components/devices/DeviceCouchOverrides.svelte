@@ -23,7 +23,7 @@
   <Field
     label="Couch menu"
     id="{uid}-couch"
-    hint="The menu the PC draws over this device's stream, in place of Couch menu in Settings. Choose Off for a device whose games use the buttons that open it."
+    hint="On-screen overlay menu rendered by this PC over this device's stream. Choose Off if its games use the trigger buttons."
   >
     <select id="{uid}-couch" class="select" bind:value={draft.couch.couch_menu}>
       <option value="">Use the host setting</option>
@@ -32,9 +32,9 @@
     </select>
   </Field>
   <Field
-    label="Open the couch menu with"
+    label="Couch menu triggers"
     id="{uid}-couch-open"
-    hint="The ways to open it on this device, in place of the host's. Leave it on Use the host setting unless this device needs its own."
+    hint="Inputs that can open the couch menu on this device."
     error={openWithUnknown ? `“${draft.couch.couch_menu_open_with}” is not a choice, so the host ignores it. Choose one.` : undefined}
   >
     <select id="{uid}-couch-open" class="select" bind:value={draft.couch.couch_menu_open_with}>
@@ -48,9 +48,9 @@
     </select>
   </Field>
   <Field
-    label="Controller chord"
+    label="Controller shortcut"
     id="{uid}-couch-chord"
-    hint="The buttons held together on one controller, joined with +, such as l3+r3 or select. Leave it empty to use the host's."
+    hint="Buttons to hold together to open the couch menu, joined with + (for example, l3+r3 or select). Leave empty to use the host setting."
   >
     <input
       id="{uid}-couch-chord"
@@ -62,9 +62,9 @@
     />
   </Field>
   <Field
-    label="Controller chord hold"
+    label="Controller hold duration"
     id="{uid}-couch-hold"
-    hint="How long the chord is held before the menu opens, 300 to 3000 ms. Leave it empty to use the host setting."
+    hint="How long to hold the controller shortcut before opening the couch menu (300 to 3000 ms). Leave empty to use the host setting."
     error={holdInvalid ? 'Enter a whole number from 300 to 3000, or leave it empty.' : undefined}
   >
     <input
@@ -78,9 +78,9 @@
     />
   </Field>
   <Field
-    label="Corner hold"
+    label="Corner hold duration"
     id="{uid}-couch-corner"
-    hint="How long a touch, pen or mouse button holds the top-left corner before the menu opens, 500 to 3000 ms. Leave it empty to use the host setting."
+    hint="How long to hold the top-left corner with touch, pen, or mouse before opening the couch menu (500 to 3000 ms). Leave empty to use the host setting."
     error={cornerInvalid ? 'Enter a whole number from 500 to 3000, or leave it empty.' : undefined}
   >
     <input
@@ -94,9 +94,9 @@
     />
   </Field>
   <Field
-    label="Keyboard chord"
+    label="Keyboard shortcut"
     id="{uid}-couch-keys"
-    hint="The keys that open the menu from this device's keyboard, in place of the host's."
+    hint="Keyboard combination that opens the couch menu from this device."
     error={chordUnknown ? `“${draft.couch.couch_menu_keyboard_chord}” is not a choice, so the host ignores it. Choose one.` : undefined}
   >
     <select id="{uid}-couch-keys" class="select" bind:value={draft.couch.couch_menu_keyboard_chord}>

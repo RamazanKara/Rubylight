@@ -5,11 +5,18 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <VideoToolbox/VideoToolbox.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
-typedef void (*NJVTOutputCallback)(void *ctx, void *pixel_buffer, uint64_t pts_us, int32_t status);
+typedef void (*NJVTOutputCallback)(
+    void *ctx,
+    void *pixel_buffer,
+    uint64_t pts_us,
+    int32_t status,
+    uint32_t info_flags
+);
 
 @interface NJVTSession : NSObject {
 @public
@@ -45,7 +52,6 @@ static void nj_vt_output_trampoline(
     CMTime presentationDuration
 ) {
     (void)sourceFrameRefCon;
-    (void)infoFlags;
     (void)presentationDuration;
     NJVTSession *s = (__bridge NJVTSession *)decompressionOutputRefCon;
     if (!s || !s->callback) {
@@ -60,9 +66,9 @@ static void nj_vt_output_trampoline(
     }
     if (status == noErr && imageBuffer != NULL) {
         CFRetain(imageBuffer);
-        s->callback(s->callbackCtx, (void *)imageBuffer, pts_us, 0);
+        s->callback(s->callbackCtx, (void *)imageBuffer, pts_us, 0, (uint32_t)infoFlags);
     } else {
-        s->callback(s->callbackCtx, NULL, pts_us, (int32_t)status);
+        s->callback(s->callbackCtx, NULL, pts_us, (int32_t)status, (uint32_t)infoFlags);
     }
 }
 
@@ -314,6 +320,113 @@ int32_t nj_vt_decode(void *session, const uint8_t *data, size_t len, uint64_t pt
         status = VTDecompressionSessionDecodeFrame(s->session, sample, flags, NULL, &outFlags);
         CFRelease(sample);
         return (int32_t)status;
+    }
+}
+
+void *nj_vt_retain_pixel_buffer(void *pixel_buffer) {
+    if (pixel_buffer) {
+        CFRetain((CFTypeRef)pixel_buffer);
+    }
+    return pixel_buffer;
+}
+
+void nj_vt_pixel_buffer_size(void *pixel_buffer, int32_t *width, int32_t *height) {
+    if (!pixel_buffer || !width || !height) {
+        return;
+    }
+    *width = (int32_t)CVPixelBufferGetWidth((CVPixelBufferRef)pixel_buffer);
+    *height = (int32_t)CVPixelBufferGetHeight((CVPixelBufferRef)pixel_buffer);
+}
+
+void nj_vt_pixel_buffer_clean_rect(void *pixel_buffer, int32_t *width, int32_t *height) {
+    if (!pixel_buffer || !width || !height) {
+        return;
+    }
+    CGRect clean = CVImageBufferGetCleanRect((CVImageBufferRef)pixel_buffer);
+    *width = (int32_t)lround(clean.size.width);
+    *height = (int32_t)lround(clean.size.height);
+}
+
+void nj_vt_pixel_buffer_color(
+    void *pixel_buffer,
+    int32_t *color_space,
+    int32_t *color_range,
+    int32_t *color_trc,
+    int32_t *ten_bit
+) {
+    if (!pixel_buffer || !color_space || !color_range || !color_trc || !ten_bit) {
+        return;
+    }
+    CVPixelBufferRef pb = (CVPixelBufferRef)pixel_buffer;
+    *color_space = 0;
+    *color_range = 0;
+    *color_trc = 0;
+    *ten_bit = -1;
+
+    CFTypeRef matrix = CVBufferCopyAttachment(pb, kCVImageBufferYCbCrMatrixKey, NULL);
+    if (matrix) {
+        if (CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_2020)) {
+            *color_space = 9;
+        } else if (CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4)) {
+            *color_space = 5;
+        } else if (CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)) {
+            *color_space = 1;
+        }
+        CFRelease(matrix);
+    }
+    if (*color_space == 0) {
+        CFTypeRef primaries = CVBufferCopyAttachment(pb, kCVImageBufferColorPrimariesKey, NULL);
+        if (primaries) {
+            if (CFEqual(primaries, kCVImageBufferColorPrimaries_ITU_R_2020)) {
+                *color_space = 9;
+            } else if (CFEqual(primaries, kCVImageBufferColorPrimaries_SMPTE_C)
+                || CFEqual(primaries, kCVImageBufferColorPrimaries_EBU_3213)) {
+                *color_space = 5;
+            } else if (CFEqual(primaries, kCVImageBufferColorPrimaries_ITU_R_709_2)) {
+                *color_space = 1;
+            }
+            CFRelease(primaries);
+        }
+    }
+
+    CFTypeRef transfer = CVBufferCopyAttachment(pb, kCVImageBufferTransferFunctionKey, NULL);
+    if (transfer) {
+        if (CFEqual(transfer, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ)) {
+            *color_trc = 16;
+        } else if (CFEqual(transfer, kCVImageBufferTransferFunction_ITU_R_2100_HLG)) {
+            *color_trc = 18;
+        } else if (CFEqual(transfer, kCVImageBufferTransferFunction_sRGB)) {
+            *color_trc = 13;
+        } else if (CFEqual(transfer, kCVImageBufferTransferFunction_ITU_R_709_2)) {
+            *color_trc = 1;
+        }
+        CFRelease(transfer);
+    }
+
+    uint32_t fmt = (uint32_t)CVPixelBufferGetPixelFormatType(pb);
+    switch (fmt) {
+        case 0x34323066u: // '420f'
+        case 0x34343466u: // '444f'
+            *color_range = 2;
+            *ten_bit = 0;
+            break;
+        case 0x34323076u: // '420v'
+        case 0x34343476u: // '444v'
+            *color_range = 1;
+            *ten_bit = 0;
+            break;
+        case 0x78663230u: // 'xf20'
+        case 0x78663434u: // 'xf44'
+            *color_range = 2;
+            *ten_bit = 1;
+            break;
+        case 0x78343230u: // 'x420'
+        case 0x78343434u: // 'x444'
+            *color_range = 1;
+            *ten_bit = 1;
+            break;
+        default:
+            break;
     }
 }
 

@@ -208,6 +208,15 @@ public final class GameTouchControls extends FrameLayout {
     }
     public boolean isEditing() { return editing; }
 
+    /** Leaves move/edit mode, saving moved positions when {@code save} is true. */
+    public void finishEditing(boolean save) {
+        if (!editing) return;
+        editing = false;
+        if (save) layout.save(activity, profile);
+        rebuild();
+        editingChanged(true);
+    }
+
     /** The visible game buttons, in the coordinates of {@code parent}, for overlays to keep clear of. */
     public void collectVisibleBounds(View parent, List<android.graphics.Rect> out) {
         if (getVisibility() != VISIBLE) return;

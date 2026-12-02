@@ -987,13 +987,15 @@ fn desired_sink_name(config: &Config, host_audio: bool) -> &str {
 
 /// Picks `(selected, default, managed_virtual)` for `Route::acquire`.
 /// When `host_audio` is true, `virtual_sink` is ignored so sound stays on the
-/// PC's speakers (`audio_sink` or the Windows default playback endpoint) with
-/// `managed_virtual = false`.
+/// PC's speakers (`audio_sink`, or the Windows default playback endpoint — falling
+/// back to a physical speaker if Windows was left on a host-owned virtual sink)
+/// with `managed_virtual = false`.
 fn select_acquire_sink<'a>(
     available: &'a [Endpoint],
     config: &Config,
     host_audio: bool,
     capture_only: bool,
+    before: &[Option<String>; 3],
 ) -> Result<(&'a Endpoint, &'a Endpoint, bool)> {
     let default = select_fallback_default(available).context("no default playback endpoint")?;
     if capture_only {
@@ -1005,7 +1007,16 @@ fn select_acquire_sink<'a>(
     if host_audio {
         let configured = config.get("audio_sink", "");
         let selected = if configured.is_empty() {
-            default
+            if default.virtual_sink
+                || butterpollo_media_policy::audio_defaults::host_owned(
+                    &default.name,
+                    &default.adapter,
+                )
+            {
+                select_physical_speaker(available, before).unwrap_or(default)
+            } else {
+                default
+            }
         } else {
             find(available, configured).context("configured audio sink is unavailable")?
         };
@@ -1143,11 +1154,17 @@ impl Route {
         // back before it cleared its state, so endpoints and defaults are always
         // the user's.
         let pending = pending(directory);
-        let (before, all) = {
+        let (current_defaults, before, all) = {
             let install = STEAM_INSTALL.lock().unwrap();
             let all = all_endpoints();
-            let before = snapshot_defaults(defaults()?, pending.as_ref(), &all, install.as_ref());
-            (before, all)
+            let current_defaults = defaults()?;
+            let before = snapshot_defaults(
+                current_defaults.clone(),
+                pending.as_ref(),
+                &all,
+                install.as_ref(),
+            );
+            (current_defaults, before, all)
         };
         let owned = |id: &str| host_owned(&all, id);
         let capture_before = if microphone_owns_recording(directory) {
@@ -1167,7 +1184,7 @@ impl Route {
         }
         let requested_sink = desired_sink_name(config, host_audio).to_owned();
         let (selected, default, managed_virtual) =
-            select_acquire_sink(&available, config, host_audio, capture_only)?;
+            select_acquire_sink(&available, config, host_audio, capture_only, &before)?;
         let mut journal = Journal {
             before,
             applied: if capture_only {
@@ -1240,10 +1257,13 @@ impl Route {
                 }
             }
             if !capture_only
-                && journal
-                    .before
+                && (current_defaults
                     .iter()
                     .any(|id| id.as_deref() != Some(&selected.id))
+                    || journal
+                        .before
+                        .iter()
+                        .any(|id| id.as_deref() != Some(&selected.id)))
             {
                 save(directory, &journal)?;
                 hooks::mark_audio(true)?;

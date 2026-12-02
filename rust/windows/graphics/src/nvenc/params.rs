@@ -92,6 +92,246 @@ pub(super) fn buffer_format(config: &Negotiated) -> NV_ENC_BUFFER_FORMAT {
     }
 }
 
+/// Direct packed-RGB NVENC input format when the hardware encoder accepts desktop RGB
+/// directly without a colour-conversion shader pass (`nvEncodeAPI.h:395,411`):
+/// - 8-bit SDR (`DXGI_FORMAT_B8G8R8A8_UNORM`) -> `NV_ENC_BUFFER_FORMAT_ARGB` (`0x01000000`)
+/// - 10-bit 4:4:4 (`DXGI_FORMAT_R10G10B10A2_UNORM`) -> `NV_ENC_BUFFER_FORMAT_ABGR10` (`0x20000000`)
+#[cfg(test)]
+pub(super) fn direct_rgb_buffer_format(config: &Negotiated) -> Option<NV_ENC_BUFFER_FORMAT> {
+    match (config.yuv444, config.ten_bit(), config.hdr) {
+        (_, false, false) => Some(_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ARGB),
+        (true, true, false) => Some(_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ABGR10),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_rgb_formats_match_nvenc_sdk_13_header() {
+        let sdr = Negotiated {
+            codec: 1,
+            hdr: false,
+            sdr_10bit: false,
+            yuv444: false,
+            ..Negotiated::default()
+        };
+        assert_eq!(
+            direct_rgb_buffer_format(&sdr),
+            Some(_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ARGB)
+        );
+        assert_eq!(_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ARGB, 0x0100_0000);
+
+        let sdr_10_444 = Negotiated {
+            yuv444: true,
+            sdr_10bit: true,
+            ..sdr
+        };
+        assert_eq!(
+            direct_rgb_buffer_format(&sdr_10_444),
+            Some(_NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ABGR10)
+        );
+        assert_eq!(
+            _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ABGR10,
+            0x2000_0000
+        );
+
+        let hdr = Negotiated { hdr: true, ..sdr };
+        assert_eq!(direct_rgb_buffer_format(&hdr), None);
+    }
+
+    #[test]
+    fn in_driver_nvenc_abi_matches_sdk_13_header() {
+        use rubylight_vdisplay_proto::encode::nvenc_abi as abi;
+        use std::mem::{align_of, offset_of, size_of};
+
+        let same_guid = |a: abi::Guid, b: GUID| {
+            assert_eq!(a.data1, b.Data1);
+            assert_eq!(a.data2, b.Data2);
+            assert_eq!(a.data3, b.Data3);
+            assert_eq!(a.data4, b.Data4);
+        };
+        same_guid(abi::CODEC_H264_GUID, NV_ENC_CODEC_H264_GUID);
+        same_guid(abi::CODEC_HEVC_GUID, NV_ENC_CODEC_HEVC_GUID);
+        same_guid(abi::CODEC_AV1_GUID, NV_ENC_CODEC_AV1_GUID);
+        same_guid(abi::H264_PROFILE_HIGH_GUID, NV_ENC_H264_PROFILE_HIGH_GUID);
+        same_guid(
+            abi::H264_PROFILE_HIGH_444_GUID,
+            NV_ENC_H264_PROFILE_HIGH_444_GUID,
+        );
+        same_guid(abi::HEVC_PROFILE_MAIN_GUID, NV_ENC_HEVC_PROFILE_MAIN_GUID);
+        same_guid(
+            abi::HEVC_PROFILE_MAIN10_GUID,
+            NV_ENC_HEVC_PROFILE_MAIN10_GUID,
+        );
+        same_guid(abi::HEVC_PROFILE_FREXT_GUID, NV_ENC_HEVC_PROFILE_FREXT_GUID);
+        same_guid(abi::AV1_PROFILE_MAIN_GUID, NV_ENC_AV1_PROFILE_MAIN_GUID);
+        same_guid(abi::PRESET_P1_GUID, NV_ENC_PRESET_P1_GUID);
+        same_guid(abi::PRESET_P2_GUID, NV_ENC_PRESET_P2_GUID);
+        same_guid(abi::PRESET_P3_GUID, NV_ENC_PRESET_P3_GUID);
+        same_guid(abi::PRESET_P4_GUID, NV_ENC_PRESET_P4_GUID);
+
+        assert_eq!(
+            abi::NV_ENC_BUFFER_FORMAT_ARGB,
+            _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ARGB
+        );
+        assert_eq!(
+            abi::NV_ENC_BUFFER_FORMAT_ABGR10,
+            _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_ABGR10
+        );
+        assert_eq!(
+            abi::NV_ENC_CAPS_WIDTH_MAX,
+            _NV_ENC_CAPS_NV_ENC_CAPS_WIDTH_MAX
+        );
+        assert_eq!(
+            abi::NV_ENC_CAPS_HEIGHT_MAX,
+            _NV_ENC_CAPS_NV_ENC_CAPS_HEIGHT_MAX
+        );
+        assert_eq!(
+            abi::NV_ENC_CAPS_SUPPORT_10BIT_ENCODE,
+            _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_10BIT_ENCODE
+        );
+        assert_eq!(
+            abi::NV_ENC_CAPS_SUPPORT_YUV444_ENCODE,
+            _NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_YUV444_ENCODE
+        );
+        assert_eq!(
+            abi::NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT,
+            _NV_ENC_CAPS_NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT
+        );
+
+        // Exact struct sizes & alignments against bindgen'd nvEncodeAPI.h.
+        macro_rules! check_layout {
+            ($a:ty, $b:ty) => {
+                assert_eq!(size_of::<$a>(), size_of::<$b>(), stringify!($a));
+                assert_eq!(align_of::<$a>(), align_of::<$b>(), stringify!($a));
+            };
+        }
+        check_layout!(abi::NvEncodeApiFunctionList, NV_ENCODE_API_FUNCTION_LIST);
+        check_layout!(
+            abi::NvEncOpenSessionExParams,
+            NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS
+        );
+        check_layout!(abi::NvEncCapsParam, NV_ENC_CAPS_PARAM);
+        check_layout!(abi::NvEncEventParams, NV_ENC_EVENT_PARAMS);
+        check_layout!(abi::NvEncRegisterResource, NV_ENC_REGISTER_RESOURCE);
+        check_layout!(abi::NvEncMapInputResource, NV_ENC_MAP_INPUT_RESOURCE);
+        check_layout!(
+            abi::NvEncCreateBitstreamBuffer,
+            NV_ENC_CREATE_BITSTREAM_BUFFER
+        );
+        check_layout!(abi::NvEncPresetConfig, NV_ENC_PRESET_CONFIG);
+        check_layout!(abi::NvEncConfig, NV_ENC_CONFIG);
+        check_layout!(abi::NvEncInitializeParams, NV_ENC_INITIALIZE_PARAMS);
+        check_layout!(abi::NvEncPicParams, NV_ENC_PIC_PARAMS);
+        check_layout!(abi::NvEncLockBitstream, NV_ENC_LOCK_BITSTREAM);
+        check_layout!(abi::NvEncReconfigureParams, NV_ENC_RECONFIGURE_PARAMS);
+
+        // Exact byte offsets inside the byte-backed union/bitfield structs.
+        use abi::offsets as o;
+        assert_eq!(o::PRESET_CFG, offset_of!(NV_ENC_PRESET_CONFIG, presetCfg));
+        assert_eq!(o::CFG_PROFILE_GUID, offset_of!(NV_ENC_CONFIG, profileGUID));
+        assert_eq!(o::CFG_GOP_LENGTH, offset_of!(NV_ENC_CONFIG, gopLength));
+        assert_eq!(
+            o::CFG_FRAME_INTERVAL_P,
+            offset_of!(NV_ENC_CONFIG, frameIntervalP)
+        );
+        assert_eq!(o::CFG_RC_PARAMS, offset_of!(NV_ENC_CONFIG, rcParams));
+        assert_eq!(
+            o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG, encodeCodecConfig)
+        );
+        assert_eq!(
+            o::RC_AVG_BITRATE - o::CFG_RC_PARAMS,
+            offset_of!(NV_ENC_RC_PARAMS, averageBitRate)
+        );
+        assert_eq!(
+            o::RC_VBV_SIZE - o::CFG_RC_PARAMS,
+            offset_of!(NV_ENC_RC_PARAMS, vbvBufferSize)
+        );
+        assert_eq!(
+            o::RC_BITFIELD1 - o::CFG_RC_PARAMS,
+            offset_of!(NV_ENC_RC_PARAMS, _bitfield_1)
+        );
+        assert_eq!(
+            o::H264_SLICE_MODE - o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG_H264, sliceMode)
+        );
+        assert_eq!(
+            o::H264_CHROMA_FORMAT_IDC - o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG_H264, chromaFormatIDC)
+        );
+        assert_eq!(
+            o::HEVC_SLICE_MODE - o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG_HEVC, sliceMode)
+        );
+        assert_eq!(
+            o::HEVC_OUTPUT_BIT_DEPTH - o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG_HEVC, outputBitDepth)
+        );
+        assert_eq!(
+            o::AV1_COLOR_RANGE - o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG_AV1, colorRange)
+        );
+        assert_eq!(
+            o::INIT_ENCODE_CONFIG,
+            offset_of!(NV_ENC_INITIALIZE_PARAMS, encodeConfig)
+        );
+        assert_eq!(
+            o::INIT_TUNING_INFO,
+            offset_of!(NV_ENC_INITIALIZE_PARAMS, tuningInfo)
+        );
+        assert_eq!(
+            o::INIT_BUFFER_FORMAT,
+            offset_of!(NV_ENC_INITIALIZE_PARAMS, bufferFormat)
+        );
+        assert_eq!(
+            o::PIC_OUTPUT_BITSTREAM,
+            offset_of!(NV_ENC_PIC_PARAMS, outputBitstream)
+        );
+        assert_eq!(o::PIC_BUFFER_FMT, offset_of!(NV_ENC_PIC_PARAMS, bufferFmt));
+        assert_eq!(
+            o::LOCK_SIZE_BYTES,
+            offset_of!(NV_ENC_LOCK_BITSTREAM, bitstreamSizeInBytes)
+        );
+        assert_eq!(
+            o::LOCK_BUFFER_PTR,
+            offset_of!(NV_ENC_LOCK_BITSTREAM, bitstreamBufferPtr)
+        );
+        assert_eq!(
+            o::LOCK_PIC_TYPE,
+            offset_of!(NV_ENC_LOCK_BITSTREAM, pictureType)
+        );
+        assert_eq!(
+            o::RECFG_INIT_PARAMS,
+            offset_of!(NV_ENC_RECONFIGURE_PARAMS, reInitEncodeParams)
+        );
+        assert_eq!(
+            o::RECFG_BITFIELD1,
+            offset_of!(NV_ENC_RECONFIGURE_PARAMS, _bitfield_1)
+        );
+
+        // API structure version macros match host `butterpollo_media_policy::nvenc::ApiVersion`.
+        for (a, h) in [
+            (abi::ApiVersion(13, 0), ApiVersion(13, 0)),
+            (abi::ApiVersion(12, 2), ApiVersion(12, 2)),
+            (abi::ApiVersion(12, 1), ApiVersion(12, 1)),
+            (abi::ApiVersion(12, 0), ApiVersion(12, 0)),
+            (abi::ApiVersion(11, 0), ApiVersion(11, 0)),
+        ] {
+            assert_eq!(a.packed(), h.packed());
+            assert_eq!(a.initialize(), h.initialize());
+            assert_eq!(a.config(), h.config());
+            assert_eq!(a.preset(), h.preset());
+            assert_eq!(a.reconfigure(), h.reconfigure());
+            assert_eq!(a.register_resource(), h.register());
+            assert_eq!(a.picture(), h.picture());
+        }
+    }
+}
+
 pub(super) fn vui(config: &Negotiated) -> NV_ENC_CONFIG_H264_VUI_PARAMETERS {
     let (primaries, transfer, matrix) = colors(config);
     NV_ENC_CONFIG_H264_VUI_PARAMETERS {

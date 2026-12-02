@@ -59,9 +59,12 @@
   const changed = $derived(Object.keys(pending).length > 0);
   const nameMissing = $derived(draft.name.trim() === '');
   const modeInvalid = $derived(!validDisplayMode(draft.display_mode));
+  let cascadeInvalid = $state(false);
+  let cascadeReset = $state(0);
+  const hasEdits = $derived(changed || cascadeInvalid);
 
   $effect(() => {
-    dirty = changed;
+    dirty = hasEdits;
   });
 
   // Custom permissions, or a granted Host control, Sleep PC or USB devices, open the section.
@@ -102,7 +105,7 @@
   $effect(() => {
     const latest = toDraft(client);
     untrack(() => {
-      if (!changed && Object.keys(changes(saved, latest)).length > 0) {
+      if (!hasEdits && Object.keys(changes(saved, latest)).length > 0) {
         saved = latest;
         draft = toDraft(client);
       }
@@ -125,6 +128,25 @@
 
   const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+  function loadHostConfig() {
+    hostConfigError = '';
+    foldersError = '';
+    api.config
+      .get()
+      .then((config) => {
+        hostConfig = config;
+        hostLayout = typeof config.virtual_display_layout === 'string' ? config.virtual_display_layout : '';
+        const read = readFolders(config.shared_folders);
+        sharedFolders = read.folders;
+        if (read.problem) foldersError = `The Shared folders setting can’t be read, so the PC shares no folder: ${read.problem}.`;
+      })
+      .catch((error: unknown) => {
+        hostConfigError = reason(error);
+        sharedFolders = [];
+        foldersError = `Could not read the shared folders: ${reason(error)}`;
+      });
+  }
+
   onMount(() => {
     api.displays
       .devices()
@@ -140,20 +162,7 @@
         profiles = [];
         profilesError = `Could not list color profiles: ${reason(error)}`;
       });
-    api.config
-      .get()
-      .then((config) => {
-        hostConfig = config;
-        hostLayout = typeof config.virtual_display_layout === 'string' ? config.virtual_display_layout : '';
-        const read = readFolders(config.shared_folders);
-        sharedFolders = read.folders;
-        if (read.problem) foldersError = `The Shared folders setting can’t be read, so the PC shares no folder: ${read.problem}.`;
-      })
-      .catch((error: unknown) => {
-        hostConfigError = reason(error);
-        sharedFolders = [];
-        foldersError = `Could not read the shared folders: ${reason(error)}`;
-      });
+    loadHostConfig();
   });
 
   const profileOptions = $derived.by(() => {
@@ -219,8 +228,6 @@
   const holdInvalid = $derived(!validCouchHold('couch_menu_hold_ms', draft.couch.couch_menu_hold_ms));
   const cornerInvalid = $derived(!validCouchHold('couch_menu_corner_hold_ms', draft.couch.couch_menu_corner_hold_ms));
   const couchInvalid = $derived(openWithUnknown || chordUnknown || holdInvalid || cornerInvalid);
-  let cascadeInvalid = $state(false);
-  let cascadeReset = $state(0);
   let couchOpen = $state(untrack(() => Object.values(draft.couch).some((value) => value !== '')));
   $effect(() => {
     if (couchInvalid) couchOpen = true;
@@ -334,6 +341,7 @@
         ]}
         skip={DEVICE_CASCADE_SKIP}
         hostError={hostConfigError}
+        onretry={loadHostConfig}
         bind:invalid={cascadeInvalid}
         onset={(key, value) => {
           if (value === undefined) delete draft.other_overrides[key];
@@ -350,7 +358,7 @@
       <Field
         label="Stream audio"
         id="{uid}-stream-audio"
-        hint="Send this PC's sound to this device, in place of Stream audio in Settings. Choose Off when this device is only used as an extra monitor."
+        hint="Send PC audio to this device instead of the global setting. Choose Off for video-only remote monitor streams."
       >
         <select id="{uid}-stream-audio" class="select" bind:value={draft.audio.stream_audio}>
           <option value="">Use the host setting</option>
@@ -359,9 +367,9 @@
         </select>
       </Field>
       <Field
-        label="Play audio on this PC too"
+        label="Keep PC audio playing"
         id="{uid}-play-audio-on-pc"
-        hint="Keep sound playing on this PC's speakers or AV receiver while streaming to this device instead of switching to virtual speakers, in place of Settings."
+        hint="Keep audio playing on this PC's speakers while streaming to this device instead of muting them with virtual speakers."
       >
         <select id="{uid}-play-audio-on-pc" class="select" bind:value={draft.audio.play_audio_on_pc}>
           <option value="">Use the host setting</option>
@@ -370,9 +378,9 @@
         </select>
       </Field>
       <Field
-        label="PCM and Dolby Digital audio"
+        label="Audio passthrough (PCM / Dolby)"
         id="{uid}-passthrough"
-        hint="Offer uncompressed PCM, Dolby Digital and Dolby Digital Plus to this device, in place of Settings. Other devices keep Opus."
+        hint="Allow this device to request uncompressed PCM, Dolby Digital, or Dolby Digital Plus instead of Opus."
       >
         <select id="{uid}-passthrough" class="select" bind:value={draft.audio.audio_passthrough}>
           <option value="">Use the host setting</option>
@@ -381,9 +389,9 @@
         </select>
       </Field>
       <Field
-        label="Audio device"
+        label="Audio output device"
         id="{uid}-audio-sink"
-        hint="The audio output captured for this device when sound stays on this PC or no virtual speakers exist, in place of Audio device in Settings."
+        hint="Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used."
         error={session.metadata?.audio_error ? `Could not list audio devices: ${session.metadata.audio_error}` : undefined}
       >
         <select id="{uid}-audio-sink" class="select" bind:value={draft.audio_sink}>
@@ -399,7 +407,7 @@
       <Field
         label="Night mode"
         id="{uid}-night"
-        hint="Evens out loud and quiet passages for this device, in place of Night mode in Settings. Leave it on Use the host setting unless this device needs its own."
+        hint="Reduces loud spikes and boosts quiet dialogue for this device."
       >
         <select id="{uid}-night" class="select" bind:value={draft.audio.audio_night_mode}>
           <option value="">Use the host setting</option>
@@ -410,7 +418,7 @@
       <Field
         label="Headphone surround"
         id="{uid}-surround"
-        hint="For a device that plays stereo, renders the PC's surround channels for headphones so sound keeps its direction, in place of Headphone surround in Settings. Leave it off for speakers."
+        hint="Converts PC surround sound into directional stereo audio for headphones on this device. Turn off for speakers."
       >
         <select id="{uid}-surround" class="select" bind:value={draft.audio.audio_headphone_surround}>
           <option value="">Use the host setting</option>
@@ -432,9 +440,9 @@
   <section>
     <div class="form-grid">
       <Field
-        label="Controller type"
+        label="Virtual controller type"
         id="{uid}-gamepad"
-        hint="The controller games see for this device's controllers, in place of the Controller type in Settings. Leave it on Use the host setting unless this device needs its own: Automatic goes by the controller the device reports, and Moonlight on a Nintendo Switch reports none, so choose Switch Pro for it."
+        hint="Controller model shown to games for this device. Choose Switch Pro for clients that do not report a controller type (such as Moonlight on Nintendo Switch)."
         error={gamepadUnknown ? `“${draft.gamepad}” is not a controller type, so the host ignores it. Choose one.` : undefined}
       >
         <select id="{uid}-gamepad" class="select" bind:value={draft.gamepad}>
@@ -457,7 +465,7 @@
       <Field
         label="Long-term reference frames"
         id="{uid}-ltr"
-        hint="AMD AMF: frames the encoder keeps so this device recovers from lost packets with a small frame instead of a keyframe (a full picture the stream restarts from). Leave it on Use the host setting; choose Off only for a device whose decoder freezes on them, so its picture stops."
+        hint="AMD AMF reference frames kept for fast packet-loss recovery instead of a full keyframe. Choose Off only if this device's decoder freezes."
         error={ltrUnknown ? `“${draft.ltr_frames}” is not a choice. Choose one.` : undefined}
       >
         <select id="{uid}-ltr" class="select" bind:value={draft.ltr_frames}>
@@ -480,7 +488,7 @@
       <Field
         label="Touch and pen click delay"
         id="{uid}-release-delay"
-        hint="How long a tap on this device's touch screen or pen holds its left-button release back, in milliseconds: 0 to 1000. Raise it if a game misses taps or reads them as a drag; leave it empty to use the host's 10."
+        hint="Delay (0 to 1000 ms) before releasing a touch or pen tap. Raise if a game misses taps; leave empty to use the host default (10 ms)."
         error={delayInvalid ? 'Enter a whole number from 0 to 1000, or leave it empty.' : undefined}
       >
         <input
@@ -518,8 +526,7 @@
       </Field>
     </div>
     <p class="note">
-      Settings you set for this device or for an app still win over the preset. An app can name its own preset, which
-      comes before this one.
+      Individual device or app settings override this preset. A per-app preset takes priority over this device preset.
     </p>
   </section>
   </details>
@@ -528,13 +535,11 @@
   <section>
     <Toggle
       label="Stream in the background"
-      hint="Lets this device play while someone keeps using the PC. The co-op helper runs its games in their own window, away from your monitors, and only their own sound streams. Controllers work; this device's keyboard, mouse, touch and clipboard are off."
+      hint="Runs games in the co-op helper window while someone uses the PC, sending game audio and controller input only. Keyboard, mouse, touch, and clipboard stay off."
       bind:checked={draft.background_stream}
     />
     <p class="note">
-      The co-op helper tells the game it has the focus, so the PC keeps its own. A game the co-op helper cannot run this
-      way, such as one with anti-cheat, is refused with the reason and never streams your monitors instead. Exclusive
-      fullscreen and Steam Input do not work this way.
+      Anti-cheat games, exclusive fullscreen, and Steam Input are not supported in background mode. Unsupported games are refused instead of streaming your monitors.
     </p>
   </section>
   </details>
@@ -545,7 +550,7 @@
       <Field
         label="Prefer 10-bit SDR"
         id="{uid}-sdr"
-        hint="When this device asks for HDR, it gets 10-bit SDR instead and the display stays in SDR: less banding, but no HDR picture. Needs HEVC or AV1."
+        hint="Sends 10-bit SDR instead of HDR when this device requests HDR (less banding, no HDR output). Requires HEVC or AV1."
       >
         <select id="{uid}-sdr" class="select" bind:value={draft.prefer_10bit_sdr}>
           <option value="">Use the host setting</option>
@@ -556,7 +561,7 @@
       <Field
         label="HDR color profile"
         id="{uid}-profile"
-        hint="A Windows color profile (ICC) applied to the display while this device streams in HDR. Choose one made for this device’s screen; leave it on None otherwise."
+        hint="Windows ICC color profile applied while this device streams in HDR. Choose one calibrated for this device’s screen."
         error={profilesError || undefined}
       >
         <select id="{uid}-profile" class="select" bind:value={draft.hdr_profile}>
@@ -593,11 +598,11 @@
 
   <footer>
     <Button type="submit" variant="primary" busy={saving} disabled={!changed || nameMissing || modeInvalid || delayInvalid || couchInvalid || cascadeInvalid || disabled}>Save</Button>
-    <Button disabled={!changed || saving} onclick={discard}>Discard</Button>
+    <Button disabled={!hasEdits || saving} onclick={discard}>Discard</Button>
     <span class="status muted">
       {#if savingEndsStream(client.connected, saved, draft)}
         Saving ends this device's current stream.
-      {:else if changed}
+      {:else if hasEdits}
         Unsaved changes
       {/if}
     </span>

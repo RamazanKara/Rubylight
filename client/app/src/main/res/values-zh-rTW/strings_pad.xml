@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">「Floating」以拇指落點作為搖桿中心，不必準確按到搖桿。如果比較喜歡對準畫出來的搖桿去按，請選「Fixed」。</string>
+    <string name="title_list_osc_stick_mode">螢幕搖桿模式</string>
+    <string name="summary_list_osc_stick_mode">浮動會將搖桿中心設於拇指觸碰的位置。固定則將搖桿錨定在單一位置。</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">拇指移動多遠後搖桿才會回應。如果拇指靜止放著時視角或角色仍會飄移，請調高；想要更精細的瞄準時調低。</string>
+    <string name="title_seekbar_osc_stick_deadzone">螢幕搖桿死區</string>
+    <string name="summary_seekbar_osc_stick_deadzone">搖桿中心附近會被忽略的拇指移動範圍。調高可防止誤飄移；調低可獲得更精準的瞄準。</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">連接控制器時隱藏螢幕控制項</string>
-    <string name="summary_osc_auto_hide">拿起手把時讓出螢幕空間，中斷連線後再把控制項帶回。除非你同時使用觸控與手把，否則請保持開啟。</string>
+    <string name="title_osc_auto_hide">自動隱藏螢幕控制</string>
+    <string name="summary_osc_auto_hide">連接實體控制器時自動隱藏觸控控制，中斷連線時自動重新顯示。</string>
     <string name="pad_edit_preset">預設</string>
     <string name="pad_edit_glyphs">按鍵圖示</string>
     <string name="pad_pointer_touchpad">指標觸控板</string>

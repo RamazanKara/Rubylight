@@ -3,15 +3,15 @@
     <string name="stream_touch_off_help">Le tactile est désactivé. Balayez vers l’arrière ou appuyez sur Retour pour ouvrir le Centre de contrôle.</string>
     <string name="title_local_cursor_speed">Vitesse du curseur local</string>
     <string name="title_trackpad_acceleration">Accélération du pavé tactile</string>
-    <string name="summary_trackpad_acceleration">Un mouvement lent du doigt vise avec précision et les balayages rapides vont plus loin. Laisse-la activée sauf si tu préfères que le pointeur suive ton doigt au plus près ; les modes « Pavé tactile » et « Curseur local » l’appliquent à partir du prochain stream.</string>
+    <string name="summary_trackpad_acceleration">Les glissements lents visent avec précision tandis que les glissements rapides vont plus loin. Désactivez pour un mouvement 1:1 ; appliqué au prochain flux.</string>
     <string-array name="trackpad_acceleration_curve_names">
         <item>@string/settings_choice_off</item>
         <item>Douce</item>
         <item>Moyenne</item>
         <item>Forte</item>
     </string-array>
-    <string name="title_trackpad_momentum">Glisser après un mouvement rapide</string>
-    <string name="summary_trackpad_momentum">Après un geste vif, le pointeur continue sur sa lancée puis ralentit ; toucher l’écran l’arrête aussitôt. Modes tactiles « Pavé tactile » et « Curseur local ».</string>
+    <string name="title_trackpad_momentum">Inertie de glissement du pavé tactile</string>
+    <string name="summary_trackpad_momentum">Laisse le curseur glisser brièvement après un geste rapide ; retouchez l’écran pour l’arrêter net. S’applique à Pavé tactile et Curseur local.</string>
     <string-array name="trackpad_momentum_glide_names">
         <item>@string/settings_choice_off</item>
         <item>Courte</item>
@@ -19,7 +19,7 @@
         <item>Longue</item>
     </string-array>
     <string name="title_trackpad_area">Zone du pavé tactile</string>
-    <string name="summary_trackpad_area">La partie de l’écran où les gestes de « Pavé tactile » et « Curseur local » peuvent commencer ; les appuis qui commencent ailleurs sont ignorés. Choisissez une moitié pour poser un pouce de l’autre côté.</string>
+    <string name="summary_trackpad_area">Zone de l’écran réagissant aux gestes Pavé tactile et Curseur local. Choisissez une moitié pour poser librement l’autre pouce.</string>
     <string-array name="trackpad_area_names">
         <item>Plein écran</item>
         <item>Moitié droite</item>
@@ -28,7 +28,7 @@
         <item>Moitié supérieure</item>
     </string-array>
     <string name="title_three_finger_tap">Appui à trois doigts</string>
-    <string name="summary_three_finger_tap">Ce que fait un appui rapide à trois doigts. « Clavier système » est celui d’Android ; « Clavier PC » a les touches F, Ctrl et Win ; « Clavier et souris » est un panneau avec des touches et un pavé tactile.</string>
+    <string name="summary_three_finger_tap">Action d’un appui rapide à trois doigts : Clavier Android, Clavier PC (avec touches F/Ctrl/Win), Panneau clavier et souris, Clic central ou Désactivé.</string>
     <string-array name="three_finger_tap_names">
         <item>@string/desktop_controls_system_keyboard</item>
         <item>Clic du milieu</item>
@@ -38,11 +38,11 @@
     </string-array>
     <string name="stream_cursor_shape_rejected">Nightjar ne peut pas dessiner la forme du curseur du PC et affiche la flèche par défaut.</string>
     <string name="title_four_finger_tap">Appui à quatre doigts</string>
-    <string name="summary_four_finger_tap">Ce que fait un appui rapide à quatre doigts. « Clavier système » est celui d’Android ; « Clavier PC » a les touches F, Ctrl et Win ; « Clavier et souris » est un panneau avec des touches et un pavé tactile.</string>
-    <string name="title_multi_touch_finger_taps">Appuis à plusieurs doigts en Multitouch</string>
-    <string name="title_finger_tap_on_cancel">Appuis annulés par le système</string>
-    <string name="summary_finger_tap_on_cancel">Les appuis à trois et quatre doigts que le système annule, comme sur certains téléphones Oppo et ColorOS, lancent quand même leur action si les doigts se sont posés ensemble et sont restés immobiles ; sous Android 13 et plus récent, seules les annulations que le système marque comme siennes comptent, et sous Android 12 et plus ancien, toute annulation dans cet intervalle. Activez-le seulement si les appuis à trois ou quatre doigts ne font rien quand les doigts sont rapprochés.</string>
-    <string name="summary_multi_touch_finger_taps">En mode « Multitouch », les appuis à trois et quatre doigts lancent leurs actions et n’atteignent plus le PC comme appuis tactiles. Laissez-le désactivé si quelque chose sur le PC utilise ces appuis.</string>
+    <string name="summary_four_finger_tap">Action d’un appui rapide à quatre doigts : Clavier Android, Clavier PC (avec touches F/Ctrl/Win), Panneau clavier et souris, Clic central ou Désactivé.</string>
+    <string name="title_multi_touch_finger_taps">Appuis multi-doigts en mode Multi-touch</string>
+    <string name="title_finger_tap_on_cancel">Récupérer les appuis multi-doigts annulés</string>
+    <string name="summary_finger_tap_on_cancel">Déclenche les actions à trois et quatre doigts même si Android annule le geste trop tôt. Activez uniquement si ces appuis ne répondent pas.</string>
+    <string name="summary_multi_touch_finger_taps">Déclenche les raccourcis à trois et quatre doigts en mode Multi-touch au lieu d’envoyer ces appuis au PC.</string>
     <string name="title_pinch_to_zoom">Pincer pour zoomer</string>
-    <string name="summary_pinch_to_zoom">Pincez avec deux doigts sur le flux pour zoomer et déplacer l’image à tout moment lorsque le mode tactile est activé. Laissez cette option désactivée pour réserver les gestes à deux doigts au défilement du pavé tactile, ou activez temporairement Zoom dans le Centre de contrôle.</string>
+    <string name="summary_pinch_to_zoom">Pincez à deux doigts pour zoomer et déplacer le flux à tout moment en mode Tactile. Laissez désactivé pour réserver les gestes à deux doigts au défilement.</string>
 </resources>

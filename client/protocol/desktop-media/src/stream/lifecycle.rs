@@ -50,6 +50,7 @@ impl Streaming {
                     microphone::echo_for(connecting.plan.mic_only, settings.mic_echo_cancel),
                     settings.mic_gain,
                     mic_dsp::Choice::of(&settings),
+                    &settings.mic_input_device,
                 ) {
                     Ok(microphone) => Some(microphone),
                     Err(error) => {

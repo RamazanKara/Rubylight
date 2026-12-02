@@ -2,7 +2,7 @@
 <resources>
     <!-- Cài đặt › Điều khiển › Gán con quay hồi chuyển (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Gán con quay hồi chuyển</string>
-    <string name="summary_gyro_mapping">Chỉnh hướng ngắm bằng chuyển động cho đúng và đặt tốc độ, cho từng tay cầm. Cứ để Mặc định trừ khi hướng ngắm lệch trục hoặc quay quá nhanh hay quá chậm.</string>
+    <string name="summary_gyro_mapping">Chỉnh trục và độ nhạy ngắm chuyển động cho từng tay cầm. Giữ Tiêu chuẩn trừ khi hướng ngắm bị ngược hoặc quá nhanh/chậm.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">Con quay hồi chuyển của %1$s</string>
     <string name="gyro_choice_standard">Mặc định</string>
@@ -36,7 +36,7 @@
 
     <!-- Cài đặt › Nâng cao › Chẩn đoán › Hiện các giá trị chuyển động (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Hiện các giá trị chuyển động</string>
-    <string name="summary_show_gyro_diagnostics">Hiện các giá trị chuyển động mà mỗi tay cầm gửi khi stream, kèm nút ghi lại và chia sẻ chúng dưới dạng tệp CSV. Che góc trên bên trái hình ảnh. Cứ để tắt trừ khi việc ngắm bằng chuyển động bị lỗi.</string>
+    <string name="summary_show_gyro_diagnostics">Hiển thị trực tiếp thông số con quay hồi chuyển tay cầm kèm ghi CSV ở góc trên trái. Chỉ bật khi khắc phục sự cố ngắm chuyển động.</string>
     <string name="gyro_diag_title">Giá trị chuyển động</string>
     <string name="gyro_diag_waiting">Đang chờ chuyển động của tay cầm…</string>
     <string name="gyro_diag_record">Ghi</string>

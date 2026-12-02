@@ -335,9 +335,8 @@ final class GameKeyboardInput {
         // Handle a synthetic back button event that some Android OS versions
         // create as a result of a right-click. This event WILL repeat if
         // the right mouse button is held down, so we ignore those.
-        int eventSource = event.getSource();
-        if ((eventSource == InputDevice.SOURCE_MOUSE ||
-                eventSource == InputDevice.SOURCE_MOUSE_RELATIVE) &&
+        if ((event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+                event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
                 event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
 
             // Like other mouse input, synthetic Back must respect capture. If mouse
@@ -420,9 +419,8 @@ final class GameKeyboardInput {
 
         // Handle a synthetic back button event that some Android OS versions
         // create as a result of a right-click.
-        int eventSource = event.getSource();
-        if ((eventSource == InputDevice.SOURCE_MOUSE ||
-                eventSource == InputDevice.SOURCE_MOUSE_RELATIVE) &&
+        if ((event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+                event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) &&
                 event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
 
             // Releasing capture already releases held mouse buttons. Ignore any

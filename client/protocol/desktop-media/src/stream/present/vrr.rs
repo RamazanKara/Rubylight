@@ -1,6 +1,6 @@
 //! VRR display-check pacing, tear-free sync modes, and upstream flip-latch guard.
 
-use super::{after_display_check, PacingMode};
+use super::{PacingMode, after_display_check};
 
 /// What a VRR stream's pacing does with the display check's verdict and `NIGHTJAR_VRR_SYNC`, a
 /// step on each present (`Streaming::sync_vrr`).
@@ -56,9 +56,22 @@ impl VrrPacing {
     /// `mode`: the pacing the stream starts with, whose sync interval the renderer has.
     pub fn new(check: bool, fallback: PacingMode, sync: VrrSync, mode: PacingMode) -> Self {
         Self {
-            check, fallback, fell_back: false, sync, interval: sync_interval(mode, VrrSync::Off),
-            restore: None, recheck_us: None, recheck_every_us: RECHECK_FIRST_US, rechecks: true, recovered: false,
-            present_check: false, fixed_display: false, lfc: false, refreshes: 1, sync_forced: false, distrusted: false,
+            check,
+            fallback,
+            fell_back: false,
+            sync,
+            interval: sync_interval(mode, VrrSync::Off),
+            restore: None,
+            recheck_us: None,
+            recheck_every_us: RECHECK_FIRST_US,
+            rechecks: true,
+            recovered: false,
+            present_check: false,
+            fixed_display: false,
+            lfc: false,
+            refreshes: 1,
+            sync_forced: false,
+            distrusted: false,
         }
     }
 
@@ -66,7 +79,10 @@ impl VrrPacing {
     /// gives the renderer the new interval.
     #[cfg(test)]
     pub fn with_refreshes(self, refreshes: u32) -> Self {
-        Self { refreshes: refreshes.clamp(1, nightjar_policy::vsync::MAX_REFRESHES), ..self }
+        Self {
+            refreshes: refreshes.clamp(1, nightjar_policy::vsync::MAX_REFRESHES),
+            ..self
+        }
     }
 
     /// The refreshes a picture is held for now: after a change of the display's refresh or the
@@ -78,7 +94,11 @@ impl VrrPacing {
     /// The refreshes a picture is held for in `mode`: `refreshes` with V-Sync, else 1 (VRR shows
     /// pictures as they come).
     pub fn held(&self, mode: PacingMode) -> u32 {
-        if mode == PacingMode::Vsync { self.refreshes } else { 1 }
+        if mode == PacingMode::Vsync {
+            self.refreshes
+        } else {
+            1
+        }
     }
 
     /// Has the stream repeat pictures for the panel (`stream::lfc`).
@@ -93,7 +113,9 @@ impl VrrPacing {
     /// `NIGHTJAR_VRR_SYNC` set (`env_set`) stays as set.
     pub fn with_wait(mut self, wait: crate::config::VrrWait, env_set: bool) -> Self {
         use crate::config::VrrWait;
-        if !env_set && wait == VrrWait::VSync { self.distrust_scan(); }
+        if !env_set && wait == VrrWait::VSync {
+            self.distrust_scan();
+        }
         self.sync_forced = env_set || wait != VrrWait::Automatic;
         self
     }
@@ -105,7 +127,9 @@ impl VrrPacing {
     /// `NIGHTJAR_VRR_SYNC` chose stays. Returns whether it turned; the next `step` gives the
     /// renderer the interval.
     pub fn distrust_scan(&mut self) -> bool {
-        if self.sync != VrrSync::Scan || self.sync_forced { return false; }
+        if self.sync != VrrSync::Scan || self.sync_forced {
+            return false;
+        }
         self.sync = VrrSync::Present1;
         self.distrusted = true;
         true
@@ -113,7 +137,10 @@ impl VrrPacing {
 
     /// Runs the display check for the present mode where it changes no pacing.
     pub fn with_present_check(self, present_check: bool) -> Self {
-        Self { present_check, ..self }
+        Self {
+            present_check,
+            ..self
+        }
     }
 
     /// Whether the display, as far as the check knows, refreshes on present: false once it fell
@@ -127,7 +154,12 @@ impl VrrPacing {
     /// given once: a renderer that refuses it refuses it every frame. A stream that fell back
     /// returns to its pacing once a recheck finds the display refreshing on present, and plans the
     /// next recheck when one ends without (`now_us`, `recheck_due`).
-    pub fn step(&mut self, mode: &mut PacingMode, verdict: Option<&crate::stream::scanline::Verdict>, now_us: u64) -> Option<i32> {
+    pub fn step(
+        &mut self,
+        mode: &mut PacingMode,
+        verdict: Option<&crate::stream::scanline::Verdict>,
+        now_us: u64,
+    ) -> Option<i32> {
         if let (true, Some(verdict)) = (self.check || self.present_check, verdict) {
             if verdict.fixed_refresh() {
                 self.fixed_display = true;
@@ -167,12 +199,16 @@ impl VrrPacing {
     /// check itself turned it to V-Sync and a recheck has to see what the stream had before. Not
     /// once Tear-free VRR turned to sync interval 1 (`distrust_scan`): its presents tear no more,
     /// and a late start of their scans is no sign of a fixed refresh.
-    pub fn probe_tears(&self, mode: PacingMode) -> bool { (mode != PacingMode::Vsync && !self.distrusted) || self.fell_back }
+    pub fn probe_tears(&self, mode: PacingMode) -> bool {
+        (mode != PacingMode::Vsync && !self.distrusted) || self.fell_back
+    }
 
     /// Whether the display check is to measure the display again now (`RaceProbe::recheck`): a
     /// stream on its fall back whose recheck time has come. The next one waits twice as long.
     pub fn recheck_due(&mut self, now_us: u64) -> bool {
-        if !self.recheck_us.is_some_and(|at| now_us >= at) { return false; }
+        if !self.recheck_us.is_some_and(|at| now_us >= at) {
+            return false;
+        }
         self.recheck_us = None;
         self.recheck_every_us = (self.recheck_every_us * 2).min(RECHECK_MAX_US);
         true
@@ -209,7 +245,9 @@ impl VrrSync {
             Some("scan") => Self::Scan,
             Some("blank") => Self::Blank,
             Some(other) => {
-                eprintln!("nightjar: NIGHTJAR_VRR_SYNC={other:?} is not present1, scan, blank or off, so it is off");
+                eprintln!(
+                    "nightjar: NIGHTJAR_VRR_SYNC={other:?} is not present1, scan, blank or off, so it is off"
+                );
                 Self::Off
             }
         }
@@ -220,7 +258,13 @@ impl VrrSync {
     /// scan line can be read, on Windows.
     pub fn choose(env: Option<&str>, tear_free: bool, windows: bool) -> Self {
         match env.map(str::trim) {
-            None | Some("") => if tear_free && windows { Self::Scan } else { Self::Off },
+            None | Some("") => {
+                if tear_free && windows {
+                    Self::Scan
+                } else {
+                    Self::Off
+                }
+            }
             text => Self::parse(text),
         }
     }
@@ -254,17 +298,33 @@ pub struct FlipObservation {
 /// argument. A retired predecessor can still be scanning out. Unknown or active scanout must not
 /// authorize a tearing flip. A fresh blank is a risk filter, not a reservation of the phase when a
 /// later asynchronous flip reaches the panel.
-pub fn latch(planned_latched: bool, protection_window_us: u64, observation: impl FnOnce() -> FlipObservation, clock: impl FnOnce() -> u64) -> bool {
-    if planned_latched { return true; }
-    if protection_window_us == 0 { return false; } // Explicitly disabled protection.
+pub fn latch(
+    planned_latched: bool,
+    protection_window_us: u64,
+    observation: impl FnOnce() -> FlipObservation,
+    clock: impl FnOnce() -> u64,
+) -> bool {
+    if planned_latched {
+        return true;
+    }
+    if protection_window_us == 0 {
+        return false;
+    } // Explicitly disabled protection.
     let observation = observation();
-    if !observation.predecessor_known || !observation.statistics_valid || observation.pending
-        || !observation.raster_valid || !observation.in_vertical_blank { return true; }
+    if !observation.predecessor_known
+        || !observation.statistics_valid
+        || observation.pending
+        || !observation.raster_valid
+        || !observation.in_vertical_blank
+    {
+        return true;
+    }
     let now_us = clock();
     // Bound the entire observation age, including any preemption after the query. This
     // conservative budget does not claim a remaining blank time.
     let precision_us = (protection_window_us / 16).min(250);
-    precision_us == 0 || observation.raster_query_start_us == 0
+    precision_us == 0
+        || observation.raster_query_start_us == 0
         || observation.raster_query_end_us < observation.raster_query_start_us
         || now_us < observation.raster_query_end_us
         || now_us - observation.raster_query_start_us > precision_us
@@ -284,7 +344,10 @@ pub const LATCH_HEADROOM_US: u64 = 225;
 pub fn planned_latch(since_last_flip_us: Option<u64>, display_period_us: u64) -> bool {
     match since_last_flip_us {
         None => false,
-        Some(since) => since < display_period_us.saturating_add(LATCH_HEADROOM_US) || since >= FLOOR_LATCH_GAP_US,
+        Some(since) => {
+            since < display_period_us.saturating_add(LATCH_HEADROOM_US)
+                || since >= FLOOR_LATCH_GAP_US
+        }
     }
 }
 

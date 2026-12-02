@@ -412,7 +412,7 @@ impl LinkRate {
         let pyrowave = stream.codec == 3;
         let ceiling = stream
             .bitrate_kbps
-            .min(if pyrowave { 2_000_000 } else { 500_000 })
+            .min(crate::rtsp::MAX_BITRATE_KBPS)
             .min(if max_kbps > 0 { max_kbps } else { u32::MAX });
         let budget = WireBudget::of(stream);
         let period = crate::reconfigure::Mode::of(stream).period();

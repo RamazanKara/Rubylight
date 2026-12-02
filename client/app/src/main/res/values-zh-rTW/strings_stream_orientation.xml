@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">螢幕方向</string>
-    <string name="summary_stream_orientation">串流畫面可以轉向哪個方向。「自動」讓手機保持橫向，平板可以旋轉；「橫向」、「反向橫向」和「直向」會鎖定方向；「隨裝置旋轉」跟隨裝置。 橫向（雙向）即使鎖定旋轉，也會隨手機翻轉。</string>
+    <string name="summary_stream_orientation">控制串流期間的螢幕旋轉。自動會將手機鎖定為橫向，並允許平板旋轉。</string>
     <string-array name="stream_orientation_names">
         <item>自動</item>
         <item>橫向</item>

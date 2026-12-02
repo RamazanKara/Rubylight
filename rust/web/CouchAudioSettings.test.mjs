@@ -35,7 +35,7 @@ test('the ways to open the menu are one switch each, and none stays an explicit 
   // An empty value is dropped by the configuration file and means the default there.
   assert.equal(patchValue(setting, []), ',');
   assert.deepEqual(normalise(setting, ','), []);
-  assert.match(describeDefault(setting).text, /^Controller chord, Keyboard chord, Top-left/);
+  assert.match(describeDefault(setting).text, /^Controller shortcut, Keyboard shortcut, Top-left/);
 });
 
 test('night mode and headphone surround are host-wide defaults under Sound', () => {
@@ -140,8 +140,8 @@ test('the device editor has Sound and Couch menu groups that open on a saved val
     const body = extra => render(DeviceEditor, { props: { client: client(extra), sleepUnavailable: null } }).body;
     const section = (html, name) => new RegExp(`<details class="override[^>]*><summary[^>]*>${name}<`).exec(html)[0];
     for (const label of [
-      'Stream audio', 'Play audio on this PC too', 'PCM and Dolby Digital audio', 'Audio device', 'HDMI AVR · default',
-      'Night mode', 'Headphone surround', 'Open the couch menu with', 'Controller chord hold', 'Corner hold', 'Keyboard chord',
+      'Stream audio', 'Keep PC audio playing', 'Audio passthrough \\(PCM / Dolby\\)', 'Audio output device', 'HDMI AVR · default',
+      'Night mode', 'Headphone surround', 'Couch menu triggers', 'Controller hold duration', 'Corner hold duration', 'Keyboard shortcut',
     ]) {
       assert.match(body({}), new RegExp(label), label);
     }
@@ -178,8 +178,8 @@ test('an app sets night mode, headphone surround and the couch menu for itself',
   const app = extra => ({ name: 'Game', cmd: 'game.exe', 'working-dir': '', 'prep-cmd': [], uuid: 'a', ...extra });
   const draft = new AppDraft(app({}));
   const html = render(CouchSettings, { props: { draft } }).body;
-  for (const label of ['Play audio on this PC too', 'Night mode', 'Headphone surround', 'Couch menu', 'Open the couch menu with', 'Controller chord',
-    'Controller chord hold', 'Corner hold', 'Keyboard chord']) {
+  for (const label of ['Keep PC audio playing', 'Night mode', 'Headphone surround', 'Couch menu', 'Couch menu triggers', 'Controller shortcut',
+    'Controller hold duration', 'Corner hold duration', 'Keyboard shortcut']) {
     assert.match(html, new RegExp(label), label);
   }
   draft.setTristate('play-audio-on-pc', 'on');

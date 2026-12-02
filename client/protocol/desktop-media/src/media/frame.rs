@@ -3,25 +3,29 @@
 
 #[cfg(windows)]
 use std::ffi::c_void;
-use std::ffi::{c_int, CStr};
+use std::ffi::{CStr, c_int};
 use std::ptr::NonNull;
 
 #[cfg(windows)]
 use super::d3d11;
 use super::ffi::*;
 use super::{
-    centred_chroma, wavelet_pool, FrameInfo, FRAME_D3D11, FRAME_D3D11_444, FRAME_NV12, FRAME_P010,
-    FRAME_VIDEOTOOLBOX, FRAME_WAVELET, FRAME_YUV420P, FRAME_YUV420P10, FRAME_YUV444P,
-    FRAME_YUV444P10, FRAME_YUV444P16,
+    FRAME_D3D11, FRAME_D3D11_444, FRAME_NV12, FRAME_P010, FRAME_VIDEOTOOLBOX, FRAME_WAVELET,
+    FRAME_YUV420P, FRAME_YUV420P10, FRAME_YUV444P, FRAME_YUV444P10, FRAME_YUV444P16, FrameInfo,
+    centred_chroma, wavelet_pool,
 };
 // Linux and macOS (unix): DMA-BUF and Vulkan picture kind constants.
 #[cfg(unix)]
-use super::{FRAME_DMABUF, FRAME_VULKAN, FRAME_VULKAN444, FRAME_VULKAN_INTERLEAVED444};
+use super::{FRAME_DMABUF, FRAME_VULKAN, FRAME_VULKAN_INTERLEAVED444, FRAME_VULKAN444};
 
 /// The presenter's kind (`FRAME_*`) and 10-bit flag of a picture of `format`, whose hardware
 /// frames context holds `sw_format` pictures (None without one); `dmabuf`: a VAAPI picture
 /// exported as DMA-BUFs. Kind 4 is a picture nothing here shows.
-pub(super) fn frame_kind(format: AVPixelFormat, sw_format: Option<AVPixelFormat>, dmabuf: bool) -> (c_int, c_int) {
+pub(super) fn frame_kind(
+    format: AVPixelFormat,
+    sw_format: Option<AVPixelFormat>,
+    dmabuf: bool,
+) -> (c_int, c_int) {
     match format {
         AV_PIX_FMT_NV12 => (FRAME_NV12, 0),
         AV_PIX_FMT_P010LE => (FRAME_P010, 1),
@@ -66,7 +70,10 @@ pub(super) fn frame_kind(format: AVPixelFormat, sw_format: Option<AVPixelFormat>
         },
         // Linux and macOS (unix): VAAPI surface exported as DMA-BUFs.
         #[cfg(unix)]
-        AV_PIX_FMT_VAAPI if dmabuf => (FRAME_DMABUF, i32::from(sw_format == Some(AV_PIX_FMT_P010LE))),
+        AV_PIX_FMT_VAAPI if dmabuf => (
+            FRAME_DMABUF,
+            i32::from(sw_format == Some(AV_PIX_FMT_P010LE)),
+        ),
         _ => {
             let _ = dmabuf;
             (4, 0)
@@ -112,7 +119,8 @@ impl FramePool {
     pub(super) fn take(&self) -> Option<NonNull<AVFrame>> {
         if let Some(raw) = self.free.lock().unwrap_or_else(|e| e.into_inner()).pop() {
             #[cfg(test)]
-            self.reused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.reused
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Some(raw);
         }
         #[cfg(test)]
@@ -159,7 +167,12 @@ impl Drop for FramePool {
     fn drop(&mut self) {
         // SAFETY: Empty structures of `av_frame_alloc`, and no picture holds them: it holds the
         // pool instead.
-        for raw in self.free.get_mut().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        for raw in self
+            .free
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
             unsafe { av_frame_free(&mut raw.as_ptr()) };
         }
     }
@@ -283,14 +296,27 @@ impl Frame {
     }
 
     #[cfg(all(windows, test))]
-    pub(super) fn from_test_shared(shared: d3d11::SharedFrame, width: i32, height: i32, ten_bit: bool) -> Option<Self> {
+    pub(super) fn from_test_shared(
+        shared: d3d11::SharedFrame,
+        width: i32,
+        height: i32,
+        ten_bit: bool,
+    ) -> Option<Self> {
         Some(Self::from_shared(
             shared,
             ExportedMeta {
                 info: FrameInfo {
-                    width, height, kind: FRAME_D3D11, ten_bit: i32::from(ten_bit), pts: 0,
-                    data: [std::ptr::null_mut(); 3], linesize: [0; 3],
-                    color_space: 1, color_range: 1, color_trc: 1, centred_chroma: false,
+                    width,
+                    height,
+                    kind: FRAME_D3D11,
+                    ten_bit: i32::from(ten_bit),
+                    pts: 0,
+                    data: [std::ptr::null_mut(); 3],
+                    linesize: [0; 3],
+                    color_space: 1,
+                    color_range: 1,
+                    color_trc: 1,
+                    centred_chroma: false,
                 },
                 hdr10_plus: None,
                 dolby_vision: None,
@@ -303,7 +329,9 @@ impl Frame {
     /// Notes that `Present` flushed the renderer queue, skipping a redundant `Drop` flush.
     pub fn mark_d3d11_flushed(&self) {
         #[cfg(windows)]
-        if let Some(shared) = &self.shared { shared.mark_renderer_flushed(); }
+        if let Some(shared) = &self.shared {
+            shared.mark_renderer_flushed();
+        }
     }
 
     /// A VAAPI picture mapped for reading, not transferred: the driver's copy of the surface goes
@@ -355,9 +383,17 @@ impl Frame {
         }
         let Some(raw) = self.raw else {
             return FrameInfo {
-                width: 0, height: 0, kind: 4, ten_bit: 0, pts: 0,
-                data: [std::ptr::null_mut(); 3], linesize: [0; 3],
-                color_space: 0, color_range: 0, color_trc: 0, centred_chroma: false,
+                width: 0,
+                height: 0,
+                kind: 4,
+                ten_bit: 0,
+                pts: 0,
+                data: [std::ptr::null_mut(); 3],
+                linesize: [0; 3],
+                color_space: 0,
+                color_range: 0,
+                color_trc: 0,
+                centred_chroma: false,
             };
         };
         unsafe {
@@ -365,7 +401,9 @@ impl Frame {
             let (kind, ten_bit) = if self.wavelet {
                 (FRAME_WAVELET, 0)
             } else {
-                let sw_format = (!frame.hw_frames_ctx.is_null()).then(|| (*((*frame.hw_frames_ctx).data.cast::<AVHWFramesContext>())).sw_format);
+                let sw_format = (!frame.hw_frames_ctx.is_null()).then(|| {
+                    (*((*frame.hw_frames_ctx).data.cast::<AVHWFramesContext>())).sw_format
+                });
                 // Linux and macOS (unix): check whether this frame carries a DMA-BUF export.
                 #[cfg(unix)]
                 let dmabuf = self.dmabuf.is_some();
@@ -455,10 +493,14 @@ impl Frame {
     }
 
     pub fn wait_d3d11_ready(&self) -> Result<(), String> {
-        self.shared.as_ref().map_or(Ok(()), d3d11::SharedFrame::wait_on_renderer)
+        self.shared
+            .as_ref()
+            .map_or(Ok(()), d3d11::SharedFrame::wait_on_renderer)
     }
 
-    pub fn is_d3d11_bridge(&self) -> bool { self.shared.is_some() }
+    pub fn is_d3d11_bridge(&self) -> bool {
+        self.shared.is_some()
+    }
 
     pub fn d3d11_bridge_id(&self) -> Option<u64> {
         self.shared.as_ref().map(d3d11::SharedFrame::bridge_id)
@@ -470,7 +512,9 @@ impl Frame {
     }
     pub fn with_shared_device_lock(&self, f: &mut dyn FnMut()) {
         // SAFETY: `self.raw`, when present, is a live `AVFrame`.
-        unsafe { d3d11::with_shared_device_lock(self.raw.map(|r| r.as_ref()), self.shared.as_ref(), f) }
+        unsafe {
+            d3d11::with_shared_device_lock(self.raw.map(|r| r.as_ref()), self.shared.as_ref(), f)
+        }
     }
 
     /// The frame's HDR10+ (SMPTE ST 2094-40) scene peak in nits: the largest MaxSCL of its first
@@ -524,17 +568,40 @@ impl Frame {
                 return None;
             }
             let metadata = &*(*side).data.cast::<AVDOVIMetadata>();
-            let within = |offset: usize, size: usize| offset.checked_add(size).is_some_and(|end| end <= (*side).size);
-            if !within(metadata.header_offset, std::mem::size_of::<AVDOVIRpuDataHeader>())
-                || !within(metadata.color_offset, std::mem::size_of::<AVDOVIColorMetadata>())
-            {
+            let within = |offset: usize, size: usize| {
+                offset
+                    .checked_add(size)
+                    .is_some_and(|end| end <= (*side).size)
+            };
+            if !within(
+                metadata.header_offset,
+                std::mem::size_of::<AVDOVIRpuDataHeader>(),
+            ) || !within(
+                metadata.color_offset,
+                std::mem::size_of::<AVDOVIColorMetadata>(),
+            ) {
                 return None;
             }
-            let header = &*(*side).data.add(metadata.header_offset).cast::<AVDOVIRpuDataHeader>();
-            let color = &*(*side).data.add(metadata.color_offset).cast::<AVDOVIColorMetadata>();
+            let header = &*(*side)
+                .data
+                .add(metadata.header_offset)
+                .cast::<AVDOVIRpuDataHeader>();
+            let color = &*(*side)
+                .data
+                .add(metadata.color_offset)
+                .cast::<AVDOVIColorMetadata>();
             let level1 = av_dovi_find_level(metadata, 1);
-            let max_pq = if level1.is_null() { None } else { Some((*level1).__bindgen_anon_1.l1.max_pq) };
-            Some(DolbyVision::of(header.vdr_rpu_profile, header.bl_video_full_range_flag, max_pq, color.source_max_pq))
+            let max_pq = if level1.is_null() {
+                None
+            } else {
+                Some((*level1).__bindgen_anon_1.l1.max_pq)
+            };
+            Some(DolbyVision::of(
+                header.vdr_rpu_profile,
+                header.bl_video_full_range_flag,
+                max_pq,
+                color.source_max_pq,
+            ))
         }
     }
 }
@@ -553,8 +620,16 @@ pub struct DolbyVision {
 #[cfg(windows)]
 impl DolbyVision {
     /// From the RPU's profile and base-layer range, and its L1 and source maximum in 12-bit PQ.
-    pub fn of(vdr_rpu_profile: u8, full_range_base: u8, l1_max_pq: Option<u16>, source_max_pq: u16) -> Self {
-        let nits = |pq: u16| (pq > 0).then(|| crate::stream::direct::pq_nits(f64::from(pq.min(4095)) / 4095.0) as f32);
+    pub fn of(
+        vdr_rpu_profile: u8,
+        full_range_base: u8,
+        l1_max_pq: Option<u16>,
+        source_max_pq: u16,
+    ) -> Self {
+        let nits = |pq: u16| {
+            (pq > 0)
+                .then(|| crate::stream::direct::pq_nits(f64::from(pq.min(4095)) / 4095.0) as f32)
+        };
         Self {
             peak: l1_max_pq.and_then(nits).or_else(|| nits(source_max_pq)),
             ipt: vdr_rpu_profile == 0 && full_range_base != 0,
@@ -579,11 +654,20 @@ impl Drop for Frame {
     }
 }
 
-/// What the decoder hands the presenter: an FFmpeg frame, or (PyroWave decoded on the GPU) a set
-/// of planes with the decode timeline/fence value that says when they are final (0 when already final).
+/// What the decoder hands the presenter: an FFmpeg frame, a direct macOS VideoToolbox
+/// `CVPixelBufferRef`, or (PyroWave decoded on the GPU) a set of planes with the decode
+/// timeline/fence value that says when they are final (0 when already final).
 pub enum Picture {
     Frame(Frame),
-    GpuPlanes { lease: crate::stream::gpu_planes::Lease, fence_value: u64 },
+    #[cfg(target_os = "macos")]
+    VtPixelBuffer {
+        buffer: crate::stream::macos_vt::native::RetainedPixelBuffer,
+        meta: crate::stream::macos_vt::VtFrameMeta,
+    },
+    GpuPlanes {
+        lease: crate::stream::gpu_planes::Lease,
+        fence_value: u64,
+    },
     /// Frame already moved into `VideoTexture::held` without `av_frame_clone`.
     Taken,
 }
@@ -591,7 +675,33 @@ pub enum Picture {
 impl Picture {
     /// The FFmpeg frame, for the pictures that are one.
     pub fn frame(&self) -> Option<&Frame> {
-        match self { Self::Frame(frame) => Some(frame), _ => None }
+        match self {
+            Self::Frame(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
+    /// Coded picture dimensions for plain video surfaces (FFmpeg or direct VideoToolbox).
+    pub fn coded_size(&self) -> Option<(i32, i32)> {
+        match self {
+            Self::Frame(frame) => {
+                let info = frame.info();
+                Some((info.width, info.height))
+            }
+            #[cfg(target_os = "macos")]
+            Self::VtPixelBuffer { meta, .. } => Some((meta.width, meta.height)),
+            _ => None,
+        }
+    }
+
+    /// Whether this picture is a plain H.264/HEVC/AV1 video surface (FFmpeg or direct VideoToolbox).
+    pub fn is_plain_video(&self) -> bool {
+        match self {
+            Self::Frame(_) => true,
+            #[cfg(target_os = "macos")]
+            Self::VtPixelBuffer { .. } => true,
+            _ => false,
+        }
     }
 
     /// Moves the FFmpeg frame out of `self` without cloning its buffer references.
@@ -602,6 +712,22 @@ impl Picture {
         })
     }
 
+    /// Moves a direct VideoToolbox `CVPixelBufferRef` and its metadata out of `self`.
+    #[cfg(target_os = "macos")]
+    pub fn take_vt(
+        &mut self,
+    ) -> Option<(
+        crate::stream::macos_vt::native::RetainedPixelBuffer,
+        crate::stream::macos_vt::VtFrameMeta,
+    )> {
+        matches!(self, Self::VtPixelBuffer { .. }).then(|| {
+            match std::mem::replace(self, Self::Taken) {
+                Self::VtPixelBuffer { buffer, meta } => (buffer, meta),
+                _ => unreachable!(),
+            }
+        })
+    }
+
     pub fn is_taken(&self) -> bool {
         matches!(self, Self::Taken)
     }
@@ -609,6 +735,8 @@ impl Picture {
     pub fn format_name(&self) -> String {
         match self {
             Self::Frame(frame) => frame.format_name(),
+            #[cfg(target_os = "macos")]
+            Self::VtPixelBuffer { .. } => "videotoolbox (direct)".into(),
             Self::GpuPlanes { .. } => "PyroWave GPU planes".into(),
             Self::Taken => "taken".into(),
         }

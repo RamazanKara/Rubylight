@@ -2,7 +2,7 @@
 <resources>
     <!-- 設定 › 控制 › 陀螺儀對應 (GyroProfileEditor) -->
     <string name="title_gyro_mapping">陀螺儀對應</string>
-    <string name="summary_gyro_mapping">讓體感瞄準朝正確方向並設定其速度，依控制器分別設定。除非瞄準沿錯誤軸移動或轉得太快、太慢，否則保持「標準」。</string>
+    <string name="summary_gyro_mapping">依控制器個別調整體感瞄準的軸向與靈敏度。除非瞄準方向相反或過快過慢，否則保持標準。</string>
     <string name="gyro_mapping_device_row">%1$s：%2$s</string>
     <string name="gyro_mapping_choice_title">%1$s 的陀螺儀</string>
     <string name="gyro_choice_standard">標準</string>
@@ -36,7 +36,7 @@
 
     <!-- 設定 › 進階 › 診斷 › 顯示體感讀數 (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">顯示體感讀數</string>
-    <string name="summary_show_gyro_diagnostics">顯示串流時每個控制器送出的體感數值，並提供按鈕將其記錄下來、以 CSV 檔案分享。覆蓋畫面左上角。除非體感瞄準異常，否則保持關閉。</string>
+    <string name="summary_show_gyro_diagnostics">在左上角疊加即時控制器陀螺儀讀數並支援 CSV 錄製。僅在疑難排解體感瞄準時啟用。</string>
     <string name="gyro_diag_title">體感讀數</string>
     <string name="gyro_diag_waiting">正在等待控制器體感…</string>
     <string name="gyro_diag_record">錄製</string>

@@ -65,7 +65,7 @@ public class DisplayArrangementChoiceTest {
     public void eachChoiceSavesItsArrangementAndOnlyThePcsOwnAndVirtualDisplaySetTheSwitch() {
         CharSequence[] names = DisplayArrangementChoice.names(app, true);
         assertEquals(8, names.length);
-        assertEquals("The PC’s own setting", names[DisplayArrangementChoice.PC_OWN].toString());
+        assertEquals("Use PC setting", names[DisplayArrangementChoice.PC_OWN].toString());
         assertEquals("Virtual display", names[DisplayArrangementChoice.VIRTUAL_DISPLAY].toString());
         assertEquals(2, DisplayArrangementChoice.names(app, false).length);
         for (boolean before : new boolean[] {false, true}) {
@@ -169,7 +169,7 @@ public class DisplayArrangementChoiceTest {
             assertEquals(Boolean.FALSE, HostStreamProfile.load(app, "fold-pc").virtualDisplay);
             assertTrue(org.robolectric.util.ReflectionHelpers.<String>getField(controller.get(), "savedProfile")
                     .equals(org.robolectric.util.ReflectionHelpers.<HostStreamProfile>getField(controller.get(), "overrides").serialize()));
-            assertTrue(row.getSummary().toString().startsWith("The PC’s own setting"));
+            assertTrue(row.getSummary().toString().startsWith("Use PC setting"));
             // Settings themselves are untouched.
             assertEquals(HostDisplayChoice.EXCLUSIVE, HostDisplayChoice.loadMain(app));
             assertTrue(prefs().getBoolean(DisplayArrangementChoice.VIRTUAL_DISPLAY_PREF, false));

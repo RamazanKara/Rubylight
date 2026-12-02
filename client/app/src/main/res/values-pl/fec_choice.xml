@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_fec_choice">Korekcja błędów</string>
-    <string name="summary_fec_choice">FEC: dodatkowe dane dodawane przez komputer do naprawy utraconych pakietów, kosztem szybkości transmisji obrazu. Zostaw „Ustawienie komputera”; wypróbuj „Automatycznie”, jeśli obraz często się rozpada.</string>
+    <string name="title_fec_choice">Korekcja błędów (FEC)</string>
+    <string name="summary_fec_choice">Dodatkowe dane naprawcze do odtwarzania utraconych pakietów (współdzielą przepływność wideo). Wypróbuj Automatycznie, jeśli obraz często się rozpada.</string>
     <string name="fec_choice_host">Ustawienie komputera</string>
     <string name="fec_choice_auto">Automatycznie</string>
 </resources>

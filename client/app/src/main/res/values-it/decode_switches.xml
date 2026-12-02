@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Velocizza la consegna dei fotogrammi</string>
-    <string name="summary_submit_hint">Per fare confronti. Il suggerimento prestazioni copre anche i thread che alimentano il decoder, cosa che ha ridotto il ritardo su una TV TCL. Lascialo attivato.</string>
-    <string name="title_covering_decoder_size">Prepara il decoder alla piegatura</string>
-    <string name="summary_covering_decoder_size">Per i pieghevoli: dimensiona fin dall’inizio il decoder per lo schermo più grande, così la prima piegatura o rotazione non richiede un riavvio del decoder. Disattivalo di nuovo se il video si ferma o mostra errori.</string>
-    <string name="title_codec_direct">Dati video diretti al decoder</string>
-    <string name="summary_codec_direct">Per la risoluzione dei problemi. I fotogrammi vanno direttamente nel decoder, risparmiando una copia; lascialo attivo e disattivalo solo se il video si ferma o mostra errori su questo dispositivo.</string>
-    <string name="title_receive_decode_priority">Priorità del decoder in ricezione</string>
-    <string name="summary_receive_decode_priority">Attivo per impostazione predefinita. Con «Dai priorità al traffico dello stream» attivo e i fotogrammi inviati direttamente al decoder, il thread che riceve il video gira con la priorità del decoder; disattivalo per confrontare.</string>
+    <string name="title_submit_hint">Suggerimento prestazioni thread decoder</string>
+    <string name="summary_submit_hint">Include i thread di ingresso del decoder nei suggerimenti prestazioni di Android per ridurre il ritardo di consegna dei fotogrammi. Disattiva solo per diagnostica.</string>
+    <string name="title_covering_decoder_size">Pre-dimensiona decoder per pieghevoli</string>
+    <string name="summary_covering_decoder_size">Alloca subito il decoder per lo schermo aperto così piegare o ruotare non riavvia il video. Disattiva se compaiono errori video.</string>
+    <string name="title_codec_direct">Ingresso diretto al decoder</string>
+    <string name="summary_codec_direct">Diagnostica: invia i pacchetti video direttamente al decoder senza copie extra. Disattiva solo se il video si ferma o mostra errori.</string>
+    <string name="title_receive_decode_priority">Ricezione video ad alta priorità</string>
+    <string name="summary_receive_decode_priority">Esegue il thread di ricezione video alla priorità del decoder quando priorità stream e ingresso diretto sono attivi. Disattiva solo per diagnostica.</string>
 </resources>

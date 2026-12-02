@@ -142,8 +142,12 @@ pub(super) trait Pads {
         0
     }
     fn motion_supported(&self, id: u16) -> bool;
-    /// Target motion sensor reporting rate (Hz) for controller `id` (`250 Hz` for `vhf_steam`,
-    /// `200 Hz` otherwise).
+    /// Effective motion capabilities to request on `Arrival` for controller `id`.
+    fn motion_capabilities(&self, _id: u16, arrival_capabilities: u16) -> u16 {
+        arrival_capabilities
+    }
+    /// Target motion sensor reporting rate (Hz) for controller `id` (`250 Hz` for `vhf_steam`
+    /// and virtual Steam Deck, `200 Hz` otherwise).
     fn motion_rate_hz(&self, _id: u16) -> u16 {
         super::gamepads::DEFAULT_MOTION_RATE_HZ
     }
@@ -233,6 +237,9 @@ impl Pads for Gamepads {
     }
     fn motion_supported(&self, id: u16) -> bool {
         Gamepads::motion_supported(self, id)
+    }
+    fn motion_capabilities(&self, id: u16, arrival_capabilities: u16) -> u16 {
+        Gamepads::motion_capabilities(self, id, arrival_capabilities)
     }
     fn motion_rate_hz(&self, id: u16) -> u16 {
         Gamepads::motion_rate_hz(self, id)

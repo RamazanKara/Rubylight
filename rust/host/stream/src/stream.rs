@@ -529,15 +529,13 @@ fn rebuild_congestion(
     let (enabled, shadow) = congestion_mode(c);
     s.rebuild_congestion(stream, enabled, max_bitrate_kbps(s, c), shadow);
 }
-/// The user's `max_bitrate`, within what the stream's codec can be asked for:
-/// PyroWave goes to 2 Gbps, the others to 500 Mbps.
-fn max_bitrate_kbps(s: &Session, c: &Config) -> u32 {
-    let maximum = if s.config.codec == 3 {
-        2_000_000
-    } else {
-        500_000
-    };
-    c.integer("max_bitrate", 0).clamp(0, maximum) as u32
+/// The user's `max_bitrate`, within the 2 Gbps protocol limit (`rtsp::MAX_BITRATE_KBPS`);
+/// AMF and NVENC clamp further to the GPU driver's own ceiling.
+fn max_bitrate_kbps(_s: &Session, c: &Config) -> u32 {
+    c.integer("max_bitrate", 0).clamp(
+        0,
+        i64::from(butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS),
+    ) as u32
 }
 /// The local address a client's datagrams arrived on, for logs.
 fn describe_local(local: Option<IpAddr>) -> String {

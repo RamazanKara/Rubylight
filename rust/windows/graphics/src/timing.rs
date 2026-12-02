@@ -366,6 +366,19 @@ fn force_cursor() -> Option<windows::Win32::UI::Accessibility::MOUSEKEYS> {
         }
     }
 }
+/// QueryPerformanceFrequency in ticks per second. Zero if unavailable.
+pub fn qpc_frequency() -> u64 {
+    let mut frequency = 0i64;
+    // SAFETY: writes only to the live local.
+    let ok = unsafe {
+        windows::Win32::System::Performance::QueryPerformanceFrequency(&mut frequency).is_ok()
+    };
+    if ok && frequency > 0 {
+        frequency as u64
+    } else {
+        0
+    }
+}
 /// QueryPerformanceCounter in milliseconds, the clock the Windows test receiver reads as
 /// `clock_ms()`. Zero if the counter is unavailable.
 pub fn qpc_ms() -> f64 {

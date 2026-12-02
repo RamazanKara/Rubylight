@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use rubylight_vdisplay_proto::control::{
     MonitorStatus, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
 };
+use rubylight_vdisplay_proto::encode::{EncodeCtlRequest, SetEncodeReply, SetEncodeRequest};
 use windows::Win32::Foundation::{
     CloseHandle, DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
     WAIT_OBJECT_0,
@@ -31,6 +32,8 @@ pub trait VddControl: Send + Sync {
     fn clear_frame_ring_generation(&self, session_id: u64, generation: u32) -> Result<()>;
     fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()>;
     fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()>;
+    fn set_encode(&self, request: &SetEncodeRequest) -> Result<SetEncodeReply>;
+    fn encode_ctl(&self, request: &EncodeCtlRequest) -> Result<()>;
 }
 
 /// Lookup and driver control bridge supplied by `rust/host` (backed by `butterpollo-win-display`).
@@ -52,7 +55,7 @@ pub(crate) fn wanted_for(
 }
 
 /// The driver's WUDFHost, opened to duplicate handles into it.
-pub(super) struct Remote {
+pub(crate) struct Remote {
     process: HANDLE,
 }
 // SAFETY: a process handle is a process-wide token, safe to wait on or duplicate concurrently across threads, closed once in Drop.
@@ -61,18 +64,18 @@ unsafe impl Send for Remote {}
 unsafe impl Sync for Remote {}
 
 impl Remote {
-    pub(super) fn open(pid: u32) -> Result<Self> {
+    pub(crate) fn open(pid: u32) -> Result<Self> {
         // SAFETY: plain FFI; the returned handle is owned and closed in Drop.
         let process = unsafe { OpenProcess(PROCESS_DUP_HANDLE | PROCESS_SYNCHRONIZE, false, pid) }
             .with_context(|| format!("open the display driver's host process {pid}"))?;
         Ok(Self { process })
     }
     /// Whether the remote driver process has already terminated.
-    pub(super) fn has_exited(&self) -> bool {
+    pub(crate) fn has_exited(&self) -> bool {
         // SAFETY: `self.process` was opened with `PROCESS_SYNCHRONIZE` and stays live until `Drop`.
         unsafe { WaitForSingleObject(self.process, 0) == WAIT_OBJECT_0 }
     }
-    pub(super) fn duplicate(&self, handle: HANDLE) -> Result<u64> {
+    pub(crate) fn duplicate(&self, handle: HANDLE) -> Result<u64> {
         let mut remote = HANDLE::default();
         // SAFETY: `handle` is live in this process; `self.process` grants PROCESS_DUP_HANDLE.
         unsafe {
@@ -88,7 +91,23 @@ impl Remote {
         }
         Ok(remote.0 as usize as u64)
     }
-    pub(super) fn close(&self, value: u64) {
+    pub(crate) fn duplicate_with_access(&self, handle: HANDLE, desired_access: u32) -> Result<u64> {
+        let mut remote = HANDLE::default();
+        // SAFETY: `handle` is live in this process; `self.process` grants PROCESS_DUP_HANDLE.
+        unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                handle,
+                self.process,
+                &mut remote,
+                desired_access,
+                false,
+                windows::Win32::Foundation::DUPLICATE_HANDLE_OPTIONS(0),
+            )?;
+        }
+        Ok(remote.0 as usize as u64)
+    }
+    pub(crate) fn close(&self, value: u64) {
         // SAFETY: `value` was duplicated into that process by `duplicate` and the driver did
         // not adopt it, so this is its only close; DUPLICATE_CLOSE_SOURCE closes it there.
         unsafe {

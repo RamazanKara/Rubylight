@@ -140,6 +140,20 @@
             android:title="@string/title_frame_warp"
             android:dialogMessage="@string/summary_frame_warp"
             android:defaultValue="false" />
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_rtx_hdr"
+            android:title="@string/title_rtx_hdr"
+            android:dialogMessage="@string/summary_rtx_hdr"
+            android:entries="@array/rtx_enhancement_names"
+            android:entryValues="@array/rtx_enhancement_values"
+            android:defaultValue="host" />
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_rtx_video"
+            android:title="@string/title_rtx_video"
+            android:dialogMessage="@string/summary_rtx_video"
+            android:entries="@array/rtx_enhancement_names"
+            android:entryValues="@array/rtx_enhancement_values"
+            android:defaultValue="host" />
         <!-- The same feature as the stream menu's Automatic quality; the two minimums show only while it is on
              (StreamSettings, SettingRules). -->
         <com.limelight.preferences.MaterialListPreference

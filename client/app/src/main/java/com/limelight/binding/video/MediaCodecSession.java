@@ -174,6 +174,8 @@ final class MediaCodecSession {
         }
         Surface surface = r.vulkanRenderer != null ? r.vulkanRenderer.getDecoderSurface() :
                 r.upscaler == null ? r.renderTarget : r.upscaler.getInputSurface();
+        // Register MediaCodec.Callback BEFORE configure()/start() when async mode is active.
+        r.asyncMode.registerCallback(r.videoDecoder);
         try {
             r.videoDecoder.configure(format, surface, null, 0);
         } catch (IllegalArgumentException e) {
@@ -480,6 +482,7 @@ final class MediaCodecSession {
         r.outputBufferQueueLimit = DecoderQueuePolicy.outputLimit(selectedDecoderInfo.getName(),
                 androidLowLatency && MediaCodecHelper.decoderSupportsAndroidRLowLatency(selectedDecoderInfo, mimeType),
                 r.prefs.dropLateFrames, tryNumber != 0 || r.codecRecoveryAttempts != 0);
+        r.configuredOutputBufferQueueLimit = r.outputBufferQueueLimit;
         if (retryWithoutUpscaling) {
             r.upscalingPolicy.fail(UpscalingPolicy.Reason.GPU_ERROR);
             r.vulkanHelper.notifyUpscalingFallback();
@@ -528,16 +531,19 @@ final class MediaCodecSession {
 
     void setFrameRenderedListener() {
         // MediaCodec's callback on the GPU path refers to the intermediate texture, not the display.
-        if (r.upscaler == null && r.vulkanRenderer == null && r.latencyHandler != null) {
+        android.os.Handler handler = r.renderCallbackHandler != null ? r.renderCallbackHandler : r.latencyHandler;
+        if (r.upscaler == null && r.vulkanRenderer == null && handler != null) {
             r.videoDecoder.setOnFrameRenderedListener(new MediaCodec.OnFrameRenderedListener() {
                 @Override
                 public void onFrameRendered(MediaCodec mediaCodec, long presentationTimeUs, long renderTimeNanos) {
                     // Callbacks may be batched; their timestamp, not delivery time, measures rendering.
                     r.frameLatencyStats.onFrameRendered(presentationTimeUs, renderTimeNanos, System.nanoTime());
-                    r.inFlight.onRendered(presentationTimeUs);
+                    if (r.hostFrameTimes) {
+                        r.inFlight.onRendered(presentationTimeUs);
+                    }
                     r.framePresenter.cadenceGuard.onFrameRenderedCallback();
                 }
-            }, r.latencyHandler);
+            }, handler);
             frameRenderedListenerSet = true;
         }
     }
@@ -552,6 +558,9 @@ final class MediaCodecSession {
         r.maxDecodeHeight = r.expectedHeight = r.reconfigure.streamHeight = height;
         r.videoFormat = format;
         r.refreshRate = redrawRate;
+        r.asyncMode.prepareForSetup(format);
+        r.decodeLoop.resetForSetup();
+        r.pendingRenderedFrames.set(0);
         boolean reconnecting = r.streamStartMs >= 0;
         if (r.streamStartMs < 0) {
             r.streamStartMs = System.currentTimeMillis();
@@ -646,13 +655,14 @@ final class MediaCodecSession {
             return;
         }
 
-        // Halt the rendering thread
+        // Halt the rendering thread (sync) or wake/quiesce async callback mode.
+        r.asyncMode.prepareForStop();
         if (r.rendererThread != null) {
             r.rendererThread.interrupt();
         }
 
         // Stop any active codec recovery operations
-        if (r.decoderFailure != null || Looper.myLooper() == Looper.getMainLooper()) {
+        if (r.hangResetPending || Looper.myLooper() == Looper.getMainLooper()) {
             // A reset holds the monitor inside MediaCodec: for seconds (the restart an HDR change
             // asks for, a big AV1 decoder's) or for good (one that hung, which the watchdog ends the
             // stream for). The UI must not wait for it (#69). Waiting threads look at the type again
@@ -690,6 +700,9 @@ final class MediaCodecSession {
         // Wait for the Choreographer looper to shut down (if we have one)
         r.vsyncPacer.joinChoreographerThread();
 
+        // Shut down the async callback thread (if active) before codec release.
+        r.asyncMode.stopAndJoin();
+
         // Wait for the renderer thread to shut down
         if (r.rendererThread == null) return;
         try {
@@ -709,9 +722,14 @@ final class MediaCodecSession {
         r.reconfigure.reconfigureLimits = null;
         SubmitHandoff<MediaCodecDecodeLoop.HandedUnit> handoff = r.submitHandoff;
         boolean workerEnded = handoff == null || r.decodeLoop.awaitSubmitWorker(handoff);
-        if (r.videoDecoder != null && workerEnded) {
-            r.videoDecoder.release();
+        r.asyncMode.stopAndJoin();
+        // Stop latency/callback thread BEFORE releasing MediaCodec and Vulkan so 1 Hz ticks and
+        // OnFrameRenderedListener callbacks cannot race teardown.
+        r.telemetry.stopLatencyThread();
+        MediaCodec decoder = r.videoDecoder;
+        if (decoder != null && workerEnded) {
             r.videoDecoder = null;
+            decoder.release();
         }
         // The stopped codec has invalidated these outputs; never offer them to a later callback.
         synchronized (r.outputBufferQueue) {
@@ -731,7 +749,6 @@ final class MediaCodecSession {
         if (workerEnded) {
             r.vulkanHelper.closeUpscaler();
         }
-        r.telemetry.stopLatencyThread();
         r.framePresenter.cadenceGuard.resetDisplayCallbacks();
         r.refreshSlots.close(); r.vsyncPacer.holdStamp.close(); r.residency.close(); r.debt.close();
         r.inFlight.close(); r.framePresenter.displayQueue.close(); r.presentScheduler.close(); r.compositorWatch.close();
@@ -747,5 +764,7 @@ final class MediaCodecSession {
             r.codecRecoveryType.compareAndSet(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH,
                     MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART);
         }
+        r.asyncMode.requestQuiesce();
+        r.asyncMode.wakeInputWaiters();
     }
 }

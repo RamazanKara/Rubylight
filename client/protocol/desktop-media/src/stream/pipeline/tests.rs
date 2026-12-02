@@ -174,9 +174,9 @@ fn a_muted_stream_opens_no_audio_output() {
     let shared = Shared::new(Arc::new(|| {}), 8);
     // This device's output refuses Dolby before it opens anything, so a muted renderer that
     // takes it is not that output.
-    assert_eq!(audio_renderer(shared.clone(), 0, false).init(&audio_setup(CODEC_AC3)), Err(-1));
+    assert_eq!(audio_renderer(shared.clone(), 0, false, String::new()).init(&audio_setup(CODEC_AC3)), Err(-1));
     for codec in [CODEC_OPUS, CODEC_PCM, CODEC_AC3] {
-        let mut muted = audio_renderer(shared.clone(), 0, true);
+        let mut muted = audio_renderer(shared.clone(), 0, true, String::new());
         assert_eq!(muted.init(&audio_setup(codec)), Ok(()), "codec {codec}");
         muted.start();
         muted.play(Some(&[0; 8]));
@@ -186,6 +186,24 @@ fn a_muted_stream_opens_no_audio_output() {
     }
     assert_eq!(shared.counters.audio_channels.load(Ordering::Relaxed), 0, "no output was opened");
     assert!(notices(&shared).is_empty(), "a muted stream says nothing about its audio");
+}
+
+#[test]
+fn audio_device_resolvers_match_named_devices_and_fall_back() {
+    use sdl3_sys::everything::{SDL_AudioDeviceID, SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK};
+    let devices = vec![
+        (SDL_AudioDeviceID(11), "Headset (USB)".to_owned()),
+        (SDL_AudioDeviceID(22), "HDMI TV".to_owned()),
+    ];
+    assert_eq!(resolve_playback_device("", &devices).0, SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK.0);
+    assert_eq!(resolve_playback_device("HDMI TV", &devices).0, 22);
+    assert_eq!(resolve_playback_device("Unplugged", &devices).0, SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK.0);
+    assert_eq!(crate::stream::microphone::resolve_recording_device("", &devices).map(|id| id.0), None);
+    assert_eq!(
+        crate::stream::microphone::resolve_recording_device("Headset (USB)", &devices).map(|id| id.0),
+        Some(11)
+    );
+    assert_eq!(crate::stream::microphone::resolve_recording_device("Unplugged", &devices).map(|id| id.0), None);
 }
 
 #[test]

@@ -367,6 +367,75 @@ fn a_new_picture_after_a_repeat_keeps_a_full_frame_budget() {
     assert_eq!(stable.next(start + ms(58), false), ms(5));
 }
 #[test]
+fn steady_slower_source_scales_budget_within_60hz_burst_cap_without_pause_bursts() {
+    let us = Duration::from_micros;
+    let start = Instant::now();
+    // 120 Hz stream (8333 us nominal): isolated pause after 120 fps frames must not burst.
+    let nominal_120 = us(8_333);
+    let mut interval = Interval::new(nominal_120, true);
+    let mut t = start;
+    assert_eq!(interval.next(t, false), nominal_120);
+    for _ in 0..4 {
+        t += nominal_120;
+        assert_eq!(interval.next(t, false), nominal_120);
+    }
+    t += Duration::from_millis(80);
+    assert_eq!(
+        interval.next(t, false),
+        nominal_120,
+        "isolated pause stays capped to one stream period"
+    );
+
+    // Steady 30 fps source (33.3 ms) on 120 Hz stream: after 4 slow gaps, scales up to 16.667 ms.
+    let mut slow = Interval::new(nominal_120, true);
+    let mut t = start;
+    assert_eq!(slow.next(t, false), nominal_120);
+    for step in 0..3 {
+        t += us(33_333);
+        assert_eq!(
+            slow.next(t, false),
+            nominal_120,
+            "step {step} waits for 4 steady slow gaps"
+        );
+    }
+    t += us(33_333);
+    assert_eq!(
+        slow.next(t, false),
+        us(16_667),
+        "steady 30 fps on 120 Hz caps at 1/60 s"
+    );
+    // Repeats stay capped at one nominal period and don't break steady scaling for fresh frames.
+    t += us(10_000);
+    assert_eq!(slow.next(t, true), nominal_120);
+    t += us(23_333);
+    assert_eq!(slow.next(t, false), us(16_667));
+    // Returning to 120 fps snaps the cap back immediately on the first fast frame.
+    t += nominal_120;
+    assert_eq!(slow.next(t, false), nominal_120);
+
+    // 240 Hz stream (4167 us nominal) with steady 60 fps source scales up to 4x (~16.667 ms).
+    let nominal_240 = us(4_167);
+    let mut high_hz = Interval::new(nominal_240, true);
+    let mut t = start;
+    high_hz.next(t, false);
+    for _ in 0..4 {
+        t += us(16_667);
+        high_hz.next(t, false);
+    }
+    t += us(16_667);
+    assert_eq!(high_hz.next(t, false), us(16_667));
+
+    // 60 Hz stream (16.667 ms nominal) with steady 24 fps source stays at 1x nominal.
+    let nominal_60 = us(16_667);
+    let mut stream_60 = Interval::new(nominal_60, true);
+    let mut t = start;
+    stream_60.next(t, false);
+    for _ in 0..5 {
+        t += us(41_667);
+        assert_eq!(stream_60.next(t, false), nominal_60);
+    }
+}
+#[test]
 fn aligned_records_keep_coarse_first_and_restart_after_loss() {
     let original = frame(&[(24, 40), (0, 16), (1, 60), (27, 100), (26, 12)]);
     let packed = record_frame(&original, 64, 10000).unwrap();

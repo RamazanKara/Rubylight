@@ -164,16 +164,12 @@ final class HostStreamProfileSummary {
         }
         Preference rtxHdr = fragment.findPreference("rtx_hdr");
         if (rtxHdr != null) {
-            String value = activity.mode == HostStreamSettings.Mode.GAME
-                    ? summary(activity, HostStreamProfile.Field.RTX_HDR, own.rtxHdr != null, enhancementText(activity, config.rtxHdr))
-                    : enhancementText(activity, own.rtxHdr);
+            String value = summary(activity, HostStreamProfile.Field.RTX_HDR, own.rtxHdr != null, enhancementText(activity, config.rtxHdr));
             rtxHdr.setSummary(value + "\n" + activity.getString(R.string.summary_rtx_hdr));
         }
         Preference rtxVideo = fragment.findPreference("rtx_video");
         if (rtxVideo != null) {
-            String value = activity.mode == HostStreamSettings.Mode.GAME
-                    ? summary(activity, HostStreamProfile.Field.RTX_VIDEO, own.rtxVideo != null, enhancementText(activity, config.rtxVideo))
-                    : enhancementText(activity, own.rtxVideo);
+            String value = summary(activity, HostStreamProfile.Field.RTX_VIDEO, own.rtxVideo != null, enhancementText(activity, config.rtxVideo));
             rtxVideo.setSummary(value + "\n" + activity.getString(R.string.summary_rtx_video));
         }
         Preference preset = fragment.findPreference("preset");

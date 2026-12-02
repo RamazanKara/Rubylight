@@ -58,27 +58,27 @@ export const VIRTUAL_DISPLAY_LAYOUTS = [
   {
     value: 'exclusive',
     label: 'Exclusive',
-    hint: 'Turns your monitors off while this device streams, so games open on the stream. They come back on when the stream ends.',
+    hint: 'Turns off physical monitors while this device streams so games open on the virtual display, then restores them afterward.',
   },
   {
     value: 'extended',
     label: 'Extend — keep PC display primary',
-    hint: 'Adds the virtual display beside your monitors and keeps the PC display as the main screen. Games open on the main screen, so on your monitor and not on the stream.',
+    hint: 'Adds the virtual display beside your monitors while keeping your PC monitor as the main screen where games open.',
   },
   {
     value: 'extended_primary',
     label: 'Extend — make virtual display primary',
-    hint: 'Your monitors stay on and the virtual display becomes the main screen, with the desktop and taskbar, so games open on the stream.',
+    hint: 'Keeps physical monitors on while making the virtual display the main screen so games open on the stream.',
   },
   {
     value: 'extended_isolated',
     label: 'Isolate — keep PC display primary',
-    hint: 'Keeps the PC display as the main screen, where games open, and places the virtual display far away so the mouse cannot wander onto it.',
+    hint: 'Keeps your PC monitor as the main screen and places the virtual display out of cursor reach.',
   },
   {
     value: 'extended_primary_isolated',
     label: 'Isolate — make virtual display primary',
-    hint: 'The virtual display becomes the main screen, so games open on the stream, and is placed far from your other monitors so the mouse cannot wander onto it.',
+    hint: 'Makes the virtual display the main screen so games open on the stream, placed out of cursor reach from your monitors.',
   },
 ];
 

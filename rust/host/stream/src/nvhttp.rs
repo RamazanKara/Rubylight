@@ -196,12 +196,27 @@ fn remote_game(h: &Shared) -> Option<butterpollo_session::remote::Game> {
         generation,
     })
 }
+fn is_xml10_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+    )
+}
+
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if is_xml10_char(c) => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }
 pub fn xml(code: u16, fields: &[(&str, String)], error: Option<String>) -> Response {
     let mut s = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><root status_code=\"{code}\"");
@@ -480,24 +495,20 @@ async fn appasset(
     if authenticated(&h, &c, 1 << 24).is_err() {
         return xml(401, &[], None);
     }
-    let app = args
-        .get("appid")
-        .and_then(|id| id.parse::<u32>().ok())
-        .and_then(|id| {
-            let id = remote_game(&h)
-                .filter(|game| id == butterpollo_session::remote::running_game_id(game.app.id))
-                .map_or(id, |game| game.app.id);
-            h.apps
-                .read()
-                .unwrap()
-                .iter()
-                .find(|a| a.id() == id || a.aliases.contains(&id))
-                .cloned()
-        });
+    let requested_id = args.get("appid").and_then(|id| id.parse::<u32>().ok());
+    let app = requested_id.and_then(|id| {
+        let id = remote_game(&h)
+            .filter(|game| id == butterpollo_session::remote::running_game_id(game.app.id))
+            .map_or(id, |game| game.app.id);
+        h.apps
+            .read()
+            .unwrap()
+            .iter()
+            .find(|a| a.id() == id || a.aliases.contains(&id))
+            .cloned()
+    });
     let assets = h.assets.parent().unwrap_or(&h.assets);
-    let control_art = args
-        .get("appid")
-        .and_then(|id| id.parse().ok())
+    let control_art = requested_id
         .and_then(|id| butterpollo_session::remote::identify(id, ""))
         .and_then(|control| match control {
             butterpollo_session::remote::Control::Resume => Some("resume.png"),
@@ -512,6 +523,26 @@ async fn appasset(
             butterpollo_session::remote::Control::Input => Some("remote-input.png"),
             _ => None,
         });
+    let app = match app {
+        Some(app) => Some(app),
+        None if control_art.is_none() => match requested_id {
+            Some(id) => {
+                let h = h.clone();
+                tokio::task::spawn_blocking(move || {
+                    let apps = h.apps.read().unwrap().clone();
+                    let configured = crate::nucleus::configured(&h.config.read().unwrap());
+                    h.nucleus
+                        .resolve(&apps, &configured, id)
+                        .map(|coop| coop.app)
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            None => None,
+        },
+        None => None,
+    };
     let path = control_art
         .map(|name| assets.join("remote-session").join(name))
         .or_else(|| app.map(|a| butterpollo_session::catalog::artwork(&a, assets)))
@@ -596,7 +627,7 @@ pub fn client_bitrate_set(s: &Session, requested: u32, applied: u32) {
         &s.launch.warnings,
         requested,
         applied,
-        "max_bitrate and the 500 Mbps runtime cap",
+        "max_bitrate and the 2 Gbps runtime cap",
     );
     // The card warns about a PyroWave stream below the level where the project's test
     // scenes kept detail at launch; a runtime change sets or clears it the same way.
@@ -630,3 +661,16 @@ async fn abr(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Re
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod xml_escape_tests {
+    use super::*;
+
+    #[test]
+    fn escape_strips_xml10_illegal_control_chars_and_keeps_valid_whitespace() {
+        assert_eq!(
+            escape("A\x00B\x07C\x08D\tE\nF\rG\x0BH\x0CI\x1FJ\u{FFFE}K<&>\"'"),
+            "ABCD\tE\nF\rGHIJK&lt;&amp;&gt;&quot;&apos;"
+        );
+    }
+}

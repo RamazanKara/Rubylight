@@ -2,7 +2,7 @@
 <resources>
     <string name="gpu_driver_title">Własny sterownik GPU</string>
     <string name="gpu_driver_system">Systemowy sterownik GPU</string>
-    <string name="gpu_driver_explanation">PyroWave i renderowanie wideo przez Vulkan mogą korzystać z własnego pakietu ZIP ze sterownikiem Vulkan dla Adreno lub Mali (MediaTek) zawierającego plik meta.json i biblioteki arm64. Wybierz zaufany pakiet zgodny z Twoim GPU i wersją Androida. Zmiany obowiązują od następnego strumienia i dotyczą wyłącznie tej aplikacji. Jeśli ładowanie się nie powiedzie, aplikacja użyje sterownika systemowego. Po awarii z własnym sterownikiem następne uruchomienie przywróci sterownik systemowy. Zgodność i wydajność nadal zależą od urządzenia i sterownika.</string>
+    <string name="gpu_driver_explanation">Ładuje własny pakiet ZIP sterownika Vulkan dla Adreno lub Mali (MediaTek) (z meta.json i bibliotekami arm64) dla PyroWave i renderowania Vulkan. Używaj wyłącznie zaufanych pakietów zgodnych z Twoim GPU i wersją Androida. Obowiązuje od następnego strumienia tylko w Nightjar i wraca do sterownika systemowego po błędzie ładowania lub awarii.</string>
     <string name="gpu_driver_unsupported">Własne sterowniki wymagają systemu Android 10 lub nowszego, 64-bitowej aplikacji arm64 oraz GPU Adreno lub Mali (MediaTek). To urządzenie używa systemowego sterownika GPU.</string>
     <string name="gpu_driver_system_fallback">Używany jest systemowy sterownik GPU po awarii niestandardowego sterownika.</string>
     <string name="gpu_driver_import">Importuj sterownik ZIP</string>

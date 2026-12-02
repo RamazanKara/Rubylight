@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">画面の向き</string>
-    <string name="summary_stream_orientation">ストリームの画面の向きです。「自動」ではスマートフォンは横向きのまま、タブレットは回転します。「横向き」「横向き（逆）」「縦向き」は向きを固定し、「デバイスに合わせて回転」はデバイスの向きに従います。 横向き（両方向）は、回転がロックされていてもスマートフォンに合わせて上下が反転します。</string>
+    <string name="summary_stream_orientation">配信中の画面回転を制御します。自動はスマホを横向きに固定し、タブレットの回転を許可します。</string>
     <string-array name="stream_orientation_names">
         <item>自動</item>
         <item>横向き</item>

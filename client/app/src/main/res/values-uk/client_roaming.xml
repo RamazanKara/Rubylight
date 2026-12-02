@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Продовжувати трансляцію в разі зміни мережі</string>
+    <string name="title_client_roaming">Безшовна зміна мережі</string>
 </resources>

@@ -233,6 +233,12 @@ impl DvrTap {
         *self.wake.lock().unwrap() = Some(Arc::new(wake));
     }
 
+    /// Whether Stream DVR has a keyframe request pending, without clearing it.
+    #[inline]
+    pub fn keyframe_pending(&self) -> bool {
+        self.keyframe.load(Ordering::Acquire)
+    }
+
     /// Whether the encoder owes Stream DVR a keyframe, clearing the request: one relaxed load
     /// while none is asked for. Kept apart from the session's `idr`, which means the client lost
     /// something: a DVR keyframe skips no frame and starts no recovery.
@@ -262,6 +268,9 @@ impl<P, A> Session<P, A> {
         if self.config.codec != 3 {
             self.keyframe_loss.lock().unwrap().host_keyframe();
             self.dvr.keyframe.store(true, Ordering::Release);
+            if let Some(wake) = self.recovery_wake.lock().unwrap().as_ref() {
+                wake();
+            }
         }
     }
 }
@@ -353,5 +362,16 @@ mod tests {
         assert_eq!(seqs[0], 1);
         assert_eq!(seqs[CAPACITY - 2], (CAPACITY - 1) as u64);
         assert_eq!(seqs[CAPACITY - 1], (CAPACITY + 2) as u64);
+    }
+
+    #[test]
+    fn dvr_keyframe_request_sets_pending_and_wakes_capture() {
+        let tap = DvrTap::default();
+        assert!(!tap.keyframe_pending());
+        tap.keyframe.store(true, Ordering::Release);
+        assert!(tap.keyframe_pending());
+        assert!(tap.take_keyframe());
+        assert!(!tap.keyframe_pending());
+        assert!(!tap.take_keyframe());
     }
 }

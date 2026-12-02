@@ -48,7 +48,7 @@ test('the monitor layout reads as an outcome and never rewrites another layout',
   const layout = settings.get('virtual_display_layout');
   const plain = onHome(layout, 'exclusive');
   assert.equal(plain.key, 'virtual_display_layout');
-  assert.equal(plain.label, 'While streaming, your monitors');
+  assert.equal(plain.label, 'Monitors while streaming');
   assert.deepEqual(plain.control.options.map(option => [option.value, option.label]), [['exclusive', 'Turn off'], ['extended', 'Stay on']]);
   // A layout chosen in All settings stays a choice under its own name.
   const isolated = onHome(layout, 'extended_isolated');
@@ -64,14 +64,14 @@ test('the home offers the resolution choices that need no other field, and names
   const plain = onHome(resolution, 'auto', {});
   assert.equal(plain.label, 'Stream resolution');
   assert.deepEqual(plain.control.options.map(option => [option.value, option.label]), [
-    ['auto', 'Match the device'],
-    ['disabled', 'Keep the current resolution'],
+    ['auto', 'Match device'],
+    ['disabled', 'Keep current'],
   ]);
   // A stored fixed resolution shows what it is; the home cannot create an empty one.
   const manual = onHome(resolution, 'manual', { dd_manual_resolution: '2560x1440' });
   assert.deepEqual(manual.control.options.at(-1), { value: 'manual', label: 'Fixed: 2560 × 1440' });
   const unnamed = onHome(resolution, 'manual', {});
-  assert.deepEqual(unnamed.control.options.at(-1), { value: 'manual', label: 'Fixed resolution: set it in All settings' });
+  assert.deepEqual(unnamed.control.options.at(-1), { value: 'manual', label: 'Fixed resolution (set in All settings)' });
   // Every value the home offers is one the host reads.
   for (const option of manual.control.options) assert.ok(resolution.control.options.some(item => item.value === option.value));
   assert.equal(onHome(resolution, 'something-else', {}).control.options.length, 2);
@@ -85,13 +85,13 @@ test('the home offers the resolution choices that need no other field, and names
 
 test('the stream preset reads as a trade-off on the home, with plain outcomes', async () => {
   const preset = onHome(settings.get('stream_preset'), 'balanced');
-  assert.match(preset.description, /delay and picture quality/);
+  assert.match(preset.description, /latency and picture quality/);
   assert.doesNotMatch(preset.description, /encoder settings|\bbelow\b/);
   assert.deepEqual(preset.control.options.map(option => option.label), ['Lowest latency', 'Balanced (recommended)', 'Reference quality']);
-  assert.equal(presetOutcome('balanced'), 'Rubylight’s defaults: the safest choice for almost every game.');
-  assert.equal(presetOutcome('lowest_latency'), 'Handles each frame as fast as it can. Some picture quality is lost.');
+  assert.equal(presetOutcome('balanced'), 'Default balance of low latency and crisp picture quality.');
+  assert.equal(presetOutcome('lowest_latency'), 'Prioritizes lowest encoding delay at the cost of some picture quality.');
   assert.equal(presetOutcome('reference'),
-    'Removes the size limit on recovery frames, so a loss costs more bandwidth; no picture-quality gain from it has been measured. Use it only on a fast, steady link.');
+    'Removes the keyframe size limit for fast, stable networks; uses more bandwidth on packet loss.');
   // A preset added to the shared table without its own sentence fails here
   // instead of being labelled as Balanced on the home.
   for (const entry of presets) assert.ok(presetOutcome(entry.id), entry.id);
@@ -104,11 +104,11 @@ test('the stream preset reads as a trade-off on the home, with plain outcomes', 
 test('the home says what Default virtual display does on this PC', async () => {
   const mode = settings.get('virtual_display_mode');
   const able = onHome(mode, '', { [VIRTUAL_DISPLAY_OS]: true }, { capable: true, ready: true });
-  assert.match(able.description, /makes one for each device/);
+  assert.match(able.description, /virtual screen matching each device/);
   // A device or app can still choose its own mode.
-  assert.match(able.description, /a device’s or app’s choice wins/);
+  assert.match(able.description, /Per-device and per-app choices override this/);
   // A host that does not say counts as able, as its own virtual display gate does.
-  assert.match(onHome(mode, '', {}).description, /makes one for each device/);
+  assert.match(onHome(mode, '', {}).description, /virtual screen matching each device/);
   assert.match(onHome(mode, '', { [VIRTUAL_DISPLAY_OS]: false }).description, /cannot run Rubylight’s virtual display driver/);
   // The driver decides too: installed but not ready, and missing, promise no screen.
   assert.match(onHome(mode, '', {}, { capable: true, ready: false }).description, /once the driver is ready/);
@@ -149,7 +149,7 @@ test('always-on keys appear only in Debug switches, described as for troubleshoo
     assert.ok(setting, `${key} stays readable in All settings`);
     assert.equal(setting.group, DEBUG_GROUP, key);
     assert.equal(settingsGroup(setting.category), 'advanced', key);
-    assert.match(setting.description, /only for troubleshooting/, key);
+    assert.match(setting.description, /when troubleshooting/, key);
     assert.equal(setting.default, true, key);
     assert.equal(MAIN_KEYS.includes(key), false, key);
     // Where it came from is kept, so a turned-off one shows in its topic tab too.

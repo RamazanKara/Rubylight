@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Bajar la tasa de bits</string>
-    <string name="lower_bitrate_pc">El PC decide</string>
-    <string name="lower_bitrate_lost">Bajarla antes</string>
-    <string name="lower_bitrate_keep">Nunca: mantener mi tasa de bits</string>
-    <string name="summary_lower_bitrate">«Nunca: mantener mi tasa de bits» puede congelar o fragmentar la imagen en una conexión que no aguanta esa tasa, y solo funciona con un PC que acepte cambios de tasa de bits; elígelo cuando la imagen se vuelva suave en una conexión que aguanta más. Por defecto, el PC baja la tasa de bits cuando se pierden fotogramas que no puede reparar y la vuelve a subir después; «Bajarla antes» la baja antes, a costa de una imagen más suave.</string>
+    <string name="title_lower_bitrate">Tasa de bits adaptable</string>
+    <string name="lower_bitrate_pc">Predeterminado del PC</string>
+    <string name="lower_bitrate_lost">Agresivo</string>
+    <string name="lower_bitrate_keep">Desactivado (tasa fija)</string>
+    <string name="summary_lower_bitrate">Desactivado (tasa fija) puede congelarse en redes débiles. Predeterminado del PC baja la tasa al perder paquetes; Agresivo la baja antes para evitar tirones.</string>
     <string name="title_back_button">Botón Atrás</string>
     <string name="back_button_back">Atrás</string>
     <string name="back_button_menu">Centro de control</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">Lo que hace el botón Atrás del mando o la consola portátil: Atrás llega al PC como Atrás, Centro de control abre el Centro de control y Guide envía Guide (Home o PS) al PC. Déjalo en Atrás si tus juegos usan ese botón.</string>
+    <string name="summary_back_button">Elige qué hace el botón Back/Select: enviar Back al PC, abrir el Centro de control o enviar Guide (Home/PS).</string>
     <string name="settings_choice_off">Desactivada</string>
     <string name="system_keys_always">Siempre</string>
     <string name="system_keys_full_screen">En pantalla completa</string>
-    <string name="summary_system_keys">Alt+Tab, la tecla Windows y similares van al PC en lugar de a este dispositivo, donde Android lo permite; «En pantalla completa» las deja aquí mientras la transmisión está en una ventana. Elige Desactivada para mantener esos atajos en este dispositivo.</string>
+    <string name="summary_system_keys">Envía atajos del sistema como Alt+Tab y tecla Windows al PC cuando Android lo permite. Solo en pantalla completa los captura únicamente en ese modo.</string>
     <string name="roaming_not_metered">Excepto datos móviles</string>
     <string name="roaming_any_network">Cualquier red</string>
-    <string name="summary_roaming">La transmisión pasa a la nueva dirección cuando este dispositivo cambia de red, en lugar de esperar a la antigua; «Cualquier red» también la pasa a datos móviles u otra red de uso medido, lo que consume muchos datos. Déjalo en «Excepto datos móviles»; requiere un PC compatible.</string>
+    <string name="summary_roaming">Mantiene activa la transmisión al cambiar de red en lugar de cortarla. Cualquier red también cambia a datos móviles; requiere soporte en el PC.</string>
 </resources>

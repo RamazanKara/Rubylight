@@ -232,7 +232,11 @@ impl Engine {
     /// local host candidates. Returns the edited SDP offer text to send over signalling, or
     /// `Ok(None)` if an ICE restart offer is already in flight.
     pub fn begin_ice_restart(&mut self) -> Result<Option<String>> {
-        if self.pending_ice_restart.is_some() {
+        self.start_ice_restart(false)
+    }
+
+    fn start_ice_restart(&mut self, replace_pending: bool) -> Result<Option<String>> {
+        if !replace_pending && self.pending_ice_restart.is_some() {
             return Ok(None);
         }
         let mut api = self.rtc.sdp_api();
@@ -338,7 +342,7 @@ impl Engine {
         let wake = self.poll(now)?;
         match self.ice.poll(now) {
             IceAction::None => {}
-            IceAction::TriggerRestart => match self.begin_ice_restart() {
+            IceAction::TriggerRestart => match self.start_ice_restart(true) {
                 Ok(Some(offer_sdp)) => {
                     tracing::warn!(
                         "webrtc: ICE path stayed down past fast-recovery threshold; generated ICE restart offer"
@@ -434,6 +438,7 @@ impl Engine {
                     IceConnectionState::Connected | IceConnectionState::Completed
                         if self.ice.on_reconnected() =>
                     {
+                        self.pending_ice_restart = None;
                         self.disconnected_since = None;
                         self.bwe.on_ice_reconnected();
                         tracing::info!("webrtc: the ICE path is back");

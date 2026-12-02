@@ -519,9 +519,15 @@ impl Encoder {
                 }
             }
             // QueryOutput waits in the driver and returns the moment a frame is
-            // encoded; no host timer is involved. `poll` only queries while a
-            // frame is in flight, so an expired wait never stalls an idle loop.
-            let _ = e.property("QueryTimeout", int(QUERY_TIMEOUT.as_millis() as i64));
+            // encoded; no host timer is involved. With `amd_output_thread` a dedicated
+            // thread owns blocking queries, so use a 50 ms timeout to avoid 1 kHz
+            // driver wake-up churn while staying well inside teardown bounds.
+            let query_timeout = if options.amd_output_thread() {
+                OUTPUT_THREAD_QUERY_TIMEOUT
+            } else {
+                QUERY_TIMEOUT
+            };
+            let _ = e.property("QueryTimeout", int(query_timeout.as_millis() as i64));
             if config.ten_bit() {
                 e.property("ColorBitDepth", int(10))?;
                 if config.codec == 1 {
@@ -662,9 +668,13 @@ impl Encoder {
                     .and_then(|n| usize::try_from(n).ok()),
                 None => None,
             };
-            e.backlog = AmfBacklog::new(lookahead);
+            // Keep learned depth-1 timed overlap when `amd_output_thread` is active (with a
+            // tighter 500 us event wake margin instead of forcing unconditional depth-2 queuing,
+            // which double-queued frames behind split-frame dual-VCN at 4K240).
+            e.backlog = AmfBacklog::new(lookahead).with_output_thread(options.amd_output_thread());
             tracing::debug!(
                 ?lookahead,
+                output_thread = options.amd_output_thread(),
                 limit = e.backlog.limit(),
                 "AMF application backlog initialized"
             );
@@ -692,8 +702,17 @@ impl Encoder {
             e.log_effective();
             if options.amd_output_thread() {
                 // The component is initialized, and `Encoder::drop` joins the
-                // thread before it terminates the component.
-                e.output_thread = Some(output_thread::OutputThread::for_component(e.component)?);
+                // thread before it terminates the component. Extract bitstream
+                // bytes and release AMFBuffer on the output thread whenever
+                // neither unit logging nor focus feedback needs the raw buffer.
+                let extract =
+                    e.unit_log.is_none() && e.focus.verify.is_none() && e.focus.fixed.is_none();
+                e.output_thread = Some(output_thread::OutputThread::for_component(
+                    e.component,
+                    e.codec,
+                    e.slice_blocks > 0,
+                    extract,
+                )?);
             }
             Ok(e)
         }

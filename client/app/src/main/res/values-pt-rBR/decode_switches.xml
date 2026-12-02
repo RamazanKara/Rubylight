@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Acelerar a entrega de quadros</string>
-    <string name="summary_submit_hint">Para comparação. A dica de desempenho também inclui as threads que alimentam o decodificador, o que reduziu o atraso em uma TV TCL. Deixe ativado.</string>
-    <string name="title_covering_decoder_size">Preparar o decodificador para dobrar</string>
-    <string name="summary_covering_decoder_size">Para dobráveis: dimensiona o decodificador já para a tela maior, assim a primeira dobra ou giro não exige reiniciar o decodificador. Desative de novo se o vídeo parar ou mostrar erros.</string>
-    <string name="title_codec_direct">Dados de vídeo direto ao decodificador</string>
-    <string name="summary_codec_direct">Para solução de problemas. Os quadros vão direto para o decodificador, poupando uma cópia; deixe ativado e desative só se o vídeo parar ou mostrar erros neste dispositivo.</string>
-    <string name="title_receive_decode_priority">Prioridade de decodificador ao receber</string>
-    <string name="summary_receive_decode_priority">Ativado por padrão. Com “Priorizar tráfego da transmissão” ativado e os quadros indo direto ao decodificador, a thread que recebe o vídeo roda com a prioridade do decodificador; desative para comparar.</string>
+    <string name="title_submit_hint">Dica de desempenho da thread do decodificador</string>
+    <string name="summary_submit_hint">Inclui as threads de entrada do decodificador nas dicas de desempenho do Android para reduzir o atraso de entrega de quadros. Desative apenas para diagnóstico.</string>
+    <string name="title_covering_decoder_size">Pré-dimensionar decodificador para dobráveis</string>
+    <string name="summary_covering_decoder_size">Aloca o decodificador no tamanho da tela aberta desde o início para que dobrar ou girar não reinicie o vídeo. Desative se surgirem erros de vídeo.</string>
+    <string name="title_codec_direct">Entrada direta do decodificador</string>
+    <string name="summary_codec_direct">Diagnóstico: envia pacotes de vídeo direto ao decodificador sem cópia extra. Desative apenas se o vídeo parar ou mostrar erros.</string>
+    <string name="title_receive_decode_priority">Recebimento de vídeo de alta prioridade</string>
+    <string name="summary_receive_decode_priority">Executa a thread de recebimento de vídeo com prioridade de decodificador quando prioridade de transmissão e entrada direta estão ativadas. Desative apenas para diagnóstico.</string>
 </resources>

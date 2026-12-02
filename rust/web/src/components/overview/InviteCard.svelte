@@ -90,8 +90,8 @@
 </script>
 
 <Panel
-  title="Invite a friend over the internet"
-  description="A link that lets one person with Nightjar join the games you play, from anywhere. No port forwarding and no PIN."
+  title="Invite a friend"
+  description="A link that lets one person with Nightjar join the games you play, on your network or over the internet. No port forwarding and no PIN."
 >
   <div class="card">
     {#if !open}
@@ -115,9 +115,10 @@
         <Button size="sm" busy={running === 'create'} disabled={running !== null} onclick={create}>Create link</Button>
       </div>
       <p class="muted">
-        Your friend opens the link in Nightjar, or pastes it under Add PC. Their device pairs as a guest: it can only join a
-        game someone is playing here, and only when that player lets it in. When the time is up the device is removed.
-        While an invite works, this PC looks for your friend over the internet even when Play over the internet is off.
+        Your friend opens the link in Nightjar, or pastes it under Add PC. Their device pairs as a guest: start a game from
+        your device or from Library → Launch, and they can join it (you’ll be asked unless “Let in without asking” is set
+        under Settings → Games → Play together). When the time is up the device is removed. While an invite works, this PC
+        also listens for your friend over the internet even when Play over the internet is off.
       </p>
       {#if made}
         <div class="made">

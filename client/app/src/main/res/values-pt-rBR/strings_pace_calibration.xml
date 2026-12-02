@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">Ritmo de quadros do PyroWave</string>
+    <string name="pace_calibration_title">Calibração de ritmo do PyroWave</string>
     <string name="network_tests_title">Teste de conexão</string>
     <string name="pace_calibration_summary">PyroWave: encontre a maior velocidade em que o PC envia quadros inteiros a este dispositivo</string>
     <string name="pace_calibration_saved">Ritmo de quadros PyroWave: %1$d Mbps. Toque para calibrar de novo.</string>

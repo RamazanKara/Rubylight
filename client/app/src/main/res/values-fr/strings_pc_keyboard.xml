@@ -6,7 +6,7 @@
     <string name="pc_keyboard_layout_us">Anglais (US)</string>
     <string name="pc_keyboard_layout_de">Allemand (QWERTZ)</string>
     <string name="pc_keyboard_layout_title">Disposition du clavier</string>
-    <string name="pc_keyboard_layout_summary">Les lettres affichées sur le clavier PC à l’écran. Les touches envoient des positions : choisissez la disposition que Windows utilise sur le PC, sinon d’autres caractères apparaissent. « Automatique » suit la langue de cet appareil : allemand, français ou anglais.</string>
+    <string name="pc_keyboard_layout_summary">Libellés des touches du clavier PC à l’écran. Alignez-les sur la disposition Windows de votre PC pour taper les bons caractères.</string>
     <string name="pc_keyboard_size_title">Taille du clavier</string>
     <string name="pc_keyboard_opacity_title">Opacité du clavier</string>
     <string name="pc_keyboard_layout_fr">Français (AZERTY)</string>

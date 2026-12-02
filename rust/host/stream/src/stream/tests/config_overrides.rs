@@ -62,10 +62,17 @@ fn overrides_saved_for_rtx_hdr_are_chosen_and_the_peak_renamed() {
         &config
     ));
     assert_eq!(config.integer("rtx_hdr_contrast", 0), 14);
+    // Clearing a device/app override (`rtx_hdr: null`) restores the inherited host setting.
+    let mut from_host_off = Config::parse("port = 47989\n").unwrap();
     let cleared = serde_json::json!({"rtx_hdr": null});
-    super::super::apply_overrides(&mut config, cleared.as_object().unwrap()).unwrap();
+    super::super::apply_overrides(&mut from_host_off, cleared.as_object().unwrap()).unwrap();
     assert!(!butterpollo_media_policy::nvidia_enhance::rtx_hdr_enabled(
-        &config
+        &from_host_off
+    ));
+    let mut from_host_on = Config::parse("port = 47989\nrtx_hdr = true\n").unwrap();
+    super::super::apply_overrides(&mut from_host_on, cleared.as_object().unwrap()).unwrap();
+    assert!(butterpollo_media_policy::nvidia_enhance::rtx_hdr_enabled(
+        &from_host_on
     ));
     assert!(!super::super::sets_peak(
         serde_json::json!({"hdr_peak_brightness": ""})

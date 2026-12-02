@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">Ausrichtung</string>
-    <string name="summary_stream_orientation">Wie sich der Stream drehen darf. „Automatisch“ hält Handys im Querformat und lässt Tablets drehen; „Querformat“, „Querformat (umgekehrt)“ und „Hochformat“ legen die Ausrichtung fest; „Mit dem Gerät drehen“ folgt dem Gerät. „Querformat (beide Seiten)“ dreht mit dem Handy um, auch bei gesperrter Drehung.</string>
+    <string name="summary_stream_orientation">Steuert die Bildschirmausrichtung im Stream. Automatisch sperrt Smartphones im Querformat und erlaubt Tablets das Drehen.</string>
     <string-array name="stream_orientation_names">
         <item>Automatisch</item>
         <item>Querformat</item>

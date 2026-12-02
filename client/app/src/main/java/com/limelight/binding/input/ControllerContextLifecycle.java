@@ -91,6 +91,7 @@ final class ControllerContextLifecycle {
             }
         }
         handler.usbDeviceContexts.clear();
+        handler.waveformControllers.clear();
         handler.inputDeviceContexts.clear();
         handler.defaultContext.destroy();
         if (handler.handheldContext != handler.defaultContext) handler.handheldContext.destroy();

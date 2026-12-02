@@ -302,15 +302,21 @@ impl Packed {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn present_target(&self, target: &ID3D11RenderTargetView, output: (i32, i32), parameters: &[u32; 12], destination: &[f32; 4], linear: bool, scale: f32,
         warp: &super::super::frame_warp::WarpDraw) -> bool {
+        if output.0 <= 0 || output.1 <= 0 {
+            return false;
+        }
+        let x = destination[0].max(0.0);
+        let y = destination[1].max(0.0);
+        let clipped = [x, y, (destination[0] + destination[2]).min(output.0 as f32) - x,
+            (destination[1] + destination[3]).min(output.1 as f32) - y];
+        if !clipped[2].is_finite() || !clipped[3].is_finite() || clipped[2] <= 0.0 || clipped[3] <= 0.0 {
+            return false;
+        }
         // SAFETY: `self.device` is live on this thread.
         let mask = unsafe { self.mask.borrow_mut().view(&self.device, warp) };
         let (row, lens, v2) = (warp.row(mask.is_some()), warp.lens_row(), warp.v2_row());
         let presentation = [destination[0], destination[1], destination[2], destination[3], u32::from(linear) as f32, scale, 0.0, 0.0,
             row[0], row[1], row[2], row[3], lens[0], lens[1], lens[2], lens[3], v2[0], v2[1], v2[2], v2[3]];
-        let x = destination[0].max(0.0);
-        let y = destination[1].max(0.0);
-        let clipped = [x, y, (destination[0] + destination[2]).min(output.0 as f32) - x,
-            (destination[1] + destination[3]).min(output.1 as f32) - y];
         let state = self.input.borrow();
         if let Some((frame, views)) = &state.held {
             self.render(&[Some(target.clone())], parameters, &clipped, Some((&presentation, mask)), views, Some(frame))
@@ -324,6 +330,9 @@ impl Packed {
     fn render(&self, target: &[Option<ID3D11RenderTargetView>; 1], parameters: &[u32; 12], destination: &[f32; 4],
         presentation: Option<(&[f32; PRESENTATION_FLOATS], Option<ID3D11ShaderResourceView>)>,
         planes: &[Option<ID3D11ShaderResourceView>; 2], lock_frame: Option<&media::Frame>) -> bool {
+        if !destination[2].is_finite() || !destination[3].is_finite() || destination[2] <= 0.0 || destination[3] <= 0.0 {
+            return false;
+        }
         if let Some(frame) = lock_frame
             && frame.wait_d3d11_ready().is_err()
         {

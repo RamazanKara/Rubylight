@@ -523,15 +523,22 @@ impl PadChord {
     }
 }
 
+/// Maximum cumulative relative mouse movement (pixels) tolerated during a
+/// relative-mouse corner hold before treating it as dragging or aiming.
+pub const RELATIVE_DRAG_SLOP: i32 = 16;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
     Touch(u32),
     Pen,
     /// A mouse button at the last absolute position.
     Absolute,
-    /// A mouse button with a relative mouse: the host cursor is read only
-    /// when the hold fires.
-    Relative,
+    /// A mouse button with a relative mouse that started inside the corner box;
+    /// tracks cumulative motion against [`RELATIVE_DRAG_SLOP`] and re-checks
+    /// the host cursor when the hold fires.
+    Relative {
+        moved: i32,
+    },
 }
 
 /// The press-and-hold in the top-left corner box.
@@ -568,8 +575,16 @@ impl CornerHold {
         self.last_absolute
     }
     /// Watches one event. `arm` is false while the menu is open or the touch
-    /// way is off: positions are still followed, no hold starts.
-    pub fn observe(&mut self, event: &Input, now: Instant, arm: bool) {
+    /// way is off: positions are still followed, no hold starts. `pointer` is
+    /// asked only on left mouse button-down when the mouse is in relative mode
+    /// so clicks outside the corner never arm a hold.
+    pub fn observe(
+        &mut self,
+        event: &Input,
+        now: Instant,
+        arm: bool,
+        pointer: &mut dyn FnMut() -> Option<(f32, f32)>,
+    ) {
         let deadline = now + self.duration;
         match *event {
             Input::Absolute {
@@ -585,19 +600,29 @@ impl CornerHold {
                 self.last_absolute = Some(p);
                 match self.hold {
                     Some((Source::Absolute, _)) if !self.inside(p) => self.hold = None,
-                    Some((Source::Relative, _)) => self.hold = None,
+                    Some((Source::Relative { .. }, _)) => self.hold = None,
                     _ => {}
                 }
             }
-            Input::Relative { .. } => {
+            Input::Relative { x, y } => {
                 self.last_absolute = None;
-                if matches!(self.hold, Some((Source::Absolute, _))) {
-                    self.hold = None;
+                match &mut self.hold {
+                    Some((Source::Absolute, _)) => self.hold = None,
+                    Some((Source::Relative { moved }, _)) => {
+                        *moved = moved
+                            .saturating_add(i32::from(x).abs().saturating_add(i32::from(y).abs()));
+                        if *moved > RELATIVE_DRAG_SLOP {
+                            self.hold = None;
+                        }
+                    }
+                    _ => {}
                 }
             }
             Input::MouseButton { button, down } => {
-                let mouse_held =
-                    matches!(self.hold, Some((Source::Absolute | Source::Relative, _)));
+                let mouse_held = matches!(
+                    self.hold,
+                    Some((Source::Absolute | Source::Relative { .. }, _))
+                );
                 if button != MOUSE_LEFT || !down {
                     // Releasing the button or pressing another ends a mouse hold.
                     if mouse_held {
@@ -607,7 +632,10 @@ impl CornerHold {
                     self.hold = match self.last_absolute {
                         Some(p) if self.inside(p) => Some((Source::Absolute, deadline)),
                         Some(_) => None,
-                        None => Some((Source::Relative, deadline)),
+                        None if pointer().is_some_and(|p| self.inside(p)) => {
+                            Some((Source::Relative { moved: 0 }, deadline))
+                        }
+                        None => None,
                     };
                 }
             }
@@ -651,13 +679,14 @@ impl CornerHold {
             _ => {}
         }
     }
-    /// Fires a hold due at `now`. Only a relative-mouse hold asks `pointer`
-    /// for the host cursor's stream position, and only here.
+    /// Fires a hold due at `now`. A relative-mouse hold re-checks `pointer`
+    /// when due in case the host cursor left the corner.
     pub fn fire(&mut self, now: Instant, pointer: &mut dyn FnMut() -> Option<(f32, f32)>) -> bool {
         match self.hold {
             Some((source, deadline)) if deadline <= now => {
                 self.hold = None;
-                source != Source::Relative || pointer().is_some_and(|p| self.inside(p))
+                !matches!(source, Source::Relative { .. })
+                    || pointer().is_some_and(|p| self.inside(p))
             }
             _ => false,
         }

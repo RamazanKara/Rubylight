@@ -98,11 +98,13 @@ impl Gamepads {
     }
 
     /// Queues a client motion-enable request when an async USB/IP pad attaches for a controller
-    /// that announced accelerometer or gyroscope capabilities.
+    /// that announced accelerometer or gyroscope capabilities, or unconditionally for a virtual
+    /// Steam Deck (`DeckPad`) so Game Mode clients that omit motion on arrival to keep Xbox
+    /// fallback (#221) activate their direct hidraw Deck reader once the Deck attaches.
     pub(super) fn queue_motion_request(&mut self, id: u16) {
-        if let Some(&(_, capabilities)) = self.arrivals.get(&id)
-            && capabilities & 0x30 != 0
-        {
+        let capabilities = self.arrivals.get(&id).map_or(0, |&(_, c)| c);
+        let capabilities = self.motion_capabilities(id, capabilities);
+        if capabilities & 0x30 != 0 {
             let request = (id as u8, capabilities);
             if !self.pending_motion_requests.contains(&request) {
                 self.pending_motion_requests.push(request);
@@ -417,13 +419,16 @@ impl Gamepads {
             self.warnings.clear("input_steam_controls");
         }
     }
-    /// The controllers whose pad is a Steam Controller, a bit each: their back grips are the
-    /// pad's own, whether `gamepad` or Automatic chose it.
+    /// The controllers whose pad is a Steam Controller or virtual Steam Deck, a bit each:
+    /// their back grips are the pad's own, whether `gamepad` or Automatic chose it.
     pub(in crate::input) fn steam_pads(&self) -> u16 {
         self.profiles
             .iter()
             .filter(|(_, profile)| **profile == VHF_STEAM_CONTROLLER)
-            .fold(0, |mask, (id, _)| mask | (1 << id))
+            .map(|(&id, _)| id)
+            .chain(self.decks.keys().copied())
+            .filter(|id| *id < 16)
+            .fold(0, |mask, id| mask | (1 << id))
     }
     pub(super) fn ensure(&mut self, id: u16) -> Result<()> {
         if id >= 16 {

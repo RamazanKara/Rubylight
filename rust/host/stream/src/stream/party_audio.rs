@@ -1015,13 +1015,39 @@ impl PartyHub {
                 match CouchMirror::start(&h.directory, Some(on_fault)) {
                     Ok(mirror) => {
                         let ring = mirror.ring().clone();
-                        let stale_mirror = {
+                        enum InstallOutcome {
+                            Installed(Option<CouchMirror>),
+                            Cancelled(CouchMirror),
+                            Faulted(CouchMirror, String),
+                        }
+                        let outcome = {
                             let mut inner =
                                 self.inner.lock().unwrap_or_else(PoisonError::into_inner);
                             if inner.participants.is_empty()
                                 || self.host_output_cancelled(h, mode, expected_epoch, session)
                             {
-                                Some(mirror)
+                                InstallOutcome::Cancelled(mirror)
+                            } else if inner.mirror_generation != generation
+                                || mirror.fault_reason().is_some()
+                            {
+                                if inner.mirror_generation == generation {
+                                    inner.mirror_generation =
+                                        inner.mirror_generation.wrapping_add(1);
+                                }
+                                let reason = inner
+                                    .mirror_fault
+                                    .clone()
+                                    .or_else(|| mirror.fault_reason())
+                                    .unwrap_or_else(|| MIRROR_UNAVAILABLE_MSG.to_owned());
+                                self.mirror_active.store(false, Ordering::Release);
+                                *self
+                                    .mirror_ring
+                                    .write()
+                                    .unwrap_or_else(PoisonError::into_inner) = None;
+                                inner.host_output_mode = HostOutputMode::RemoteOnly;
+                                inner.mirror_fault = Some(reason.clone());
+                                recompute_active(&mut inner);
+                                InstallOutcome::Faulted(mirror, reason)
                             } else {
                                 inner.host_output_mode = HostOutputMode::CouchMirror;
                                 inner.mirror_fault = None;
@@ -1035,16 +1061,27 @@ impl PartyHub {
                                 self.mirror_active.store(true, Ordering::Release);
                                 inner.revision = inner.revision.wrapping_add(1);
                                 recompute_active(&mut inner);
-                                inner.mirror.replace(mirror)
+                                InstallOutcome::Installed(inner.mirror.replace(mirror))
                             }
                         };
-                        if let Some(stale) = stale_mirror {
-                            drop(stale);
-                            let _ = audio_party_route::recover(&h.directory);
-                            return Err(Failure::from(Refusal::NoSession));
+                        match outcome {
+                            InstallOutcome::Installed(previous) => {
+                                drop(previous);
+                                h.warnings.clear(WARNING_MIRROR);
+                                Ok(())
+                            }
+                            InstallOutcome::Cancelled(stale) => {
+                                drop(stale);
+                                let _ = audio_party_route::recover(&h.directory);
+                                Err(Failure::from(Refusal::NoSession))
+                            }
+                            InstallOutcome::Faulted(stale, reason) => {
+                                drop(stale);
+                                let _ = audio_party_route::recover(&h.directory);
+                                h.warnings.set(WARNING_MIRROR, &reason);
+                                Err(Failure::new(ErrorCode::TemporarilyUnavailable, reason))
+                            }
                         }
-                        h.warnings.clear(WARNING_MIRROR);
-                        Ok(())
                     }
                     Err(error) => {
                         if self.host_output_cancelled(h, mode, expected_epoch, session) {
@@ -1079,6 +1116,7 @@ impl PartyHub {
             if inner.mirror_generation != generation {
                 return;
             }
+            inner.mirror_generation = inner.mirror_generation.wrapping_add(1);
             self.mirror_active.store(false, Ordering::Release);
             *self
                 .mirror_ring

@@ -37,27 +37,27 @@
     {
       value: 'exclusive',
       label: 'Exclusive',
-      hint: 'Turns your monitors off while a device streams this app, so it opens on the stream. They come back on when the stream ends.',
+      hint: 'Turns off physical monitors while streaming this app so it opens on the virtual display, then restores them afterward.',
     },
     {
       value: 'extended',
       label: 'Extend — keep PC display primary',
-      hint: 'Adds the virtual display beside your monitors and keeps the PC display as the main screen. Games open on the main screen, so on your monitor and not on the stream.',
+      hint: 'Adds the virtual display beside your monitors while keeping your PC monitor as the main screen where games open.',
     },
     {
       value: 'extended_primary',
       label: 'Extend — make virtual display primary',
-      hint: 'Your monitors stay on and the virtual display becomes the main screen, with the desktop and taskbar, so games open on the stream.',
+      hint: 'Keeps physical monitors on while making the virtual display the main screen so games open on the stream.',
     },
     {
       value: 'extended_isolated',
       label: 'Isolate — keep PC display primary',
-      hint: 'Keeps the PC display as the main screen, where games open, and places the virtual display far away so the mouse cannot wander onto it.',
+      hint: 'Keeps your PC monitor as the main screen and places the virtual display out of cursor reach.',
     },
     {
       value: 'extended_primary_isolated',
       label: 'Isolate — make virtual display primary',
-      hint: 'The virtual display becomes the main screen, so games open on the stream, and is placed far from your other monitors so the mouse cannot wander onto it.',
+      hint: 'Makes the virtual display the main screen so games open on the stream, placed out of cursor reach from your monitors.',
     },
   ];
 
@@ -66,12 +66,12 @@
     {
       value: 'window',
       label: 'The app’s window',
-      hint: 'Only the app’s window, kept in shape. While it is minimised, not yet open or closed, the stream shows the display and the device says why.',
+      hint: 'Captures only this app’s window. Falls back to the display while minimized, starting, or closed.',
     },
     {
       value: 'window_focus',
-      label: 'The app’s window, the display while it’s in the background',
-      hint: 'The app’s window while it is in front. After Alt+Tab or a click outside it, the stream shows the display until the app is in front again.',
+      label: 'The app’s window, or display when in background',
+      hint: 'Captures this app’s window while focused, and shows the full display when you switch away.',
     },
   ];
 
@@ -84,8 +84,8 @@
     { value: 'full', label: 'Full window' },
     {
       value: 'client',
-      label: 'Only the game’s content',
-      hint: 'Crops the title bar and borders. A game that draws its own title bar keeps it.',
+      label: 'Game content only',
+      hint: 'Crops the Windows title bar and borders. Custom in-game title bars remain visible.',
     },
   ];
 
@@ -136,7 +136,7 @@
 
   <div class="form-grid">
     <!-- One choice for virtual-display-mode and the virtual-display switch (display_session.rs). -->
-    <Field label="Virtual display mode" id="{uid}-mode" hint={modeHint}>
+    <Field label="Virtual display" id="{uid}-mode" hint={modeHint}>
       <select
         id="{uid}-mode"
         class="select"
@@ -154,14 +154,14 @@
     <ChoiceField
       {draft}
       key="virtual-display-layout"
-      label="Virtual display layout"
-      hint="What your monitors do while this app streams on a virtual display."
+      label="Monitor layout while streaming"
+      hint="How physical monitors behave while this app streams on a virtual display."
       options={LAYOUTS}
     />
     <Field
       label="Display"
       id="{uid}-output"
-      hint="Device ID or name of the monitor to stream. Empty uses the device’s or the host’s choice."
+      hint="Device ID or name of the physical monitor to stream. Leave empty to use the device or host setting."
     >
       <input
         id="{uid}-output"
@@ -175,22 +175,22 @@
     <ChoiceField
       {draft}
       key="dd-configuration-option"
-      label="Monitor setup"
-      hint="What happens to the monitor when the stream doesn’t use a virtual display."
+      label="Physical monitor action"
+      hint="How Rubylight adjusts the physical monitor when not using a virtual display."
       options={ACTIVATION}
     />
     <ChoiceField
       {draft}
       key="capture-window"
       label="What to stream"
-      hint="The display, or only this app’s window. A device’s setting for this app wins over this."
+      hint="Capture the full display or only this app’s window. Per-device overrides take priority."
       options={CAPTURE}
     />
     {#if streamsWindow}
       <Field
-        label="Window’s program"
+        label="Window program"
         id="{uid}-window-exe"
-        hint="Only windows of this program, also when a launcher started it. Empty takes any program the app started."
+        hint="Match windows from this executable name (useful when started by a launcher). Leave empty for any process started by the app."
       >
         <input
           id="{uid}-window-exe"
@@ -201,7 +201,7 @@
           bind:value={() => draft.text('capture-window-exe'), (value) => draft.setText('capture-window-exe', value)}
         />
       </Field>
-      <Field label="Window title contains" id="{uid}-window-title" hint="Only windows whose title contains this text, in any case. Empty takes any title.">
+      <Field label="Window title contains" id="{uid}-window-title" hint="Match windows whose title contains this text (case-insensitive). Leave empty for any title.">
         <input
           id="{uid}-window-title"
           class="input"
@@ -214,14 +214,14 @@
         {draft}
         key="capture-window-closed"
         label="When the window closes"
-        hint="Once no other window appeared within 5 seconds."
+        hint="Action to take if no matching window reopens within 5 seconds."
         options={CLOSED}
       />
       <ChoiceField
         {draft}
         key="capture-window-frame"
-        label="Window’s frame"
-        hint="The whole window, or only the game’s content without the title bar and borders. Leave it on Full window unless the game runs windowed and you want only its content."
+        label="Window frame"
+        hint="Capture the full window including title bar and borders, or only the game content area."
         options={FRAME}
       />
     {/if}
@@ -229,7 +229,7 @@
       {draft}
       key="scale-factor"
       label="Render scale"
-      hint="Renders the app at this percent of the stream resolution: the streamed display is set to that size. 100 follows the device; another value replaces a scale the device asks for."
+      hint="Sets the streamed display resolution to this percentage of the stream resolution. 100 follows the device; other values override the device’s scale."
       placeholder="100"
       unit="%"
     />

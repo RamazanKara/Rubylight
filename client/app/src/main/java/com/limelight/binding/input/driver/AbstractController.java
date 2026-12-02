@@ -11,6 +11,7 @@ public abstract class AbstractController {
     // run in order on that device's own worker, never on the caller's (often the main) thread,
     // so a new driver for the same device starts only after the previous one let it go.
     private static final Map<String, ThreadPoolExecutor> usbWorkers = new HashMap<>();
+    private static final Map<String, java.util.concurrent.CountDownLatch> pendingReleases = new HashMap<>();
     private final ThreadPoolExecutor usbWork;
 
     private final int deviceId;
@@ -98,25 +99,56 @@ public abstract class AbstractController {
         return usbWorkers.computeIfAbsent(usbDeviceName, name -> newUsbWorker());
     }
 
+    protected final void registerPendingRelease(String usbDeviceName, java.util.concurrent.CountDownLatch latch) {
+        if (usbDeviceName == null || latch == null) return;
+        synchronized (AbstractController.class) {
+            pendingReleases.put(usbDeviceName, latch);
+        }
+    }
+
+    protected final void clearPendingRelease(String usbDeviceName, java.util.concurrent.CountDownLatch latch) {
+        if (usbDeviceName == null) return;
+        synchronized (AbstractController.class) {
+            if (pendingReleases.get(usbDeviceName) == latch) {
+                pendingReleases.remove(usbDeviceName);
+            }
+        }
+    }
+
     /** Waits boundedly on a background thread for any queued USB stop/release work on {@code usbDeviceName}. */
     static boolean awaitUsbWorker(String usbDeviceName, long timeoutMs) {
         if (usbDeviceName == null) return true;
+        long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0L, timeoutMs));
         ThreadPoolExecutor worker;
         synchronized (AbstractController.class) {
             worker = usbWorkers.get(usbDeviceName);
         }
-        if (worker == null) return true;
-        try {
-            worker.submit(() -> { }).get(timeoutMs, TimeUnit.MILLISECONDS);
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        } catch (java.util.concurrent.ExecutionException
-                | java.util.concurrent.TimeoutException
-                | java.util.concurrent.RejectedExecutionException e) {
-            return false;
+        if (worker != null) {
+            try {
+                worker.submit(() -> { }).get(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (java.util.concurrent.ExecutionException
+                    | java.util.concurrent.TimeoutException
+                    | java.util.concurrent.RejectedExecutionException e) {
+                return false;
+            }
         }
+        java.util.concurrent.CountDownLatch latch;
+        synchronized (AbstractController.class) {
+            latch = pendingReleases.get(usbDeviceName);
+        }
+        if (latch != null) {
+            long remainingNs = deadlineNs - System.nanoTime();
+            try {
+                return latch.await(Math.max(0L, remainingNs), TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
     }
 
     protected final void runOnUsbWorker(Runnable work) {

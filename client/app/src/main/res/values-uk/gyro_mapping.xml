@@ -2,7 +2,7 @@
 <resources>
     <!-- Налаштування › Керування › Призначення гіроскопа (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Призначення гіроскопа</string>
-    <string name="summary_gyro_mapping">Спрямовує прицілювання рухом у правильний бік і задає його швидкість для кожного контролера. Залиште «Стандарт», якщо тільки прицілювання не йде не тією віссю або не повертається надто швидко чи повільно.</string>
+    <string name="summary_gyro_mapping">Налаштуйте осі та чутливість прицілювання рухом для кожного контролера. Залиште Стандартна, якщо приціл рухається правильно й зі зручною швидкістю.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">Гіроскоп %1$s</string>
     <string name="gyro_choice_standard">Стандарт</string>
@@ -36,7 +36,7 @@
 
     <!-- Налаштування › Додатково › Діагностика › Показувати показання руху (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Показувати показання руху</string>
-    <string name="summary_show_gyro_diagnostics">Показує значення руху, які надсилає кожен контролер під час трансляції, з кнопками для їх запису та поширення як файлу CSV. Закриває верхній лівий кут зображення. Залиште вимкненим, якщо тільки прицілювання рухом не працює неправильно.</string>
+    <string name="summary_show_gyro_diagnostics">Показувати в лівому верхньому куті показники гіроскопа контролера наживо із записом CSV. Вмикайте лише під час діагностики прицілювання рухом.</string>
     <string name="gyro_diag_title">Показання руху</string>
     <string name="gyro_diag_waiting">Очікування руху контролера…</string>
     <string name="gyro_diag_record">Записати</string>

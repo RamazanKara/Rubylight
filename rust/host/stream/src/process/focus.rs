@@ -362,11 +362,9 @@ fn found_window(
         LaunchWindow::Missing
     } else if front {
         LaunchWindow::Front
-    } else if foreground.is_some_and(|pid| !store_client(pid)) {
-        LaunchWindow::BehindOther
     } else if minimized {
         LaunchWindow::Minimized
-    } else if foreground.is_some_and(store_client) {
+    } else if foreground.is_none() || foreground.is_some_and(store_client) {
         LaunchWindow::BehindClient
     } else {
         LaunchWindow::BehindOther
@@ -537,8 +535,7 @@ pub(super) fn watches_program(program: &str) -> bool {
         && butterpollo_session::launcher_prompt::launcher_of(program).is_none()
 }
 pub(super) fn foreign_game(program: &str, created: u64, launched_at: u64) -> bool {
-    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    created != 0 && created >= launched_at && !store_client(name)
+    created != 0 && created >= launched_at && watches_program(program)
 }
 /// Whether the program named `name` (its file name) is a store client, Playnite or the host.
 pub(crate) fn store_client(name: &str) -> bool {

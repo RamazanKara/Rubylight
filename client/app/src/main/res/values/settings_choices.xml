@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Lower bitrate</string>
-    <string name="lower_bitrate_pc">The PC decides</string>
-    <string name="lower_bitrate_lost">Lower it sooner</string>
-    <string name="lower_bitrate_keep">Never: keep my bitrate</string>
-    <string name="summary_lower_bitrate">Never: keep my bitrate can freeze or break up the picture on a link that cannot carry it, and works only with a PC that accepts bitrate changes; choose it when the picture turns soft on a link that can carry more. By default the PC lowers the bitrate when frames are lost that it cannot repair and raises it again afterwards; Lower it sooner lowers it earlier, with a softer picture as the cost.</string>
+    <string name="title_lower_bitrate">Adaptive bitrate</string>
+    <string name="lower_bitrate_pc">PC default</string>
+    <string name="lower_bitrate_lost">Aggressive</string>
+    <string name="lower_bitrate_keep">Off (fixed bitrate)</string>
+    <string name="summary_lower_bitrate">Off (fixed bitrate) can freeze on weak networks. PC default lowers bitrate on packet loss; Aggressive lowers it earlier to prevent stutter.</string>
     <string name="title_back_button">Back button</string>
     <string name="back_button_back">Back</string>
     <string name="back_button_menu">Control Center</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">What the controller’s or handheld’s Back button does: Back reaches the PC as Back, Control Center opens the Control Center, Guide sends Guide (Home or PS) to the PC. Leave it on Back if your games use that button.</string>
+    <string name="summary_back_button">Choose what the Back/Select button does: send Back to the PC, open Control Center, or send Guide (Home/PS).</string>
     <string name="settings_choice_off">Off</string>
     <string name="system_keys_always">Always</string>
     <string name="system_keys_full_screen">In full screen</string>
-    <string name="summary_system_keys">Alt+Tab, the Windows key and similar go to the PC instead of this device, where Android allows it; In full screen keeps them here while the stream is in a window. Choose Off to keep those shortcuts on this device.</string>
+    <string name="summary_system_keys">Send system shortcuts like Alt+Tab and Windows key to the PC where Android allows. In full screen only captures them when full screen.</string>
     <string name="roaming_not_metered">Except mobile data</string>
     <string name="roaming_any_network">Any network</string>
-    <string name="summary_roaming">The stream moves to the new address when this device switches networks, instead of waiting for the old one; Any network also moves it onto mobile data or another metered network, which uses a lot of data. Leave it on Except mobile data; needs PC support.</string>
+    <string name="summary_roaming">Keeps streams alive when switching networks instead of dropping. Any network also roams onto mobile data; requires PC support.</string>
 </resources>

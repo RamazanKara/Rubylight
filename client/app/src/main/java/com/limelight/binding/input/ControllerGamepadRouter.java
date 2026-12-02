@@ -79,6 +79,10 @@ final class ControllerGamepadRouter {
         if ((context.capabilities() & MoonBridge.LI_CCAP_TOUCHPAD) != 0) {
             handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
                     0, 0, 0, 0);
+            if ((context.capabilities() & MoonBridge.LI_CCAP_DUAL_TOUCHPAD) != 0) {
+                handler.conn.sendControllerTouchEvent((byte) context.controllerNumber, MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
+                        (byte) 1, 1, 0, 0, 0);
+            }
         }
         if (handler.prefConfig.gamepadMotionSensors && (context.capabilities() & MoonBridge.LI_CCAP_GYRO) != 0) {
             handler.motion.sendGyroAtRest(context.controllerNumber);
@@ -368,8 +372,9 @@ final class ControllerGamepadRouter {
 
     boolean tryHandleTouchpadEvent(MotionEvent event) {
         // Bail if this is not a touchpad or mouse event
-        if (event.getSource() != InputDevice.SOURCE_TOUCHPAD &&
-                event.getSource() != InputDevice.SOURCE_MOUSE) {
+        boolean isTouchpad = event.isFromSource(InputDevice.SOURCE_TOUCHPAD);
+        boolean isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE);
+        if (!isTouchpad && !isMouse) {
             return false;
         }
 
@@ -383,7 +388,7 @@ final class ControllerGamepadRouter {
         // what useful input we can provide via the controller API. The ABS_X/ABS_Y values are
         // screen coordinates rather than touchpad coordinates. For now, we will just support
         // the clickpad button and nothing else.
-        if (event.getSource() == InputDevice.SOURCE_MOUSE) {
+        if (isMouse && !isTouchpad) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     context.inputMap |= ControllerPacket.TOUCHPAD_FLAG;

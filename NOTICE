@@ -376,10 +376,16 @@ https://github.com/vadimgrn/usbip-win2/tree/v.0.9.8.1
 Rubylight virtual display driver
 
 The Rubylight virtual display driver (rust/drivers/rubylight-vdisplay), its protocol
-crate (rust/drivers/rubylight-vdisplay-proto) and the host's idd-push capture are
-based on punktfunk's pf-vdisplay driver and pf-driver-proto by Enrico Bühler (unom),
-https://github.com/unom/punktfunk, MIT OR Apache-2.0, Copyright (c) 2026 unom -
-Enrico Bühler. The driver vendors microsoft/windows-drivers-rs 0.5.1 (Copyright (c)
+crate (rust/drivers/rubylight-vdisplay-proto), the host's idd-push capture and the
+host's in-driver virtual display AU consumer (rust/windows/graphics/src/vdd_encode.rs
+and vdd_encode/au_reader.rs) are based on punktfunk's pf-vdisplay driver, pf-driver-proto
+and pf-host AU consumer by Enrico Bühler (unom), https://git.unom.io/unom/punktfunk
+(mirror https://github.com/unom/punktfunk), MIT OR Apache-2.0, Copyright (c) 2026 unom -
+Enrico Bühler: including the swap-chain drain state machine (drain.rs), the 3-slot +
+Place::Direct zero-copy bypass pool (encode/slots.rs, driver/src/encode/pool.rs), the
+shared AU ring layout and reader (encode/au.rs, driver/src/encode/section.rs,
+vdd_encode/au_reader.rs), and the in-driver AMF/NVENC encode thread (driver/src/encode/
+{amf,nvenc,thread}.rs). The driver vendors microsoft/windows-drivers-rs 0.5.1 (Copyright (c)
 Microsoft Corporation, MIT OR Apache-2.0). License texts are in
 rust/drivers/rubylight-vdisplay/LICENSE-MIT and LICENSE-APACHE and in
 rust/THIRD_PARTY.md.

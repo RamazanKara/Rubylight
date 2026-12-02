@@ -12,25 +12,25 @@ export const MAIN_SECTIONS: readonly MainSection[] = [
   {
     id: 'pc',
     title: 'This PC',
-    description: 'Its name, waking it from a device, and updates.',
+    description: 'PC name, Wake-on-LAN, and updates.',
     keys: ['sunshine_name', 'updates'],
   },
   {
     id: 'picture',
     title: 'Picture',
-    description: 'Stream quality, resolution and what happens to your screens while you play.',
+    description: 'Quality preset, resolution, and display behavior.',
     keys: ['stream_preset', 'virtual_display_mode', 'dd_resolution_option', 'virtual_display_layout'],
   },
   {
     id: 'sound',
     title: 'Sound & controls',
-    description: 'What your devices can hear and use on this PC.',
+    description: 'Audio, microphone, and controller access.',
     keys: ['stream_audio', 'stream_mic', 'controller'],
   },
   {
     id: 'games',
     title: 'Games',
-    description: 'What happens to a game when you stop playing.',
+    description: 'App behavior when streaming ends.',
     keys: ['terminate_on_pause'],
   },
 ];

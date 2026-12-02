@@ -5,7 +5,7 @@
     <string name="settings_display_no_upscaling">Ölçeklendirme yok</string>
     <string name="settings_section_audio">Ses</string>
     <string name="settings_section_streaming">Yayın</string>
-    <string name="settings_section_streaming_summary">Katman, pencere içinde pencere ve kurtarma</string>
+    <string name="settings_section_streaming_summary">Katman, pencere içinde pencere ve ağ kurtarma</string>
     <string name="settings_category_refresh">Yenileme hızı</string>
     <string name="settings_category_image">Görüntü</string>
     <string name="settings_category_pc_display">Bilgisayar ekranı</string>
@@ -14,14 +14,14 @@
     <string name="settings_category_decoder">Kod çözücü</string>
     <string name="settings_category_diagnostics">Tanılama</string>
     <string name="settings_needs_host_support">Bilgisayar desteği gerekir</string>
-    <string name="settings_help_summary">Kurulum, eşleştirme ve yaygın çözümler.</string>
-    <string name="settings_latency_benchmark_summary">Bu cihazın kod çözme ve gösterim zamanlamasını bilgisayar olmadan test eder.</string>
+    <string name="settings_help_summary">Kurulum kılavuzu, eşleştirme yönergeleri ve yaygın çözümler.</string>
+    <string name="settings_latency_benchmark_summary">Bilgisayara bağlanmadan bu cihazın yerel video kod çözme ve görüntüleme gecikmesini ölçün.</string>
     <string name="settings_low_latency_partial">Kısmen kapalı</string>
     <string name="upscaling_hdr_short">HDR ile kullanılmaz</string>
     <string name="upscaling_pyrowave_short">PyroWave SGSR kullanır</string>
     <string name="title_low_latency_decoding">Düşük gecikmeli kod çözme</string>
-    <string name="summary_low_latency_decoding">Daha az gecikme için Android’in ve kod çözücünün düşük gecikme modlarını kullanır. Açık bırakın; yalnızca bir kod çözme sorununu sınamak için kapatın.</string>
-    <string name="settings_touch_mode_help">Trackpad: imleci hareket ettirmek için sürükleyin, tıklamak için dokunun.\nTrackpad (dokunmatik yüzey hareketleri): Trackpad gibi, ancak fiziksel bir dokunmatik yüzeyin hareketleriyle. Tıklamak için dokunun, sürüklemek için dokunup yeniden dokunun, kaydırmak için iki parmak kullanın, hızlı fırlatma ivme verir.\nDoğrudan fare: imleç dokunduğunuz yere gider.\nÇoklu dokunma: dokunuşlar bilgisayara dokunma girişi olarak ulaşır. Bilgisayar desteği yoksa Doğrudan fare gibi çalışır.\nYerel imleç: bu cihazda çizilen bir işaretçi parmağınızı anında izler; gösterdiği yere tıklamak için dokunun.\nDokunma kapalı: kumandayla oynarken ekran dokunmaları yok sayar. Kontrol Merkezi için geri kaydırın veya Geri’ye basın.</string>
+    <string name="summary_low_latency_decoding">Gecikmeyi en aza indirmek için Android ve yonga seti düşük gecikmeli kod çözücü modlarını etkinleştirir. Yalnızca video sorunlarını tanılarken kapatın.</string>
+    <string name="settings_touch_mode_help">Trackpad: imleci taşımak için sürükleyin, tıklamak için dokunun.\nTrackpad (dokunmatik yüzey hareketleri): dokunup sürükleme, iki parmakla kaydırma ve savurma ivmesi ekler.\nDoğrudan fare: dokunduğunuz yere tıklar.\nÇoklu dokunma: yerel dokunma girişi gönderir (desteklenmiyorsa Doğrudan fare moduna döner).\nYerel imleç: parmağınızı izleyen yerel bir işaretçi çizer; tıklamak için dokunun.\nDokunma kapalı: kumandayla oynarken dokunma girişini yok sayar.</string>
     <string name="resolution_screen">Ekran boyutu (%1$s)</string>
     <string name="resolution_screen_cutout">Ekran boyutu, kamera kesiği hariç (%1$s)</string>
     <string name="resolution_screen_portrait">Ekran boyutu, dikey (%1$s)</string>

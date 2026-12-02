@@ -212,8 +212,10 @@ impl Streaming {
         if self.facts.beam_race { std::mem::swap(&mut *lock(&self.shared.slices), &mut slices); }
         for mut decoded in frames.drain(..) {
             if decoded.setup.format & VIDEO_FORMAT_MASK_PYROWAVE != 0 { self.race_setup = Some(decoded.setup); }
-            let coded = decoded.picture.frame().filter(|_| decoded.setup.chroma_packing == 0 && decoded.setup.format & VIDEO_FORMAT_MASK_PYROWAVE == 0)
-                .map(|frame| { let info = frame.info(); (info.width, info.height) });
+            let coded = decoded
+                .picture
+                .coded_size()
+                .filter(|_| decoded.setup.chroma_packing == 0 && decoded.setup.format & VIDEO_FORMAT_MASK_PYROWAVE == 0);
             if let Some(coded) = coded {
                 // The size without an encoder's alignment padding, worked out once on arrival: the
                 // presenter shows that part of this picture whatever was asked for since.

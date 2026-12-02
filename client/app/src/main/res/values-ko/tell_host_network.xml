@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">이 기기의 네트워크를 PC에 알리기</string>
-    <string name="summary_tell_host_network">이 기기가 Wi-Fi에 연결되어 있는지와 유선 포트 속도를 PC에 알려, 첫 프레임부터 그에 맞춰 스트림을 조절합니다. 켜 두고, 비교할 때만 끄세요.</string>
+    <string name="title_tell_host_network">PC에 네트워크 유형 알림</string>
+    <string name="summary_tell_host_network">패킷 페이싱을 즉시 최적화할 수 있도록 Wi-Fi 상태와 이더넷 속도를 PC에 공유합니다. 문제 해결 시에만 끄세요.</string>
 </resources>

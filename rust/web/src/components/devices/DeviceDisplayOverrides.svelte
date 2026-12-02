@@ -49,7 +49,7 @@
 
   const layoutHint = $derived(
     VIRTUAL_DISPLAY_LAYOUTS.find((layout) => layout.value === draft.virtual_display_layout)?.hint ??
-      'What your monitors do while this device streams on a virtual display.',
+      'How physical monitors behave while this device streams on a virtual display.',
   );
 
   /** The layout a stream learned for this device, as the editor names it, while the host's layout still lets it apply. */
@@ -70,7 +70,7 @@
   <Field
     label="Display"
     id="{uid}-display"
-    hint="The monitor to stream when this device does not use a virtual display."
+    hint="Physical monitor to stream when this device does not use a virtual display."
     error={displaysError || undefined}
   >
     <select id="{uid}-display" class="select" bind:value={draft.output_name_override}>
@@ -86,7 +86,7 @@
   <Field
     label="Display mode"
     id="{uid}-display-mode"
-    hint="The resolution and refresh rate of the display this device streams, as width × height × refresh rate, such as 2560x1600x120. The stream keeps the size and frame rate the device asks for, so a game can render at 1440p on a 4K stream. Leave it empty to use the mode the device asks for."
+    hint="Custom resolution and refresh rate (WIDTHxHEIGHTxREFRESH, such as 2560x1600x120). The stream keeps the device's requested size and frame rate; leave empty to match the device."
     error={modeInvalid ? 'Enter width × height × refresh rate, such as 1920x1080x59.94.' : undefined}
   >
     <input
@@ -99,9 +99,9 @@
     />
   </Field>
   <Field
-    label="Virtual display mode"
+    label="Virtual display"
     id="{uid}-mode"
-    hint="Whether this device streams a virtual display of its own, sized for it, one shared with the other devices, or a monitor. Leave it on Use the host setting unless this device needs another choice than your other devices."
+    hint="Choose whether this device gets its own virtual display, shares one across devices, or streams a physical monitor."
   >
     <select id="{uid}-mode" class="select" bind:value={draft.virtual_display_mode}>
       <option value="">Use the host setting</option>
@@ -110,7 +110,7 @@
       {/each}
     </select>
   </Field>
-  <Field label="Virtual display layout" id="{uid}-layout" hint={layoutHint}>
+  <Field label="Monitor layout while streaming" id="{uid}-layout" hint={layoutHint}>
     <select
       id="{uid}-layout"
       class="select"
@@ -131,9 +131,9 @@
     {/if}
   </Field>
   <Field
-    label="Rotate the display"
+    label="Display rotation"
     id="{uid}-rotation"
-    hint="Match the device gives this device's virtual display its portrait or landscape shape, and turns a monitor to it, also when the device turns during the stream. A monitor turns back after the stream and needs Windows Graphics Capture."
+    hint="Match device automatically rotates the display for portrait or landscape streams. Restores physical monitors after streaming (requires Windows Graphics Capture)."
     error={unknownDisplay('dd_rotation_option') ? `“${draft.display.dd_rotation_option}” is not a choice, so the host ignores it. Choose one.` : undefined}
   >
     <select id="{uid}-rotation" class="select" bind:value={draft.display.dd_rotation_option}>
@@ -148,9 +148,9 @@
   </Field>
   {#if draft.display.dd_rotation_option === 'manual'}
     <Field
-      label="Rotation"
+      label="Fixed rotation angle"
       id="{uid}-angle"
-      hint="The angle the display turns to, clockwise. A virtual display is made in the turned shape instead."
+      hint="Clockwise rotation angle applied to the streamed display."
       error={unknownDisplay('dd_manual_rotation') ? `${draft.display.dd_manual_rotation} is not an angle the host takes. Choose one.` : undefined}
     >
       <select id="{uid}-angle" class="select" bind:value={draft.display.dd_manual_rotation}>
@@ -165,9 +165,9 @@
     </Field>
   {/if}
   <Field
-    label="Display scale"
+    label="Virtual display scaling"
     id="{uid}-scale"
-    hint="The Windows scale (text and app size) of this device's stream display; a fixed percentage Windows does not offer at that resolution stops its streams from starting. Set here, it also scales a monitor, which gets its own scale back after the stream. A scale the device asks for itself (Nightjar's PC display scaling) comes first on its virtual display."
+    hint="Windows text and app scaling for this device's display; an unsupported percentage prevents streams from starting. Scales physical monitors temporarily; a scale requested by Nightjar takes precedence on virtual displays."
     error={unknownDisplay('dd_virtual_display_scale') ? `${draft.display.dd_virtual_display_scale} is not a scale the host takes. Choose one.` : undefined}
   >
     <select id="{uid}-scale" class="select" bind:value={draft.display.dd_virtual_display_scale}>
@@ -183,12 +183,12 @@
 </div>
 <Toggle
   label="Always use a virtual display"
-  hint="Streams a virtual display sized for this device, even when the host streams a monitor."
+  hint="Always create a virtual display sized for this device, even when the host streams a physical monitor."
   bind:checked={draft.always_use_virtual_display}
 />
 <Toggle
-  label="Remember the resolution and scale I pick"
-  hint={`When you change the resolution or the scale of this device's own virtual display in Windows during a stream, such as 1440p at 200% under a 4K stream, the next streams start at them. The stream keeps the resolution the device asks for, and the refresh rate and VRR follow the stream as usual. A display mode above comes first, and a Virtual display scale set in the host settings comes before the kept scale.${draft.remember_display_mode && draft.remembered_resolution ? ` Kept now: ${draft.remembered_resolution}${draft.remembered_scale ? ` at ${draft.remembered_scale}%` : ''}.` : draft.remember_display_mode && draft.remembered_scale ? ` Kept now: ${draft.remembered_scale}% scale.` : ''}`}
+  label="Remember display resolution and scale"
+  hint={`Saves resolution and scaling changes you make in Windows on this device's virtual display for future streams. An explicit Display mode above or host scaling override takes precedence.${draft.remember_display_mode && draft.remembered_resolution ? ` Kept now: ${draft.remembered_resolution}${draft.remembered_scale ? ` at ${draft.remembered_scale}%` : ''}.` : draft.remember_display_mode && draft.remembered_scale ? ` Kept now: ${draft.remembered_scale}% scale.` : ''}`}
   bind:checked={draft.remember_display_mode}
 />
 

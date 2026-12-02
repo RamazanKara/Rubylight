@@ -22,8 +22,9 @@ use windows::{
                 D3D11_ASYNC_GETDATA_DONOTFLUSH, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 D3D11_CREATE_DEVICE_FLAG,
                 D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY,
-                D3D11_QUERY_DESC, D3D11_QUERY_EVENT, D3D11_SDK_VERSION, D3D11CreateDevice,
-                ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Query,
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_QUERY_DESC, D3D11_QUERY_EVENT,
+                D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
+                ID3D11Multithread, ID3D11Query,
             },
             Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1, IDXGIFactory5},
         },
@@ -177,25 +178,47 @@ impl Direct3DDevice {
         let adapter = unsafe { dxgi_factory.EnumAdapterByLuid::<IDXGIAdapter1>(adapter_luid)? };
         let mut device = None;
         let mut device_context = None;
-        // The device only copies the swap chain's surfaces into the host's textures.
-        let flags = D3D11_CREATE_DEVICE_FLAG(
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
-                | D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY.0,
-        );
+        // Request VIDEO_SUPPORT so AMF/NVENC can run directly on the swap chain's pooled device;
+        // fall back to BGRA_SUPPORT alone if an adapter declines VIDEO_SUPPORT.
+        let base_flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
+            | D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY.0;
+        let video_flags =
+            D3D11_CREATE_DEVICE_FLAG(base_flags | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0);
         // SAFETY: `adapter` is a live adapter; the out-params are live locals checked below;
         // flags and SDK version are valid constants.
-        unsafe {
+        let created = unsafe {
             D3D11CreateDevice(
                 &adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 None,
-                flags,
+                video_flags,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
                 None,
                 Some(&mut device_context),
-            )?;
+            )
+        };
+        if let Err(video_err) = created {
+            dbglog!(
+                "[rlvd] D3D11CreateDevice(VIDEO_SUPPORT) failed ({video_err:?}); retrying without VIDEO_SUPPORT"
+            );
+            device = None;
+            device_context = None;
+            // SAFETY: same as above, without VIDEO_SUPPORT.
+            unsafe {
+                D3D11CreateDevice(
+                    &adapter,
+                    D3D_DRIVER_TYPE_UNKNOWN,
+                    None,
+                    D3D11_CREATE_DEVICE_FLAG(base_flags),
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut device_context),
+                )?;
+            }
         }
         let device = device.ok_or_else(|| Error::new(E_FAIL, "ID3D11Device not found"))?;
         let device_context =

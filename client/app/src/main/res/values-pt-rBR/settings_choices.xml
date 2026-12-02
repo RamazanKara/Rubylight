@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Reduzir a taxa de bits</string>
-    <string name="lower_bitrate_pc">O PC decide</string>
-    <string name="lower_bitrate_lost">Reduzir mais cedo</string>
-    <string name="lower_bitrate_keep">Nunca: manter minha taxa de bits</string>
-    <string name="summary_lower_bitrate">“Nunca: manter minha taxa de bits” pode travar ou quebrar a imagem em uma conexão que não suporte essa taxa, e só funciona com um PC que aceite mudanças de taxa de bits; escolha quando a imagem ficar suave em uma conexão que suporte mais. Por padrão, o PC reduz a taxa de bits quando perde quadros que não consegue reparar e a aumenta de novo depois; “Reduzir mais cedo” reduz antes, ao custo de uma imagem mais suave.</string>
+    <string name="title_lower_bitrate">Taxa de bits adaptativa</string>
+    <string name="lower_bitrate_pc">Padrão do PC</string>
+    <string name="lower_bitrate_lost">Agressivo</string>
+    <string name="lower_bitrate_keep">Desativado (taxa de bits fixa)</string>
+    <string name="summary_lower_bitrate">Desativado (taxa de bits fixa) pode travar em redes fracas. Padrão do PC reduz a taxa de bits ao perder pacotes; Agressivo reduz mais cedo para evitar engasgos.</string>
     <string name="title_back_button">Botão Voltar</string>
     <string name="back_button_back">Voltar</string>
     <string name="back_button_menu">Central de controle</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">O que o botão Voltar do controle ou do portátil faz: Voltar chega ao PC como Voltar, Central de controle abre a Central de controle e Guide envia Guide (Home ou PS) ao PC. Deixe em Voltar se seus jogos usam esse botão.</string>
+    <string name="summary_back_button">Escolha a função do botão Back/Select: enviar Back ao PC, abrir a Central de controle ou enviar Guide (Home/PS).</string>
     <string name="settings_choice_off">Desativado</string>
     <string name="system_keys_always">Sempre</string>
     <string name="system_keys_full_screen">Em tela cheia</string>
-    <string name="summary_system_keys">Alt+Tab, a tecla Windows e similares vão para o PC em vez deste dispositivo, onde o Android permite; “Em tela cheia” as mantém aqui enquanto a transmissão está em uma janela. Escolha Desativado para manter esses atalhos neste dispositivo.</string>
+    <string name="summary_system_keys">Envia atalhos do sistema como Alt+Tab e tecla Windows ao PC quando o Android permitir. Apenas em tela cheia captura somente nesse modo.</string>
     <string name="roaming_not_metered">Exceto dados móveis</string>
     <string name="roaming_any_network">Qualquer rede</string>
-    <string name="summary_roaming">A transmissão passa para o novo endereço quando este dispositivo troca de rede, em vez de esperar o antigo; “Qualquer rede” também a passa para dados móveis ou outra rede limitada, o que usa muitos dados. Deixe em “Exceto dados móveis”; precisa de um PC compatível.</string>
+    <string name="summary_roaming">Mantém a transmissão ativa ao trocar de rede em vez de desconectar. Qualquer rede também muda para dados móveis; requer suporte do PC.</string>
 </resources>

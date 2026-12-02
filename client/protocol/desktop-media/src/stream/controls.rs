@@ -236,6 +236,7 @@ impl Streaming {
                 microphone::echo_for(self.plan.mic_only, self.settings.mic_echo_cancel),
                 self.settings.mic_gain,
                 mic_dsp::Choice::of(&self.settings),
+                &self.settings.mic_input_device,
             ) {
                 Ok(microphone) => {
                     self.microphone = Some(microphone);

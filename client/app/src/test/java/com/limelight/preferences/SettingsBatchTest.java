@@ -337,7 +337,7 @@ public class SettingsBatchTest {
             PreferenceScreen video = section(controller, "video");
             // Behind Video's More row, in the group after the main rows; its limits follow it while it is on.
             assertSame(video.findPreference("category_basic_settings"), groupOf(video, "adaptive_quality_mode"));
-            assertEquals("Automatic quality", video.findPreference("adaptive_quality_mode").getTitle().toString());
+            assertEquals("Adaptive quality", video.findPreference("adaptive_quality_mode").getTitle().toString());
             // Always shown: the stream menu turns Automatic quality on for a PC or one stream (SettingRules.NOTE_ROWS).
             assertNotNull(video.findPreference("adaptive_quality_min_resolution"));
             assertNotNull(video.findPreference("adaptive_quality_min_fps"));
@@ -500,11 +500,12 @@ public class SettingsBatchTest {
             PreferenceScreen advanced = section(controller, "advanced");
             SwitchPreference sops = (SwitchPreference) advanced.findPreference("checkbox_enable_sops");
             assertEquals("category_advanced_compatibility", groupOf(advanced, "checkbox_enable_sops").getKey());
-            assertEquals("Game optimization hint", sops.getTitle().toString());
+            assertEquals("Optimize game settings (SOPS)", sops.getTitle().toString());
             assertTrue(sops.isChecked());
-            assertEquals("Lets the PC adjust the game’s settings", sops.getSummary().toString());
+            assertEquals("Allow PC to adjust in-game settings", sops.getSummary().toString());
             // User-facing text stays host-neutral: no host brand and no host-specific variable name.
             String explanation = ((MaterialSwitchPreference) sops).getExplanation().toString();
+            assertEquals("Allow the PC to adjust in-game settings for streaming. Turn off if you want games to keep your own graphics settings.", explanation);
             assertFalse(explanation.contains("SUNSHINE_CLIENT_ENABLE_SOPS"));
             assertFalse(explanation.contains("Rubylight"));
             assertNull(section(controller, "video").findPreference("checkbox_enable_sops"));

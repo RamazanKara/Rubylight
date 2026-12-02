@@ -3,15 +3,15 @@
     <string name="stream_touch_off_help">Dotyk jest wyłączony. Przesuń wstecz lub naciśnij Wstecz, aby otworzyć Centrum sterowania.</string>
     <string name="title_local_cursor_speed">Szybkość kursora lokalnego</string>
     <string name="title_trackpad_acceleration">Przyspieszenie touchpada</string>
-    <string name="summary_trackpad_acceleration">Wolny ruch palca pozwala celować precyzyjnie, a szybkie przesunięcia sięgają dalej. Zostaw je włączone, chyba że wolisz, aby wskaźnik podążał za palcem jeden do jednego; tryby „Touchpad” i „Kursor lokalny” stosują je od następnego strumienia.</string>
+    <string name="summary_trackpad_acceleration">Wolne przesunięcia celują precyzyjnie, a szybkie pokonują większy dystans. Wyłącz dla ruchu 1:1; działa od kolejnego strumienia.</string>
     <string-array name="trackpad_acceleration_curve_names">
         <item>@string/settings_choice_off</item>
         <item>Łagodna</item>
         <item>Średnia</item>
         <item>Mocna</item>
     </string-array>
-    <string name="title_trackpad_momentum">Ślizg po szybkim ruchu</string>
-    <string name="summary_trackpad_momentum">Po szybkim ruchu wskaźnik porusza się dalej i zwalnia; dotknięcie ekranu od razu go zatrzymuje. Tryby dotyku „Touchpad” i „Kursor lokalny”.</string>
+    <string name="title_trackpad_momentum">Bezwładność szybkiego ruchu gładzika</string>
+    <string name="summary_trackpad_momentum">Pozwala kursorowi na chwilę sunąć po szybkim przesunięciu; dotknij ponownie, aby natychmiast zatrzymać. Działa w trybach gładzika i Lokalnego kursora.</string>
     <string-array name="trackpad_momentum_glide_names">
         <item>@string/settings_choice_off</item>
         <item>Krótki</item>
@@ -19,7 +19,7 @@
         <item>Długi</item>
     </string-array>
     <string name="title_trackpad_area">Obszar touchpada</string>
-    <string name="summary_trackpad_area">Część ekranu, w której mogą zaczynać się gesty trybów „Touchpad” i „Kursor lokalny”; dotknięcia zaczęte gdzie indziej są ignorowane. Wybierz połowę, aby po drugiej stronie móc oprzeć kciuk.</string>
+    <string name="summary_trackpad_area">Obszar ekranu reagujący na gesty gładzika i Lokalnego kursora. Wybierz jedną połowę, aby swobodnie oprzeć drugi kciuk.</string>
     <string-array name="trackpad_area_names">
         <item>Cały ekran</item>
         <item>Prawa połowa</item>
@@ -28,7 +28,7 @@
         <item>Górna połowa</item>
     </string-array>
     <string name="title_three_finger_tap">Stuknięcie trzema palcami</string>
-    <string name="summary_three_finger_tap">Co robi szybkie stuknięcie trzema palcami. „Klawiatura systemowa” to klawiatura Androida; „Klawiatura PC” ma klawisze F, Ctrl i Win; „Klawiatura i mysz” to panel z klawiszami i touchpadem.</string>
+    <string name="summary_three_finger_tap">Akcja szybkiego stuknięcia trzema palcami: klawiatura Android, klawiatura PC (z F-klawiszami/Ctrl/Win), panel Klawiatura i mysz, Środkowy klik lub Wyłączone.</string>
     <string-array name="three_finger_tap_names">
         <item>@string/desktop_controls_system_keyboard</item>
         <item>Kliknięcie środkowe</item>
@@ -38,11 +38,11 @@
     </string-array>
     <string name="stream_cursor_shape_rejected">Nightjar nie może narysować kształtu kursora z komputera, więc pokazuje domyślną strzałkę.</string>
     <string name="title_four_finger_tap">Stuknięcie czterema palcami</string>
-    <string name="summary_four_finger_tap">Co robi szybkie stuknięcie czterema palcami. „Klawiatura systemowa” to klawiatura Androida; „Klawiatura PC” ma klawisze F, Ctrl i Win; „Klawiatura i mysz” to panel z klawiszami i touchpadem.</string>
-    <string name="title_multi_touch_finger_taps">Stuknięcia wieloma palcami w trybie Wielodotyk</string>
-    <string name="title_finger_tap_on_cancel">Stuknięcia anulowane przez system</string>
-    <string name="summary_finger_tap_on_cancel">Stuknięcia trzema i czterema palcami, które system anuluje, jak w niektórych telefonach Oppo i ColorOS, nadal wykonują swoją akcję, gdy palce dotknęły ekranu razem i były nieruchome; od Androida 13 liczą się tylko anulowania oznaczone przez system jako jego własne, a w Androidzie 12 i starszym każde anulowanie w tym oknie. Włącz tylko wtedy, gdy stuknięcia trzema lub czterema palcami nic nie robią, gdy palce są blisko siebie.</string>
-    <string name="summary_multi_touch_finger_taps">W trybie „Wielodotyk” stuknięcia trzema i czterema palcami wykonują swoje akcje i nie trafiają już do komputera jako dotyk. Zostaw wyłączone, jeśli coś na komputerze używa tych stuknięć.</string>
+    <string name="summary_four_finger_tap">Akcja szybkiego stuknięcia czterema palcami: klawiatura Android, klawiatura PC (z F-klawiszami/Ctrl/Win), panel Klawiatura i mysz, Środkowy klik lub Wyłączone.</string>
+    <string name="title_multi_touch_finger_taps">Stuknięcia palcami w trybie wielodotyku</string>
+    <string name="title_finger_tap_on_cancel">Odzyskuj anulowane stuknięcia wielopalcowe</string>
+    <string name="summary_finger_tap_on_cancel">Wykonuj akcje stuknięcia trzema i czterema palcami nawet gdy Android wcześniej anuluje gest. Włącz tylko, jeśli stuknięcia wielopalcowe nie działają.</string>
+    <string name="summary_multi_touch_finger_taps">Uruchamiaj skróty stuknięcia trzema i czterema palcami w trybie wielodotyku zamiast wysyłać te stuknięcia do komputera.</string>
     <string name="title_pinch_to_zoom">Uszczypnij, aby powiększyć</string>
-    <string name="summary_pinch_to_zoom">Rozsuń lub zsuń dwa palce na strumieniu, aby w dowolnej chwili powiększać i przesuwać obraz, gdy tryb dotyku jest włączony. Pozostaw wyłączone, aby ograniczyć gesty dwoma palcami do przewijania touchpadem, lub tymczasowo przełączaj Zoom w Centrum sterowania.</string>
+    <string name="summary_pinch_to_zoom">Uszczypnij dwoma palcami, aby powiększać i przesuwać obraz w trybie dotykowym. Zostaw wyłączone, aby zarezerwować gest dwóch palców do przewijania.</string>
 </resources>

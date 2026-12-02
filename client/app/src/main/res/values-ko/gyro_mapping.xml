@@ -2,7 +2,7 @@
 <resources>
     <!-- 설정 › 컨트롤 › 자이로 매핑 (GyroProfileEditor) -->
     <string name="title_gyro_mapping">자이로 매핑</string>
-    <string name="summary_gyro_mapping">컨트롤러마다 모션 조준 방향을 바로잡고 속도를 설정합니다. 조준이 잘못된 축으로 움직이거나 너무 빠르거나 느릴 때만 표준에서 바꾸세요.</string>
+    <string name="summary_gyro_mapping">컨트롤러별로 모션 조준 축과 감도를 조절합니다. 조준 방향이 반대이거나 너무 빠르거나 느리지 않으면 표준으로 두세요.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">%1$s의 자이로</string>
     <string name="gyro_choice_standard">표준</string>
@@ -36,7 +36,7 @@
 
     <!-- 설정 › 고급 › 진단 › 모션 값 표시 (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">모션 값 표시</string>
-    <string name="summary_show_gyro_diagnostics">스트리밍 중에 각 컨트롤러가 보내는 모션 값을 표시하며, 기록하고 CSV 파일로 공유하는 버튼이 있습니다. 화면 왼쪽 위를 가립니다. 모션 조준에 문제가 있을 때만 켜세요.</string>
+    <string name="summary_show_gyro_diagnostics">왼쪽 상단에 실시간 컨트롤러 자이로 수치와 CSV 기록을 표시합니다. 모션 조준 문제 해결 시에만 켜세요.</string>
     <string name="gyro_diag_title">모션 값</string>
     <string name="gyro_diag_waiting">컨트롤러 움직임을 기다리는 중…</string>
     <string name="gyro_diag_record">기록</string>

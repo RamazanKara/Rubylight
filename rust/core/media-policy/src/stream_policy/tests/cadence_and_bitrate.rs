@@ -49,16 +49,16 @@ fn bitrate_clamps_are_reported_with_requested_and_applied_values() {
         &warnings,
         900_000,
         runtime_bitrate_kbps(&config, 900_000),
-        "max_bitrate and the 500 Mbps runtime cap",
+        "max_bitrate and the 2 Gbps runtime cap",
     );
     assert!(warnings.snapshot()[0].message.contains("900000 to 25000"));
     report_bitrate(
         &warnings,
-        900_000,
-        runtime_bitrate_kbps(&Config::default(), 900_000),
-        "500 Mbps runtime cap",
+        2_500_000,
+        runtime_bitrate_kbps(&Config::default(), 2_500_000),
+        "2 Gbps runtime cap",
     );
-    assert!(warnings.snapshot()[0].message.contains("500000"));
+    assert!(warnings.snapshot()[0].message.contains("2000000"));
     report_bitrate(&warnings, 20_000, 20_000, "unchanged");
     assert!(warnings.snapshot().is_empty());
 }
@@ -66,7 +66,15 @@ fn bitrate_clamps_are_reported_with_requested_and_applied_values() {
 #[test]
 fn runtime_bitrate_honours_the_host_ceiling() {
     assert_eq!(runtime_bitrate_kbps(&Config::default(), 80_000), 80_000);
-    assert_eq!(runtime_bitrate_kbps(&Config::default(), 900_000), 500_000);
+    assert_eq!(runtime_bitrate_kbps(&Config::default(), 900_000), 900_000);
+    assert_eq!(
+        runtime_bitrate_kbps(&Config::default(), 2_500_000),
+        2_000_000
+    );
+    assert_eq!(
+        runtime_bitrate_kbps_for(&Config::default(), 1, 900_000),
+        900_000
+    );
     assert_eq!(
         runtime_bitrate_kbps_for(&Config::default(), 3, 900_000),
         900_000
@@ -360,14 +368,28 @@ fn explain_bitrate_identifies_wire_budget_and_ceiling_sources() {
     assert_eq!(explained.link_ceiling_kbps, 20_000);
     assert_eq!(explained.ceiling_source, "client_request");
 
-    let mut codec_limited = Negotiated {
-        codec: 2,
-        configured_bitrate_kbps: 800_000,
+    let mut high_bitrate = Negotiated {
+        codec: 1,
+        configured_bitrate_kbps: 900_000,
         ..Default::default()
     };
-    apply(&mut codec_limited, 120_000, &default_cfg);
+    apply(&mut high_bitrate, 120_000, &default_cfg);
+    let explained = explain_bitrate(&high_bitrate, &default_cfg, 0);
+    assert_eq!(explained.link_ceiling_kbps, high_bitrate.bitrate_kbps);
+    assert!(explained.link_ceiling_kbps > 500_000);
+    assert_eq!(explained.ceiling_source, "wire_budget_after_fec_audio");
+
+    let mut codec_limited = Negotiated {
+        codec: 2,
+        bitrate_kbps: 2_500_000,
+        ..Default::default()
+    };
     let explained = explain_bitrate(&codec_limited, &default_cfg, 0);
-    assert_eq!(explained.link_ceiling_kbps, 500_000);
+    assert_eq!(explained.link_ceiling_kbps, 2_000_000);
+    assert_eq!(explained.ceiling_source, "codec_limit");
+    codec_limited.codec = 1;
+    let explained = explain_bitrate(&codec_limited, &default_cfg, 0);
+    assert_eq!(explained.link_ceiling_kbps, 2_000_000);
     assert_eq!(explained.ceiling_source, "codec_limit");
 }
 #[test]

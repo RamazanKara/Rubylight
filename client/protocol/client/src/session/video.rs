@@ -338,6 +338,14 @@ fn receive_thread(
                     session.terminate(error::NO_VIDEO_TRAFFIC);
                     break;
                 }
+                if let Some(first) = first_data
+                    && !shared.key_frame.load(Ordering::Relaxed)
+                    && first.elapsed() >= FIRST_FRAME_TIMEOUT
+                {
+                    session.log("Terminating connection due to lack of a successful video frame");
+                    session.terminate(error::NO_VIDEO_FRAME);
+                    break;
+                }
                 continue;
             }
             Ok(count) => count,

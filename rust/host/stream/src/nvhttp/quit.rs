@@ -170,13 +170,15 @@ fn has_active_nucleus_stream(h: &Shared, client: &str) -> bool {
 }
 
 fn switch_refused(h: &Shared, client: &str, stop_app: bool) -> bool {
-    (stop_app && terminate_refused(h, client))
-        || (!stop_app
-            && h.sessions.lock().unwrap().held_by_other(
-                Role::Stream,
-                butterpollo_session::session::Transport::WebRtc,
-                client,
-            ))
+    if stop_app {
+        return terminate_refused(h, client);
+    }
+    let sessions = h.sessions.lock().unwrap();
+    sessions.held_by_other(
+        Role::Stream,
+        butterpollo_session::session::Transport::WebRtc,
+        client,
+    )
 }
 
 /// Stop streams on behalf of `client` (WebRTC `switch-session` with `stop_app = false` or `true`,

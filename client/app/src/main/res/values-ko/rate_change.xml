@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">이 스트림의 손실 기반 비트레이트 조정을 중지했습니다: 변경 사항을 PC로 보내지 못했습니다.</string>
     <string name="stream_rate_change_no_answer">PC가 변경에 응답하지 않았습니다.</string>
     <string name="stream_rate_change_auto_no_answer">이 스트림의 손실 기반 비트레이트 조정을 중지했습니다: PC가 변경에 응답하지 않았습니다.</string>
-    <string name="summary_rate_change_bitrate">프레임이 손실되면 즉시 비트레이트를 낮추고, 문제없는 상태가 몇 초 이어지면 다시 올립니다. ‘네트워크 혼잡 시 비트레이트 낮추기’ 대신 작동합니다. PC 지원이 필요합니다.</string>
+    <string name="summary_rate_change_bitrate">프레임이 누락되면 즉시 비트레이트를 낮추고 네트워크가 안정되면 다시 올립니다. 적응형 비트레이트를 대체하며 PC 지원이 필요합니다.</string>
 </resources>

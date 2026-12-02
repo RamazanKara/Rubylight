@@ -4,7 +4,7 @@
 
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nightjar_core::connect::launch::{
     ConfirmChoice, ConfirmReplace, HostClientLaunch, LaunchFlowError, LaunchFlowOptions,
@@ -66,11 +66,54 @@ impl StopGate {
         }
         !interrupt.is_interrupted()
     }
+
+    fn wait_until_idle_until(&self, deadline: Instant) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
+        while *pending > 0 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let (guard, _) = self
+                .idle
+                .wait_timeout(pending, remaining)
+                .unwrap_or_else(|p| p.into_inner());
+            pending = guard;
+        }
+        true
+    }
 }
 
 fn stop_gate() -> &'static StopGate {
     static GATE: OnceLock<StopGate> = OnceLock::new();
     GATE.get_or_init(StopGate::default)
+}
+
+fn connect_gate() -> &'static StopGate {
+    static GATE: OnceLock<StopGate> = OnceLock::new();
+    GATE.get_or_init(StopGate::default)
+}
+
+/// Waits up to `timeout` for detached [`stop`] teardowns and in-flight [`start`] connect attempts
+/// to finish before NDL and SDL tear down on process exit.
+pub fn wait_for_stops(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    let connects_idle = connect_gate().wait_until_idle_until(deadline);
+    let stops_idle = stop_gate().wait_until_idle_until(deadline);
+    connects_idle && stops_idle
+}
+
+/// How this launch should treat a session already running on the PC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LaunchIntent {
+    /// Join the already-running session (`StreamHereToo` / `StreamTooAfterFailedMove`).
+    pub join_running: bool,
+    /// Only resume an existing session; never launch or replace another game.
+    pub resume_only: bool,
+    /// User explicitly confirmed replacing the running game (`QuitAndLaunch` or `ConfirmReplace`).
+    pub confirm_replace: bool,
+    /// Move another device's active stream to this TV via `continue_here()` before resuming.
+    pub continue_here: bool,
 }
 
 /// What a stream needs to start.
@@ -81,6 +124,7 @@ pub struct Request {
     pub app: App,
     pub options: StreamOptions,
     pub gamepad_mask: u16,
+    pub intent: LaunchIntent,
 }
 
 /// A running stream, owned by the UI thread.
@@ -105,12 +149,38 @@ pub struct Running {
     pub one_byte_commands: bool,
 }
 
-struct AlwaysConfirm;
+struct ReplacePolicy {
+    allow: bool,
+}
 
-impl ConfirmReplace for AlwaysConfirm {
-    // The person already chose to quit the running game before this launch was sent.
+impl ConfirmReplace for ReplacePolicy {
     fn confirm_replace(&self, _terminate_only: bool) -> ConfirmChoice {
-        ConfirmChoice::Confirmed
+        if self.allow {
+            ConfirmChoice::Confirmed
+        } else {
+            ConfirmChoice::Rejected
+        }
+    }
+}
+
+fn launch_flow_options(intent: LaunchIntent, hdr: bool) -> LaunchFlowOptions {
+    LaunchFlowOptions {
+        join_running: intent.join_running,
+        resume_only: intent.resume_only,
+        allow_idle_session_end: false,
+        never_replace: !intent.confirm_replace,
+        hdr,
+    }
+}
+
+enum ConnectError {
+    Message(String),
+    ConfirmReplace,
+}
+
+impl From<String> for ConnectError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
     }
 }
 
@@ -308,24 +378,38 @@ fn offered_formats(codec: Codec, hdr: bool) -> u32 {
     }
 }
 
-/// Starts `request` on a worker thread; the result arrives as `Event::StreamStarted` or
-/// `Event::StreamFailed`.
+/// Starts `request` on a worker thread; the result arrives as `Event::StreamStarted`,
+/// `Event::ConfirmReplace`, or `Event::StreamFailed`.
 pub fn start(client: Result<HostClient, String>, request: Request, events: Sender<Event>, interrupt: Interrupt) {
     let session_id = request.session_id;
+    let connect_guard = connect_gate().begin_stop();
     std::thread::Builder::new()
         .name("connect".into())
         .spawn(move || {
+            let _connect_guard = connect_guard;
             let result = connect(client, request, &events, &interrupt);
-            send_event(
-                &events,
-                match result {
-                    Ok(running) => Event::StreamStarted {
-                        session_id,
-                        running: Box::new(running),
-                    },
-                    Err(message) => Event::StreamFailed { session_id, message },
-                },
-            );
+            match result {
+                Ok(running) => {
+                    if interrupt.is_interrupted()
+                        || !send_event(
+                            &events,
+                            Event::StreamStarted {
+                                session_id,
+                                running: Box::new(running),
+                            },
+                        )
+                    {
+                        running.session.stop();
+                        running.media.unload();
+                    }
+                }
+                Err(ConnectError::ConfirmReplace) => {
+                    send_event(&events, Event::ConfirmReplace { session_id });
+                }
+                Err(ConnectError::Message(message)) => {
+                    send_event(&events, Event::StreamFailed { session_id, message });
+                }
+            }
         })
         .expect("connect thread");
 }
@@ -335,14 +419,14 @@ fn connect(
     request: Request,
     events: &Sender<Event>,
     interrupt: &Interrupt,
-) -> Result<Running, String> {
+) -> Result<Running, ConnectError> {
     let session_id = request.session_id;
     let client = client?;
     let settings = &request.options;
     // Wait for any previous detached `stop()` to finish tearing down its session and unloading NDL
     // before launching/loading the new stream.
     if !stop_gate().wait_until_idle(interrupt) {
-        return Err("Cancelled.".into());
+        return Err("Cancelled.".to_owned().into());
     }
     send_event(
         events,
@@ -351,9 +435,26 @@ fn connect(
             stage: "Contacting the PC…".into(),
         },
     );
-    let info: ServerInfo = client.server_info_https().map_err(|e| format!("The PC could not be reached: {e}"))?;
+    let info: ServerInfo = client
+        .server_info_https()
+        .map_err(|e| format!("The PC could not be reached: {e}"))?;
     if !info.paired {
-        return Err("This TV is no longer paired with the PC. Pair it again.".into());
+        return Err("This TV is no longer paired with the PC. Pair it again.".to_owned().into());
+    }
+    if request.intent.continue_here {
+        send_event(
+            events,
+            Event::Stage {
+                session_id,
+                stage: "Moving the stream here…".into(),
+            },
+        );
+        client
+            .continue_here()
+            .map_err(|e| format!("Could not continue here: {e}"))?;
+        if interrupt.is_interrupted() {
+            return Err("Cancelled.".to_owned().into());
+        }
     }
     let scm = info
         .capabilities
@@ -405,12 +506,9 @@ fn connect(
         small_stream_input_only: false,
         mic_only: false,
     };
-    let opts = LaunchFlowOptions {
-        join_running: false,
-        resume_only: false,
-        allow_idle_session_end: false,
-        never_replace: false,
-        hdr,
+    let opts = launch_flow_options(request.intent, hdr);
+    let confirm = ReplacePolicy {
+        allow: request.intent.confirm_replace,
     };
     send_event(
         events,
@@ -424,21 +522,22 @@ fn connect(
         request: launch,
         info: &info,
     };
-    let launched = match execute_launch_or_resume(&transport, &info, &target, opts, &AlwaysConfirm)
+    let launched = match execute_launch_or_resume(&transport, &info, &target, opts, &confirm)
         .map_err(flow_error_text)?
     {
         LaunchOutcome::Started { launched, .. } => launched,
         LaunchOutcome::ActionCompleted(message) => {
             return Err(if message.is_empty() {
-                "The PC finished that action.".into()
+                "The PC finished that action.".to_owned()
             } else {
                 message
-            });
+            }
+            .into());
         }
-        LaunchOutcome::StoppedAutomaticStart => return Err("The game was not started.".into()),
+        LaunchOutcome::StoppedAutomaticStart => return Err(ConnectError::ConfirmReplace),
     };
     if !stop_gate().wait_until_idle(interrupt) {
-        return Err("Cancelled.".into());
+        return Err("Cancelled.".to_owned().into());
     }
 
     let formats = offered_formats(settings.codec, hdr);
@@ -623,6 +722,53 @@ mod tests {
             intr_clone.interrupt();
         });
         assert!(!gate.wait_until_idle(&interrupt));
+    }
+
+    #[test]
+    fn stop_gate_bounded_wait_times_out_then_succeeds_after_drop() {
+        let gate: &'static StopGate = Box::leak(Box::new(StopGate::default()));
+        let guard = gate.begin_stop();
+        assert!(!gate.wait_until_idle_until(Instant::now() + Duration::from_millis(20)));
+        drop(guard);
+        assert!(gate.wait_until_idle_until(Instant::now() + Duration::from_millis(50)));
+    }
+
+    #[test]
+    fn launch_intent_maps_options_and_replace_policy_safely() {
+        // Default Launch never replaces silently.
+        let default_intent = LaunchIntent::default();
+        let default_opts = launch_flow_options(default_intent, false);
+        assert!(!default_opts.join_running);
+        assert!(!default_opts.resume_only);
+        assert!(default_opts.never_replace);
+        assert_eq!(
+            ReplacePolicy { allow: default_intent.confirm_replace }.confirm_replace(false),
+            ConfirmChoice::Rejected
+        );
+
+        // StreamHereToo sets join_running and never_replace.
+        let join_intent = LaunchIntent {
+            join_running: true,
+            resume_only: true,
+            ..Default::default()
+        };
+        let join_opts = launch_flow_options(join_intent, true);
+        assert!(join_opts.join_running);
+        assert!(join_opts.resume_only);
+        assert!(join_opts.never_replace);
+        assert!(join_opts.hdr);
+
+        // Only QuitAndLaunch / ConfirmReplace sets confirm_replace and allows replacement.
+        let replace_intent = LaunchIntent {
+            confirm_replace: true,
+            ..Default::default()
+        };
+        let replace_opts = launch_flow_options(replace_intent, false);
+        assert!(!replace_opts.never_replace);
+        assert_eq!(
+            ReplacePolicy { allow: replace_intent.confirm_replace }.confirm_replace(false),
+            ConfirmChoice::Confirmed
+        );
     }
 }
 

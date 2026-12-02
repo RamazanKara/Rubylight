@@ -64,6 +64,8 @@ pub(super) fn handle_input_packet(
                 )
             {
                 s.launch.warnings.set("input_steam_input", hint);
+            } else if matches!(event, input::Input::Motion { .. }) {
+                s.launch.warnings.clear("input_steam_input");
             }
             if matches!(
                 event,

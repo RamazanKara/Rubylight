@@ -2,7 +2,7 @@
 <resources>
     <!-- Ustawienia › Sterowanie › Mapowanie żyroskopu (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Mapowanie żyroskopu</string>
-    <string name="summary_gyro_mapping">Ustawia właściwy kierunek celowania ruchem i jego prędkość dla każdego kontrolera. Zostaw Standard, chyba że celowanie działa na złej osi albo obraca się za szybko lub za wolno.</string>
+    <string name="summary_gyro_mapping">Dostosuj osie i czułość celowania ruchem dla każdego kontrolera. Zostaw Standardowe, chyba że celowanie działa w złą stronę albo za szybko lub za wolno.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">Żyroskop: %1$s</string>
     <string name="gyro_choice_standard">Standard</string>
@@ -36,7 +36,7 @@
 
     <!-- Ustawienia › Zaawansowane › Diagnostyka › Pokaż odczyty ruchu (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Pokaż odczyty ruchu</string>
-    <string name="summary_show_gyro_diagnostics">Pokazuje wartości ruchu wysyłane przez każdy kontroler podczas strumienia, z przyciskami do ich zapisania i udostępnienia jako plik CSV. Zasłania lewy górny róg obrazu. Zostaw wyłączone, chyba że celowanie ruchem działa źle.</string>
+    <string name="summary_show_gyro_diagnostics">Wyświetlaj na żywo odczyty żyroskopu kontrolera z zapisem CSV w lewym górnym rogu. Włączaj tylko przy diagnostyce celowania ruchem.</string>
     <string name="gyro_diag_title">Odczyty ruchu</string>
     <string name="gyro_diag_waiting">Czekam na ruch kontrolera…</string>
     <string name="gyro_diag_record">Nagraj</string>

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">«Floating» центрує стік там, де торкнувся палець, тож влучати точно в нього не треба. Виберіть «Fixed», якщо волієте цілитися в намальований стік.</string>
+    <string name="title_list_osc_stick_mode">Поведінка екранного стіка</string>
+    <string name="summary_list_osc_stick_mode">Плаваючий центрує стік там, де торкається великий палець. Фіксований тримає стік на одному місці.</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">Наскільки має зрушити палець, перш ніж стік відреагує. Збільште, якщо камера чи персонаж пливуть, коли палець просто лежить на стіку; зменште для точнішого прицілювання.</string>
+    <string name="title_seekbar_osc_stick_deadzone">Мертва зона екранного стіка</string>
+    <string name="summary_seekbar_osc_stick_deadzone">Рух пальця, що ігнорується біля центру стіка. Збільште від випадкового зміщення; зменште для точнішого прицілювання.</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">Ховати екранні елементи керування, коли підключено контролер</string>
-    <string name="summary_osc_auto_hide">Звільняє екран, коли ви берете геймпад, і повертає елементи керування після від’єднання. Залиште ввімкненим, якщо не використовуєте сенсорне керування й контролер одночасно.</string>
+    <string name="title_osc_auto_hide">Автоприховування екранного керування</string>
+    <string name="summary_osc_auto_hide">Автоматично ховати сенсорні кнопки при під’єднанні фізичного контролера й показувати знову при від’єднанні.</string>
     <string name="pad_edit_preset">Шаблон</string>
     <string name="pad_edit_glyphs">Символи кнопок</string>
     <string name="pad_pointer_touchpad">Тачпад вказівника</string>

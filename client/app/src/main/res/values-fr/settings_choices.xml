@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Baisser le débit</string>
-    <string name="lower_bitrate_pc">Le PC décide</string>
-    <string name="lower_bitrate_lost">Baisser plus tôt</string>
-    <string name="lower_bitrate_keep">Jamais : garder mon débit</string>
-    <string name="summary_lower_bitrate">« Jamais : garder mon débit » peut figer ou déformer l’image sur une connexion qui ne supporte pas ce débit, et ne fonctionne qu’avec un PC qui accepte les changements de débit ; choisissez-le quand l’image devient floue sur une connexion qui supporte davantage. Par défaut, le PC baisse le débit quand des images perdues ne peuvent pas être réparées, puis le remonte ensuite ; « Baisser plus tôt » le baisse plus tôt, au prix d’une image plus douce.</string>
+    <string name="title_lower_bitrate">Débit adaptatif</string>
+    <string name="lower_bitrate_pc">Défaut du PC</string>
+    <string name="lower_bitrate_lost">Agressif</string>
+    <string name="lower_bitrate_keep">Désactivé (débit fixe)</string>
+    <string name="summary_lower_bitrate">Désactivé (débit fixe) peut figer l’image sur un réseau faible. Défaut du PC baisse le débit en cas de perte de paquets ; Agressif le baisse plus tôt pour éviter les saccades.</string>
     <string name="title_back_button">Bouton Retour</string>
     <string name="back_button_back">Retour</string>
     <string name="back_button_menu">Centre de contrôle</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">Ce que fait le bouton Retour de la manette ou de la console portable : Retour arrive au PC comme Retour, Centre de contrôle ouvre le Centre de contrôle, Guide envoie Guide (Home ou PS) au PC. Laissez-le sur Retour si vos jeux utilisent ce bouton.</string>
+    <string name="summary_back_button">Définit l’action du bouton Back/Select : envoyer Back au PC, ouvrir le Centre de contrôle ou envoyer Guide (Home/PS).</string>
     <string name="settings_choice_off">Désactivée</string>
     <string name="system_keys_always">Toujours</string>
     <string name="system_keys_full_screen">En plein écran</string>
-    <string name="summary_system_keys">Alt+Tab, la touche Windows et similaires vont au PC au lieu de cet appareil, là où Android le permet ; « En plein écran » les garde ici tant que le stream est dans une fenêtre. Choisissez Désactivée pour garder ces raccourcis sur cet appareil.</string>
+    <string name="summary_system_keys">Envoie les raccourcis système comme Alt+Tab et la touche Windows au PC lorsque Android l’autorise. Plein écran uniquement ne les capture qu’en plein écran.</string>
     <string name="roaming_not_metered">Sauf données mobiles</string>
     <string name="roaming_any_network">Tout réseau</string>
-    <string name="summary_roaming">Le stream passe à la nouvelle adresse quand cet appareil change de réseau, au lieu d’attendre l’ancienne ; « Tout réseau » le fait aussi passer sur les données mobiles ou un autre réseau limité, ce qui consomme beaucoup de données. Laissez « Sauf données mobiles » ; nécessite un PC compatible.</string>
+    <string name="summary_roaming">Maintient le flux actif lors d’un changement de réseau au lieu de couper. Tout réseau bascule aussi sur les données mobiles ; nécessite la prise en charge du PC.</string>
 </resources>

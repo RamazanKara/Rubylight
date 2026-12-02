@@ -240,4 +240,73 @@ public class HostStreamSettingsGatingTest {
             controller.pause().stop().destroy();
         }
     }
+
+    private static ActivityController<StreamSettings> openStreamSettings() {
+        ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).create();
+        controller.get().savedPcReader = Runnable::run;
+        return controller.start().postCreate(null).resume().visible();
+    }
+
+    @Test
+    public void globalRtxEnhancementsGateByPairedPcsAndInheritIntoPcSettings() {
+        android.content.SharedPreferences main = android.preference.PreferenceManager.getDefaultSharedPreferences(app);
+        String uuid = "rtx-pc";
+        try {
+            // Without any paired PC advertising NvidiaEnhancements, global Video hides both rows.
+            try (ActivityController<StreamSettings> controller = openStreamSettings()) {
+                StreamSettings screen = controller.get();
+                SettingsStructureTest.settle(screen);
+                StreamSettings.SettingsFragment video = SettingsStructureTest.open(screen, "video");
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                assertFalse(screen.anyRtxHdrPc);
+                assertFalse(screen.anyRtxVideoPc);
+                assertNull(video.getPreferenceScreen().findPreference(PreferenceConfiguration.RTX_HDR_PREF_STRING));
+                assertNull(video.getPreferenceScreen().findPreference(PreferenceConfiguration.RTX_VIDEO_PREF_STRING));
+            }
+
+            // Once a saved PC advertises RTX HDR + RTX Video, both appear globally, read into PreferenceConfiguration,
+            // and per-PC settings inherit the global choice when left unset.
+            com.limelight.nvstream.http.ComputerDetails pc = new com.limelight.nvstream.http.ComputerDetails();
+            pc.uuid = uuid;
+            pc.name = "RTX PC";
+            com.limelight.computers.ComputerDatabaseManager db = new com.limelight.computers.ComputerDatabaseManager(app);
+            try {
+                assertTrue(db.updateComputer(pc));
+            } finally {
+                db.close();
+            }
+            HostCapabilities rtx = TestHosts.caps(TestHosts.serverInfo("rubylight-serverinfo.xml")
+                    .replace("</root>", "<NvidiaEnhancements>3</NvidiaEnhancements></root>"));
+            HostCapabilityCache.save(app, uuid, rtx);
+            main.edit()
+                    .putString(PreferenceConfiguration.RTX_HDR_PREF_STRING, "on")
+                    .putString(PreferenceConfiguration.RTX_VIDEO_PREF_STRING, "off")
+                    .commit();
+
+            PreferenceConfiguration cfg = PreferenceConfiguration.readPreferences(app);
+            assertEquals(Boolean.TRUE, cfg.rtxHdr);
+            assertEquals(Boolean.FALSE, cfg.rtxVideo);
+
+            try (ActivityController<StreamSettings> controller = openStreamSettings()) {
+                StreamSettings screen = controller.get();
+                SettingsStructureTest.settle(screen);
+                StreamSettings.SettingsFragment video = SettingsStructureTest.open(screen, "video");
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                assertTrue(screen.anyRtxHdrPc);
+                assertTrue(screen.anyRtxVideoPc);
+                assertNotNull(video.getPreferenceScreen().findPreference(PreferenceConfiguration.RTX_HDR_PREF_STRING));
+                assertNotNull(video.getPreferenceScreen().findPreference(PreferenceConfiguration.RTX_VIDEO_PREF_STRING));
+            }
+
+            withSettings(uuid, rtx, fragment -> {
+                assertTrue(summary(fragment.findPreference("rtx_hdr")).contains(
+                        app.getString(R.string.host_profile_follows, app.getString(R.string.host_profile_on))));
+                assertTrue(summary(fragment.findPreference("rtx_video")).contains(
+                        app.getString(R.string.host_profile_follows, app.getString(R.string.host_profile_off))));
+            });
+        } finally {
+            main.edit().clear().commit();
+            HostCapabilityCache.forget(app, uuid);
+        }
+    }
 }

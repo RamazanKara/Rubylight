@@ -72,7 +72,7 @@ pub fn renderer_work(settings: &crate::config::Settings) -> Option<&'static str>
         (!matches!(settings.upscaling, crate::config::Upscaling::Bilinear | crate::config::Upscaling::MetalFx), "Upscaling"),
         (settings.frame_warp, "Frame Warp"),
         (settings.codec.is_pyrowave(), "PyroWave"),
-        (settings.prefer_yuv444 || settings.experimental_packed_444, "Sharper colored text"),
+        (settings.prefer_yuv444 || settings.experimental_packed_444, "4:4:4 full color"),
     ]
     .into_iter()
     .find_map(|(on, what)| on.then_some(what))

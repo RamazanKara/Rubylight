@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">降低位元速率</string>
-    <string name="lower_bitrate_pc">由電腦決定</string>
-    <string name="lower_bitrate_lost">更早降低</string>
-    <string name="lower_bitrate_keep">從不：保持我的位元速率</string>
-    <string name="summary_lower_bitrate">若連線承載不了，「從不：保持我的位元速率」可能讓畫面卡住或破碎，且只對接受位元速率變更的電腦有效；連線能承載更多但畫面變模糊時再選它。預設情況下，電腦會在遺失無法修復的影格時降低位元速率，之後再調回；「更早降低」會更早降低，代價是畫面較柔和。</string>
+    <string name="title_lower_bitrate">自適應位元速率</string>
+    <string name="lower_bitrate_pc">電腦預設</string>
+    <string name="lower_bitrate_lost">積極</string>
+    <string name="lower_bitrate_keep">關閉（固定位元速率）</string>
+    <string name="summary_lower_bitrate">關閉（固定位元速率）在弱網環境下可能凍結。電腦預設會在掉封包時降低位元速率；積極會更早調降以防止卡頓。</string>
     <string name="title_back_button">返回鍵</string>
     <string name="back_button_back">返回</string>
     <string name="back_button_menu">控制中心</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">控制器或掌機返回鍵的作用：「返回」作為返回鍵傳送到電腦，「控制中心」開啟控制中心，「Guide」向電腦傳送 Guide（Home 或 PS）。如果遊戲會用到這個按鍵，請保持「返回」。</string>
+    <string name="summary_back_button">選擇 Back/Select 鍵的動作：傳送 Back 給電腦、開啟控制中心，或傳送 Guide（Home/PS）。</string>
     <string name="settings_choice_off">關閉</string>
     <string name="system_keys_always">一律</string>
     <string name="system_keys_full_screen">全屏時</string>
-    <string name="summary_system_keys">在 Android 允許的情況下，Alt+Tab、Windows 鍵等會傳送到電腦而不是這台裝置；「全屏時」會在串流處於視窗中時把它們留在這裡。選擇「關閉」可讓這些快速鍵留在這台裝置上。</string>
+    <string name="summary_system_keys">在 Android 允許的範圍內將 Alt+Tab 與 Windows 鍵等系統快速鍵傳送到電腦。僅在全螢幕時只在全螢幕下擷取。</string>
     <string name="roaming_not_metered">行動數據除外</string>
     <string name="roaming_any_network">任何網路</string>
-    <string name="summary_roaming">這台裝置切換網路時，串流會轉到新位址，而不是等待原本的位址；「任何網路」也會轉到行動數據或其他計量付費網路，這會消耗大量數據。請保持「行動數據除外」；需要電腦支援。</string>
+    <string name="summary_roaming">切換網路時保持串流不斷線。任何網路也會漫遊至行動數據；需要電腦支援。</string>
 </resources>

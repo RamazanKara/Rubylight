@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">Informer le PC du réseau de cet appareil</string>
-    <string name="summary_tell_host_network">Indique au PC quand cet appareil est en Wi-Fi et quelle est la vitesse de son port filaire, pour qu’il règle le flux dès la première image. Laissez-le activé ; désactivez-le seulement pour comparer.</string>
+    <string name="title_tell_host_network">Signaler le type de réseau au PC</string>
+    <string name="summary_tell_host_network">Partage l’état Wi-Fi et la vitesse Ethernet avec le PC pour ajuster aussitôt la cadence des paquets. Désactivez uniquement pour le dépannage.</string>
 </resources>

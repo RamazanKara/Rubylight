@@ -6,52 +6,52 @@ use super::console_global_gen::{Control::*, Setting, console_settings};
 pub const APP: &[Setting] = console_settings! {
     "App behavior" => [
         "elevated", "Run as administrator", Bool;
-        "auto-detach", "Keep streaming after an app launcher exits", Bool;
+        "auto-detach", "Keep streaming after launcher exits", Bool;
         "wait-all", "Wait for all app processes", Bool;
         "exit-timeout", "App shutdown timeout (seconds)", Number;
-        "terminate-on-pause", "Close the app when the last device disconnects", Bool;
-        "allow-client-commands", "Allow per-device connection commands", Bool;
-        "menu-cmd", "Stream menu commands for this app (name, command, undo when the app closes)", Json;
-        "exclude-global-menu-cmd", "Hide the host-wide PC commands while this app runs", Bool;
-        "exclude-global-state-cmd", "Exclude global pause and resume commands", Bool;
+        "terminate-on-pause", "Close app on disconnect", Bool;
+        "allow-client-commands", "Run device connect and disconnect commands", Bool;
+        "menu-cmd", "Stream menu commands for this app (name, command, undo on close)", Json;
+        "exclude-global-menu-cmd", "Hide global PC commands while this app runs", Bool;
+        "exclude-global-state-cmd", "Skip global pause and resume commands", Bool;
         "background-stream", "Stream in the background (co-op helper, controllers only)", Bool;
-        "coop-entry", "Show the game's co-op entry in the library", Bool;
+        "coop-entry", "Show co-op entry in the library", Bool;
         "state-cmd", "App resume and pause commands", Json;
         "output", "App log path (null discards output)", Text;
-        "gamepad", "Controller profile override", Choice(&["auto", "vhf_xbox", "vhf_xbox_one", "vhf_ds4", "vhf_ds5", "usbip_ds5", "usbip_switch2", "vhf_switch", "vhf_steam", "vigem_x360", "vigem_ds4"]);
+        "gamepad", "Virtual controller type", Choice(&["auto", "vhf_xbox", "vhf_xbox_one", "vhf_ds4", "vhf_ds5", "usbip_ds5", "usbip_switch2", "vhf_switch", "vhf_steam", "vigem_x360", "vigem_ds4"]);
     ]
     "App display and frame generation" => [
         "display-output", "Display override (sunshine:virtual_display selects a virtual display)", Text;
-        "virtual-display", "Always use a virtual display, even on a device set to stream a monitor", Bool;
-        "virtual-display-mode", "Virtual display mode (with Always above: whether devices share it)", Choice(&["disabled", "per_client", "shared"]);
-        "virtual-display-layout", "Virtual display layout", Choice(&["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"]);
-        "virtual-display-primary", "Make the virtual display primary", Bool;
-        "dd-configuration-option", "Display activation override", Choice(&["disabled", "verify_only", "ensure_active", "ensure_primary", "ensure_only_display"]);
-        "scale-factor", "Display resolution scale (%)", Number;
-        "use-app-identity", "Keep one virtual display identity for this app", Bool;
-        "per-client-app-identity", "Keep a display identity for each app and device", Bool;
+        "virtual-display", "Always use a virtual display", Bool;
+        "virtual-display-mode", "Virtual display", Choice(&["disabled", "per_client", "shared"]);
+        "virtual-display-layout", "Monitor layout while streaming", Choice(&["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"]);
+        "virtual-display-primary", "Make virtual display primary", Bool;
+        "dd-configuration-option", "Physical monitor action", Choice(&["disabled", "verify_only", "ensure_active", "ensure_primary", "ensure_only_display"]);
+        "scale-factor", "Render scale (%)", Number;
+        "use-app-identity", "Keep one display identity for this app", Bool;
+        "per-client-app-identity", "Keep a separate display identity per device", Bool;
         "capture-window", "What to stream", Choice(&["display", "window"]);
-        "capture-window-exe", "Window's program (file name; empty for any of the app's)", Text;
+        "capture-window-exe", "Window program (executable name; empty for any)", Text;
         "capture-window-title", "Window title contains (empty for any)", Text;
         "capture-window-closed", "When the window closes", Choice(&["display", "end"]);
-        "capture-window-frame", "Window's frame", Choice(&["full", "client"]);
+        "capture-window-frame", "Window frame", Choice(&["full", "client"]);
         "prefer-10bit-sdr", "Prefer 10-bit SDR", Bool;
-        "phase-lock", "Phase lock (time captures to client display refresh; empty uses the host's)", Bool;
-        "absolute-left-release-delay", "Touch and pen click delay (milliseconds, 0 to 1000; empty uses the host's 10)", Number;
-        "native-pen-touch", "Native pen and touch (empty uses the host's)", Bool;
+        "phase-lock", "Display phase lock (sync capture to client refresh; empty uses host setting)", Bool;
+        "absolute-left-release-delay", "Touch and pen click delay (0 to 1000 ms; empty uses host default 10)", Number;
+        "native-pen-touch", "Native pen and touch (empty uses host setting)", Bool;
         "frame-generation-mode", "Frame generation", Choice(&["none", "game-provided"]);
-        "gen1-framegen-fix", "Legacy frame generation capture fix (only while Frame generation is Use default)", Bool;
+        "gen1-framegen-fix", "Legacy frame generation capture fix (used only when Frame generation is default)", Bool;
     ]
     "App sound and couch menu" => [
-        "play-audio-on-pc", "Play audio on this PC too (empty uses the host's)", Bool;
-        "audio-night-mode", "Night mode (empty uses the host's)", Bool;
-        "audio-headphone-surround", "Headphone surround (empty uses the host's)", Bool;
-        "couch-menu", "Couch menu (empty uses the host's)", Bool;
-        "couch-menu-open-with", "Open the couch menu with (controller, keyboard, touch; empty uses the host's)", Text;
-        "couch-menu-controller-chord", "Couch menu controller chord (empty uses the host's)", Text;
-        "couch-menu-hold-ms", "Couch menu controller chord hold (milliseconds, 300 to 3000)", Number;
-        "couch-menu-corner-hold-ms", "Couch menu corner hold (milliseconds, 500 to 3000)", Number;
-        "couch-menu-keyboard-chord", "Couch menu keyboard chord (ctrl+alt+backspace, ctrl+alt+home, ctrl+alt+end or ctrl+alt+insert)", Text;
+        "play-audio-on-pc", "Keep PC audio playing (empty uses host setting)", Bool;
+        "audio-night-mode", "Night mode (empty uses host setting)", Bool;
+        "audio-headphone-surround", "Headphone surround (empty uses host setting)", Bool;
+        "couch-menu", "Couch menu (empty uses host setting)", Bool;
+        "couch-menu-open-with", "Couch menu triggers (controller, keyboard, touch; empty uses host setting)", Text;
+        "couch-menu-controller-chord", "Controller shortcut (empty uses host setting)", Text;
+        "couch-menu-hold-ms", "Controller hold duration (300 to 3000 ms)", Number;
+        "couch-menu-corner-hold-ms", "Corner hold duration (500 to 3000 ms)", Number;
+        "couch-menu-keyboard-chord", "Keyboard shortcut (ctrl+alt+backspace, ctrl+alt+home, ctrl+alt+end, or ctrl+alt+insert)", Text;
     ]
 };
 
@@ -59,32 +59,32 @@ pub const CLIENT: &[Setting] = console_settings! {
     "Device preferences" => [
         "output_name_override", "Display override", Text;
         "always_use_virtual_display", "Always use a virtual display", Bool;
-        "remember_display_mode", "Remember the virtual display resolution and scale chosen in Windows", Bool;
+        "remember_display_mode", "Remember display resolution and scale", Bool;
         "background_stream", "Stream in the background (co-op helper, controllers only)", Bool;
-        "virtual_display_mode", "Virtual display mode", Choice(&["disabled", "per_client", "shared"]);
-        "virtual_display_layout", "Virtual display layout", Choice(&["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"]);
+        "virtual_display_mode", "Virtual display", Choice(&["disabled", "per_client", "shared"]);
+        "virtual_display_layout", "Monitor layout while streaming", Choice(&["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated"]);
         "prefer_10bit_sdr", "Prefer 10-bit SDR", Bool;
-        "phase_lock", "Phase lock (time captures to client display refresh; empty uses the host's)", Bool;
-        "hdr_profile", "HDR ICC profile filename", Text;
-        "allow_client_commands", "Run this device's connection commands", Bool;
+        "phase_lock", "Display phase lock (sync capture to client refresh; empty uses host setting)", Bool;
+        "hdr_profile", "HDR color profile filename", Text;
+        "allow_client_commands", "Run device connect and disconnect commands", Bool;
         "do", "Connection commands", Json;
         "undo", "Disconnect commands", Json;
     ]
     "Sound" => [
-        "stream_audio", "Stream audio (empty uses the host's)", Bool;
-        "play_audio_on_pc", "Play audio on this PC too (empty uses the host's)", Bool;
-        "audio_passthrough", "PCM and Dolby Digital audio (empty uses the host's)", Bool;
-        "audio_sink", "Audio device (empty uses the host's)", Text;
+        "stream_audio", "Stream audio (empty uses host setting)", Bool;
+        "play_audio_on_pc", "Keep PC audio playing (empty uses host setting)", Bool;
+        "audio_passthrough", "Audio passthrough (PCM / Dolby; empty uses host setting)", Bool;
+        "audio_sink", "Audio output device (empty uses host setting)", Text;
         "audio_night_mode", "Night mode (evens out loud and quiet sound)", Bool;
-        "audio_headphone_surround", "Headphone surround (surround sound rendered for headphones on a stereo device)", Bool;
+        "audio_headphone_surround", "Headphone surround (directional stereo for headphones)", Bool;
     ]
     "Couch menu" => [
-        "couch_menu", "Host menu drawn into the stream", Bool;
-        "couch_menu_open_with", "Ways to open it (comma-separated: controller, keyboard, touch; empty turns all off)", Text;
-        "couch_menu_controller_chord", "Controller chord (buttons joined with +, default l3+r3)", Text;
-        "couch_menu_hold_ms", "Controller chord hold (300–3000 milliseconds; default 1000)", Number;
-        "couch_menu_corner_hold_ms", "Touch corner hold (500–3000 milliseconds; default 1500)", Number;
-        "couch_menu_keyboard_chord", "Keyboard chord", Choice(&["ctrl+alt+backspace", "ctrl+alt+home", "ctrl+alt+end", "ctrl+alt+insert"]);
+        "couch_menu", "Couch menu", Bool;
+        "couch_menu_open_with", "Couch menu triggers (comma-separated: controller, keyboard, touch; empty disables all)", Text;
+        "couch_menu_controller_chord", "Controller shortcut (buttons joined with +, default l3+r3)", Text;
+        "couch_menu_hold_ms", "Controller hold duration (300 to 3000 ms; default 1000)", Number;
+        "couch_menu_corner_hold_ms", "Corner hold duration (500 to 3000 ms; default 1500)", Number;
+        "couch_menu_keyboard_chord", "Keyboard shortcut", Choice(&["ctrl+alt+backspace", "ctrl+alt+home", "ctrl+alt+end", "ctrl+alt+insert"]);
     ]
 };
 

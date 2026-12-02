@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Sticks des modernen Controllers</string>
-    <string name="summary_list_osc_stick_mode">Bei „Schwebend“ liegt die Stickmitte dort, wo der Daumen aufsetzt, du musst den Stick also nicht genau treffen. Wähle „Fest“, wenn du lieber auf den gezeichneten Stick zielst.</string>
+    <string name="title_list_osc_stick_mode">Verhalten der Bildschirm-Sticks</string>
+    <string name="summary_list_osc_stick_mode">Schwebend zentriert den Stick dort, wo dein Daumen tippt. Fixiert verankert den Stick an einem festen Punkt.</string>
     <string name="osc_stick_floating">Schwebend</string>
     <string name="osc_stick_fixed">Fest</string>
-    <string name="title_seekbar_osc_stick_deadzone">Totzone der modernen Sticks</string>
-    <string name="summary_seekbar_osc_stick_deadzone">Wie weit sich ein Daumen bewegt, bevor ein Stick reagiert. Erhöhe den Wert, wenn ein ruhender Daumen Kamera oder Figur driften lässt; senke ihn für feineres Zielen.</string>
+    <string name="title_seekbar_osc_stick_deadzone">Totzone der Bildschirm-Sticks</string>
+    <string name="summary_seekbar_osc_stick_deadzone">Ignorierte Daumenbewegung nahe der Stick-Mitte. Erhöhen gegen versehentliches Driften; senken für direkteres Zielen.</string>
     <string name="pad_edit_all">Alle Tasten</string>
     <string name="pad_edit_hidden">%1$s (ausgeblendet)</string>
     <string name="pad_edit_hint">Zum Verschieben ziehen, zum Ändern der Größe zusammenziehen, antippen, um nur diese zu ändern.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Ausblenden</string>
     <string name="pad_edit_show">Einblenden</string>
     <string name="pad_edit_reset">Zurücksetzen</string>
-    <string name="title_osc_auto_hide">Bildschirmtasten bei verbundenem Controller ausblenden</string>
-    <string name="summary_osc_auto_hide">Schafft Platz auf dem Bildschirm, wenn du ein Gamepad in die Hand nimmst, und holt die Tasten zurück, sobald es sich trennt. Lass es an, außer du nutzt Touch-Steuerung und Controller gleichzeitig.</string>
+    <string name="title_osc_auto_hide">Bildschirmsteuerung automatisch ausblenden</string>
+    <string name="summary_osc_auto_hide">Blendet Touch-Steuerung automatisch aus, solange ein physischer Controller verbunden ist, und zeigt sie beim Trennen wieder an.</string>
     <string name="pad_edit_preset">Vorlage</string>
     <string name="pad_edit_glyphs">Tastensymbole</string>
     <string name="pad_pointer_touchpad">Zeiger-Touchpad</string>

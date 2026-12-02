@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_decode_queue_frames">Кадры в очереди декодера</string>
-    <string name="summary_decode_queue_frames">Чем меньше кадров, тем раньше ожидающие кадры отбрасываются, когда декодер не успевает, поэтому задержка не накапливается, но изображение чаще дёргается. Оставьте 15, если только изображение не отстаёт всё сильнее на медленном устройстве. Большинство аппаратных декодеров принимают каждый кадр сразу и не имеют очереди, поэтому для них этот выбор ничего не меняет.</string>
+    <string name="title_decode_queue_frames">Лимит очереди декодера</string>
+    <string name="summary_decode_queue_frames">Максимум кадров в буфере перед сбросом при отставании декодера. Меньшие значения не дают расти задержке на слабых устройствах; игнорируется прямыми аппаратными декодерами.</string>
     <string name="decode_queue_frames_3">3 кадра</string>
     <string name="decode_queue_frames_5">5 кадров</string>
     <string name="decode_queue_frames_8">8 кадров</string>

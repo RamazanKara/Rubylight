@@ -472,6 +472,9 @@ impl PlanesPass {
         lock: &mut dyn FnMut(&mut dyn FnMut())) -> windows::core::Result<()> {
         // SAFETY: The immediate context belongs to this (the presenting) thread; the deferred
         // context records the draw so SDL's cached immediate-context state is restored.
+        if self.size.0 == 0 || self.size.1 == 0 {
+            return Ok(());
+        }
         let mut run = || -> windows::core::Result<()> {
             unsafe {
                 let c = &self.deferred;
@@ -516,6 +519,9 @@ impl PlanesPass {
     /// last draw. `lock` runs the submission (under the decoder's lock for a surface read in place).
     pub fn draw_direct(&mut self, target: &ID3D11RenderTargetView, viewport: [f32; 4], source: &DirectSource, parameters: &[u32; 8],
         constants: &super::direct_planes::Constants, lock: &mut dyn FnMut(&mut dyn FnMut())) -> Result<(), String> {
+        if !viewport[2].is_finite() || !viewport[3].is_finite() || viewport[2] <= 0.0 || viewport[3] <= 0.0 {
+            return Ok(());
+        }
         let (planes_entry, surface_entry, array_entry, buffer) = {
             let shaders = self.direct_shaders()?;
             (shaders.planes.clone(), shaders.surface.clone(), shaders.surface_array.clone(), shaders.constants.clone())

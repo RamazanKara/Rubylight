@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">Đã dừng điều chỉnh tốc độ bit theo mất gói cho stream này: không gửi được một thay đổi đến PC.</string>
     <string name="stream_rate_change_no_answer">PC không phản hồi thay đổi.</string>
     <string name="stream_rate_change_auto_no_answer">Đã dừng điều chỉnh tốc độ bit theo mất gói cho stream này: PC không phản hồi một thay đổi.</string>
-    <string name="summary_rate_change_bitrate">Giảm tốc độ bit ngay khi khung hình bị mất và tăng lại sau những giây không mất khung hình, thay cho “Giảm tốc độ bit khi mạng bận”. Cần PC hỗ trợ.</string>
+    <string name="summary_rate_change_bitrate">Giảm tốc độ bit ngay khi rớt khung hình và tăng lại khi mạng thông thoáng, thay cho Tốc độ bit thích ứng. Cần PC hỗ trợ.</string>
 </resources>

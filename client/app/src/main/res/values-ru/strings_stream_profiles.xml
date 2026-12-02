@@ -3,7 +3,7 @@
     <!-- Named profiles (Settings → Video → Profiles) -->
     <string name="profiles_title">Профили</string>
     <string name="profiles_subtitle">Профиль</string>
-    <string name="profiles_summary_none">Нет: трансляции используют основные настройки</string>
+    <string name="profiles_summary_none">Нет (используются основные настройки)</string>
     <string name="profiles_summary_in_use">Используется: %1$s</string>
     <string name="profiles_summary_auto">Выбирается по сети при запуске трансляции</string>
     <string name="profiles_section_list">Ваши профили</string>
@@ -63,13 +63,13 @@
     <string name="profiles_location_continue">Продолжить</string>
     <string name="profiles_location_denied">Нет доступа к геоданным: любая сеть Wi-Fi считается другой сетью Wi-Fi. Разрешить доступ можно позже в настройках приложения Android.</string>
     <string name="profiles_wifi_unreadable">Не удаётся прочитать название сети Wi-Fi. Убедитесь, что устройство подключено к Wi-Fi и геолокация включена, или введите название вручную.</string>
-    <string name="profiles_order">При запуске трансляции каждое значение берётся из первого источника, где оно задано: эта игра, этот ПК, профиль, затем основные настройки. В мобильном интернете битрейт затем ограничивается параметром «Битрейт в мобильном интернете». Изменения никогда не применяются к уже идущей трансляции.</string>
+    <string name="profiles_order">Настройки применяются по порядку: игра, ПК, профиль, затем основные настройки. В мобильной сети битрейт ограничивает «Лимит битрейта в мобильной сети». Изменения применятся со следующей трансляции.</string>
     <string name="profiles_order_no_mobile">При запуске трансляции каждое значение берётся из первого источника, где оно задано: эта игра, этот ПК, профиль, затем основные настройки. Изменения никогда не применяются к уже идущей трансляции.</string>
     <string name="profiles_privacy">Названия домашних сетей Wi-Fi остаются на этом устройстве и никогда не отправляются и не записываются в журналы.</string>
 
     <!-- Bitrate on mobile data (Settings → Video) -->
-    <string name="title_mobile_bitrate">Битрейт в мобильном интернете</string>
-    <string name="summary_mobile_bitrate">Наибольший битрейт трансляции в мобильном интернете или лимитной сети, например через точку доступа телефона: меньше расход трафика, менее чёткая картинка. «Выкл.» — одинаковый битрейт в любой сети.</string>
+    <string name="title_mobile_bitrate">Лимит битрейта в мобильной сети</string>
+    <string name="summary_mobile_bitrate">Максимальный битрейт в мобильной сети или через лимитную точку доступа для экономии трафика. Выкл. использует обычный битрейт во всех сетях.</string>
     <string name="mobile_bitrate_off">Выкл.</string>
 
     <!-- Stream values of a profile or a game (the PC settings screen in another mode) -->

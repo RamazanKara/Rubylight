@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Bit hızını düşür</string>
-    <string name="lower_bitrate_pc">PC karar verir</string>
-    <string name="lower_bitrate_lost">Daha erken düşür</string>
-    <string name="lower_bitrate_keep">Asla: bit hızımı koru</string>
-    <string name="summary_lower_bitrate">“Asla: bit hızımı koru”, taşıyamayan bir bağlantıda görüntünün donmasına veya bozulmasına yol açabilir ve yalnızca bit hızı değişikliklerini kabul eden bir PC ile çalışır; daha fazlasını taşıyabilen bir bağlantıda görüntü yumuşadığında bunu seçin. Varsayılan olarak PC, onaramadığı kareler kaybolduğunda bit hızını düşürür ve sonra yeniden yükseltir; “Daha erken düşür” bunu daha erken yapar, bedeli daha yumuşak görüntüdür.</string>
+    <string name="title_lower_bitrate">Uyarlanabilir bit hızı</string>
+    <string name="lower_bitrate_pc">PC varsayılanı</string>
+    <string name="lower_bitrate_lost">Agresif</string>
+    <string name="lower_bitrate_keep">Kapalı (sabit bit hızı)</string>
+    <string name="summary_lower_bitrate">Kapalı (sabit bit hızı) zayıf ağlarda donabilir. PC varsayılanı paket kaybında bit hızını düşürür; Agresif takılmayı önlemek için daha erken düşürür.</string>
     <string name="title_back_button">Geri düğmesi</string>
     <string name="back_button_back">Geri</string>
     <string name="back_button_menu">Kontrol Merkezi</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">Kumandanın veya el konsolunun Geri düğmesinin ne yaptığı: Geri, PC\'ye Geri olarak ulaşır; Kontrol Merkezi Kontrol Merkezini açar; Guide, PC\'ye Guide (Home veya PS) gönderir. Oyunlarınız bu düğmeyi kullanıyorsa Geri\'de bırakın.</string>
+    <string name="summary_back_button">Back/Select düğmesinin işlevini seçin: bilgisayara Back gönder, Kontrol Merkezini aç veya Guide (Home/PS) gönder.</string>
     <string name="settings_choice_off">Kapalı</string>
     <string name="system_keys_always">Her zaman</string>
     <string name="system_keys_full_screen">Tam ekranda</string>
-    <string name="summary_system_keys">Android\'in izin verdiği yerlerde Alt+Tab, Windows tuşu ve benzerleri bu cihaz yerine PC\'ye gider; “Tam ekranda”, yayın bir penceredeyken onları burada tutar. Bu kısayolları bu cihazda tutmak için Kapalı\'yı seçin.</string>
+    <string name="summary_system_keys">Android\'in izin verdiği yerlerde Alt+Tab ve Windows tuşu gibi sistem kısayollarını bilgisayara gönderir. Yalnızca tam ekranda seçeneği, bunları sadece tam ekrandayken yakalar.</string>
     <string name="roaming_not_metered">Mobil veri hariç</string>
     <string name="roaming_any_network">Her ağ</string>
-    <string name="summary_roaming">Bu cihaz ağ değiştirdiğinde yayın eskisini beklemek yerine yeni adrese geçer; “Her ağ” onu mobil veriye veya başka bir ölçülü ağa da geçirir, bu çok veri kullanır. “Mobil veri hariç” olarak bırakın; PC desteği gerekir.</string>
+    <string name="summary_roaming">Ağ değiştirirken bağlantıyı kesmek yerine akışı canlı tutar. Her ağ seçeneği mobil veriye de geçer; bilgisayar desteği gerekir.</string>
 </resources>

@@ -2,7 +2,7 @@
 <resources>
     <string name="gpu_driver_title">カスタム GPU ドライバ</string>
     <string name="gpu_driver_system">システムの GPU ドライバ</string>
-    <string name="gpu_driver_explanation">PyroWave と Vulkan 映像レンダリングでは、meta.json と arm64 ライブラリを含むカスタム Adreno または Mali (MediaTek) 用 Vulkan ドライバ ZIP を使用できます。お使いの GPU と Android バージョンに対応した信頼できるパッケージを選んでください。変更は次のストリームから適用され、このアプリのみに影響します。読み込みに失敗した場合はシステムドライバが使用されます。カスタムドライバでクラッシュした場合、次回起動時はシステムドライバに戻ります。互換性とパフォーマンスは端末とドライバに依存します。</string>
+    <string name="gpu_driver_explanation">PyroWave および Vulkan レンダリング用に、カスタムの Adreno または Mali (MediaTek) Vulkan ドライバー ZIP（meta.json と arm64 ライブラリを含む）を読み込みます。お使いの GPU と Android バージョンに一致する信頼できるパッケージのみ使用してください。次のストリームから Nightjar のみに適用され、読み込みエラーやクラッシュ時はシステムドライバーに戻ります。</string>
     <string name="gpu_driver_unsupported">カスタムドライバには Android 10 以降、64 ビット arm64 アプリ、および Adreno または Mali (MediaTek) GPU が必要です。この端末ではシステム GPU ドライバを使用します。</string>
     <string name="gpu_driver_system_fallback">カスタムドライバでエラーが発生したため、システムの GPU ドライバを使用しています。</string>
     <string name="gpu_driver_import">ドライバの ZIP をインポート</string>

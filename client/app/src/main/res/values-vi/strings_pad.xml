@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">“Floating” đặt tâm cần analog tại nơi ngón cái chạm xuống, nên bạn không phải chạm thật trúng. Chọn “Fixed” nếu bạn thích nhắm vào cần analog vẽ sẵn trên màn hình.</string>
+    <string name="title_list_osc_stick_mode">Cách hoạt động cần ảo</string>
+    <string name="summary_list_osc_stick_mode">Nổi đặt tâm cần ngay tại vị trí ngón cái chạm. Cố định giữ cần neo tại một chỗ.</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">Ngón cái di chuyển bao xa thì cần analog mới phản hồi. Tăng nếu ngón cái để yên vẫn làm camera hoặc nhân vật trôi; giảm để ngắm tinh hơn.</string>
+    <string name="title_seekbar_osc_stick_deadzone">Vùng chết cần ảo</string>
+    <string name="summary_seekbar_osc_stick_deadzone">Chuyển động ngón cái bị bỏ qua quanh tâm cần. Tăng lên để tránh trôi ngoài ý muốn; giảm để ngắm nhạy hơn.</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">Ẩn nút điều khiển trên màn hình khi có tay cầm kết nối</string>
-    <string name="summary_osc_auto_hide">Giải phóng màn hình khi bạn cầm tay cầm và đưa các nút trở lại khi ngắt kết nối. Hãy bật trừ khi bạn dùng điều khiển cảm ứng và tay cầm cùng lúc.</string>
+    <string name="title_osc_auto_hide">Tự ẩn điều khiển trên màn hình</string>
+    <string name="summary_osc_auto_hide">Tự động ẩn nút cảm ứng khi có tay cầm thật kết nối và hiện lại khi ngắt kết nối.</string>
     <string name="pad_edit_preset">Cài sẵn</string>
     <string name="pad_edit_glyphs">Biểu tượng nút</string>
     <string name="pad_pointer_touchpad">Bàn di chuột con trỏ</string>

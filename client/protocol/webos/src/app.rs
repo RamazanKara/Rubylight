@@ -4,7 +4,7 @@
 //! the engine's host code and the TV's decoder. During a stream the window is transparent over the
 //! video plane and shows the desktop's statistics capsule, toasts and Control Center.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -42,7 +42,7 @@ use crate::pads::{Action as PadAction, Pads};
 use crate::logf;
 use crate::sdl::{self, Event as SdlEvent, Sdl};
 use crate::settings::{StreamOptions, TV_DISPLAY};
-use crate::stream::{self, Running};
+use crate::stream::{self, LaunchIntent, Running};
 
 /// Maximum number of ready box-art GPU textures retained in VRAM on the TV before LRU eviction.
 const MAX_COVER_TEXTURES: usize = 56;
@@ -81,6 +81,8 @@ pub enum Event {
     Woke { result: Result<(), String> },
     Stage { session_id: u64, stage: String },
     StreamStarted { session_id: u64, running: Box<Running> },
+    /// The PC asks to confirm closing the running game before starting this one.
+    ConfirmReplace { session_id: u64 },
     StreamFailed { session_id: u64, message: String },
     StreamEnded { session_id: u64, message: String },
     Rumble { session_id: u64, controller: u16, low: u16, high: u16 },
@@ -108,12 +110,45 @@ pub enum Event {
     ReplayClip { session_id: u64, clip: rubylight_protocol::stream_dvr::ClipResult },
 }
 
+impl Event {
+    /// Session id for events belonging to an active or starting stream (excluding connect
+    /// lifecycle events). Buffered while `Connecting` so early startup control events are
+    /// replayed in order once `StreamStarted` transitions `running`.
+    fn stream_session_id(&self) -> Option<u64> {
+        match self {
+            Event::StreamEnded { session_id, .. }
+            | Event::Rumble { session_id, .. }
+            | Event::Motion { session_id, .. }
+            | Event::ConnectionPoor { session_id, .. }
+            | Event::Bitrate { session_id, .. }
+            | Event::Curtain { session_id, .. }
+            | Event::Guests { session_id, .. }
+            | Event::HostAudio { session_id, .. }
+            | Event::Suspend { session_id, .. }
+            | Event::ReplayState { session_id, .. }
+            | Event::ReplayClip { session_id, .. } => Some(*session_id),
+            _ => None,
+        }
+    }
+}
+
+/// Which host, game, and launch intent a connection attempt or active stream belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LaunchSpec {
+    host: u64,
+    app: i32,
+    intent: LaunchIntent,
+}
+
 /// A start in progress: what the launcher's connecting scene shows, and how to stop it.
 struct Connecting {
     session_id: u64,
     view: ConnectingView,
     interrupt: Interrupt,
-    launch: (u64, i32, bool),
+    launch: LaunchSpec,
+    /// Session-scoped events received while `Session::start` was finishing, replayed right after
+    /// `Event::StreamStarted`.
+    pending_events: Vec<Event>,
 }
 
 /// The Control Center's page during a stream.
@@ -136,6 +171,10 @@ struct Overlay {
     page: MenuPage,
     /// Focus the page's first control on the next frame (just opened or changed).
     focus_first: bool,
+    /// Last focused widget in the Control Center scroll area, so scrolling follows remote/pad focus.
+    menu_focus: Option<egui::Id>,
+    /// LT/RT trigger hysteresis for stepping Control Center tabs.
+    triggers: crate::input::Triggers,
     toast: Option<(String, Instant)>,
     stats: Vec<(String, String)>,
     sample: Option<(Instant, u64, u64)>,
@@ -172,6 +211,8 @@ impl Default for Overlay {
             center: center::State::default(),
             page: MenuPage::Grid,
             focus_first: true,
+            menu_focus: None,
+            triggers: crate::input::Triggers::default(),
             toast: None,
             stats: Vec::new(),
             sample: None,
@@ -220,10 +261,16 @@ pub struct App<'a> {
     commands: Vec<Command>,
     next_session_id: u64,
     connecting: Option<Connecting>,
-    failed: Option<(u64, i32, bool)>,
+    failed: Option<LaunchSpec>,
+    /// A launch waiting on `Dialog::ConfirmReplace` before replacing another running game.
+    pending_replace: Option<LaunchSpec>,
     running: Option<Running>,
     /// The PC and game of the running stream, for Reconnect.
-    running_launch: Option<(u64, i32, bool)>,
+    running_launch: Option<LaunchSpec>,
+    /// Windows virtual keys currently held down on the PC during a stream, released on menu/end.
+    held_keys: BTreeSet<u16>,
+    /// Mouse buttons currently held down on the PC during a stream, released on menu/end.
+    held_mouse_buttons: BTreeSet<u8>,
     overlay: Overlay,
     /// The size the pointer's positions are measured against, as the PC is told.
     window: (i32, i32),
@@ -263,6 +310,7 @@ impl<'a> App<'a> {
         // monitor.
         launcher.hdr_display = true;
         launcher.hdr_display_probe = Some(|| true);
+        launcher.input_source = InputSource::Keyboard;
         egui.options_mut(|o| o.zoom_with_keyboard = false);
         let waker: nightjar_desktop_config::hosts_types::Waker = Arc::new(|| {});
         let mut app = Self {
@@ -286,8 +334,11 @@ impl<'a> App<'a> {
             next_session_id: 0,
             connecting: None,
             failed: None,
+            pending_replace: None,
             running: None,
             running_launch: None,
+            held_keys: BTreeSet::new(),
+            held_mouse_buttons: BTreeSet::new(),
             overlay: Overlay::default(),
             window: (1920, 1080),
             points_per_pixel: 1.0,
@@ -496,11 +547,73 @@ impl<'a> App<'a> {
         self.dirty = true;
     }
 
+    fn set_input_source(&mut self, source: InputSource) {
+        self.input_source = source;
+        self.launcher.input_source = source;
+    }
+
+    fn pad_input_source(&self, instance_id: i32) -> InputSource {
+        let style = self
+            .pads
+            .brand(instance_id)
+            .map(|brand| nightjar_desktop_ui::glyphs::Style::of_brands([brand]))
+            .unwrap_or_else(|| nightjar_desktop_ui::glyphs::Style::of(&self.pads_view));
+        InputSource::Pad(style)
+    }
+
+    fn in_controller_test(&self) -> bool {
+        !self.streaming()
+            && self.launcher.screen == Screen::Controllers
+            && self.launcher.controller_test
+    }
+
+    /// Restores the launcher's global controller settings (undoing any per-PC/per-game override
+    /// applied while launching or streaming) and refreshes the UI's controller view.
+    fn restore_pads(&mut self) {
+        self.pads.configure(&self.launcher.settings);
+        self.pads_view = self.pads.view();
+    }
+
+    /// Releases every held gamepad button/axis/touch, keyboard key, mouse button and rumble motor
+    /// on the PC (when opening the Control Center, ending a stream, or shutting down).
+    fn release_stream_inputs(&mut self) {
+        self.release_shortcut();
+        let keys = std::mem::take(&mut self.held_keys);
+        let mouse = std::mem::take(&mut self.held_mouse_buttons);
+        if let Some(running) = &self.running {
+            let pads = &mut self.pads;
+            running.session.input(|q| {
+                pads.release(q);
+                for vk in keys {
+                    let _ = q.send_keyboard(0x8000 | vk, false, 0, 0);
+                }
+                for button in mouse {
+                    let _ = q.send_mouse_button(button, false);
+                }
+            });
+        }
+        self.pads.stop_rumble(self.sdl);
+    }
+
     /// A navigation press for the interface: through the launcher, which focuses a page's first
-    /// item when nothing has focus, as the desktop does for a controller.
+    /// item when nothing has focus, as the desktop does for a controller. While the Control Center
+    /// is open and nothing holds focus (and no popup is open), recovers focus with Tab.
     fn nav_tap(&mut self, key: Key) {
         let events = if self.streaming() {
-            nightjar_desktop_ui::gui::tap(key).to_vec()
+            let lost = self.overlay.open
+                && matches!(
+                    key,
+                    Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight | Key::Enter
+                )
+                && self.egui.memory(|m| m.focused().is_none())
+                && !egui::Popup::is_any_open(&self.egui);
+            if lost {
+                self.overlay.focus_first = true;
+                self.egui.request_repaint();
+                nightjar_desktop_ui::gui::tap(Key::Tab).to_vec()
+            } else {
+                nightjar_desktop_ui::gui::tap(key).to_vec()
+            }
         } else {
             self.launcher.controller_key(&self.egui, key)
         };
@@ -556,7 +669,7 @@ impl<'a> App<'a> {
                         let _ = q.send_mouse_position(x as i16, y as i16, w as i16, h as i16);
                     });
                 } else {
-                    self.input_source = InputSource::None;
+                    self.set_input_source(InputSource::None);
                     let at = self.point(x, y);
                     self.input.push(egui::Event::PointerMoved(at));
                     self.dirty = true;
@@ -568,6 +681,11 @@ impl<'a> App<'a> {
                 if self.streaming_input() {
                     let (w, h) = self.window;
                     if let Some(button) = input::mouse_button_for(b) {
+                        if down {
+                            self.held_mouse_buttons.insert(button);
+                        } else {
+                            self.held_mouse_buttons.remove(&button);
+                        }
                         self.with_input(|q| {
                             let _ = q.send_mouse_position(x as i16, y as i16, w as i16, h as i16);
                             let _ = q.send_mouse_button(button, down);
@@ -635,10 +753,17 @@ impl<'a> App<'a> {
                 let button = e.controller_button();
                 if self.running.is_some() && !self.overlay.open && self.curtain_down() {
                     if down {
-                        match button {
-                            sdl::pad::A => self.curtain_show_screen(),
-                            sdl::pad::B | sdl::pad::BACK => self.curtain_cancel(),
-                            _ => {}
+                        self.set_input_source(self.pad_input_source(which));
+                        let swap = self.pads.swap_face_buttons();
+                        let (ok, back) = if swap {
+                            (sdl::pad::B, sdl::pad::A)
+                        } else {
+                            (sdl::pad::A, sdl::pad::B)
+                        };
+                        if button == ok {
+                            self.curtain_show_screen();
+                        } else if button == back || button == sdl::pad::BACK {
+                            self.curtain_cancel();
                         }
                     }
                 } else if self.streaming_input() {
@@ -654,9 +779,34 @@ impl<'a> App<'a> {
                 } else {
                     // The Controller test page shows what the controller sends.
                     self.pads.observe_button(which, button, down);
-                    if down && let Some(key) = input::nav_for_button(button).and_then(Self::nav_key) {
-                        self.input_source = InputSource::Pad(Default::default());
-                        self.nav(key);
+                    if down && !self.in_controller_test() {
+                        self.set_input_source(self.pad_input_source(which));
+                        if matches!(button, sdl::pad::LEFTSHOULDER | sdl::pad::RIGHTSHOULDER) {
+                            let forward = button == sdl::pad::RIGHTSHOULDER;
+                            if self.overlay.open {
+                                if self.overlay.page == MenuPage::Grid {
+                                    self.overlay.center.request_step(forward);
+                                }
+                            } else if !self.streaming() && self.connecting.is_none() {
+                                let mut commands = Vec::new();
+                                self.launcher
+                                    .step_destination(&self.egui, forward, &mut commands);
+                                for command in commands {
+                                    self.command(command);
+                                }
+                            }
+                        } else {
+                            let swap = if self.streaming() {
+                                self.pads.swap_face_buttons()
+                            } else {
+                                self.launcher.settings.swap_face_buttons
+                            };
+                            if let Some(key) =
+                                input::nav_for_button(button, swap).and_then(Self::nav_key)
+                            {
+                                self.nav(key);
+                            }
+                        }
                     }
                     self.dirty = true;
                 }
@@ -671,8 +821,22 @@ impl<'a> App<'a> {
                     }
                 } else {
                     self.pads.observe_axis(which, axis, value);
-                    if let Some(key) = self.pads.stick_nav(which, axis, value).and_then(Self::nav_key) {
-                        self.input_source = InputSource::Pad(Default::default());
+                    if self.overlay.open
+                        && matches!(axis, sdl::pad::AXIS_TRIGGERLEFT | sdl::pad::AXIS_TRIGGERRIGHT)
+                    {
+                        let right = axis == sdl::pad::AXIS_TRIGGERRIGHT;
+                        if let Some(forward) = self.overlay.triggers.pull(right, value)
+                            && self.overlay.page == MenuPage::Grid
+                        {
+                            self.set_input_source(self.pad_input_source(which));
+                            self.overlay.center.request_step(forward);
+                            self.dirty = true;
+                        }
+                    } else if !self.in_controller_test()
+                        && let Some(key) =
+                            self.pads.stick_nav(which, axis, value).and_then(Self::nav_key)
+                    {
+                        self.set_input_source(self.pad_input_source(which));
                         self.nav(key);
                     }
                     if self.launcher.screen == Screen::Controllers {
@@ -744,6 +908,11 @@ impl<'a> App<'a> {
                 return;
             }
             if let Some(vk) = input::virtual_key_for(&key) {
+                if down {
+                    self.held_keys.insert(vk);
+                } else {
+                    self.held_keys.remove(&vk);
+                }
                 let modifiers = input::modifiers(key.modifiers);
                 self.with_input(|q| {
                     let _ = q.send_keyboard(0x8000 | vk, down, modifiers, 0);
@@ -751,7 +920,7 @@ impl<'a> App<'a> {
             }
             return;
         }
-        self.input_source = InputSource::Keyboard;
+        self.set_input_source(InputSource::Keyboard);
         let mut nav = input::nav_for_key(&key);
         // A held Back must not close what its first press opened.
         if key.repeat && matches!(nav, Some(Nav::Back)) {
@@ -865,21 +1034,64 @@ impl<'a> App<'a> {
     fn command(&mut self, command: Command) {
         match command {
             Command::Launch { host, app, resume }
-            | Command::LaunchUnasked { host, app, resume }
-            | Command::StreamHereToo { host, app, resume } => self.launch(host, app, resume),
-            Command::QuitAndLaunch { host, app, .. } | Command::ContinueHere { host, app } => {
-                // The launch flow closes the running game itself when the PC asks for it.
-                self.launch(host, app, false)
+            | Command::LaunchUnasked { host, app, resume } => self.launch(
+                host,
+                app,
+                LaunchIntent {
+                    resume_only: resume,
+                    ..Default::default()
+                },
+            ),
+            Command::StreamHereToo { host, app, resume } => self.launch(
+                host,
+                app,
+                LaunchIntent {
+                    join_running: true,
+                    resume_only: resume,
+                    ..Default::default()
+                },
+            ),
+            Command::QuitAndLaunch { host, app, .. } => self.launch(
+                host,
+                app,
+                LaunchIntent {
+                    confirm_replace: true,
+                    ..Default::default()
+                },
+            ),
+            Command::ContinueHere { host, app } => self.launch(
+                host,
+                app,
+                LaunchIntent {
+                    resume_only: true,
+                    continue_here: true,
+                    ..Default::default()
+                },
+            ),
+            Command::StreamTooAfterFailedMove { host, app } => self.launch(
+                host,
+                app,
+                LaunchIntent {
+                    join_running: true,
+                    resume_only: true,
+                    ..Default::default()
+                },
+            ),
+            Command::ConfirmReplace => {
+                if let Some(mut spec) = self.pending_replace.take() {
+                    spec.intent.confirm_replace = true;
+                    self.launch(spec.host, spec.app, spec.intent);
+                }
             }
-            Command::StreamTooAfterFailedMove { host, app } => self.launch(host, app, false),
             Command::RetryLaunch => {
-                if let Some((host, app, resume)) = self.failed.take() {
-                    self.launch(host, app, resume);
+                if let Some(spec) = self.failed.take() {
+                    self.launch(spec.host, spec.app, spec.intent);
                 }
             }
             Command::CancelConnect => {
                 if let Some(connecting) = self.connecting.take() {
                     connecting.interrupt.interrupt();
+                    self.restore_pads();
                 }
             }
             Command::QuitApp { host, .. } | Command::CloseGame(host) => {
@@ -1058,7 +1270,6 @@ impl<'a> App<'a> {
             | Command::SetSignIn(_)
             | Command::SetGameInfoKeys(_)
             | Command::WantFacts(_)
-            | Command::ConfirmReplace
             | Command::PinPassed
             | Command::PinCancelled => {}
             Command::OpenWebUi(url) => self.launcher.message("Open on another device", url),
@@ -1166,7 +1377,7 @@ impl<'a> App<'a> {
         }
     }
 
-    fn launch(&mut self, host: u64, app_id: i32, resume: bool) {
+    fn launch(&mut self, host: u64, app_id: i32, intent: LaunchIntent) {
         if self.connecting.is_some() || self.running.is_some() {
             return;
         }
@@ -1219,7 +1430,12 @@ impl<'a> App<'a> {
                 app_id,
             },
             interrupt: interrupt.clone(),
-            launch: (host, app_id, resume),
+            launch: LaunchSpec {
+                host,
+                app: app_id,
+                intent,
+            },
+            pending_events: Vec::new(),
         });
         let request = stream::Request {
             session_id,
@@ -1228,6 +1444,7 @@ impl<'a> App<'a> {
             app,
             options,
             gamepad_mask: self.pads.launch_mask(),
+            intent,
         };
         stream::start(self.hosts.client(&uuid), request, self.tx.clone(), interrupt);
         self.dirty = true;
@@ -1239,6 +1456,9 @@ impl<'a> App<'a> {
         if self.running.is_none() {
             return;
         }
+        // Prime trigger hysteresis before `release_stream_inputs` zeroes raw axes.
+        self.overlay.triggers.prime(self.pads.triggers_held());
+        self.release_stream_inputs();
         self.overlay.open = true;
         self.overlay.page = MenuPage::Grid;
         self.overlay.focus_first = true;
@@ -1368,6 +1588,7 @@ impl<'a> App<'a> {
         self.overlay.open = false;
         self.overlay.center.closed();
         self.overlay.page = MenuPage::Grid;
+        self.overlay.menu_focus = None;
         self.dirty = true;
     }
 
@@ -1383,6 +1604,10 @@ impl<'a> App<'a> {
 
     /// Ends the stream; `quit` also closes the game. `message` explains why, if it wasn't asked.
     fn end_stream(&mut self, quit: bool, message: Option<String>) {
+        if self.running.is_none() {
+            return;
+        }
+        self.release_stream_inputs();
         let Some(running) = self.running.take() else {
             return;
         };
@@ -1392,6 +1617,7 @@ impl<'a> App<'a> {
         self.overlay.sample = None;
         self.overlay.poor = false;
         self.pads.stop_motion(self.sdl);
+        self.restore_pads();
         let uuid = running.uuid.clone();
         let client = if quit { self.hosts.client(&uuid).ok() } else { None };
         stream::stop(running, client);
@@ -1408,8 +1634,15 @@ impl<'a> App<'a> {
     fn reconnect(&mut self) {
         let launch = self.running_launch;
         self.end_stream(false, None);
-        if let Some((host, app, _)) = launch {
-            self.launch(host, app, true);
+        if let Some(spec) = launch {
+            self.launch(
+                spec.host,
+                spec.app,
+                LaunchIntent {
+                    resume_only: true,
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -1423,6 +1656,7 @@ impl<'a> App<'a> {
         }
         if let Some(connecting) = self.connecting.take() {
             connecting.interrupt.interrupt();
+            self.restore_pads();
         }
     }
 
@@ -1572,6 +1806,15 @@ impl<'a> App<'a> {
     }
 
     fn on_event(&mut self, event: Event) {
+        if let Some(session_id) = event.stream_session_id()
+            && self.is_connecting_session(session_id)
+            && let Some(connecting) = self.connecting.as_mut()
+        {
+            if connecting.pending_events.len() < 256 || matches!(event, Event::StreamEnded { .. }) {
+                connecting.pending_events.push(event);
+            }
+            return;
+        }
         match event {
             Event::HostsChanged => self.sync_model(),
             Event::Added { result } => {
@@ -1598,7 +1841,9 @@ impl<'a> App<'a> {
                     match result {
                         Ok((mut apps, info)) => {
                             apps.sort_by_key(|a| a.host_index.unwrap_or(u32::MAX));
-                            host.info = Some(*info);
+                            let mut info = *info;
+                            merge_native(&mut info, host.native.capabilities.as_ref());
+                            host.info = Some(info);
                             // Home's games for a PC without the native library, kept for when it is off.
                             if host.native_api() {
                                 host.set_classic_apps(None);
@@ -1763,7 +2008,7 @@ impl<'a> App<'a> {
                     .offers(rubylight_protocol::launch_curtain::LAUNCH_CURTAIN_STATE_MESSAGE_TYPE);
                 let curtain_native = self
                     .model
-                    .get(connecting.launch.0)
+                    .get(connecting.launch.host)
                     .and_then(|h| h.native.capabilities.as_ref())
                     .is_some_and(|c| {
                         c.capabilities
@@ -1777,6 +2022,8 @@ impl<'a> App<'a> {
                     pads.mouse_off(q);
                     pads.announce_all(q);
                 });
+                self.held_keys.clear();
+                self.held_mouse_buttons.clear();
                 self.running_launch = Some(connecting.launch);
                 self.overlay = Overlay {
                     bitrate_kbps: running.bitrate_kbps,
@@ -1806,11 +2053,36 @@ impl<'a> App<'a> {
                 let hint = stream_controls_hint(self.pads.count());
                 self.overlay.toast = Some((hint.to_owned(), Instant::now()));
                 self.dirty = true;
+                // Replay any control events that arrived before `StreamStarted` landed on the UI thread.
+                for pending in connecting.pending_events {
+                    self.on_event(pending);
+                }
+            }
+            Event::ConfirmReplace { session_id } => {
+                if self.is_connecting_session(session_id)
+                    && let Some(connecting) = self.connecting.take()
+                {
+                    self.restore_pads();
+                    let running = self
+                        .model
+                        .get(connecting.launch.host)
+                        .map_or_else(
+                            || "the running app".to_owned(),
+                            nightjar_desktop_ui::ui::running_name,
+                        );
+                    self.pending_replace = Some(connecting.launch);
+                    self.launcher.ask(Dialog::ConfirmReplace {
+                        app: connecting.view.app,
+                        running,
+                    });
+                    self.dirty = true;
+                }
             }
             Event::StreamFailed { session_id, message } => {
                 if self.is_connecting_session(session_id)
                     && let Some(connecting) = self.connecting.take()
                 {
+                    self.restore_pads();
                     self.failed = Some(connecting.launch);
                     self.launcher.start_failed(connecting.view, message, None);
                     self.dirty = true;
@@ -2241,6 +2513,11 @@ impl<'a> App<'a> {
                 self.command(command);
             }
         }
+        if self.pending_replace.is_some()
+            && !matches!(self.launcher.dialog, Dialog::ConfirmReplace { .. })
+        {
+            self.pending_replace = None;
+        }
     }
 
     /// Drops distant `Art::Ready` textures back to `Art::Dropped` when the TV holds more than
@@ -2266,6 +2543,8 @@ impl<'a> App<'a> {
                 }
                 let host = &mut self.model.list[at];
                 Arc::make_mut(&mut host.art).insert(app, Art::Dropped);
+                Arc::make_mut(&mut host.ambient).remove(&app);
+                Arc::make_mut(&mut host.ambient_glow).remove(&app);
                 self.art_used.remove(&texture);
                 count -= 1;
             }
@@ -2292,10 +2571,15 @@ impl<'a> App<'a> {
         if !c.down() {
             return;
         }
-        let (host_id, app_id, _) = self.running_launch.unwrap_or_default();
+        let (host_id, app_id) = self
+            .running_launch
+            .map_or((0, 0), |spec| (spec.host, spec.app));
         let host = self.model.get(host_id);
         let pc = host.map_or_else(String::new, |h| h.display_name().to_owned());
         let view = c.view();
+        let swap = self.pads.swap_face_buttons();
+        let go_hint = self.input_source.go(swap);
+        let cancel_hint = self.input_source.back(swap);
         let pressed = nightjar_desktop_ui::ui::launch_curtain::show(
             ui,
             &nightjar_desktop_ui::ui::launch_curtain::Scene {
@@ -2305,8 +2589,8 @@ impl<'a> App<'a> {
                 app_id,
                 art: host.and_then(|h| h.art.get(&app_id)),
                 view: &view,
-                go_hint: &[],
-                cancel_hint: &[],
+                go_hint: &go_hint,
+                cancel_hint: &cancel_hint,
             },
         );
         match pressed {
@@ -2445,168 +2729,209 @@ impl<'a> App<'a> {
             crate::guests::Invite::Making => nightjar_desktop_ui::stream_overlay_widgets::GuestsInviteView::Making,
             crate::guests::Invite::Made(made) => nightjar_desktop_ui::stream_overlay_widgets::GuestsInviteView::Made(made),
         };
+        let back_hint = match self.input_source {
+            InputSource::Pad(_) => {
+                let spoken = nightjar_desktop_ui::glyphs::spoken(
+                    &self.input_source.back(self.pads.swap_face_buttons()),
+                );
+                if spoken.is_empty() {
+                    "BACK".to_owned()
+                } else {
+                    spoken
+                }
+            }
+            _ => "BACK".to_owned(),
+        };
+        let menu_focus = &mut self.overlay.menu_focus;
         let shown = center::show(
             ctx,
             &mut self.overlay.center,
             &dock,
             &frame,
-            |ui, tab| match page {
-                MenuPage::Grid => {
-                    chosen = stream_menu::tab_cards(ui, &dock, tab, shortcuts, None, focus_first);
-                    let pages = || tab.modules().iter().filter_map(|m| dock.page(*m));
-                    let slider = pages().any(|p| {
-                        p.cards.iter().any(|cell| {
-                            matches!(cell, Cell::Tile { id, .. } if *id == stream_menu::SLIDER)
-                        })
-                    });
-                    if slider && runtime_bitrate {
-                        ui.add_space(cards::GAP);
-                        cards::wide(ui, Icon::Gauge, "Quality", None, |ui| {
-                            slid = bitrate_slider(ui, &mut kbps, slider_enabled);
+            |ui, tab| {
+                nightjar_desktop_ui::gui::follow_focus(ui, menu_focus);
+                match page {
+                    MenuPage::Grid => {
+                        chosen = stream_menu::tab_cards(ui, &dock, tab, shortcuts, None, focus_first);
+                        let pages = || tab.modules().iter().filter_map(|m| dock.page(*m));
+                        let slider = pages().any(|p| {
+                            p.cards.iter().any(|cell| {
+                                matches!(cell, Cell::Tile { id, .. } if *id == stream_menu::SLIDER)
+                            })
                         });
-                    }
-                    // The page's rows, as the desktop draws them (app/control_center/pages.rs), for
-                    // what a TV does: exporting statistics and Help are the desktop's.
-                    let rows: Vec<&'static str> = pages()
-                        .flat_map(|p| p.rows.iter().copied())
-                        .filter(|id| matches!(*id, "picture" | "reconnect" | "night_mode" | "guests" | "controller_settings"))
-                        .collect();
-                    if tab == center::DrawerTab::Picture {
-                        ui.add_space(cards::GAP);
-                        if menu_style::action(ui, Icon::Gauge, "Why did my stream stutter?", None).clicked() {
-                            next = Some(MenuPage::Doctor);
+                        if slider && runtime_bitrate {
+                            ui.add_space(cards::GAP);
+                            cards::wide(ui, Icon::Gauge, "Quality", None, |ui| {
+                                slid = bitrate_slider(ui, &mut kbps, slider_enabled);
+                            });
+                        }
+                        // The page's rows, as the desktop draws them (app/control_center/pages.rs), for
+                        // what a TV does: exporting statistics and Help are the desktop's.
+                        let rows: Vec<&'static str> = pages()
+                            .flat_map(|p| p.rows.iter().copied())
+                            .filter(|id| matches!(*id, "picture" | "reconnect" | "night_mode" | "guests" | "controller_settings"))
+                            .collect();
+                        if tab == center::DrawerTab::Picture {
+                            ui.add_space(cards::GAP);
+                            if menu_style::action(ui, Icon::Gauge, "Why did my stream stutter?", None).clicked() {
+                                next = Some(MenuPage::Doctor);
+                            }
+                        }
+                        if !rows.is_empty() {
+                            ui.add_space(cards::GAP);
+                            menu_style::group(ui, |ui| {
+                                for id in rows {
+                                    if id == "guests" {
+                                        match &guests_read {
+                                            Some(read) => guest_actions.extend(
+                                                nightjar_desktop_ui::stream_overlay_widgets::show_guests(
+                                                    ui,
+                                                    read,
+                                                    may_invite,
+                                                    invite_view(),
+                                                ),
+                                            ),
+                                            None => {
+                                                ui.weak("Waiting for the PC…");
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    if id == "night_mode" {
+                                        // The PC's night mode and headphone surround, as it answered
+                                        // when the Control Center opened.
+                                        for switch in &audio_switches {
+                                            let mut on = switch.on;
+                                            let label = crate::extras::audio_label(switch.id);
+                                            let changed = ui
+                                                .add_enabled_ui(switch.enabled, |ui| {
+                                                    menu_style::switch(ui, Icon::Speaker, label, &mut on)
+                                                })
+                                                .inner
+                                                .changed();
+                                            if changed {
+                                                audio_set = Some((switch.id, on));
+                                            }
+                                            if let Some(note) = &switch.note {
+                                                menu_style::note(ui, note);
+                                            }
+                                        }
+                                        if let Some(problem) = audio_problem {
+                                            menu_style::note(ui, problem);
+                                        }
+                                        continue;
+                                    }
+                                    let clicked = match id {
+                                        // The controller editor is Settings' Controller section, as on
+                                        // the desktop: the first choice says that the stream ends and
+                                        // the game keeps running, the second leaves for it.
+                                        "controller_settings" if settings_asked => {
+                                            menu_style::note(
+                                                ui,
+                                                "Opening controller settings leaves the stream; the game keeps running on the PC.",
+                                            );
+                                            menu_style::action(ui, Icon::Controller, "Leave and open controller settings", None)
+                                                .clicked()
+                                        }
+                                        "controller_settings" => {
+                                            menu_style::action(ui, Icon::Controller, "Controller settings", None).clicked()
+                                        }
+                                        "picture" => {
+                                            let label = if overlay_on {
+                                                "Performance overlay: On"
+                                            } else {
+                                                "Performance overlay: Off"
+                                            };
+                                            menu_style::action(ui, Icon::Overlay, label, None).clicked()
+                                        }
+                                        _ => menu_style::action(ui, Icon::Reconnect, "Reconnect", None).clicked(),
+                                    };
+                                    if clicked {
+                                        row_chosen = Some(id);
+                                    }
+                                }
+                            });
                         }
                     }
-                    if !rows.is_empty() {
-                        ui.add_space(cards::GAP);
-                        menu_style::group(ui, |ui| {
-                            for id in rows {
-                                if id == "guests" {
-                                    match &guests_read {
-                                        Some(read) => guest_actions.extend(
-                                            nightjar_desktop_ui::stream_overlay_widgets::show_guests(
-                                                ui,
-                                                read,
-                                                may_invite,
-                                                invite_view(),
-                                            ),
-                                        ),
-                                        None => {
-                                            ui.weak("Waiting for the PC…");
-                                        }
-                                    }
-                                    continue;
+                    MenuPage::Confirm(exit) => {
+                        confirmed = stream_menu::confirm(ui, exit, focus_first).map(|yes| (exit, yes));
+                    }
+                    MenuPage::Doctor => {
+                        if let Some(diagnosis) = &diagnosis {
+                            doctor_action = nightjar_desktop_ui::ui::doctor_card::show(
+                                ui,
+                                &nightjar_desktop_ui::ui::doctor_card::View {
+                                    diagnosis,
+                                    host: None,
+                                    owner: true,
+                                    upscaler: nightjar_policy::doctor_v2::ActiveUpscaler::Off,
+                                    busy: doctor_busy,
+                                    undo_bitrate,
+                                    undo_resolution: false,
+                                    replaced: false,
+                                    technical: &technical,
+                                },
+                            );
+                        }
+                        ui.add_space(nightjar_desktop_ui::theme::space::M);
+                        let back = menu_style::action(ui, Icon::Back, "Back", None);
+                        if focus_first {
+                            back.request_focus();
+                        }
+                        if back.clicked() {
+                            next = Some(MenuPage::Grid);
+                        }
+                    }
+                    MenuPage::Shortcuts => match stream_menu::shortcuts_page(ui, shortcuts, focus_first) {
+                        Some(stream_menu::ShortcutChoice::Send(shortcut)) => send = Some(shortcut.keys.clone()),
+                        Some(_) => next = Some(MenuPage::Shortcuts),
+                        None => {}
+                    },
+                    MenuPage::Commands => {
+                        let mut focused_first = false;
+                        for (index, name) in commands.iter().enumerate() {
+                            if !name.is_empty() {
+                                let resp = menu_style::action(ui, Icon::Terminal, name, None);
+                                if focus_first && !focused_first {
+                                    resp.request_focus();
+                                    focused_first = true;
                                 }
-                                if id == "night_mode" {
-                                    // The PC's night mode and headphone surround, as it answered
-                                    // when the Control Center opened.
-                                    for switch in &audio_switches {
-                                        let mut on = switch.on;
-                                        let label = crate::extras::audio_label(switch.id);
-                                        let changed = ui
-                                            .add_enabled_ui(switch.enabled, |ui| {
-                                                menu_style::switch(ui, Icon::Speaker, label, &mut on)
-                                            })
-                                            .inner
-                                            .changed();
-                                        if changed {
-                                            audio_set = Some((switch.id, on));
-                                        }
-                                        if let Some(note) = &switch.note {
-                                            menu_style::note(ui, note);
-                                        }
-                                    }
-                                    if let Some(problem) = audio_problem {
-                                        menu_style::note(ui, problem);
-                                    }
-                                    continue;
+                                if resp.clicked() {
+                                    next = Some(MenuPage::ConfirmCommand(index));
                                 }
-                                let clicked = match id {
-                                    // The controller editor is Settings' Controller section, as on
-                                    // the desktop: the first choice says that the stream ends and
-                                    // the game keeps running, the second leaves for it.
-                                    "controller_settings" if settings_asked => {
-                                        menu_style::note(
-                                            ui,
-                                            "Opening controller settings leaves the stream; the game keeps running on the PC.",
-                                        );
-                                        menu_style::action(ui, Icon::Controller, "Leave and open controller settings", None)
-                                            .clicked()
-                                    }
-                                    "controller_settings" => {
-                                        menu_style::action(ui, Icon::Controller, "Controller settings", None).clicked()
-                                    }
-                                    "picture" => {
-                                        let label = if overlay_on {
-                                            "Performance overlay: On"
-                                        } else {
-                                            "Performance overlay: Off"
-                                        };
-                                        menu_style::action(ui, Icon::Overlay, label, None).clicked()
-                                    }
-                                    _ => menu_style::action(ui, Icon::Reconnect, "Reconnect", None).clicked(),
-                                };
-                                if clicked {
-                                    row_chosen = Some(id);
-                                }
+                            }
+                        }
+                        ui.add_space(nightjar_desktop_ui::theme::space::M);
+                        let back = menu_style::action(ui, Icon::Back, "Back", None);
+                        if focus_first && !focused_first {
+                            back.request_focus();
+                        }
+                        if back.clicked() {
+                            next = Some(MenuPage::Grid);
+                        }
+                    }
+                    MenuPage::ConfirmCommand(index) => {
+                        let name = commands.get(index).cloned().unwrap_or_default();
+                        menu_style::text_block(ui, &format!("Run ‘{name}’ on the PC?"));
+                        ui.horizontal(|ui| {
+                            let yes = menu_style::button(ui, "Run command");
+                            let no = menu_style::button(ui, "Cancel");
+                            if focus_first {
+                                no.request_focus();
+                            }
+                            if yes.clicked() {
+                                run = Some(index);
+                            }
+                            if no.clicked() {
+                                next = Some(MenuPage::Commands);
                             }
                         });
                     }
                 }
-                MenuPage::Confirm(exit) => {
-                    confirmed = stream_menu::confirm(ui, exit, focus_first).map(|yes| (exit, yes));
-                }
-                MenuPage::Doctor => {
-                    if let Some(diagnosis) = &diagnosis {
-                        doctor_action = nightjar_desktop_ui::ui::doctor_card::show(
-                            ui,
-                            &nightjar_desktop_ui::ui::doctor_card::View {
-                                diagnosis,
-                                host: None,
-                                owner: true,
-                                upscaler: nightjar_policy::doctor_v2::ActiveUpscaler::Off,
-                                busy: doctor_busy,
-                                undo_bitrate,
-                                undo_resolution: false,
-                                replaced: false,
-                                technical: &technical,
-                            },
-                        );
-                    }
-                }
-                MenuPage::Shortcuts => match stream_menu::shortcuts_page(ui, shortcuts, focus_first) {
-                    Some(stream_menu::ShortcutChoice::Send(shortcut)) => send = Some(shortcut.keys.clone()),
-                    Some(_) => next = Some(MenuPage::Shortcuts),
-                    None => {}
-                },
-                MenuPage::Commands => {
-                    for (index, name) in commands.iter().enumerate() {
-                        if !name.is_empty() && menu_style::action(ui, Icon::Terminal, name, None).clicked() {
-                            next = Some(MenuPage::ConfirmCommand(index));
-                        }
-                    }
-                }
-                MenuPage::ConfirmCommand(index) => {
-                    let name = commands.get(index).cloned().unwrap_or_default();
-                    menu_style::text_block(ui, &format!("Run ‘{name}’ on the PC?"));
-                    ui.horizontal(|ui| {
-                        let yes = menu_style::button(ui, "Run command");
-                        let no = menu_style::button(ui, "Cancel");
-                        if focus_first {
-                            no.request_focus();
-                        }
-                        if yes.clicked() {
-                            run = Some(index);
-                        }
-                        if no.clicked() {
-                            next = Some(MenuPage::Commands);
-                        }
-                    });
-                }
             },
             |ui| {
                 if page == MenuPage::Grid {
-                    leave = stream_menu::dock_footer(ui, &dock, Some("BACK"));
+                    leave = stream_menu::dock_footer(ui, &dock, Some(back_hint.as_str()));
                 }
             },
         );
@@ -2686,6 +3011,7 @@ impl<'a> App<'a> {
         if let Some(index) = run {
             self.run_command(index);
             self.overlay.page = MenuPage::Commands;
+            self.overlay.focus_first = true;
         }
         if let Some(page) = next {
             self.overlay.page = page;

@@ -86,6 +86,8 @@ pub struct Settings {
     /// "10-bit color (SDR)" (Experimental): offers Main10 without asking for HDR.
     pub sdr_10bit: bool,
     pub audio: AudioChannels,
+    /// Preferred SDL playback device name; empty uses the OS default audio output.
+    pub audio_output_device: String,
     pub play_audio_on_host: bool,
     /// "Mute audio": the stream's audio is received and never opened on an output
     /// (`pipeline::audio_renderer`).
@@ -177,6 +179,8 @@ pub struct Settings {
     pub controller_mouse: bool,
     pub analog_scrolling: AnalogScrolling,
     pub mouse_fixed_step: bool,
+    /// Controller mouse sensitivity in percent (25 to 200; 100 is default).
+    pub mouse_emulation_sensitivity: u32,
     pub gamepad_touchpad_as_mouse: bool,
     /// "Stick dead zone" in percent of the stick's travel, for every controller whose buttons
     /// page sets none of its own (`gamepad::Mapping::deadzone` 0). 0 by default, as before.
@@ -230,6 +234,8 @@ pub struct Settings {
     /// "Microphone gain" in percent, applied before the microphone is encoded (Android's
     /// `seekbar_mic_gain`, 25-400 in steps of 5). 100 by default: unchanged.
     pub mic_gain: u32,
+    /// Preferred SDL recording device name; empty uses the OS default microphone.
+    pub mic_input_device: String,
     /// "Noise suppression" on the microphone (Android's `checkbox_mic_noise_suppression`):
     /// WebRTC's noise suppressor before Opus (`stream::mic_dsp`), or the Windows voice DSP's own
     /// with echo cancellation. On by default, as on Android and as that DSP already runs it.
@@ -502,10 +508,10 @@ impl Settings {
 /// The settings page's name for what [`Settings::gpu_need`] found, for a refusal to translate.
 pub fn gpu_need_label(need: &'static str) -> &'static str {
     match need {
-        "packed full chroma" => en("Sharper colored text"),
+        "packed full chroma" => en("4:4:4 full color"),
         "upscaling" => en("Upscaling"),
-        "4:4:4" => en("Sharper colored text"),
-        "10-bit SDR" => en("Less color banding"),
+        "4:4:4" => en("4:4:4 full color"),
+        "10-bit SDR" => en("10-bit SDR color"),
         other => other,
     }
 }

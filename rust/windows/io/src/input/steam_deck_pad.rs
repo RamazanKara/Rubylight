@@ -29,6 +29,14 @@ fn serial(slot: &Slot) -> String {
     format!("BUTTERPOLLO{}", slot.id())
 }
 impl DeckPad {
+    #[cfg(test)]
+    pub(super) fn stub(slot: Slot) -> Self {
+        Self {
+            usb: UsbPad::stub(),
+            last_rumble: None,
+            _slot: slot,
+        }
+    }
     pub(super) fn plug(exe: &Path, slot: Slot) -> Result<Self> {
         Ok(Self {
             usb: UsbPad::plug(exe, SteamDeck::new(&serial(&slot)), REPORT_PERIOD)?,

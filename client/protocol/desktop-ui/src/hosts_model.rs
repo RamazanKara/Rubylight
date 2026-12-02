@@ -651,11 +651,11 @@ pub enum Entry {
 
 pub fn parse_entry(text: &str) -> Result<Entry, &'static str> {
     let text = text.trim();
-    if InviteUri::is_link(text) {
-        return parse_invite(text).map(Entry::Invite);
+    if let Some(link) = InviteUri::extract(text) {
+        return parse_invite(link).map(Entry::Invite);
     }
-    if PairingUri::is_link(text) {
-        return parse_link(text).map(Entry::Link);
+    if let Some(link) = PairingUri::extract(text) {
+        return parse_link(link).map(Entry::Link);
     }
     config::parse_address(text)
         .map(|(address, port)| Entry::Address(address, port))

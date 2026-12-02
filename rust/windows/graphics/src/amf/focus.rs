@@ -354,6 +354,12 @@ pub(crate) struct State {
     pub(crate) roi_pool: RoiPool,
 }
 impl State {
+    /// Whether the encoder needs raw `AMFBuffer` properties (block QP feedback) rather than
+    /// off-thread byte extraction.
+    pub(crate) fn needs_raw_buffer(&self) -> bool {
+        self.verify.is_some() || self.fixed.is_some() || !self.asked.is_empty()
+    }
+
     /// Release all pooled ROI map surfaces while `AMFContext` is still alive.
     pub(crate) fn clear_roi_pool(&mut self) {
         self.roi_pool.clear();

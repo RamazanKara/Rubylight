@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">PyroWave 帧节奏</string>
+    <string name="pace_calibration_title">PyroWave 发包速率校准</string>
     <string name="network_tests_title">连接测试</string>
     <string name="pace_calibration_summary">PyroWave：找出电脑向此设备完整发送帧的最高速度</string>
     <string name="pace_calibration_saved">PyroWave 帧节奏：%1$d Mbps。点按可重新校准。</string>

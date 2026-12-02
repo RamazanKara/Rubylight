@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">PyroWave frame pace</string>
+    <string name="pace_calibration_title">PyroWave pace calibration</string>
     <string name="network_tests_title">Connection test</string>
     <string name="pace_calibration_summary">PyroWave: find the fastest speed the PC can send whole frames to this device</string>
     <string name="pace_calibration_saved">PyroWave frame pace: %1$d Mbps. Tap to calibrate again.</string>

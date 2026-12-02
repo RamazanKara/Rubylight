@@ -149,6 +149,7 @@ struct Evidence {
     desktop: bool,
     passive: bool,
     fullscreen: bool,
+    windowed_top_level: bool,
     opaque: bool,
     transient: bool,
 }
@@ -175,7 +176,7 @@ fn decide(e: &Evidence, attributed: bool) -> Decision {
     if !e.opaque {
         return Decision::Continue;
     }
-    if attributed || !e.fullscreen {
+    if attributed || (!e.fullscreen && !e.windowed_top_level) {
         Decision::Block
     } else {
         Decision::Select
@@ -341,9 +342,9 @@ fn visible_executable(request: &Request) -> Option<(String, u32)> {
                 return true.into();
             }
             let c = scan.request.rect;
-            if rect.right.min(c[2]) - rect.left.max(c[0]) < 3
-                || rect.bottom.min(c[3]) - rect.top.max(c[1]) < 3
-            {
+            let overlap_w = rect.right.min(c[2]) - rect.left.max(c[0]);
+            let overlap_h = rect.bottom.min(c[3]) - rect.top.max(c[1]);
+            if overlap_w < 3 || overlap_h < 3 {
                 return true.into();
             }
             let mut pid = 0;
@@ -354,6 +355,10 @@ fn visible_executable(request: &Request) -> Option<(String, u32)> {
             let attributed = !scan.request.owned.is_empty();
             let belongs = attributed && scan.request.owned.contains(&pid);
             let fullscreen = fullscreen(rect, c, framed);
+            let unowned = GetWindow(window, GW_OWNER).map_or(true, |owner| owner.is_invalid());
+            let tool = ex & WS_EX_TOOLWINDOW.0 != 0;
+            let windowed_top_level =
+                !fullscreen && !tool && unowned && overlap_w >= 160 && overlap_h >= 120;
             let passive = (ex & (WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0)
                 == (WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0))
                 || (!framed && (ex & (WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0))
@@ -399,13 +404,16 @@ fn visible_executable(request: &Request) -> Option<(String, u32)> {
                         | "ForegroundStaging"
                 ) || (!fullscreen
                     && matches!(class.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")));
-            let passive = !desktop && !belongs && passive;
+            let passive = !desktop
+                && !belongs
+                && (passive || (!attributed && !fullscreen && !windowed_top_level));
             match decide(
                 &Evidence {
                     belongs,
                     desktop,
                     passive,
                     fullscreen,
+                    windowed_top_level,
                     opaque,
                     transient,
                 },
@@ -592,5 +600,27 @@ mod tests {
             InFront::Partial
         );
         assert_eq!(classify(false, None, display, false), InFront::Partial);
+    }
+    #[test]
+    fn unattributed_scan_selects_windowed_top_level_app_while_attributed_stays_fullscreen_only() {
+        let windowed = Evidence {
+            windowed_top_level: true,
+            opaque: true,
+            ..Default::default()
+        };
+        assert_eq!(decide(&windowed, false), Decision::Select);
+        assert_eq!(decide(&windowed, true), Decision::Block);
+        let owned_windowed = Evidence {
+            belongs: true,
+            windowed_top_level: true,
+            opaque: true,
+            ..Default::default()
+        };
+        assert_eq!(decide(&owned_windowed, true), Decision::Continue);
+        let small_helper = Evidence {
+            opaque: true,
+            ..Default::default()
+        };
+        assert_eq!(decide(&small_helper, false), Decision::Block);
     }
 }

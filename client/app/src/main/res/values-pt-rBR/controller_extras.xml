@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_mouse_emulation_fixed_step">Mouse preciso no controle</string>
-    <string name="summary_checkbox_mouse_emulation_fixed_step">No modo mouse do controle, segurar X move o ponteiro em passos fixos de pixels, para alvos pequenos. Y dobra o passo, de 1 a 128 pixels.</string>
+    <string name="title_checkbox_mouse_emulation_fixed_step">Mouse por passos no controle</string>
+    <string name="summary_checkbox_mouse_emulation_fixed_step">No modo mouse do controle, segure X para mover o cursor em passos fixos de pixels em alvos pequenos. Aperte Y para alternar o passo (1-128 px).</string>
     <string name="stream_mouse_step">Passo do mouse: %1$d px</string>
     <string name="title_checkbox_capture_system_keys">Enviar teclas do sistema</string>
     <string name="title_checkbox_back_as_meta">Voltar do teclado envia a tecla Windows</string>
-    <string name="summary_checkbox_back_as_meta">A tecla Voltar de um teclado físico envia ao PC a tecla Windows em vez de Voltar ou Esc. O gesto Voltar do Android e o atalho da Central de controle continuam abrindo a Central de controle.</string>
+    <string name="summary_checkbox_back_as_meta">Mapeia a tecla Voltar de um teclado físico para a tecla Windows em vez de Esc. O gesto Voltar do Android e o atalho da Central de controle continuam funcionando.</string>
     <string name="title_checkbox_right_alt_as_meta">Alt direito como tecla Windows</string>
-    <string name="summary_checkbox_right_alt_as_meta">O Alt direito envia a tecla Windows, que um Mac usa como Command. Deixe desativado se você digita caracteres com AltGr: o Alt direito deixa de funcionar como AltGr.</string>
-    <string name="title_checkbox_keyboard_follows_text_fields">Teclado acompanha campos de texto</string>
-    <string name="summary_checkbox_keyboard_follows_text_fields">Abre o teclado na tela quando você seleciona um campo de texto no PC e o fecha depois. Requer um PC que informe os campos de texto; desative para abri-lo por conta própria.</string>
+    <string name="summary_checkbox_right_alt_as_meta">Mapeia Alt direito para a tecla Windows/Command. Deixe desativado se precisar de AltGr para digitar caracteres especiais.</string>
+    <string name="title_checkbox_keyboard_follows_text_fields">Abrir teclado automaticamente em campos de texto</string>
+    <string name="summary_checkbox_keyboard_follows_text_fields">Abre automaticamente o teclado virtual quando um campo de texto recebe foco no PC e o fecha depois. Requer suporte do PC.</string>
 
     <!-- Controller test page -->
     <string name="controller_test_title">Teste do controle</string>
-    <string name="controller_test_summary">Mostra os botões, analógicos, gatilhos, vibração, luzes e movimento que um controle envia.</string>
+    <string name="controller_test_summary">Teste em tempo real botões, analógicos, gatilhos, vibração, luzes e sensores de movimento.</string>
     <string name="controller_test_open">Testar controle</string>
     <string name="controller_test_hint">Pressione botões e mova os analógicos. O direcional e o A também navegam por esta página; segure B ou Back por um segundo para sair.</string>
     <string name="controller_test_waiting">Conecte um controle e pressione qualquer botão.</string>
@@ -52,8 +52,8 @@
 
     <!-- USB Switch Pro driver -->
     <string name="title_usb_switch_pro">Driver USB do Switch Pro</string>
-    <string name="summary_usb_switch_pro">O próprio Nightjar lê um Switch Pro Controller com fio, para que giroscópio, vibração, Home e Capture funcionem. O Android pede acesso USB durante uma transmissão; Bluetooth e Joy-Con continuam na entrada do Android.</string>
+    <string name="summary_usb_switch_pro">Usa o driver USB do Nightjar para giroscópio, vibração e botões Home e Capture no Switch Pro com fio. Bluetooth usa a entrada padrão do Android.</string>
     <string name="usb_switch_pro_denied">Sem acesso USB; o Switch Pro Controller continua usando a entrada do Android.\nReconecte o cabo para tentar novamente.</string>
     <string name="title_seekbar_mouse_emulation_sensitivity">Sensibilidade do mouse do controle</string>
-    <string name="summary_seekbar_mouse_emulation_sensitivity">Ajusta a velocidade com que os analógicos movem o ponteiro no modo mouse do controle. Valores menores facilitam a mira precisa.</string>
+    <string name="summary_seekbar_mouse_emulation_sensitivity">Velocidade do cursor no modo mouse do controle. Valores menores facilitam a mira fina.</string>
 </resources>

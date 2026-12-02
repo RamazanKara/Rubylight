@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">PyroWave 프레임 페이스</string>
+    <string name="pace_calibration_title">PyroWave 속도 보정</string>
     <string name="network_tests_title">연결 테스트</string>
     <string name="pace_calibration_summary">PyroWave: PC가 이 기기로 프레임 전체를 보낼 수 있는 가장 빠른 속도를 찾습니다</string>
     <string name="pace_calibration_saved">PyroWave 프레임 페이스: %1$d Mbps. 탭하여 다시 보정합니다.</string>

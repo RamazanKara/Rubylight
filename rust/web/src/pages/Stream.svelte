@@ -45,6 +45,7 @@
   let signedOut = $state(false);
   let status = $state('');
   let quitting = $state(false);
+  let muted = $state(false);
   /** The settings have been read, so a failure is the socket's. */
   let checked = $state(false);
   let anyNetwork = $state(false);
@@ -168,6 +169,7 @@
       stream = opened;
       opened.onended = (reason, closed) => ended(opened, reason, closed);
       opened.oncursor = (data) => cursor.apply(data);
+      opened.onmuted = () => (muted = true);
       const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
       const offered = streamOptions(opened.capabilities, receivable);
       if (!offered.length) {
@@ -194,9 +196,10 @@
   function ended(from: ConsoleStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
     cursor.reset();
+    muted = false;
     error = reason;
     status = '';
-    if (document.fullscreenElement) void document.exitFullscreen();
+    if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
     if (closed) {
       stream = null;
       phase = 'idle';
@@ -223,6 +226,8 @@
     error = '';
     title = app.title;
     phase = 'starting';
+    muted = false;
+    video.muted = false;
     buttons = 0;
     wheelInput = new Wheel();
     cursor.reset();
@@ -251,8 +256,9 @@
   function leave() {
     cursor.reset();
     stream?.requestCursorShapes(false, false);
+    muted = false;
     status = '';
-    if (document.fullscreenElement) void document.exitFullscreen();
+    if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
     phase = 'ready';
   }
 
@@ -278,8 +284,20 @@
   }
 
   function fullscreen() {
-    surface?.requestFullscreen().catch((cause: unknown) => (error = `Full screen did not open: ${message(cause)}`));
+    surface
+      ?.requestFullscreen()
+      .then(() =>
+        (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void> } }).keyboard
+          ?.lock?.(['Escape'])
+          .catch(() => {}),
+      )
+      .catch((cause: unknown) => (error = `Full screen did not open: ${message(cause)}`));
     surface?.focus();
+  }
+
+  function unmute() {
+    if (!muted || !video) return;
+    video.muted = muted = false;
   }
 
   // Input goes to the host only while the picture has the focus.
@@ -292,6 +310,7 @@
       return;
     }
     event.preventDefault();
+    unmute();
     stream?.send(keyMessage(event.code, down));
   }
 
@@ -311,6 +330,7 @@
     if (phase !== 'streaming') return;
     if (event.type === 'pointerdown') {
       event.preventDefault();
+      unmute();
       surface?.focus();
       surface?.setPointerCapture(event.pointerId);
     } else if (document.activeElement !== surface) {
@@ -345,6 +365,13 @@
     stream = null;
   });
 </script>
+
+<svelte:window onblur={blurred} />
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.hidden) blurred();
+  }}
+/>
 
 <div class="page">
   <PageHeader title="Stream" subtitle="Play a game from this PC in this browser tab, with stereo sound, keyboard and mouse.">
@@ -448,6 +475,9 @@
       <span class="name">{title}</span>
       {#if status}<span class="muted" role="status">{status}</span>{/if}
       <span class="spacer"></span>
+      {#if muted && phase === 'streaming'}
+        <Button size="sm" variant="primary" icon="sound" onclick={unmute}>Unmute</Button>
+      {/if}
       <Button size="sm" icon="monitor" disabled={phase !== 'streaming'} onclick={fullscreen}>Full screen</Button>
       <Button size="sm" variant="secondary" onclick={disconnect}>Disconnect</Button>
       <Button size="sm" variant="danger" icon="stop" onclick={quit}>Quit app</Button>

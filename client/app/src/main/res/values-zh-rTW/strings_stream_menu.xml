@@ -56,7 +56,7 @@
     <string name="stream_menu_button_hide">隱藏選單按鈕</string>
     <string name="stream_menu_settings">控制中心</string>
     <string name="title_floating_menu_button">浮動選單按鈕</string>
-    <string name="summary_floating_menu_button">串流畫面上的圓形按鈕，輕觸一下即可開啟控制中心；拖曳可移動它。如果用返回鍵或控制器就能開啟選單，則不需要它。</string>
+    <string name="summary_floating_menu_button">顯示一個可拖曳的螢幕按鈕，輕點一下即可開啟控制中心。</string>
     <string name="stream_tile_keyboard">鍵盤</string>
     <string name="stream_tile_pc_keyboard">PC 鍵盤</string>
     <string name="stream_tile_mouse">滑鼠</string>

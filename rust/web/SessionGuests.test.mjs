@@ -122,8 +122,8 @@ test('the invite card lists links waiting with Take back and invited devices wit
       },
     },
   }).body;
-  assert.match(html, /Invite a friend over the internet/);
   assert.match(html, /Invite a friend/);
+  assert.match(html, /on your network or over the internet/);
   assert.match(html, /Links not used yet/);
   assert.match(html, /Take back/);
   assert.match(html, /Invited devices/);

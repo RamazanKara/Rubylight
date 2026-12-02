@@ -49,7 +49,16 @@ impl VideoTexture {
         space: SDL_Colorspace,
         white_level: f32,
     ) -> bool {
-        self.ensure_with(renderer, format, width, height, space, white_level, None, std::ptr::null_mut())
+        self.ensure_with(
+            renderer,
+            format,
+            width,
+            height,
+            space,
+            white_level,
+            None,
+            std::ptr::null_mut(),
+        )
     }
 
     /// `ensure` for a texture with an HDR headroom of its own (an HLG picture's), which SDL tone
@@ -69,10 +78,12 @@ impl VideoTexture {
         // Each VideoToolbox picture has its own backing. A later CPU upload must also
         // replace an imported/pooled texture before writing to it.
         #[cfg(target_os = "macos")]
-        let reusable = pixel_buffer.is_null() && self.held.is_none() && self.importer.is_none();
+        let reusable =
+            pixel_buffer.is_null() && self.held.is_none() && self.held_vt.is_none() && self.importer.is_none();
         #[cfg(not(target_os = "macos"))]
         let reusable = pixel_buffer.is_null();
-        if reusable && !self.texture.is_null()
+        if reusable
+            && !self.texture.is_null()
             && self.format == format
             && self.width == width
             && self.height == height
@@ -117,15 +128,27 @@ impl VideoTexture {
             );
             let metadata = self.hdr_metadata.filter(|_| self.hdr_mode == Some(true));
             // SRGB_LINEAR is the float target of the PyroWave and packed paths, never a PQ picture.
-            let hdr = hdr_properties(self.hdr_frame && space != SDL_COLORSPACE_SRGB_LINEAR, white_level, metadata);
+            let hdr = hdr_properties(
+                self.hdr_frame && space != SDL_COLORSPACE_SRGB_LINEAR,
+                white_level,
+                metadata,
+            );
             if let Some(white_point) = hdr.white_point {
-                SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_SDR_WHITE_POINT_FLOAT, white_point);
+                SDL_SetFloatProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_SDR_WHITE_POINT_FLOAT,
+                    white_point,
+                );
             }
             if let Some(headroom) = texture_headroom.or(hdr.headroom) {
                 SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_HDR_HEADROOM_FLOAT, headroom);
             }
             if !pixel_buffer.is_null() {
-                SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_METAL_PIXELBUFFER_POINTER, pixel_buffer);
+                SDL_SetPointerProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_METAL_PIXELBUFFER_POINTER,
+                    pixel_buffer,
+                );
             }
             self.texture = SDL_CreateTextureWithProperties(renderer, props);
             SDL_DestroyProperties(props);
@@ -173,12 +196,26 @@ impl VideoTexture {
     ) -> bool {
         // SAFETY: Caller passes a live `CVPixelBufferRef` on a live Metal renderer.
         let Some(surface_id) = (unsafe { macos_cache::surface_id(pixel_buffer) }) else {
-            return self.ensure_with(renderer, format, width, height, space, white_level, None, pixel_buffer);
+            return self.ensure_with(
+                renderer,
+                format,
+                width,
+                height,
+                space,
+                white_level,
+                None,
+                pixel_buffer,
+            );
         };
         let metadata = self.hdr_metadata.filter(|_| self.hdr_mode == Some(true));
-        let hdr = hdr_properties(self.hdr_frame && space != SDL_COLORSPACE_SRGB_LINEAR, white_level, metadata);
+        let hdr = hdr_properties(
+            self.hdr_frame && space != SDL_COLORSPACE_SRGB_LINEAR,
+            white_level,
+            metadata,
+        );
         let key = macos_cache::CacheKey {
             renderer: renderer as usize,
+            decoder_generation: super::super::pipeline::decoder_generation(),
             format: format.0 as u32,
             width,
             height,
@@ -208,21 +245,57 @@ impl VideoTexture {
         // SAFETY: SDL property and texture calls on a live Metal renderer.
         let texture = unsafe {
             let props = SDL_CreateProperties();
-            SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, i64::from(format.0));
-            SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, i64::from(SDL_TEXTUREACCESS_STATIC.0));
-            SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, i64::from(width));
-            SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, i64::from(height));
-            SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, i64::from(space.0));
+            SDL_SetNumberProperty(
+                props,
+                SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                i64::from(format.0),
+            );
+            SDL_SetNumberProperty(
+                props,
+                SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                i64::from(SDL_TEXTUREACCESS_STATIC.0),
+            );
+            SDL_SetNumberProperty(
+                props,
+                SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER,
+                i64::from(width),
+            );
+            SDL_SetNumberProperty(
+                props,
+                SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER,
+                i64::from(height),
+            );
+            SDL_SetNumberProperty(
+                props,
+                SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
+                i64::from(space.0),
+            );
             if let Some(white_point) = hdr.white_point {
-                SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_SDR_WHITE_POINT_FLOAT, white_point);
+                SDL_SetFloatProperty(
+                    props,
+                    SDL_PROP_TEXTURE_CREATE_SDR_WHITE_POINT_FLOAT,
+                    white_point,
+                );
             }
             if let Some(headroom) = hdr.headroom {
                 SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_HDR_HEADROOM_FLOAT, headroom);
             }
-            SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_METAL_PIXELBUFFER_POINTER, pixel_buffer);
+            SDL_SetPointerProperty(
+                props,
+                SDL_PROP_TEXTURE_CREATE_METAL_PIXELBUFFER_POINTER,
+                pixel_buffer,
+            );
             let texture = SDL_CreateTextureWithProperties(renderer, props);
             SDL_DestroyProperties(props);
             if texture.is_null() {
+                let error = crate::sdl::error();
+                let detail = format!(
+                    "SDL could not wrap the {} VideoToolbox texture ({width}x{height}, colorspace {:#x}, renderer {}): {error}",
+                    pixel_format_name(format),
+                    space.0,
+                    crate::sdl::renderer_name(renderer),
+                );
+                self.fail(detail, error);
                 return false;
             }
             SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
@@ -236,9 +309,9 @@ impl VideoTexture {
             // SAFETY: `texture` was created on `renderer` matching `key`.
             unsafe { cache.insert(surface_id, texture) };
         } else {
-            self.importer = Some(crate::dmabuf::Importer::macos_slot(macos_cache::TextureCache::new(
-                key, surface_id, texture,
-            )));
+            self.importer = Some(crate::dmabuf::Importer::macos_slot(
+                macos_cache::TextureCache::new(key, surface_id, texture),
+            ));
         }
         self.texture = texture;
         self.format = format;
@@ -254,42 +327,80 @@ impl VideoTexture {
     /// to draw when the rows above them are there already (the raced presenter). A decoded H.264,
     /// HEVC or AV1 picture is shown without its alignment padding (`Decoded::visible`): the texture keeps
     /// the whole picture and what draws it samples only the stream's part, so nothing is copied.
-    pub fn upload(&mut self, renderer: *mut SDL_Renderer, decoded: &Decoded, rows: Option<(u32, u32)>) -> bool {
+    pub fn upload(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        decoded: &Decoded,
+        rows: Option<(u32, u32)>,
+    ) -> bool {
         let (is_plain, visible, setup) = (plain(decoded), decoded.visible, decoded.setup);
         self.run_upload(visible, is_plain, |this| match &decoded.picture {
             #[cfg(windows)]
-            media::Picture::GpuPlanes { lease, fence_value } => this.upload_planes(renderer, setup, lease, *fence_value, rows),
+            media::Picture::GpuPlanes { lease, fence_value } => {
+                this.upload_planes(renderer, setup, lease, *fence_value, rows)
+            }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             media::Picture::GpuPlanes { lease, fence_value } => {
                 let _ = rows;
                 this.upload_planes(renderer, setup, lease, *fence_value)
             }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-            media::Picture::GpuPlanes { .. } => { let _ = rows; false }
-            media::Picture::Frame(frame) => this.upload_frame(renderer, setup, FrameSource::Ref(frame)),
+            media::Picture::GpuPlanes { .. } => {
+                let _ = rows;
+                false
+            }
+            #[cfg(target_os = "macos")]
+            media::Picture::VtPixelBuffer { buffer, meta } => {
+                this.upload_vt(renderer, buffer.clone_ref(), *meta)
+            }
+            media::Picture::Frame(frame) => {
+                this.upload_frame(renderer, setup, FrameSource::Ref(frame))
+            }
             media::Picture::Taken => false,
         })
     }
 
     /// Like `upload`, but moves hardware frames directly into `self.held` without `av_frame_clone`.
-    pub fn upload_take(&mut self, renderer: *mut SDL_Renderer, decoded: &mut Decoded, rows: Option<(u32, u32)>) -> bool {
+    pub fn upload_take(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        decoded: &mut Decoded,
+        rows: Option<(u32, u32)>,
+    ) -> bool {
         let (is_plain, visible, setup) = (plain(decoded), decoded.visible, decoded.setup);
         self.run_upload(visible, is_plain, |this| match &decoded.picture {
             #[cfg(windows)]
-            media::Picture::GpuPlanes { lease, fence_value } => this.upload_planes(renderer, setup, lease, *fence_value, rows),
+            media::Picture::GpuPlanes { lease, fence_value } => {
+                this.upload_planes(renderer, setup, lease, *fence_value, rows)
+            }
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             media::Picture::GpuPlanes { lease, fence_value } => {
                 let _ = rows;
                 this.upload_planes(renderer, setup, lease, *fence_value)
             }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-            media::Picture::GpuPlanes { .. } => { let _ = rows; false }
-            media::Picture::Frame(_) => this.upload_frame(renderer, setup, FrameSource::Owned(&mut decoded.picture)),
+            media::Picture::GpuPlanes { .. } => {
+                let _ = rows;
+                false
+            }
+            #[cfg(target_os = "macos")]
+            media::Picture::VtPixelBuffer { .. } => decoded
+                .picture
+                .take_vt()
+                .is_some_and(|(buffer, meta)| this.upload_vt(renderer, buffer, meta)),
+            media::Picture::Frame(_) => {
+                this.upload_frame(renderer, setup, FrameSource::Owned(&mut decoded.picture))
+            }
             media::Picture::Taken => false,
         })
     }
 
-    fn run_upload(&mut self, visible: Option<(i32, i32)>, is_plain: bool, upload: impl FnOnce(&mut Self) -> bool) -> bool {
+    fn run_upload(
+        &mut self,
+        visible: Option<(i32, i32)>,
+        is_plain: bool,
+        upload: impl FnOnce(&mut Self) -> bool,
+    ) -> bool {
         // Planes copied for the last picture are not this one's, unless this one fails without
         // invalidating them: then the last picture stays on screen from its planes while the pass
         // and texture that hold them survive.
@@ -302,16 +413,90 @@ impl VideoTexture {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             let held = !self.planes_invalidated && self.planes.is_some() && !self.texture.is_null();
-            self.planes_pending = planes_after_upload(uploaded, self.planes_pending, last_planes, held, self.pyrowave_format);
+            self.planes_pending = planes_after_upload(
+                uploaded,
+                self.planes_pending,
+                last_planes,
+                held,
+                self.pyrowave_format,
+            );
         }
-        self.visible = visible_after_upload(self.visible, visible, uploaded, is_plain, (self.width, self.height), !self.texture.is_null());
+        self.visible = visible_after_upload(
+            self.visible,
+            visible,
+            uploaded,
+            is_plain,
+            (self.width, self.height),
+            !self.texture.is_null(),
+        );
         uploaded
     }
 
-    fn upload_frame(&mut self, renderer: *mut SDL_Renderer, setup: nightjar_core::session::VideoSetup, mut source: FrameSource<'_>) -> bool {
+    #[cfg(target_os = "macos")]
+    fn upload_vt(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        buffer: super::super::macos_vt::native::RetainedPixelBuffer,
+        meta: super::super::macos_vt::VtFrameMeta,
+    ) -> bool {
+        if std::mem::take(&mut self.pyrowave_stages_open) {
+            self.pyrowave_stages.reset();
+        }
+        let info = meta.to_frame_info();
+        let ptr = buffer.as_ptr();
+        if ptr.is_null() || !crate::sdl::renderer_is(renderer, "metal") {
+            let reason = if ptr.is_null() {
+                "direct VideoToolbox produced a null CVPixelBuffer"
+            } else {
+                "direct VideoToolbox requires the Metal SDL renderer"
+            };
+            self.fail(reason.to_owned(), reason.to_owned());
+            return false;
+        }
+        let hdr = shows_hdr(self.hdr_mode, self.hdr_stream, info.color_trc);
+        self.hdr_frame = info.color_trc == TRC_PQ;
+        self.hlg_frame = info.color_trc == TRC_HLG;
+        self.centred_chroma = info.centred_chroma;
+        let white_level = if hdr {
+            // SAFETY: The live renderer belongs to the presenting thread.
+            unsafe { hdr_white_level(renderer) }
+        } else {
+            1.0
+        };
+        let space = colorspace(&info);
+        let format = if info.ten_bit == 0 {
+            SDL_PIXELFORMAT_NV12
+        } else {
+            SDL_PIXELFORMAT_P010
+        };
+        // Keep the previous `held_vt` alive until `ensure_videotoolbox` succeeds (or calls
+        // `self.destroy()`, which destroys `self.texture` before releasing `self.held_vt`).
+        // SAFETY: `ptr` is a live retained `CVPixelBufferRef` on a live Metal renderer.
+        if unsafe {
+            self.ensure_videotoolbox(renderer, format, info.width, info.height, space, white_level, ptr)
+        } {
+            self.held = None;
+            self.held_vt = Some((buffer, meta));
+            return true;
+        }
+        false
+    }
+
+    fn upload_frame(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        setup: nightjar_core::session::VideoSetup,
+        mut source: FrameSource<'_>,
+    ) -> bool {
         // A picture whose conversion never ran is not counted.
         #[cfg(unix)]
-        if std::mem::take(&mut self.pyrowave_stages_open) { self.pyrowave_stages.reset(); }
+        if std::mem::take(&mut self.pyrowave_stages_open) {
+            self.pyrowave_stages.reset();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.held_vt = None;
+        }
         let info = source.frame().info();
         // Only a D3D11VA picture (below) is drawn by `stream::direct`.
         #[cfg(windows)]
@@ -330,17 +515,59 @@ impl VideoTexture {
         if info.kind == media::FRAME_WAVELET {
             let ten = setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0;
             let hdr = self.hdr_mode.unwrap_or(ten);
-            let flags = u32::from(setup.color_range != 0) | (u32::from(hdr) << 1) | ((setup.color_space as u32) << 2)
-                | (u32::from(ten) << 4) | (u32::from(setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0) << 5);
-            let parameters = [setup.width as u32, setup.height as u32, info.width as u32, info.height as u32, 0, 0, flags, white_level.to_bits()];
-            if self.pyrowave_format.is_some_and(|previous| previous != parameters) { self.destroy(); }
-            if !self.ensure(renderer, SDL_PIXELFORMAT_RGBA64_FLOAT, setup.width, setup.height, SDL_COLORSPACE_SRGB_LINEAR, white_level) { return false; }
+            let flags = u32::from(setup.color_range != 0)
+                | (u32::from(hdr) << 1)
+                | ((setup.color_space as u32) << 2)
+                | (u32::from(ten) << 4)
+                | (u32::from(setup.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0)
+                    << 5);
+            let parameters = [
+                setup.width as u32,
+                setup.height as u32,
+                info.width as u32,
+                info.height as u32,
+                0,
+                0,
+                flags,
+                white_level.to_bits(),
+            ];
+            if self
+                .pyrowave_format
+                .is_some_and(|previous| previous != parameters)
+            {
+                self.destroy();
+            }
+            if !self.ensure(
+                renderer,
+                SDL_PIXELFORMAT_RGBA64_FLOAT,
+                setup.width,
+                setup.height,
+                SDL_COLORSPACE_SRGB_LINEAR,
+                white_level,
+            ) {
+                return false;
+            }
             if self.pyrowave.is_none() {
-                self.pyrowave = super::super::pyrowave_gpu::Reconstruction::new(renderer, self.texture, parameters);
+                self.pyrowave = super::super::pyrowave_gpu::Reconstruction::new(
+                    renderer,
+                    self.texture,
+                    parameters,
+                );
                 self.pyrowave_format = Some(parameters);
             }
-            let drawn = self.pyrowave.as_ref().is_some_and(|gpu| gpu.draw_timed(renderer, self.texture, source.frame(), &mut self.pyrowave_stages));
-            if drawn { self.pyrowave_stages.commit(); } else { self.pyrowave_stages.reset(); }
+            let drawn = self.pyrowave.as_ref().is_some_and(|gpu| {
+                gpu.draw_timed(
+                    renderer,
+                    self.texture,
+                    source.frame(),
+                    &mut self.pyrowave_stages,
+                )
+            });
+            if drawn {
+                self.pyrowave_stages.commit();
+            } else {
+                self.pyrowave_stages.reset();
+            }
             return drawn;
         }
         if setup.chroma_packing != 0 {
@@ -380,7 +607,11 @@ impl VideoTexture {
             #[cfg(unix)]
             let coded = media::PlanarLayout::of_vulkan(&info);
             #[cfg(unix)]
-            let other_path = packed_path_changed(self.packed.is_some(), coded.is_some(), self.vulkan.is_some());
+            let other_path = packed_path_changed(
+                self.packed.is_some(),
+                coded.is_some(),
+                self.vulkan.is_some(),
+            );
             #[cfg(not(unix))]
             let other_path = false;
             if other_path
@@ -391,19 +622,35 @@ impl VideoTexture {
                 self.destroy();
             }
             #[cfg(windows)]
-            if self.direct_packed && (!hdr || unsafe {
-                let properties = SDL_GetRendererProperties(renderer);
-                let peak = self.hdr_metadata.map_or(0, |m| {
-                    if m.max_content_light_level != 0 { m.max_content_light_level } else { m.max_display_luminance }
-                });
-                // Keep SDL's texture path when metadata calls for tone mapping.
-                SDL_GetNumberProperty(properties, SDL_PROP_RENDERER_OUTPUT_COLORSPACE_NUMBER, 0)
-                    == i64::from(SDL_COLORSPACE_SRGB_LINEAR.0)
-                    && f32::from(peak) / (80.0 * white_level)
-                        <= SDL_GetFloatProperty(properties, SDL_PROP_RENDERER_HDR_HEADROOM_FLOAT, 1.0)
-            })
-                && !crate::render_device::live_renderer_pointer(renderer, SDL_PROP_RENDERER_D3D11_DEVICE_POINTER)
-                    .is_null()
+            if self.direct_packed
+                && (!hdr
+                    || unsafe {
+                        let properties = SDL_GetRendererProperties(renderer);
+                        let peak = self.hdr_metadata.map_or(0, |m| {
+                            if m.max_content_light_level != 0 {
+                                m.max_content_light_level
+                            } else {
+                                m.max_display_luminance
+                            }
+                        });
+                        // Keep SDL's texture path when metadata calls for tone mapping.
+                        SDL_GetNumberProperty(
+                            properties,
+                            SDL_PROP_RENDERER_OUTPUT_COLORSPACE_NUMBER,
+                            0,
+                        ) == i64::from(SDL_COLORSPACE_SRGB_LINEAR.0)
+                            && f32::from(peak) / (80.0 * white_level)
+                                <= SDL_GetFloatProperty(
+                                    properties,
+                                    SDL_PROP_RENDERER_HDR_HEADROOM_FLOAT,
+                                    1.0,
+                                )
+                    })
+                && !crate::render_device::live_renderer_pointer(
+                    renderer,
+                    SDL_PROP_RENDERER_D3D11_DEVICE_POINTER,
+                )
+                .is_null()
             {
                 if self.packed.is_none() || !self.texture.is_null() {
                     self.destroy();
@@ -441,14 +688,16 @@ impl VideoTexture {
                 return self.draw_packed_planes(renderer, source.frame(), coded, &parameters);
             }
             if self.packed.is_none() {
-                self.packed =
-                    super::super::packed444::Reconstruction::new(renderer, self.texture, &parameters);
+                self.packed = super::super::packed444::Reconstruction::new(
+                    renderer,
+                    self.texture,
+                    &parameters,
+                );
                 self.packed_format = Some(parameters);
             }
-            let success = self
-                .packed
-                .as_mut()
-                .is_some_and(|packed| packed.draw(renderer, self.texture, source.frame(), &parameters));
+            let success = self.packed.as_mut().is_some_and(|packed| {
+                packed.draw(renderer, self.texture, source.frame(), &parameters)
+            });
             if !success {
                 self.destroy();
             }
@@ -475,7 +724,9 @@ impl VideoTexture {
             match info.kind {
                 // AYUV, Y410 or Y416: no SDL texture format, so the plane pass draws its copy.
                 #[cfg(windows)]
-                media::FRAME_D3D11_444 => self.upload_d3d11_444(renderer, &mut source, &info, white_level),
+                media::FRAME_D3D11_444 => {
+                    self.upload_d3d11_444(renderer, &mut source, &info, white_level)
+                }
                 #[cfg(windows)]
                 media::FRAME_D3D11 => {
                     let format = if info.ten_bit != 0 {
@@ -492,14 +743,18 @@ impl VideoTexture {
                     self.dolby_vision = match frame.dolby_vision() {
                         Some(rpu) if rpu.ipt => {
                             if !self.dolby_vision_ipt_said {
-                                eprintln!("nightjar: the stream's Dolby Vision is profile 5 (IPT), which has no HDR10 base layer; its pictures are drawn as HDR10");
+                                eprintln!(
+                                    "nightjar: the stream's Dolby Vision is profile 5 (IPT), which has no HDR10 base layer; its pictures are drawn as HDR10"
+                                );
                                 self.dolby_vision_ipt_said = true;
                             }
                             None
                         }
                         rpu => rpu.and_then(|rpu| rpu.peak),
                     };
-                    let readable = frame.d3d11_surface().is_some_and(|surface| surface.readable);
+                    let readable = frame
+                        .d3d11_surface()
+                        .is_some_and(|surface| surface.readable);
                     self.held = None;
                     self.copied = false;
                     // The pass reads a readable decoder texture in place: no copy.
@@ -535,7 +790,11 @@ impl VideoTexture {
                 #[cfg(target_os = "macos")]
                 media::FRAME_VIDEOTOOLBOX => {
                     if crate::sdl::renderer_is(renderer, "metal") {
-                        let format = if info.ten_bit == 0 { SDL_PIXELFORMAT_NV12 } else { SDL_PIXELFORMAT_P010 };
+                        let format = if info.ten_bit == 0 {
+                            SDL_PIXELFORMAT_NV12
+                        } else {
+                            SDL_PIXELFORMAT_P010
+                        };
                         // FFmpeg keeps the CVPixelBufferRef in AVFrame.data[3]. Keep the
                         // frame (and thus its pool slot) alive for the displayed texture.
                         let buffer: *mut c_void = match source.frame().raw_ptr() {
@@ -543,7 +802,15 @@ impl VideoTexture {
                             None => std::ptr::null_mut(),
                         };
                         if !buffer.is_null()
-                            && self.ensure_videotoolbox(renderer, format, w, h, space, white_level, buffer)
+                            && self.ensure_videotoolbox(
+                                renderer,
+                                format,
+                                w,
+                                h,
+                                space,
+                                white_level,
+                                buffer,
+                            )
                             && let Some(held) = source.take_or_ref()
                         {
                             self.held = Some(held);
@@ -551,11 +818,17 @@ impl VideoTexture {
                         }
                     }
                     // An SDL renderer without IOSurface import can still display the frame.
-                    source.frame().map_to_memory().is_some_and(|mapped| self.upload_nv(renderer, &mapped.info(), space, white_level))
+                    source.frame().map_to_memory().is_some_and(|mapped| {
+                        self.upload_nv(renderer, &mapped.info(), space, white_level)
+                    })
                 }
-                media::FRAME_NV12 | media::FRAME_P010 => self.upload_nv(renderer, &info, space, white_level),
+                media::FRAME_NV12 | media::FRAME_P010 => {
+                    self.upload_nv(renderer, &info, space, white_level)
+                }
                 #[cfg(unix)]
-                media::FRAME_DMABUF => self.upload_dmabuf(renderer, &mut source, &info, space, white_level),
+                media::FRAME_DMABUF => {
+                    self.upload_dmabuf(renderer, &mut source, &info, space, white_level)
+                }
                 media::FRAME_YUV420P => {
                     self.ensure(renderer, SDL_PIXELFORMAT_IYUV, w, h, space, white_level)
                         && SDL_UpdateYUVTexture(
@@ -575,13 +848,23 @@ impl VideoTexture {
     }
 
     /// Uploads an NV12 or P010 picture from memory.
-    fn upload_nv(&mut self, renderer: *mut SDL_Renderer, info: &FrameInfo, space: SDL_Colorspace, white_level: f32) -> bool {
+    fn upload_nv(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        info: &FrameInfo,
+        space: SDL_Colorspace,
+        white_level: f32,
+    ) -> bool {
         // A texture made for imports reads its chroma as red-green, uploads are luminance-alpha.
         #[cfg(unix)]
         if self.imported {
             self.destroy();
         }
-        let format = if info.kind == media::FRAME_P010 { SDL_PIXELFORMAT_P010 } else { SDL_PIXELFORMAT_NV12 };
+        let format = if info.kind == media::FRAME_P010 {
+            SDL_PIXELFORMAT_P010
+        } else {
+            SDL_PIXELFORMAT_NV12
+        };
         self.ensure(renderer, format, info.width, info.height, space, white_level)
             // SAFETY: plane pointers and pitches come from the live AVFrame.
             && unsafe {
@@ -593,8 +876,17 @@ impl VideoTexture {
     /// why once and maps the picture to memory instead, and the decoder maps the stream's next
     /// ones itself.
     #[cfg(unix)]
-    fn upload_dmabuf(&mut self, renderer: *mut SDL_Renderer, source: &mut FrameSource<'_>, info: &FrameInfo, space: SDL_Colorspace, white_level: f32) -> bool {
-        if source.frame().dmabuf().is_none() { return false; }
+    fn upload_dmabuf(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        source: &mut FrameSource<'_>,
+        info: &FrameInfo,
+        space: SDL_Colorspace,
+        white_level: f32,
+    ) -> bool {
+        if source.frame().dmabuf().is_none() {
+            return false;
+        }
         if !self.dmabuf_declined {
             let result = {
                 let export = source.frame().dmabuf().expect("checked above");
@@ -608,7 +900,9 @@ impl VideoTexture {
                     return true;
                 }
                 Err(error) => {
-                    eprintln!("nightjar: VAAPI pictures cannot be imported as DMA-BUFs ({error}); mapping them to memory instead");
+                    eprintln!(
+                        "nightjar: VAAPI pictures cannot be imported as DMA-BUFs ({error}); mapping them to memory instead"
+                    );
                     self.dmabuf_declined = true;
                     self.destroy();
                 }
@@ -618,7 +912,13 @@ impl VideoTexture {
             export.decline();
         }
         let Some(mapped) = source.frame().map_to_memory() else {
-            self.fail(format!("mapping a {}x{} VAAPI picture to memory failed", info.width, info.height), "the picture could not be read".into());
+            self.fail(
+                format!(
+                    "mapping a {}x{} VAAPI picture to memory failed",
+                    info.width, info.height
+                ),
+                "the picture could not be read".into(),
+            );
             return false;
         };
         self.upload_nv(renderer, &mapped.info(), space, white_level)
@@ -628,11 +928,27 @@ impl VideoTexture {
     /// (`hlg_through_planes`). Hardware surfaces are mapped to memory for this picture alone so a
     /// PQ or SDR picture after it keeps zero-copy import.
     #[cfg(unix)]
-    fn upload_hlg(&mut self, renderer: *mut SDL_Renderer, frame: &media::Frame, info: &FrameInfo, white_level: f32) -> bool {
+    fn upload_hlg(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        frame: &media::Frame,
+        info: &FrameInfo,
+        white_level: f32,
+    ) -> bool {
         let mapped = if matches!(info.kind, media::FRAME_DMABUF | media::FRAME_VIDEOTOOLBOX) {
             let Some(mapped) = frame.map_to_memory() else {
-                let what = if info.kind == media::FRAME_VIDEOTOOLBOX { "VideoToolbox" } else { "VAAPI" };
-                self.fail(format!("mapping a {}x{} {what} picture to memory failed", info.width, info.height), "the picture could not be read".into());
+                let what = if info.kind == media::FRAME_VIDEOTOOLBOX {
+                    "VideoToolbox"
+                } else {
+                    "VAAPI"
+                };
+                self.fail(
+                    format!(
+                        "mapping a {}x{} {what} picture to memory failed",
+                        info.width, info.height
+                    ),
+                    "the picture could not be read".into(),
+                );
                 return false;
             };
             Some(mapped)
@@ -641,25 +957,48 @@ impl VideoTexture {
         };
         let info = mapped.as_ref().map_or(*info, media::Frame::info);
         let Some(layout) = media::PlanarLayout::of_semi_planar(&info) else {
-            self.fail(format!("a {}x{} HLG picture of frame kind {} has no planes to draw", info.width, info.height, info.kind), "the HLG picture cannot be drawn".into());
+            self.fail(
+                format!(
+                    "a {}x{} HLG picture of frame kind {} has no planes to draw",
+                    info.width, info.height, info.kind
+                ),
+                "the HLG picture cannot be drawn".into(),
+            );
             return false;
         };
         self.upload_planar(renderer, &info, layout, white_level)
     }
 
     #[cfg(unix)]
-    pub(super) fn import(&mut self, renderer: *mut SDL_Renderer, export: &crate::dmabuf::Export, info: &FrameInfo, space: SDL_Colorspace, white_level: f32) -> Result<(), String> {
+    pub(super) fn import(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        export: &crate::dmabuf::Export,
+        info: &FrameInfo,
+        space: SDL_Colorspace,
+        white_level: f32,
+    ) -> Result<(), String> {
         if !self.imported && !self.texture.is_null() {
             self.destroy();
         }
         // The hint is read when SDL makes the texture: only textures for imports get it.
         let hint = c"SDL_RENDER_OPENGL_NV12_RG_SHADER";
         crate::sdl::set_hint(hint.as_ptr(), c"1");
-        let made = self.ensure(renderer, SDL_PIXELFORMAT_NV12, info.width, info.height, space, white_level);
+        let made = self.ensure(
+            renderer,
+            SDL_PIXELFORMAT_NV12,
+            info.width,
+            info.height,
+            space,
+            white_level,
+        );
         // SAFETY: a hint name.
         unsafe { SDL_ResetHint(hint.as_ptr()) };
         if !made {
-            return Err(self.failure.take().unwrap_or_else(|| "SDL made no NV12 texture".into()));
+            return Err(self
+                .failure
+                .take()
+                .unwrap_or_else(|| "SDL made no NV12 texture".into()));
         }
         self.imported = true;
         if self.importer.is_none() {
@@ -667,21 +1006,40 @@ impl VideoTexture {
         }
         let importer = self.importer.as_mut().expect("made above");
         // SAFETY: on the renderer's thread, with its live texture.
-        unsafe { importer.import(renderer, self.texture, export, info.width as u32, info.height as u32) }
+        unsafe {
+            importer.import(
+                renderer,
+                self.texture,
+                export,
+                info.width as u32,
+                info.height as u32,
+            )
+        }
     }
 
     /// The current picture's transfer: the one decision of the pass, AI enhancement and what
     /// SDL draws (`picture_transfer`).
     #[cfg(windows)]
     pub(super) fn transfer(&self) -> super::super::direct::Transfer {
-        picture_transfer(self.format, self.hdr_mode, self.hdr_stream, self.hdr_frame, self.hlg_frame)
+        picture_transfer(
+            self.format,
+            self.hdr_mode,
+            self.hdr_stream,
+            self.hdr_frame,
+            self.hlg_frame,
+        )
     }
 
     /// Readable held D3D11 decoder frame not yet copied into SDL's texture, so AI enhancement can
     /// read `SharedSlot::render_tex` directly without an intermediate `copy_held()` copy.
     #[cfg(windows)]
     pub fn enhance_held_frame(&self) -> Option<&media::Frame> {
-        self.held.as_ref().filter(|frame| !self.copied && frame.d3d11_surface().is_some_and(|surface| surface.readable))
+        self.held.as_ref().filter(|frame| {
+            !self.copied
+                && frame
+                    .d3d11_surface()
+                    .is_some_and(|surface| surface.readable)
+        })
     }
 
     /// Puts a held decoder picture into the video texture, for what reads it (AI enhancement,
@@ -690,11 +1048,18 @@ impl VideoTexture {
     pub fn copy_held(&mut self) {
         self.materialize_planes();
         let Some(frame) = &self.held else { return };
-        if self.copied || self.d3d11.is_null() { return; }
+        if self.copied || self.d3d11.is_null() {
+            return;
+        }
         self.copied = frame.copy_to_d3d11(self.d3d11, self.width, self.height);
         if !self.copied {
             self.fail(
-                format!("copying a {}x{} decoder picture into the {} video texture failed", self.width, self.height, pixel_format_name(self.format)),
+                format!(
+                    "copying a {}x{} decoder picture into the {} video texture failed",
+                    self.width,
+                    self.height,
+                    pixel_format_name(self.format)
+                ),
                 "the GPU copy failed".into(),
             );
         }

@@ -243,7 +243,8 @@ fn couch_menu_strings_are_complete_in_english_and_german() {
         }
     }
     assert_eq!(strings("de", &[]).unwrap().title, "Host-Menü");
-    assert_eq!(strings("fr", &[]).unwrap().title, "Host menu");
+    assert_eq!(strings("fr", &[]).unwrap().title, "Menu de l'hôte");
+    assert_eq!(strings("ja", &[]).unwrap().title, "Host menu");
 }
 
 #[test]

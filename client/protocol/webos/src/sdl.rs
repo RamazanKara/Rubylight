@@ -70,6 +70,8 @@ pub mod pad {
     pub const BACK: u8 = 4;
     pub const GUIDE: u8 = 5;
     pub const START: u8 = 6;
+    pub const LEFTSHOULDER: u8 = 9;
+    pub const RIGHTSHOULDER: u8 = 10;
     pub const DPAD_UP: u8 = 11;
     pub const DPAD_DOWN: u8 = 12;
     pub const DPAD_LEFT: u8 = 13;
@@ -78,6 +80,8 @@ pub mod pad {
 
     pub const AXIS_LEFTX: u8 = 0;
     pub const AXIS_LEFTY: u8 = 1;
+    pub const AXIS_TRIGGERLEFT: u8 = 4;
+    pub const AXIS_TRIGGERRIGHT: u8 = 5;
 
     // SDL_GameControllerType (SDL 2.0.12+).
     pub const TYPE_XBOX360: i32 = 1;
@@ -514,8 +518,9 @@ impl Controller {
 
     pub fn rumble(&self, sdl: &Sdl, low: u16, high: u16) {
         if let Some(f) = sdl.game_controller_rumble {
-            // SAFETY: an open controller handle; SDL stops the effect after the duration.
-            unsafe { f(self.handle.as_ptr(), low, high, 5_000) };
+            let duration_ms = if low == 0 && high == 0 { 0 } else { 5_000 };
+            // SAFETY: an open controller handle; SDL stops the effect after the duration (0 stops now).
+            unsafe { f(self.handle.as_ptr(), low, high, duration_ms) };
         }
     }
 }

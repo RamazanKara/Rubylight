@@ -28,7 +28,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::WarningSink;
 use butterpollo_media_policy::encoder_backlog::{
-    self, AMF_SURFACE_LIMIT, AmfBacklog, QUERY_TIMEOUT,
+    self, AMF_SURFACE_LIMIT, AmfBacklog, OUTPUT_THREAD_QUERY_TIMEOUT, QUERY_TIMEOUT,
 };
 use butterpollo_media_policy::encoder_policy::KeyframeCapScale;
 use butterpollo_win_abi::amf::*;
@@ -49,6 +49,9 @@ const SLOW_CALL: Duration = Duration::from_millis(50);
 /// How long a released encoder drains its frames in flight before it terminates.
 const DRAIN_WAIT: Duration = Duration::from_millis(100);
 fn timed<T>(call: &'static str, run: impl FnOnce() -> T) -> T {
+    timed_with(call, SLOW_CALL, run)
+}
+fn timed_with<T>(call: &'static str, slow_threshold: Duration, run: impl FnOnce() -> T) -> T {
     let started = Instant::now();
     let result = run();
     let elapsed = started.elapsed();
@@ -59,7 +62,7 @@ fn timed<T>(call: &'static str, run: impl FnOnce() -> T) -> T {
             "encoder lifecycle call"
         );
     }
-    if elapsed >= SLOW_CALL {
+    if elapsed >= slow_threshold {
         tracing::warn!(
             call,
             elapsed_ms = elapsed.as_millis() as u64,
@@ -351,6 +354,9 @@ impl Encoder {
     /// tile output, `poll` then keeps a frame in flight until its last unit.
     pub fn record_units(&mut self) {
         self.unit_log = Some(Vec::new());
+        if let Some(thread) = &self.output_thread {
+            thread.set_extract(false);
+        }
     }
     pub fn take_units(&mut self) -> Vec<OutputUnit> {
         self.unit_log

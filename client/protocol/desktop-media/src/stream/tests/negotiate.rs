@@ -232,7 +232,7 @@ fn the_launch_offers_what_the_4_4_4_and_10_bit_settings_add() {
     let refused = offered_formats(&Settings { prefer_yuv444: true, ..hevc.clone() }, COLOR_SCM, &none);
     assert_eq!(refused.formats, plain.formats);
     assert_eq!(color_notice(&refused, VIDEO_FORMAT_H265).as_deref(),
-        Some("Sharper colored text isn’t available for this stream: this device can’t decode or draw it (HEVC 4:4:4: the decoder failed on the fixture)."));
+        Some("4:4:4 full color is not available for this stream: this device can’t decode or draw it (HEVC 4:4:4: the decoder failed on the fixture)."));
     // HDR takes the stream and needs no word; packed full chroma keeps its own offer.
     let hdr = offered_formats(&Settings { hdr: true, prefer_yuv444: true, sdr_10bit: true, ..hevc.clone() }, COLOR_SCM, &decodes_all());
     assert_eq!(hdr.formats, video_formats(CodecPreference::Hevc, true, COLOR_SCM));
@@ -240,11 +240,11 @@ fn the_launch_offers_what_the_4_4_4_and_10_bit_settings_add() {
     let packed = offered_formats(&Settings { experimental_packed_444: true, prefer_yuv444: true, ..hevc.clone() }, COLOR_SCM, &decodes_all());
     assert_eq!(packed.formats, video_formats(CodecPreference::Hevc, false, 0));
     assert_eq!(color_notice(&packed, VIDEO_FORMAT_H265).as_deref(),
-        Some("Sharper colored text isn’t available for this stream: sharper colored text is on and has its own 4:4:4 and 10-bit handling."));
+        Some("4:4:4 full color is not available for this stream: 4:4:4 full color is on and uses its own 4:4:4 and 10-bit handling."));
     // Both on: 4:4:4 wins and 10-bit says why.
     let both = offered_formats(&Settings { prefer_yuv444: true, sdr_10bit: true, ..hevc }, COLOR_SCM, &decodes_all());
     assert_eq!(color_notice(&both, VIDEO_FORMAT_H265_REXT8_444).as_deref(),
-        Some("Streaming in YUV 4:4:4.\n10-bit SDR isn’t used, so the stream is 8-bit: sharper colored text is on, and the PC takes 4:4:4 or 10-bit, not both."));
+        Some("Streaming in YUV 4:4:4.\n10-bit SDR isn’t used, so the stream is 8-bit: 4:4:4 full color is on, and the PC supports 4:4:4 or 10-bit, not both."));
 }
 
 #[test]
@@ -361,18 +361,18 @@ fn packed_full_chroma_on_av1_that_streams_hevc_is_told() {
     let packed = Settings { codec: CodecPreference::Av1, experimental_packed_444: true, ..Default::default() };
     assert_ne!(offered_formats(&packed, 0, &decodes_all()).formats & VIDEO_FORMAT_H265, 0, "HEVC is the packed fallback");
     let (log, notice) = codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_H265).expect("told");
-    assert_eq!(notice, "Sharper colored text can’t run AV1 with this PC and device, so Nightjar uses HEVC.");
+    assert_eq!(notice, "4:4:4 full color cannot run AV1 with this PC and device, so Nightjar uses HEVC.");
     assert!(log.contains("full chroma") && log.ends_with("streaming HEVC"), "{log}");
     // HDR: HEVC Main10 packed ranks above AV1 8-bit packed, and says so.
     let hdr = Settings { hdr: true, ..packed.clone() };
     assert_eq!(codec_fallback(&hdr, 0, 0, 0, VIDEO_FORMAT_H265_MAIN10).map(|(_, n)| n).as_deref(),
-        Some("Sharper colored text can’t run AV1 10-bit with this PC and device, so Nightjar uses HEVC Main10."));
+        Some("4:4:4 full color cannot run AV1 10-bit with this PC and device, so Nightjar uses HEVC Main10."));
     // AV1 packed at either depth, and HEVC packed chosen, need no word (8-bit has its own notice).
     assert_eq!(codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_AV1_MAIN8), None);
     assert_eq!(codec_fallback(&hdr, 0, 0, 0, VIDEO_FORMAT_AV1_MAIN8), None);
     assert_eq!(codec_fallback(&Settings { codec: CodecPreference::Hevc, ..hdr }, 0, 0, 0, VIDEO_FORMAT_H265), None);
     let german = crate::strings::with_lang(crate::strings::Lang::De, || codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_H265));
-    assert_eq!(german.map(|(_, n)| n).as_deref(), Some("Schärferer farbiger Text kann AV1 mit diesem PC und Gerät nicht nutzen, daher nutzt Nightjar HEVC."));
+    assert_eq!(german.map(|(_, n)| n).as_deref(), Some("4:4:4-Vollfarbe kann AV1 mit diesem PC und Gerät nicht nutzen, daher nutzt Nightjar HEVC."));
 }
 
 /// AV1 whose 8-bit decodes but whose Main10 or 4:4:4 doesn't streamed 10-bit SDR and 4:4:4

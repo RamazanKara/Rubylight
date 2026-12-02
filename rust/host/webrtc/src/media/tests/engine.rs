@@ -689,9 +689,6 @@ fn ice_restart_edits_offer_prevents_overlap_and_survives_transient_connected_and
         "must not start a second ICE restart while pending_ice_restart is set"
     );
 
-    // Transient ICE Connected before the browser's answer arrives must NOT clear pending_ice_restart.
-    ice(&mut link, IceConnectionState::Connected);
-
     // A malformed or rejected answer must fail without destroying pending_ice_restart.
     assert!(
         link.host.accept_ice_restart_answer("v=0\r\n").is_err(),
@@ -702,7 +699,7 @@ fn ice_restart_edits_offer_prevents_overlap_and_survives_transient_connected_and
     let answer_sdp = answer(&mut link.client, &offer_sdp);
     assert!(
         link.host.accept_ice_restart_answer(&answer_sdp).unwrap(),
-        "pending_ice_restart must remain intact after transient Connected and bad answer"
+        "pending_ice_restart must remain intact after bad answer"
     );
     assert!(!link.host.accept_ice_restart_answer(&answer_sdp).unwrap());
 
@@ -716,4 +713,87 @@ fn ice_restart_edits_offer_prevents_overlap_and_survives_transient_connected_and
     assert!(!second_offer.contains("a=ssrc-group:FID"));
     let second_answer = answer(&mut link.client, &second_offer);
     assert!(link.host.accept_ice_restart_answer(&second_answer).unwrap());
+}
+
+#[test]
+fn second_ice_restart_replaces_unanswered_pending_offer_after_cooldown() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    link.host_events.clear();
+
+    ice(&mut link, IceConnectionState::Disconnected);
+    link.now += crate::ice_resilience::ICE_RESTART_DELAY;
+    let _ = link.host.advance(link.now).unwrap();
+    let first_offer = link
+        .host
+        .take_events()
+        .into_iter()
+        .find_map(|event| match event {
+            TransportEvent::IceRestartNeeded { offer_sdp } => Some(offer_sdp),
+            _ => None,
+        })
+        .expect("expected first ICE restart offer");
+    let first_ufrag = first_offer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=ice-ufrag:"))
+        .unwrap()
+        .to_owned();
+
+    // First offer goes unanswered; after ICE_RESTART_COOLDOWN the second rate-limited trigger
+    // must replace the unanswered pending offer with a fresh one.
+    link.now += crate::ice_resilience::ICE_RESTART_COOLDOWN;
+    let _ = link.host.advance(link.now).unwrap();
+    let second_offer = link
+        .host
+        .take_events()
+        .into_iter()
+        .find_map(|event| match event {
+            TransportEvent::IceRestartNeeded { offer_sdp } => Some(offer_sdp),
+            _ => None,
+        })
+        .expect("expected second ICE restart offer after cooldown");
+    let second_ufrag = second_offer
+        .lines()
+        .find_map(|l| l.strip_prefix("a=ice-ufrag:"))
+        .unwrap()
+        .to_owned();
+    assert_ne!(second_ufrag, first_ufrag);
+
+    let second_answer = answer(&mut link.client, &second_offer);
+    assert!(link.host.accept_ice_restart_answer(&second_answer).unwrap());
+}
+
+#[test]
+fn ice_recovery_clears_unanswered_pending_restart_for_future_outages() {
+    let mut link = Link::connected(spec(VideoCodec::H264, false));
+    link.host_events.clear();
+
+    ice(&mut link, IceConnectionState::Disconnected);
+    link.now += crate::ice_resilience::ICE_RESTART_DELAY;
+    let _ = link.host.advance(link.now).unwrap();
+    let first_offer = link
+        .host
+        .take_events()
+        .into_iter()
+        .find_map(|event| match event {
+            TransportEvent::IceRestartNeeded { offer_sdp } => Some(offer_sdp),
+            _ => None,
+        })
+        .expect("expected first ICE restart offer");
+
+    // ICE recovers before any answer arrives: pending_ice_restart must clear.
+    ice(&mut link, IceConnectionState::Connected);
+    let stale_answer = answer(&mut link.client, &first_offer);
+    assert!(
+        !link.host.accept_ice_restart_answer(&stale_answer).unwrap(),
+        "stale answer after ICE recovery must be ignored"
+    );
+
+    // A future direct restart or subsequent outage must not be blocked by the stale offer.
+    let next_offer = link
+        .host
+        .begin_ice_restart()
+        .unwrap()
+        .expect("future ICE restart must succeed after recovery");
+    let next_answer = answer(&mut link.client, &next_offer);
+    assert!(link.host.accept_ice_restart_answer(&next_answer).unwrap());
 }

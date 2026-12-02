@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">Rythme des images PyroWave</string>
+    <string name="pace_calibration_title">Calibration de cadence PyroWave</string>
     <string name="network_tests_title">Test de connexion</string>
     <string name="pace_calibration_summary">PyroWave : trouver la vitesse la plus élevée à laquelle le PC envoie des images complètes à cet appareil</string>
     <string name="pace_calibration_saved">Rythme des images PyroWave : %1$d Mbit/s. Touchez pour recalibrer.</string>

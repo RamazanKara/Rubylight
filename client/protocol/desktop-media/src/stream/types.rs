@@ -60,6 +60,8 @@ pub struct LaunchPlan {
     /// Pictures go straight onto a display plane (`kms_scanout`): VAAPI exports them as DMA-BUFs
     /// in 10-bit too, since no renderer has to import them.
     pub kms_planes: bool,
+    /// Whether SDL's active renderer is `"metal"` (required for macOS direct VideoToolbox).
+    pub metal_renderer: bool,
     /// The renderer's Direct3D 11 device when PyroWave decodes on the GPU (`pyrowave_decoder`).
     pub gpu_decoder: Option<pipeline::GpuDevice>,
     pub packed_modes: u8,

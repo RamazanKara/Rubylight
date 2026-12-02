@@ -120,7 +120,7 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
         }
     }
     f.l.go(Screen::Settings);
-    for (query, row) in [("error correction", "Error correction"), ("local cursor", "Local cursor")] {
+    for (query, row) in [("error correction", "Error correction (FEC)"), ("local cursor", "Local cursor")] {
         f.l.settings_view.query = query.into();
         f.settle();
         // A search lists "Debug" with the switch off; the section's count says the row was found there.
@@ -246,12 +246,12 @@ fn a_pcs_variable_refresh_rate_keeps_its_three_keys_together() {
 fn sharper_colored_text_is_one_choice_hidden_under_pyrowave() {
     let mut f = settings_with(Settings { experimental_packed_444: true, ..Settings::default() });
     open_folds(&mut f);
-    assert!(row_words(&f, "Sharper colored text").contains(&"On") && shows(&f, "Less color banding"), "{:?}", f.drawn);
-    click_value(&mut f, "Sharper colored text", "On");
+    assert!(row_words(&f, "4:4:4 full color").contains(&"On") && shows(&f, "10-bit SDR color"), "{:?}", f.drawn);
+    click_value(&mut f, "4:4:4 full color", "On");
     let commands = click_last(&mut f, "Off");
     assert!(!f.l.settings.prefer_yuv444 && !f.l.settings.experimental_packed_444, "Off turns both off");
     assert!(commands.iter().any(|c| matches!(c, Command::AskFullChromaAgain)), "{} commands", commands.len());
-    click_value(&mut f, "Sharper colored text", "Off");
+    click_value(&mut f, "4:4:4 full color", "Off");
     click_last(&mut f, "On");
     assert!(f.l.settings.prefer_yuv444 && f.l.settings.experimental_packed_444, "On writes both");
     f.l.settings_view.section = "Debug";
@@ -260,7 +260,7 @@ fn sharper_colored_text_is_one_choice_hidden_under_pyrowave() {
 
     let mut f = settings_with(Settings { codec: CodecPreference::PyroWave, experimental_packed_444: true, ..Settings::default() });
     open_folds(&mut f);
-    assert!(!shows(&f, "Sharper colored text") && !shows(&f, "Less color banding"), "{:?}", f.drawn);
+    assert!(!shows(&f, "4:4:4 full color") && !shows(&f, "10-bit SDR color"), "{:?}", f.drawn);
     f.l.settings_view.section = "Debug";
     f.settle();
     assert!(!shows(&f, "Video decoding") && shows(&f, "PyroWave decoder"), "{:?}", f.drawn);
@@ -284,13 +284,13 @@ fn a_pcs_own_value_on_a_hidden_row_comes_back_with_its_row() {
             .find(|(_, n)| n.role() == Role::CheckBox && n.label() == Some("For this PC") && n.description() == Some(row))
             .map(|(_, n)| (n.toggled(), n.bounds().expect("laid out")))
     };
-    assert!(row_box(&f, "Sharper colored text").is_none() && shows(&f, "2 settings are set here."), "{:?}", f.drawn);
+    assert!(row_box(&f, "4:4:4 full color").is_none() && shows(&f, "2 settings are set here."), "{:?}", f.drawn);
     let click = |f: &mut Frames, bounds: egui::accesskit::Rect| {
         f.click_at(Pos2::new(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32), egui::PointerButton::Primary);
     };
     let (_, codec) = row_box(&f, "Video codec").expect("the codec's box");
     click(&mut f, codec);
-    let (toggled, bounds) = row_box(&f, "Sharper colored text").expect("the row is back");
+    let (toggled, bounds) = row_box(&f, "4:4:4 full color").expect("the row is back");
     assert_eq!(toggled, Some(Toggled::True), "with the PC's own value");
     click(&mut f, bounds);
     assert!(f.l.edit_overrides.is_empty(), "{:?}", f.l.edit_overrides);
@@ -391,14 +391,14 @@ fn bitrate_on_mobile_data_is_the_profiles_cap() {
     let android: Vec<u32> = values.split("<item>").skip(1).filter_map(|i| i.split("</item>").next()?.trim().parse().ok()).collect();
     assert_eq!(android, MOBILE_BITRATES_KBPS, "the same choices as Android");
     let mut f = settings_with(Settings::default());
-    assert!(!shows(&f, "Bitrate on mobile data"), "not on mobile data, no cap: {:?}", f.drawn);
+    assert!(!shows(&f, "Mobile data bitrate cap"), "not on mobile data, no cap: {:?}", f.drawn);
     f.l.profiles.mobile_limit_kbps = 5_000;
     f.settle();
-    assert!(!shows(&f, "Bitrate on mobile data"), "folded behind More Video settings: {:?}", f.drawn);
+    assert!(!shows(&f, "Mobile data bitrate cap"), "folded behind More Video settings: {:?}", f.drawn);
     open_folds(&mut f);
-    assert_eq!(row_words(&f, "Bitrate on mobile data"), ["5 Mbps"], "a folded row with its value");
+    assert_eq!(row_words(&f, "Mobile data bitrate cap"), ["5 Mbps"], "a folded row with its value");
     assert!(f.l.settings_view.drawn.contains(&("mobile_bitrate", true)));
-    click_value(&mut f, "Bitrate on mobile data", "5 Mbps");
+    click_value(&mut f, "Mobile data bitrate cap", "5 Mbps");
     let commands = click_last(&mut f, "10 Mbps");
     assert_eq!(f.l.profiles.mobile_limit_kbps, 10_000);
     assert!(commands.iter().any(|c| matches!(c, Command::SaveProfiles)), "{} commands", commands.len());
@@ -406,7 +406,7 @@ fn bitrate_on_mobile_data_is_the_profiles_cap() {
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
-    assert!(!shows(&f, "Bitrate on mobile data"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Mobile data bitrate cap"), "{:?}", f.drawn);
 }
 
 /// Controller is its own top-level section with Controller Studio, Controller buttons and test,
@@ -420,7 +420,7 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
     f.l.settings_view.section = "Controller";
     f.settle();
     assert!(shows(&f, "Controller Studio") && shows(&f, "Stick dead zone") && shows(&f, "Trigger dead zone") && shows(&f, "Vibration"), "its main rows: {:?}", f.drawn);
-    for (button, test) in [("Controller buttons", false), ("Test", true)] {
+    for (button, test) in [("Button remapping", false), ("Test", true)] {
         f.l.controller_test = !test;
         // The button, right of the row's label.
         let at = f.placed.iter().filter(|(t, ..)| t == button).map(|p| p.1).max_by(|a, b| a.left().total_cmp(&b.left())).expect("the button");
@@ -432,10 +432,10 @@ fn the_controller_rows_open_their_page_and_controllers_is_one_choice() {
     }
     open_folds(&mut f);
     assert!(shows(&f, "Nintendo button layout") && shows(&f, "Stick dead zone"), "{:?}", f.drawn);
-    click_value(&mut f, "Controllers", "A player each");
-    click_last(&mut f, "One player");
+    click_value(&mut f, "Controllers", "Separate players");
+    click_last(&mut f, "Single player");
     assert_eq!((f.l.settings.controllers, f.l.settings.multi_controller), (true, false));
-    click_value(&mut f, "Controllers", "One player");
+    click_value(&mut f, "Controllers", "Single player");
     click_last(&mut f, "Off");
     assert!(!f.l.settings.controllers, "Off sends none");
     assert!(!shows(&f, "Nintendo button layout") && !shows(&f, "Stick dead zone") && shows(&f, "Controllers"), "{:?}", f.drawn);
@@ -449,11 +449,11 @@ fn the_controller_editor_keeps_every_key_and_default() {
     let keys: Vec<&str> = SECTION_KEYS[at].iter().flat_map(|row| row.iter().copied()).collect();
     assert_eq!(keys, ["controllers", "multi_controller", "deadzone", "trigger_deadzone", "disable_rumble", "rumble_feel",
         "stick_outer_deadzone", "controller_motion", "swap_face_buttons", "gamepad_quit_combo", "controller_mouse", "analog_scrolling", "mouse_fixed_step",
-        "gamepad_touchpad_as_mouse", "background_controllers", "gamepad_menu_combo", "control_center_scale", "guide_hold_ms", "back_opens_menu", "back_as_guide",
+        "mouse_emulation_sensitivity", "gamepad_touchpad_as_mouse", "background_controllers", "gamepad_menu_combo", "control_center_scale", "guide_hold_ms", "back_opens_menu", "back_as_guide",
         "stream_menu_buttons", "controller_audio", "usb_forwarding"]);
     let d = Settings::default();
     assert!(d.controllers && d.multi_controller && d.controller_motion && d.controller_mouse);
-    assert_eq!((d.deadzone, d.stick_outer_deadzone, d.trigger_deadzone, d.control_center_scale, d.guide_hold_ms), (0, 0, 0, 0, 1000));
+    assert_eq!((d.deadzone, d.stick_outer_deadzone, d.trigger_deadzone, d.mouse_emulation_sensitivity, d.control_center_scale, d.guide_hold_ms), (0, 0, 0, 100, 0, 1000));
     assert!(!d.disable_rumble && !d.swap_face_buttons && !d.mouse_fixed_step && !d.gamepad_touchpad_as_mouse);
     assert!(!d.background_controllers && !d.back_opens_menu && !d.back_as_guide && !d.controller_audio && !d.usb_forwarding);
     assert_eq!(d.rumble_feel, nightjar_policy::rumble::RumbleFeel::Standard);
@@ -472,17 +472,17 @@ fn when_nightjar_opens_is_one_choice() {
     let mut f = settings_with(Settings::default());
     f.l.settings_view.section = "App";
     f.settle();
-    assert_eq!(row_words(&f, "When Nightjar opens"), ["Home"]);
-    click_value(&mut f, "When Nightjar opens", "Home");
+    assert_eq!(row_words(&f, "Startup screen"), ["Home"]);
+    click_value(&mut f, "Startup screen", "Home");
     assert!(shows(&f, "Show my PCs") && shows(&f, "Continue my last game") && !shows(&f, "A chosen game"), "{:?}", f.drawn);
     click_last(&mut f, "Show my PCs");
     assert_eq!((f.l.settings.open_on_start, f.l.settings.console_home), (crate::config::OpenOnStart::Pcs, false));
     f.l.open_game = Some(crate::config::OpenGame { host: "uid".into(), install_id: "a".into(), app_id: 7, title: "Racing Game".into() });
     f.settle();
-    click_value(&mut f, "When Nightjar opens", "Show my PCs");
+    click_value(&mut f, "Startup screen", "Show my PCs");
     click_last(&mut f, "Racing Game");
     assert_eq!(f.l.settings.open_on_start, crate::config::OpenOnStart::Chosen);
-    assert!(row_words(&f, "When Nightjar opens").contains(&"Racing Game"), "{:?}", f.drawn);
+    assert!(row_words(&f, "Startup screen").contains(&"Racing Game"), "{:?}", f.drawn);
 }
 
 /// The Controller buttons page: one switch for the test, in the rows' style, and no sentence
@@ -497,7 +497,7 @@ fn the_controller_buttons_page_has_one_test_switch_and_no_repeated_hints() {
     f.l.controller_key = "pad".into();
     f.l.controller_mapping = crate::gamepad_types::Mapping { name: "Pad".into(), ..Default::default() };
     f.settle();
-    assert!(shows(&f, "Controller buttons") && shows(&f, "Controller test"), "{:?}", f.drawn);
+    assert!(shows(&f, "Button remapping") && shows(&f, "Controller test"), "{:?}", f.drawn);
     assert!(!f.drawn.iter().any(|t| t.starts_with("Choose the physical axis") || t.starts_with("Default follows the Nintendo") || t.starts_with("Test input")), "{:?}", f.drawn);
     let switch = f.access.as_ref().expect("AccessKit is on").nodes.iter()
         .find(|(_, n)| n.role() != Role::Label && n.label() == Some("Controller test"))
@@ -565,10 +565,10 @@ fn lower_bitrate_open_screenshot() {
     f.l.settings_view.more = [true; crate::ui::settings::SECTION_COUNT];
     f.l.settings_view.to_top = true;
     f.settle();
-    let at = f.placed.iter().find(|(t, ..)| t == "The PC decides").expect("the row's value").1.center();
+    let at = f.placed.iter().find(|(t, ..)| t == "PC default").expect("the row's value").1.center();
     f.click_at(at, egui::PointerButton::Primary);
     f.settle();
-    assert!(f.placed.iter().any(|(t, ..)| t == "Never: keep my bitrate"), "the list is open");
+    assert!(f.placed.iter().any(|(t, ..)| t == "Off (fixed bitrate)"), "the list is open");
     assert!(!f.placed.iter().any(|(t, ..)| t == "When the network is busy"), "no longer a choice");
     f.shoot(&dir, "settings-lower-bitrate-open-1920x1080");
 }

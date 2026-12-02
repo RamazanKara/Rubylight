@@ -174,7 +174,7 @@ impl<P, A> Launch<P, A> {
     }
     /// Still waiting for its client: being prepared, or able to take its
     /// client's RTSP requests ([`Launch::claimable`]).
-    pub(super) fn live(&self) -> bool {
+    pub fn live(&self) -> bool {
         self.preparing.load(Ordering::Acquire) || self.claimable().is_ok()
     }
     /// Whether RTSP may use this launch now: only once the host has prepared

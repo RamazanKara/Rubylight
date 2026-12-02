@@ -41,6 +41,9 @@ final class MediaCodecDecodeLoop {
     boolean constrainedHighProfile;
     boolean needsBaselineSpsHack;
     private SeqParameterSet savedSps;
+    private byte[] cachedRawSps;
+    private byte[] cachedPatchedSps;
+    private long cachedSpsKey;
 
     boolean dolbyVisionPaddingLogged;
     boolean vividSeiDropLogged;
@@ -87,11 +90,24 @@ final class MediaCodecDecodeLoop {
         noInputSinceMs = -1;
     }
 
+    void resetForSetup() {
+        baseTimestampUs = 0;
+        lastTimestampUs = 0;
+        clearSpsCache();
+    }
+
+    void clearSpsCache() {
+        cachedRawSps = null;
+        cachedPatchedSps = null;
+        cachedSpsKey = 0;
+    }
+
     void clearCsdOnConfigure() {
         submittedCsd = false;
         vpsBuffers.clear();
         spsBuffers.clear();
         ppsBuffers.clear();
+        clearSpsCache();
     }
 
     boolean fetchNextInputBuffer() {
@@ -121,6 +137,11 @@ final class MediaCodecDecodeLoop {
         if (nextInputBuffer != null) {
             return true;
         }
+        // In async mode, MediaCodec delivers available input indices proactively via callback;
+        // there is no need for a post-queue prefetch IPC or wait.
+        if (prefetch && r.asyncMode.isActive()) {
+            return true;
+        }
 
         startTime = SystemClock.uptimeMillis();
         r.inputWaitSinceMs = startTime;
@@ -131,11 +152,14 @@ final class MediaCodecDecodeLoop {
 
         try {
             int attempts = 0;
+            boolean async = r.asyncMode.isActive();
             while (nextInputBufferIndex < 0 && !r.stopping &&
                     r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE &&
                     InputBufferWait.askAgain(prefetch, attempts, SystemClock.uptimeMillis() - streakStart)) {
                 // Under input pressure, recheck recovery and shutdown without a 10 ms wait.
-                nextInputBufferIndex = r.videoDecoder.dequeueInputBuffer(InputBufferWait.timeoutUs(prefetch));
+                nextInputBufferIndex = async ?
+                        r.asyncMode.pollInputIndex(InputBufferWait.timeoutUs(prefetch)) :
+                        r.videoDecoder.dequeueInputBuffer(InputBufferWait.timeoutUs(prefetch));
                 attempts++;
             }
 
@@ -216,6 +240,17 @@ final class MediaCodecDecodeLoop {
             return true;
         }
         long start = SystemClock.uptimeMillis();
+        if (r.asyncMode.isActive()) {
+            // Event-driven async mode: check the callback ring non-blockingly so VideoRecv never
+            // stalls waiting on Binder/MediaCodec and stays free to drain UDP packets.
+            nextInputBufferIndex = r.asyncMode.pollInputIndexImmediate();
+            if (nextInputBufferIndex >= 0) {
+                noInputSinceMs = -1;
+                return true;
+            }
+            if (noInputSinceMs < 0) noInputSinceMs = start;
+            return r.stopping || r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE;
+        }
         try {
             int attempts = 0;
             while (nextInputBufferIndex < 0 && !r.stopping &&
@@ -378,6 +413,15 @@ final class MediaCodecDecodeLoop {
         csdSubmittedForThisFrame = false;
         if (frameType != MoonBridge.FRAME_TYPE_IDR) return 0;
 
+        if (decodeUnitType == MoonBridge.BUFFER_TYPE_SPS || decodeUnitType == MoonBridge.BUFFER_TYPE_VPS ||
+                decodeUnitType == MoonBridge.BUFFER_TYPE_PPS) {
+            // Quiesce any pending recovery BEFORE buffering the fresh IDR's parameter sets so
+            // recovery's clearCsdOnConfigure() does not wipe them right before PICDATA arrives.
+            if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+                r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD);
+                if (r.stopping) return 1;
+            }
+        }
         if (decodeUnitType == MoonBridge.BUFFER_TYPE_SPS && r.videoFormat == MoonBridge.VIDEO_FORMAT_H264) {
             r.numSpsIn++;
             spsBuffers.add(patchH264Sps(decodeUnitData, decodeUnitLength));
@@ -398,6 +442,9 @@ final class MediaCodecDecodeLoop {
         } else if ((r.videoFormat & (MoonBridge.VIDEO_FORMAT_MASK_H264 | MoonBridge.VIDEO_FORMAT_MASK_H265)) != 0) {
             if (!submittedCsd || !fusedIdrFrame) {
                 if (!fetchNextInputBuffer()) {
+                    return 2;
+                }
+                if (!ensureInputCapacity(csdTotalLength())) {
                     return 2;
                 }
                 putCsd();
@@ -437,6 +484,9 @@ final class MediaCodecDecodeLoop {
             r.telemetry.largestKeyframeBytes = Math.max(r.telemetry.largestKeyframeBytes, decodeUnitLength);
             r.telemetry.inputBufferBytes = nextInputBuffer.limit();
             if (fusedIdrFrame && !csdSubmittedForThisFrame) {
+                if (!ensureInputCapacity(csdTotalLength())) {
+                    return Long.MIN_VALUE;
+                }
                 putCsd();
             }
         }
@@ -529,6 +579,11 @@ final class MediaCodecDecodeLoop {
             r.frameLatencyStats.discard(timestampUs, "input_failed");
             if (r.recovery.handleDecoderException(e)) {
                 nextInputBuffer.clear();
+            } else if (r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+                // Recovery attempts are exhausted (or the 3 s grace window is active): keep the
+                // buffer index so we do not leak input slots into a 5 s hang, but clear the
+                // ByteBuffer reference so getInputBuffer() validates codec state safely next frame.
+                nextInputBuffer = null;
             } else {
                 nextInputBufferIndex = -1;
                 nextInputBuffer = null;
@@ -645,6 +700,19 @@ final class MediaCodecDecodeLoop {
         if (len <= startSeqLen + 1) {
             return Arrays.copyOf(decodeUnitData, len);
         }
+        long configKey = (((long) r.initialWidth) << 40) ^ (((long) r.initialHeight) << 20) ^
+                (((long) r.refreshRate) << 8) ^
+                (r.refFrameInvalidationActive ? 1L : 0L) ^
+                (needsSpsBitstreamFixup ? 2L : 0L) ^
+                (isExynos4 ? 4L : 0L) ^
+                (constrainedHighProfile ? 8L : 0L) ^
+                (r.hevcDecoder != null ? 16L : 0L) ^
+                (r.av1Decoder != null ? 32L : 0L);
+        if (!needsBaselineSpsHack && cachedPatchedSps != null && cachedRawSps != null &&
+                cachedSpsKey == configKey && cachedRawSps.length == len &&
+                regionsEqual(decodeUnitData, cachedRawSps, len)) {
+            return cachedPatchedSps;
+        }
         ByteBuffer spsBuf = ByteBuffer.wrap(decodeUnitData, 0, len);
         spsBuf.position(startSeqLen + 1);
         SeqParameterSet sps = H264Utils.readSPS(spsBuf);
@@ -710,11 +778,32 @@ final class MediaCodecDecodeLoop {
 
         doProfileSpecificSpsPatching(sps);
 
-        ByteBuffer escapedNalu = H264Utils.writeSPS(sps, len);
+        // Inserting missing VUI/BitstreamRestriction can enlarge the SPS beyond its original length.
+        ByteBuffer escapedNalu = H264Utils.writeSPS(sps, Math.max(128, len + 64));
         byte[] naluBuffer = new byte[startSeqLen + 1 + escapedNalu.limit()];
         System.arraycopy(decodeUnitData, 0, naluBuffer, 0, startSeqLen + 1);
         escapedNalu.get(naluBuffer, startSeqLen + 1, escapedNalu.limit());
+        if (!needsBaselineSpsHack) {
+            cachedRawSps = Arrays.copyOf(decodeUnitData, len);
+            cachedPatchedSps = naluBuffer;
+            cachedSpsKey = configKey;
+        }
         return naluBuffer;
+    }
+
+    private static boolean regionsEqual(byte[] a, byte[] b, int len) {
+        for (int i = 0; i < len; i++) {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
+    }
+
+    private int csdTotalLength() {
+        int total = 0;
+        for (byte[] vpsBuffer : vpsBuffers) total += vpsBuffer.length;
+        for (byte[] spsBuffer : spsBuffers) total += spsBuffer.length;
+        for (byte[] ppsBuffer : ppsBuffers) total += ppsBuffer.length;
+        return total;
     }
 
     /** Puts the IDR frame's parameter sets (VPS, SPS, PPS) into the input buffer, in that order. */

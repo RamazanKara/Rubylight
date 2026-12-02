@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Ağ değişince yayına devam et</string>
+    <string name="title_client_roaming">Kesintisiz ağ geçişi</string>
 </resources>

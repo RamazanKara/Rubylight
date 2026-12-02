@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">Bitrate senken</string>
-    <string name="lower_bitrate_pc">Der PC entscheidet</string>
-    <string name="lower_bitrate_lost">Früher senken</string>
-    <string name="lower_bitrate_keep">Nie: meine Bitrate behalten</string>
-    <string name="summary_lower_bitrate">„Nie: meine Bitrate behalten“ kann das Bild einfrieren oder zerfallen lassen, wenn die Verbindung die Bitrate nicht tragen kann, und wirkt nur mit einem PC, der Bitratenänderungen annimmt; wähle es, wenn das Bild auf einer Verbindung weich wird, die mehr tragen kann. Standardmäßig senkt der PC die Bitrate, wenn Bilder verloren gehen, die er nicht reparieren kann, und hebt sie danach wieder an; „Früher senken“ senkt sie früher, auf Kosten eines weicheren Bildes.</string>
+    <string name="title_lower_bitrate">Adaptive Bitrate</string>
+    <string name="lower_bitrate_pc">PC-Standard</string>
+    <string name="lower_bitrate_lost">Aggressiv</string>
+    <string name="lower_bitrate_keep">Aus (feste Bitrate)</string>
+    <string name="summary_lower_bitrate">Aus (feste Bitrate) kann bei schwachen Netzen einfrieren. PC-Standard senkt die Bitrate bei Paketverlust; Aggressiv senkt sie früher, um Ruckler zu vermeiden.</string>
     <string name="title_back_button">Zurücktaste</string>
     <string name="back_button_back">Zurück</string>
     <string name="back_button_menu">Kontrollzentrum</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">Was die Zurücktaste des Controllers oder Handhelds tut: Zurück erreicht den PC als Zurück, Kontrollzentrum öffnet das Kontrollzentrum, Guide sendet Guide (Home oder PS) an den PC. Lass sie auf Zurück, wenn deine Spiele diese Taste nutzen.</string>
+    <string name="summary_back_button">Legt die Funktion der Back/Select-Taste fest: Back an den PC senden, Kontrollzentrum öffnen oder Guide (Home/PS) senden.</string>
     <string name="settings_choice_off">Aus</string>
     <string name="system_keys_always">Immer</string>
     <string name="system_keys_full_screen">Im Vollbild</string>
-    <string name="summary_system_keys">Alt+Tab, die Windows-Taste und Ähnliches gehen an den PC statt an dieses Gerät, wo Android es erlaubt; „Im Vollbild“ behält sie hier, solange der Stream in einem Fenster läuft. Wähle Aus, um diese Tastenkürzel auf diesem Gerät zu behalten.</string>
+    <string name="summary_system_keys">Sendet Systemkürzel wie Alt+Tab und die Windows-Taste an den PC, soweit Android dies zulässt. Nur im Vollbild erfasst sie nur im Vollbildmodus.</string>
     <string name="roaming_not_metered">Außer mobilen Daten</string>
     <string name="roaming_any_network">Jedes Netzwerk</string>
-    <string name="summary_roaming">Der Stream zieht zur neuen Adresse um, wenn dieses Gerät das Netzwerk wechselt, statt auf die alte zu warten; „Jedes Netzwerk“ zieht ihn auch auf mobile Daten oder ein anderes getaktetes Netzwerk um, was viele Daten verbraucht. Lass es auf „Außer mobilen Daten“; braucht Unterstützung durch den PC.</string>
+    <string name="summary_roaming">Hält Streams beim Netzwerkwechsel aktiv, statt sie zu trennen. Jedes Netzwerk wechselt auch auf mobile Daten; erfordert PC-Unterstützung.</string>
 </resources>

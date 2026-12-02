@@ -129,9 +129,13 @@ impl SkippedPicture {
     /// leaves the decoder alone. It comes back a step at a time, like any hold that grew. Returns
     /// the new hold when it grew.
     pub fn missed(&mut self, frame_us: u64, refresh_us: u64) -> Option<std::time::Duration> {
-        if self.settling > 0 || !a_picture_a_refresh(frame_us, refresh_us) { return None; }
+        if self.settling > 0 || !a_picture_a_refresh(frame_us, refresh_us) {
+            return None;
+        }
         self.missed += 1;
-        if self.missed < MISSED_WAIT || !self.missed_often || self.hold_us > refresh_us { return None; }
+        if self.missed < MISSED_WAIT || !self.missed_often || self.hold_us > refresh_us {
+            return None;
+        }
         self.missed = 0;
         self.hold_us = refresh_us + HOLD_STEP_US;
         self.pictures = 0;
@@ -195,7 +199,12 @@ impl SkippedPicture {
     /// and shown frames never hit `REFUSED_IN_A_ROW`), wait for each picture's turn until a clean
     /// window lets no-wait presents try again. A stream faster than the display is refused by
     /// design. Returns the new hold when it grew.
-    pub fn skipped(&mut self, now_us: u64, frame_us: u64, refresh_us: u64) -> Option<std::time::Duration> {
+    pub fn skipped(
+        &mut self,
+        now_us: u64,
+        frame_us: u64,
+        refresh_us: u64,
+    ) -> Option<std::time::Duration> {
         self.due_us = Some(now_us + frame_us + frame_us / 2);
         self.in_a_row += 1;
         let cooling = self.widen_cooldown > 0;
@@ -205,7 +214,9 @@ impl SkippedPicture {
             return None;
         }
         self.recent = self.recent << 1 | 1;
-        if self.recent.count_ones() < REFUSED_OF_64_WIDENS || !a_picture_a_refresh(frame_us, refresh_us) {
+        if self.recent.count_ones() < REFUSED_OF_64_WIDENS
+            || !a_picture_a_refresh(frame_us, refresh_us)
+        {
             return None;
         }
         self.recent = 0;

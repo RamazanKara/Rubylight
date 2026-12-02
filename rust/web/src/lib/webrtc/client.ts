@@ -184,6 +184,8 @@ export class ConsoleStream {
   onended: ((reason: string, closed: boolean) => void) | null = null;
   /** Binary host cursor frames (`0x5541` shapes, `0x5542` positions) on the `control` channel. */
   oncursor: ((data: ArrayBuffer) => void) | null = null;
+  /** The browser blocked unmuted autoplay (`NotAllowedError`), so playback retried muted. */
+  onmuted: (() => void) | null = null;
 
   protected constructor(protected sig: Signalling) {
     sig.onclose = () => this.end(closedMessage(sig.closeReason), false);
@@ -276,11 +278,21 @@ export class ConsoleStream {
     this.abort = fail;
     const media = new MediaStream();
     video.srcObject = media;
-    video.play().catch((error: unknown) => {
+    const handlePlayError = (error: unknown) => {
       if (this.run !== run) return;
       const message = `The browser did not play the stream: ${String(error)}`;
       fail(new SignallingError(message));
       if (this.input) this.end(message, true);
+    };
+    video.play().catch((error: unknown) => {
+      if (this.run !== run) return;
+      if ((error as { name?: string } | null)?.name === 'NotAllowedError' && !video.muted) {
+        video.muted = true;
+        this.onmuted?.();
+        video.play().catch(handlePlayError);
+        return;
+      }
+      handlePlayError(error);
     });
     try {
       await this.connectStream(appId, { ...choice, bitrateKbps: option.bitrateKbps }, media, status, failed, fail);

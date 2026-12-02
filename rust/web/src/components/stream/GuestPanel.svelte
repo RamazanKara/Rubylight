@@ -179,23 +179,25 @@
 
   const seconds = $derived(lifetime(expiry as Expiry, Number(amount), Number(unit)));
   const port = $derived(status?.port ?? null);
+  const internet = $derived(audience === 'internet');
+  /** Typed address, or the discovered internet address when cleared so the user can clear without snap-back. */
+  const effectiveAddress = $derived(address.trim() || (internet ? (reach?.address ?? '') : ''));
   // "On the internet" with no address: the router's answer is pending, or nothing reaches this PC
   // (InternetReach says so); Create stays off until there is one.
   const addressError = $derived(
     port === null
       ? 'The guest port is unknown'
-      : audience === 'internet' && !address.trim()
+      : internet && !effectiveAddress
         ? reach && !reach.checking
           ? 'Type a public address or DNS name the guest ports are forwarded to'
           : undefined
-        : addressProblem(address),
+        : addressProblem(effectiveAddress),
   );
-  const addressMissing = $derived(!address.trim());
+  const addressMissing = $derived(!effectiveAddress);
   const link = $derived(created ? guestLink(linked, created.token) : '');
   const guests = $derived(status?.guests ?? []);
   const invites = $derived(status?.invites ?? []);
   const portNames = $derived(guestPorts(port, status?.media_ports ?? []));
-  const internet = $derived(audience === 'internet');
 
   const ADDRESS_KEY = 'butterpollo.guest-address';
   /** An address typed for guests on the internet (such as a DNS name), kept apart from the local one. */
@@ -213,8 +215,9 @@
    * take the found one again. */
   function rememberAddress() {
     const found = audience === 'internet' ? (reach?.address ?? '') : suggested;
+    const chosen = effectiveAddress;
     try {
-      if (address.trim() && address.trim() !== found) localStorage.setItem(addressKey(audience), address.trim());
+      if (chosen && chosen !== found) localStorage.setItem(addressKey(audience), chosen);
       else localStorage.removeItem(addressKey(audience));
     } catch {
       // Not remembered; see savedAddress().
@@ -283,10 +286,10 @@
   }
 
   async function create() {
-    if (seconds === null || creating || addressError || port === null) return;
+    if (seconds === null || creating || addressError || addressMissing || port === null) return;
     creating = true;
     try {
-      const target = withPort(address, port);
+      const target = withPort(effectiveAddress, port);
       const made = await api.guests.invite(permission as GuestPermission, seconds, target, internet);
       linked = target;
       rememberAddress();
@@ -480,7 +483,7 @@
         id="guest-address"
         error={addressError}
         hint={internet && reach?.address
-          ? typed && address.trim() !== reach.address
+          ? typed && address.trim() && address.trim() !== reach.address
             ? `Your own address. Clear it and the link uses ${reach.address}, which Rubylight found.`
             : 'Found automatically. Type your own address or DNS name to use that instead.'
           : undefined}
@@ -488,9 +491,9 @@
         <Input
           id="guest-address"
           bind:value={address}
+          placeholder={internet && reach?.address ? reach.address : undefined}
           oninput={() => {
             typed = !!address.trim();
-            if (!typed && internet && reach?.address) address = reach.address;
           }}
           mono
           invalid={!!addressError}

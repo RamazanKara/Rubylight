@@ -1,6 +1,6 @@
 //! Steam Streaming Microphone routing, driver installation, format matching, and gain capping.
 use super::{
-    ACTIVE, Active,
+    ACTIVE,
     format::{describe_format, sample_layout},
     hooks, pending,
     policy::{Endpoint, Policy, ROLES, defaults_for, endpoints_for, enumerator},
@@ -206,19 +206,53 @@ pub fn recover_microphone(directory: &Path) -> Result<()> {
     restore_microphone(directory)
 }
 
+// Serializes Steam Streaming Microphone driver installations without holding
+// `ACTIVE` across `DiInstallDriverW` and the multi-second endpoint wait.
+static MICROPHONE_INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The default playback and recording devices before a driver install.
 pub struct SavedDefaults {
     defaults: [[Option<String>; 3]; 2],
-    // A stream must not restore its defaults before driver arrival is undone.
-    _active: std::sync::MutexGuard<'static, Option<Active>>,
+    _install: std::sync::MutexGuard<'static, ()>,
 }
 impl SavedDefaults {
     /// Puts back defaults Windows moved to a device that arrived since.
     /// Attempts every playback and recording role so one unavailable endpoint
     /// never skips restoring the remaining roles; returns the first error.
     pub fn restore(&self) -> Result<()> {
+        let active = ACTIVE.lock().unwrap();
         let policy = Policy::new()?;
-        restore_saved_defaults(&self.defaults, defaults_for, |device, role| {
+        let render_endpoints = endpoints_for(eRender).unwrap_or_default();
+        let capture_endpoints = endpoints_for(eCapture).unwrap_or_default();
+        let mut targets = self.defaults.clone();
+        if let Some(route) = active.as_ref() {
+            if route.owns_journal {
+                targets[0] = std::array::from_fn(|_| Some(route.sink.clone()));
+            }
+        } else {
+            // If a stream ended during the install wait, never restore its virtual sink.
+            for slot in &mut targets[0] {
+                if slot
+                    .as_deref()
+                    .is_some_and(|id| super::host_owned(&render_endpoints, id))
+                {
+                    *slot = None;
+                }
+            }
+        }
+        if MICROPHONE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            targets[1] = Default::default();
+        } else {
+            for slot in &mut targets[1] {
+                if slot
+                    .as_deref()
+                    .is_some_and(|id| super::host_owned(&capture_endpoints, id))
+                {
+                    *slot = None;
+                }
+            }
+        }
+        restore_saved_defaults(&targets, defaults_for, |device, role| {
             policy.set_default(device, role)
         })
     }
@@ -282,10 +316,14 @@ pub fn install_steam_microphone(config: &Config) -> Result<Option<SavedDefaults>
     if !inf.is_file() {
         return Ok(None);
     }
-    let active = ACTIVE.lock().unwrap();
+    let install = MICROPHONE_INSTALL.lock().unwrap();
+    let defaults = {
+        let _active = ACTIVE.lock().unwrap();
+        [defaults_for(eRender)?, defaults_for(eCapture)?]
+    };
     let saved = SavedDefaults {
-        defaults: [defaults_for(eRender)?, defaults_for(eCapture)?],
-        _active: active,
+        defaults,
+        _install: install,
     };
     let file = crate::text::to_wide(&inf.to_string_lossy());
     // SAFETY: `file` is NUL-terminated and outlives the call.

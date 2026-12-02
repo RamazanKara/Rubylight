@@ -476,6 +476,13 @@ impl Encoder {
                 10_000_000_000 / i64::from(self.config.fps_millihz()),
             );
             let (plan, _, ltr_rejected) = self.prepare_surface_at(surface.0, frame, true)?;
+            // Disable off-thread extraction BEFORE `SubmitInput` whenever focus QP feedback may
+            // be needed so `amf-output` never extracts and releases the raw `AMFBuffer` first.
+            if let Some(thread) = &self.output_thread
+                && self.focus.needs_raw_buffer()
+            {
+                thread.set_extract(false);
+            }
             let result = timed("AMF SubmitInput", || {
                 ((*(*self.component).pVtbl).SubmitInput.unwrap())(self.component, surface.0.cast())
             });
@@ -507,6 +514,9 @@ impl Encoder {
                 _converted12: None,
             });
             if let Some(thread) = &self.output_thread {
+                if self.focus.verify.is_some() || self.focus.fixed.is_some() {
+                    thread.set_extract(false);
+                }
                 thread.want(true);
             }
             self.references.accepted(frame, &plan);
@@ -712,6 +722,13 @@ impl Encoder {
             );
             let (plan, idr) = self.prepare_surface(surface.0, idr)?;
             self.attach_focus(surface.0, idr, plan.after_invalidation, conversion)?;
+            // Disable off-thread extraction BEFORE `SubmitInput` so a mid-stream focus activation
+            // cannot race with `amf-output` extracting and releasing the raw `AMFBuffer`.
+            if let Some(thread) = &self.output_thread
+                && self.focus.needs_raw_buffer()
+            {
+                thread.set_extract(false);
+            }
             let deadline = Instant::now() + Duration::from_millis(100);
             let mut full_retries = 0u64;
             let mut full_started: Option<Instant> = None;
@@ -820,6 +837,9 @@ impl Encoder {
             }
             self.backlog.submitted();
             if let Some(thread) = &self.output_thread {
+                if self.focus.verify.is_some() || self.focus.fixed.is_some() {
+                    thread.set_extract(false);
+                }
                 thread.want(true);
             }
             self.references.accepted(self.index as u64 + 1, &plan);

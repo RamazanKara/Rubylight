@@ -33,6 +33,7 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert!(!c.amd_output_prediction());
     assert!(c.amd_output_thread());
     assert!(c.nvenc_output_event());
+    assert!(c.vdd_in_driver_encode());
     assert_eq!(c.webrtc_loss_permille(), 0);
     assert_eq!(c.webrtc_port(), WEBRTC_PORT);
     assert_eq!(c.webrtc_media_port(), WEBRTC_MEDIA_PORT);
@@ -75,7 +76,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 304);
+    assert_eq!(toml_keys.len(), 305);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -134,7 +135,7 @@ fn generated_console_catalog_preserves_layers_and_choice_labels() {
     use super::super::console_catalog::{APP, CLIENT, GLOBAL, GRIPS, choice_label};
 
     assert_eq!(GRIPS.len(), 20);
-    assert_eq!(GLOBAL.len(), 196);
+    assert_eq!(GLOBAL.len(), 197);
     assert_eq!(APP.len(), 43);
     assert_eq!(CLIENT.len(), 24);
 

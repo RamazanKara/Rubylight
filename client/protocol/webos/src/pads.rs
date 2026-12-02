@@ -488,6 +488,63 @@ impl Pads {
         self.pads.len()
     }
 
+    /// Whether the currently configured controller settings swap the south/east face buttons.
+    pub fn swap_face_buttons(&self) -> bool {
+        self.settings.swap
+    }
+
+    /// The glyph brand (`Xbox`, `PlayStation`, `Nintendo`) for `instance_id`, if connected.
+    pub fn brand(&self, instance_id: i32) -> Option<PadBrand> {
+        self.pads.get(&instance_id).map(Pad::brand)
+    }
+
+    /// Whether LT / RT are currently pulled past the release threshold on any connected controller.
+    pub fn triggers_held(&self) -> [bool; 2] {
+        let mut held = [false; 2];
+        for pad in self.pads.values() {
+            held[0] |= pad.raw_axes[usize::from(pad::AXIS_TRIGGERLEFT)] > crate::input::Triggers::RELEASED;
+            held[1] |= pad.raw_axes[usize::from(pad::AXIS_TRIGGERRIGHT)] > crate::input::Triggers::RELEASED;
+        }
+        held
+    }
+
+    /// Releases every held button, stick, trigger, controller-mouse button and touchpad contact on
+    /// the PC (when opening the Control Center or ending a stream).
+    pub fn release(&mut self, queue: &mut InputQueue) {
+        let (mask, sends) = (self.mask(), self.sends());
+        for pad in self.pads.values_mut() {
+            pad.mouse.release(queue);
+            pad.touchpad.release(queue);
+            for &(touchpad, finger) in &pad.contacts {
+                let _ = queue.send_controller_touch(
+                    pad.sent_as,
+                    touch_event::CANCEL,
+                    touchpad,
+                    finger,
+                    0.0,
+                    0.0,
+                    0.0,
+                );
+            }
+            pad.contacts.clear();
+            pad.raw_buttons = 0;
+            pad.raw_axes = [0; 6];
+            pad.clickpad_swallowed = 0;
+            pad.back_waiting = false;
+            pad.guide = Guide::Up;
+            pad.report = Report::default();
+            Self::send(queue, pad, mask, sends);
+        }
+    }
+
+    /// Stops rumble on every connected controller (when opening the Control Center or ending a
+    /// stream).
+    pub fn stop_rumble(&self, sdl: &Sdl) {
+        for pad in self.pads.values().filter(|p| p.controller.rumble) {
+            pad.controller.rumble(sdl, 0, 0);
+        }
+    }
+
     /// Announces every controller to a stream that just started.
     pub fn announce_all(&mut self, queue: &mut InputQueue) {
         let ids: Vec<i32> = self.pads.keys().copied().collect();

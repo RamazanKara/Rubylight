@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_stream_orientation">Orientación</string>
-    <string name="summary_stream_orientation">Hacia dónde puede girar la transmisión. Automática deja los teléfonos en horizontal y permite girar a las tabletas; Horizontal, Horizontal invertido y Vertical la bloquean; Girar con el dispositivo sigue al dispositivo. Horizontal (ambos lados) gira con el teléfono aunque la rotación esté bloqueada.</string>
+    <string name="summary_stream_orientation">Controla la rotación de pantalla en transmisiones. Automático fija teléfonos en horizontal y permite girar tabletas.</string>
     <string-array name="stream_orientation_names">
         <item>Automática</item>
         <item>Horizontal</item>

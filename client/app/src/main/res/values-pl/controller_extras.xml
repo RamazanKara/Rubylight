@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_mouse_emulation_fixed_step">Precyzyjna mysz kontrolera</string>
-    <string name="summary_checkbox_mouse_emulation_fixed_step">W trybie myszy kontrolera przytrzymanie X przesuwa wskaźnik o stałe kroki w pikselach, do trafiania w małe cele. Y podwaja krok, od 1 do 128 pikseli.</string>
+    <string name="title_checkbox_mouse_emulation_fixed_step">Skokowy tryb myszy kontrolera</string>
+    <string name="summary_checkbox_mouse_emulation_fixed_step">W trybie myszy kontrolera przytrzymaj X, aby przesuwać kursor stałymi skokami pikseli do małych elementów. Naciśnij Y, aby zmieniać krok (1-128 px).</string>
     <string name="stream_mouse_step">Krok myszy: %1$d px</string>
     <string name="title_checkbox_capture_system_keys">Wysyłaj klawisze systemowe</string>
     <string name="title_checkbox_back_as_meta">Wstecz na klawiaturze jako klawisz Windows</string>
-    <string name="summary_checkbox_back_as_meta">Klawisz Wstecz fizycznej klawiatury wysyła do komputera klawisz Windows zamiast Wstecz lub Esc. Gest Wstecz Androida i skrót Centrum sterowania nadal otwierają Centrum sterowania.</string>
+    <string name="summary_checkbox_back_as_meta">Przypisz klawisz Wstecz fizycznej klawiatury do klawisza Windows zamiast Esc. Gest Wstecz systemu Android i skrót Centrum sterowania nadal działają.</string>
     <string name="title_checkbox_right_alt_as_meta">Prawy Alt jako klawisz Windows</string>
-    <string name="summary_checkbox_right_alt_as_meta">Prawy Alt wysyła klawisz Windows, którego Mac używa jako Command. Zostaw wyłączone, jeśli piszesz znaki z AltGr: prawy Alt przestaje wtedy działać jako AltGr.</string>
-    <string name="title_checkbox_keyboard_follows_text_fields">Klawiatura podąża za polami tekstowymi</string>
-    <string name="summary_checkbox_keyboard_follows_text_fields">Otwiera klawiaturę ekranową, gdy wybierzesz pole tekstowe na komputerze, a potem ją zamyka. Wymaga komputera, który zgłasza pola tekstowe; wyłącz, aby otwierać ją samodzielnie.</string>
+    <string name="summary_checkbox_right_alt_as_meta">Przypisz prawy Alt do klawisza Windows/Command. Zostaw wyłączone, jeśli potrzebujesz AltGr do wpisywania znaków specjalnych.</string>
+    <string name="title_checkbox_keyboard_follows_text_fields">Automatyczna klawiatura w polach tekstowych</string>
+    <string name="summary_checkbox_keyboard_follows_text_fields">Automatycznie otwiera klawiaturę ekranową po zaznaczeniu pola tekstowego na komputerze i zamyka ją po zakończeniu. Wymaga wsparcia komputera.</string>
 
     <!-- Controller test page -->
     <string name="controller_test_title">Test kontrolera</string>
-    <string name="controller_test_summary">Pokazuje przyciski, gałki, spusty, wibracje, podświetlenie i ruch, które wysyła kontroler.</string>
+    <string name="controller_test_summary">Przetestuj na żywo przyciski, ruch drążków, spusty, wibracje, diody i czujniki ruchu.</string>
     <string name="controller_test_open">Testuj kontroler</string>
     <string name="controller_test_hint">Naciskaj przyciski i poruszaj gałkami. Krzyżak i A także służą do poruszania się po tej stronie; aby wyjść, przytrzymaj B lub Back przez sekundę.</string>
     <string name="controller_test_waiting">Podłącz kontroler i naciśnij dowolny przycisk.</string>
@@ -52,8 +52,8 @@
 
     <!-- USB Switch Pro driver -->
     <string name="title_usb_switch_pro">Sterownik Switch Pro USB</string>
-    <string name="summary_usb_switch_pro">Nightjar sam odczytuje przewodowy Switch Pro Controller, więc działają żyroskop, wibracje oraz przyciski Home i Capture. Android prosi o dostęp do USB podczas strumienia; Bluetooth i Joy-Con zostają przy obsłudze Androida.</string>
+    <string name="summary_usb_switch_pro">Używaj sterownika USB Nightjar dla żyroskopu, wibracji oraz przycisków Home i Capture w przewodowym Switch Pro. Bluetooth korzysta ze standardowej obsługi Android.</string>
     <string name="usb_switch_pro_denied">Brak dostępu do USB; Switch Pro Controller nadal używa wejścia Androida.\nPodłącz kabel ponownie, aby spróbować jeszcze raz.</string>
     <string name="title_seekbar_mouse_emulation_sensitivity">Czułość myszy kontrolera</string>
-    <string name="summary_seekbar_mouse_emulation_sensitivity">Dostosowuje szybkość poruszania kursorem przez drążki w trybie myszy kontrolera. Niższa wartość ułatwia precyzyjne celowanie.</string>
+    <string name="summary_seekbar_mouse_emulation_sensitivity">Szybkość kursora w trybie myszy kontrolera. Niższe wartości ułatwiają precyzyjne celowanie.</string>
 </resources>

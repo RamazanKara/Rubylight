@@ -57,6 +57,11 @@ pub enum Status {
 
 /// How long an old path's sockets take to close: its threads wake at least twice a second.
 const REPLACE_WAIT: Millis = 2_000;
+/// Pause before the one-shot cold-start DHT retry when the initial lookup found no host record.
+const COLD_START_RETRY_DELAY: Millis = 3_000;
+/// Upper bound on waiting for the cold-start DHT retry lookup so offline hosts don't hang for a
+/// second full 2-window scan and `CONNECT_WAIT` stays tightly aligned with `PUNCH_WAIT`.
+const COLD_START_RETRY_WAIT: Millis = 10_000;
 
 const fn max(a: Millis, b: Millis) -> Millis {
     if a > b {
@@ -67,10 +72,16 @@ const fn max(a: Millis, b: Millis) -> Millis {
 }
 
 /// The longest [`ClientTunnel`] takes to connect or fail: STUN beside the PC's record in two
-/// windows, a path replaced when that record names a newer session, this device's record, then
-/// [`punch::AFTER_PUBLISH`]. A caller that waits for it waits this long.
+/// windows, an optional bounded cold-start retry lookup, a path replaced when that record names a
+/// newer session, this device's record, then [`punch::AFTER_PUBLISH`]. A caller that waits for it
+/// waits this long.
 pub const CONNECT_WAIT: Duration = Duration::from_millis(
-    max(STUN_WAIT, 2 * LOOKUP_DEADLINE) + REPLACE_WAIT + punch::PUBLISH + punch::AFTER_PUBLISH,
+    max(STUN_WAIT, 2 * LOOKUP_DEADLINE)
+        + COLD_START_RETRY_DELAY
+        + COLD_START_RETRY_WAIT
+        + REPLACE_WAIT
+        + punch::PUBLISH
+        + punch::AFTER_PUBLISH,
 );
 
 /// Where the PC is: from its record in the DHT, or from what the LAN told.
@@ -304,6 +315,37 @@ impl ClientTunnel {
                 if let Some(receiver) = lookup.take() {
                     while !self.stopped() {
                         match receiver.recv_timeout(Duration::from_millis(100)) {
+                            Ok(record) => {
+                                found = record;
+                                break;
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                }
+                if self.stopped() {
+                    return Ok(());
+                }
+                // Cold-start invite race: the host may still be finishing STUN + its first DHT
+                // put when the friend opens the link right after it was created. Retry once after
+                // a brief pause if STUN succeeded on this side, bounded to `COLD_START_RETRY_WAIT`.
+                if found.is_none() && !answers.is_empty() {
+                    let retry_at = Instant::now() + Duration::from_millis(COLD_START_RETRY_DELAY);
+                    while !self.stopped() && Instant::now() < retry_at {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    if self.stopped() {
+                        return Ok(());
+                    }
+                    let retry = look_up(&node, &keys);
+                    let retry_deadline =
+                        Instant::now() + Duration::from_millis(COLD_START_RETRY_WAIT);
+                    while !self.stopped() && Instant::now() < retry_deadline {
+                        let wait = retry_deadline
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(100));
+                        match retry.recv_timeout(wait) {
                             Ok(record) => {
                                 found = record;
                                 break;

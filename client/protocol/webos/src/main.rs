@@ -111,6 +111,7 @@ fn run() -> i32 {
             logf!(
                 "On webOS 24 and later a failed window usually means Developer Mode's jail lost its settings after a firmware update: turn Developer Mode off, restart the TV and turn it on again."
             );
+            ndl::shutdown();
             sdl.disable_wake();
             // SAFETY: SDL was initialised above.
             unsafe { (sdl.quit)() };
@@ -122,6 +123,7 @@ fn run() -> i32 {
         Ok(app) => app,
         Err(e) => {
             logf!("the PC list could not open: {e}");
+            ndl::shutdown();
             gfx.destroy(&sdl);
             sdl.disable_wake();
             // SAFETY: as above.
@@ -153,6 +155,7 @@ fn run() -> i32 {
     }
     logf!("exiting");
     app.shutdown();
+    ndl::shutdown();
     gfx.destroy(&sdl);
     sdl.disable_wake();
     // SAFETY: last SDL call.

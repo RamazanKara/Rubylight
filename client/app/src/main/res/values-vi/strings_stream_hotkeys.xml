@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="stream_hotkeys_title">Phím tắt luồng</string>
-    <string name="stream_hotkeys_summary">Các tổ hợp phím riêng của Nightjar khi stream, chẳng hạn tổ hợp mở Trung tâm điều khiển. Các phím này không bao giờ đến PC; hãy đổi tổ hợp nào mà trò chơi hoặc ứng dụng cần dùng.</string>
+    <string name="stream_hotkeys_summary">Phím tắt cục bộ của Nightjar khi đang truyền phát (như mở Trung tâm điều khiển). Đổi phím tắt nào trùng với trò chơi.</string>
     <string name="stream_hotkey_change">Đổi</string>
     <string name="stream_hotkey_off">Tắt</string>
     <string name="stream_hotkey_reset">Đặt lại</string>

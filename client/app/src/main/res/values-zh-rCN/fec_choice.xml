@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_fec_choice">纠错</string>
-    <string name="summary_fec_choice">FEC：电脑添加的额外数据，用于修复丢失的数据包，会占用一部分画面码率。请保持“电脑的设置”；如果画面经常花屏，可以试试“自动”。</string>
+    <string name="title_fec_choice">前向纠错（FEC）</string>
+    <string name="summary_fec_choice">发送额外恢复数据以修复丢包（会占用部分视频码率）。若画面经常花屏，可尝试自动。</string>
     <string name="fec_choice_host">电脑的设置</string>
     <string name="fec_choice_auto">自动</string>
 </resources>

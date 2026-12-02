@@ -62,21 +62,21 @@
     <string name="host_update_failed">La actualización falló en el PC.</string>
     <string name="host_update_old_version">El PC volvió con la versión %1$s; la actualización no se instaló.</string>
     <string name="settings_category_accessibility">Accesibilidad</string>
-    <string name="title_ui_scale">Tamaño del texto y los botones</string>
-    <string name="summary_ui_scale">Agranda o reduce los menús de Nightjar; la transmisión no se escala.</string>
+    <string name="title_ui_scale">Escala de interfaz</string>
+    <string name="summary_ui_scale">Escala el texto y los botones del menú sin afectar al vídeo de la transmisión.</string>
     <string name="title_high_contrast">Contraste alto</string>
-    <string name="summary_high_contrast">Superficies negras, texto más marcado y anillos de foco más gruesos.</string>
+    <string name="summary_high_contrast">Fondos en negro puro, mayor contraste de texto y bordes de enfoque más gruesos.</string>
     <string name="title_reduce_motion">Reducir movimiento</string>
-    <string name="summary_reduce_motion">Desactiva fundidos, deslizamientos y zooms; Según el sistema usa el ajuste del sistema.</string>
+    <string name="summary_reduce_motion">Desactiva animaciones y transiciones de los menús o sigue la preferencia del sistema.</string>
     <string name="reduce_motion_system">Según el sistema</string>
     <string name="reduce_motion_reduce">Reducir</string>
     <string name="reduce_motion_full">Completo</string>
     <!-- tv-mode-toggle -->
     <string name="title_ui_mode">Diseño de la interfaz</string>
-    <string name="summary_ui_mode">Automático sigue al dispositivo. Elige TV para un teléfono o una consola portátil conectados a un televisor: filas más grandes, pensadas para mando a distancia o mando de juego. Portátil ofrece el diseño táctil.</string>
+    <string name="summary_ui_mode">Automático se adapta a tu dispositivo. Elige TV para filas grandes pensadas para mando en pantallas externas, o Consola portátil para diseño táctil.</string>
     <string name="ui_mode_auto">Automático</string>
     <string name="ui_mode_tv">TV</string>
     <string name="ui_mode_handheld">Portátil</string>
     <string name="title_control_center_scale">Tamaño del Centro de control</string>
-    <string name="summary_control_center_scale">Hace el Centro de control más pequeño o más grande sin escalar la transmisión. Automático sigue el Tamaño de texto y botones.</string>
+    <string name="summary_control_center_scale">Ajusta el tamaño del Centro de control en transmisión sin escalar el vídeo del juego. Automático sigue la Escala de interfaz.</string>
 </resources>

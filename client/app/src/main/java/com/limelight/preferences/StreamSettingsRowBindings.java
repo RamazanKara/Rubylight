@@ -80,6 +80,8 @@ final class StreamSettingsRowBindings {
             activity.anySavedPc = !pcs.isEmpty();
             activity.anyPacePc = !pace.isEmpty();
             activity.anyJumboPc = anyJumboPc(pcs);
+            activity.anyRtxHdrPc = anyEnhancementPc(pcs, com.limelight.nvstream.http.HostCapabilities.RTX_HDR);
+            activity.anyRtxVideoPc = anyEnhancementPc(pcs, com.limelight.nvstream.http.HostCapabilities.RTX_VIDEO);
             if (showKnownPcRows(fragment)) {
                 fragment.placeRows();
                 // Results already on screen were found without the rows' new state.
@@ -97,19 +99,34 @@ final class StreamSettingsRowBindings {
         boolean testsHidden = fragment.hidden.contains(StreamSettings.NETWORK_TESTS_KEY);
         boolean paceHidden = fragment.hidden.contains(StreamSettings.PACE_CALIBRATION_KEY);
         boolean jumboHidden = fragment.hidden.contains(PreferenceConfiguration.JUMBO_FRAMES_PREF_STRING);
+        boolean rtxHdrHidden = fragment.hidden.contains(PreferenceConfiguration.RTX_HDR_PREF_STRING);
+        boolean rtxVideoHidden = fragment.hidden.contains(PreferenceConfiguration.RTX_VIDEO_PREF_STRING);
         fragment.setShown(StreamSettings.NETWORK_TESTS_KEY, activity.anySavedPc);
         fragment.setShown(StreamSettings.PACE_CALIBRATION_KEY, activity.anyPacePc);
         // Jumbo frames only where a saved PC offers more than stock packets.
         fragment.setShown(PreferenceConfiguration.JUMBO_FRAMES_PREF_STRING, activity.anyJumboPc);
+        // RTX HDR / RTX Video only where a saved PC advertises them.
+        fragment.setShown(PreferenceConfiguration.RTX_HDR_PREF_STRING, activity.anyRtxHdrPc);
+        fragment.setShown(PreferenceConfiguration.RTX_VIDEO_PREF_STRING, activity.anyRtxVideoPc);
         return testsHidden != fragment.hidden.contains(StreamSettings.NETWORK_TESTS_KEY)
                 || paceHidden != fragment.hidden.contains(StreamSettings.PACE_CALIBRATION_KEY)
-                || jumboHidden != fragment.hidden.contains(PreferenceConfiguration.JUMBO_FRAMES_PREF_STRING);
+                || jumboHidden != fragment.hidden.contains(PreferenceConfiguration.JUMBO_FRAMES_PREF_STRING)
+                || rtxHdrHidden != fragment.hidden.contains(PreferenceConfiguration.RTX_HDR_PREF_STRING)
+                || rtxVideoHidden != fragment.hidden.contains(PreferenceConfiguration.RTX_VIDEO_PREF_STRING);
     }
 
     /** Whether any saved PC reported a jumbo video packet offer. */
     private static boolean anyJumboPc(List<com.limelight.nvstream.http.ComputerDetails> pcs) {
         for (com.limelight.nvstream.http.ComputerDetails pc : pcs) {
             if (pc.caps != null && pc.caps.maxVideoPacket() > 0) return true;
+        }
+        return false;
+    }
+
+    /** Whether any saved PC advertises the given NVIDIA enhancement bit. */
+    private static boolean anyEnhancementPc(List<com.limelight.nvstream.http.ComputerDetails> pcs, int bit) {
+        for (com.limelight.nvstream.http.ComputerDetails pc : pcs) {
+            if (pc.caps != null && pc.caps.offersEnhancement(bit)) return true;
         }
         return false;
     }

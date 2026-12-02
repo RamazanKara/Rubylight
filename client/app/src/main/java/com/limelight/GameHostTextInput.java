@@ -196,6 +196,9 @@ final class GameHostTextInput {
         if (hostKeyboard.onVisibility(visible, SystemClock.uptimeMillis())) {
             LimeLog.info(hostKeyboard.visible() ? "Soft keyboard shown" : "Soft keyboard hidden");
         }
+        if (!visible && game.connected && game.streamMenu == null) {
+            game.videoOutput.hideSystemUi(150);
+        }
         // Insets come before layout: measure the stream once it is laid out, once for a burst.
         game.keyboardPanHandler.removeCallbacks(game.keyboardPan);
         game.keyboardPanHandler.post(game.keyboardPan);

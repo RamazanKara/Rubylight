@@ -501,6 +501,10 @@ impl Config {
             60
         }
     }
+    /// The replay buffer's memory ceiling in MiB (`dvr_max_ram_mb`, clamped to 128..=2048, 512 by default).
+    pub fn dvr_max_ram_mb(&self) -> u32 {
+        self.integer("dvr_max_ram_mb", 512).clamp(128, 2048) as u32
+    }
     /// The clips quota in GiB (`dvr_quota_gb`, 5 to 500, 20 by default).
     pub fn dvr_quota_gb(&self) -> u32 {
         self.check_range(
@@ -514,6 +518,10 @@ impl Config {
     pub fn dvr_directory(&self) -> Option<PathBuf> {
         let value = unquote(self.get("dvr_directory", "").trim()).trim();
         (!value.is_empty()).then(|| PathBuf::from(value))
+    }
+    /// Whether eligible Rubylight virtual display streams encode directly inside `rubylight-vdisplay` with zero-copy bypass (`vdd_in_driver_encode`, on by default).
+    pub fn vdd_in_driver_encode(&self) -> bool {
+        self.boolean("vdd_in_driver_encode", true)
     }
     /// When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`.
     pub fn remove_remote_monitor(&self) -> RemoveRemoteMonitor {
@@ -634,10 +642,6 @@ impl Config {
     /// Video datagrams the WebRTC media thread drops per thousand (`webrtc_loss_permille`, 0 to 1000, 0 by default).
     pub fn webrtc_loss_permille(&self) -> u32 {
         self.integer("webrtc_loss_permille", 0).clamp(0, 1000) as u32
-    }
-    /// The replay buffer's memory ceiling in MiB (`dvr_max_ram_mb`, clamped to 128..=2048, 512 by default).
-    pub fn dvr_max_ram_mb(&self) -> u32 {
-        self.integer("dvr_max_ram_mb", 512).clamp(128, 2048) as u32
     }
     /// Whether the AMF encoder skips an output query while its oldest frame cannot be finished yet (`amd_output_prediction`, off by default).
     pub fn amd_output_prediction(&self) -> bool {

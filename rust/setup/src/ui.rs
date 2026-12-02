@@ -258,6 +258,13 @@ unsafe extern "system" fn progress_callback(
                     Some(WPARAM(1)),
                     Some(LPARAM(30)),
                 );
+                // Setup cannot be interrupted halfway; disable Cancel so it does not look clickable.
+                SendMessageW(
+                    hwnd,
+                    TDM_ENABLE_BUTTON.0 as u32,
+                    Some(WPARAM(IDCANCEL.0 as usize)),
+                    Some(LPARAM(0)),
+                );
             }
             TDN_TIMER => {
                 let text = state.0.text.lock().unwrap().clone();
@@ -273,6 +280,12 @@ unsafe extern "system" fn progress_callback(
                     *shown = text;
                 }
                 if state.0.done.load(std::sync::atomic::Ordering::Acquire) {
+                    SendMessageW(
+                        hwnd,
+                        TDM_ENABLE_BUTTON.0 as u32,
+                        Some(WPARAM(IDCANCEL.0 as usize)),
+                        Some(LPARAM(1)),
+                    );
                     SendMessageW(
                         hwnd,
                         TDM_CLICK_BUTTON.0 as u32,

@@ -6,7 +6,7 @@
     <string name="pc_keyboard_layout_us">Inglese (USA)</string>
     <string name="pc_keyboard_layout_de">Tedesco (QWERTZ)</string>
     <string name="pc_keyboard_layout_title">Layout della tastiera</string>
-    <string name="pc_keyboard_layout_summary">Le lettere mostrate sulla tastiera PC sullo schermo. I tasti inviano posizioni, quindi scegli il layout che Windows usa sul PC, altrimenti compaiono altri caratteri. Automatico segue la lingua di questo dispositivo: tedesco, francese o inglese.</string>
+    <string name="pc_keyboard_layout_summary">Etichette dei tasti sulla tastiera PC a schermo. Imposta il layout Windows del tuo PC per digitare i caratteri corretti.</string>
     <string name="pc_keyboard_size_title">Dimensione della tastiera</string>
     <string name="pc_keyboard_opacity_title">Opacità della tastiera</string>
     <string name="pc_keyboard_layout_fr">Francese (AZERTY)</string>

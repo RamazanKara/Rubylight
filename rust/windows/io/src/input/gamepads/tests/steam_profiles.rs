@@ -639,3 +639,28 @@ fn explicit_steam_deck_mode_attaches_even_when_client_announces_xbox() {
         "explicit steam_deck_controller = steam_deck should attach even when client announces Xbox"
     );
 }
+
+#[test]
+fn attached_steam_deck_requests_motion_at_250hz_even_without_arrival_motion_caps() {
+    let mut pads = scripted_pads();
+    let slot = Slot::reserve().unwrap();
+    pads.decks.insert(0, steam_deck_pad::DeckPad::stub(slot));
+    // Game Mode Nightjar omits ACCEL/GYRO (0x30) on arrival under Automatic to preserve Xbox
+    // fallback when usbip-win2 is absent (#221). Once DeckPad attaches, the host must still
+    // request both sensors at 250 Hz so the client activates direct Steam Deck hidraw forwarding.
+    pads.arrivals.insert(
+        0,
+        (butterpollo_input_policy::input_policy::CTYPE_STEAM, 0x07),
+    );
+
+    assert!(pads.motion_supported(0));
+    assert_eq!(pads.motion_capabilities(0, 0x07), 0x37);
+    assert_eq!(pads.motion_rate_hz(0), VHF_STEAM_MOTION_RATE_HZ);
+
+    pads.queue_motion_request(0);
+    assert_eq!(pads.motion_requests(), vec![(0, 0x37)]);
+
+    // Non-Deck slots keep their arrival capabilities and default 200 Hz rate.
+    assert_eq!(pads.motion_capabilities(1, 0x07), 0x07);
+    assert_eq!(pads.motion_rate_hz(1), DEFAULT_MOTION_RATE_HZ);
+}

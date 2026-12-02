@@ -264,7 +264,7 @@ pub(super) fn codec_fallback(settings: &Settings, scm: u32, hardware_decodable: 
         let (asked, streamed) = (codec_name(asked), codec_name(negotiated));
         return Some((
             format!("nightjar: {asked} was chosen with full chroma, but this PC and device have no packed {asked} mode in common; streaming {streamed}"),
-            trf("Sharper colored text can’t run {} with this PC and device, so Nightjar uses {}.", &[&asked, &streamed]),
+            trf("4:4:4 full color cannot run {} with this PC and device, so Nightjar uses {}.", &[&asked, &streamed]),
         ));
     }
     // AV1 that decodes but leaves 4:4:4 or 10-bit SDR to HEVC (`color::av1_given_up`): the AV1
@@ -383,11 +383,11 @@ fn refusal_text(refusal: &color::Refusal) -> String {
     use color::Refusal;
     match refusal {
         Refusal::Off | Refusal::Hdr => String::new(),
-        Refusal::Packed444 => tr("sharper colored text is on and has its own 4:4:4 and 10-bit handling.").into(),
+        Refusal::Packed444 => tr("4:4:4 full color is on and uses its own 4:4:4 and 10-bit handling.").into(),
         Refusal::PyroWave => tr("PyroWave is chosen, and it has its own 4:4:4 and 10-bit modes.").into(),
         Refusal::Decoder(why) => trf("this device can’t decode or draw it ({}).", &[why]),
         Refusal::Host => tr("the PC doesn’t encode it for this codec.").into(),
-        Refusal::Yuv444 => tr("sharper colored text is on, and the PC takes 4:4:4 or 10-bit, not both.").into(),
+        Refusal::Yuv444 => tr("4:4:4 full color is on, and the PC supports 4:4:4 or 10-bit, not both.").into(),
     }
 }
 
@@ -403,7 +403,7 @@ pub(super) fn color_notice(offer: &color::Offer, negotiated: u32) -> Option<Stri
     }
     for notice in color::notices(offer, negotiated) {
         lines.push(match notice {
-            color::Notice::Yuv444Unavailable(refusal) => trf("Sharper colored text isn’t available for this stream: {}", &[&refusal_text(&refusal)]),
+            color::Notice::Yuv444Unavailable(refusal) => trf("4:4:4 full color is not available for this stream: {}", &[&refusal_text(&refusal)]),
             color::Notice::Sdr10Unavailable(refusal) => trf("10-bit SDR isn’t used, so the stream is 8-bit: {}", &[&refusal_text(&refusal)]),
             color::Notice::Sdr10NotAccepted => tr("This PC didn’t accept 10-bit, so the stream is 8-bit.").to_owned(),
         });

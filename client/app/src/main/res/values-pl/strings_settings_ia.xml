@@ -5,7 +5,7 @@
     <string name="settings_display_no_upscaling">Bez skalowania</string>
     <string name="settings_section_audio">Dźwięk</string>
     <string name="settings_section_streaming">Strumieniowanie</string>
-    <string name="settings_section_streaming_summary">Nakładka, obraz w obrazie i przywracanie</string>
+    <string name="settings_section_streaming_summary">Nakładka, obraz w obrazie i odzyskiwanie sieci</string>
     <string name="settings_category_refresh">Częstotliwość odświeżania</string>
     <string name="settings_category_image">Obraz</string>
     <string name="settings_category_pc_display">Ekran komputera</string>
@@ -14,14 +14,14 @@
     <string name="settings_category_decoder">Dekoder</string>
     <string name="settings_category_diagnostics">Diagnostyka</string>
     <string name="settings_needs_host_support">Wymaga obsługi przez komputer</string>
-    <string name="settings_help_summary">Konfiguracja, parowanie i typowe rozwiązania.</string>
-    <string name="settings_latency_benchmark_summary">Testuje czasy dekodowania i wyświetlania tego urządzenia bez komputera.</string>
+    <string name="settings_help_summary">Poradnik konfiguracji, instrukcja parowania i typowe rozwiązania.</string>
+    <string name="settings_latency_benchmark_summary">Zmierz lokalne opóźnienie dekodowania i wyświetlania obrazu na tym urządzeniu bez łączenia z komputerem.</string>
     <string name="settings_low_latency_partial">Częściowo wyłączone</string>
     <string name="upscaling_hdr_short">Nieużywane z HDR</string>
     <string name="upscaling_pyrowave_short">PyroWave używa SGSR</string>
     <string name="title_low_latency_decoding">Dekodowanie o niskim opóźnieniu</string>
-    <string name="summary_low_latency_decoding">Używa trybów niskiego opóźnienia Androida i dekodera, co zmniejsza opóźnienie. Zostaw włączone; wyłącz tylko po to, by sprawdzić problem z dekodowaniem.</string>
-    <string name="settings_touch_mode_help">Touchpad: przeciągnij, aby przesunąć kursor, dotknij, aby kliknąć.\nTouchpad (gesty jak w touchpadzie): jak Touchpad, z gestami fizycznego touchpada. Dotknij, aby kliknąć, dotknij i dotknij ponownie, aby przeciągnąć, dwa palce przewijają, szybkie machnięcie daje bezwładność.\nMysz bezpośrednia: kursor przesuwa się w miejsce dotknięcia.\nWielodotyk: dotknięcia trafiają do komputera jako dotyk. Bez obsługi przez komputer działa jak Mysz bezpośrednia.\nKursor lokalny: wskaźnik rysowany na tym urządzeniu od razu podąża za palcem; stuknij, aby kliknąć tam, gdzie wskazuje.\nDotyk wyłączony: ekran ignoruje dotyk, gdy grasz na kontrolerze. Przesuń wstecz lub naciśnij Wstecz, aby otworzyć Centrum sterowania.</string>
+    <string name="summary_low_latency_decoding">Włącz tryby dekodera o niskim opóźnieniu systemu Android i układu SoC, aby zminimalizować lag. Wyłączaj tylko przy diagnostyce problemów z obrazem.</string>
+    <string name="settings_touch_mode_help">Touchpad: przeciągnij, aby przesunąć kursor, dotknij, aby kliknąć.\nTouchpad (gesty jak w touchpadzie): dodaje dotknięcie z przeciągnięciem, przewijanie dwoma palcami i bezwładność.\nMysz bezpośrednia: klika w miejscu dotknięcia.\nWielodotyk: wysyła natywne wejście dotykowe (bez obsługi działa jak Mysz bezpośrednia).\nKursor lokalny: rysuje lokalny wskaźnik podążający za palcem; dotknij, aby kliknąć.\nDotyk wyłączony: ignoruje dotyk podczas gry z kontrolerem.</string>
     <string name="resolution_screen">Rozmiar ekranu (%1$s)</string>
     <string name="resolution_screen_cutout">Rozmiar ekranu z pominięciem wycięcia aparatu (%1$s)</string>
     <string name="resolution_screen_portrait">Rozmiar ekranu, pionowo (%1$s)</string>

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">Повідомляти ПК про мережу цього пристрою</string>
-    <string name="summary_tell_host_network">Повідомляє ПК, коли пристрій підключений через Wi-Fi і яка швидкість його дротового порту, щоб він налаштував потік з першого кадру. Залиште ввімкненим; вимикайте лише для порівняння.</string>
+    <string name="title_tell_host_network">Повідомляти ПК тип мережі</string>
+    <string name="summary_tell_host_network">Передавати ПК стан Wi-Fi і швидкість LAN, щоб темп пакетів підлаштовувався одразу. Вимикайте лише для діагностики.</string>
 </resources>

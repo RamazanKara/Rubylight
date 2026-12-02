@@ -28,14 +28,14 @@
       {#if offered.rtx_hdr}
         <Toggle
           label="Use RTX HDR for this app"
-          hint="Turns the app’s SDR picture into HDR when a device streams in HDR, and adds GPU work to every frame while it runs."
+          hint="Converts SDR games to HDR when streaming in HDR (adds GPU load on every frame)."
           bind:checked={() => draft.flag('rtx-hdr'), (value) => draft.setFlag('rtx-hdr', value)}
         />
         <div class="numbers">
-          <NumberField {draft} key="rtx-hdr-sdr-brightness" label="SDR brightness" hint="Raises the brightness of the SDR picture, 0 to 100; 0 leaves it unchanged. Raise it if the picture looks too dark." placeholder="Host setting" />
-          <NumberField {draft} key="rtx-hdr-contrast" label="Contrast" hint="−100 to 100; 0 is neutral." placeholder="Host setting" />
-          <NumberField {draft} key="rtx-hdr-saturation" label="Saturation" hint="Color saturation, −100 to 100; 0 is neutral." placeholder="Host setting" />
-          <NumberField {draft} key="rtx-hdr-middle-gray" label="Middle gray" hint="Mid-tone brightness, 10 to 100; higher is brighter." placeholder="Host setting" />
+          <NumberField {draft} key="rtx-hdr-sdr-brightness" label="SDR brightness" hint="Boosts SDR brightness (0 to 100; 0 is unchanged)." placeholder="Host setting" />
+          <NumberField {draft} key="rtx-hdr-contrast" label="Contrast" hint="−100 to 100 (0 is neutral)." placeholder="Host setting" />
+          <NumberField {draft} key="rtx-hdr-saturation" label="Saturation" hint="Color saturation, −100 to 100 (0 is neutral)." placeholder="Host setting" />
+          <NumberField {draft} key="rtx-hdr-middle-gray" label="Middle gray" hint="Mid-tone brightness, 10 to 100 (higher is brighter)." placeholder="Host setting" />
         </div>
       {:else}
         <Banner tone="danger" title="RTX HDR is unavailable on this PC">
@@ -47,7 +47,7 @@
     <section aria-labelledby="{uid}-video">
       <h3 id="{uid}-video">RTX Video enhancement</h3>
       {#if offered.rtx_video}
-        <Field label="RTX Video enhancement" id="{uid}-video-on" hint="Cleans up and sharpens the picture before it is encoded, and adds GPU work to every frame while it runs.">
+        <Field label="RTX Video enhancement" id="{uid}-video-on" hint="Sharpens and cleans up the stream picture before encoding (adds GPU load on every frame).">
           <select
             id="{uid}-video-on"
             class="select"

@@ -501,14 +501,23 @@ impl Gamepads {
             motion_type::GYRO => (SDL_SENSOR_GYRO, 1usize, "gyro"),
             _ => return,
         };
-        for pad in self
+        let pad_indices: Vec<usize> = self
             .pads
-            .iter_mut()
-            .filter(|pad| u16::from(pad.sent_as) == index)
-        {
-            let on = rate_hz != 0 && pad.exposes_motion();
+            .iter()
+            .enumerate()
+            .filter_map(|(i, pad)| (u16::from(pad.sent_as) == index).then_some(i))
+            .collect();
+        for idx in pad_indices {
+            let on = rate_hz != 0 && self.pads[idx].accepts_motion_request();
             let wanted_rate = if on { rate_hz } else { 0 };
+            if on && self.pads[idx].deck_imu.is_none() {
+                let _ = self.attach_deck_imu_on_demand(idx);
+            }
+            let pad = &mut self.pads[idx];
             if let Some(deck_imu) = &mut pad.deck_imu {
+                if on {
+                    deck_imu.set_host_requested(true);
+                }
                 deck_imu.set_rate(kind, wanted_rate, input);
                 pad.motion_rates[slot].set(wanted_rate);
                 continue;
@@ -557,6 +566,11 @@ impl Gamepads {
             pad.bt_audio = None;
             if let Some(deck_imu) = &mut pad.deck_imu {
                 deck_imu.stop();
+                if deck_imu.is_host_requested()
+                    && !super::steam_deck_imu::wants_steam_deck_motion(pad.mapping.connect_as)
+                {
+                    pad.deck_imu = None;
+                }
             }
             // SAFETY: open gamepads.
             unsafe {
@@ -663,13 +677,26 @@ fn pad_host_buttons(buttons: u32, controller_identity: bool) -> u32 {
 }
 
 pub(super) fn send_state(pad: &Pad, mask: u16, queue: &mut InputQueue) {
+    let deck_extra = pad
+        .deck_imu
+        .as_ref()
+        .map_or(0, |imu| imu.extra_buttons());
+    send_state_with_extra(pad, deck_extra, mask, queue);
+}
+
+pub(super) fn send_state_with_extra(
+    pad: &Pad,
+    deck_extra: u32,
+    mask: u16,
+    queue: &mut InputQueue,
+) {
     if pad.refused {
         return;
     }
     let report = if pad.mouse.active {
         Report::default()
     } else {
-        pad.report()
+        pad.report_with_extra(deck_extra)
     };
     let _ = queue.send_controller(
         u16::from(pad.sent_as),
@@ -724,10 +751,10 @@ pub(super) fn describe(pad: &Pad) -> (u8, u32, u16) {
             caps |= capability::RGB_LED;
         }
         let touchpads = SDL_GetNumGamepadTouchpads(pad.handle);
-        if touchpads > 0 {
+        if touchpads > 0 || (pad.has_deck_imu() && pad.mapping.connect_as == CTYPE_PS) {
             caps |= capability::TOUCHPAD;
         }
-        if touchpads > 1 {
+        if touchpads > 1 || (pad.has_deck_imu() && pad.mapping.connect_as == CTYPE_PS) {
             caps |= capability::DUAL_TOUCHPAD;
         }
         if pad.exposes_motion() {
@@ -938,6 +965,79 @@ mod tests {
             assert!(pads.pads[0].has_deck_imu(), "device path kept across stream reset");
             assert_eq!(pads.pads[0].motion_rates[0].get(), 0);
             assert_eq!(pads.pads[0].motion_rates[1].get(), 0);
+
+            pads.close_all();
+            SDL_DetachVirtualJoystick(id);
+            SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+        }
+    }
+
+    #[test]
+    fn native_steam_deck_with_sdl_sensors_exposes_motion_under_automatic() {
+        let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+        // SAFETY: SDL calls on this test's thread; descriptors outlive attach.
+        unsafe {
+            assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+            let sensors = [
+                SDL_VirtualJoystickSensorDesc {
+                    r#type: SDL_SENSOR_ACCEL,
+                    rate: 250.0,
+                },
+                SDL_VirtualJoystickSensorDesc {
+                    r#type: SDL_SENSOR_GYRO,
+                    rate: 250.0,
+                },
+            ];
+            let touchpads = [
+                SDL_VirtualJoystickTouchpadDesc {
+                    nfingers: 1,
+                    ..Default::default()
+                },
+                SDL_VirtualJoystickTouchpadDesc {
+                    nfingers: 1,
+                    ..Default::default()
+                },
+            ];
+            let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+            desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+            desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+            desc.vendor_id = 0x28de;
+            desc.product_id = 0x1205;
+            desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+            desc.ntouchpads = touchpads.len() as u16;
+            desc.touchpads = touchpads.as_ptr();
+            desc.nsensors = sensors.len() as u16;
+            desc.sensors = sensors.as_ptr();
+            desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+            desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+            desc.name = c"Steam Deck Controller".as_ptr();
+            let id = SDL_AttachVirtualJoystick(&desc);
+            assert!(id.0 != 0, "{}", crate::sdl::error());
+
+            let mut pads = Gamepads::default();
+            pads.configure(&Settings::default());
+            pads.added(id).unwrap();
+
+            // Physical Steam Deck (`28de:1205`) opened directly via SDL3 advertises Steam type,
+            // dual touchpads, and motion sensors under Automatic (`CTYPE_UNKNOWN`).
+            let motion_caps = capability::ACCEL | capability::GYRO;
+            let touch_caps = capability::TOUCHPAD | capability::DUAL_TOUCHPAD;
+            let (kind, _, caps) = describe(&pads.pads[0]);
+            assert_eq!(kind, rubylight_protocol::steam_controller::LI_CTYPE_STEAM);
+            assert_eq!(caps & motion_caps, motion_caps);
+            assert_eq!(caps & touch_caps, touch_caps);
+            assert!(pads.pads[0].exposes_motion());
+
+            // Explicit Xbox pin still suppresses motion and touchpads.
+            let key = pads.pads[0].key.clone();
+            pads.apply_pad_mapping(
+                &key,
+                &Mapping { connect_as: CTYPE_XBOX, ..Mapping::default() },
+            );
+            let (_, _, xbox_caps) = describe(&pads.pads[0]);
+            assert_eq!(xbox_caps & (motion_caps | touch_caps), 0);
+            assert!(!pads.pads[0].exposes_motion());
 
             pads.close_all();
             SDL_DetachVirtualJoystick(id);

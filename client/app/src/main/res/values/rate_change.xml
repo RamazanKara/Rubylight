@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">Loss-based bitrate stopped for this stream: a change could not be sent to the PC.</string>
     <string name="stream_rate_change_no_answer">The PC did not answer the change.</string>
     <string name="stream_rate_change_auto_no_answer">Loss-based bitrate stopped for this stream: the PC did not answer a change.</string>
-    <string name="summary_rate_change_bitrate">Turns the bitrate down as soon as frames go missing and back up after clean seconds, in place of “Lower bitrate when the network is busy”. Needs PC support.</string>
+    <string name="summary_rate_change_bitrate">Lowers bitrate as soon as frames drop and raises it once the network clears, replacing Adaptive bitrate. Requires PC support.</string>
 </resources>

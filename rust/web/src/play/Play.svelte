@@ -114,6 +114,13 @@
   const footHints = $derived(hintContext !== null && hints(source, hintContext).length > 0);
   /** Touch and mouse get no hint, so the handle shows itself for a moment instead. */
   const pointing = $derived(source === 'touch' || source === 'mouse');
+  /** Keep the CSS cursor and floating overlay strictly mutually exclusive so keystrokes never show both. */
+  const showCssCursor = $derived(
+    phase === 'stream' && !menu && surfaceFocused && Boolean(cursorCss) && (source === 'mouse' || source === 'keyboard'),
+  );
+  const showOverlayCursor = $derived(
+    Boolean(overlayCursor) && phase === 'stream' && !menu && !showCssCursor && source !== 'mouse',
+  );
 
   const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -226,6 +233,7 @@
     host = opened.gatewayName;
     opened.onended = (reason, closed) => ended(opened, reason, closed);
     opened.oncursor = (data) => cursor.apply(data);
+    opened.onmuted = () => (muted = true);
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     options = streamOptions(opened.capabilities, receivable);
     choice = defaultChoice(options, await hardwareCodecs(receivable), savedChoice());
@@ -286,11 +294,11 @@
     if (stream && playingApp) {
       const keepFullscreen = Boolean(document.fullscreenElement);
       stream.disconnect();
-      await start(playingApp, keepFullscreen);
+      await start(playingApp, keepFullscreen, !muted);
     }
   }
 
-  async function start(app: AppEntry, fullscreen = true) {
+  async function start(app: AppEntry, fullscreen = true, gesture = false) {
     if (!stream || !choice || !video) return;
     libraryRun++;
     const current = (attempt = {});
@@ -308,7 +316,7 @@
     phase = 'starting';
     // Sound needs a key press or click on the page first; a pad press is none.
     const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
-    muted = activation ? !activation.hasBeenActive : false;
+    muted = activation ? !activation.hasBeenActive : !gesture;
     video.muted = muted;
     // Full screen needs that too; without it the picture still fills the page.
     if (fullscreen) enterFullscreen();
@@ -334,7 +342,7 @@
   }
 
   function leaveFullscreen() {
-    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
   }
 
   /** Full screen, with Escape kept for the game where the browser can (it opens the dock when held). */
@@ -486,8 +494,8 @@
       context = here;
       pad.poll(pads, now);
     } else if (live && stream && !menu) {
-      if (phase === 'stream') stream.pollPads(pads, now);
-      const select = pads.some((p) => p?.buttons[8]?.pressed);
+      if (phase === 'stream') stream.pollPads(pads, now, document.hidden);
+      const select = !document.hidden && pads.some((p) => p?.buttons[8]?.pressed);
       if (padHold.update(select, now) || keyHold.update(backKey, now)) void openMenu();
     } else {
       if (live) stream?.pollPads(pads, now, true);
@@ -572,6 +580,7 @@
   function blurred() {
     surfaceFocused = false;
     stream?.releaseAll();
+    if (phase === 'stream') stream?.pollPads(navigator.getGamepads?.() ?? [], performance.now(), true);
     buttons = 0;
     backKey = false;
   }
@@ -607,6 +616,9 @@
     fullscreen = !!document.fullscreenElement;
     syncCursor();
   }}
+  onvisibilitychange={() => {
+    if (document.hidden) blurred();
+  }}
 />
 
 <main class="media-plane" class:live class:hinted={footHints} bind:this={page}>
@@ -633,7 +645,7 @@
     {:else if phase === 'pair'}
       <PlayPairCard {pin} {name} error={pairError} onretry={pair} />
     {:else if phase === 'library'}
-      <PlayLibrary {apps} {covers} {loading} onstart={start} />
+      <PlayLibrary {apps} {covers} {loading} onstart={(app, gesture) => start(app, true, gesture)} />
     {:else if phase === 'error'}
       <PlayErrorCard {message} onretry={connect} />
     {/if}
@@ -651,7 +663,7 @@
       tabindex="0"
       role="application"
       aria-label="Game picture"
-      style:cursor={phase === 'stream' && !menu && surfaceFocused && cursorCss ? cursorCss : null}
+      style:cursor={showCssCursor ? cursorCss : null}
       onfocus={() => (surfaceFocused = true)}
       onkeydown={(event) => key(event, true)}
       onkeyup={(event) => key(event, false)}
@@ -664,7 +676,7 @@
       onblur={blurred}
     >
       <video id="play-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
-      {#if overlayCursor && phase === 'stream' && !menu && source !== 'mouse'}
+      {#if showOverlayCursor && overlayCursor}
         <img
           class="remote-cursor"
           src={overlayCursor.url}

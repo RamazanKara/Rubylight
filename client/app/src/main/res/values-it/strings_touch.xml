@@ -3,15 +3,15 @@
     <string name="stream_touch_off_help">Il touch è disattivato. Scorri indietro o premi Indietro per il Centro di controllo.</string>
     <string name="title_local_cursor_speed">Velocità del cursore locale</string>
     <string name="title_trackpad_acceleration">Accelerazione del trackpad</string>
-    <string name="summary_trackpad_acceleration">I movimenti lenti del dito mirano con precisione e gli scorrimenti rapidi arrivano più lontano. Lasciala attiva a meno che tu non preferisca che il puntatore segua il dito uno a uno; Trackpad e Cursore locale la applicano dal prossimo stream.</string>
+    <string name="summary_trackpad_acceleration">I gesti lenti mirano con precisione, quelli veloci coprono più distanza. Disattiva per movimento 1:1; si applica al prossimo stream.</string>
     <string-array name="trackpad_acceleration_curve_names">
         <item>@string/settings_choice_off</item>
         <item>Leggera</item>
         <item>Media</item>
         <item>Forte</item>
     </string-array>
-    <string name="title_trackpad_momentum">Scivolamento dopo uno scatto</string>
-    <string name="summary_trackpad_momentum">Dopo uno scatto rapido il puntatore continua a muoversi e rallenta; toccando lo schermo si ferma subito. Modalità touch Trackpad e Cursore locale.</string>
+    <string name="title_trackpad_momentum">Inerzia di scorrimento del trackpad</string>
+    <string name="summary_trackpad_momentum">Lascia scorrere brevemente il cursore dopo un gesto rapido; tocca di nuovo per fermarlo subito. Vale per Trackpad e Cursore locale.</string>
     <string-array name="trackpad_momentum_glide_names">
         <item>@string/settings_choice_off</item>
         <item>Corta</item>
@@ -19,7 +19,7 @@
         <item>Lunga</item>
     </string-array>
     <string name="title_trackpad_area">Area del trackpad</string>
-    <string name="summary_trackpad_area">La parte dello schermo in cui possono iniziare i gesti di Trackpad e Cursore locale; i tocchi che iniziano altrove vengono ignorati. Scegli una metà per poggiare un pollice sull’altro lato.</string>
+    <string name="summary_trackpad_area">Area dello schermo che risponde ai gesti di Trackpad e Cursore locale. Scegli una metà per appoggiare liberamente l’altro pollice.</string>
     <string-array name="trackpad_area_names">
         <item>Schermo intero</item>
         <item>Metà destra</item>
@@ -28,7 +28,7 @@
         <item>Metà superiore</item>
     </string-array>
     <string name="title_three_finger_tap">Tocco con tre dita</string>
-    <string name="summary_three_finger_tap">Cosa fa un tocco rapido con tre dita. «Tastiera di sistema» è quella di Android; «Tastiera PC» ha i tasti F, Ctrl e Win; «Tastiera e mouse» è un pannello con tasti e un trackpad.</string>
+    <string name="summary_three_finger_tap">Azione per un tocco rapido con tre dita: Tastiera Android, Tastiera PC (con tasti F/Ctrl/Win), Pannello tastiera e mouse, Clic centrale o Disattivato.</string>
     <string-array name="three_finger_tap_names">
         <item>@string/desktop_controls_system_keyboard</item>
         <item>Clic centrale</item>
@@ -38,11 +38,11 @@
     </string-array>
     <string name="stream_cursor_shape_rejected">Nightjar non può disegnare la forma del cursore del PC e mostra la freccia predefinita.</string>
     <string name="title_four_finger_tap">Tocco con quattro dita</string>
-    <string name="summary_four_finger_tap">Cosa fa un tocco rapido con quattro dita. «Tastiera di sistema» è quella di Android; «Tastiera PC» ha i tasti F, Ctrl e Win; «Tastiera e mouse» è un pannello con tasti e un trackpad.</string>
-    <string name="title_multi_touch_finger_taps">Tocchi con più dita in Multi-touch</string>
-    <string name="title_finger_tap_on_cancel">Tocchi annullati dal sistema</string>
-    <string name="summary_finger_tap_on_cancel">I tocchi con tre e quattro dita che il sistema annulla, come su alcuni telefoni Oppo e ColorOS, eseguono comunque la loro azione se le dita sono atterrate insieme e sono rimaste ferme; da Android 13 in poi contano solo gli annullamenti che il sistema segnala come propri, su Android 12 e precedenti qualsiasi annullamento in quell’intervallo. Attivalo solo se i tocchi con tre o quattro dita non fanno nulla quando le dita sono vicine.</string>
-    <string name="summary_multi_touch_finger_taps">Nella modalità Multi-touch, i tocchi con tre e quattro dita eseguono le loro azioni e non arrivano più al PC come tocchi. Lascialo disattivato se qualcosa sul PC usa quei tocchi.</string>
+    <string name="summary_four_finger_tap">Azione per un tocco rapido con quattro dita: Tastiera Android, Tastiera PC (con tasti F/Ctrl/Win), Pannello tastiera e mouse, Clic centrale o Disattivato.</string>
+    <string name="title_multi_touch_finger_taps">Tocchi con dita in modalità Multi-touch</string>
+    <string name="title_finger_tap_on_cancel">Recupera tocchi multi-dito annullati</string>
+    <string name="summary_finger_tap_on_cancel">Esegue comunque le azioni a tre e quattro dita se Android annulla il gesto in anticipo. Attiva solo se questi tocchi non vengono rilevati.</string>
+    <string name="summary_multi_touch_finger_taps">Attiva le scorciatoie a tre e quattro dita in modalità Multi-touch invece di inviare quei tocchi al PC.</string>
     <string name="title_pinch_to_zoom">Pizzica per ingrandire</string>
-    <string name="summary_pinch_to_zoom">Pizzica con due dita sullo streaming per ingrandire e spostare l’immagine in qualsiasi momento quando la modalità touch è attiva. Lascia disattivata questa opzione per limitare i gesti a due dita allo scorrimento del touchpad o attiva temporaneamente Zoom dal Centro di controllo.</string>
+    <string name="summary_pinch_to_zoom">Pizzica con due dita per ingrandire e spostare lo stream in modalità Touch. Lascia disattivato per riservare i gesti a due dita allo scorrimento.</string>
 </resources>

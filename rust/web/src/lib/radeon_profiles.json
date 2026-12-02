@@ -6,7 +6,7 @@
     {
       "id": "competitive",
       "label": "Competitive",
-      "description": "Turns the driver's latency reduction on while the game runs, Radeon Anti-Lag or NVIDIA Low Latency Mode at Ultra, to cut the time between your input and the frame it produces.",
+      "description": "Enables driver latency reduction (Radeon Anti-Lag or NVIDIA Low Latency Ultra) while the game runs.",
       "settings": [
         { "id": "anti_lag.enabled", "value": true },
         { "id": "nvidia_low_latency.mode", "value": "ultra" }
@@ -15,7 +15,7 @@
     {
       "id": "smoothness",
       "label": "Smoothness",
-      "description": "Caps the game's frame rate at the stream's, so the game does not render frames the stream drops and its frames arrive evenly.",
+      "description": "Caps the game frame rate to the stream rate for even frame pacing.",
       "settings": [
         { "id": "frame_rate_target.enabled", "value": true },
         { "id": "frame_rate_target.fps", "value": "$stream_fps" },
@@ -25,7 +25,7 @@
     {
       "id": "quality",
       "label": "Quality",
-      "description": "Turns anisotropic filtering on. On Radeon the driver also enhances the game's own anti-aliasing; on NVIDIA it filters at 16x with high-quality texture filtering. Costs GPU time, so it suits games that run well under the stream's frame rate target.",
+      "description": "Enables anisotropic filtering (plus driver anti-aliasing enhancement on Radeon or 16x high-quality filtering on NVIDIA). Adds GPU load.",
       "settings": [
         { "id": "anisotropic_filtering.enabled", "value": true },
         { "id": "anti_aliasing.mode", "value": "enhance_app_settings" },

@@ -31,6 +31,7 @@ pub(super) unsafe fn surface_id(pixel_buffer: *mut c_void) -> Option<u32> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CacheKey {
     pub renderer: usize,
+    pub decoder_generation: u64,
     pub format: u32,
     pub width: i32,
     pub height: i32,
@@ -60,7 +61,10 @@ impl TextureCache {
     }
 
     pub(super) fn matches(&self, key: CacheKey, current_texture: *mut SDL_Texture) -> bool {
-        self.key == key && self.active.is_some_and(|(_, texture)| texture == current_texture)
+        self.key == key
+            && self
+                .active
+                .is_some_and(|(_, texture)| texture == current_texture)
     }
 
     /// Promotes a cached texture for `id` to active without creating or destroying any texture.
@@ -70,7 +74,10 @@ impl TextureCache {
         {
             return Some(texture);
         }
-        let pos = self.idle.iter().position(|(cached_id, _)| *cached_id == id)?;
+        let pos = self
+            .idle
+            .iter()
+            .position(|(cached_id, _)| *cached_id == id)?;
         let entry = self.idle.remove(pos);
         if let Some(previous) = self.active.replace(entry) {
             self.idle.push(previous);

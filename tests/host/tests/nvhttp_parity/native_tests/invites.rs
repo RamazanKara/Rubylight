@@ -268,6 +268,36 @@ async fn an_invited_device_only_joins_the_game_being_played_and_the_player_lets_
 }
 
 #[tokio::test]
+async fn an_invited_device_joins_immediately_when_guest_join_is_allow() {
+    let s = Setup::new();
+    s.host()
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("guest_join".into(), "allow".into());
+    let created = console_invite(&s.f, Some(Permission::Controller));
+    let (_, result) = redeem(&s.f, &created.link, "Friend").await;
+    result.unwrap();
+    let friend = paired(&s.f, "Friend").unwrap();
+
+    // Still refuses when no game runs.
+    assert_eq!(
+        join(s.host(), &friend, true, true).await.unwrap(),
+        Err(Refusal::InvitedJoinsOnly)
+    );
+    let _owner = s.streaming();
+    // With `guest_join = allow`, the invited device joins at once with its invite's permission.
+    assert_eq!(
+        join(s.host(), &friend, true, true).await.unwrap().unwrap(),
+        Gate::Guest {
+            id: 1,
+            permission: Permission::Controller,
+        }
+    );
+}
+
+#[tokio::test]
 async fn an_invited_device_gets_its_internet_details_until_its_time_ends_and_then_goes() {
     let f = Fixture::new();
     f.client(ALL);

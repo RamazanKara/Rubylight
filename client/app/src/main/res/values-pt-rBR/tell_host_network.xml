@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">Informar o PC sobre a rede deste dispositivo</string>
-    <string name="summary_tell_host_network">Informa ao PC quando este dispositivo está no Wi-Fi e qual a velocidade da porta com fio, para ele ajustar o stream desde o primeiro quadro. Deixe ativado; desative só para comparar.</string>
+    <string name="title_tell_host_network">Informar tipo de rede ao PC</string>
+    <string name="summary_tell_host_network">Compartilha o status do Wi-Fi e a velocidade da LAN com o PC para ajustar o ritmo de pacotes na hora. Desative apenas para diagnóstico.</string>
 </resources>

@@ -175,7 +175,7 @@ fn rtx_hdrs_luminance_is_parsed_with_the_choice_and_follows_the_revision() {
         true,
         &config,
     ));
-    assert_eq!(enhancer.luminance(), Some((120., 1.)));
+    assert_eq!(enhancer.luminance(), Some((120., 1.2)));
     // A later revision changed the SDR white; the next parse carries it.
     config
         .values
@@ -189,7 +189,7 @@ fn rtx_hdrs_luminance_is_parsed_with_the_choice_and_follows_the_revision() {
         true,
         &config,
     ));
-    assert_eq!(enhancer.luminance(), Some((140., 1.)));
+    assert_eq!(enhancer.luminance(), Some((140., 1.4)));
 }
 
 /// RTX HDR converts an SDR picture for an HDR stream. The stream then

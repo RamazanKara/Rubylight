@@ -3,7 +3,7 @@
     <!-- Named profiles (Settings → Video → Profiles) -->
     <string name="profiles_title">Profiller</string>
     <string name="profiles_subtitle">Profil</string>
-    <string name="profiles_summary_none">Yok: yayınlar ana ayarları kullanır</string>
+    <string name="profiles_summary_none">Yok (ana ayarlar kullanılıyor)</string>
     <string name="profiles_summary_in_use">Kullanılan: %1$s</string>
     <string name="profiles_summary_auto">Yayın başlarken ağa göre seçilir</string>
     <string name="profiles_section_list">Profilleriniz</string>
@@ -61,13 +61,13 @@
     <string name="profiles_location_continue">Devam</string>
     <string name="profiles_location_denied">Konum erişimi yok: her Wi-Fi diğer Wi-Fi sayılır. Daha sonra Android’in uygulama ayarlarından izin verebilirsiniz.</string>
     <string name="profiles_wifi_unreadable">Wi-Fi adı okunamıyor. Bu cihazın Wi-Fi’a bağlı ve konumun açık olduğunu kontrol edin veya adı yazın.</string>
-    <string name="profiles_order">Yayın başlarken her değer, onu ayarlayan ilk kaynaktan alınır: bu oyun, bu bilgisayar, profil ve son olarak ana ayarlar. Mobil veride bit hızı ardından “Mobil veride bit hızı” ile sınırlanır. Değişiklikler hiçbir zaman zaten çalışan bir yayına uygulanmaz.</string>
+    <string name="profiles_order">Ayarlar şu sırayla uygulanır: oyun, bilgisayar, profil ve ardından ana ayarlar. Mobil veride bit hızını Mobil veri bit hızı sınırı kısıtlar. Değişiklikler sonraki yayında geçerli olur.</string>
     <string name="profiles_order_no_mobile">Yayın başlarken her değer, onu ayarlayan ilk kaynaktan alınır: bu oyun, bu bilgisayar, profil ve son olarak ana ayarlar. Değişiklikler hiçbir zaman zaten çalışan bir yayına uygulanmaz.</string>
     <string name="profiles_privacy">Ev Wi-Fi adları bu cihazda kalır; hiçbir zaman gönderilmez veya günlüğe kaydedilmez.</string>
 
     <!-- Bitrate on mobile data (Settings → Video) -->
-    <string name="title_mobile_bitrate">Mobil veride bit hızı</string>
-    <string name="summary_mobile_bitrate">Yayının mobil veride veya telefon hotspot’u gibi sınırlı bir ağda kullandığı en yüksek bit hızı: daha az veri, daha yumuşak görüntü. “Kapalı”, her ağda aynı bit hızını kullanır.</string>
+    <string name="title_mobile_bitrate">Mobil veri bit hızı sınırı</string>
+    <string name="summary_mobile_bitrate">Veri tasarrufu için mobil veride veya tarifeli erişim noktalarında kullanılan en yüksek bit hızı. Kapalı, tüm ağlarda normal bit hızınızı kullanır.</string>
     <string name="mobile_bitrate_off">Kapalı</string>
 
     <!-- Stream values of a profile or a game (the PC settings screen in another mode) -->

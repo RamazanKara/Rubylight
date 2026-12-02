@@ -774,23 +774,45 @@ fn select_acquire_sink_ignores_virtual_sink_when_host_audio_enabled() -> Result<
         ep("{virt}", "Steam Streaming Speakers", false, true),
     ];
 
+    let none: [Option<String>; 3] = Default::default();
     // Global virtual_sink set, host_audio = true, no audio_sink -> PC default speakers, managed_virtual = false.
     let cfg = Config::parse("virtual_sink = Steam Streaming Speakers\n")?;
-    let (selected, _default, managed_virtual) = select_acquire_sink(&endpoints, &cfg, true, false)?;
+    let (selected, _default, managed_virtual) =
+        select_acquire_sink(&endpoints, &cfg, true, false, &none)?;
     assert_eq!(selected.id, "{phys}");
     assert!(!managed_virtual);
 
     // Global virtual_sink set + audio_sink set, host_audio = true -> audio_sink (PC AVR), managed_virtual = false.
     let cfg = Config::parse("virtual_sink = Steam Streaming Speakers\naudio_sink = HDMI AVR\n")?;
-    let (selected, _default, managed_virtual) = select_acquire_sink(&endpoints, &cfg, true, false)?;
+    let (selected, _default, managed_virtual) =
+        select_acquire_sink(&endpoints, &cfg, true, false, &none)?;
     assert_eq!(selected.id, "{avr}");
     assert!(!managed_virtual);
 
     // Same config with host_audio = false -> virtual_sink, managed_virtual = true.
     let (selected, _default, managed_virtual) =
-        select_acquire_sink(&endpoints, &cfg, false, false)?;
+        select_acquire_sink(&endpoints, &cfg, false, false, &none)?;
     assert_eq!(selected.id, "{virt}");
     assert!(managed_virtual);
+
+    // host_audio = true when Windows default was left on Steam Streaming Speakers ->
+    // pick the saved pre-stream physical speaker (or any physical speaker), not the silent virtual sink.
+    let stuck_endpoints = [
+        ep("{phys}", "PC Speakers", false, false),
+        ep("{avr}", "HDMI AVR", false, false),
+        ep("{virt}", "Steam Streaming Speakers", true, true),
+    ];
+    let cfg = Config::parse("virtual_sink = Steam Streaming Speakers\n")?;
+    let before = [Some("{avr}".into()), None, None];
+    let (selected, _default, managed_virtual) =
+        select_acquire_sink(&stuck_endpoints, &cfg, true, false, &before)?;
+    assert_eq!(selected.id, "{avr}");
+    assert!(!managed_virtual);
+
+    let (selected, _default, managed_virtual) =
+        select_acquire_sink(&stuck_endpoints, &cfg, true, false, &none)?;
+    assert_eq!(selected.id, "{phys}");
+    assert!(!managed_virtual);
 
     // host_audio = true also allows audio_sink_capture_only even when global virtual_sink is set.
     let capture_only_cfg = Config::parse(

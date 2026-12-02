@@ -32,6 +32,7 @@ public class PairingLinkTest {
     public void readsTheLinkTheHostWrites() {
         PairingLink link = PairingLink.parse("  " + GOOD + "\n");
         assertNotNull(link);
+        assertEquals(GOOD, link.text);
         assertEquals("192.168.4.2", link.host);
         assertEquals(47989, link.port);
         assertEquals("4821", link.otp);
@@ -40,6 +41,10 @@ public class PairingLinkTest {
         assertEquals("Wohnzimmer-PC ä", link.name);
         assertArrayEquals(HexFormat.of().parseHex(FP), link.certSha256());
         assertTrue(PairingLink.looksLikeLink(GOOD));
+
+        PairingLink fromChat = PairingLink.parse("Here is my link: " + GOOD + " valid for 5m");
+        assertNotNull(fromChat);
+        assertEquals(GOOD, fromChat.text);
 
         PairingLink v6 = PairingLink.parse("rubylight://pair?v=1&host=%5Bfe80%3A%3A1%2525eth0%5D&port=00080&otp=1"
                 + "&fp=" + FP.toUpperCase() + "&name=%CF%80%20%2F%20100%25");

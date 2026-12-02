@@ -192,7 +192,7 @@ pub fn packed_modes_that_fit(modes: u8, coded: (u32, u32), order: &[PackedDecode
 pub fn packed_too_large(from: u8, to: u8, coded: (u32, u32), max: (u32, u32)) -> (String, Option<String>) {
     let (coded, max) = (format!("{}x{}", coded.0, coded.1), format!("{}x{}", max.0, max.1));
     let line = format!("full chroma: the packed {coded} picture is larger than the decoder's {max}, packed modes {from:#x} -> {to:#x}");
-    let toast = (to == 0).then(|| crate::strings::trf("Sharper colored text needs a {0} picture, larger than this decoder’s {1}, so the stream is 4:2:0. A lower resolution keeps sharper colored text.", &[&coded, &max]));
+    let toast = (to == 0).then(|| crate::strings::trf("4:4:4 full color needs a {0} frame, larger than this decoder’s {1}, so the stream uses 4:2:0. Lower the resolution to keep 4:4:4 full color.", &[&coded, &max]));
     (line, toast)
 }
 

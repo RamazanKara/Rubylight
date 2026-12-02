@@ -113,8 +113,19 @@ impl Congestion {
         LOSS_HIGH.max(FEC_ABSORBS * parity)
     }
 
+    /// Loss below this share lets `loss_bps` recover: at least [`LOSS_LOW`],
+    /// and up to half of [`Self::loss_threshold`] so FEC-repaired background
+    /// loss does not permanently trap the bitrate after a burst.
+    fn loss_recovery_threshold(&self) -> f64 {
+        LOSS_LOW.max(0.5 * self.loss_threshold())
+    }
+
     fn loss_rate(&mut self, now_us: u64, dt: f64, before: u64, rtt_us: u64) {
         let Some(loss) = self.loss() else {
+            if self.losses_packets_sum > 0 && self.losses_lost_sum == 0 {
+                self.loss_bps = (self.loss_bps * (1. + MULTIPLICATIVE_INCREASE).powf(dt))
+                    .min(self.max_bps as f64);
+            }
             return;
         };
         if loss > self.loss_threshold() {
@@ -134,7 +145,7 @@ impl Congestion {
                 self.counters.loss_cuts += 1;
                 self.note(ChangeKind::Loss, before, self.target_bps(), 0, loss);
             }
-        } else if loss < LOSS_LOW {
+        } else if loss < self.loss_recovery_threshold() {
             self.loss_bps =
                 (self.loss_bps * (1. + MULTIPLICATIVE_INCREASE).powf(dt)).min(self.max_bps as f64);
         }

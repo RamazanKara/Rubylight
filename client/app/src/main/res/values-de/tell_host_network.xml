@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">Dem PC das Netzwerk dieses Geräts mitteilen</string>
-    <string name="summary_tell_host_network">Teilt dem PC mit, wenn dieses Gerät im WLAN ist und wie schnell sein Kabelanschluss ist, damit er den Stream von Anfang an darauf abstimmt. Lass es an; schalte es nur zum Vergleichen aus.</string>
+    <string name="title_tell_host_network">Netzwerktyp an PC melden</string>
+    <string name="summary_tell_host_network">Teilt Wi-Fi-Status und Ethernet-Tempo dem PC mit, damit das Paket-Pacing sofort stimmt. Nur zur Fehlersuche ausschalten.</string>
 </resources>

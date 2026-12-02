@@ -55,6 +55,12 @@ pub fn metalfx_supported() -> bool {
     #[cfg(not(target_os = "macos"))]
     false
 }
+pub fn audio_playback_devices() -> Vec<String> {
+    pipeline::playback_device_names()
+}
+pub fn audio_recording_devices() -> Vec<String> {
+    microphone::recording_device_names()
+}
 pub mod frame_warp;
 pub mod frame_warp_v2;
 pub mod enhance;

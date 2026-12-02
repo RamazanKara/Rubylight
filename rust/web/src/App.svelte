@@ -144,6 +144,23 @@
       content?.focus({ preventScroll: true });
     });
   });
+  // Initial auth mounts the target page after the browser's first-load hash lookup ran;
+  // scroll to #hash once the signed-in page is in the DOM.
+  $effect(() => {
+    if (session.state !== 'signed-in' || bare) return;
+    void route.path;
+    const raw = typeof location === 'undefined' ? '' : location.hash.slice(1);
+    if (!raw) return;
+    void tick().then(() => {
+      let id = raw;
+      try {
+        id = decodeURIComponent(raw);
+      } catch {
+        // Keep the raw fragment when percent-decoding fails.
+      }
+      document.getElementById(id)?.scrollIntoView();
+    });
+  });
 </script>
 
 <svelte:window

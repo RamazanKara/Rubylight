@@ -76,6 +76,7 @@ pub struct Gamepads {
     mouse_emulation: bool,
     analog_scrolling: crate::config::AnalogScrolling,
     mouse_fixed_step: bool,
+    mouse_emulation_sensitivity: u32,
     touchpad_as_mouse: bool,
     disable_rumble: bool,
     rumble_feel: nightjar_policy::rumble::RumbleFeel,
@@ -114,6 +115,9 @@ pub struct Gamepads {
     /// Backoff state for failed Steam Deck `hidraw` IMU probes so repeated `assign_slots()` calls
     /// never rescan `/sys/class/hidraw` or stall in `/dev/hidraw*` `poll()`.
     deck_imu_probe: steam_deck_imu::DeckImuProbeBackoff,
+    /// Last live-sending state reported to direct Steam Deck hidraw readers so on-demand attaches
+    /// inherit it immediately instead of waiting a frame.
+    deck_imu_sending: bool,
     #[cfg(test)]
     assign_slots_calls: usize,
     /// Windows only: `SDL_INIT_GAMEPAD` temporarily shut down while a USB forwarding open/import
@@ -226,6 +230,7 @@ impl Gamepads {
         self.mouse_emulation = settings.controller_mouse;
         self.analog_scrolling = settings.analog_scrolling;
         self.mouse_fixed_step = settings.mouse_fixed_step;
+        self.mouse_emulation_sensitivity = settings.mouse_emulation_sensitivity;
         self.touchpad_as_mouse = settings.gamepad_touchpad_as_mouse;
         self.disable_rumble = settings.disable_rumble;
         self.rumble_feel = settings.rumble_feel;

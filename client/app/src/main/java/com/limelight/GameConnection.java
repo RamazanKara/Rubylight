@@ -622,6 +622,9 @@ final class GameConnection {
         game.appSurfaceFrameRateVote = null;
         game.videoOutput.updateCompositorHeartbeat();
         if (game.attemptedConnection && game.decoderRenderer != null) game.decoderRenderer.prepareForStop();
+        if (game.exiting) {
+            return;
+        }
         if (game.externalPresentation != null && !game.isFinishing() && !game.isDestroyed()) {
             game.videoOutput.returnVideoToDevice();
             return;

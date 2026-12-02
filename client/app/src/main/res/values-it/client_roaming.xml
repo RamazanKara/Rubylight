@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Continua lo stream quando la rete cambia</string>
+    <string name="title_client_roaming">Cambio rete senza interruzioni</string>
 </resources>

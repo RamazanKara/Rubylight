@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_rumble_feel">Vibration</string>
-    <string name="summary_list_rumble_feel">Fort rend les vibrations faibles assez marquées pour qu’un petit moteur les restitue ; Doux plafonne les vibrations fortes et adoucit les faibles. L’un comme l’autre modifie l’équilibre entre vibrations faibles et fortes voulu par le jeu : laissez Standard, sauf si les vibrations sont trop faibles ou trop brusques.</string>
+    <string name="summary_list_rumble_feel">Règle l’intensité des vibrations. Standard garde les vibrations d’origine du jeu ; Fort renforce les petits moteurs, Doux adoucit les vibrations brusques.</string>
     <string name="rumble_feel_standard">Standard</string>
     <string name="rumble_feel_strong">Fort</string>
     <string name="rumble_feel_subtle">Doux</string>

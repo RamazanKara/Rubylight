@@ -93,9 +93,31 @@ fn thread_desktop_name() -> Option<String> {
         .ok()
         .and_then(desktop_name)
 }
+fn is_secure_desktop_result(
+    opened: std::result::Result<Option<String>, windows::core::Error>,
+    interactive_session: bool,
+) -> bool {
+    match opened {
+        Ok(Some(name)) => !name.eq_ignore_ascii_case("default"),
+        Ok(None) => false,
+        Err(error) => {
+            interactive_session
+                && error.code() == windows::Win32::Foundation::ERROR_ACCESS_DENIED.to_hresult()
+        }
+    }
+}
 /// Whether Windows shows the lock screen, the sign-in screen or a UAC prompt.
 pub fn secure_desktop_shown() -> bool {
-    input_desktop_name().is_some_and(|name| !name.eq_ignore_ascii_case("default"))
+    // SAFETY: The opened desktop handle is used only while live and closed exactly once after querying its name.
+    let opened = unsafe {
+        OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS).map(|desktop| {
+            let name = desktop_name(desktop);
+            let _ = CloseDesktop(desktop);
+            name
+        })
+    };
+    let interactive_session = crate::process::current_session().is_ok_and(|session| session != 0);
+    is_secure_desktop_result(opened, interactive_session)
 }
 /// Whether Windows refused display configuration to the calling thread's
 /// desktop: SetDisplayConfig and QueryDisplayConfig answer ERROR_ACCESS_DENIED.
@@ -254,5 +276,25 @@ mod tests {
         }
         let borrowed = String::from("display");
         assert_eq!(on_input_desktop(|| borrowed.len()), 7);
+    }
+    #[test]
+    fn secure_desktop_treats_access_denied_as_secure_only_in_interactive_sessions() {
+        let access_denied = || {
+            windows::core::Error::from_hresult(
+                windows::Win32::Foundation::ERROR_ACCESS_DENIED.to_hresult(),
+            )
+        };
+        let other_error = || {
+            windows::core::Error::from_hresult(
+                windows::Win32::Foundation::ERROR_INVALID_HANDLE.to_hresult(),
+            )
+        };
+        assert!(!is_secure_desktop_result(Ok(Some("Default".into())), true));
+        assert!(is_secure_desktop_result(Ok(Some("Winlogon".into())), true));
+        assert!(is_secure_desktop_result(Ok(Some("Winlogon".into())), false));
+        assert!(!is_secure_desktop_result(Ok(None), true));
+        assert!(is_secure_desktop_result(Err(access_denied()), true));
+        assert!(!is_secure_desktop_result(Err(access_denied()), false));
+        assert!(!is_secure_desktop_result(Err(other_error()), true));
     }
 }

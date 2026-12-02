@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">ビットレートを下げる</string>
-    <string name="lower_bitrate_pc">PC に任せる</string>
-    <string name="lower_bitrate_lost">早めに下げる</string>
-    <string name="lower_bitrate_keep">下げない: ビットレートを維持</string>
-    <string name="summary_lower_bitrate">「下げない: ビットレートを維持」にすると、回線がそのビットレートに耐えられない場合に映像が止まったり乱れたりすることがあり、ビットレート変更を受け付ける PC でのみ機能します。もっと耐えられる回線なのに映像がぼやけるときに選んでください。標準では、PC が修復できないフレーム欠落を検出するとビットレートを下げ、その後に元へ戻します。「早めに下げる」はより早く下げ、代わりに画質は柔らかくなります。</string>
+    <string name="title_lower_bitrate">適応ビットレート</string>
+    <string name="lower_bitrate_pc">PC のデフォルト</string>
+    <string name="lower_bitrate_lost">積極的</string>
+    <string name="lower_bitrate_keep">オフ（固定ビットレート）</string>
+    <string name="summary_lower_bitrate">オフ（固定ビットレート）は回線が弱い環境で映像が止まることがあります。PC のデフォルトはパケット損失時にビットレートを下げ、積極的はカクつきを防ぐため早めに下げます。</string>
     <string name="title_back_button">戻るボタン</string>
     <string name="back_button_back">戻る</string>
     <string name="back_button_menu">コントロールセンター</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">コントローラーや携帯機の戻るボタンの動作です。「戻る」は PC に戻るとして届き、「コントロールセンター」はコントロールセンターを開き、「Guide」は PC に Guide（Home または PS）を送ります。ゲームでこのボタンを使う場合は「戻る」のままにしてください。</string>
+    <string name="summary_back_button">Back/Select ボタンの動作を選びます（PC へ Back 送信、コントロールセンターを開く、または Guide (Home/PS) 送信）。</string>
     <string name="settings_choice_off">オフ</string>
     <string name="system_keys_always">常に</string>
     <string name="system_keys_full_screen">全画面のとき</string>
-    <string name="summary_system_keys">Android が許可する場合、Alt+Tab や Windows キーなどをこのデバイスではなく PC に送ります。「全画面のとき」はストリームがウィンドウ表示の間はこのデバイスに残します。これらのショートカットをこのデバイスで使うには「オフ」を選んでください。</string>
+    <string name="summary_system_keys">Android が許可する範囲で Alt+Tab や Windows キーなどのシステムショートカットを PC へ送信します。「フルスクリーン時のみ」は全画面中だけ捕捉します。</string>
     <string name="roaming_not_metered">モバイルデータ以外</string>
     <string name="roaming_any_network">すべてのネットワーク</string>
-    <string name="summary_roaming">このデバイスがネットワークを切り替えると、ストリームは元のアドレスを待たずに新しいアドレスへ移ります。「すべてのネットワーク」ではモバイルデータなどの従量制ネットワークにも移り、大量のデータを使います。「モバイルデータ以外」のままにしてください。PC の対応が必要です。</string>
+    <string name="summary_roaming">ネットワーク切り替え時に切断せずストリームを維持します。「すべてのネットワーク」はモバイルデータにも切り替えます（PC の対応が必要）。</string>
 </resources>

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_submit_hint">Speed up frame hand-off</string>
-    <string name="summary_submit_hint">For comparing. The performance hint also covers the threads that feed the decoder, which lowered the delay on a TCL TV. Leave it on.</string>
-    <string name="title_covering_decoder_size">Ready the decoder for folding</string>
-    <string name="summary_covering_decoder_size">For foldables: sizes the decoder for the larger screen up front, so the first fold or turn needs no decoder restart. Turn it off again if video stops or shows errors.</string>
-    <string name="title_codec_direct">Video data straight to the decoder</string>
-    <string name="summary_codec_direct">For troubleshooting. Frames go straight into the decoder, saving one copy; leave it on, and turn it off only if video stops or shows errors on this device.</string>
-    <string name="title_receive_decode_priority">Decoder priority for receiving</string>
-    <string name="summary_receive_decode_priority">On by default. With Prioritize stream traffic on and frames going to the decoder directly, the thread that receives video runs at the decoder’s priority; turn it off to compare.</string>
+    <string name="title_submit_hint">Decoder thread performance hint</string>
+    <string name="summary_submit_hint">Include decoder input threads in Android performance hints to reduce frame hand-off delay. Turn off only for troubleshooting.</string>
+    <string name="title_covering_decoder_size">Pre-size decoder for foldables</string>
+    <string name="summary_covering_decoder_size">Allocate the decoder for the unfolded screen size upfront so folding or rotating does not restart video. Turn off if video errors appear.</string>
+    <string name="title_codec_direct">Direct decoder input</string>
+    <string name="summary_codec_direct">Troubleshooting: feed video packets directly into the decoder without an extra copy. Turn off only if video stops or errors appear.</string>
+    <string name="title_receive_decode_priority">High-priority video receive</string>
+    <string name="summary_receive_decode_priority">Run the video receive thread at decoder priority when stream priority and direct input are enabled. Turn off only for troubleshooting.</string>
 </resources>

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">「Floating」では親指を置いた位置がスティックの中心になるので、正確に狙う必要がありません。表示されているスティックを狙って操作したい場合は「Fixed」を選んでください。</string>
+    <string name="title_list_osc_stick_mode">画面スティックの動作</string>
+    <string name="summary_list_osc_stick_mode">フローティングは親指が触れた位置をスティック中央にします。固定はスティックを同じ位置に保ちます。</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">スティックが反応するまでに親指を動かす距離です。親指を置いているだけで視点やキャラクターが動いてしまう場合は上げ、より細かく狙いたい場合は下げてください。</string>
+    <string name="title_seekbar_osc_stick_deadzone">画面スティックのデッドゾーン</string>
+    <string name="summary_seekbar_osc_stick_deadzone">スティック中央付近で無視される親指の動きです。誤操作によるズレを防ぐには上げ、繊細に狙うには下げてください。</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">コントローラー接続中は画面上のコントロールを隠す</string>
-    <string name="summary_osc_auto_hide">ゲームパッドを手に取ると画面が広くなり、切断するとコントロールが戻ります。タッチ操作とコントローラーを同時に使う場合を除き、オンのままにしてください。</string>
+    <string name="title_osc_auto_hide">画面コントロールを自動で隠す</string>
+    <string name="summary_osc_auto_hide">物理コントローラー接続中はタッチコントロールを自動で隠し、切断時に再表示します。</string>
     <string name="pad_edit_preset">プリセット</string>
     <string name="pad_edit_glyphs">ボタンの表示</string>
     <string name="pad_pointer_touchpad">ポインターパッド</string>

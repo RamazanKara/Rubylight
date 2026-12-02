@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_fec_choice">Hata düzeltme</string>
-    <string name="summary_fec_choice">FEC: bilgisayarın kaybolan paketleri onarmak için eklediği ek veri; görüntünün bit hızından alınır. “PC ayarı” olarak bırakın; görüntü sık sık bozuluyorsa “Otomatik” seçeneğini deneyin.</string>
+    <string name="title_fec_choice">Hata düzeltme (FEC)</string>
+    <string name="summary_fec_choice">Kaybolan paketleri onarmak için gönderilen ek kurtarma verisi (video bit hızınızı paylaşır). Görüntü sık bozuluyorsa Otomatik deneyin.</string>
     <string name="fec_choice_host">PC ayarı</string>
     <string name="fec_choice_auto">Otomatik</string>
 </resources>

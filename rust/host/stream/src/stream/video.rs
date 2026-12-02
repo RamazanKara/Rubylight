@@ -791,25 +791,113 @@ impl Media {
                     let display =
                         session.prepare_display(&config.c, &mut leases.stream_preparation)?;
                     leases.app_window = session.start_app_window(&config.c, &display.prepared);
-                    let Some(capture) = session.start_capture(
-                        &config.c,
-                        &config.timer,
-                        &display.prepared,
-                        &mut leases.latest,
-                        &mut leases.encoder,
-                    )?
-                    else {
-                        return Ok(());
-                    };
-                    let media = session.start_media(&config.c, &display.prepared, &mut workers)?;
-                    session.run(
-                        &mut leases.encoder,
-                        &workers,
-                        config,
-                        display,
-                        capture,
-                        media,
-                    )
+                    let mut config = config;
+                    let mut display = display;
+                    let mut media: Option<run::RunMedia> = None;
+                    let mut vdd_blacklisted = false;
+                    let mut promoting = false;
+                    let mut next_wire_seq = 1u32;
+                    let (vdd_owned, vdd_cap) =
+                        butterpollo_win_graphics::vdd_encode::VddEncoderSession::probe_support(
+                            &display.output,
+                            &crate::win_bridge::HostVddBridge,
+                        );
+                    let vdd_capable = vdd_owned && vdd_cap;
+
+                    loop {
+                        let was_promoting = std::mem::take(&mut promoting);
+                        if !vdd_blacklisted {
+                            if let Some(vdd_enc) = session.try_open_vdd_direct(
+                                &config.c,
+                                &display,
+                                &leases.app_window,
+                                next_wire_seq,
+                            ) {
+                                s.source_checked.store(true, Ordering::Release);
+                                let run_media = match media.take() {
+                                    Some(existing) => existing,
+                                    None => run::RunMedia::Fresh(Box::new(session.start_media(
+                                        &config.c,
+                                        &display.prepared,
+                                        &mut workers,
+                                    )?)),
+                                };
+                                match session.run_vdd_direct(
+                                    vdd_enc,
+                                    &workers,
+                                    config,
+                                    display,
+                                    run_media,
+                                )? {
+                                    run::VddDirectExit::Stopped => return Ok(()),
+                                    run::VddDirectExit::Fallback(fallback) => {
+                                        let run::FallbackState {
+                                            config: fb_cfg,
+                                            display: fb_disp,
+                                            media: fb_media,
+                                            permanent,
+                                        } = *fallback;
+                                        config = fb_cfg;
+                                        display = fb_disp;
+                                        media = Some(fb_media);
+                                        vdd_blacklisted |= permanent;
+                                        s.request_recovery_keyframe();
+                                    }
+                                }
+                            } else if was_promoting {
+                                // Driver declined re-promotion; stay on host fallback for this session.
+                                vdd_blacklisted = true;
+                            }
+                        }
+
+                        let Some(capture) = session.start_capture(
+                            &config.c,
+                            &config.timer,
+                            &display.prepared,
+                            &mut leases.latest,
+                            &mut leases.encoder,
+                        )?
+                        else {
+                            return Ok(());
+                        };
+                        let run_media = match media.take() {
+                            Some(existing) => existing,
+                            None => run::RunMedia::Fresh(Box::new(session.start_media(
+                                &config.c,
+                                &display.prepared,
+                                &mut workers,
+                            )?)),
+                        };
+                        let vdd_return = vdd_capable && !vdd_blacklisted;
+                        match session.run(
+                            &mut leases.encoder,
+                            &workers,
+                            config,
+                            display,
+                            capture,
+                            run_media,
+                            vdd_return,
+                        )? {
+                            run::RunExit::Stopped => return Ok(()),
+                            run::RunExit::PromoteToVddDirect(promoted) => {
+                                // Close `idd-push` and host encoder before opening in-driver encode.
+                                leases.encoder = None;
+                                leases.latest = None;
+                                next_wire_seq = promoted.next_wire_seq();
+                                let run::FallbackState {
+                                    config: p_cfg,
+                                    display: p_disp,
+                                    media: p_media,
+                                    ..
+                                } = *promoted;
+                                config = p_cfg;
+                                display = p_disp;
+                                media = Some(p_media);
+                                promoting = true;
+                                s.request_recovery_keyframe();
+                            }
+                        }
+                    }
                 }));
                 let result = ran.unwrap_or_else(|panic| {
                     let what = panic_text(panic.as_ref());

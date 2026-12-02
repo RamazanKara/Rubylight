@@ -35,6 +35,7 @@ pub fn restore_hdr(stream: &mut crate::rtsp::Negotiated, negotiated: &crate::rts
 pub struct HdrFallback {
     sdr_since: Option<Instant>,
     seen_hdr: bool,
+    last_rtx_hdr: bool,
 }
 
 impl HdrFallback {
@@ -52,25 +53,29 @@ impl HdrFallback {
 
     /// Whether a stream must fall back to ten-bit SDR immediately at startup
     /// (first frame before encoder creation) because capture shows the display
-    /// stayed in SDR with a BGRA8 surface and RTX HDR is not generating HDR.
+    /// stayed in SDR (including Windows 11 ACM FP16 captures) and RTX HDR is
+    /// not generating HDR.
     pub fn decide_startup(
         webrtc: bool,
         stream_hdr: bool,
-        source_is_bgra8: bool,
+        _source_is_bgra8: bool,
         display_in_hdr: Option<bool>,
         rtx_hdr_active: bool,
     ) -> bool {
-        !webrtc && stream_hdr && source_is_bgra8 && display_in_hdr == Some(false) && !rtx_hdr_active
+        !webrtc && stream_hdr && display_in_hdr == Some(false) && !rtx_hdr_active
     }
 
     /// Evaluate the current captured frame during an active session.
     ///
-    /// - While encoding HDR, requires continuous SDR frames (`Bgra8` with
-    ///   `display_in_hdr == Some(false)` and no active RTX HDR) for
-    ///   [`HDR_FALLBACK_GRACE`] before falling back to ten-bit SDR.
+    /// - While encoding HDR, requires continuous SDR display frames
+    ///   (`display_in_hdr == Some(false)` with no active RTX HDR) for
+    ///   [`HDR_FALLBACK_GRACE`] before falling back to ten-bit SDR, or falls
+    ///   back immediately when RTX HDR turns off mid-stream on a non-HDR
+    ///   display (`display_in_hdr != Some(true)`).
     /// - While fallen back to ten-bit SDR on an originally negotiated HDR
-    ///   stream, returns to HDR immediately once capture delivers a non-BGRA8
-    ///   surface and Windows reports the output back in HDR (`Some(true)`).
+    ///   stream, returns to HDR immediately once RTX HDR turns on or capture
+    ///   delivers a non-BGRA8 surface with Windows reporting the output back
+    ///   in HDR (`Some(true)`).
     #[allow(clippy::too_many_arguments)]
     pub fn observe(
         &mut self,
@@ -97,7 +102,7 @@ impl HdrFallback {
     /// Like [`Self::observe`], but when `encoder_missing` is true (capture
     /// recovery / backend switch before the replacement encoder is created),
     /// skips [`HDR_FALLBACK_GRACE`] so the new encoder starts directly in
-    /// ten-bit SDR instead of encoding BGRA8 under HDR10 metadata for 2 s.
+    /// ten-bit SDR instead of encoding SDR under HDR10 metadata for 2 s.
     #[allow(clippy::too_many_arguments)]
     pub fn observe_for_encoder(
         &mut self,
@@ -112,10 +117,17 @@ impl HdrFallback {
     ) -> HdrTransition {
         if webrtc || !negotiated_hdr {
             self.sdr_since = None;
+            self.last_rtx_hdr = false;
             return HdrTransition::None;
         }
+        let rtx_hdr_turned_off = self.last_rtx_hdr && !rtx_hdr_active;
+        self.last_rtx_hdr = rtx_hdr_active;
         if stream_hdr {
-            if source_is_bgra8 && display_in_hdr == Some(false) && !rtx_hdr_active {
+            if rtx_hdr_turned_off && display_in_hdr != Some(true) {
+                self.sdr_since = None;
+                return HdrTransition::FallbackToSdr;
+            }
+            if display_in_hdr == Some(false) && !rtx_hdr_active {
                 if encoder_missing {
                     self.sdr_since = None;
                     return HdrTransition::FallbackToSdr;
@@ -127,14 +139,14 @@ impl HdrFallback {
                 }
             } else {
                 self.sdr_since = None;
-                if !source_is_bgra8 || display_in_hdr == Some(true) || rtx_hdr_active {
+                if display_in_hdr == Some(true) || rtx_hdr_active {
                     self.seen_hdr = true;
                 }
             }
             HdrTransition::None
         } else {
             self.sdr_since = None;
-            if !source_is_bgra8 && display_in_hdr == Some(true) {
+            if rtx_hdr_active || (!source_is_bgra8 && display_in_hdr == Some(true)) {
                 self.seen_hdr = true;
                 HdrTransition::RestoreHdr
             } else {
@@ -332,14 +344,14 @@ mod tests {
             HdrTransition::None
         );
 
-        // An FP16 frame or unreadable colour space resets the grace window.
+        // An HDR frame or unreadable colour space resets the grace window.
         assert_eq!(
             tracker.observe(
                 false,
                 true,
                 true,
                 false,
-                Some(false),
+                Some(true),
                 false,
                 start + HDR_FALLBACK_GRACE,
             ),
@@ -517,5 +529,103 @@ mod tests {
             HdrTransition::None
         );
         assert!(!unknown.ever_hdr());
+    }
+
+    #[test]
+    fn fp16_sdr_display_falls_back_at_startup_and_mid_stream_without_marking_ever_hdr() {
+        let now = Instant::now();
+        // Issue #145: Windows 11 ACM / Desktop Duplication FP16 surface on an SDR display.
+        assert!(HdrFallback::decide_startup(
+            false,
+            true,
+            false,
+            Some(false),
+            false
+        ));
+        assert!(!HdrFallback::decide_startup(
+            false,
+            true,
+            false,
+            Some(true),
+            false
+        ));
+        assert!(!HdrFallback::decide_startup(
+            false,
+            true,
+            false,
+            Some(false),
+            true
+        ));
+
+        let mut tracker = HdrFallback::default();
+        assert_eq!(
+            tracker.observe_for_encoder(false, true, true, false, Some(false), false, false, now),
+            HdrTransition::None
+        );
+        assert!(
+            !tracker.ever_hdr(),
+            "FP16 on an SDR display must not mark ever_hdr"
+        );
+        assert_eq!(
+            tracker.observe_for_encoder(
+                false,
+                true,
+                true,
+                false,
+                Some(false),
+                false,
+                false,
+                now + HDR_FALLBACK_GRACE,
+            ),
+            HdrTransition::FallbackToSdr
+        );
+        assert!(!tracker.ever_hdr());
+
+        let mut missing = HdrFallback::default();
+        assert_eq!(
+            missing.observe_for_encoder(false, true, true, false, Some(false), false, true, now),
+            HdrTransition::FallbackToSdr
+        );
+        assert!(!missing.ever_hdr());
+    }
+
+    #[test]
+    fn rtx_hdr_mid_stream_off_falls_back_immediately_and_back_on_restores_hdr() {
+        let now = Instant::now();
+        for display_in_hdr in [Some(false), None] {
+            let mut tracker = HdrFallback::default();
+            // RTX HDR running on BGRA8 SDR display.
+            assert_eq!(
+                tracker.observe(false, true, true, true, display_in_hdr, true, now),
+                HdrTransition::None
+            );
+            assert!(tracker.ever_hdr());
+            // Toggling RTX HDR off falls back immediately (no 2 s grace).
+            assert_eq!(
+                tracker.observe(
+                    false,
+                    true,
+                    true,
+                    true,
+                    display_in_hdr,
+                    false,
+                    now + Duration::from_millis(16),
+                ),
+                HdrTransition::FallbackToSdr
+            );
+            // Toggling RTX HDR back on while fallen back to SDR restores HDR on BGRA8.
+            assert_eq!(
+                tracker.observe(
+                    false,
+                    true,
+                    false,
+                    true,
+                    display_in_hdr,
+                    true,
+                    now + Duration::from_millis(32),
+                ),
+                HdrTransition::RestoreHdr
+            );
+        }
     }
 }

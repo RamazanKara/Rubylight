@@ -25,5 +25,5 @@
     <string name="stream_rate_change_auto_not_sent">La tasa de bits según pérdidas se ha detenido en esta transmisión: no se ha podido enviar un cambio al PC.</string>
     <string name="stream_rate_change_no_answer">El PC no ha respondido al cambio.</string>
     <string name="stream_rate_change_auto_no_answer">La tasa de bits según pérdidas se ha detenido en esta transmisión: el PC no ha respondido a un cambio.</string>
-    <string name="summary_rate_change_bitrate">Baja la tasa de bits en cuanto se pierden fotogramas y la vuelve a subir tras unos segundos sin pérdidas, en lugar de «Bajar la tasa de bits si la red está saturada». Requiere un PC compatible.</string>
+    <string name="summary_rate_change_bitrate">Reduce la tasa de bits en cuanto se pierden fotogramas y la sube cuando la red se despeja, en lugar de Tasa de bits adaptable. Requiere soporte del PC.</string>
 </resources>

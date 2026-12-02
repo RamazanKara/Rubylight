@@ -2,7 +2,7 @@
 <resources>
     <!-- Ajustes › Controles › Mapeamento do giroscópio (GyroProfileEditor) -->
     <string name="title_gyro_mapping">Mapeamento do giroscópio</string>
-    <string name="summary_gyro_mapping">Deixa a mira por movimento no sentido certo e define a velocidade, para cada controle. Deixe em Padrão a menos que a mira se mova no eixo errado ou gire rápido ou devagar demais.</string>
+    <string name="summary_gyro_mapping">Ajusta eixos e sensibilidade da mira por movimento por controle. Deixe em Padrão a menos que a mira vá para o lado errado ou pareça rápida ou lenta demais.</string>
     <string name="gyro_mapping_device_row">%1$s: %2$s</string>
     <string name="gyro_mapping_choice_title">Giroscópio de %1$s</string>
     <string name="gyro_choice_standard">Padrão</string>
@@ -36,7 +36,7 @@
 
     <!-- Ajustes › Avançado › Diagnóstico › Mostrar leituras de movimento (GyroDiagnosticOverlay) -->
     <string name="title_show_gyro_diagnostics">Mostrar leituras de movimento</string>
-    <string name="summary_show_gyro_diagnostics">Mostra os valores de movimento que cada controle envia durante a transmissão, com botões para gravá-los e compartilhá-los como arquivo CSV. Cobre o canto superior esquerdo da imagem. Deixe desativado a menos que a mira por movimento falhe.</string>
+    <string name="summary_show_gyro_diagnostics">Sobrepõe leituras ao vivo do giroscópio do controle com gravação CSV no canto superior esquerdo. Ative apenas ao diagnosticar a mira por movimento.</string>
     <string name="gyro_diag_title">Leituras de movimento</string>
     <string name="gyro_diag_waiting">Aguardando o movimento do controle…</string>
     <string name="gyro_diag_record">Gravar</string>

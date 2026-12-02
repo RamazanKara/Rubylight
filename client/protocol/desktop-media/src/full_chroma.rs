@@ -9,10 +9,10 @@ use crate::config::{HostRecord, Settings, NOTICE_PACKED_UNAVAILABLE};
 use crate::strings::{en, tr};
 use nightjar_core::sharp_color::{self, Input, Pick, Why};
 
-/// The start's notice when the PC rules sharper colored text out, or refused it after the launch.
-pub const HOST_NOTICE: &str = en("Sharper colored text isn’t available from this PC. Starting without it.");
+/// The start's notice when the PC rules 4:4:4 full color out, or refused it after the launch.
+pub const HOST_NOTICE: &str = en("4:4:4 full color is not available from this PC. Starting without it.");
 /// The start's notice when this device's decoders rule it out.
-pub const DEVICE_NOTICE: &str = en("Sharper colored text isn’t available on this device. Starting without it.");
+pub const DEVICE_NOTICE: &str = en("4:4:4 full color is not available on this device. Starting without it.");
 
 /// The decoder's reason, for the log, when Linux has no GPU renderer to draw either way with.
 const NO_GPU_RENDERER: &str = "no GPU renderer";
@@ -403,8 +403,8 @@ mod tests {
             assert!(!settings.prefer_yuv444 && !settings.experimental_packed_444, "{decision:?}");
             (decision.pick, decision.note)
         }
-        assert_eq!(HOST_NOTICE, "Sharper colored text isn’t available from this PC. Starting without it.");
-        assert_eq!(DEVICE_NOTICE, "Sharper colored text isn’t available on this device. Starting without it.");
+        assert_eq!(HOST_NOTICE, "4:4:4 full color is not available from this PC. Starting without it.");
+        assert_eq!(DEVICE_NOTICE, "4:4:4 full color is not available on this device. Starting without it.");
         assert_eq!(notice(&Why::Decoder("no decoder".into())), Some(DEVICE_NOTICE));
         assert_eq!(notice(&Why::Device), Some(DEVICE_NOTICE));
         assert_eq!(notice(&Why::Host), Some(HOST_NOTICE));

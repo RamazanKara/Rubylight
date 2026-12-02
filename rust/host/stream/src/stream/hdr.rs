@@ -145,8 +145,9 @@ impl Media {
                     client = %s.launch.client.name,
                     output = %image.gpu.display.display_name,
                     source_pixel = ?image.pixel,
+                    rtx_hdr_active,
                     sdr_white_nits = image.gpu.sdr_white_nits(),
-                    "display HDR is active again; returning stream to HDR"
+                    "HDR source is active again; returning stream to HDR"
                 );
                 true
             }

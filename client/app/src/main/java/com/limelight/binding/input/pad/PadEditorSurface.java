@@ -5,12 +5,18 @@ import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
 
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.view.ViewCompat;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import com.limelight.R;
 import com.limelight.ui.Haptics;
@@ -94,6 +100,34 @@ final class PadEditorSurface extends View {
     /** How many alignment guides the surface shows now, for tests. */
     int guides() {
         return snap.guides();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateGestureExclusion(w, h);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        updateGestureExclusion(right - left, bottom - top);
+    }
+
+    /**
+     * Excludes left and right edge bands (capped at Android's 200 dp per-edge budget) so dragging
+     * controls near screen edges does not accidentally trigger system back gestures.
+     */
+    private void updateGestureExclusion(int w, int h) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || w <= 0 || h <= 0) return;
+        int edgeWidth = Math.min(w / 2, Math.round(32 * density));
+        int bandHeight = Math.min(h, Math.round(200 * density));
+        int top = Math.max(0, (h - bandHeight) / 2);
+        int bottom = top + bandHeight;
+        List<Rect> rects = new ArrayList<>(2);
+        rects.add(new Rect(0, top, edgeWidth, bottom));
+        rects.add(new Rect(Math.max(0, w - edgeWidth), top, w, bottom));
+        ViewCompat.setSystemGestureExclusionRects(this, rects);
     }
 
     @Override

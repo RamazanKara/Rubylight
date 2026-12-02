@@ -137,10 +137,14 @@ fn bitrates_are_capped_by_the_device_and_the_runtime_cap() {
     assert_eq!(device.bitrate_kbps, Some(50_000));
     assert_eq!(device.result.bitrate_kbps, 50_000);
     assert_eq!(device.result.bitrate, Outcome::clamped(Reason::HostLimit));
-    let runtime = decide(&request(3, 900_000, 0), &stream(), &config(0));
-    assert_eq!(runtime.bitrate_kbps, Some(500_000));
+    let high_hevc = decide(&request(3, 900_000, 0), &stream(), &config(0));
+    assert_eq!(high_hevc.bitrate_kbps, Some(900_000));
+    assert_eq!(high_hevc.result.bitrate_kbps, 900_000);
+    assert_eq!(high_hevc.result.bitrate, Outcome::APPLIED);
+    let runtime = decide(&request(8, 2_500_000, 0), &stream(), &config(0));
+    assert_eq!(runtime.bitrate_kbps, Some(2_000_000));
     assert_eq!(runtime.result.bitrate, Outcome::clamped(Reason::HostLimit));
-    // PyroWave allows runtime bitrates above 500 Mbps up to 2 Gbps unless max_bitrate caps it.
+    // PyroWave also allows runtime bitrates up to 2 Gbps unless max_bitrate caps it.
     let pyrowave_launch = Negotiated {
         codec: 3,
         ..Negotiated::default()

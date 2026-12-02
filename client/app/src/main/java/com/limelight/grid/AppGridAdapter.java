@@ -156,17 +156,17 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
     /** Refreshes the bound PC details and recreates the asset loader when its reachability endpoint changes. */
     public void updateComputer(ComputerDetails updated) {
         if (updated == null) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> updateComputer(updated));
+            return;
+        }
         ComputerDetails previous = this.computer;
         boolean endpointChanged = com.limelight.nativeapi.HostEndpoint.endpointChanged(previous, updated);
         this.computer = updated;
         if (endpointChanged && loader != null) {
             rebuildLoader();
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            notifyDataSetChanged();
-        } else {
-            mainHandler.post(this::notifyDataSetChanged);
-        }
+        notifyDataSetChanged();
     }
 
     private void rebuildLoader() {

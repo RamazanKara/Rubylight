@@ -4,9 +4,9 @@
     <string name="host_update_stream_notice">Rubylight %1$s ist verfügbar. Aktualisiere es im Bereich „Wartung“ von Rubylight.</string>
     <string name="update_stream_notice">Nightjar %1$s ist verfügbar. Öffne zum Aktualisieren die Nightjar-Einstellungen.</string>
     <string name="title_check_updates">Automatisch nach Updates suchen</string>
-    <string name="summary_check_updates">Sucht beim Öffnen von Nightjar nach einer neueren Version; nichts wird von selbst installiert.</string>
+    <string name="summary_check_updates">Prüft beim Start automatisch auf Updates, ohne selbst etwas zu installieren.</string>
     <string name="title_check_updates_now">Jetzt nach Updates suchen</string>
-    <string name="summary_check_updates_now">Sucht jetzt nach einer neueren Version.</string>
+    <string name="summary_check_updates_now">Prüft sofort, ob eine neuere Nightjar-Version verfügbar ist.</string>
     <string name="update_checking">Suche nach Updates…</string>
     <string name="update_up_to_date">Die neueste Version ist installiert</string>
     <string name="update_check_failed">Updates konnten nicht geprüft werden</string>

@@ -309,11 +309,23 @@ impl Guests {
         let owner = game.map(|(_, owner)| owner);
         if self.owner.as_deref() != owner {
             self.owner = owner.map(str::to_owned);
+            let mut ended = Vec::new();
             if let Some(owner) = owner {
-                self.guests.retain(|g| g.device != owner);
+                let mut kept = Vec::with_capacity(self.guests.len());
+                for guest in self.guests.drain(..) {
+                    if guest.device == owner {
+                        if let Some(launch) = guest.launch {
+                            ended.push(launch);
+                        }
+                    } else {
+                        kept.push(guest);
+                    }
+                }
+                self.guests = kept;
                 self.requests.retain(|r| r.device != owner);
             }
             self.changed();
+            return ended;
         }
         Vec::new()
     }
@@ -693,3 +705,44 @@ mod tests;
 
 #[cfg(test)]
 mod expire_tests;
+
+#[cfg(test)]
+mod owner_promotion_tests {
+    use super::*;
+
+    #[test]
+    fn follow_game_returns_promoted_guest_launch_id_on_owner_change() {
+        let mut guests = Guests::default();
+        let now = 1_700_000_000;
+        let instant = Instant::now();
+        assert!(guests.follow_game(Some(("gen-1", "owner-a"))).is_empty());
+        let Admission::Granted { id: guest_b, .. } = guests.admit(
+            "guest-b",
+            "Guest B",
+            JoinPolicy::Allow,
+            Permission::Controller,
+            now,
+            instant,
+        ) else {
+            panic!("expected immediate grant");
+        };
+        assert!(guests.joined(guest_b, "launch-guest-b"));
+        let Admission::Granted { id: guest_c, .. } = guests.admit(
+            "guest-c",
+            "Guest C",
+            JoinPolicy::Allow,
+            Permission::View,
+            now,
+            instant,
+        ) else {
+            panic!("expected immediate grant");
+        };
+        assert!(guests.joined(guest_c, "launch-guest-c"));
+
+        let ended = guests.follow_game(Some(("gen-1", "guest-b")));
+        assert_eq!(ended, vec!["launch-guest-b".to_owned()]);
+        assert_eq!(guests.owner(), Some("guest-b"));
+        assert_eq!(guests.guests().len(), 1);
+        assert_eq!(guests.guests()[0].device, "guest-c");
+    }
+}

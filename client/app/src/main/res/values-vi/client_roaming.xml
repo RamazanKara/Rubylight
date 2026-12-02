@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_client_roaming">Tiếp tục stream khi đổi mạng</string>
+    <string name="title_client_roaming">Chuyển mạng liền mạch</string>
 </resources>

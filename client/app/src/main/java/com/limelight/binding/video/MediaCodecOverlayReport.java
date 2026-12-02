@@ -33,6 +33,7 @@ final class MediaCodecOverlayReport {
         r.streamStartMs = -1;
         VulkanRendererBridge vulkan = r.vulkanRenderer;
         // The last stats window's presents, which flipStatsWindow has not taken yet.
+        r.activeWindowVideoStats.totalFramesRendered += r.pendingRenderedFrames.getAndSet(0);
         if (vulkan != null) r.activeWindowVideoStats.totalFramesRendered += vulkan.takePresentedFrames();
         VideoStats total = new VideoStats();
         total.add(r.globalVideoStats);

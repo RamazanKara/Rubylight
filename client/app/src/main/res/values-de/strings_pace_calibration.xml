@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">PyroWave-Frame-Tempo</string>
+    <string name="pace_calibration_title">PyroWave-Taktkalibrierung</string>
     <string name="network_tests_title">Verbindungstest</string>
     <string name="pace_calibration_summary">PyroWave: höchste Geschwindigkeit finden, mit der der PC ganze Frames an dieses Gerät sendet</string>
     <string name="pace_calibration_saved">PyroWave-Frame-Tempo: %1$d Mbit/s. Tippen, um neu zu kalibrieren.</string>

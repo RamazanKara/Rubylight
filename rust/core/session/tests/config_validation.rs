@@ -341,9 +341,16 @@ fn virtual_display_refresh_and_hdr_request_integrate_across_policies() {
         };
         let properties = encoder_policy::amf(&config, &stream).unwrap();
         assert!(
-            properties.iter().all(|property| {
-                !property.name.ends_with("InputQueueSize") && property.name != "LowLatencyInternal"
-            }),
+            properties
+                .iter()
+                .all(|property| !property.name.ends_with("InputQueueSize")),
+            "codec {codec}"
+        );
+        assert_eq!(
+            properties
+                .iter()
+                .any(|property| property.name == "LowLatencyInternal"),
+            codec != 2,
             "codec {codec}"
         );
     }

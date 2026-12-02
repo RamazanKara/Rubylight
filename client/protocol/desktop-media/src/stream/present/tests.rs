@@ -31,7 +31,10 @@ fn holding(texture: (i32, i32), stream: (i32, i32)) -> VideoTexture {
     video.texture = std::ptr::NonNull::dangling().as_ptr();
     (video.width, video.height) = texture;
     video.format = SDL_PIXELFORMAT_NV12;
-    video.visible = visible_part(nightjar_core::video::crop::visible_size(texture, &[stream]), texture);
+    video.visible = visible_part(
+        nightjar_core::video::crop::visible_size(texture, &[stream]),
+        texture,
+    );
     video
 }
 

@@ -462,8 +462,8 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
             Command::RedeemInvite(link) => self.redeem_invite(*link),
             Command::AddFromClipboard => match gui::clipboard_text() {
                 Some(text)
-                    if rubylight_protocol::pairing_uri::PairingUri::is_link(text.trim())
-                        || rubylight_protocol::invite_uri::InviteUri::is_link(text.trim()) =>
+                    if rubylight_protocol::pairing_uri::PairingUri::extract(&text).is_some()
+                        || rubylight_protocol::invite_uri::InviteUri::extract(&text).is_some() =>
                 {
                     self.add_entry(&text)
                 }

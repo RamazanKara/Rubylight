@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_tell_host_network">Comunica al PC la rete di questo dispositivo</string>
-    <string name="summary_tell_host_network">Comunica al PC quando questo dispositivo è in Wi-Fi e quanto è veloce la sua porta cablata, così regola lo stream fin dal primo fotogramma. Lascialo attivo; disattivalo solo per confrontare.</string>
+    <string name="title_tell_host_network">Comunica tipo di rete al PC</string>
+    <string name="summary_tell_host_network">Condivide stato Wi-Fi e velocità Ethernet con il PC per regolare subito il ritmo dei pacchetti. Disattiva solo per diagnostica.</string>
 </resources>

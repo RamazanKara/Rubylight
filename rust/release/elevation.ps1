@@ -53,16 +53,25 @@ if ($Remove) {
 New-Item -ItemType Directory -Force $home_ | Out-Null
 # Administrators and SYSTEM may change the scripts; everyone else may only run them.
 icacls $home_ /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-foreach ($script in 'elevated.ps1', 'elevated-task.ps1') {
+foreach ($script in 'elevated.ps1', 'elevated-task.ps1', 'vdd-bench-elevated.ps1') {
     Copy-Item (Join-Path $PSScriptRoot $script) $home_ -Force
 }
 # The WebRTC end-to-end harness's steps (rust/tests/webrtc_client/host.cjs), served by the same task.
 Copy-Item (Join-Path $PSScriptRoot '..\tests\webrtc_client\elevated_tasks.ps1') (Join-Path $home_ 'webrtc-e2e-elevated.ps1') -Force
 # Its SYSTEM task runs this launcher from here, so the program that checks what it starts cannot be
 # replaced by the user (the staged host it starts can be: see the trade-off above).
-$launcher = if ($SystemLaunch) { $SystemLaunch } else { 'C:\src\butterpollo-release\wr\target\release\system_launch.exe' }
+$existingLauncher = Join-Path $home_ 'system_launch.exe'
+$launcher = if ($SystemLaunch) {
+    $SystemLaunch
+} elseif (Test-Path -LiteralPath 'C:\src\butterpollo-release\wr\target\release\system_launch.exe' -PathType Leaf) {
+    'C:\src\butterpollo-release\wr\target\release\system_launch.exe'
+} else {
+    $existingLauncher
+}
 if (Test-Path -LiteralPath $launcher -PathType Leaf) {
-    Copy-Item -LiteralPath $launcher (Join-Path $home_ 'system_launch.exe') -Force
+    if ([IO.Path]::GetFullPath($launcher) -ne [IO.Path]::GetFullPath($existingLauncher)) {
+        Copy-Item -LiteralPath $launcher $existingLauncher -Force
+    }
 } elseif ($SystemLaunch) {
     throw "no system_launch.exe at $SystemLaunch"
 } else {

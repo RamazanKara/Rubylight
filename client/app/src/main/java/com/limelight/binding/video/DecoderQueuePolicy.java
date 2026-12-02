@@ -171,6 +171,7 @@ final class DecoderQueuePolicy {
         static final int MAX_GATE_DROPS = 24;
 
         private final long handle = NightjarPolicyJni.queueSlabCreate(NightjarPolicyJni.QUEUE_SLAB_DEBT);
+        private volatile boolean watchingDisplay;
         private final HandleReaper.Token reaper = HandleReaper.register(
                 this,
                 handle,
@@ -182,11 +183,12 @@ final class DecoderQueuePolicy {
         }
 
         void watchDisplay(boolean watch) {
+            watchingDisplay = watch;
             NightjarPolicyJni.debtOp(0, handle, 0, 0, 0, 0, 0, watch);
         }
 
         boolean watchesDisplay() {
-            return NightjarPolicyJni.debtOp(1, handle, 0, 0, 0, 0, 0, false) != 0;
+            return watchingDisplay;
         }
 
         long onOutput(long inputToOutputNs, long nowNs, long contentIntervalNs) {

@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_lower_bitrate">降低码率</string>
-    <string name="lower_bitrate_pc">由电脑决定</string>
-    <string name="lower_bitrate_lost">更早降低</string>
-    <string name="lower_bitrate_keep">从不：保持我的码率</string>
-    <string name="summary_lower_bitrate">如果连接承载不了该码率，“从不：保持我的码率”可能让画面卡住或破碎，且只对接受码率更改的电脑有效；连接能承载更多但画面变得模糊时再选它。默认情况下，电脑会在丢失无法修复的帧时降低码率，之后再调回；“更早降低”会更早降低，代价是画面更柔和。</string>
+    <string name="title_lower_bitrate">自适应码率</string>
+    <string name="lower_bitrate_pc">电脑默认</string>
+    <string name="lower_bitrate_lost">激进</string>
+    <string name="lower_bitrate_keep">关闭（固定码率）</string>
+    <string name="summary_lower_bitrate">关闭（固定码率）在弱网下可能卡死。电脑默认在丢包时降低码率；激进会更早降码率以防止卡顿。</string>
     <string name="title_back_button">返回键</string>
     <string name="back_button_back">返回</string>
     <string name="back_button_menu">控制中心</string>
     <string name="back_button_guide">Guide</string>
-    <string name="summary_back_button">控制器或掌机返回键的作用：“返回”作为返回键发送到电脑，“控制中心”打开控制中心，“Guide”向电脑发送 Guide（Home 或 PS）。如果游戏会用到这个按键，请保持“返回”。</string>
+    <string name="summary_back_button">选择 Back/Select 键的操作：向电脑发送 Back、打开控制中心，或发送 Guide（Home/PS）。</string>
     <string name="settings_choice_off">关闭</string>
     <string name="system_keys_always">始终</string>
     <string name="system_keys_full_screen">全屏时</string>
-    <string name="summary_system_keys">在 Android 允许的情况下，Alt+Tab、Windows 键等会发送到电脑而不是这台设备；“全屏时”会在串流处于窗口中时把它们留在这里。选择“关闭”可让这些快捷键留在这台设备上。</string>
+    <string name="summary_system_keys">在 Android 允许的范围内将 Alt+Tab 和 Windows 键等系统快捷键发送到电脑。仅全屏模式时只在全屏下捕获。</string>
     <string name="roaming_not_metered">移动数据除外</string>
     <string name="roaming_any_network">任何网络</string>
-    <string name="summary_roaming">这台设备切换网络时，串流会转到新地址，而不是等待原来的地址；“任何网络”还会转到移动数据或其他按流量计费的网络，这会消耗大量流量。请保持“移动数据除外”；需要电脑支持。</string>
+    <string name="summary_roaming">切换网络时保持串流不断开。任意网络还支持切换至移动数据；需要电脑支持。</string>
 </resources>

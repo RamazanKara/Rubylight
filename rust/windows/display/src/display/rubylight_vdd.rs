@@ -10,9 +10,10 @@ use rubylight_vdisplay_proto::control::{
     RenderAdapterRequest, SessionRequest, UpdateModesRequest,
 };
 pub use rubylight_vdisplay_proto::control::{
-    CAP_HARDWARE_CURSOR, ClearHardwareCursorRequest, MonitorStatus, SetFenceRingRequest,
-    SetFrameRingRequest, SetHardwareCursorRequest,
+    CAP_HARDWARE_CURSOR, CAP_IN_DRIVER_ENCODE, ClearHardwareCursorRequest, MonitorStatus,
+    SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
 };
+pub use rubylight_vdisplay_proto::encode::{EncodeCtlRequest, SetEncodeReply, SetEncodeRequest};
 use rubylight_vdisplay_proto::modes;
 use std::sync::Mutex;
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
@@ -216,6 +217,30 @@ impl Control {
     /// (`CAP_HARDWARE_CURSOR`).
     pub fn supports_hardware_cursor(&self) -> bool {
         self.info.caps & proto::CAP_HARDWARE_CURSOR != 0
+    }
+
+    /// Whether the installed driver supports zero-copy in-driver encoding
+    /// (`CAP_IN_DRIVER_ENCODE`).
+    pub fn supports_in_driver_encode(&self) -> bool {
+        self.info.caps & proto::CAP_IN_DRIVER_ENCODE != 0
+    }
+
+    /// Open or replace an in-driver hardware encoder session (`IOCTL_SET_ENCODE`).
+    /// On `Err`, the driver adopted none of the handles; on `Ok`, the driver owns them.
+    pub fn set_encode(&self, request: &SetEncodeRequest) -> Result<SetEncodeReply> {
+        let bytes = self.ioctl(
+            proto::IOCTL_SET_ENCODE,
+            &request.encode(),
+            SetEncodeReply::SIZE,
+        )?;
+        SetEncodeReply::decode(&bytes)
+            .map_err(|e| anyhow::anyhow!("Rubylight display driver SET_ENCODE reply: {e}"))
+    }
+
+    /// Send a control operation to an active in-driver encoder session (`IOCTL_ENCODE_CTL`).
+    pub fn encode_ctl(&self, request: &EncodeCtlRequest) -> Result<()> {
+        self.ioctl(proto::IOCTL_ENCODE_CTL, &request.encode(), 0)
+            .map(drop)
     }
 
     /// Opt a monitor into hardware cursor separation (`CAP_HARDWARE_CURSOR`). On error the

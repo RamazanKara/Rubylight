@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">PyroWave フレームペース</string>
+    <string name="pace_calibration_title">PyroWave ペースキャリブレーション</string>
     <string name="network_tests_title">接続テスト</string>
     <string name="pace_calibration_summary">PyroWave: PC がこのデバイスにフレーム全体を送れる最高速度を測定します</string>
     <string name="pace_calibration_saved">PyroWave フレームペース: %1$d Mbps。タップして再調整します。</string>

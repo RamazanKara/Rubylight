@@ -60,9 +60,9 @@ final class SubmitHandoff<U> {
     static final int GATE_IN_PLACE = 1;
     static final int GATE_QUEUE = 2;
 
-    /** 3-slot reusable byte[] pool for units copied to the input worker outside the handoff lock. */
+    /** 16-slot reusable byte[] pool for units copied to the input worker outside the handoff lock. */
     static final class BytePool {
-        private static final int SLOTS = 3;
+        private static final int SLOTS = 16;
         private final byte[][] slots = new byte[SLOTS][];
         private int count;
 
@@ -116,6 +116,7 @@ final class SubmitHandoff<U> {
     // True iff !closed && !awaitingKey && !working && queue.isEmpty(): lets the hot in-place path skip lock.
     private volatile boolean fastBypass = true;
     // All below under lock.
+    private int queuedFrames;
     private Thread thread;
     private boolean working;
     private boolean closed;
@@ -213,6 +214,7 @@ final class SubmitHandoff<U> {
             recycle(waiting.unit);
         }
         queue.clear();
+        queuedFrames = 0;
         drops.addAndGet(frames);
         awaitingKey = true;
         updateFastBypass();
@@ -227,7 +229,11 @@ final class SubmitHandoff<U> {
                 recycle(unit);
                 return refused;
             }
-            if (unit == null || queue.size() >= bound) {
+            // Count frames rather than individual NAL units so a multi-unit IDR (VPS/SPS/PPS +
+            // picture, where parameter sets pass frames == 0) fits within a small frame bound,
+            // while still capping raw unit count against malformed parameter-set floods.
+            int maxUnits = bound * 4 + 4;
+            if (unit == null || queuedFrames + frames > bound || queue.size() >= maxUnits) {
                 // No unit to queue (the caller could not copy it), or the decoder fell behind by the
                 // whole bound: drop what waits, as the engines' decode unit queue does, and ask for a
                 // key frame.
@@ -238,6 +244,7 @@ final class SubmitHandoff<U> {
                 return MoonBridge.DR_NEED_IDR;
             }
             queue.add(new Entry<>(unit, frames, keyUnit, frameNumber));
+            queuedFrames += frames;
             updateFastBypass();
             if (thread == null || !thread.isAlive()) {
                 thread = new Thread(this::run, threadName);
@@ -263,6 +270,7 @@ final class SubmitHandoff<U> {
                 }
                 if (closed) return;
                 entry = queue.poll();
+                queuedFrames -= entry.frames;
                 working = true;
                 updateFastBypass();
             }
@@ -350,6 +358,7 @@ final class SubmitHandoff<U> {
             closed = true;
             for (Entry<U> waiting : queue) recycle(waiting.unit);
             queue.clear();
+            queuedFrames = 0;
             updateFastBypass();
             joined = thread;
             lock.notifyAll();

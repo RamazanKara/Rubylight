@@ -227,7 +227,7 @@ impl Demo {
                     }
                     if tab == DrawerTab::Picture && picture_switches {
                         menu_style::group(ui, |ui| {
-                            menu_style::switch(ui, glyphs::Icon::Gauge, tr("Lower bitrate when the network is busy"), adaptive_bitrate);
+                            menu_style::switch(ui, glyphs::Icon::Gauge, tr("Adaptive bitrate"), adaptive_bitrate);
                             menu_style::switch(ui, glyphs::Icon::Gauge, tr("Keep my bitrate"), keep_bitrate);
                         });
                         ui.add_space(cards::GAP);

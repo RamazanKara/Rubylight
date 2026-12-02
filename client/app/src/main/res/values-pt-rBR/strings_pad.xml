@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_osc_stick_mode">Modern controller sticks</string>
-    <string name="summary_list_osc_stick_mode">Floating centraliza o analógico onde seu polegar toca, então você não precisa acertá-lo em cheio. Escolha Fixed se preferir mirar no analógico desenhado.</string>
+    <string name="title_list_osc_stick_mode">Comportamento do analógico na tela</string>
+    <string name="summary_list_osc_stick_mode">Flutuante centraliza o analógico onde o polegar toca. Fixo mantém o analógico preso em um único ponto.</string>
     <string name="osc_stick_floating">Floating</string>
     <string name="osc_stick_fixed">Fixed</string>
-    <string name="title_seekbar_osc_stick_deadzone">Modern controller stick deadzone</string>
-    <string name="summary_seekbar_osc_stick_deadzone">Quanto o polegar se move antes de um analógico responder. Aumente se um polegar em repouso mexer a câmera ou o personagem; reduza para mirar com mais precisão.</string>
+    <string name="title_seekbar_osc_stick_deadzone">Zona morta do analógico na tela</string>
+    <string name="summary_seekbar_osc_stick_deadzone">Movimento do polegar ignorado perto do centro do analógico. Aumente para evitar drift acidental; reduza para mira mais precisa.</string>
     <string name="pad_edit_all">All controls</string>
     <string name="pad_edit_hidden">%1$s (hidden)</string>
     <string name="pad_edit_hint">Drag a control to move it, pinch it to resize it, tap it to change only that one.</string>
@@ -15,8 +15,8 @@
     <string name="pad_edit_hide">Hide</string>
     <string name="pad_edit_show">Show</string>
     <string name="pad_edit_reset">Reset</string>
-    <string name="title_osc_auto_hide">Ocultar os controles na tela enquanto um controle estiver conectado</string>
-    <string name="summary_osc_auto_hide">Abre espaço na tela quando você pega um gamepad e traz os controles de volta ao desconectar. Deixe ligado, a menos que use os controles de toque e um controle ao mesmo tempo.</string>
+    <string name="title_osc_auto_hide">Ocultar controles na tela automaticamente</string>
+    <string name="summary_osc_auto_hide">Oculta automaticamente os controles virtuais quando um controle físico está conectado e os mostra novamente ao desconectar.</string>
     <string name="pad_edit_preset">Predefinição</string>
     <string name="pad_edit_glyphs">Símbolos dos botões</string>
     <string name="pad_pointer_touchpad">Touchpad do ponteiro</string>

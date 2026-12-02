@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Controller and keyboard options -->
-    <string name="title_checkbox_mouse_emulation_fixed_step">精確控制器滑鼠</string>
-    <string name="summary_checkbox_mouse_emulation_fixed_step">在控制器滑鼠模式下，按住 X 時指標以固定的像素步距移動，方便點選小目標。按 Y 可將步距加倍，範圍為 1 到 128 像素。</string>
+    <string name="title_checkbox_mouse_emulation_fixed_step">步進式控制器滑鼠</string>
+    <string name="summary_checkbox_mouse_emulation_fixed_step">在控制器滑鼠模式下，按住 X 可依固定像素步距微調游標以點選細小介面。按 Y 切換步距大小（1-128 px）。</string>
     <string name="stream_mouse_step">滑鼠步距：%1$d 像素</string>
     <string name="title_checkbox_capture_system_keys">傳送系統按鍵</string>
     <string name="title_checkbox_back_as_meta">鍵盤返回鍵傳送 Windows 鍵</string>
-    <string name="summary_checkbox_back_as_meta">實體鍵盤的返回鍵向電腦傳送 Windows 鍵，而不是返回或 Esc。Android 的返回手勢和控制中心快速鍵仍可開啟控制中心。</string>
+    <string name="summary_checkbox_back_as_meta">將實體鍵盤的 Back 鍵對應為 Windows 鍵而非 Esc。Android 返回手勢與控制中心快速鍵仍會正常運作。</string>
     <string name="title_checkbox_right_alt_as_meta">右 Alt 作為 Windows 鍵</string>
-    <string name="summary_checkbox_right_alt_as_meta">右 Alt 傳送 Windows 鍵，Mac 會將其當作 Command。如果你用 AltGr 輸入字元，請保持關閉：開啟後右 Alt 不再有 AltGr 的作用。</string>
-    <string name="title_checkbox_keyboard_follows_text_fields">鍵盤跟隨文字欄位</string>
-    <string name="summary_checkbox_keyboard_follows_text_fields">在電腦上選取文字欄位時開啟螢幕鍵盤，之後自動關閉。需要電腦能回報文字欄位；關閉後由你自行開啟鍵盤。</string>
+    <string name="summary_checkbox_right_alt_as_meta">將右 Alt 對應為 Windows/Command 鍵。若需要使用 AltGr 輸入特殊字元，請保持關閉。</string>
+    <string name="title_checkbox_keyboard_follows_text_fields">輸入文字時自動開啟鍵盤</string>
+    <string name="summary_checkbox_keyboard_follows_text_fields">當電腦上的文字輸入框取得焦點時自動開啟螢幕鍵盤，結束後自動關閉。需要電腦支援。</string>
 
     <!-- Controller test page -->
     <string name="controller_test_title">控制器測試</string>
-    <string name="controller_test_summary">顯示控制器的按鈕、搖桿、扳機、震動、燈光和動作感應。</string>
+    <string name="controller_test_summary">即時測試按鍵、搖桿移動、扳機、震動、燈光與動態感測器。</string>
     <string name="controller_test_open">測試控制器</string>
     <string name="controller_test_hint">按下按鈕並移動搖桿。方向鍵和 A 也能在此頁面中移動；按住 B 或 Back 一秒即可離開。</string>
     <string name="controller_test_waiting">連接控制器並按任一按鈕。</string>
@@ -52,8 +52,8 @@
 
     <!-- USB Switch Pro driver -->
     <string name="title_usb_switch_pro">USB Switch Pro 驅動程式</string>
-    <string name="summary_usb_switch_pro">Nightjar 自行讀取有線連接的 Switch Pro Controller，讓陀螺儀、震動、Home 和 Capture 都能使用。串流時 Android 會要求 USB 存取權；藍牙連線和 Joy-Con 仍使用 Android 的輸入。</string>
+    <string name="summary_usb_switch_pro">針對有線 Switch Pro 的陀螺儀、震動、Home 與擷取鍵使用 Nightjar USB 驅動程式。藍牙則使用標準 Android 輸入。</string>
     <string name="usb_switch_pro_denied">沒有 USB 存取權；Switch Pro Controller 繼續使用 Android 輸入。\n請重新連接傳輸線以重試。</string>
     <string name="title_seekbar_mouse_emulation_sensitivity">控制器滑鼠靈敏度</string>
-    <string name="summary_seekbar_mouse_emulation_sensitivity">調整控制器滑鼠模式下搖桿移動指標的速度。較低的值更容易精細瞄準。</string>
+    <string name="summary_seekbar_mouse_emulation_sensitivity">控制器滑鼠模式下的游標速度。調低可讓精細瞄準更容易。</string>
 </resources>

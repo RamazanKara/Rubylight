@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pace_calibration_title">Nhịp khung hình PyroWave</string>
+    <string name="pace_calibration_title">Hiệu chỉnh nhịp PyroWave</string>
     <string name="network_tests_title">Kiểm tra kết nối</string>
     <string name="pace_calibration_summary">PyroWave: tìm tốc độ cao nhất mà PC gửi trọn khung hình đến thiết bị này</string>
     <string name="pace_calibration_saved">Nhịp khung hình PyroWave: %1$d Mbps. Chạm để hiệu chỉnh lại.</string>

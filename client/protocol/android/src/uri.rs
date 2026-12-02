@@ -30,54 +30,62 @@ pub fn call(request: Option<&str>) -> String {
     };
     let text = req.get("text").and_then(Value::as_str).unwrap_or_default();
     match req.get("op").and_then(Value::as_str) {
-        Some("pairing_is_link") => json!({"ok": PairingUri::is_link(text)}).to_string(),
+        Some("pairing_is_link") => json!({"ok": PairingUri::extract(text).is_some()}).to_string(),
         Some("pairing_parse") => {
-            let parsed = PairingUri::parse(text).map(|p| {
-                json!({
-                    "otp": p.otp,
-                    "passphrase": p.passphrase,
-                    "unique_id": p.unique_id,
-                    "name": p.name,
-                    "shown_name": p.shown_name(),
-                    "host": p.host,
-                    "shown_address": p.shown_address(),
-                    "port": p.port,
-                    "cert_sha256_hex": hex(&p.cert_sha256),
-                    "to_uri": p.to_uri(),
+            let parsed = PairingUri::extract(text).and_then(|extracted| {
+                PairingUri::parse(extracted).map(|p| {
+                    json!({
+                        "otp": p.otp,
+                        "passphrase": p.passphrase,
+                        "unique_id": p.unique_id,
+                        "name": p.name,
+                        "shown_name": p.shown_name(),
+                        "host": p.host,
+                        "shown_address": p.shown_address(),
+                        "port": p.port,
+                        "cert_sha256_hex": hex(&p.cert_sha256),
+                        "extracted": extracted,
+                        "to_uri": p.to_uri(),
+                    })
                 })
             });
             json!({"ok": parsed}).to_string()
         }
-        Some("invite_is_link") => json!({"ok": InviteUri::is_link(text)}).to_string(),
+        Some("invite_is_link") => json!({"ok": InviteUri::extract(text).is_some()}).to_string(),
         Some("invite_parse") => {
-            let parsed = InviteUri::parse(text).map(|inv| {
-                let endpoints: Vec<String> =
-                    inv.endpoints.iter().map(ToString::to_string).collect();
-                let ipv6: Vec<String> = inv.ipv6.iter().map(ToString::to_string).collect();
-                json!({
-                    "secret_hex": hex(&inv.secret),
-                    "unique_id": inv.unique_id,
-                    "cert_sha256_hex": hex(&inv.cert_sha256),
-                    "name": inv.name,
-                    "shown_name": inv.shown_name(),
-                    "expires": inv.expires,
-                    "permission": inv.permission,
-                    "ports": {
-                        "http": inv.ports.http,
-                        "https": inv.ports.https,
-                        "rtsp": inv.ports.rtsp,
-                        "video": inv.ports.video,
-                        "audio": inv.ports.audio,
-                        "control": inv.ports.control,
-                        "mic": inv.ports.mic,
-                    },
-                    "session_hex": inv.session.map(|s| hex(&s)),
-                    "endpoints": endpoints,
-                    "nat": inv.nat,
-                    "ipv6": ipv6,
-                    "external_ipv4": inv.external_ipv4.map(|ip| ip.to_string()),
-                    "mapped_ports": inv.mapped_ports,
-                    "to_uri": inv.to_uri(),
+            let parsed = InviteUri::extract(text).and_then(|extracted| {
+                InviteUri::parse(extracted).map(|inv| {
+                    let endpoints: Vec<String> =
+                        inv.endpoints.iter().map(ToString::to_string).collect();
+                    let ipv6: Vec<String> = inv.ipv6.iter().map(ToString::to_string).collect();
+                    let lan: Vec<String> = inv.lan.iter().map(ToString::to_string).collect();
+                    json!({
+                        "secret_hex": hex(&inv.secret),
+                        "unique_id": inv.unique_id,
+                        "cert_sha256_hex": hex(&inv.cert_sha256),
+                        "name": inv.name,
+                        "shown_name": inv.shown_name(),
+                        "expires": inv.expires,
+                        "permission": inv.permission,
+                        "ports": {
+                            "http": inv.ports.http,
+                            "https": inv.ports.https,
+                            "rtsp": inv.ports.rtsp,
+                            "video": inv.ports.video,
+                            "audio": inv.ports.audio,
+                            "control": inv.ports.control,
+                            "mic": inv.ports.mic,
+                        },
+                        "session_hex": inv.session.map(|s| hex(&s)),
+                        "endpoints": endpoints,
+                        "nat": inv.nat,
+                        "ipv6": ipv6,
+                        "lan": lan,
+                        "external_ipv4": inv.external_ipv4.map(|ip| ip.to_string()),
+                        "mapped_ports": inv.mapped_ports,
+                        "extracted": extracted,
+                        "to_uri": inv.to_uri(),
+                    })
                 })
             });
             json!({"ok": parsed}).to_string()
@@ -118,6 +126,14 @@ mod tests {
         .unwrap();
         assert_eq!(parsed["ok"]["shown_name"], "My PC");
         assert_eq!(parsed["ok"]["port"], 47989);
+        assert_eq!(parsed["ok"]["extracted"], pairing.trim());
+
+        let chat = format!("Pair with my PC: {} (expires soon)", pairing.trim());
+        let parsed_chat: Value = serde_json::from_str(&call(Some(
+            &json!({"op": "pairing_parse", "text": chat}).to_string(),
+        )))
+        .unwrap();
+        assert_eq!(parsed_chat["ok"]["extracted"], pairing.trim());
     }
 
     #[test]

@@ -1,7 +1,9 @@
 package com.limelight.binding.input.pad;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.text.TextPaint;
@@ -10,10 +12,13 @@ import android.util.TypedValue;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 
 import com.limelight.R;
+import com.limelight.ui.ActionSheet;
 import com.limelight.ui.NavigationDialogBuilder;
+import com.limelight.ui.StreamGlass;
 
 import java.util.ArrayDeque;
 
@@ -545,6 +550,7 @@ final class PadEditor extends FrameLayout {
         if (zone != null) {
             checkpoint(zone.id);
             zone.setOpacity(value);
+            panel.update();
             surface.invalidate();
             return;
         }
@@ -552,6 +558,7 @@ final class PadEditor extends FrameLayout {
         if (button != null) {
             checkpoint(button.id);
             button.setOpacity(value);
+            panel.update();
             surface.invalidate();
             return;
         }
@@ -560,6 +567,15 @@ final class PadEditor extends FrameLayout {
             if (!editable(control) || (selected != null && control != selected)) continue;
             draft.setOpacity(control, value);
         }
+        if (selected == null) {
+            for (PadCustomButton custom : draft.customButtons()) {
+                custom.setOpacity(value);
+            }
+            for (PadTouchZone touchZone : draft.touchZones()) {
+                touchZone.setOpacity(value);
+            }
+        }
+        panel.update();
         surface.invalidate();
     }
 
@@ -574,6 +590,7 @@ final class PadEditor extends FrameLayout {
             if (!editable(control) || (selected != null && control != selected)) continue;
             draft.setReach(control, percent / 100f);
         }
+        panel.update();
         surface.invalidate();
     }
 

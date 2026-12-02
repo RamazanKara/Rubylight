@@ -12,8 +12,8 @@ pub(super) use pump::{frame_shares, StreamSizes, Unshown};
 #[cfg(test)]
 use pump::{ai_in_effect, mode_to_apply, setup_size, ModeApply};
 
-/// The end of a stream whose packed 4:4:4 ("Sharper colored text") pictures cannot be shown.
-const PACKED_UNSHOWN: &str = en("This device cannot show Sharper colored text for this stream. Turn off Sharper colored text in Settings, then start the stream again.");
+/// The end of a stream whose packed 4:4:4 pictures cannot be shown.
+const PACKED_UNSHOWN: &str = en("This device cannot display 4:4:4 full color for this stream. Turn off 4:4:4 full color in Settings, then restart the stream.");
 /// Toast when AI enhancement fails mid-stream.
 #[cfg_attr(not(windows), allow(dead_code))]
 const AI_ENHANCE_UNAVAILABLE: &str = en("AI enhancement is unavailable; using bilinear scaling.");

@@ -183,7 +183,7 @@ export async function mayLeave(to: string): Promise<boolean> {
 
 export function navigate(to: string, options: { replace?: boolean; force?: boolean } = {}) {
   to = canonical(to);
-  if (to === location.pathname + location.search) return;
+  if (to === location.pathname + location.search + location.hash) return;
   if (!guard || options.force) {
     go(to, options.replace ?? false);
     return;

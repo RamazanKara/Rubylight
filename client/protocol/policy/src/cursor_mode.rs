@@ -6,9 +6,10 @@
 //! (`android/src/policy_input/cursor_mode.rs`). The host's state comes from `0x5542` version 2
 //! (`rubylight_protocol::cursor_shape::CursorState`, docs/designs/30-automatic-mouse-mode.md).
 //!
-//! [`Policy`] is a port of the contributor's `cursormodepolicy.h` from Nonary/moonlight-qt#30
-//! (GPL-3.0), whose thresholds came from hardware testing; [`Echoes`] and [`AutomaticMouse`] are
-//! Nightjar's own. Everything is pure: callers pass `now_ms` from a monotonic clock.
+//! [`Policy`] is a port of jtsorlinis's `cursormodepolicy.h` from Nonary/moonlight-qt#30 at
+//! commit 2a88ba569 (GPL-3.0, see NOTICE), whose thresholds came from hardware testing;
+//! [`Echoes`] and [`AutomaticMouse`] are Nightjar's own. Everything is pure: callers pass
+//! `now_ms` from a monotonic clock.
 
 use std::collections::VecDeque;
 

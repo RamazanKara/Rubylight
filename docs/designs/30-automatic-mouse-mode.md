@@ -2,7 +2,7 @@
 
 Status: design for review, before implementation. Rebased on `origin/main` `bb70528fdb` (Rubylight 7.0.3, Nightjar 7.0.6). Builds on [host cursor shapes](../../client/docs/protocol/cursor-shape.md) (`0x5540`–`0x5542`) and reserves its additions in [`00-protocol-reservations.md`](00-protocol-reservations.md#9-item-30-automatic-mouse-mode).
 
-The behaviour is a port of the contributor's own client-side cursor work for another host and client ([Nonary/vibeshine#367](https://github.com/Nonary/vibeshine/pull/367), [Nonary/moonlight-qt#30](https://github.com/Nonary/moonlight-qt/pull/30), [Nonary/moonlight-common-c#3](https://github.com/Nonary/moonlight-common-c/pull/3)), which was tuned through hardware testing in FPS, MMO, RTS and flight-sim titles. Only its client state machine is ported (credited in its module header and NOTICE). The wire format, the host side and the Android design here are Rubylight's own, built on the cursor shape protocol both apps already speak.
+The behaviour is a port of the contributor's own client-side cursor work for another host and client ([Nonary/vibeshine#367](https://github.com/Nonary/vibeshine/pull/367), [Nonary/moonlight-qt#30](https://github.com/Nonary/moonlight-qt/pull/30), [Nonary/moonlight-common-c#3](https://github.com/Nonary/moonlight-common-c/pull/3)), which was tuned through hardware testing in FPS, MMO, RTS and flight-sim titles. Only its client state machine is ported (credited in its module header, NOTICE, `rust/THIRD_PARTY.md` and the README credits). The wire format, the host side and the Android design here are Rubylight's own, built on the cursor shape protocol both apps already speak.
 
 ## 1. Summary and user experience
 

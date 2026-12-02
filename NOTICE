@@ -268,6 +268,16 @@ in binding/input/ControllerHandler.java and Game.java, and their tests. The desk
 client's gyroscope axes and sensitivity (client/protocol/desktop-media/src/gamepad.rs,
 client/protocol/desktop-ui/src/ui/pages.rs) follow the same design.
 
+jtsorlinis's automatic mouse mode for Nonary's moonlight-qt fork
+
+The state machine of Nightjar's automatic mouse mode (Policy in
+client/protocol/policy/src/cursor_mode.rs, with its tests in cursor_mode/tests.rs) is ported
+from jtsorlinis's pull request 30 to Nonary's moonlight-qt fork
+(https://github.com/Nonary/moonlight-qt/pull/30, GPL-3.0) at commit 2a88ba569:
+app/streaming/input/cursormodepolicy.h and tests/input/tst_cursormodepolicy.cpp, with the
+same thresholds. Its echo suppression and the rest of automatic mouse mode are Nightjar's
+own.
+
 Moonlight V+
 
 Nightjar's soft keyboard for the host's text fields

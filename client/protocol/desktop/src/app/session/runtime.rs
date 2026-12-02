@@ -102,8 +102,7 @@ impl App {
             // SAFETY: union member read by event type.
             let b = unsafe { event.gbutton };
             if b.button < 32 {
-                let shoulders = 1 << SDL_GAMEPAD_BUTTON_LEFT_SHOULDER.0 | 1 << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0;
-                match self.overlay.menu_gate.step(1 << b.button, b.down, self.pads.menu_combo_mask(), shoulders) {
+                match self.overlay.menu_gate.step(1 << b.button, b.down, self.pads.menu_combo_mask()) {
                     Step::Pass => {}
                     Step::Swallow => return true,
                     Step::Close => {
@@ -115,7 +114,7 @@ impl App {
                         return true;
                     }
                     Step::Replay => {
-                        // The shoulder held back on its press, pressed and let go now.
+                        // The combo button held back on its press, pressed and let go now.
                         let mut press = *event;
                         press.gbutton.r#type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
                         press.gbutton.down = true;

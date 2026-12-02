@@ -341,10 +341,10 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
             let from_menu = s.shortcut_sheet == Some(stream::Sheet::FromMenu);
             let style = glyphs::Style::of_brands(pads.pads.iter().map(gamepad::Pad::brand));
             let offered = s.controller_mouse_offered(pads);
-            let (quit, back_opens) = (pads.quit_combo(), pads.back_opens_menu());
+            let (quit, menu, back_opens) = (pads.quit_combo(), pads.menu_combo(), pads.back_opens_menu());
             let mut back = false;
             control_center::show_page(&ctx, s, overlay, pads, shortcuts.data.len(), tr("Shortcuts & help"), &title, |ui| {
-                back = menu_style::sheet(ui, style, quit, back_opens, offered, from_menu);
+                back = menu_style::sheet(ui, style, quit, menu, back_opens, offered, from_menu);
             });
             if back {
                 s.close_shortcut_sheet(window, pads);

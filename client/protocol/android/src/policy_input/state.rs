@@ -251,7 +251,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_menuComb
     bit: jint,
     down: jboolean,
     combo: jint,
-    shoulders: jint,
 ) -> jint {
     use nightjar_policy::controller::menu_combo::{Gate, Step};
     let mut raw = [0i32; 4];
@@ -259,7 +258,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_menuComb
         return 0;
     }
     let mut gate = Gate::unpack(raw.map(|v| v as u32));
-    let step = gate.step(bit as u32, down != JNI_FALSE, combo as u32, shoulders as u32);
+    let step = gate.step(bit as u32, down != JNI_FALSE, combo as u32);
     write_ints(&mut env, &state, &gate.pack().map(|v| v as i32));
     match step {
         Step::Pass => 0,

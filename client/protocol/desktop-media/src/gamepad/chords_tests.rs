@@ -311,7 +311,7 @@ fn the_chosen_quit_combo_leaves_the_stream() {
 }
 
 /// A chosen stream menu combo opens the menu when its last button goes down, and does it again
-/// to close it; Unset adds no chord, the built-in menu chord keeps working, and a combo that is
+/// to close it, in place of the built-in Start+Back; Unset keeps Start+Back, and a combo that is
 /// also the quit combo (a hand-edited file) still leaves the stream.
 #[test]
 fn the_chosen_menu_combo_shows_and_hides_the_menu() {
@@ -367,10 +367,24 @@ fn the_chosen_menu_combo_shows_and_hides_the_menu() {
             assert_eq!(hold(&mut pads, &mut queue, chosen), Some(Action::Menu), "{chosen:?} closes");
             assert_eq!(hold(&mut pads, &mut queue, GamepadQuitCombo::StartSelectLbRb), Some(Action::Quit), "the quit combo still leaves with {chosen:?}");
             assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, true), None);
-            assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, true), Some(Action::Menu), "the menu chord still opens with {chosen:?}");
+            assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, true), None, "Start+Back is replaced with {chosen:?}");
             press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, false);
             press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, false);
         }
+        // Start+Select+LB+RB as the menu combo (with another quit combo): Start and Select first,
+        // as a player holds it, open nothing until the shoulders complete it.
+        pads.quit_combo = GamepadQuitCombo::LbRbAB;
+        pads.menu_combo = Some(GamepadQuitCombo::StartSelectLbRb);
+        let held = [SDL_GAMEPAD_BUTTON_START.0, SDL_GAMEPAD_BUTTON_BACK.0, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER.0, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0];
+        let actions: Vec<_> = held.iter().map(|&b| press(&mut pads, &mut queue, b, true)).collect();
+        assert_eq!(actions, [None, None, None, Some(Action::Menu)]);
+        for b in held { press(&mut pads, &mut queue, b, false); }
+        pads.menu_combo = None;
+        assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, true), None);
+        assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, true), Some(Action::Menu), "Unset keeps Start+Back");
+        press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, false);
+        press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, false);
+        pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
         // The same combination for both: it leaves, as the quit combo says.
         pads.quit_combo = GamepadQuitCombo::LbRbXY;
         pads.menu_combo = Some(GamepadQuitCombo::LbRbXY);

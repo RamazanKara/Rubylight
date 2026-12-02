@@ -158,7 +158,16 @@ impl Style {
     /// (`back_opens`), Select besides for the stream menu. The shortcut sheet and the Help
     /// page both list it so.
     pub fn stream_press(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool) -> Vec<Piece> {
-        let mut pieces = self.press(binding.press, quit);
+        self.stream_press_with(binding, quit, back_opens, None)
+    }
+
+    /// [`Self::stream_press`] with the chosen "Buttons to show/hide the stream menu" (`menu`), which
+    /// the stream menu binding shows in place of Start+Select.
+    pub fn stream_press_with(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool, menu: Option<GamepadQuitCombo>) -> Vec<Piece> {
+        let mut pieces = match menu.filter(|&m| binding.action == Action::StreamControls && m != quit) {
+            Some(menu) => self.press(crate::shortcuts::Press::QuitCombo, menu),
+            None => self.press(binding.press, quit),
+        };
         if binding.action == Action::StreamControls && back_opens {
             pieces.push(Piece::Or);
             pieces.push(self.piece(Button::Back));

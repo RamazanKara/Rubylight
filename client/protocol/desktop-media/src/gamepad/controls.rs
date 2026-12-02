@@ -42,8 +42,9 @@ impl Gamepads {
         let back_opens_menu = self.back_opens_menu;
         let guide_hold = self.guide_hold;
         let quit = quit_mask(self.quit_combo);
-        let menu = crate::shortcuts::stream_controls_mask();
         let menu_combo = super::menu_combo_mask(self.menu_combo, self.quit_combo);
+        // A chosen menu combo replaces the built-in Start+Back chord.
+        let menu = if menu_combo != 0 { 0 } else { crate::shortcuts::stream_controls_mask() };
         // SAFETY: union members read by event type.
         unsafe {
             let kind = SDL_EventType(event.r#type);
@@ -200,6 +201,11 @@ impl Gamepads {
     /// What the user chose for the controller's buttons in the stream menu.
     pub fn menu_buttons(&self) -> &nightjar_policy::stream_menu::Buttons {
         &self.menu_buttons
+    }
+
+    /// The chosen "Buttons to show/hide the stream menu"; None when Unset.
+    pub fn menu_combo(&self) -> Option<crate::config::GamepadQuitCombo> {
+        self.menu_combo
     }
 
     /// The chosen stream menu combo's buttons as `1 << SDL_GamepadButton` bits; 0 when Unset.

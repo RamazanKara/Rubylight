@@ -543,14 +543,13 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
                     if ((menuComboGate[1] & bit) != 0) return true;
                 } else if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
                     int step = com.limelight.nvstream.jni.NightjarInputJni.menuComboGateStep(menuComboGate, bit,
-                            event.getAction() == KeyEvent.ACTION_DOWN, menuCombo,
-                            com.limelight.nvstream.input.ControllerPacket.LB_FLAG | com.limelight.nvstream.input.ControllerPacket.RB_FLAG);
+                            event.getAction() == KeyEvent.ACTION_DOWN, menuCombo);
                     if (step == 1) return true;
                     if (step == 3) {
                         dismiss();
                         return true;
                     }
-                    // A shoulder held back on its press runs now, as a whole press.
+                    // A combo button held back on its press runs now, as a whole press.
                     if (step == 2) {
                         KeyEvent press = KeyEvent.changeAction(event, KeyEvent.ACTION_DOWN);
                         if (!steer(press.getKeyCode(), press)) super.dispatchKeyEvent(press);
@@ -607,7 +606,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
             boolean chording = (held & (START | SELECT)) != 0;
             if (first) {
                 held |= bit;
-                if (held == CHORD) chordArmed = true;
+                // A chosen menu combo replaces the built-in chord (setMenuCombo).
+                if (held == CHORD && menuCombo == 0) chordArmed = true;
             } else if (up) {
                 held &= ~bit;
                 if (chordArmed && held == 0) {

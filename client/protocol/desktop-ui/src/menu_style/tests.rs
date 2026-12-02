@@ -381,7 +381,7 @@ fn the_sheet_lists_select_for_the_controls_when_back_opens_them() {
         let mut names = Vec::new();
         for _ in 0..3 {
             let output = run(&ctx, Vec::new(), |ui| {
-                sheet(ui, Style::Xbox, quit, back_opens, false, true);
+                sheet(ui, Style::Xbox, quit, None, back_opens, false, true);
             });
             let tree = output.platform_output.accesskit_update.expect("AccessKit is on");
             names.extend(tree.nodes.iter().filter_map(|(_, n)| n.label().or(n.value()).map(str::to_owned)));
@@ -676,7 +676,7 @@ fn shoot(dir: &std::path::Path, name: &str, width: f32, height: f32, ppp: f32, h
 }
 
 fn sheet_(ui: &mut Ui) {
-    sheet(ui, Style::Xbox, GamepadQuitCombo::StartSelectLbRb, false, true, true);
+    sheet(ui, Style::Xbox, GamepadQuitCombo::StartSelectLbRb, None, false, true, true);
 }
 
 /// The stream menu's grid, its Shortcuts page, the shortcut editor and the help sheet as they open over a game, normal and high

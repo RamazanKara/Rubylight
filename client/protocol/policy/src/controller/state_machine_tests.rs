@@ -292,7 +292,8 @@ fn chosen_menu_combo_arms_and_closes_a_steered_menu() {
     assert_eq!(mask, button::LB | button::RB | button::X | button::Y);
     assert_eq!(menu_combo_mask("unset", "off"), 0);
     assert_eq!(menu_combo_mask("lb_rb_a_b", "lb_rb_a_b"), 0, "the quit combo wins");
-    assert!(should_arm_menu_combo_with(mask, mask) && should_arm_menu_combo_with(MENU_COMBO_MASK, mask));
+    assert!(should_arm_menu_combo_with(mask, mask) && should_arm_menu_combo_with(MENU_COMBO_MASK, 0));
+    assert!(!should_arm_menu_combo_with(MENU_COMBO_MASK, mask), "the chosen combo replaces the built-in one");
     assert!(!should_arm_menu_combo_with(mask, 0) && !should_arm_menu_combo_with(button::LB | button::RB, mask));
 
     let mut states = UsbInputStates::default();
@@ -311,4 +312,9 @@ fn chosen_menu_combo_arms_and_closes_a_steered_menu() {
     assert_eq!(count, 0);
     let (_, keys, count) = states.steer_menu_with_triggers(5, 0, 0.0, 0.0, mask);
     assert_eq!(&keys[..count], [keycode::BUTTON_L1]);
+    // The built-in combo no longer closes a menu while one is chosen.
+    let _ = states.steer_menu_with_triggers(6, 0, 0.0, 0.0, mask);
+    let _ = states.steer_menu_with_triggers(6, MENU_COMBO_MASK, 0.0, 0.0, mask);
+    let (_, keys, count) = states.steer_menu_with_triggers(6, 0, 0.0, 0.0, mask);
+    assert!(!keys[..count].contains(&keycode::BUTTON_MODE), "{:?}", &keys[..count]);
 }

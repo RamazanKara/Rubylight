@@ -128,10 +128,10 @@ pub fn menu_combo_mask(menu: &str, quit: &str) -> u32 {
     if menu == quit { 0 } else { quit_combo_mask(menu) }
 }
 
-/// Whether the held buttons arm the stream menu: the built-in combo, or the chosen one (`custom`,
-/// from [`menu_combo_mask`]; 0 for none).
+/// Whether the held buttons arm the stream menu: the chosen combo (`custom`, from
+/// [`menu_combo_mask`]), which replaces the built-in one, or the built-in one when none is chosen.
 pub fn should_arm_menu_combo_with(held_buttons: u32, custom: u32) -> bool {
-    should_arm_menu_combo(held_buttons) || (custom != 0 && held_buttons == custom)
+    if custom != 0 { held_buttons == custom } else { should_arm_menu_combo(held_buttons) }
 }
 
 /// Whether releasing buttons after `pending_exit` should open the stream menu now.
@@ -660,7 +660,8 @@ impl UsbInputStates {
             entry.guide_down = false;
         }
         let chording = (buttons & (button::PLAY | button::BACK)) != 0;
-        if (buttons & MENU_COMBO_MASK) == MENU_COMBO_MASK {
+        // A chosen menu combo replaces the built-in one, here as when it opens the menu.
+        if menu_combo == 0 && (buttons & MENU_COMBO_MASK) == MENU_COMBO_MASK {
             entry.combo_armed = true;
         } else if entry.combo_armed && (buttons & MENU_COMBO_MASK) == 0 {
             entry.combo_armed = false;
@@ -674,14 +675,14 @@ impl UsbInputStates {
             emit = 0;
             for bit in (0..32).map(|i| 1u32 << i) {
                 if pressed & bit != 0 {
-                    match entry.menu_gate.step(bit, true, menu_combo, button::LB | button::RB) {
+                    match entry.menu_gate.step(bit, true, menu_combo) {
                         Step::Pass => emit |= bit,
                         Step::Close => close_menu = true,
                         Step::Swallow | Step::Replay => {}
                     }
                 }
                 if released & bit != 0
-                    && entry.menu_gate.step(bit, false, menu_combo, button::LB | button::RB) == Step::Replay
+                    && entry.menu_gate.step(bit, false, menu_combo) == Step::Replay
                 {
                     emit |= bit;
                 }

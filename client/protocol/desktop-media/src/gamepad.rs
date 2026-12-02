@@ -690,7 +690,8 @@ impl Gamepads {
                         pad.guide = Guide::Passed;
                     }
                     // Local escape chords use physical buttons even when remapped or disabled.
-                    let menu = crate::shortcuts::stream_controls_mask();
+                    // A chosen menu combo replaces the built-in Start+Back chord.
+                    let menu = if menu_combo != 0 { 0 } else { crate::shortcuts::stream_controls_mask() };
                     if back_opens_menu && i32::from(b.button) == SDL_GAMEPAD_BUTTON_BACK.0 {
                         // Back is Nightjar's and never reaches the PC. Pressed while only buttons of
                         // a quit combo with Select are held, it waits for the combo's last button

@@ -2000,3 +2000,6 @@
 ["Control Center size", "제어 센터 크기"]
 ["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "스트림 크기를 바꾸지 않고 스트림 내 제어 센터를 작거나 크게 조절합니다. 자동은 텍스트 및 버튼 크기를 따릅니다."]
 ["Auto (follows Text and button size)", "자동(텍스트 및 버튼 크기에 맞춤)"]
+["Buttons to show/hide the stream menu", "스트림 메뉴를 표시/숨기는 버튼"]
+["Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", "이 버튼들을 함께 누르고 있으면 컨트롤러로 제어 센터를 열고, 다시 누르면 닫습니다. 게임에서 쓰지 않는 조합을 선택하세요. 스트림을 나가는 조합은 선택할 수 없습니다."]
+["Unset", "설정 안 됨"]

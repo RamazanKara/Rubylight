@@ -69,7 +69,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     &[&["controllers", "multi_controller"], &["deadzone"], &["trigger_deadzone"], &["disable_rumble", "rumble_feel"],
         &["stick_outer_deadzone"], &["controller_motion"], &["swap_face_buttons"], &["gamepad_quit_combo"],
         &["controller_mouse"], &["analog_scrolling"], &["mouse_fixed_step"], &["gamepad_touchpad_as_mouse"], &["background_controllers"],
-        &["control_center_scale"], &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
+        &["gamepad_menu_combo"], &["control_center_scale"], &["guide_hold_ms"], &["back_opens_menu", "back_as_guide"], &["stream_menu_buttons"],
         &["controller_audio"], &["usb_forwarding"]],
     // Mouse & keyboard: pointer, touchpad and keyboard rows.
     &[&["mouse_mode"],
@@ -170,7 +170,7 @@ use choices::{
     vrr_choice_name, window_name,
 };
 use rows::{
-    audio_name, decode_queue_name, drawable_language_name, guide_hold_name,
+    audio_name, decode_queue_name, drawable_language_name, guide_hold_name, menu_combo_name,
     mobile_bitrate_name, network_grace_name, offline, reduce_motion_name,
     start_screen_name, stream_menu_button, test_pc_choice,
 };

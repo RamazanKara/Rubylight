@@ -4025,6 +4025,13 @@ override_allowed = true
 android_key = "list_gamepad_quit_combo"
 
 [[desktop_setting]]
+key = "gamepad_menu_combo"
+rust_type = "Option<GamepadQuitCombo>"
+default_expr = "None"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
 key = "stream_menu_buttons"
 rust_type = "nightjar_policy::stream_menu::Buttons"
 default_expr = "Default::default()"

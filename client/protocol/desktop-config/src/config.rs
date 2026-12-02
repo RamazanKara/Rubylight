@@ -169,6 +169,9 @@ pub struct Settings {
     /// press still goes to the PC. 0 is off (one of [`GUIDE_HOLD_MS`], Android's stored values).
     pub guide_hold_ms: u32,
     pub gamepad_quit_combo: GamepadQuitCombo,
+    /// Buttons held together that open the stream menu, and close it again. None (Unset) keeps
+    /// only the usual ways in; never the quit combo ([`crate::gamepad_types::menu_combo_mask`]).
+    pub gamepad_menu_combo: Option<GamepadQuitCombo>,
     /// What Y, X, LB and RB run while the stream menu is open; a button not here keeps its own.
     pub stream_menu_buttons: nightjar_policy::stream_menu::Buttons,
     pub controller_mouse: bool,

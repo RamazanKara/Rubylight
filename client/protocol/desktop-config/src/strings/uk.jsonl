@@ -2000,3 +2000,6 @@
 ["Control Center size", "Розмір Центру керування"]
 ["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Зменшує або збільшує Центр керування під час трансляції без масштабування відео. Авто слідує за параметром «Розмір тексту й кнопок»."]
 ["Auto (follows Text and button size)", "Авто (як «Розмір тексту й кнопок»)"]
+["Buttons to show/hide the stream menu", "Кнопки для показу/приховання меню трансляції"]
+["Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", "Утримуйте ці кнопки разом, щоб відкрити Центр керування з контролера, і ще раз, щоб закрити його. Виберіть комбінацію, якої не використовують ваші ігри; комбінацію для виходу з трансляції вибрати не можна."]
+["Unset", "Не задано"]

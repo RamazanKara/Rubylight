@@ -219,6 +219,7 @@ impl Gamepads {
         let guide_hold = self.guide_hold;
         let quit = quit_mask(self.quit_combo);
         let menu = crate::shortcuts::stream_controls_mask();
+        let menu_combo = super::menu_combo_mask(self.menu_combo, self.quit_combo);
         let now = std::time::Instant::now();
         let mut action = None;
 
@@ -299,8 +300,9 @@ impl Gamepads {
                         continue;
                     }
                     let held = c.chord.raw_buttons | flag;
-                    if held != quit && held != menu {
-                        c.chord.back_waiting = c.chord.raw_buttons != 0 && (held & !quit) == 0;
+                    if held != quit && held != menu && held != menu_combo {
+                        c.chord.back_waiting = c.chord.raw_buttons != 0
+                            && ((held & !quit) == 0 || super::waits_for(held, menu_combo));
                         if !c.chord.back_waiting {
                             action = Some(Action::Menu);
                         }
@@ -319,7 +321,7 @@ impl Gamepads {
                     } else {
                         0
                     };
-                if down && (held == quit || held == menu) {
+                if down && (held == quit || held == menu || (menu_combo != 0 && held == menu_combo)) {
                     action = Some(if held == quit {
                         Action::Quit
                     } else {

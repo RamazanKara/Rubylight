@@ -43,6 +43,7 @@ impl Gamepads {
         let guide_hold = self.guide_hold;
         let quit = quit_mask(self.quit_combo);
         let menu = crate::shortcuts::stream_controls_mask();
+        let menu_combo = super::menu_combo_mask(self.menu_combo, self.quit_combo);
         // SAFETY: union members read by event type.
         unsafe {
             let kind = SDL_EventType(event.r#type);
@@ -69,6 +70,7 @@ impl Gamepads {
                     guide_hold,
                     quit,
                     menu,
+                    menu_combo,
                 );
             }
             let pad = self.find(b.which)?;
@@ -84,6 +86,7 @@ impl Gamepads {
                 guide_hold,
                 quit,
                 menu,
+                menu_combo,
             )
         }
     }
@@ -250,6 +253,7 @@ fn step_curtain_chord(
     guide_hold: Option<std::time::Duration>,
     quit: u32,
     menu: u32,
+    menu_combo: u32,
 ) -> Option<Action> {
     let flag = 1u32 << button;
     let guide = i32::from(button) == SDL_GAMEPAD_BUTTON_GUIDE.0
@@ -277,8 +281,8 @@ fn step_curtain_chord(
             return std::mem::take(back_waiting).then_some(Action::Menu);
         }
         let held = *raw_buttons | flag;
-        if held != quit && held != menu {
-            *back_waiting = *raw_buttons != 0 && held & !quit == 0;
+        if held != quit && held != menu && held != menu_combo {
+            *back_waiting = *raw_buttons != 0 && (held & !quit == 0 || super::waits_for(held, menu_combo));
             return (!*back_waiting).then_some(Action::Menu);
         }
         *back_waiting = true;
@@ -293,7 +297,7 @@ fn step_curtain_chord(
         } else {
             0
         };
-    if down && (held == quit || held == menu) {
+    if down && (held == quit || held == menu || (menu_combo != 0 && held == menu_combo)) {
         *raw_buttons = 0;
         *back_waiting = false;
         *guide_state = Guide::Up;

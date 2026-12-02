@@ -2000,3 +2000,6 @@
 ["Control Center size", "Kontrol Merkezi boyutu"]
 ["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Yayını ölçeklemeden yayın içi Kontrol Merkezi’ni küçültür veya büyütür. Otomatik, Metin ve düğme boyutunu izler."]
 ["Auto (follows Text and button size)", "Otomatik (Metin ve düğme boyutunu izler)"]
+["Buttons to show/hide the stream menu", "Yayın menüsünü gösterme/gizleme düğmeleri"]
+["Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", "Kumandadan Kontrol Merkezini açmak için bu düğmeleri birlikte basılı tutun, kapatmak için yeniden basılı tutun. Oyunlarınızın kullanmadığı bir kombinasyon seçin; yayından çıkan kombinasyon seçilemez."]
+["Unset", "Ayarlanmadı"]

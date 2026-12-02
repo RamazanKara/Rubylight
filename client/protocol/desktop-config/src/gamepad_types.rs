@@ -392,6 +392,12 @@ pub fn quit_mask(combo: GamepadQuitCombo) -> u32 {
         }
 }
 
+/// The physical buttons of the chosen stream menu combo, as [`quit_mask`]'s bits; 0 when it is
+/// Unset or, from a hand-edited file, the same as the quit combo, which then still leaves.
+pub fn menu_combo_mask(menu: Option<GamepadQuitCombo>, quit: GamepadQuitCombo) -> u32 {
+    menu.filter(|&menu| menu != quit).map_or(0, quit_mask)
+}
+
 pub fn invert(value: i16) -> i16 {
     -(value.max(-32767))
 }

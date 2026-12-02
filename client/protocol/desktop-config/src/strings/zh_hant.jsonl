@@ -2000,3 +2000,6 @@
 ["Control Center size", "控制中心大小"]
 ["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "在不縮放畫面的情況下縮小或放大串流中的控制中心。自動會跟隨「文字和按鈕大小」。"]
 ["Auto (follows Text and button size)", "自動（跟隨文字和按鈕大小）"]
+["Buttons to show/hide the stream menu", "顯示/隱藏串流選單的按鍵"]
+["Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", "同時按住這些按鈕，即可用控制器開啟控制中心，再按一次即可關閉。請選擇遊戲不會用到的組合；用於離開串流的組合無法選擇。"]
+["Unset", "未設定"]

@@ -95,8 +95,10 @@ pub(super) fn draw_controller_section(
     setting_row(ui, s, rows, &["controller_motion"], "Motion controls", "Sends the controller’s gyro and accelerometer to games, for motion aiming. The PC may then treat it as a PlayStation controller; turn it off if games show the wrong buttons.", |ui, s| toggle(ui, &mut s.controller_motion));
     setting_row(ui, s, rows, &["swap_face_buttons"], "Nintendo button layout", "Swaps A with B and X with Y. Turn on if a Nintendo-style controller’s buttons should send the letters printed on them.", |ui, s| toggle(ui, &mut s.swap_face_buttons));
     setting_row(ui, s, rows, &["gamepad_quit_combo"], "Buttons to leave the stream", "Hold these buttons together to leave the stream from the controller, without opening the Control Center. Pick a combination your games don’t use.", |ui, s| {
+        // The stream menu's combo is not offered here: one combination does one thing.
+        let menu = s.gamepad_menu_combo;
         Combo::from_id_salt("gamepad-quit-combo").selected_text(style.quit_combo(s.gamepad_quit_combo)).show_ui(ui, |ui| {
-            for combo in crate::config::GamepadQuitCombo::ALL {
+            for combo in crate::config::GamepadQuitCombo::ALL.into_iter().filter(|&combo| Some(combo) != menu) {
                 ui.selectable_value(&mut s.gamepad_quit_combo, combo, style.quit_combo(combo));
             }
         }).response
@@ -122,6 +124,18 @@ pub(super) fn draw_controller_section(
     // How the stream menu opens and what it holds, as Android's Stream menu group. Android's
     // floating menu button has no desktop row: a window has a pointer and keys to open the menu.
     rows.group(en("Control Center"));
+    rows.when(s.controllers);
+    setting_row(ui, s, rows, &["gamepad_menu_combo"], "Buttons to show/hide the stream menu", "Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", |ui, s| {
+        // The quit combo is not offered here: one combination does one thing.
+        let quit = s.gamepad_quit_combo;
+        Combo::from_id_salt("gamepad-menu-combo").selected_text(menu_combo_name(s.gamepad_menu_combo, style)).show_ui(ui, |ui| {
+            ui.selectable_value(&mut s.gamepad_menu_combo, None, menu_combo_name(None, style));
+            for combo in crate::config::GamepadQuitCombo::ALL.into_iter().filter(|&combo| combo != quit) {
+                ui.selectable_value(&mut s.gamepad_menu_combo, Some(combo), menu_combo_name(Some(combo), style));
+            }
+        }).response
+    });
+    rows.always();
     setting_row(ui, s, rows, &["control_center_scale"], "Control Center size", "Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", |ui, s| {
         let name = |scale: u32| if scale == 0 {
             tr("Auto (follows Text and button size)").to_owned()

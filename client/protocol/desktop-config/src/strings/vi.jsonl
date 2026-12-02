@@ -2000,3 +2000,6 @@
 ["Control Center size", "Cỡ Trung tâm điều khiển"]
 ["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Thu nhỏ hoặc phóng to Trung tâm điều khiển trong luồng mà không đổi tỉ lệ hình ảnh. Tự động theo Cỡ chữ và nút."]
 ["Auto (follows Text and button size)", "Tự động (theo Cỡ chữ và nút)"]
+["Buttons to show/hide the stream menu", "Nút để hiện/ẩn menu luồng"]
+["Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", "Giữ các nút này cùng lúc để mở Trung tâm điều khiển từ tay cầm, và giữ lại để đóng. Hãy chọn tổ hợp mà trò chơi của bạn không dùng; không thể chọn tổ hợp dùng để rời luồng."]
+["Unset", "Chưa đặt"]

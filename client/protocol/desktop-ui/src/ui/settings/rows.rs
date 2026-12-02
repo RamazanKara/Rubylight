@@ -104,6 +104,11 @@ pub(super) fn reduce_motion_name(mode: ReduceMotion) -> &'static str {
     }
 }
 
+/// The stream menu combo's name: Unset, or its buttons as the connected controller names them.
+pub(in crate::ui) fn menu_combo_name(combo: Option<crate::config::GamepadQuitCombo>, style: crate::glyphs::Style) -> String {
+    combo.map_or_else(|| tr("Unset").to_owned(), |combo| style.quit_combo(combo))
+}
+
 /// What a row shows for its value, as its control says it: the default beside a Reset, and the
 /// value a PC's or game's own setting stands in for.
 pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, style: crate::glyphs::Style) -> String {
@@ -159,6 +164,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "stick_outer_deadzone" => format!("{}%", s.stick_outer_deadzone),
         "trigger_deadzone" => format!("{}%", s.trigger_deadzone),
         "gamepad_quit_combo" => style.quit_combo(s.gamepad_quit_combo),
+        "gamepad_menu_combo" => menu_combo_name(s.gamepad_menu_combo, style),
         "disable_rumble" | "rumble_feel" => vibration_name(vibration_choice(s)).to_owned(),
         "stream_menu_buttons" if s.stream_menu_buttons.is_empty() => tr("Default").to_owned(),
         "stream_menu_buttons" => s.stream_menu_buttons.iter().map(|(key, id)| format!("{}: {}", key.cap(), stream_menu_button_name(Some(id)))).collect::<Vec<_>>().join(", "),

@@ -70,6 +70,8 @@ pub struct Gamepads {
     pub mappings: std::collections::BTreeMap<String, Mapping>,
     back_opens_menu: bool,
     quit_combo: crate::config::GamepadQuitCombo,
+    /// The settings' "Buttons to show/hide the stream menu"; None (Unset) adds no chord.
+    menu_combo: Option<crate::config::GamepadQuitCombo>,
     menu_buttons: nightjar_policy::stream_menu::Buttons,
     mouse_emulation: bool,
     analog_scrolling: crate::config::AnalogScrolling,
@@ -144,6 +146,12 @@ pub fn quit_mask(combo: crate::config::GamepadQuitCombo) -> u32 {
         }
 }
 
+/// Whether Back held over `held` may still complete the stream menu combo `combo` (0: none), so
+/// it waits for the combo's last button as it does for a quit combo with Select.
+pub(crate) fn waits_for(held: u32, combo: u32) -> bool {
+    combo != 0 && held & !combo == 0
+}
+
 /// Environment override (`=1`) to force direct SC26 raw-HID claiming inside Gamescope, or (`=0`)
 /// to disable it anywhere (`nightjar#236`).
 pub const SC26_HID_ENV: &str = "NIGHTJAR_SC26_HID";
@@ -213,6 +221,7 @@ impl Gamepads {
         self.motion = settings.controller_motion;
         self.back_opens_menu = settings.back_opens_menu;
         self.quit_combo = settings.gamepad_quit_combo;
+        self.menu_combo = settings.gamepad_menu_combo;
         self.menu_buttons.clone_from(&settings.stream_menu_buttons);
         self.mouse_emulation = settings.controller_mouse;
         self.analog_scrolling = settings.analog_scrolling;
@@ -600,6 +609,7 @@ impl Gamepads {
         let back_opens_menu = self.back_opens_menu;
         let guide_hold = self.guide_hold;
         let quit = quit_mask(self.quit_combo);
+        let menu_combo = menu_combo_mask(self.menu_combo, self.quit_combo);
         let mouse_emulation = self.mouse_emulation;
         let precision = self.mouse_fixed_step;
         let touchpad_as_mouse = self.touchpad_as_mouse;
@@ -684,8 +694,8 @@ impl Gamepads {
                             return std::mem::take(&mut pad.back_waiting).then_some(Action::Menu);
                         }
                         let held = pad.raw_buttons | flag;
-                        if held != quit && held != menu {
-                            pad.back_waiting = pad.raw_buttons != 0 && held & !quit == 0;
+                        if held != quit && held != menu && held != menu_combo {
+                            pad.back_waiting = pad.raw_buttons != 0 && (held & !quit == 0 || waits_for(held, menu_combo));
                             return (!pad.back_waiting).then_some(Action::Menu);
                         }
                         pad.back_waiting = true;
@@ -700,7 +710,7 @@ impl Gamepads {
                         } else {
                             0
                         };
-                    if b.down && (held == quit || held == menu) {
+                    if b.down && (held == quit || held == menu || (menu_combo != 0 && held == menu_combo)) {
                         let action = if held == quit {
                             Action::Quit
                         } else {

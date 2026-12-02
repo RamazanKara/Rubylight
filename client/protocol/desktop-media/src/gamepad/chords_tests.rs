@@ -310,6 +310,98 @@ fn the_chosen_quit_combo_leaves_the_stream() {
     }
 }
 
+/// A chosen stream menu combo opens the menu when its last button goes down, and does it again
+/// to close it; Unset adds no chord, the built-in menu chord keeps working, and a combo that is
+/// also the quit combo (a hand-edited file) still leaves the stream.
+#[test]
+fn the_chosen_menu_combo_shows_and_hides_the_menu() {
+    use crate::config::GamepadQuitCombo;
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    use nightjar_core::control::HostCapabilities;
+    // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"Nightjar test pad".as_ptr();
+        let id = SDL_AttachVirtualJoystick(&desc);
+        assert!(id.0 != 0, "{}", crate::sdl::error());
+        let mut pads = Gamepads::default();
+        pads.added(id).unwrap();
+        let mut queue = InputQueue::new(&HostCapabilities { app_version: [7, 1, 431, -1], feature_flags: 0x03, ..Default::default() });
+        pads.announce_all(&mut queue);
+        let press = |pads: &mut Gamepads, queue: &mut InputQueue, button: i32, down: bool| {
+            let event = SDL_Event { gbutton: SDL_GamepadButtonEvent { r#type: if down { SDL_EVENT_GAMEPAD_BUTTON_DOWN } else { SDL_EVENT_GAMEPAD_BUTTON_UP },
+                which: id, button: button as u8, down, ..Default::default() } };
+            pads.handle(&event, queue)
+        };
+        // Shoulders first so Start+Select alone (the built-in menu chord) is never all that is held.
+        let order = |mask: u32| {
+            let mut buttons: Vec<i32> = (0..32).filter(|b| mask & 1 << b != 0).collect();
+            buttons.sort_by_key(|b| ![SDL_GAMEPAD_BUTTON_LEFT_SHOULDER.0, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0].contains(b));
+            buttons
+        };
+        let hold = |pads: &mut Gamepads, queue: &mut InputQueue, combo: GamepadQuitCombo| {
+            let buttons = order(quit_mask(combo));
+            let actions: Vec<_> = buttons.iter().map(|b| press(pads, queue, *b, true)).collect();
+            for b in &buttons { press(pads, queue, *b, false); }
+            assert!(actions[..actions.len() - 1].iter().all(Option::is_none), "{combo:?}: {actions:?}");
+            assert_eq!(pads.pads[0].raw_buttons, 0);
+            *actions.last().unwrap()
+        };
+        pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
+        for combo in GamepadQuitCombo::ALL {
+            pads.menu_combo = None;
+            let unset = hold(&mut pads, &mut queue, combo);
+            assert_eq!(unset, (combo == pads.quit_combo).then_some(Action::Quit), "{combo:?} with the menu combo Unset");
+        }
+        for chosen in GamepadQuitCombo::ALL.into_iter().filter(|&c| c != GamepadQuitCombo::StartSelectLbRb) {
+            pads.menu_combo = Some(chosen);
+            // Once to show the menu, once more to hide it: the stream toggles it on each Menu.
+            assert_eq!(hold(&mut pads, &mut queue, chosen), Some(Action::Menu), "{chosen:?} opens");
+            assert_eq!(hold(&mut pads, &mut queue, chosen), Some(Action::Menu), "{chosen:?} closes");
+            assert_eq!(hold(&mut pads, &mut queue, GamepadQuitCombo::StartSelectLbRb), Some(Action::Quit), "the quit combo still leaves with {chosen:?}");
+            assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, true), None);
+            assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, true), Some(Action::Menu), "the menu chord still opens with {chosen:?}");
+            press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, false);
+            press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, false);
+        }
+        // The same combination for both: it leaves, as the quit combo says.
+        pads.quit_combo = GamepadQuitCombo::LbRbXY;
+        pads.menu_combo = Some(GamepadQuitCombo::LbRbXY);
+        assert_eq!(hold(&mut pads, &mut queue, GamepadQuitCombo::LbRbXY), Some(Action::Quit));
+        assert_eq!(menu_combo_mask(Some(GamepadQuitCombo::LbRbXY), GamepadQuitCombo::LbRbXY), 0);
+        assert_eq!(menu_combo_mask(None, GamepadQuitCombo::LbRbXY), 0);
+        assert_eq!(menu_combo_mask(Some(GamepadQuitCombo::LbRbAB), GamepadQuitCombo::LbRbXY), quit_mask(GamepadQuitCombo::LbRbAB));
+
+        // With Back opening the stream controls, a menu combo with Select still completes,
+        // Select before or after its other button.
+        pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
+        pads.menu_combo = Some(GamepadQuitCombo::SelectLbRbY);
+        pads.back_opens_menu = true;
+        for reversed in [false, true] {
+            let mut buttons = order(quit_mask(GamepadQuitCombo::SelectLbRbY));
+            if reversed { buttons[2..].reverse(); }
+            let mut actions = Vec::new();
+            for b in &buttons { actions.push(press(&mut pads, &mut queue, *b, true)); }
+            for b in &buttons { actions.push(press(&mut pads, &mut queue, *b, false)); }
+            assert_eq!(actions[buttons.len() - 1], Some(Action::Menu), "{buttons:?}: {actions:?}");
+            assert_eq!(actions.iter().filter(|a| a.is_some()).count(), 1, "{buttons:?}: {actions:?}");
+            assert_eq!(pads.pads[0].raw_buttons, 0);
+        }
+        pads.back_opens_menu = false;
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}
+
 /// Holding Guide for the chosen time opens the stream menu and the PC never sees it; a short
 /// press still reaches the PC whole, Guide in a chord goes through, and Off sends it on press
 /// (nightjar#63).

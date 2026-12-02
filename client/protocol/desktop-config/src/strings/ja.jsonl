@@ -2000,3 +2000,6 @@
 ["Control Center size", "コントロールセンターのサイズ"]
 ["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "ストリームを拡大・縮小せずに、ストリーム内のコントロールセンターのサイズを変更します。自動は「テキストとボタンのサイズ」に従います。"]
 ["Auto (follows Text and button size)", "自動（テキストとボタンのサイズに合わせる）"]
+["Buttons to show/hide the stream menu", "ストリームメニューを表示/非表示にするボタン"]
+["Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", "これらのボタンを同時に長押しするとコントローラーからコントロールセンターを開き、もう一度で閉じます。ゲームで使わない組み合わせを選んでください。ストリームを離れる組み合わせは選べません。"]
+["Unset", "未設定"]

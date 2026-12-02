@@ -2000,3 +2000,6 @@
 ["Control Center size", "Größe des Kontrollzentrums"]
 ["Makes the in-stream Control Center smaller or larger without scaling the stream. Auto follows Text and button size.", "Verkleinert oder vergrößert das Kontrollzentrum im Stream, ohne den Stream zu skalieren. Auto folgt der Text- und Schaltflächengröße."]
 ["Auto (follows Text and button size)", "Auto (folgt Text- und Schaltflächengröße)"]
+["Buttons to show/hide the stream menu", "Tasten zum Ein-/Ausblenden des Stream-Menüs"]
+["Hold these buttons together to open the Control Center from the controller, and again to close it. Pick a combination your games don’t use; the one that leaves the stream can’t be chosen.", "Halte diese Tasten gleichzeitig, um das Kontrollzentrum vom Controller aus zu öffnen, und erneut, um es zu schließen. Wähle eine Kombination, die deine Spiele nicht nutzen; die zum Verlassen des Streams ist nicht wählbar."]
+["Unset", "Nicht festgelegt"]

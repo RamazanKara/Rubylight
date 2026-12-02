@@ -310,12 +310,12 @@ fn the_chosen_quit_combo_leaves_the_stream() {
     }
 }
 
-/// A chosen stream menu combo opens the menu when its last button goes down, and does it again
-/// to close it, in place of the built-in Start+Back; Unset keeps Start+Back, and a combo that is
-/// also the quit combo (a hand-edited file) still leaves the stream.
+/// The stream menu combo opens the menu when its last button goes down, and does it again to
+/// close it: Start+Back by default, another chosen one in its place, none when Unset; a combo that
+/// is also the quit combo (a hand-edited file) still leaves the stream.
 #[test]
 fn the_chosen_menu_combo_shows_and_hides_the_menu() {
-    use crate::config::GamepadQuitCombo;
+    use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
     let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
     use nightjar_core::control::HostCapabilities;
     // SAFETY: SDL calls on this test's thread; the descriptor outlives the attach.
@@ -354,49 +354,61 @@ fn the_chosen_menu_combo_shows_and_hides_the_menu() {
             assert_eq!(pads.pads[0].raw_buttons, 0);
             *actions.last().unwrap()
         };
+        let menu = |combo: GamepadQuitCombo| GamepadMenuCombo::ALL.into_iter().find(|m| m.quit() == Some(combo)).unwrap();
+        let start_back = |pads: &mut Gamepads, queue: &mut InputQueue| {
+            assert_eq!(press(pads, queue, SDL_GAMEPAD_BUTTON_START.0, true), None);
+            let action = press(pads, queue, SDL_GAMEPAD_BUTTON_BACK.0, true);
+            press(pads, queue, SDL_GAMEPAD_BUTTON_START.0, false);
+            press(pads, queue, SDL_GAMEPAD_BUTTON_BACK.0, false);
+            action
+        };
         pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
+        // Start+Select by default, as before the setting: it opens the menu and, again, closes it.
+        assert_eq!(pads.menu_combo, GamepadMenuCombo::StartSelect);
+        assert_eq!(start_back(&mut pads, &mut queue), Some(Action::Menu));
+        assert_eq!(start_back(&mut pads, &mut queue), Some(Action::Menu));
+        // Unset: no chord opens the menu; the quit combo still leaves.
+        pads.menu_combo = GamepadMenuCombo::Unset;
+        assert_eq!(start_back(&mut pads, &mut queue), None, "Unset opens nothing");
         for combo in GamepadQuitCombo::ALL {
-            pads.menu_combo = None;
             let unset = hold(&mut pads, &mut queue, combo);
             assert_eq!(unset, (combo == pads.quit_combo).then_some(Action::Quit), "{combo:?} with the menu combo Unset");
         }
         for chosen in GamepadQuitCombo::ALL.into_iter().filter(|&c| c != GamepadQuitCombo::StartSelectLbRb) {
-            pads.menu_combo = Some(chosen);
+            pads.menu_combo = menu(chosen);
             // Once to show the menu, once more to hide it: the stream toggles it on each Menu.
             assert_eq!(hold(&mut pads, &mut queue, chosen), Some(Action::Menu), "{chosen:?} opens");
             assert_eq!(hold(&mut pads, &mut queue, chosen), Some(Action::Menu), "{chosen:?} closes");
             assert_eq!(hold(&mut pads, &mut queue, GamepadQuitCombo::StartSelectLbRb), Some(Action::Quit), "the quit combo still leaves with {chosen:?}");
-            assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, true), None);
-            assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, true), None, "Start+Back is replaced with {chosen:?}");
-            press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, false);
-            press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, false);
+            assert_eq!(start_back(&mut pads, &mut queue), None, "Start+Back is replaced with {chosen:?}");
         }
         // Start+Select+LB+RB as the menu combo (with another quit combo): Start and Select first,
         // as a player holds it, open nothing until the shoulders complete it.
         pads.quit_combo = GamepadQuitCombo::LbRbAB;
-        pads.menu_combo = Some(GamepadQuitCombo::StartSelectLbRb);
+        pads.menu_combo = GamepadMenuCombo::StartSelectLbRb;
         let held = [SDL_GAMEPAD_BUTTON_START.0, SDL_GAMEPAD_BUTTON_BACK.0, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER.0, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0];
         let actions: Vec<_> = held.iter().map(|&b| press(&mut pads, &mut queue, b, true)).collect();
         assert_eq!(actions, [None, None, None, Some(Action::Menu)]);
         for b in held { press(&mut pads, &mut queue, b, false); }
-        pads.menu_combo = None;
-        assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, true), None);
-        assert_eq!(press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, true), Some(Action::Menu), "Unset keeps Start+Back");
-        press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_START.0, false);
-        press(&mut pads, &mut queue, SDL_GAMEPAD_BUTTON_BACK.0, false);
-        pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
         // The same combination for both: it leaves, as the quit combo says.
         pads.quit_combo = GamepadQuitCombo::LbRbXY;
-        pads.menu_combo = Some(GamepadQuitCombo::LbRbXY);
+        pads.menu_combo = GamepadMenuCombo::LbRbXY;
         assert_eq!(hold(&mut pads, &mut queue, GamepadQuitCombo::LbRbXY), Some(Action::Quit));
-        assert_eq!(menu_combo_mask(Some(GamepadQuitCombo::LbRbXY), GamepadQuitCombo::LbRbXY), 0);
-        assert_eq!(menu_combo_mask(None, GamepadQuitCombo::LbRbXY), 0);
-        assert_eq!(menu_combo_mask(Some(GamepadQuitCombo::LbRbAB), GamepadQuitCombo::LbRbXY), quit_mask(GamepadQuitCombo::LbRbAB));
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::LbRbXY, GamepadQuitCombo::LbRbXY), 0);
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::Unset, GamepadQuitCombo::LbRbXY), 0);
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::StartSelect, GamepadQuitCombo::LbRbXY), crate::shortcuts::stream_controls_mask());
+        assert_eq!(menu_combo_mask(GamepadMenuCombo::LbRbAB, GamepadQuitCombo::LbRbXY), quit_mask(GamepadQuitCombo::LbRbAB));
+        // The open menu holds back a chosen combo's buttons, but takes Start+Back as it always has.
+        assert_eq!(pads.menu_gate_mask(), 0, "the same combination for both is none");
+        pads.menu_combo = GamepadMenuCombo::LbRbAB;
+        assert_eq!(pads.menu_gate_mask(), quit_mask(GamepadQuitCombo::LbRbAB));
+        pads.menu_combo = GamepadMenuCombo::StartSelect;
+        assert_eq!(pads.menu_gate_mask(), 0);
 
         // With Back opening the stream controls, a menu combo with Select still completes,
         // Select before or after its other button.
         pads.quit_combo = GamepadQuitCombo::StartSelectLbRb;
-        pads.menu_combo = Some(GamepadQuitCombo::SelectLbRbY);
+        pads.menu_combo = GamepadMenuCombo::SelectLbRbY;
         pads.back_opens_menu = true;
         for reversed in [false, true] {
             let mut buttons = order(quit_mask(GamepadQuitCombo::SelectLbRbY));

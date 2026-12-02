@@ -102,7 +102,7 @@ impl App {
             // SAFETY: union member read by event type.
             let b = unsafe { event.gbutton };
             if b.button < 32 {
-                match self.overlay.menu_gate.step(1 << b.button, b.down, self.pads.menu_combo_mask()) {
+                match self.overlay.menu_gate.step(1 << b.button, b.down, self.pads.menu_gate_mask()) {
                     Step::Pass => {}
                     Step::Swallow => return true,
                     Step::Close => {

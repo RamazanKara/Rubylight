@@ -105,8 +105,12 @@ pub(super) fn reduce_motion_name(mode: ReduceMotion) -> &'static str {
 }
 
 /// The stream menu combo's name: Unset, or its buttons as the connected controller names them.
-pub(in crate::ui) fn menu_combo_name(combo: Option<crate::config::GamepadQuitCombo>, style: crate::glyphs::Style) -> String {
-    combo.map_or_else(|| tr("Unset").to_owned(), |combo| style.quit_combo(combo))
+pub(in crate::ui) fn menu_combo_name(combo: crate::config::GamepadMenuCombo, style: crate::glyphs::Style) -> String {
+    match (combo, combo.quit()) {
+        (crate::config::GamepadMenuCombo::Unset, _) => tr("Unset").to_owned(),
+        (_, Some(quit)) => style.quit_combo(quit),
+        (_, None) => style.chord(&[style.start(), style.select()]),
+    }
 }
 
 /// What a row shows for its value, as its control says it: the default beside a Reset, and the

@@ -104,6 +104,68 @@ impl GamepadQuitCombo {
     ];
 }
 
+/// "Buttons to show/hide the stream menu": the controller chord that opens the stream menu and
+/// closes it again. Start+Select (Start+Back) by default, as before the setting; Unset leaves the
+/// menu to Hold Guide, the Back button and the keyboard. The others are the quit combos, never the
+/// chosen one ([`crate::gamepad_types::menu_combo_mask`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Option<String>")]
+pub enum GamepadMenuCombo {
+    Unset,
+    #[default]
+    StartSelect,
+    StartSelectLbRb,
+    SelectLbRbY,
+    StartLbRbA,
+    StartLbRbB,
+    LbRbXY,
+    LbRbAB,
+}
+
+impl GamepadMenuCombo {
+    /// In the order the picker lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Unset,
+        Self::StartSelect,
+        Self::StartSelectLbRb,
+        Self::SelectLbRbY,
+        Self::StartLbRbA,
+        Self::StartLbRbB,
+        Self::LbRbXY,
+        Self::LbRbAB,
+    ];
+
+    /// The quit combo with the same buttons; None for Unset and Start+Select.
+    pub fn quit(self) -> Option<GamepadQuitCombo> {
+        match self {
+            Self::Unset | Self::StartSelect => None,
+            Self::StartSelectLbRb => Some(GamepadQuitCombo::StartSelectLbRb),
+            Self::SelectLbRbY => Some(GamepadQuitCombo::SelectLbRbY),
+            Self::StartLbRbA => Some(GamepadQuitCombo::StartLbRbA),
+            Self::StartLbRbB => Some(GamepadQuitCombo::StartLbRbB),
+            Self::LbRbXY => Some(GamepadQuitCombo::LbRbXY),
+            Self::LbRbAB => Some(GamepadQuitCombo::LbRbAB),
+        }
+    }
+}
+
+/// A saved value. A test build of the setting saved Start+Select as `null`; a name this version
+/// does not know is Start+Select too, as the setting's default.
+impl From<Option<String>> for GamepadMenuCombo {
+    fn from(saved: Option<String>) -> Self {
+        match saved.as_deref() {
+            Some("Unset") => Self::Unset,
+            Some("StartSelectLbRb") => Self::StartSelectLbRb,
+            Some("SelectLbRbY") => Self::SelectLbRbY,
+            Some("StartLbRbA") => Self::StartLbRbA,
+            Some("StartLbRbB") => Self::StartLbRbB,
+            Some("LbRbXY") => Self::LbRbXY,
+            Some("LbRbAB") => Self::LbRbAB,
+            _ => Self::StartSelect,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DecoderPreference {
     Auto,

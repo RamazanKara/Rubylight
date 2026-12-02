@@ -98,7 +98,7 @@ pub(super) fn draw_controller_section(
         // The stream menu's combo is not offered here: one combination does one thing.
         let menu = s.gamepad_menu_combo;
         Combo::from_id_salt("gamepad-quit-combo").selected_text(style.quit_combo(s.gamepad_quit_combo)).show_ui(ui, |ui| {
-            for combo in crate::config::GamepadQuitCombo::ALL.into_iter().filter(|&combo| Some(combo) != menu) {
+            for combo in crate::config::GamepadQuitCombo::ALL.into_iter().filter(|&combo| Some(combo) != menu.quit()) {
                 ui.selectable_value(&mut s.gamepad_quit_combo, combo, style.quit_combo(combo));
             }
         }).response
@@ -141,9 +141,8 @@ pub(super) fn draw_controller_section(
         // The quit combo is not offered here: one combination does one thing.
         let quit = s.gamepad_quit_combo;
         Combo::from_id_salt("gamepad-menu-combo").selected_text(menu_combo_name(s.gamepad_menu_combo, style)).show_ui(ui, |ui| {
-            ui.selectable_value(&mut s.gamepad_menu_combo, None, menu_combo_name(None, style));
-            for combo in crate::config::GamepadQuitCombo::ALL.into_iter().filter(|&combo| combo != quit) {
-                ui.selectable_value(&mut s.gamepad_menu_combo, Some(combo), menu_combo_name(Some(combo), style));
+            for combo in crate::config::GamepadMenuCombo::ALL.into_iter().filter(|combo| combo.quit() != Some(quit)) {
+                ui.selectable_value(&mut s.gamepad_menu_combo, combo, menu_combo_name(combo, style));
             }
         }).response
     });

@@ -9,7 +9,7 @@
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ui};
 use crate::pads_view::{PadBrand, PadsView};
 
-use crate::config::GamepadQuitCombo;
+use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
 pub use crate::shortcuts::Press;
 use crate::shortcuts::{Action, Button, Chord, PadBinding};
 use crate::strings::tr;
@@ -158,15 +158,17 @@ impl Style {
     /// (`back_opens`), Select besides for the stream menu. The shortcut sheet and the Help
     /// page both list it so.
     pub fn stream_press(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool) -> Vec<Piece> {
-        self.stream_press_with(binding, quit, back_opens, None)
+        self.stream_press_with(binding, quit, back_opens, GamepadMenuCombo::StartSelect)
     }
 
     /// [`Self::stream_press`] with the chosen "Buttons to show/hide the stream menu" (`menu`), which
-    /// the stream menu binding shows in place of Start+Select.
-    pub fn stream_press_with(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool, menu: Option<GamepadQuitCombo>) -> Vec<Piece> {
-        let mut pieces = match menu.filter(|&m| binding.action == Action::StreamControls && m != quit) {
-            Some(menu) => self.press(crate::shortcuts::Press::QuitCombo, menu),
-            None => self.press(binding.press, quit),
+    /// the stream menu binding shows in place of Start+Select: another combination, or Off.
+    pub fn stream_press_with(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool, menu: GamepadMenuCombo) -> Vec<Piece> {
+        let controls = binding.action == Action::StreamControls;
+        let mut pieces = match (controls, menu, menu.quit()) {
+            (true, GamepadMenuCombo::Unset, _) => vec![Piece::Word(tr("Off").to_owned())],
+            (true, _, Some(combo)) if combo != quit => self.press(crate::shortcuts::Press::QuitCombo, combo),
+            _ => self.press(binding.press, quit),
         };
         if binding.action == Action::StreamControls && back_opens {
             pieces.push(Piece::Or);

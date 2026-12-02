@@ -735,8 +735,11 @@ fn every_bound_key_has_a_handler() {
         let name = format!("Action::{:?}", binding.action);
         let handled = match (binding.scope, binding.press) {
             (Scope::Launcher, Press::Any(_)) => binding.action == Action::Move || main.contains(&name),
+            // The stream controls chord is the default "Buttons to show/hide the stream menu", which
+            // the gamepad's chords read through menu_combo_mask.
             (Scope::Stream, Press::Together(_)) => {
-                include_str!("../../desktop-media/src/gamepad.rs").contains("stream_controls_mask()")
+                include_str!("../../desktop-config/src/gamepad_types.rs").contains("stream_controls_mask()")
+                    && include_str!("../../desktop-media/src/gamepad.rs").contains("menu_combo_mask(self.menu_combo, self.quit_combo)")
             }
             (Scope::Stream, Press::QuitCombo) => {
                 include_str!("../../desktop-media/src/gamepad.rs").contains("quit_mask(self.quit_combo)")

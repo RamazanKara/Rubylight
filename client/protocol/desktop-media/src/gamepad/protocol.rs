@@ -219,8 +219,8 @@ impl Gamepads {
         let guide_hold = self.guide_hold;
         let quit = quit_mask(self.quit_combo);
         let menu_combo = super::menu_combo_mask(self.menu_combo, self.quit_combo);
-        // A chosen menu combo replaces the built-in Start+Back chord.
-        let menu = if menu_combo != 0 { 0 } else { crate::shortcuts::stream_controls_mask() };
+        // The chosen menu combo, Start+Back by default, is the only menu chord.
+        let menu = menu_combo;
         let now = std::time::Instant::now();
         let mut action = None;
 

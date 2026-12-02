@@ -1,7 +1,7 @@
 //! Pure controller mappings, constants, dead-zone math and quit-combo masks shared between
 //! saved configuration (`config`), UI settings and the SDL3 gamepad driver.
 
-use crate::config::GamepadQuitCombo;
+use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
 use crate::strings::en;
 use nightjar_policy::controllers::Controllers;
 use nightjar_policy::gamepad_constants::{button, capability};
@@ -392,10 +392,15 @@ pub fn quit_mask(combo: GamepadQuitCombo) -> u32 {
         }
 }
 
-/// The physical buttons of the chosen stream menu combo, as [`quit_mask`]'s bits; 0 when it is
-/// Unset or, from a hand-edited file, the same as the quit combo, which then still leaves.
-pub fn menu_combo_mask(menu: Option<GamepadQuitCombo>, quit: GamepadQuitCombo) -> u32 {
-    menu.filter(|&menu| menu != quit).map_or(0, quit_mask)
+/// The physical buttons of the chosen stream menu combo, as [`quit_mask`]'s bits: Start+Back
+/// (the shortcut table's stream controls chord) by default; 0 when it is Unset or, from a
+/// hand-edited file, the same as the quit combo, which then still leaves.
+pub fn menu_combo_mask(menu: GamepadMenuCombo, quit: GamepadQuitCombo) -> u32 {
+    match menu {
+        GamepadMenuCombo::Unset => 0,
+        GamepadMenuCombo::StartSelect => crate::shortcuts::stream_controls_mask(),
+        combo => combo.quit().filter(|&combo| combo != quit).map_or(0, quit_mask),
+    }
 }
 
 pub fn invert(value: i16) -> i16 {

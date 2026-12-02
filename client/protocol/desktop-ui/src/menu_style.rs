@@ -588,7 +588,7 @@ fn shortcut(ui: &mut Ui, label: &str, pieces: &[Piece], spoken: &str) {
 /// The stream's shortcuts, keyboard and controller, from the same list the key handling reads.
 /// `controller_mouse` lists holding Start for the mouse when the stream offers it, `back_opens`
 /// Select for the controls as the Help page does. Returns true when the back row was chosen.
-pub fn sheet(ui: &mut Ui, style: Style, quit: GamepadQuitCombo, menu: Option<GamepadQuitCombo>, back_opens: bool, controller_mouse: bool, from_menu: bool) -> bool {
+pub fn sheet(ui: &mut Ui, style: Style, quit: GamepadQuitCombo, menu: crate::config::GamepadMenuCombo, back_opens: bool, controller_mouse: bool, from_menu: bool) -> bool {
     let back_label = if from_menu { tr("Back to Control Center") } else { tr("Return to stream") };
     let back = action_row(ui, if from_menu { Icon::Sliders } else { Icon::Play }, back_label, Trail::Keys(shortcuts::Key::Escape.cap().as_ref()), *ON_SURFACE);
     back.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, back_label));

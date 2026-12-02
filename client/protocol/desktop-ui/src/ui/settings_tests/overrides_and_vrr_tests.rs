@@ -458,7 +458,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
     assert!(!d.background_controllers && !d.back_opens_menu && !d.back_as_guide && !d.controller_audio && !d.usb_forwarding);
     assert_eq!(d.rumble_feel, nightjar_policy::rumble::RumbleFeel::Standard);
     assert_eq!(d.gamepad_quit_combo, crate::config::GamepadQuitCombo::StartSelectLbRb);
-    assert_eq!(d.gamepad_menu_combo, None, "Unset by default");
+    assert_eq!(d.gamepad_menu_combo, crate::config::GamepadMenuCombo::StartSelect, "Start+Select by default, as before the setting");
     assert_eq!(d.analog_scrolling, crate::config::AnalogScrolling::Right);
     assert!(d.stream_menu_buttons.is_empty());
     // Controller is its own top-level section with its main rows above the fold; Mouse & keyboard has no controller_editor jump row.

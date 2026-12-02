@@ -3,7 +3,7 @@
 
 use super::{
     AnalogScrolling, AudioChannels, CardSize, CodecPreference, DecoderPreference, DisplayOutput,
-    ErrorCorrection, FramePacing, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout,
+    ErrorCorrection, FramePacing, GamepadMenuCombo, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout,
     HomeOrder, HomeSort, HostDisplay, Language, MicEcho, MouseMode, OpenOnStart, OverlayCorner,
     OverlayMode, PyroWaveDecoder, QualityMode, ReduceMotion, Renderer, Settings, Theme, Upscaling,
     VideoScaling, VrrWait, WindowMode,
@@ -345,7 +345,7 @@ pub(super) fn default_settings() -> Settings {
         back_as_guide: false,
         guide_hold_ms: 1000,
         gamepad_quit_combo: GamepadQuitCombo::StartSelectLbRb,
-        gamepad_menu_combo: None,
+        gamepad_menu_combo: GamepadMenuCombo::StartSelect,
         stream_menu_buttons: Default::default(),
         controller_mouse: true,
         analog_scrolling: AnalogScrolling::Right,

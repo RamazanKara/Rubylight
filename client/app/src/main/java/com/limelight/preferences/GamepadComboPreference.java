@@ -13,13 +13,14 @@ import java.util.List;
 
 /**
  * The stream exit shortcut and "Buttons to show/hide the stream menu": one combination never does both, so each
- * picker leaves out the combination the other holds. The menu's picker also offers Reset, back to Unset.
+ * picker leaves out the combination the other holds. The menu's picker also offers Reset, back to its default.
  */
 public class GamepadComboPreference extends MaterialListPreference {
     static final String QUIT_KEY = SettingsCatalogGen.GAMEPAD_QUIT_COMBO_PREF_STRING;
     static final String MENU_KEY = SettingsCatalogGen.GAMEPAD_MENU_COMBO_PREF_STRING;
     static final String QUIT_OFF = "off";
     static final String MENU_UNSET = "unset";
+    static final String MENU_DEFAULT = PreferenceConfiguration.DEFAULT_GAMEPAD_MENU_COMBO;
 
     private CharSequence[] allNames;
     private CharSequence[] allValues;
@@ -35,7 +36,7 @@ public class GamepadComboPreference extends MaterialListPreference {
     /** The other setting's combination, which this picker leaves out; null when it has none. */
     static String taken(SharedPreferences prefs, String key) {
         boolean menu = MENU_KEY.equals(key);
-        String other = menu ? prefs.getString(QUIT_KEY, QUIT_OFF) : prefs.getString(MENU_KEY, MENU_UNSET);
+        String other = menu ? prefs.getString(QUIT_KEY, QUIT_OFF) : prefs.getString(MENU_KEY, MENU_DEFAULT);
         return QUIT_OFF.equals(other) || MENU_UNSET.equals(other) ? null : other;
     }
 
@@ -69,9 +70,9 @@ public class GamepadComboPreference extends MaterialListPreference {
 
     @Override
     protected void customizePicker(MaterialAlertDialogBuilder builder) {
-        if (isMenu() && !MENU_UNSET.equals(getValue())) {
+        if (isMenu() && !MENU_DEFAULT.equals(getValue())) {
             builder.setPositiveButton(R.string.gamepad_menu_combo_reset, (dialog, which) -> {
-                if (callChangeListener(MENU_UNSET)) setValue(MENU_UNSET);
+                if (callChangeListener(MENU_DEFAULT)) setValue(MENU_DEFAULT);
             });
         }
     }

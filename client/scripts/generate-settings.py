@@ -241,7 +241,7 @@ def render_desktop_defaults_rs(cat):
         "",
         "use super::{",
         "    AnalogScrolling, AudioChannels, CardSize, CodecPreference, DecoderPreference, DisplayOutput,",
-        "    ErrorCorrection, FramePacing, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout,",
+        "    ErrorCorrection, FramePacing, GamepadMenuCombo, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout,",
         "    HomeOrder, HomeSort, HostDisplay, Language, MicEcho, MouseMode, OpenOnStart, OverlayCorner,",
         "    OverlayMode, PyroWaveDecoder, QualityMode, ReduceMotion, Renderer, Settings, Theme, Upscaling,",
         "    VideoScaling, VrrWait, WindowMode,",

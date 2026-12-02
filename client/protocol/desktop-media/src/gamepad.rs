@@ -70,8 +70,8 @@ pub struct Gamepads {
     pub mappings: std::collections::BTreeMap<String, Mapping>,
     back_opens_menu: bool,
     quit_combo: crate::config::GamepadQuitCombo,
-    /// The settings' "Buttons to show/hide the stream menu"; None (Unset) adds no chord.
-    menu_combo: Option<crate::config::GamepadQuitCombo>,
+    /// The settings' "Buttons to show/hide the stream menu" (Start+Back unless chosen otherwise).
+    menu_combo: crate::config::GamepadMenuCombo,
     menu_buttons: nightjar_policy::stream_menu::Buttons,
     mouse_emulation: bool,
     analog_scrolling: crate::config::AnalogScrolling,
@@ -705,8 +705,8 @@ impl Gamepads {
                         pad.guide = Guide::Passed;
                     }
                     // Local escape chords use physical buttons even when remapped or disabled.
-                    // A chosen menu combo replaces the built-in Start+Back chord.
-                    let menu = if menu_combo != 0 { 0 } else { crate::shortcuts::stream_controls_mask() };
+                    // The chosen menu combo, Start+Back by default, is the only menu chord.
+                    let menu = menu_combo;
                     if back_opens_menu && i32::from(b.button) == SDL_GAMEPAD_BUTTON_BACK.0 {
                         // Back is Nightjar's and never reaches the PC. Pressed while only buttons of
                         // a quit combo with Select are held, it waits for the combo's last button

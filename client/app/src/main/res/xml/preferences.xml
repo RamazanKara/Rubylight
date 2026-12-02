@@ -701,7 +701,7 @@
             android:dialogMessage="@string/summary_list_gamepad_menu_combo"
             android:entries="@array/gamepad_menu_combo_names"
             android:entryValues="@array/gamepad_menu_combo_values"
-            android:defaultValue="unset" />
+            android:defaultValue="start_select_lb_rb" />
         <com.limelight.preferences.MaterialListPreference
             android:key="list_control_center_scale"
             android:title="@string/title_control_center_scale"

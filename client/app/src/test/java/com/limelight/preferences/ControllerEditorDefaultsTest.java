@@ -34,7 +34,7 @@ public class ControllerEditorDefaultsTest {
     private static final String[][] DEFAULTS = {
             {"seekbar_deadzone", "7"}, {"seekbar_trigger_deadzone", "2"}, {"list_rumble_feel", "standard"},
             {"seekbar_stick_outer_deadzone", "0"}, {"checkbox_gamepad_motion_sensors", "true"},
-            {"checkbox_flip_face_buttons", "false"}, {"list_gamepad_quit_combo", "off"}, {"list_gamepad_menu_combo", "unset"},
+            {"checkbox_flip_face_buttons", "false"}, {"list_gamepad_quit_combo", "off"}, {"list_gamepad_menu_combo", "start_select_lb_rb"},
             {"checkbox_gamepad_motion_fallback", "false"}, {"checkbox_vibrate_fallback", "false"},
             {"seekbar_vibrate_fallback_strength", "100"}, {"checkbox_mouse_emulation", "true"}, {"analog_scrolling", "right"},
             {"checkbox_mouse_emulation_fixed_step", "false"}, {"seekbar_mouse_emulation_sensitivity", "100"},

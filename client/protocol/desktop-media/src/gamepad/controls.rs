@@ -43,8 +43,8 @@ impl Gamepads {
         let guide_hold = self.guide_hold;
         let quit = quit_mask(self.quit_combo);
         let menu_combo = super::menu_combo_mask(self.menu_combo, self.quit_combo);
-        // A chosen menu combo replaces the built-in Start+Back chord.
-        let menu = if menu_combo != 0 { 0 } else { crate::shortcuts::stream_controls_mask() };
+        // The chosen menu combo, Start+Back by default, is the only menu chord.
+        let menu = menu_combo;
         // SAFETY: union members read by event type.
         unsafe {
             let kind = SDL_EventType(event.r#type);
@@ -203,14 +203,19 @@ impl Gamepads {
         &self.menu_buttons
     }
 
-    /// The chosen "Buttons to show/hide the stream menu"; None when Unset.
-    pub fn menu_combo(&self) -> Option<crate::config::GamepadQuitCombo> {
+    /// The chosen "Buttons to show/hide the stream menu".
+    pub fn menu_combo(&self) -> crate::config::GamepadMenuCombo {
         self.menu_combo
     }
 
-    /// The chosen stream menu combo's buttons as `1 << SDL_GamepadButton` bits; 0 when Unset.
-    pub fn menu_combo_mask(&self) -> u32 {
-        super::menu_combo_mask(self.menu_combo, self.quit_combo)
+    /// The buttons the open stream menu holds back for its combo (`menu_combo::Gate`), as
+    /// `1 << SDL_GamepadButton` bits: 0 for Start+Back, which the menu takes as it always has
+    /// (Back closes it), and for Unset.
+    pub fn menu_gate_mask(&self) -> u32 {
+        match self.menu_combo {
+            crate::config::GamepadMenuCombo::StartSelect => 0,
+            menu => super::menu_combo_mask(menu, self.quit_combo),
+        }
     }
 
     pub fn quit_combo(&self) -> crate::config::GamepadQuitCombo {

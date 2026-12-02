@@ -325,16 +325,21 @@ final class ControllerButtonRouter {
 
         // Wait for the menu combo to lift so it cannot activate a menu item. It goes by the
         // held buttons: a clickpad press before Start+RB took Select and LB out of inputMap.
-        if (NightjarInputJni.shouldArmMenuComboWith(ControllerHandler.heldButtons(context), handler.menuComboMask)) {
+        boolean menuCombo = NightjarInputJni.shouldArmMenuComboWith(ControllerHandler.heldButtons(context), handler.menuComboMask);
+        if (menuCombo) {
             context.pendingExit = true;
         }
 
-        NightjarInputJni.applyEmulatedCombosOnDown(
-                context.inputMap, context.emulatingButtonFlags,
-                context.hasSelect, context.hasMode, context.needsClickpadEmulation,
-                event.getEventTime(), context.lastLbUpTime, context.lastRbUpTime, comboOut);
-        context.inputMap = comboOut[0];
-        context.emulatingButtonFlags = comboOut[1];
+        // A press that completes the menu combo is the menu's: Start+Select, the default, is not also
+        // Guide for a controller without one (it keeps Start+RB).
+        if (!menuCombo) {
+            NightjarInputJni.applyEmulatedCombosOnDown(
+                    context.inputMap, context.emulatingButtonFlags,
+                    context.hasSelect, context.hasMode, context.needsClickpadEmulation,
+                    event.getEventTime(), context.lastLbUpTime, context.lastRbUpTime, comboOut);
+            context.inputMap = comboOut[0];
+            context.emulatingButtonFlags = comboOut[1];
+        }
 
         // We don't need to send repeat key down events, but the platform
         // sends us events that claim to be repeats but they're from different

@@ -519,19 +519,18 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         }
     }
 
-    // "Buttons to show/hide the stream menu": Start+Select+LB+RB (the built-in chord below) unless another was
-    // chosen, whose buttons go through the gate (nightjar-policy menu_combo); none when Unset.
+    // "Buttons to show/hide the stream menu": Start+Select+LB+RB is the chord below, as before the setting;
+    // another chosen combo's buttons go through the gate (nightjar-policy menu_combo); none when Unset.
     private boolean builtInChord = true;
     private int menuCombo;
     private final int[] menuComboGate = new int[4];
 
     /**
      * The chosen stream menu combo as button flags (NightjarInputJni.menuComboMask), which closes the Control
-     * Center: the default works as it always has, another one's buttons do nothing here on the way; 0 for none.
+     * Center: Start+Select+LB+RB works as it always has, another one's buttons do nothing here on the way; 0 for none.
      */
     public void setMenuCombo(int mask) {
-        builtInChord = mask == com.limelight.nvstream.jni.NightjarInputJni.menuComboMask(
-                com.limelight.preferences.PreferenceConfiguration.DEFAULT_GAMEPAD_MENU_COMBO, "off");
+        builtInChord = mask == com.limelight.nvstream.jni.NightjarInputJni.menuComboMask("start_select_lb_rb", "off");
         menuCombo = builtInChord ? 0 : mask;
         java.util.Arrays.fill(menuComboGate, 0);
     }

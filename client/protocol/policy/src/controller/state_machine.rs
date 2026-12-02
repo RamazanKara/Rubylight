@@ -122,14 +122,18 @@ pub fn should_arm_menu_combo(held_buttons: u32) -> bool {
     held_buttons == MENU_COMBO_MASK
 }
 
+/// Start+Select as the stream menu combo (desktop Nightjar's default, Start+Back).
+pub const MENU_START_SELECT_MASK: u32 = button::PLAY | button::BACK;
+
 /// The buttons of the chosen "Buttons to show/hide the stream menu" (`list_gamepad_menu_combo`):
 /// `start_select_lb_rb`, the default, is [`MENU_COMBO_MASK`] as before the setting (so is a missing
-/// or unknown value); `unset` is 0, no combo; the others are the quit combo's values, and 0 when
-/// the same as the quit combo, which then leaves.
+/// or unknown value); `start_select` is [`MENU_START_SELECT_MASK`]; `unset` is 0, no combo; the
+/// others are the quit combo's values, and 0 when the same as the quit combo, which then leaves.
 pub fn menu_combo_mask(menu: &str, quit: &str) -> u32 {
     match menu {
         "unset" => 0,
         _ if menu == quit => 0,
+        "start_select" => MENU_START_SELECT_MASK,
         _ => match quit_combo_mask(menu) {
             0 => MENU_COMBO_MASK,
             mask => mask,
@@ -629,9 +633,9 @@ impl UsbInputStates {
     }
 
     /// One report of a USB pad steering the open stream menu. `menu_combo` is the chosen "Buttons to
-    /// show/hide the stream menu" ([`menu_combo_mask`], 0 for none): it closes the menu. The default,
-    /// [`MENU_COMBO_MASK`], works as it always has; another one's buttons do nothing in the menu on
-    /// the way ([`super::menu_combo::Gate`]).
+    /// show/hide the stream menu" ([`menu_combo_mask`], 0 for none): it closes the menu.
+    /// [`MENU_COMBO_MASK`] works as the chord always has; another one's buttons do nothing in the menu
+    /// on the way ([`super::menu_combo::Gate`]).
     pub fn steer_menu_with_triggers(
         &mut self,
         id: i32,

@@ -293,9 +293,12 @@ fn chosen_menu_combo_arms_and_closes_a_steered_menu() {
     assert_eq!(menu_combo_mask("unset", "off"), 0, "Unset is no combo");
     assert_eq!(menu_combo_mask("start_select_lb_rb", "off"), MENU_COMBO_MASK, "the default, as before the setting");
     assert_eq!(menu_combo_mask("", "off"), MENU_COMBO_MASK);
+    assert_eq!(menu_combo_mask("start_select", "off"), button::PLAY | button::BACK);
     assert_eq!(menu_combo_mask("lb_rb_a_b", "lb_rb_a_b"), 0, "the quit combo wins");
     assert!(should_arm_menu_combo_with(mask, mask) && should_arm_menu_combo_with(MENU_COMBO_MASK, MENU_COMBO_MASK));
     assert!(!should_arm_menu_combo_with(MENU_COMBO_MASK, mask), "the chosen combo replaces the default one");
+    assert!(should_arm_menu_combo_with(MENU_START_SELECT_MASK, MENU_START_SELECT_MASK));
+    assert!(!should_arm_menu_combo_with(MENU_COMBO_MASK, MENU_START_SELECT_MASK), "exactly the combo");
     assert!(!should_arm_menu_combo_with(MENU_COMBO_MASK, 0), "Unset arms nothing");
     assert!(!should_arm_menu_combo_with(button::LB | button::RB, mask));
 
@@ -315,6 +318,13 @@ fn chosen_menu_combo_arms_and_closes_a_steered_menu() {
     assert_eq!(count, 0);
     let (_, keys, count) = states.steer_menu_with_triggers(5, 0, 0.0, 0.0, mask);
     assert_eq!(&keys[..count], [keycode::BUTTON_L1]);
+    // Start+Select closes a steered menu; Start or Select alone still reaches it on release.
+    let ss = MENU_START_SELECT_MASK;
+    let _ = states.steer_menu_with_triggers(7, 0, 0.0, 0.0, ss);
+    let (_, _, count) = states.steer_menu_with_triggers(7, button::PLAY, 0.0, 0.0, ss);
+    assert_eq!(count, 0);
+    let (_, keys, count) = states.steer_menu_with_triggers(7, ss, 0.0, 0.0, ss);
+    assert_eq!(&keys[..count], [keycode::BUTTON_MODE]);
     // The built-in combo no longer closes a menu while one is chosen.
     let _ = states.steer_menu_with_triggers(6, 0, 0.0, 0.0, mask);
     let _ = states.steer_menu_with_triggers(6, MENU_COMBO_MASK, 0.0, 0.0, mask);

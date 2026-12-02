@@ -298,7 +298,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_back_opens_menu", new Read(false, true, c -> c.backOpensMenu));
         reads.put("list_rumble_feel", new Read("standard", "strong", c -> c.disableRumble ? "off" : c.rumbleFeel));
         reads.put("list_gamepad_quit_combo", new Read("off", "lb_rb_a_b", c -> c.gamepadQuitCombo));
-        reads.put("list_gamepad_menu_combo", new Read("start_select_lb_rb", "lb_rb_x_y", c -> c.gamepadMenuCombo));
+        reads.put("list_gamepad_menu_combo", new Read("start_select_lb_rb", "start_select", c -> c.gamepadMenuCombo));
         reads.put("checkbox_back_as_guide", new Read(false, true, c -> c.backAsGuide));
         reads.put("list_guide_menu_hold", new Read("0", "1500", c -> c.guideMenuHoldMs));
         reads.put("checkbox_capture_system_keys", new Read(true, false, c -> c.captureSystemKeys));

@@ -171,7 +171,7 @@ pub struct Settings {
     /// press still goes to the PC. 0 is off (one of [`GUIDE_HOLD_MS`], Android's stored values).
     pub guide_hold_ms: u32,
     pub gamepad_quit_combo: GamepadQuitCombo,
-    /// Buttons held together that open the stream menu, and close it again: Start+Select unless
+    /// Buttons held together that open the Control Center, and close it again: Start+Select unless
     /// another is chosen, none when Unset; never the quit combo ([`crate::gamepad_types::menu_combo_mask`]).
     pub gamepad_menu_combo: GamepadMenuCombo,
     /// What Y, X, LB and RB run while the stream menu is open; a button not here keeps its own.

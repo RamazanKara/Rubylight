@@ -1,4 +1,4 @@
-//! The stream menu combo while the stream menu is open: the chosen buttons held together close the
+//! The Control Center combo while the Control Center is open: the chosen buttons held together close the
 //! menu, as they opened it, without the menu acting on the buttons pressed on the way.
 //!
 //! With a combo set, a press of one of its buttons waits while only combo buttons are held: let go

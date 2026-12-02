@@ -104,7 +104,7 @@ pub(super) fn reduce_motion_name(mode: ReduceMotion) -> &'static str {
     }
 }
 
-/// The stream menu combo's name: Unset, or its buttons as the connected controller names them.
+/// The Control Center combo's name: Unset, or its buttons as the connected controller names them.
 pub(in crate::ui) fn menu_combo_name(combo: crate::config::GamepadMenuCombo, style: crate::glyphs::Style) -> String {
     match (combo, combo.quit()) {
         (crate::config::GamepadMenuCombo::Unset, _) => tr("Unset").to_owned(),

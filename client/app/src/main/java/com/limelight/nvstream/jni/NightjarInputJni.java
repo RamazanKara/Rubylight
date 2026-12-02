@@ -253,14 +253,14 @@ public final class NightjarInputJni {
 
     public static native boolean shouldArmMenuCombo(int heldButtons);
 
-    /** The chosen stream menu combo's button flags; 0 when Unset or the same as the quit combo. */
+    /** The chosen Control Center combo's button flags; 0 when Unset or the same as the quit combo. */
     public static native int menuComboMask(String menuCombo, String quitCombo);
 
-    /** The chosen stream menu combo ({@link #menuComboMask}), which replaces the built-in one; the built-in one when 0. */
+    /** The chosen Control Center combo ({@link #menuComboMask}), which replaces the built-in one; the built-in one when 0. */
     public static native boolean shouldArmMenuComboWith(int heldButtons, int customMask);
 
     /**
-     * One controller button in the open stream menu through the menu combo's gate, kept in {@code state}
+     * One controller button in the open Control Center through the menu combo's gate, kept in {@code state}
      * (4 ints, zeroed when the menu opens): 0 the menu takes it, 1 it ignores it, 2 a combo button it held back
      * is pressed and let go now, 3 the combo is complete and the menu closes.
      */

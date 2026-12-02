@@ -392,7 +392,7 @@ pub fn quit_mask(combo: GamepadQuitCombo) -> u32 {
         }
 }
 
-/// The physical buttons of the chosen stream menu combo, as [`quit_mask`]'s bits: Start+Back
+/// The physical buttons of the chosen Control Center combo, as [`quit_mask`]'s bits: Start+Back
 /// (the shortcut table's stream controls chord) by default; 0 when it is Unset or, from a
 /// hand-edited file, the same as the quit combo, which then still leaves.
 pub fn menu_combo_mask(menu: GamepadMenuCombo, quit: GamepadQuitCombo) -> u32 {

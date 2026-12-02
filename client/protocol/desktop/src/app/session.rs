@@ -1024,7 +1024,7 @@ pub(crate) const HDR_OFF_NOTE: &str =
     strings::en("HDR is off: gamescope offers no HDR output here, so this stream is in SDR.");
 
 /// The toast a stream starts with: a network warning, the PyroWave fallback and what became of
-/// 4:4:4 and 10-bit SDR, else the way to the stream menu: `pad`, the controller's
+/// 4:4:4 and 10-bit SDR, else the way to the Control Center: `pad`, the controller's
 /// ([`pad_menu_hint`], under gamescope), or the stream hotkeys.
 pub(crate) fn start_toast(warning: Option<&str>, color: Option<&str>, pad: Option<String>) -> String {
     let lines: Vec<&str> = warning.into_iter().chain(color).collect();

@@ -208,7 +208,7 @@ impl Gamepads {
         self.menu_combo
     }
 
-    /// The buttons the open stream menu holds back for its combo (`menu_combo::Gate`), as
+    /// The buttons the open Control Center holds back for its combo (`menu_combo::Gate`), as
     /// `1 << SDL_GamepadButton` bits: 0 for Start+Back, which the menu takes as it always has
     /// (Back closes it), and for Unset.
     pub fn menu_gate_mask(&self) -> u32 {

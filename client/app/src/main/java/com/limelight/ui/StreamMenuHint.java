@@ -71,9 +71,9 @@ public final class StreamMenuHint {
     }
 
     /**
-     * "To open the stream menu, swipe back from the screen edge or press Start + Select + LB + RB on the controller."
+     * "To open the Control Center, swipe back from the screen edge or press Start + Select + LB + RB on the controller."
      * {@code controllerCombo} is the controller's ({@link #comboLabel}), null for none (no controller, or Unset);
-     * {@code keyboardChord} is the stream menu's hotkey as the user bound it, null for none (no keyboard, or turned off).
+     * {@code keyboardChord} is the Control Center's hotkey as the user bound it, null for none (no keyboard, or turned off).
      */
     public static String text(Context context, Back back, String controllerCombo, String keyboardChord) {
         List<Integer> methods = methods(back, controllerCombo != null, keyboardChord != null);

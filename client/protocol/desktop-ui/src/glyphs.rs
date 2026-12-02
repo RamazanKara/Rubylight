@@ -162,7 +162,7 @@ impl Style {
     }
 
     /// [`Self::stream_press`] with the chosen "Buttons to show/hide the Control Center" (`menu`), which
-    /// the stream menu binding shows in place of Start+Select: another combination, or Off.
+    /// the Control Center binding shows in place of Start+Select: another combination, or Off.
     pub fn stream_press_with(self, binding: &PadBinding, quit: GamepadQuitCombo, back_opens: bool, menu: GamepadMenuCombo) -> Vec<Piece> {
         let controls = binding.action == Action::StreamControls;
         let mut pieces = match (controls, menu, menu.quit()) {

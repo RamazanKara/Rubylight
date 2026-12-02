@@ -95,7 +95,7 @@ pub(super) fn draw_controller_section(
     setting_row(ui, s, rows, &["controller_motion"], "Motion controls", "Sends controller gyro and accelerometer data for motion aiming. Turn off if games switch to wrong PlayStation button prompts.", |ui, s| toggle(ui, &mut s.controller_motion));
     setting_row(ui, s, rows, &["swap_face_buttons"], "Nintendo button layout", "Swaps A/B and X/Y so Nintendo controllers match the letters printed on their buttons.", |ui, s| toggle(ui, &mut s.swap_face_buttons));
     setting_row(ui, s, rows, &["gamepad_quit_combo"], "Stream exit shortcut", "Hold this button combo to exit the stream without opening the Control Center. Pick a combo your games do not use.", |ui, s| {
-        // The stream menu's combo is not offered here: one combination does one thing.
+        // The Control Center's combo is not offered here: one combination does one thing.
         let menu = s.gamepad_menu_combo;
         Combo::from_id_salt("gamepad-quit-combo").selected_text(style.quit_combo(s.gamepad_quit_combo)).show_ui(ui, |ui| {
             for combo in crate::config::GamepadQuitCombo::ALL.into_iter().filter(|&combo| Some(combo) != menu.quit()) {

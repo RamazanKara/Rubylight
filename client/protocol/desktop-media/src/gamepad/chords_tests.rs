@@ -310,7 +310,7 @@ fn the_chosen_quit_combo_leaves_the_stream() {
     }
 }
 
-/// The stream menu combo opens the menu when its last button goes down, and does it again to
+/// The Control Center combo opens the menu when its last button goes down, and does it again to
 /// close it: Start+Back by default, another chosen one in its place, none when Unset; a combo that
 /// is also the quit combo (a hand-edited file) still leaves the stream.
 #[test]

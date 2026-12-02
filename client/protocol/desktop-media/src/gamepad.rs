@@ -150,7 +150,7 @@ pub fn quit_mask(combo: crate::config::GamepadQuitCombo) -> u32 {
         }
 }
 
-/// Whether Back held over `held` may still complete the stream menu combo `combo` (0: none), so
+/// Whether Back held over `held` may still complete the Control Center combo `combo` (0: none), so
 /// it waits for the combo's last button as it does for a quit combo with Select.
 pub(crate) fn waits_for(held: u32, combo: u32) -> bool {
     combo != 0 && held & !combo == 0

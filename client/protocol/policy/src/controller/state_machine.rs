@@ -122,7 +122,7 @@ pub fn should_arm_menu_combo(held_buttons: u32) -> bool {
     held_buttons == MENU_COMBO_MASK
 }
 
-/// Start+Select as the stream menu combo (desktop Nightjar's default, Start+Back).
+/// Start+Select as the Control Center combo (desktop Nightjar's default, Start+Back).
 pub const MENU_START_SELECT_MASK: u32 = button::PLAY | button::BACK;
 
 /// The buttons of the chosen "Buttons to show/hide the Control Center" (`list_gamepad_menu_combo`):
@@ -141,7 +141,7 @@ pub fn menu_combo_mask(menu: &str, quit: &str) -> u32 {
     }
 }
 
-/// Whether the held buttons arm the stream menu: exactly the chosen combo (`menu`, from
+/// Whether the held buttons arm the Control Center: exactly the chosen combo (`menu`, from
 /// [`menu_combo_mask`]); never when it is 0 (Unset).
 pub fn should_arm_menu_combo_with(held_buttons: u32, menu: u32) -> bool {
     menu != 0 && held_buttons == menu
@@ -608,7 +608,7 @@ pub struct UsbMenuCaptureState {
     pub trigger_held: [Option<bool>; 2],
     pub guide_down: bool,
     pub combo_armed: bool,
-    /// The chosen stream menu combo's state while the menu is steered ([`super::menu_combo::Gate`]).
+    /// The chosen Control Center combo's state while the menu is steered ([`super::menu_combo::Gate`]).
     pub menu_gate: super::menu_combo::Gate,
 }
 
@@ -632,8 +632,8 @@ impl UsbInputStates {
         self.steer_menu_with_triggers(id, buttons, 0.0, 0.0, MENU_COMBO_MASK)
     }
 
-    /// One report of a USB pad steering the open stream menu. `menu_combo` is the chosen "Buttons to
-    /// show/hide the stream menu" ([`menu_combo_mask`], 0 for none): it closes the menu.
+    /// One report of a USB pad steering the open Control Center. `menu_combo` is the chosen "Buttons to
+    /// show/hide the Control Center" ([`menu_combo_mask`], 0 for none): it closes the menu.
     /// [`MENU_COMBO_MASK`] works as the chord always has; another one's buttons do nothing in the menu
     /// on the way ([`super::menu_combo::Gate`]).
     pub fn steer_menu_with_triggers(

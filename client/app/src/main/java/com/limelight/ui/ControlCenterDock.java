@@ -526,7 +526,7 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
     private final int[] menuComboGate = new int[4];
 
     /**
-     * The chosen stream menu combo as button flags (NightjarInputJni.menuComboMask), which closes the Control
+     * The chosen Control Center combo as button flags (NightjarInputJni.menuComboMask), which closes the Control
      * Center: Start+Select+LB+RB works as it always has, another one's buttons do nothing here on the way; 0 for none.
      */
     public void setMenuCombo(int mask) {

@@ -240,7 +240,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_shouldAr
     jbool(should_arm_menu_combo_with(held_buttons as u32, custom as u32))
 }
 
-/// One controller button in the open stream menu sheet, through the menu combo's gate kept in
+/// One controller button in the open Control Center sheet, through the menu combo's gate kept in
 /// `state` (4 ints, [`nightjar_policy::controller::menu_combo::Gate::pack`]). Returns 0 Pass,
 /// 1 Swallow, 2 Replay, 3 Close.
 #[unsafe(no_mangle)]

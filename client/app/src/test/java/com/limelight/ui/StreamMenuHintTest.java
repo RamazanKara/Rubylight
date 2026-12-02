@@ -51,7 +51,7 @@ public class StreamMenuHintTest {
                 StreamMenuHint.text(en, StreamMenuHint.Back.BUTTONS, false, null));
         assertEquals("To open the Control Center, swipe back from the screen edge or press Start + Select + LB + RB on the controller.",
                 StreamMenuHint.text(en, StreamMenuHint.Back.GESTURE, true, null));
-        // The controller's is the chosen "Buttons to show/hide the stream menu"; Unset and the quit combo's name none.
+        // The controller's is the chosen "Buttons to show/hide the Control Center"; Unset and the quit combo's name none.
         assertEquals("To open the Control Center, swipe back from the screen edge or press Start + Select on the controller.",
                 StreamMenuHint.text(en, StreamMenuHint.Back.GESTURE, StreamMenuHint.comboLabel(en, "start_select", "off"), null));
         assertEquals("LB + RB + X + Y", StreamMenuHint.comboLabel(en, "lb_rb_x_y", "off"));

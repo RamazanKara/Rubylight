@@ -519,7 +519,7 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         }
     }
 
-    // "Buttons to show/hide the stream menu": Start+Select+LB+RB is the chord below, as before the setting;
+    // "Buttons to show/hide the Control Center": Start+Select+LB+RB is the chord below, as before the setting;
     // another chosen combo's buttons go through the gate (nightjar-policy menu_combo); none when Unset.
     private boolean builtInChord = true;
     private int menuCombo;

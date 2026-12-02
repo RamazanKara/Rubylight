@@ -142,7 +142,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean backOpensMenu;
     /** The controller quit combo ({@code list_gamepad_quit_combo}); "off" leaves it to the stream menu. */
     public String gamepadQuitCombo = "off";
-    /** "Buttons to show/hide the stream menu" ({@code list_gamepad_menu_combo}): the chord before the setting by default, "unset" for none. */
+    /** "Buttons to show/hide the Control Center" ({@code list_gamepad_menu_combo}): the chord before the setting by default, "unset" for none. */
     public static final String DEFAULT_GAMEPAD_MENU_COMBO = "start_select_lb_rb";
     public String gamepadMenuCombo = DEFAULT_GAMEPAD_MENU_COMBO;
     public boolean backAsGuide;

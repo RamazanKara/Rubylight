@@ -88,7 +88,7 @@ impl App {
     }
 
     /// Routes an event to the stream menu while it is open; returns whether the menu consumed it.
-    /// With "Buttons to show/hide the stream menu" set, controller buttons pass the menu combo's
+    /// With "Buttons to show/hide the Control Center" set, controller buttons pass the menu combo's
     /// gate first: the combo closes the menu, and its buttons do nothing in it on the way.
     pub(super) fn dispatch_stream_menu(
         &mut self,

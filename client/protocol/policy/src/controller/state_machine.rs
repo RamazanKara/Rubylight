@@ -125,7 +125,7 @@ pub fn should_arm_menu_combo(held_buttons: u32) -> bool {
 /// Start+Select as the stream menu combo (desktop Nightjar's default, Start+Back).
 pub const MENU_START_SELECT_MASK: u32 = button::PLAY | button::BACK;
 
-/// The buttons of the chosen "Buttons to show/hide the stream menu" (`list_gamepad_menu_combo`):
+/// The buttons of the chosen "Buttons to show/hide the Control Center" (`list_gamepad_menu_combo`):
 /// `start_select_lb_rb`, the default, is [`MENU_COMBO_MASK`] as before the setting (so is a missing
 /// or unknown value); `start_select` is [`MENU_START_SELECT_MASK`]; `unset` is 0, no combo; the
 /// others are the quit combo's values, and 0 when the same as the quit combo, which then leaves.

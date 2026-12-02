@@ -203,7 +203,7 @@ impl Gamepads {
         &self.menu_buttons
     }
 
-    /// The chosen "Buttons to show/hide the stream menu".
+    /// The chosen "Buttons to show/hide the Control Center".
     pub fn menu_combo(&self) -> crate::config::GamepadMenuCombo {
         self.menu_combo
     }

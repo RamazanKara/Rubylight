@@ -1036,7 +1036,7 @@ pub(crate) fn start_toast(warning: Option<&str>, color: Option<&str>, pad: Optio
 }
 
 /// Under gamescope, where the controller is the input and Steam keeps the Guide button, the
-/// start toast names the chosen "Buttons to show/hide the stream menu" (`name`, as the controller
+/// start toast names the chosen "Buttons to show/hide the Control Center" (`name`, as the controller
 /// names its buttons); None when it is Unset (the hotkeys then), or the same as the quit combo.
 pub(crate) fn pad_menu_hint(menu: crate::config::GamepadMenuCombo, quit: crate::config::GamepadQuitCombo, name: impl Fn(crate::config::GamepadQuitCombo) -> String) -> Option<String> {
     use crate::config::GamepadMenuCombo;

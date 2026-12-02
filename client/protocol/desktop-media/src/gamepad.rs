@@ -70,7 +70,7 @@ pub struct Gamepads {
     pub mappings: std::collections::BTreeMap<String, Mapping>,
     back_opens_menu: bool,
     quit_combo: crate::config::GamepadQuitCombo,
-    /// The settings' "Buttons to show/hide the stream menu" (Start+Back unless chosen otherwise).
+    /// The settings' "Buttons to show/hide the Control Center" (Start+Back unless chosen otherwise).
     menu_combo: crate::config::GamepadMenuCombo,
     menu_buttons: nightjar_policy::stream_menu::Buttons,
     mouse_emulation: bool,

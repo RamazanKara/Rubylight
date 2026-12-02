@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="title_list_gamepad_menu_combo">Buttons to show/hide the stream menu</string>
+    <string name="title_list_gamepad_menu_combo">Buttons to show/hide the Control Center</string>
     <string name="summary_list_gamepad_menu_combo">Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.</string>
     <string name="gamepad_menu_combo_unset">Unset</string>
     <string name="gamepad_menu_combo_reset">Reset</string>

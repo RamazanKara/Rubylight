@@ -1997,7 +1997,7 @@
 ["Results saved to {}", "Resultados guardados en {}"]
 ["Could not save the results", "No se pudieron guardar los resultados"]
 ["Control Center size", "Tamaño del Centro de control"]
-["Buttons to show/hide the stream menu", "Botones para mostrar u ocultar el menú de la transmisión"]
+["Buttons to show/hide the Control Center", "Botones para mostrar u ocultar el Centro de control"]
 ["Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", "Mantén pulsados estos botones a la vez para abrir el Centro de control desde el mando, y otra vez para cerrarlo. Elige una combinación que tus juegos no usen; la que sale de la transmisión no se puede elegir."]
 ["Unset", "Sin configurar"]
 ["Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale.", "Ajusta el tamaño del Centro de control en transmisión sin escalar el vídeo del juego. Automático sigue la Escala de interfaz."]

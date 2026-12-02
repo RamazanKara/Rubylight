@@ -345,7 +345,7 @@ fn under_gamescope_a_stream_starts_with_start_back_and_the_hdr_note() {
     let pad = |menu| pad_menu_hint(menu, GamepadQuitCombo::StartSelectLbRb, name);
     assert_eq!(start_toast(None, None, pad(GamepadMenuCombo::StartSelect)), "Start+Back opens the Control Center");
     assert_eq!(start_toast(None, Some(HDR_OFF_NOTE), pad(GamepadMenuCombo::StartSelect)), HDR_OFF_NOTE, "a note replaces the hint");
-    // The hint follows "Buttons to show/hide the stream menu"; Unset leaves it to the hotkeys.
+    // The hint follows "Buttons to show/hide the Control Center"; Unset leaves it to the hotkeys.
     assert_eq!(start_toast(None, None, pad(GamepadMenuCombo::LbRbAB)), "LbRbAB opens the Control Center");
     assert_eq!(pad(GamepadMenuCombo::Unset), None);
     assert_eq!(pad(GamepadMenuCombo::StartSelectLbRb), None, "the quit combo leaves the stream");
@@ -742,7 +742,7 @@ fn every_bound_key_has_a_handler() {
         let name = format!("Action::{:?}", binding.action);
         let handled = match (binding.scope, binding.press) {
             (Scope::Launcher, Press::Any(_)) => binding.action == Action::Move || main.contains(&name),
-            // The stream controls chord is the default "Buttons to show/hide the stream menu", which
+            // The stream controls chord is the default "Buttons to show/hide the Control Center", which
             // the gamepad's chords read through menu_combo_mask.
             (Scope::Stream, Press::Together(_)) => {
                 include_str!("../../desktop-config/src/gamepad_types.rs").contains("stream_controls_mask()")

@@ -118,7 +118,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     private boolean sensorsOffForFocus;
 
     final PreferenceConfiguration prefConfig;
-    /** The chosen "Buttons to show/hide the stream menu" as button flags; 0 when Unset. */
+    /** The chosen "Buttons to show/hide the Control Center" as button flags; 0 when Unset. */
     final int menuComboMask;
     final boolean touchpadButtonSession, onscreenOwnPlayerSession, steamControlsSession;
     volatile float steamPadTouchX = Float.NaN;

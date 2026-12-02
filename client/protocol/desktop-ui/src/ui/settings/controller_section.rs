@@ -137,7 +137,7 @@ pub(super) fn draw_controller_section(
     // floating menu button has no desktop row: a window has a pointer and keys to open the menu.
     rows.group(en("Control Center"));
     rows.when(s.controllers);
-    setting_row(ui, s, rows, &["gamepad_menu_combo"], "Buttons to show/hide the stream menu", "Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", |ui, s| {
+    setting_row(ui, s, rows, &["gamepad_menu_combo"], "Buttons to show/hide the Control Center", "Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", |ui, s| {
         // The quit combo is not offered here: one combination does one thing.
         let quit = s.gamepad_quit_combo;
         Combo::from_id_salt("gamepad-menu-combo").selected_text(menu_combo_name(s.gamepad_menu_combo, style)).show_ui(ui, |ui| {

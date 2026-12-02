@@ -1997,7 +1997,7 @@
 ["Results saved to {}", "結果已儲存到 {}"]
 ["Could not save the results", "無法儲存結果"]
 ["Control Center size", "控制中心大小"]
-["Buttons to show/hide the stream menu", "顯示/隱藏串流選單的按鍵"]
+["Buttons to show/hide the Control Center", "顯示/隱藏控制中心的按鍵"]
 ["Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", "同時按住這些按鈕，即可用控制器開啟控制中心，再按一次即可關閉。請選擇遊戲不會用到的組合；用於離開串流的組合無法選擇。"]
 ["Unset", "未設定"]
 ["Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale.", "在不縮放遊戲畫面的情況下調整串流內控制中心的大小。自動會跟隨介面縮放。"]

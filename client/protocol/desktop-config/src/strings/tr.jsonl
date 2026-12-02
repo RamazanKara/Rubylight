@@ -1997,7 +1997,7 @@
 ["Results saved to {}", "Sonuçlar {} konumuna kaydedildi"]
 ["Could not save the results", "Sonuçlar kaydedilemedi"]
 ["Control Center size", "Kontrol Merkezi boyutu"]
-["Buttons to show/hide the stream menu", "Yayın menüsünü gösterme/gizleme düğmeleri"]
+["Buttons to show/hide the Control Center", "Kontrol Merkezini gösterme/gizleme düğmeleri"]
 ["Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", "Kumandadan Kontrol Merkezini açmak için bu düğmeleri birlikte basılı tutun, kapatmak için yeniden basılı tutun. Oyunlarınızın kullanmadığı bir kombinasyon seçin; yayından çıkan kombinasyon seçilemez."]
 ["Unset", "Ayarlanmadı"]
 ["Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale.", "Oyun videosunu ölçeklemeden akış içi Kontrol Merkezinin boyutunu ayarlar. Otomatik, Arayüz ölçeğini izler."]

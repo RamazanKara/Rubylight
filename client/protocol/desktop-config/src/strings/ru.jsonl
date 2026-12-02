@@ -1997,7 +1997,7 @@
 ["Results saved to {}", "Результаты сохранены в {}"]
 ["Could not save the results", "Не удалось сохранить результаты"]
 ["Control Center size", "Размер Центра управления"]
-["Buttons to show/hide the stream menu", "Кнопки для показа/скрытия меню трансляции"]
+["Buttons to show/hide the Control Center", "Кнопки для показа/скрытия Центра управления"]
 ["Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", "Удерживайте эти кнопки вместе, чтобы открыть Центр управления с контроллера, и ещё раз, чтобы закрыть его. Выберите сочетание, которое не используют ваши игры; сочетание для выхода из трансляции выбрать нельзя."]
 ["Unset", "Не задано"]
 ["Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale.", "Меняет размер Центра управления в потоке без масштабирования видео игры. Авто следует за масштабом интерфейса."]

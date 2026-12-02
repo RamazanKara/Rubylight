@@ -50,7 +50,7 @@ public final class StreamMenuHint {
     }
 
     /**
-     * The chosen "Buttons to show/hide the stream menu" ({@code menuCombo}, beside the quit combo {@code quitCombo}) as
+     * The chosen "Buttons to show/hide the Control Center" ({@code menuCombo}, beside the quit combo {@code quitCombo}) as
      * its list names it, spaced for the hint: "Start + Select + LB + RB". Null when it opens nothing: Unset, or the
      * quit combo's.
      */

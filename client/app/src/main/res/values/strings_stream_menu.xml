@@ -38,7 +38,7 @@
     <string name="stream_web_ui_leaves">Opening the browser leaves the stream; the game keeps running on the PC.</string>
 
     <!-- First-stream hint: "To open the stream menu, swipe back from the screen edge or press …"; the controller's
-         %1$s is the chosen "Buttons to show/hide the stream menu", as its list names it. -->
+         %1$s is the chosen "Buttons to show/hide the Control Center", as its list names it. -->
     <string name="stream_menu_hint">To open the Control Center, %1$s.</string>
     <string name="stream_menu_hint_swipe">swipe back from the screen edge</string>
     <string name="stream_menu_hint_buttons">swipe up from the bottom and tap Back</string>

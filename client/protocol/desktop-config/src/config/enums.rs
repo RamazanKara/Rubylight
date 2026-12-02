@@ -104,7 +104,7 @@ impl GamepadQuitCombo {
     ];
 }
 
-/// "Buttons to show/hide the stream menu": the controller chord that opens the stream menu and
+/// "Buttons to show/hide the Control Center": the controller chord that opens the stream menu and
 /// closes it again. Start+Select (Start+Back) by default, as before the setting; Unset leaves the
 /// menu to Hold Guide, the Back button and the keyboard. The others are the quit combos, never the
 /// chosen one ([`crate::gamepad_types::menu_combo_mask`]).

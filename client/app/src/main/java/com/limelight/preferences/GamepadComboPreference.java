@@ -12,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The stream exit shortcut and "Buttons to show/hide the stream menu": one combination never does both, so each
+ * The stream exit shortcut and "Buttons to show/hide the Control Center": one combination never does both, so each
  * picker leaves out the combination the other holds. The menu's picker also offers Reset, back to its default.
  */
 public class GamepadComboPreference extends MaterialListPreference {

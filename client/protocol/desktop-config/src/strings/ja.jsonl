@@ -1997,7 +1997,7 @@
 ["Results saved to {}", "結果を {} に保存しました"]
 ["Could not save the results", "結果を保存できませんでした"]
 ["Control Center size", "コントロールセンターのサイズ"]
-["Buttons to show/hide the stream menu", "ストリームメニューを表示/非表示にするボタン"]
+["Buttons to show/hide the Control Center", "コントロールセンターを表示/非表示にするボタン"]
 ["Hold this button combo to open the Control Center, and again to close it. Pick a combo your games do not use; the stream exit shortcut can’t be picked.", "これらのボタンを同時に長押しするとコントローラーからコントロールセンターを開き、もう一度で閉じます。ゲームで使わない組み合わせを選んでください。ストリームを離れる組み合わせは選べません。"]
 ["Unset", "未設定"]
 ["Adjusts the size of the in-stream Control Center without scaling the game video. Auto follows Interface scale.", "ゲーム映像を変えずに配信中のコントロールセンターのサイズを調整します。自動はインターフェース倍率に連動します。"]

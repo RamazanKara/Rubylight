@@ -488,6 +488,10 @@ impl Streaming {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input();
         self.captured = on;
+        // Automatic mouse mode: motion held for a click from before is stale now.
+        if let Some(auto) = self.mouse_auto.as_mut() {
+            auto.after_clicks.clear();
+        }
         self.sync_cursor_mode(window);
         // SAFETY: a live window.
         unsafe {

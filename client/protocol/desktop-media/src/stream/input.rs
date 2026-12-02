@@ -156,6 +156,18 @@ impl Streaming {
         renderer: *mut SDL_Renderer,
         pads: &mut Gamepads,
     ) {
+        self.handle_event(event, window, renderer, pads);
+        // Automatic mouse mode: motion queued behind this click as relative input started.
+        self.motion_after_click(event);
+    }
+
+    fn handle_event(
+        &mut self,
+        event: &SDL_Event,
+        window: *mut SDL_Window,
+        renderer: *mut SDL_Renderer,
+        pads: &mut Gamepads,
+    ) {
         // SAFETY: union members read by event type.
         unsafe {
             let kind = SDL_EventType(event.r#type);
@@ -229,9 +241,7 @@ impl Streaming {
                         // starts before this motion goes, and it goes as relative motion, with
                         // what SDL had queued (relative mode flushes that).
                         if self.motion_switches_to_relative(m.which) {
-                            let queued = automatic_mouse::take_queued_motion(self.facts.touch);
-                            let delta = (m.xrel + queued.0, m.yrel + queued.1);
-                            self.enter_relative(window, Some(delta));
+                            self.switch_on_motion(window, (m.xrel, m.yrel));
                             return;
                         }
                         self.absolute_position(m.x, m.y, window, renderer);

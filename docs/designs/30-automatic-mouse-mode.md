@@ -233,10 +233,10 @@ In automatic mode the sprite hides on the state at once, with no `HIDE_DELAY`. W
   - So does the Local cursor debug setting turned off.
 - **Entering relative** happens in the main loop, at the absolute branch of `Streaming::handle` (`input.rs:211`), not in `direct_motion`'s filter. That filter runs on SDL's raw-input thread under SDL's filter lock, and `SDL_SetWindowRelativeMouseMode` creates and joins that thread and flushes the queue, so it cannot be called there. The steps:
   1. The policy says switch.
-  2. Peek the motion events already queued and sum their `xrel`/`yrel`, so nothing is lost to SDL's flush.
+  2. Peek the events already queued and sum the motion events' `xrel`/`yrel`, so nothing is lost to SDL's flush. The sum is split at each queued click or wheel turn.
   3. `set_capture` with `absolute = false`, which enables relative mode, then `direct_motion.set_active(true)`.
-  4. Send the summed delta through `direct_motion.send`.
-  5. Further motion comes from the raw-input thread as today.
+  4. Send the motion ahead of the first click through `direct_motion.send`. The motion queued behind a click is sent right after the main loop has handled that click (matched by its timestamp), so no motion overtakes a click.
+  5. Further motion comes from the raw-input thread as today. A queued click still holds it back, as `direct_motion` does for any click waiting in the main loop.
 - **Returning to absolute.**
   1. `SDL_WarpMouseInWindow(host position)` while still relative only moves SDL's internal position.
   2. `SDL_SetWindowRelativeMouseMode(false)` then warps the OS cursor there and flushes the motion queued by leaving relative mode.

@@ -1,9 +1,11 @@
 //! The mouse mode's decisions that need no SDL: which cursor request the stream sends the PC
 //! (`0x5540`), automatic mouse mode's mapping between the window and the PC's normalized cursor
-//! (`0x5542`) both ways, and the overlay's Mouse line. The state machine itself is
-//! `nightjar_policy::cursor_mode`, shared with Android; the SDL calls that act on these are in
-//! `automatic_mouse.rs` (docs/designs/30-automatic-mouse-mode.md §5.1).
+//! (`0x5542`) both ways, the motion queued at the switch to relative input, and the overlay's
+//! Mouse line. The state machine itself is `nightjar_policy::cursor_mode`, shared with Android;
+//! the SDL calls that act on these are in `automatic_mouse.rs`
+//! (docs/designs/30-automatic-mouse-mode.md §5.1).
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use nightjar_policy::cursor_mode::{AutomaticMouse, Decision, HostState, Mode, Source};
@@ -258,6 +260,9 @@ pub(super) struct AutoMouse {
     /// The mode input stays in until the PC's next first state, after the player released the
     /// mouse ([`resume_mode`]); None falls back to Captured.
     pub resume: Option<Mode>,
+    /// Motion that was queued behind a click or wheel turn when relative input started, with
+    /// that click's timestamp: it goes once the click has ([`Self::motion_after_click`]).
+    pub after_clicks: VecDeque<(u64, (f32, f32))>,
 }
 
 /// States held for one pass at most; more means the loop is not applying them.
@@ -275,6 +280,7 @@ impl AutoMouse {
             confined: None,
             blocked: None,
             resume: None,
+            after_clicks: VecDeque::new(),
         }
     }
 
@@ -286,12 +292,69 @@ impl AutoMouse {
         self.pending.push(state);
     }
 
+    /// The motion to send once the click or wheel turn stamped `at` has gone: what was queued
+    /// behind it, and behind any click before it, when relative input started.
+    pub fn motion_after_click(&mut self, at: u64) -> Option<(f32, f32)> {
+        let mut sum = None;
+        while self.after_clicks.front().is_some_and(|&(click, _)| click <= at) {
+            let (_, (dx, dy)) = self.after_clicks.pop_front().expect("checked above");
+            let total = sum.get_or_insert((0.0, 0.0));
+            total.0 += dx;
+            total.1 += dy;
+        }
+        sum
+    }
+
     /// The next motion event: true when it is the last warp's own.
     pub fn take_warp_echo(&mut self, at: (f32, f32)) -> bool {
         self.warp_echo
             .take()
             .is_some_and(|target| is_warp_echo(target, at))
     }
+}
+
+/// A queued event as the switch to relative input sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Queued {
+    /// Mouse motion that goes to the PC, in window units.
+    Motion(f32, f32),
+    /// A click or wheel turn, by its timestamp: no motion queued behind it may pass it.
+    Click(u64),
+    /// Anything else.
+    Other,
+}
+
+/// The motion queued at the switch to relative input, which relative mode flushes as it starts,
+/// split at the clicks and wheel turns between it.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct QueuedMotion {
+    /// The motion ahead of the first click: it goes with the switch.
+    pub first: (f32, f32),
+    /// Each click's timestamp with the motion queued after it, up to the next click.
+    pub after_clicks: Vec<(u64, (f32, f32))>,
+}
+
+/// Splits queued motion at each click or wheel turn, so motion queued behind one goes after it
+/// rather than with the switch, ahead of it.
+pub(super) fn split_queued_motion(queued: impl IntoIterator<Item = Queued>) -> QueuedMotion {
+    let mut split = QueuedMotion::default();
+    for event in queued {
+        match event {
+            Queued::Motion(dx, dy) => {
+                let part = match split.after_clicks.last_mut() {
+                    Some((_, part)) => part,
+                    None => &mut split.first,
+                };
+                part.0 += dx;
+                part.1 += dy;
+            }
+            Queued::Click(at) => split.after_clicks.push((at, (0.0, 0.0))),
+            Queued::Other => {}
+        }
+    }
+    // A click with no motion behind it holds nothing back.
+    split.after_clicks.retain(|&(_, part)| part != (0.0, 0.0));
+    split
 }
 
 /// The mode automatic mouse mode puts input in: its decision, or before the PC's first state

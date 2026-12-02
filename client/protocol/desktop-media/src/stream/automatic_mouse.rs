@@ -9,7 +9,7 @@
 //! (`input.rs`), never in `direct_motion`'s filter: that runs on SDL's raw input thread under its
 //! filter lock, and `SDL_SetWindowRelativeMouseMode` starts and joins that thread.
 
-use super::mouse_mode::{self, AutoMouse, Blocked, MouseLine, PointerMap};
+use super::mouse_mode::{self, AutoMouse, Blocked, MouseLine, PointerMap, Queued, QueuedMotion};
 use super::*;
 use nightjar_policy::cursor_mode::{Decision, Mode, echo_tolerance};
 
@@ -247,6 +247,7 @@ impl Streaming {
         if let Some(auto) = self.mouse_auto.as_mut() {
             // Windows may still report that move once: it is the warp's, not the player's.
             auto.warp_echo = target;
+            auto.after_clicks.clear();
         }
     }
 
@@ -273,6 +274,44 @@ impl Streaming {
         }
         self.direct_motion
             .set_active(self.captured && self.focused, self.settings.mouse_speed);
+    }
+
+    /// The first motion after the PC hid, locked or kept re-centring its cursor: relative input
+    /// starts before it goes, and it goes as relative motion (`delta`) with the motion SDL had
+    /// queued ahead of any click; motion queued behind a click waits for it.
+    pub(super) fn switch_on_motion(&mut self, window: *mut SDL_Window, delta: (f32, f32)) {
+        // SAFETY: on the main thread, in the event loop.
+        let queued = unsafe { take_queued_motion(self.facts.touch) };
+        self.enter_relative(
+            window,
+            Some((delta.0 + queued.first.0, delta.1 + queued.first.1)),
+        );
+        if let Some(auto) = self.mouse_auto.as_mut() {
+            auto.after_clicks = queued.after_clicks.into();
+        }
+    }
+
+    /// After the main loop handled `event`: when it is a click or wheel turn, the motion that was
+    /// queued behind it as relative input started goes now, in relative input only.
+    pub(super) fn motion_after_click(&mut self, event: &SDL_Event) {
+        // SAFETY: every event starts with the common header.
+        let (kind, at) = unsafe { (SDL_EventType(event.r#type), event.common.timestamp) };
+        if !matches!(
+            kind,
+            SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP | SDL_EVENT_MOUSE_WHEEL
+        ) {
+            return;
+        }
+        let Some((dx, dy)) = self
+            .mouse_auto
+            .as_mut()
+            .and_then(|auto| auto.motion_after_click(at))
+        else {
+            return;
+        };
+        if !self.absolute && self.captured && self.focused {
+            self.direct_motion.send(dx, dy, self.settings.mouse_speed);
+        }
     }
 
     /// Confines the local pointer to the PC's clip in absolute input while the policy says so (a
@@ -508,40 +547,62 @@ impl Streaming {
     }
 }
 
-/// Takes the motion events SDL has queued and adds up their movement (touch and pens left out
-/// with `touch`): relative mode flushes them as it starts, and the switch sends their sum.
+/// Takes the motion events SDL has queued, which relative mode flushes as it starts, and adds up
+/// their movement (touch and pens left out with `touch`), split at the clicks and wheel turns
+/// queued between them: the motion ahead of the first goes with the switch, and the rest after the
+/// click it followed ([`Streaming::motion_after_click`]), so no motion overtakes a click.
 ///
 /// # Safety
 /// On the main thread, which owns SDL's event queue.
-pub(super) unsafe fn take_queued_motion(touch: bool) -> (f32, f32) {
-    let mut sum = (0.0, 0.0);
-    let mut events = [SDL_Event::default(); 32];
-    loop {
-        // SAFETY: the caller's; `events` holds as many as asked for.
-        let taken = unsafe {
-            SDL_PeepEvents(
-                events.as_mut_ptr(),
-                events.len() as std::ffi::c_int,
-                SDL_GETEVENT,
-                SDL_EVENT_MOUSE_MOTION.0,
-                SDL_EVENT_MOUSE_MOTION.0,
-            )
-        };
-        let Ok(taken) = usize::try_from(taken) else {
-            break;
-        };
-        for event in &events[..taken.min(events.len())] {
-            // SAFETY: only motion events were taken.
-            let motion = unsafe { event.motion };
-            if touch && matches!(motion.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID) {
-                continue;
+unsafe fn take_queued_motion(touch: bool) -> QueuedMotion {
+    let (first, last) = (SDL_EVENT_FIRST.0, SDL_EVENT_LAST.0);
+    // SAFETY: the caller's; with no buffer SDL only counts the queued events.
+    let count = unsafe { SDL_PeepEvents(std::ptr::null_mut(), 0, SDL_PEEKEVENT, first, last) };
+    let mut queued = vec![SDL_Event::default(); usize::try_from(count).unwrap_or(0)];
+    // SAFETY: the caller's; `queued` holds as many as asked for.
+    let peeked = unsafe {
+        SDL_PeepEvents(
+            queued.as_mut_ptr(),
+            queued.len() as std::ffi::c_int,
+            SDL_PEEKEVENT,
+            first,
+            last,
+        )
+    };
+    queued.truncate(usize::try_from(peeked).unwrap_or(0));
+    let mut motions = 0;
+    let split = mouse_mode::split_queued_motion(queued.iter().map(|event| {
+        // SAFETY: union members read by event type.
+        unsafe {
+            match SDL_EventType(event.r#type) {
+                SDL_EVENT_MOUSE_MOTION => {
+                    motions += 1;
+                    let motion = event.motion;
+                    if touch && matches!(motion.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID) {
+                        Queued::Other
+                    } else {
+                        Queued::Motion(motion.xrel, motion.yrel)
+                    }
+                }
+                SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP | SDL_EVENT_MOUSE_WHEEL => {
+                    Queued::Click(event.common.timestamp)
+                }
+                _ => Queued::Other,
             }
-            sum.0 += motion.xrel;
-            sum.1 += motion.yrel;
         }
-        if taken < events.len() {
-            break;
-        }
+    }));
+    // The motion counted above leaves the queue now, the first `motions` of their type: whatever
+    // arrived since stays behind them, for relative mode to flush.
+    let mut taken = vec![SDL_Event::default(); motions];
+    // SAFETY: the caller's; `taken` holds as many as asked for.
+    unsafe {
+        SDL_PeepEvents(
+            taken.as_mut_ptr(),
+            taken.len() as std::ffi::c_int,
+            SDL_GETEVENT,
+            SDL_EVENT_MOUSE_MOTION.0,
+            SDL_EVENT_MOUSE_MOTION.0,
+        );
     }
-    sum
+    split
 }

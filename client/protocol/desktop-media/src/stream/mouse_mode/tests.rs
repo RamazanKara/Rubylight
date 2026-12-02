@@ -1,6 +1,6 @@
 //! Tests for the mouse mode's pure parts: the cursor request, the window and PC mapping both ways
 //! (letterboxed, on a 2x display), the echo of a warp, a lock taken before the PC's first state,
-//! the carried lock and the Mouse line.
+//! the carried lock, the motion queued at the switch to relative input and the Mouse line.
 
 use super::*;
 use nightjar_policy::cursor_mode::echo_tolerance;
@@ -595,4 +595,40 @@ fn a_released_desktop_pointer_comes_back_where_the_pointer_is() {
         None,
         "the PC's cursor came to the pointer"
     );
+}
+
+/// Motion queued at the switch to relative input, split at the clicks and wheel turns between
+/// it: what is ahead of the first goes with the switch, and the rest once the click it followed
+/// has gone, so no motion overtakes a click.
+#[test]
+fn queued_motion_never_overtakes_a_queued_click() {
+    let split = split_queued_motion([
+        Queued::Motion(1.0, 2.0),
+        Queued::Other,
+        Queued::Motion(3.0, 4.0),
+        Queued::Click(100),
+        Queued::Motion(5.0, 0.0),
+        Queued::Click(110),
+        Queued::Click(120),
+        Queued::Motion(0.5, 0.5),
+        Queued::Motion(0.5, 0.5),
+    ]);
+    assert_eq!(
+        split,
+        QueuedMotion {
+            first: (4.0, 6.0),
+            after_clicks: vec![(100, (5.0, 0.0)), (120, (1.0, 1.0))],
+        },
+        "a click with no motion behind it holds nothing"
+    );
+    assert_eq!(split_queued_motion(std::iter::empty()), QueuedMotion::default());
+
+    let mut auto = AutoMouse::new((1920, 1080), None);
+    auto.after_clicks = split.after_clicks.into();
+    assert_eq!(auto.motion_after_click(90), None, "a click from before the switch");
+    assert_eq!(auto.motion_after_click(100), Some((5.0, 0.0)));
+    assert_eq!(auto.motion_after_click(110), None);
+    // A click the stream never handled still lets its motion go with the next one.
+    assert_eq!(auto.motion_after_click(130), Some((1.0, 1.0)));
+    assert!(auto.after_clicks.is_empty());
 }

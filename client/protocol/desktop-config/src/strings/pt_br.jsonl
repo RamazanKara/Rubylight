@@ -2008,3 +2008,4 @@
 ["Choose which speaker or headset plays stream audio. System default follows your OS audio output.", "Escolha qual alto-falante ou fone reproduz o áudio da transmissão. Padrão do sistema segue a saída de áudio do sistema operacional."]
 ["Microphone device", "Dispositivo de microfone"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "Escolha qual microfone é enviado ao PC. Padrão do sistema segue a entrada do sistema; escolher um dispositivo específico no Windows ignora o cancelamento de eco do sistema."]
+["{} opens the Control Center", "{} abre a Central de controle"]

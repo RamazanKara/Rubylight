@@ -275,18 +275,18 @@ fn the_color_probe_runs_once_per_decoder() {
 #[test]
 fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
     shortcuts::isolate_thread_hotkeys_for_test();
-    assert_eq!(start_toast(None, None, false), "Ctrl+Alt+Shift+Tab opens controls, Ctrl+Alt+Shift+Q disconnects, Ctrl+Alt+Shift+Z releases input");
+    assert_eq!(start_toast(None, None, None), "Ctrl+Alt+Shift+Tab opens controls, Ctrl+Alt+Shift+Q disconnects, Ctrl+Alt+Shift+Z releases input");
     // It names the key the layout has there: the key labelled Y on QWERTZ.
     crate::shortcuts_runtime::use_layout(&[(sdl3_sys::everything::SDL_SCANCODE_Z, sdl3_sys::everything::SDLK_Y)]);
-    assert_eq!(start_toast(None, None, false), "Ctrl+Alt+Shift+Tab opens controls, Ctrl+Alt+Shift+Q disconnects, Ctrl+Alt+Shift+Y releases input");
+    assert_eq!(start_toast(None, None, None), "Ctrl+Alt+Shift+Tab opens controls, Ctrl+Alt+Shift+Q disconnects, Ctrl+Alt+Shift+Y releases input");
     crate::shortcuts_runtime::use_layout(&[]);
     // The hint follows the hotkeys as bound.
     shortcuts::record_hotkey("quit", &["CTRL".into(), "F9".into()]).unwrap();
     shortcuts::turn_off_hotkey("capture").unwrap();
-    assert_eq!(start_toast(None, None, false), "Ctrl+Alt+Shift+Tab opens controls, Ctrl+F9 disconnects");
-    assert_eq!(start_toast(None, Some("Streaming in YUV 4:4:4."), false), "Streaming in YUV 4:4:4.");
-    assert_eq!(start_toast(Some("Wi-Fi name unavailable."), Some("Streaming in YUV 4:4:4."), false), "Wi-Fi name unavailable.\nStreaming in YUV 4:4:4.");
-    assert_eq!(start_toast(Some("Wi-Fi name unavailable."), None, false), "Wi-Fi name unavailable.");
+    assert_eq!(start_toast(None, None, None), "Ctrl+Alt+Shift+Tab opens controls, Ctrl+F9 disconnects");
+    assert_eq!(start_toast(None, Some("Streaming in YUV 4:4:4."), None), "Streaming in YUV 4:4:4.");
+    assert_eq!(start_toast(Some("Wi-Fi name unavailable."), Some("Streaming in YUV 4:4:4."), None), "Wi-Fi name unavailable.\nStreaming in YUV 4:4:4.");
+    assert_eq!(start_toast(Some("Wi-Fi name unavailable."), None, None), "Wi-Fi name unavailable.");
 }
 
 #[test]
@@ -340,8 +340,15 @@ fn the_pointer_follows_real_controller_and_mouse_input_only() {
 
 #[test]
 fn under_gamescope_a_stream_starts_with_start_back_and_the_hdr_note() {
-    assert_eq!(start_toast(None, None, true), "Start+Back opens the Control Center");
-    assert_eq!(start_toast(None, Some(HDR_OFF_NOTE), true), HDR_OFF_NOTE, "a note replaces the hint");
+    use crate::config::{GamepadMenuCombo, GamepadQuitCombo};
+    let name = |combo: GamepadQuitCombo| format!("{combo:?}");
+    let pad = |menu| pad_menu_hint(menu, GamepadQuitCombo::StartSelectLbRb, name);
+    assert_eq!(start_toast(None, None, pad(GamepadMenuCombo::StartSelect)), "Start+Back opens the Control Center");
+    assert_eq!(start_toast(None, Some(HDR_OFF_NOTE), pad(GamepadMenuCombo::StartSelect)), HDR_OFF_NOTE, "a note replaces the hint");
+    // The hint follows "Buttons to show/hide the stream menu"; Unset leaves it to the hotkeys.
+    assert_eq!(start_toast(None, None, pad(GamepadMenuCombo::LbRbAB)), "LbRbAB opens the Control Center");
+    assert_eq!(pad(GamepadMenuCombo::Unset), None);
+    assert_eq!(pad(GamepadMenuCombo::StartSelectLbRb), None, "the quit combo leaves the stream");
     assert_eq!(shortcuts::stream_controls_mask(), 1 << SDL_GAMEPAD_BUTTON_START.0 | 1 << SDL_GAMEPAD_BUTTON_BACK.0,
         "the hint's chord is the one the stream opens its menu with");
 }

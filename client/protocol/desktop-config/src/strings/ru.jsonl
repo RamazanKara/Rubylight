@@ -2008,3 +2008,4 @@
 ["Choose which speaker or headset plays stream audio. System default follows your OS audio output.", "Выберите динамики или гарнитуру для воспроизведения звука потока. По умолчанию используется устройство вывода системы."]
 ["Microphone device", "Устройство микрофона"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "Выберите микрофон, передаваемый на ПК. По умолчанию используется системный вход; выбор конкретного устройства в Windows отключает системное эхоподавление."]
+["{} opens the Control Center", "{} открывает Центр управления"]

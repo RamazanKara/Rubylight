@@ -108,7 +108,8 @@ final class GameOverlays {
         }
         boolean controller = com.limelight.ui.StreamMenuHint.hasGamepad() ||
                 (game.controllerHandler != null && game.controllerHandler.hasUsbControllers());
-        String text = com.limelight.ui.StreamMenuHint.text(game, controller);
+        String text = com.limelight.ui.StreamMenuHint.text(game, controller,
+                game.prefConfig.gamepadMenuCombo, game.prefConfig.gamepadQuitCombo);
         game.streamMenuHint.setText(text);
         game.streamMenuHint.setContentDescription(text + " " + game.getString(R.string.stream_menu_hint_close));
         game.streamMenuHint.setOnClickListener(view -> dismissStreamMenuHint(true));

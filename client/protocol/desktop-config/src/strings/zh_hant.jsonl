@@ -2008,3 +2008,4 @@
 ["Choose which speaker or headset plays stream audio. System default follows your OS audio output.", "選擇播放串流音訊的喇叭或耳機。系統預設會跟隨作業系統的音訊輸出。"]
 ["Microphone device", "麥克風裝置"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "選擇傳送至電腦的麥克風。系統預設會跟隨作業系統的輸入；在 Windows 上指定特定裝置會略過系統回音消除。"]
+["{} opens the Control Center", "{} 開啟控制中心"]

@@ -50,26 +50,50 @@ public final class StreamMenuHint {
     }
 
     /**
-     * "To open the stream menu, swipe back from the screen edge or press Start + Back + LB + RB on the controller."
+     * The chosen "Buttons to show/hide the stream menu" ({@code menuCombo}, beside the quit combo {@code quitCombo}) as
+     * its list names it, spaced for the hint: "Start + Select + LB + RB". Null when it opens nothing: Unset, or the
+     * quit combo's.
+     */
+    public static String comboLabel(Context context, String menuCombo, String quitCombo) {
+        if (com.limelight.nvstream.jni.NightjarInputJni.menuComboMask(menuCombo, quitCombo) == 0) return null;
+        String[] names = context.getResources().getStringArray(R.array.gamepad_menu_combo_names);
+        String[] values = context.getResources().getStringArray(R.array.gamepad_menu_combo_values);
+        int at = java.util.Arrays.asList(values).indexOf(menuCombo);
+        // A missing or unknown value works as the default does (nightjar-policy menu_combo_mask).
+        if (at < 0) at = java.util.Arrays.asList(values).indexOf(com.limelight.preferences.PreferenceConfiguration.DEFAULT_GAMEPAD_MENU_COMBO);
+        return names[at].replace("+", " + ");
+    }
+
+    /** {@link #text(Context, Back, String, String)} with the default menu combo when {@code controller}. */
+    public static String text(Context context, Back back, boolean controller, String keyboardChord) {
+        return text(context, back, controller ? comboLabel(context,
+                com.limelight.preferences.PreferenceConfiguration.DEFAULT_GAMEPAD_MENU_COMBO, "off") : null, keyboardChord);
+    }
+
+    /**
+     * "To open the stream menu, swipe back from the screen edge or press Start + Select + LB + RB on the controller."
+     * {@code controllerCombo} is the controller's ({@link #comboLabel}), null for none (no controller, or Unset);
      * {@code keyboardChord} is the stream menu's hotkey as the user bound it, null for none (no keyboard, or turned off).
      */
-    public static String text(Context context, Back back, boolean controller, String keyboardChord) {
-        List<Integer> methods = methods(back, controller, keyboardChord != null);
+    public static String text(Context context, Back back, String controllerCombo, String keyboardChord) {
+        List<Integer> methods = methods(back, controllerCombo != null, keyboardChord != null);
         String joined = context.getString(methods.get(0));
         for (int i = 1; i < methods.size(); i++) {
             int method = methods.get(i);
-            String next = method == R.string.stream_menu_hint_keyboard ? context.getString(method, keyboardChord) : context.getString(method);
+            String next = method == R.string.stream_menu_hint_keyboard ? context.getString(method, keyboardChord)
+                    : method == R.string.stream_menu_hint_controller ? context.getString(method, controllerCombo)
+                    : context.getString(method);
             joined = i == methods.size() - 1 ? context.getString(R.string.stream_menu_hint_or, joined, next) :
                     context.getString(R.string.stream_menu_hint_list, joined, next);
         }
         return context.getString(R.string.stream_menu_hint, joined);
     }
 
-    /** The hint for the inputs this device has right now. */
-    public static String text(Context context, boolean controller) {
+    /** The hint for the inputs this device has right now, with the chosen menu combo (and the quit combo beside it). */
+    public static String text(Context context, boolean controller, String menuCombo, String quitCombo) {
         String chord = hasKeyboard() ? com.limelight.binding.input.StreamHotkeys.streamMenuLabel(context,
                 android.preference.PreferenceManager.getDefaultSharedPreferences(context)) : null;
-        return text(context, back(context), controller, chord);
+        return text(context, back(context), controller ? comboLabel(context, menuCombo, quitCombo) : null, chord);
     }
 
     static Back back(Context context) {

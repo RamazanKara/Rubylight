@@ -49,10 +49,17 @@ public class StreamMenuHintTest {
                 StreamMenuHint.text(en, StreamMenuHint.Back.GESTURE, false, null));
         assertEquals("To open the Control Center, swipe up from the bottom and tap Back.",
                 StreamMenuHint.text(en, StreamMenuHint.Back.BUTTONS, false, null));
-        assertEquals("To open the Control Center, swipe back from the screen edge or press Start + Back + LB + RB on the controller.",
+        assertEquals("To open the Control Center, swipe back from the screen edge or press Start + Select + LB + RB on the controller.",
                 StreamMenuHint.text(en, StreamMenuHint.Back.GESTURE, true, null));
+        // The controller's is the chosen "Buttons to show/hide the stream menu"; Unset and the quit combo's name none.
+        assertEquals("To open the Control Center, swipe back from the screen edge or press Start + Select on the controller.",
+                StreamMenuHint.text(en, StreamMenuHint.Back.GESTURE, StreamMenuHint.comboLabel(en, "start_select", "off"), null));
+        assertEquals("LB + RB + X + Y", StreamMenuHint.comboLabel(en, "lb_rb_x_y", "off"));
+        assertEquals(null, StreamMenuHint.comboLabel(en, "unset", "off"));
+        assertEquals(null, StreamMenuHint.comboLabel(en, "lb_rb_a_b", "lb_rb_a_b"));
+        assertEquals("Start + Select + LB + RB", StreamMenuHint.comboLabel(en, "something_older", "off"));
         // A TV remote, a controller and a keyboard.
-        assertEquals("To open the Control Center, press Back, press Start + Back + LB + RB on the controller " +
+        assertEquals("To open the Control Center, press Back, press Start + Select + LB + RB on the controller " +
                         "or press Ctrl + Alt + Shift + Tab.",
                 StreamMenuHint.text(en, StreamMenuHint.Back.REMOTE, true, "Ctrl + Alt + Shift + Tab"));
     }
@@ -60,7 +67,7 @@ public class StreamMenuHintTest {
     @Test
     public void germanReadsAsOneNaturalSentence() {
         assertEquals("Zum Öffnen des Kontrollzentrums wische vom Bildschirmrand zurück oder drücke am Controller " +
-                        "Start + Back + LB + RB.",
+                        "Start + Select + LB + RB.",
                 StreamMenuHint.text(context(Locale.GERMANY), StreamMenuHint.Back.GESTURE, true, null));
     }
 

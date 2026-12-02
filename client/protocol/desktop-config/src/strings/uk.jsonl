@@ -2008,3 +2008,4 @@
 ["Choose which speaker or headset plays stream audio. System default follows your OS audio output.", "Виберіть динаміки або гарнітуру для відтворення звуку потоку. Системний за замовчуванням використовує вихід ОС."]
 ["Microphone device", "Пристрій мікрофона"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "Виберіть мікрофон, який передається на ПК. Системний за замовчуванням використовує вхід ОС; вибір конкретного пристрою у Windows вимикає системне лунопоглинання."]
+["{} opens the Control Center", "{} відкриває Центр керування"]

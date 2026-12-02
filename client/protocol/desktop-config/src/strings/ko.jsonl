@@ -2008,3 +2008,4 @@
 ["Choose which speaker or headset plays stream audio. System default follows your OS audio output.", "스트림 오디오를 재생할 스피커나 헤드셋을 선택합니다. 시스템 기본값은 OS 오디오 출력을 따릅니다."]
 ["Microphone device", "마이크 장치"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "PC로 전송할 마이크를 선택합니다. 시스템 기본값은 OS 입력을 따르며, Windows에서 특정 장치를 선택하면 시스템 에코 제거를 우회합니다."]
+["{} opens the Control Center", "{}으로 제어 센터 열기"]

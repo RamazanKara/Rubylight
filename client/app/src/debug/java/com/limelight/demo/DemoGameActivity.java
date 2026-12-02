@@ -231,7 +231,8 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
         boolean forced = getIntent().getBooleanExtra("hint", false);
         if (state == null && (forced || !StreamMenuHint.seen(this))) {
             handler.postDelayed(() -> {
-                String text = StreamMenuHint.text(this, StreamMenuHint.hasGamepad());
+                String text = StreamMenuHint.text(this, StreamMenuHint.hasGamepad(),
+                        com.limelight.preferences.PreferenceConfiguration.DEFAULT_GAMEPAD_MENU_COMBO, "off");
                 hint.setText(text);
                 hint.setContentDescription(text + " " + getString(R.string.stream_menu_hint_close));
                 hint.setVisibility(View.VISIBLE);

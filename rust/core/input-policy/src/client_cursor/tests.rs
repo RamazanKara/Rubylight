@@ -1113,6 +1113,70 @@ fn a_state_session_sends_changes_with_the_reliable_copy_only_beyond_the_position
     assert_eq!(cursor.take_state(1), None);
 }
 
+/// A game that keeps its visible cursor on one spot and puts it back after every move: after
+/// the client's mouse motion the unchanged state goes again, unreliable with the next seq, so
+/// the client hears the re-centring. It goes once per motion, only in the owner's pass, and
+/// never for a hidden cursor or one in the video, which the client does not follow.
+#[test]
+fn mouse_motion_sends_an_unchanged_visible_state_again() {
+    let cursor = ClientCursor::default();
+    let arrow = solid(4, 4, [10, 20, 30, 255]);
+    assert_eq!(cursor.on_request(&state_request(true), true, 1), Some(true));
+    assert!(cursor.note_frame(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([960, 540]),
+        (1920, 1080),
+        true
+    ));
+    let (first, _) = taken_state(&cursor, 1).unwrap();
+    assert!(first.visible && !first.composited);
+    assert_eq!(cursor.take_state(1), None, "unchanged");
+
+    // Motion the game undid before the frame: the frame still shows the centre.
+    cursor.note_mouse_motion();
+    assert!(!cursor.note_frame(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([960, 540]),
+        (1920, 1080),
+        true
+    ));
+    assert_eq!(cursor.take_state(2), None, "another peer's pass");
+    let (again, reliable) = taken_state(&cursor, 1).unwrap();
+    assert!(!reliable, "only the position was reported");
+    assert_eq!(
+        again,
+        CursorState {
+            seq: first.seq + 1,
+            ..first
+        }
+    );
+    assert_eq!(cursor.take_state(1), None, "once per motion");
+
+    // A hidden cursor: its unchanged state does not go again.
+    assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true));
+    let (hidden, _) = taken_state(&cursor, 1).unwrap();
+    assert!(!hidden.visible);
+    cursor.note_mouse_motion();
+    assert_eq!(cursor.take_state(1), None, "hidden");
+
+    // Nor a cursor in the video.
+    cursor.note_os(
+        1,
+        OsCursor {
+            showing: true,
+            position: Some((32768, 32768)),
+            clip: None,
+        },
+    );
+    cursor.note_frame(None, "D1", None, (1920, 1080), false);
+    let (composited, _) = taken_state(&cursor, 1).unwrap();
+    assert!(composited.visible && composited.composited);
+    cursor.note_mouse_motion();
+    assert_eq!(cursor.take_state(1), None, "composited");
+}
+
 /// The capture loses separation (idd-push re-arming, a large cursor): the cursor is in the
 /// video, visible as Windows says rather than hidden, and the state says so both ways.
 #[test]

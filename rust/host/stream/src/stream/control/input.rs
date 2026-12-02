@@ -252,6 +252,18 @@ pub(super) fn apply_input(
     received: Option<Instant>,
 ) {
     p.pads_wait.hold(&mut p.inputs);
+    // Mouse motion for automatic mouse mode: an unchanged cursor state goes again, so a cursor
+    // the game keeps putting back on one spot still reaches the client as moves.
+    if s.client_cursor.state_session()
+        && p.inputs.iter().any(|event| {
+            matches!(
+                event,
+                input::Input::Relative { .. } | input::Input::Absolute { .. }
+            )
+        })
+    {
+        s.client_cursor.note_mouse_motion();
+    }
     let measured = !p.inputs.is_empty() && (p.injector.is_some() || p.coop.is_some());
     // Nor the couch menu, which the PC's display would show.
     if s.launch.nucleus.is_some() {

@@ -1,8 +1,9 @@
 //! Cursor state (0x5542 version 2) for automatic mouse mode through the real RTSP server and
 //! control loop: a request with `want_state` gets complete states, a change of position alone
-//! once and any other change twice (unreliable and reliable) under one seq; a version 2 request
-//! without it still gets 12-byte version 1 positions. The fixture has no capture or injector, so
-//! the tests note the frame and Windows' cursor as the encode loop and control pass do.
+//! once and any other change twice (unreliable and reliable) under one seq, and the client's
+//! mouse motion sends an unchanged visible state again; a version 2 request without it still
+//! gets 12-byte version 1 positions. The fixture has no capture or injector, so the tests note
+//! the frame and Windows' cursor as the encode loop and control pass do.
 use super::*;
 use butterpollo_input_policy::client_cursor::{
     CURSOR_POSITION_MESSAGE_TYPE, CURSOR_SHAPE_REQUEST_MESSAGE_TYPE, CursorPosition,
@@ -23,6 +24,18 @@ fn request(enabled: bool, want_state: bool) -> Vec<u8> {
         want_state,
     }
     .encode_bytes()
+}
+
+/// Moonlight's relative mouse move (magic 7) on the input channel.
+const INPUT_MESSAGE_TYPE: u16 = 0x0206;
+
+fn relative_move(dx: i16, dy: i16) -> Vec<u8> {
+    let mut b = vec![0u8; 12];
+    b[..4].copy_from_slice(&8u32.to_be_bytes());
+    b[4..8].copy_from_slice(&7u32.to_le_bytes());
+    b[8..10].copy_from_slice(&dx.to_be_bytes());
+    b[10..12].copy_from_slice(&dy.to_be_bytes());
+    b
 }
 
 /// The 0x5542 payloads the client heard, in arrival order.
@@ -177,6 +190,67 @@ async fn a_state_request_gets_states_and_flag_changes_both_ways_under_one_seq() 
     })
     .await;
     assert!(!session.client_cursor.state_session());
+    h.end(&session, client).await?;
+    h.finish().await
+}
+
+/// A game that keeps its visible cursor on one spot, putting it back before each frame: every
+/// pass that injects the client's mouse motion sends that spot again under the next seq, which
+/// the client needs to tell the cursor is being re-centred. Without motion nothing more goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mouse_motion_sends_a_cursor_held_on_one_spot_again() -> Result<()> {
+    let h = Harness::configured(10_000, 1, "capture=ddx\n").await?;
+    let launch = h.launch(0, false).await?;
+    let (session, client) = h.play(&launch).await?;
+    client.send_encrypted(
+        &launch.key,
+        0,
+        CURSOR_SHAPE_REQUEST_MESSAGE_TYPE,
+        &request(true, true),
+    );
+    until("a cursor state session", WAIT, || {
+        session.client_cursor.state_session()
+    })
+    .await;
+    let arrow: Arc<[u8]> = [0, 0, 0, 255].repeat(4 * 4).into();
+    let pointer = Pointer {
+        width: 4,
+        height: 4,
+        hotspot: [0, 0],
+        logic: false,
+        pixels: &arrow,
+    };
+    session
+        .client_cursor
+        .note_frame(Some(pointer), "fake", Some([320, 240]), STREAM, true);
+    until("the first state, both copies", WAIT, || {
+        states(&client).len() >= 2
+    })
+    .await;
+    settle().await;
+    assert_eq!(states(&client).len(), 2, "unchanged: nothing more");
+    let first = states(&client)[0];
+
+    // Each move reaches the host, and the frame still shows the cursor at the centre.
+    for seq in 1..=3u32 {
+        client.send_encrypted(&launch.key, seq, INPUT_MESSAGE_TYPE, &relative_move(5, 0));
+        until("the centre again", WAIT, || {
+            states(&client).len() >= 2 + seq as usize
+        })
+        .await;
+    }
+    settle().await;
+    let all = states(&client);
+    assert_eq!(all.len(), 5, "one state per pass with motion: {all:?}");
+    for (i, again) in all[2..].iter().enumerate() {
+        assert_eq!(
+            *again,
+            CursorState {
+                seq: first.seq + 1 + i as u32,
+                ..first
+            }
+        );
+    }
     h.end(&session, client).await?;
     h.finish().await
 }

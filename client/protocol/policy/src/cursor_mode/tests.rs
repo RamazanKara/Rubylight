@@ -427,6 +427,40 @@ fn the_controller_mouse_is_followed_and_never_switches() {
     assert_eq!(m.decision().mode, Mode::Absolute);
 }
 
+/// A game that keeps its visible cursor on one spot and puts it back after every move: the host
+/// reports that spot again after each move it injects. Those reports are host moves, so the
+/// next motion captures, and the mouse stays captured while they keep coming. Once the mouse
+/// stops they stop, and the re-centring runs out.
+#[test]
+fn a_cursor_put_back_on_one_spot_captures_while_the_mouse_moves() {
+    let mut m = automatic();
+    let centre = visible(32768, 32768);
+    // Absolute input: the local cursor moves on, and the PC's cursor comes back to the centre.
+    m.note_sent(33168, 32768);
+    assert_eq!(
+        m.on_state(1000, centre, Some((33168, 32768)), TOL),
+        Some((32768, 32768)),
+        "the local cursor follows the PC's back"
+    );
+    m.note_sent(33168, 32768);
+    assert_eq!(m.on_state(1016, centre, Some((33168, 32768)), TOL), Some((32768, 32768)));
+    assert!(!m.awaiting_relative(1016), "two returns are not re-centring");
+    m.note_sent(33168, 32768);
+    assert_eq!(m.on_state(1032, centre, Some((33168, 32768)), TOL), None);
+    assert!(m.awaiting_relative(1032), "three returns to one spot: re-centring");
+    assert!(m.on_local_motion(1040), "the next motion captures");
+    assert_eq!(m.decision().mode, Mode::Relative);
+    // Relative input: the reports keep coming while the mouse moves.
+    let mut now = 1040;
+    for _ in 0..40 {
+        now += 16;
+        m.on_state(now, centre, None, TOL);
+        assert_eq!(m.update(now).mode, Mode::Relative, "at {now}");
+    }
+    // The mouse stops, and so do the reports.
+    assert_eq!(m.update(now + RECENTRE_WINDOW_MS + 1).mode, Mode::Absolute);
+}
+
 #[test]
 fn a_hide_switches_on_the_first_local_motion_and_returns_with_a_warp() {
     let mut m = automatic();

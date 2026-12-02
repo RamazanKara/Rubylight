@@ -14,7 +14,10 @@
 //! ([`ClientCursor::note_frame`]), the control loop notes Windows' own cursor once a pass
 //! ([`ClientCursor::note_os`]), and [`derive_state`] combines the two. A change of position
 //! alone goes unreliable; any other change, and the first state of a session, goes unreliable
-//! and reliable with the same seq.
+//! and reliable with the same seq. After a client's mouse motion
+//! ([`ClientCursor::note_mouse_motion`]) an unchanged state of a visible cursor goes again,
+//! unreliable: a game that puts its cursor back on one spot (re-centring) still reaches the
+//! client as moves.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -156,6 +159,9 @@ pub struct ClientCursor {
     dirty: AtomicBool,
     /// Whether a cursor position update (0x5542) waits to be sent, read without the lock.
     pos_dirty: AtomicBool,
+    /// A client's mouse motion was injected since the owner's last state was taken, set
+    /// without the lock on the input path.
+    moved: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -518,6 +524,15 @@ impl ClientCursor {
         )
     }
 
+    /// The stream injected a client's mouse motion, relative or absolute. The owner's next state
+    /// goes out even if unchanged when it shows a cursor the client sees separately (visible,
+    /// not composited): a game that puts its cursor back on one spot before each read would
+    /// otherwise look still, and the client needs repeated reports of that spot (three within
+    /// 300 ms) to tell it is being re-centred.
+    pub fn note_mouse_motion(&self) {
+        self.moved.store(true, Ordering::Release);
+    }
+
     /// Windows' cursor as the control loop read it for control peer `owner`'s state session;
     /// another peer's reading, or one for a session without state, is ignored. A failed read
     /// is not noted: the last one stands.
@@ -533,15 +548,18 @@ impl ClientCursor {
     }
 
     /// The state (0x5542 version 2) to send control peer `owner` now, if its state session's
-    /// state changed since the last one sent (any field), and whether it also goes reliably:
-    /// the first after an enable, the first after the stream changed display, and any change
-    /// beyond the position. Nothing before the session's first frame.
+    /// state changed since the last one sent (any field), or is unchanged with a visible,
+    /// separate cursor after mouse motion ([`Self::note_mouse_motion`]), and whether it also
+    /// goes reliably: the first after an enable, the first after the stream changed display,
+    /// and any change beyond the position. Nothing before the session's first frame.
     pub fn take_state(&self, owner: usize) -> Option<(Vec<u8>, bool)> {
         let mut state = self.state.lock().unwrap();
         let State { session, pos_seq } = &mut *state;
         let session = session
             .as_mut()
             .filter(|s| s.owner == owner && s.want_state)?;
+        // Cleared every pass, so only motion since the last one sends an unchanged state.
+        let moved = self.moved.swap(false, Ordering::AcqRel);
         let mut frame = session.frame?;
         frame.blank = frame.visible
             && match &session.noted {
@@ -555,7 +573,9 @@ impl ClientCursor {
         }
         let reliable = match session.sent_state {
             Some(sent) if !session.resend_state => {
-                if (CursorState { seq: 0, ..sent }) == next {
+                // The motion left the cursor where it was: the client hears that spot again.
+                let held = moved && next.visible && !next.composited;
+                if (CursorState { seq: 0, ..sent }) == next && !held {
                     return None;
                 }
                 sent.changes_more_than_position(&next)

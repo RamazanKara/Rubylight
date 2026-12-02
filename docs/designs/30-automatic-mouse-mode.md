@@ -63,6 +63,7 @@ In automatic mode the client sends one enable for the whole stream, with bits 0 
   - A change of position alone is sent unreliable and unsequenced on channel 0, as version 1 is today.
   - A change of `VISIBLE`, `CLIPPED`, `COMPOSITED` or the clip rect is sent **twice with the same seq**: once unreliable, which is never queued behind a 64 KB `IMAGE` on the reliable channel, and once reliable, which cannot be lost. Whichever copy arrives first is applied, and the other is dropped by seq.
   - The first state after an enable goes the same two ways.
+  - After the client's mouse motion, an unchanged state of a visible cursor that is not `COMPOSITED` goes again, unreliable under the next seq. A game that puts its cursor back on one spot before each read (re-centring) would otherwise look still, and recentring detection needs repeated host moves (§4.1).
 - **Validation.** This follows Rubylight's convention plus the stricter rules of the reference client library.
   - A message is dropped when it is shorter than 20 bytes, its version is 2 with unknown flag bits or a non-zero reserved field, or `CLIPPED` comes with `clip_left > clip_right` or `clip_top > clip_bottom`.
   - Clip fields are ignored without `CLIPPED`.
@@ -330,13 +331,13 @@ The alternative (uncaptured pointer with `PointerIcon.create`) is described in �
 **Checks:**
 - **Unit.**
   - The protocol: byte-exact vectors, truncation at every field, and fuzz.
-  - `client_cursor`: separated/composited, clip changes, one seq, reliable marking, `follow_output`.
+  - `client_cursor`: separated/composited, clip changes, one seq, reliable marking, `follow_output`, an unchanged state sent again after mouse motion.
   - `clip_in_picture`: letterbox, clamping, 1×1 lock, off-display clip.
-  - `cursor_mode`: every case of `tst_cursormodepolicy`, plus echo classification and pruning, tolerance edges, `COMPOSITED` holding the mode, and confinement.
+  - `cursor_mode`: every case of `tst_cursormodepolicy`, plus echo classification and pruning, tolerance edges, `COMPOSITED` holding the mode, confinement, and a cursor put back on one spot capturing while the mouse moves.
   - Desktop: request flags, the switch sequence with a fake SDL.
   - Android: Robolectric for `GameMouseInput`/`TrackpadPointer` and the JNI wrapper; `SettingsKeysTest` and migration.
 - **Loopback.**
-  - A reconnect scenario: a v3 request gets version 2 states, with state changes both ways under one seq; a v2 request gets version 1 positions only.
+  - A reconnect scenario: a v3 request gets version 2 states, with state changes both ways under one seq, and relative mouse packets send a cursor held on one spot again; a v2 request gets version 1 positions only.
   - `extension_tests.rs`: stock DESCRIBE unchanged.
   - `tests/interop`: Nightjar's engine applies states in seq order with a reordered unreliable copy.
 - **Gates.** `python tools/arch_check.py`, `python tools/code_map.py check`, `tools\dev.ps1 check`, `python tools/generated_docs.py --check`, `python tools/i18n.py check`, `python client/scripts/generate-settings.py --check`.

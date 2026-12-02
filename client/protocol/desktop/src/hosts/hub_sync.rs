@@ -604,3 +604,34 @@ fn persist_engine(
 #[cfg(test)]
 #[path = "hub_sync/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod copy_id_tests {
+    use super::copy_profile_id;
+
+    fn valid_profile_id(id: &str) -> bool {
+        let bytes = id.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() <= 63
+            && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    }
+
+    #[test]
+    fn copy_profile_id_sanitizes_unicode_symbols_and_length() {
+        for base in [
+            "Wohnzimmer-PC_Übergröße_日本語_テスト_非常に長いプロファイル名_1234567890",
+            "---___!!!",
+            "",
+            "UPPER_Case-123",
+            &"a".repeat(80),
+        ] {
+            let id = copy_profile_id(base, 123_456);
+            assert!(valid_profile_id(&id), "invalid id {id:?} for base {base:?}");
+        }
+        assert_eq!(copy_profile_id("---!!!", 42), "profile-42");
+        assert_eq!(copy_profile_id("My_Profile", 42), "my_profile-42");
+    }
+}

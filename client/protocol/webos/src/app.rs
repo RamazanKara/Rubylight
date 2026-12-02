@@ -3076,7 +3076,7 @@ impl<'a> App<'a> {
     /// The ways out that end the PC's session or game: a native host's End session and Close
     /// game as its session allows them (`session_page::actions`), else the classic Quit game.
     fn exits(&self) -> Vec<HostExit> {
-        let host = self.running_launch.and_then(|(id, ..)| self.model.get(id));
+        let host = self.running_launch.and_then(|spec| self.model.get(spec.host));
         match host {
             Some(h) if h.native_api() => {
                 let hints = h.native.session_hints();
@@ -3141,13 +3141,25 @@ impl<'a> App<'a> {
     }
 
     pub fn shutdown(&mut self) {
+        self.release_stream_inputs();
         if let Some(running) = self.running.take() {
+            self.pads.stop_motion(self.sdl);
             running.session.stop();
             running.media.unload();
         }
         if let Some(connecting) = self.connecting.take() {
             connecting.interrupt.interrupt();
         }
+        if !stream::wait_for_stops(Duration::from_secs(3)) {
+            logf!("shutdown: timed out waiting for stream teardown");
+        }
+        while let Ok(event) = self.rx.try_recv() {
+            if let Event::StreamStarted { running, .. } = event {
+                running.session.stop();
+                running.media.unload();
+            }
+        }
+        self.pads.stop_rumble(self.sdl);
         self.pads.close_all(self.sdl);
         let _ = self.store.save_settings(&self.launcher.settings);
         self.hosts.shutdown();
@@ -3251,5 +3263,53 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, vec!["A"], "character must be replaced once, not doubled");
+    }
+
+    #[test]
+    fn early_stream_events_carry_session_id_for_buffering() {
+        assert_eq!(
+            Event::ConnectionPoor {
+                session_id: 7,
+                poor: true,
+            }
+            .stream_session_id(),
+            Some(7)
+        );
+        assert_eq!(
+            Event::StreamEnded {
+                session_id: 7,
+                message: "ended".into(),
+            }
+            .stream_session_id(),
+            Some(7)
+        );
+        assert_eq!(
+            Event::Motion {
+                session_id: 7,
+                controller: 0,
+                kind: 1,
+                rate_hz: 250,
+            }
+            .stream_session_id(),
+            Some(7)
+        );
+        // Connect-lifecycle events must NOT be buffered as stream events.
+        assert_eq!(
+            Event::Stage {
+                session_id: 7,
+                stage: "Connecting".into(),
+            }
+            .stream_session_id(),
+            None
+        );
+        assert_eq!(Event::ConfirmReplace { session_id: 7 }.stream_session_id(), None);
+        assert_eq!(
+            Event::StreamFailed {
+                session_id: 7,
+                message: "nope".into(),
+            }
+            .stream_session_id(),
+            None
+        );
     }
 }

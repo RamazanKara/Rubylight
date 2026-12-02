@@ -148,12 +148,33 @@ fn usable_room(window: *mut SDL_Window) -> Option<(i32, i32)> {
     Some((usable.w - left - right, usable.h - top - bottom))
 }
 
+/// Converts SDL's display scale and pixel density into the window-coordinate scale factor for
+/// `SDL_SetWindowMinimumSize`. On macOS Retina and Wayland HiDPI, window coordinates are in
+/// logical points (`pixel_density == display_scale == 2.0`), so dividing avoids double-scaling.
+/// On Windows and X11, window coordinates are physical pixels (`pixel_density == 1.0`).
+pub(crate) fn minimum_size_scale(display_scale: f32, pixel_density: f32) -> f32 {
+    let density = if pixel_density.is_finite() && pixel_density > 0.0 {
+        pixel_density.max(1.0)
+    } else {
+        1.0
+    };
+    if display_scale.is_finite() && display_scale > 0.0 {
+        display_scale / density
+    } else {
+        1.0
+    }
+}
+
 /// Keeps the window at [`MINIMUM`] points on the display it is on now, as far as that display can.
 pub fn set_minimum_size(window: *mut SDL_Window) {
     let room = usable_room(window);
     // SAFETY: the window is alive, on the main thread.
     unsafe {
-        let (width, height) = minimum_size(SDL_GetWindowDisplayScale(window), room);
+        let scale = minimum_size_scale(
+            SDL_GetWindowDisplayScale(window),
+            SDL_GetWindowPixelDensity(window),
+        );
+        let (width, height) = minimum_size(scale, room);
         SDL_SetWindowMinimumSize(window, width, height);
     }
 }
@@ -178,5 +199,13 @@ mod minimum_tests {
             (1920, 1040),
             "a small display at 300%"
         );
+    }
+
+    #[test]
+    fn retina_and_wayland_hidpi_do_not_double_scale_minimum_size() {
+        assert_eq!(minimum_size_scale(2.0, 2.0), 1.0, "macOS Retina / Wayland 2x points");
+        assert_eq!(minimum_size_scale(1.5, 1.5), 1.0, "Wayland 150% fractional points");
+        assert_eq!(minimum_size_scale(1.5, 1.0), 1.5, "Windows 150% physical pixels");
+        assert_eq!(minimum_size_scale(0.0, 2.0), 1.0, "invalid display scale falls back");
     }
 }

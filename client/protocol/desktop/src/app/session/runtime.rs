@@ -157,10 +157,25 @@ impl App {
             }
             let back_button = if self.pads.swap_face_buttons { SDL_GAMEPAD_BUTTON_SOUTH } else { SDL_GAMEPAD_BUTTON_EAST };
             // SAFETY: union members read by event type.
-            let back = (kind == SDL_EVENT_KEY_DOWN && unsafe { event.key.scancode } == SDL_SCANCODE_ESCAPE)
-                || (kind == SDL_EVENT_GAMEPAD_BUTTON_DOWN && unsafe {
-                    event.gbutton.button == back_button.0 as u8 || event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK.0 as u8
-                });
+            let key_back = kind == SDL_EVENT_KEY_DOWN && unsafe { event.key.scancode } == SDL_SCANCODE_ESCAPE;
+            let pad_back = kind == SDL_EVENT_GAMEPAD_BUTTON_DOWN && unsafe {
+                event.gbutton.button == back_button.0 as u8 || event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK.0 as u8
+            };
+            let back = key_back || pad_back;
+            let popup_open = egui::Popup::is_any_open(&self.gui.ctx);
+            if popup_open && back {
+                if pad_back {
+                    for e in gui::tap(egui::Key::Escape) {
+                        self.gui.push(e);
+                    }
+                    streaming.needs_redraw = true;
+                    return true;
+                }
+                // Let keyboard Escape fall through to egui so the open ComboBox/popup closes first.
+                self.gui.handle(event, Scale::of(self.window));
+                streaming.needs_redraw = true;
+                return true;
+            }
             let page = self.overlay.menu_page != stream_menu::Page::Grid;
             match menu_step(key_action, back, repeat, streaming.shortcut_sheet.is_some(), self.overlay.session_page.is_some(), page) {
                 MenuStep::Pass => {}
@@ -173,16 +188,40 @@ impl App {
                     self.overlay.sync_to_stream(streaming);
                     return true;
                 }
-                MenuStep::CloseSessionPage => { self.overlay.close_session_page(streaming); return true; }
+                MenuStep::CloseSessionPage => {
+                    if self
+                        .overlay
+                        .session_page
+                        .as_mut()
+                        .is_some_and(|p| p.confirming.take().is_some())
+                    {
+                        streaming.needs_redraw = true;
+                        return true;
+                    }
+                    self.overlay.close_session_page(streaming);
+                    return true;
+                }
                 MenuStep::CloseSheet => { streaming.close_shortcut_sheet(self.window, &mut self.pads); return true; }
                 MenuStep::ClosePage => {
-                    self.overlay.menu_page = stream_menu::Page::Grid;
-                    // Back on the module's page, the focus returns to the card that opened the page left.
-                    self.overlay.center.restore_focus(&self.gui.ctx);
+                    if self.overlay.menu_page == stream_menu::Page::Commands
+                        && streaming.pending_command.take().is_some()
+                    {
+                        streaming.needs_redraw = true;
+                        return true;
+                    }
+                    streaming.pending_command = None;
+                    if matches!(self.overlay.menu_page, stream_menu::Page::Editor(_)) {
+                        self.overlay.menu_page = stream_menu::Page::Shortcuts;
+                    } else {
+                        self.overlay.menu_page = stream_menu::Page::Grid;
+                        // Back on the module's page, the focus returns to the card that opened the page left.
+                        self.overlay.center.restore_focus(&self.gui.ctx);
+                    }
                     streaming.needs_redraw = true;
                     return true;
                 }
                 MenuStep::CloseMenu => {
+                    streaming.pending_command = None;
                     streaming.toggle_menu(self.window, &mut self.pads);
                     self.overlay.sync_to_stream(streaming);
                     return true;
@@ -257,6 +296,7 @@ impl App {
                 | SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_WINDOW_FOCUS_GAINED
                 | SDL_EVENT_GAMEPAD_ADDED | SDL_EVENT_GAMEPAD_REMOVED
                 | SDL_EVENT_AUDIO_DEVICE_ADDED | SDL_EVENT_AUDIO_DEVICE_REMOVED
+                | SDL_EVENT_CLIPBOARD_UPDATE | SDL_EVENT_KEYMAP_CHANGED
                 | SDL_EVENT_RENDER_DEVICE_RESET | SDL_EVENT_RENDER_DEVICE_LOST) {
                 self.gui.handle(event, Scale::of(self.window));
                 streaming.needs_redraw = true;

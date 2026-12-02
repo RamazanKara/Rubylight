@@ -103,6 +103,7 @@ impl App {
                 // The launcher may be fullscreen from its Window setting: a windowed stream
                 // leaves it (not under gamescope, where there is no desktop to be on).
                 WindowMode::Windowed if !handheld::fills_screen() => {
+                    SDL_SetWindowFullscreenMode(self.window, std::ptr::null());
                     SDL_SetWindowFullscreen(self.window, false);
                 }
                 WindowMode::Windowed => {}
@@ -164,8 +165,14 @@ impl App {
         let curtain = streaming.curtain_down();
         if focused && !curtain {
             streaming.set_capture(self.window, true);
-        } else if !curtain {
-            streaming.capture_on_focus();
+        } else {
+            if !curtain {
+                streaming.capture_on_focus();
+            }
+            // Ensure the OS cursor is visible whenever a stream starts uncaptured (curtain or unfocused).
+            // SAFETY: main-thread SDL cursor call.
+            unsafe { SDL_ShowCursor() };
+            self.pointer.shown();
         }
         let (pyrowave, notices_changed) = match self.hosts.get_mut(streaming.host_id) {
             Some(host) => stream::pyrowave_notice(
@@ -803,7 +810,10 @@ impl App {
                     .map_or(0, |d| d.as_millis());
                 let path = dir.join(format!("nightjar-stream-{stamp}.png"));
                 match sdl::screenshot(renderer, &path) {
-                    Ok(()) => eprintln!("nightjar: screenshot {}", path.display()),
+                    Ok(()) => {
+                        eprintln!("nightjar: screenshot {}", path.display());
+                        s.show_toast(trf("Saved to {}", &[&path.display()]));
+                    }
                     Err(e) => eprintln!("nightjar: screenshot failed: {e}"),
                 }
             }
@@ -866,6 +876,7 @@ impl App {
             kind,
             SDL_EVENT_AUDIO_DEVICE_ADDED | SDL_EVENT_AUDIO_DEVICE_REMOVED
         ) {
+            stream::invalidate_audio_device_cache();
             self.overlay.controller_audio.invalidate();
         }
         if kind == SDL_EVENT_GAMEPAD_REMOVED || self.stream_controllers_allowed() {
@@ -892,7 +903,7 @@ impl App {
             .flatten();
         // SAFETY: a key event's members.
         let repeat = kind == SDL_EVENT_KEY_DOWN && unsafe { event.key.repeat };
-        if key_action == Some(Action::Screenshot) {
+        if key_action == Some(Action::Screenshot) && !repeat {
             self.screenshot_requested = true;
             if let Some((s, _)) = self.streaming.as_mut() {
                 s.needs_redraw = true;

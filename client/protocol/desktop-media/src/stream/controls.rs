@@ -228,6 +228,13 @@ impl Streaming {
                 let _ = audio.capture(permitted, true, &self.shared);
             }
         }
+        if self
+            .microphone
+            .as_ref()
+            .is_some_and(microphone::Microphone::take_reopen_requested)
+        {
+            self.microphone = None;
+        }
         if !permitted || self.microphone_muted || controller_route {
             self.microphone = None;
         } else if self.microphone.is_none() && self.session.microphone_available() {
@@ -366,7 +373,9 @@ impl Streaming {
         if self.system_keys() != before {
             // A key held across the change would stay down on the PC.
             self.raise_all_keys();
-            self.set_capture(window, self.captured);
+            if self.focused {
+                self.set_capture(window, self.captured);
+            }
         }
     }
 
@@ -435,6 +444,9 @@ impl Streaming {
                 }
             } else {
                 SDL_SetWindowRelativeMouseMode(window, on);
+                if !on {
+                    SDL_ShowCursor();
+                }
             }
             let grab = system_keys::keyboard_grab(on, self.system_keys());
             let sdl_grab = self.direct_motion.keyboard_grab(window, grab);
@@ -590,6 +602,14 @@ impl Streaming {
         self.guests.take_prompt()
     }
 
+    /// Whether incoming host rumble/haptic feedback should drive local motors right now.
+    pub(super) fn rumble_allowed(&self) -> bool {
+        !self.menu_visible
+            && !self.quick_suspend.paused()
+            && !self.network_lost
+            && (self.focused || self.settings.background_controllers)
+    }
+
     pub fn toggle_menu(&mut self, window: *mut SDL_Window, pads: &mut Gamepads) {
         // While End or Close game runs, the Session page stays so its answer (or failure) shows.
         if self.menu_visible && self.session_page_busy {
@@ -597,6 +617,7 @@ impl Streaming {
         }
         self.menu_visible = !self.menu_visible;
         if self.menu_visible {
+            pads.stop_rumble();
             self.refresh_host_audio();
         } else {
             self.flush_party_audio();

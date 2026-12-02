@@ -1,2 +1,0 @@
-## desktop
-- **Direct VideoToolbox hardware decoding and real-time hints on macOS.** Nightjar on macOS now routes standard 4:2:0 H.264, HEVC, and AV1 streams directly through an asynchronous `VTDecompressionSession` with real-time playback hints and zero-copy Metal presentation (falling back to FFmpeg automatically when needed, or when `NIGHTJAR_MACOS_VT_DIRECT=0` is set), and patches the bundled FFmpeg VideoToolbox fallback to enable real-time decode hints as well.

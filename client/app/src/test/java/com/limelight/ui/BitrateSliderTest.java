@@ -150,4 +150,18 @@ public class BitrateSliderTest {
         settle.onStopTrackingTouch(bar);
         assertEquals("a touch that moved nothing sends nothing", 2, sent.get());
     }
+
+    @Test
+    public void modalDialogSliderSyncsFieldWithoutAutoSubmitting() {
+        android.content.Context themed = new androidx.appcompat.view.ContextThemeWrapper(
+                RuntimeEnvironment.getApplication(), com.limelight.R.style.StreamTheme);
+        EditText field = new EditText(themed);
+        AtomicInteger autoCommits = new AtomicInteger();
+        StepSlider bar = BitrateSlider.create(themed, field, 20_000, autoCommits::incrementAndGet);
+        // Simulate a user slider move (fromUser=true path invokes positionChangeListener).
+        bar.positionChangeListener().onPositionChanged(bar, 49); // 100 Mbps
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        assertEquals("100", field.getText().toString());
+        assertEquals("Modal dialog slider must never auto-submit on release or settle", 0, autoCommits.get());
+    }
 }

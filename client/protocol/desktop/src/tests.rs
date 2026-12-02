@@ -715,7 +715,7 @@ fn every_bound_key_has_a_handler() {
             Scope::Stream => input.contains(&name) || main.contains(&name),
             Scope::Anywhere => main.contains("Scope::Stream") && main.matches(&name).count() >= 2,
             Scope::Launcher => match binding.action {
-                Action::Fullscreen => main.contains(&name),
+                Action::Fullscreen | Action::Screenshot => main.contains(&name),
                 Action::Help => help.contains(&name),
                 Action::Move
                 | Action::Select

@@ -128,7 +128,8 @@ async fn bitrate_caps_and_alias_update_only_the_authenticated_devices_sessions()
     let original = theirs.bitrate.load(Ordering::Acquire);
     for (ceiling, query, expected) in [
         ("60000", "bitrate=80000", 60000),
-        ("0", "bitrate_kbps=900000", 500000),
+        ("0", "bitrate_kbps=900000", 900000),
+        ("0", "bitrate_kbps=2500000", 2_000_000),
         ("0", "bitrate=12345", 12345),
     ] {
         f.host

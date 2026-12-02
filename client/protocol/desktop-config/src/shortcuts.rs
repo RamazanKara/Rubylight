@@ -270,16 +270,24 @@ pub struct Chord {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
+    /// Platform primary command modifier: `Cmd` on macOS, `Ctrl` elsewhere (used for launcher
+    /// shortcuts like Add PC and zoom; stream hotkeys stay literal `Ctrl`).
+    pub command: bool,
     pub key: Key,
 }
 
 impl Chord {
     pub const fn key(key: Key) -> Self {
-        Self { ctrl: false, alt: false, shift: false, key }
+        Self { ctrl: false, alt: false, shift: false, command: false, key }
     }
 
     pub const fn ctrl(key: Key) -> Self {
         Self { ctrl: true, ..Self::key(key) }
+    }
+
+    /// Launcher command shortcut (`Cmd` on macOS, `Ctrl` on Windows/Linux).
+    pub const fn command(key: Key) -> Self {
+        Self { ctrl: true, command: true, ..Self::key(key) }
     }
 
     pub const fn shift(key: Key) -> Self {
@@ -288,7 +296,7 @@ impl Chord {
 
     /// Ctrl+Alt+Shift and the key: Nightjar's own chords in a stream, which never reach the PC.
     pub const fn nightjar(key: Key) -> Self {
-        Self { ctrl: true, alt: true, shift: true, key }
+        Self { ctrl: true, alt: true, shift: true, command: false, key }
     }
 
     pub fn is_nightjar(self) -> bool {
@@ -304,17 +312,35 @@ impl Chord {
     /// A stream hotkey's chord in nightjar-policy's saved form (Ctrl, Alt and Shift, then the key).
     pub fn of_keys(keys: &[String]) -> Self {
         let (modifiers, vk) = policy::hotkey_code(keys);
-        Self { ctrl: modifiers & 0x02 != 0, alt: modifiers & 0x04 != 0, shift: modifiers & 0x01 != 0, key: Key::Vk(vk) }
+        Self {
+            ctrl: modifiers & 0x02 != 0,
+            alt: modifiers & 0x04 != 0,
+            shift: modifiers & 0x01 != 0,
+            command: false,
+            key: Key::Vk(vk),
+        }
     }
 
-    /// The names on the keys, left to right, in English (drawn through `tr`).
-    pub fn caps(self) -> Vec<Cow<'static, str>> {
+    /// The names on the keys, left to right, in English (drawn through `tr`), using `Cmd` for
+    /// launcher command chords when `macos` is true.
+    pub fn caps_for(self, macos: bool) -> Vec<Cow<'static, str>> {
         let mut caps = Vec::with_capacity(4);
-        if self.ctrl { caps.push(Cow::Borrowed(en("Ctrl"))); }
+        if self.ctrl {
+            if self.command && macos {
+                caps.push(Cow::Borrowed("Cmd"));
+            } else {
+                caps.push(Cow::Borrowed(en("Ctrl")));
+            }
+        }
         if self.alt { caps.push(Cow::Borrowed("Alt")); }
         if self.shift { caps.push(Cow::Borrowed(en("Shift"))); }
         caps.push(self.key.cap());
         caps
+    }
+
+    /// The names on the keys, left to right, in English (drawn through `tr`).
+    pub fn caps(self) -> Vec<Cow<'static, str>> {
+        self.caps_for(cfg!(target_os = "macos"))
     }
 
     /// The chord as text in the language in use: "Ctrl+Alt+Shift+Q" ("Strg+Alt+Umschalt+Q").
@@ -343,13 +369,13 @@ pub const KEYS: &[KeyBinding] = &[
     keys(Action::Select, Scope::Launcher, &[Chord::key(Key::Enter)]),
     keys(Action::Back, Scope::Launcher, &[Chord::key(Key::Escape)]),
     keys(Action::Options, Scope::Launcher, &[Chord::key(Key::F), Chord::key(Key::F2), Chord::shift(Key::F10)]),
-    keys(Action::AddPc, Scope::Launcher, &[Chord::ctrl(Key::N)]),
+    keys(Action::AddPc, Scope::Launcher, &[Chord::command(Key::N)]),
     keys(Action::Unstar, Scope::Launcher, &[Chord::key(Key::Delete)]),
-    keys(Action::ZoomIn, Scope::Launcher, &[Chord::ctrl(Key::Plus)]),
-    keys(Action::ZoomOut, Scope::Launcher, &[Chord::ctrl(Key::Minus)]),
-    keys(Action::ZoomReset, Scope::Launcher, &[Chord::ctrl(Key::Zero)]),
+    keys(Action::ZoomIn, Scope::Launcher, &[Chord::command(Key::Plus)]),
+    keys(Action::ZoomOut, Scope::Launcher, &[Chord::command(Key::Minus)]),
+    keys(Action::ZoomReset, Scope::Launcher, &[Chord::command(Key::Zero)]),
     keys(Action::Fullscreen, Scope::Launcher, &[Chord::key(Key::F11)]),
-    keys(Action::Screenshot, Scope::Anywhere, &[Chord::key(Key::F12)]),
+    keys(Action::Screenshot, Scope::Launcher, &[Chord::key(Key::F12)]),
 ];
 
 /// The user's stream hotkeys and precomputed lookup table.

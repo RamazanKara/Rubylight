@@ -415,6 +415,10 @@ mod tests {
         assert_eq!(InviteUri::extract(&flattened), Some(uri.as_str()));
         let bracketed = format!("Here: <{uri}>.");
         assert_eq!(InviteUri::extract(&bracketed), Some(uri.as_str()));
+        let markdown = format!("Code `{uri}` and **{uri}** and {{{uri}}}!");
+        assert_eq!(InviteUri::extract(&markdown), Some(uri.as_str()));
+        let after_bad = format!("Not a link: rubylight://invite#bad then real: `{uri}`!");
+        assert_eq!(InviteUri::extract(&after_bad), Some(uri.as_str()));
         assert_eq!(InviteUri::extract("192.168.1.50:47989"), None);
     }
 

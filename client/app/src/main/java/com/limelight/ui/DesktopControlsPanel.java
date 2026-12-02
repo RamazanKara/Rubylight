@@ -368,11 +368,15 @@ public class DesktopControlsPanel extends LinearLayout {
     }
 
     void addKeyView(LinearLayout row, MaterialButton button, float weight) {
+        float opacity = Math.max(0f, Math.min(1f, config.opacityPercent / 100f));
         button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         button.setTextSize(12);
         button.setPadding(0, 0, 0, 0);
         button.setBackgroundTintList(null);
-        button.setBackground(new GlassControlDrawable(getContext(), GlassControlDrawable.Kind.KEY, dp(7)));
+        GlassControlDrawable keyBg = new GlassControlDrawable(getContext(), GlassControlDrawable.Kind.KEY, dp(7));
+        keyBg.setFillOpacity(opacity);
+        button.setBackground(keyBg);
+        applyKeyLabelStyle(button, false, opacity);
         button.setStateListAnimator(null);
         LayoutParams params = new LayoutParams(0, LayoutParams.MATCH_PARENT, weight);
         params.setMargins(dp(1), dp(2), dp(1), dp(2));
@@ -382,6 +386,21 @@ public class DesktopControlsPanel extends LinearLayout {
             if (haptics && event.getActionMasked() == MotionEvent.ACTION_DOWN) Haptics.perform(view, Haptics.Kind.KEY);
             return false;
         });
+    }
+
+    private void applyKeyLabelStyle(MaterialButton button, boolean selected, float opacity) {
+        int baseColor = selected
+                ? MaterialColors.getColor(StreamGlass.themed(getContext()), R.attr.glassOnSelected, 0)
+                : ContextCompat.getColor(getContext(), AppTheme.isHighContrast(getContext())
+                        ? R.color.nj_hc_color_label : R.color.nj_color_label);
+        float labelAlpha = Math.max(0.75f, opacity);
+        int alpha = Math.round(Color.alpha(baseColor) * labelAlpha);
+        button.setTextColor(androidx.core.graphics.ColorUtils.setAlphaComponent(baseColor, alpha));
+        if (opacity < 0.99f) {
+            button.setShadowLayer(dp(2), 0f, dp(1), 0xCC000000);
+        } else {
+            button.setShadowLayer(0f, 0f, 0f, 0);
+        }
     }
 
     MaterialButton button(String title, Runnable action) {
@@ -405,8 +424,7 @@ public class DesktopControlsPanel extends LinearLayout {
         button.setSelected(selected);
         if (button.getBackground() instanceof GlassControlDrawable) {
             // A key's own drawable shows it selected.
-            button.setTextColor(selected ? MaterialColors.getColor(StreamGlass.themed(getContext()), R.attr.glassOnSelected, 0)
-                    : ContextCompat.getColor(getContext(), AppTheme.isHighContrast(getContext()) ? R.color.nj_hc_color_label : R.color.nj_color_label));
+            applyKeyLabelStyle(button, selected, Math.max(0f, Math.min(1f, config.opacityPercent / 100f)));
             return;
         }
         button.setBackgroundTintList(ColorStateList.valueOf(selected ?

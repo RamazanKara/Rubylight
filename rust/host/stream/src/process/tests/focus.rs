@@ -89,10 +89,7 @@ fn a_launched_games_window_is_never_taken_from_another_program_the_user_uses() {
     let now = std::time::Instant::now();
     let game = vec![(30, false)];
     // A visible (non-minimized) game behind a non-store user program stays behind it.
-    assert_eq!(
-        app.bring_back(now, game.clone(), Some(50), |_| false),
-        None
-    );
+    assert_eq!(app.bring_back(now, game.clone(), Some(50), |_| false), None);
     assert_eq!(
         app.bring_back(now + Duration::from_secs(2), game.clone(), Some(50), |_| {
             false

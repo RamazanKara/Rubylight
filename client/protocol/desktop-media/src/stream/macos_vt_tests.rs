@@ -517,4 +517,56 @@ fn vt_frame_meta_maps_sdr_and_hdr_setup_into_frame_info() {
     assert_eq!(sdr.color_space, 1);
     assert_eq!(sdr.color_range, 1);
     assert_eq!(sdr.color_trc, 1);
+
+    // CoreVideo buffer attachments override setup (HLG and 10-bit BT.2020 SDR).
+    use crate::stream::macos_vt::{
+        VtColorInfo, annex_b_to_length_prefixed_au, strip_av1_temporal_delimiters,
+    };
+    let hlg = VtFrameMeta::from_buffer_or_setup(
+        2560,
+        1440,
+        VtColorInfo {
+            color_space: 9,
+            color_range: 1,
+            color_trc: 18,
+            ten_bit: Some(1),
+        },
+        &hdr_setup,
+        99,
+    );
+    assert_eq!((hlg.color_space, hlg.color_range, hlg.color_trc, hlg.ten_bit), (9, 1, 18, 1));
+    let sdr10 = VtFrameMeta::from_buffer_or_setup(
+        2560,
+        1440,
+        VtColorInfo {
+            color_space: 9,
+            color_range: 1,
+            color_trc: 1,
+            ten_bit: Some(1),
+        },
+        &hdr_setup,
+        100,
+    );
+    assert_eq!(sdr10.color_trc, 1, "10-bit BT.2020 SDR keeps BT.709 transfer");
+
+    // Trailing 0x00 padding trimmed in Annex-B, and param-set-only AU yields Ok(None).
+    let param_only = [
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x64, 0x00, 0x2A, 0x00, 0x00,
+        0x00, 0x00, 0x01, 0x68, 0xEE, 0x3C, 0x80, 0x00,
+    ];
+    let units = split_annex_b(&param_only);
+    assert_eq!(units.len(), 2);
+    assert_eq!(units[0].payload, &[0x67, 0x64, 0x00, 0x2A]);
+    assert_eq!(units[1].payload, &[0x68, 0xEE, 0x3C, 0x80]);
+    assert_eq!(
+        annex_b_to_length_prefixed_au(VtCodec::H264, &param_only, true),
+        Ok(None)
+    );
+
+    // AV1 temporal delimiter OBU (0x12, 0x00) is stripped while preserving payload OBUs.
+    let av1_with_td = [0x12, 0x00, 0x0A, 0x02, 0xAA, 0xBB];
+    assert_eq!(
+        strip_av1_temporal_delimiters(&av1_with_td),
+        vec![0x0A, 0x02, 0xAA, 0xBB]
+    );
 }

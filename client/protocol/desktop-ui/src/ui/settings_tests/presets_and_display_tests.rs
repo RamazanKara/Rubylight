@@ -343,7 +343,7 @@ fn a_games_settings_offer_the_rtx_enhancements_its_host_reports() {
             f.l.go(Screen::Settings);
             open_folds(&mut f);
             in_section(&mut f, SETTINGS_SECTIONS[at]);
-            let keys = setting_keys(&mut f);
+            let keys = setting_keys(&f);
             assert_eq!((keys.contains(&"rtx_hdr"), keys.contains(&"rtx_video")), (true, true), "Settings offers RTX HDR and RTX Video when a paired host supports them");
         } else {
             assert_eq!(rows(&mut f, page), (true, true), "{page:?} offers RTX HDR and RTX Video");

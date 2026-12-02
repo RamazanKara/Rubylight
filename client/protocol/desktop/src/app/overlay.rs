@@ -163,6 +163,7 @@ impl StreamOverlay {
             self.menu_page = stream_menu::Page::Grid;
             self.menu_hotkey = None;
             self.menu_gate = Default::default();
+            streaming.pending_command = None;
             self.controller_audio.on_fold_closed();
             // Closed: the next frame the Control Center draws is an opening, back where it was left.
             self.center.closed();

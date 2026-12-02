@@ -96,7 +96,7 @@ fn chords_resolve_to_their_action_and_only_with_their_modifiers() {
             assert_eq!(key_action(Scope::Launcher, code, ctrl_alt_shift).filter(|a| *a == binding.action), None, "{chord:?} is the stream's");
         }
     }
-    assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, SDL_KMOD_NONE), Some(Action::Screenshot));
+    assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, SDL_KMOD_NONE), None, "F12 goes to the game");
     assert_eq!(key_action(Scope::Launcher, SDL_SCANCODE_F12, SDL_KMOD_NONE), Some(Action::Screenshot));
     assert_eq!(key_action(Scope::Launcher, SDL_SCANCODE_F11, SDL_KMOD_NONE), Some(Action::Fullscreen));
     assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F11, SDL_KMOD_NONE), None, "F11 goes to the game");
@@ -289,8 +289,8 @@ fn a_layout_key_without_a_character_keeps_the_usual_name() {
     use_layout(&[]);
 }
 
-/// Host live monitor switching (`Ctrl + Alt + Shift + F1`–`F12`) must pass through Nightjar
-/// Desktop untouched, including `F12` (unmodified `F12` remains local Screenshot).
+/// Host live monitor switching (`Ctrl + Alt + Shift + F1`–`F12`) and unmodified `F12` must pass
+/// through Nightjar Desktop untouched during a stream (`F12` stays local Screenshot in Launcher).
 #[test]
 fn desktop_stream_passes_monitor_switch_f1_to_f12_chords_through() {
     isolate_thread_hotkeys_for_test();
@@ -316,10 +316,11 @@ fn desktop_stream_passes_monitor_switch_f1_to_f12_chords_through() {
             scancode.0
         );
     }
-    // Other modified F12 chords also reach the host; plain F12 (even with NumLock) still takes a screenshot.
-    for mods in [SDL_KMOD_LCTRL, SDL_KMOD_LALT, SDL_KMOD_LSHIFT, SDL_KMOD_LGUI] {
+    // Modified and unmodified F12 all reach the host mid-stream (Steam/games keep F12);
+    // plain F12 still triggers Screenshot in the Launcher.
+    for mods in [SDL_KMOD_NONE, SDL_KMOD_NUM, SDL_KMOD_LCTRL, SDL_KMOD_LALT, SDL_KMOD_LSHIFT, SDL_KMOD_LGUI] {
         assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, mods), None);
     }
-    assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, SDL_KMOD_NONE), Some(Action::Screenshot));
-    assert_eq!(key_action(Scope::Stream, SDL_SCANCODE_F12, SDL_KMOD_NUM), Some(Action::Screenshot));
+    assert_eq!(key_action(Scope::Launcher, SDL_SCANCODE_F12, SDL_KMOD_NONE), Some(Action::Screenshot));
+    assert_eq!(key_action(Scope::Launcher, SDL_SCANCODE_F12, SDL_KMOD_NUM), Some(Action::Screenshot));
 }

@@ -43,12 +43,14 @@ final class GamePhysicalTouchpad {
     }
 
     void initializeContexts() {
+        TrackpadContext.GestureState sharedGesture = new TrackpadContext.GestureState();
         for (int i = 0; i < touchpadContextMap.length; i++) {
             TrackpadContext touchpad = new TrackpadContext(game.conn, i, game.prefConfig.trackpadSwapAxis,
                     game.prefConfig.trackpadSensitivityX, game.prefConfig.trackpadSensitivityY,
                     game.prefConfig.mouseSpeed, game.prefConfig.absoluteMouseMode ? game.streamView : null);
             touchpad.setScrollSpeed(game.prefConfig.trackpadScrollSpeed);
             touchpad.setLocalMousePointer(game.trackpadPointer);
+            touchpad.setGestureState(sharedGesture);
             touchpadContextMap[i] = touchpad;
         }
         touchpadResolutionDevice = -2;

@@ -237,11 +237,15 @@ impl App {
                         self.command(command);
                     }
                 }
-                SDL_EVENT_KEY_DOWN if shortcuts_runtime::key_action(Scope::Launcher, event.key.scancode, event.key.r#mod) == Some(Action::Screenshot) => {
+                SDL_EVENT_AUDIO_DEVICE_ADDED | SDL_EVENT_AUDIO_DEVICE_REMOVED => {
+                    stream::invalidate_audio_device_cache();
+                }
+                SDL_EVENT_KEY_DOWN if !event.key.repeat && shortcuts_runtime::key_action(Scope::Launcher, event.key.scancode, event.key.r#mod) == Some(Action::Screenshot) => {
                     self.screenshot_requested = true;
                 }
                 SDL_EVENT_KEY_DOWN if shortcuts_runtime::key_action(Scope::Launcher, event.key.scancode, event.key.r#mod) == Some(Action::Fullscreen) => {
                     let fullscreen = SDL_GetWindowFlags(self.window) & SDL_WINDOW_FULLSCREEN != 0;
+                    SDL_SetWindowFullscreenMode(self.window, std::ptr::null());
                     SDL_SetWindowFullscreen(self.window, !fullscreen);
                 }
                 _ => {

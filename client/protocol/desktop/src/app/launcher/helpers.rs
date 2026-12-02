@@ -108,7 +108,19 @@ impl App {
     /// focuses the page's first item (`Launcher::controller_key`); the stream menu focuses Return
     /// to stream itself.
     pub(super) fn push_nav(&mut self, key: egui::Key) {
-        let events = if self.streaming.is_none() { self.launcher.controller_key(&self.gui.ctx, key) } else { gui::tap(key).to_vec() };
+        let events = if self.streaming.is_none() {
+            self.launcher.controller_key(&self.gui.ctx, key)
+        } else if self.gui.ctx.memory(|m| m.focused().is_none())
+            && !egui::Popup::is_any_open(&self.gui.ctx)
+            && matches!(
+                key,
+                egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight
+            )
+        {
+            gui::tap(egui::Key::Tab).to_vec()
+        } else {
+            gui::tap(key).to_vec()
+        };
         for e in events {
             self.gui.push(e);
         }
@@ -130,6 +142,7 @@ impl App {
         unsafe {
             let fullscreen = SDL_GetWindowFlags(self.window) & SDL_WINDOW_FULLSCREEN != 0;
             if windowed && fullscreen {
+                SDL_SetWindowFullscreenMode(self.window, std::ptr::null());
                 SDL_SetWindowFullscreen(self.window, false);
             } else if !windowed && (!fullscreen || !SDL_GetWindowFullscreenMode(self.window).is_null()) {
                 SDL_SetWindowFullscreenMode(self.window, std::ptr::null());
@@ -313,7 +326,10 @@ impl App {
             .map_or(0, |d| d.as_millis());
         let path = self.screenshot_dir.join(format!("nightjar-{label}-{stamp}.png"));
         match sdl::screenshot(self.renderer, &path) {
-            Ok(()) => eprintln!("nightjar: screenshot {}", path.display()),
+            Ok(()) => {
+                eprintln!("nightjar: screenshot {}", path.display());
+                self.launcher.toast(trf("Saved to {}", &[&path.display()]));
+            }
             Err(e) => eprintln!("nightjar: screenshot failed: {e}"),
         }
     }

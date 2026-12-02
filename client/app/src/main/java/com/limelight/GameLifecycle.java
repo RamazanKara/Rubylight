@@ -325,6 +325,9 @@ final class GameLifecycle {
             game.touchInput.setInputGrabState(true);
         }
         restoreInputOnResume = false;
+        if (game.connected) {
+            game.videoOutput.hideSystemUi(150);
+        }
         game.overlays.updateHardwareMetricsPolling();
     }
 

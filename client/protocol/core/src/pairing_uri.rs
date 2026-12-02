@@ -602,4 +602,17 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn extract_trims_markdown_and_scans_past_malformed_prefix() {
+        let uri = invitation().to_uri();
+        let wrapped = format!("Try `{uri}`!");
+        assert_eq!(PairingUri::extract(&wrapped), Some(uri.as_str()));
+        let bold = format!("**{uri}**");
+        assert_eq!(PairingUri::extract(&bold), Some(uri.as_str()));
+        let braced = format!("{{{uri}}}");
+        assert_eq!(PairingUri::extract(&braced), Some(uri.as_str()));
+        let after_bad = format!("Broken rubylight://pair?v=99 then valid {uri}!");
+        assert_eq!(PairingUri::extract(&after_bad), Some(uri.as_str()));
+    }
 }

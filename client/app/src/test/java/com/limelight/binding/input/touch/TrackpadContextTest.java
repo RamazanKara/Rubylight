@@ -330,7 +330,7 @@ public class TrackpadContextTest {
         first.touchDownEvent(530, 500, 1400, false);
         assertTrue(connection.buttons.isEmpty());
 
-        // Three-finger quick tap lifting primary first clicks middle once, then lifting second must not click right.
+        // Three-finger quick tap lifting primary first clicks middle once (held 100ms), then lifting second must not click right.
         connection.buttons.clear();
         first.setPointerCount(1);
         first.touchDownEvent(500, 500, 2000, true);
@@ -341,9 +341,11 @@ public class TrackpadContextTest {
         first.touchUpEvent(530, 500, 2090);
         first.setPointerCount(1);
         first.touchDownEvent(560, 500, 2090, false);
+        assertEquals(Collections.singletonList("down 2"), connection.buttons);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(120, TimeUnit.MILLISECONDS);
         assertEquals(Arrays.asList("down 2", "up 2"), connection.buttons);
 
-        // Two-finger quick tap lifting primary first fires one right click without duplicates.
+        // Two-finger quick tap lifting primary first fires one right click held 100ms without duplicates.
         connection.buttons.clear();
         first.setPointerCount(1);
         first.touchDownEvent(500, 500, 3000, true);
@@ -352,7 +354,51 @@ public class TrackpadContextTest {
         first.setPointerCount(1);
         first.touchDownEvent(530, 500, 3060, false);
         first.touchUpEvent(530, 500, 3100);
+        assertEquals(Collections.singletonList("down 3"), connection.buttons);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(120, TimeUnit.MILLISECONDS);
         assertEquals(Arrays.asList("down 3", "up 3"), connection.buttons);
+    }
+
+    @Test
+    public void twoFingerScrollLatchesUntilAllFingersLiftPreventingSpuriousRightClickAndJump() {
+        Recorder connection = new Recorder();
+        TrackpadContext.GestureState shared = new TrackpadContext.GestureState();
+        TrackpadContext first = new TrackpadContext(connection, 0, false, 100, 100, 100, null);
+        TrackpadContext second = new TrackpadContext(connection, 1, false, 100, 100, 100, null);
+        first.setGestureState(shared);
+        second.setGestureState(shared);
+
+        first.setPointerCount(1);
+        first.touchDownEvent(500, 500, 1000, true);
+        first.setPointerCount(2);
+        second.setPointerCount(2);
+        second.touchDownEvent(600, 500, 1005, true);
+
+        // Second finger scrolls while first finger barely moves.
+        first.touchMoveEvent(505, 505, 1050);
+        second.touchMoveEvent(600, 560, 1050);
+        assertFalse("2-finger scroll must emit scroll events", connection.scrolls.isEmpty());
+
+        // Primary finger lifts within TAP_TIME_THRESHOLD: must NOT fire spurious right-click.
+        first.touchUpEvent(505, 505, 1100);
+        first.setPointerCount(1);
+        second.setPointerCount(1);
+        first.touchDownEvent(600, 560, 1100, false);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(300, TimeUnit.MILLISECONDS);
+        assertTrue("Post-scroll lift must not fire spurious right-click", connection.buttons.isEmpty());
+
+        // Remaining finger drifts even after SCROLL_TRANSITION_TIMEOUT_MS: must NOT jump pointer.
+        first.touchMoveEvent(640, 620, 1500);
+        assertTrue("Remaining finger after scroll must not move pointer", connection.moves.isEmpty());
+
+        // Once all fingers lift, a brand-new 1-finger drag moves the pointer again.
+        first.touchUpEvent(640, 620, 1520);
+        first.setPointerCount(0);
+        second.setPointerCount(0);
+        first.setPointerCount(1);
+        first.touchDownEvent(500, 500, 1600, true);
+        first.touchMoveEvent(550, 500, 1630);
+        assertFalse("Fresh 1-finger gesture after full lift must move pointer", connection.moves.isEmpty());
     }
 
     /** Drags one finger 40 units right and returns what the host received, summed. */

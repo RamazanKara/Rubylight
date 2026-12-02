@@ -55,11 +55,43 @@ pub fn metalfx_supported() -> bool {
     #[cfg(not(target_os = "macos"))]
     false
 }
-pub fn audio_playback_devices() -> Vec<String> {
-    pipeline::playback_device_names()
+static AUDIO_DEVICE_CACHE_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+/// Marks the cached SDL playback and recording device lists stale after an audio hotplug event.
+pub fn invalidate_audio_device_cache() {
+    AUDIO_DEVICE_CACHE_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
+
+fn cached_device_list(
+    cache: &std::sync::Mutex<(u64, Vec<String>)>,
+    fetch: fn() -> Vec<String>,
+) -> Vec<String> {
+    let current_gen = AUDIO_DEVICE_CACHE_GEN.load(std::sync::atomic::Ordering::Acquire);
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.0 != current_gen {
+        guard.1 = fetch();
+        guard.0 = current_gen;
+    }
+    guard.1.clone()
+}
+
+pub fn audio_playback_devices() -> Vec<String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<(u64, Vec<String>)>> =
+        std::sync::OnceLock::new();
+    cached_device_list(
+        CACHE.get_or_init(|| std::sync::Mutex::new((0, Vec::new()))),
+        pipeline::playback_device_names,
+    )
+}
+
 pub fn audio_recording_devices() -> Vec<String> {
-    microphone::recording_device_names()
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<(u64, Vec<String>)>> =
+        std::sync::OnceLock::new();
+    cached_device_list(
+        CACHE.get_or_init(|| std::sync::Mutex::new((0, Vec::new()))),
+        microphone::recording_device_names,
+    )
 }
 pub mod frame_warp;
 pub mod frame_warp_v2;

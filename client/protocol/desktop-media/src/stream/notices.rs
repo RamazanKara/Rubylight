@@ -101,7 +101,10 @@ impl Streaming {
                     self.network_changed(change);
                     if after_loss { self.network_returned(change, hint.metered, away); }
                 }
-                Notice::NetworkLost => self.network_lost(away),
+                Notice::NetworkLost => {
+                    pads.stop_rumble();
+                    self.network_lost(away);
+                }
                 Notice::AdaptiveBitrate(result) => {
                     if result.is_ok() { self.client_took_bitrate = true; }
                     if let Some(error) = apply_adaptive_bitrate_notice(
@@ -267,9 +270,15 @@ impl Streaming {
                 controller,
                 low_frequency,
                 high_frequency,
-            } => pads.rumble(controller, low_frequency, high_frequency),
+            } => {
+                if self.rumble_allowed() || (low_frequency == 0 && high_frequency == 0) {
+                    pads.rumble(controller, low_frequency, high_frequency);
+                }
+            }
             ControlEvent::RumbleTriggers { controller, left, right } => {
-                pads.rumble_triggers(controller, left, right)
+                if self.rumble_allowed() || (left == 0 && right == 0) {
+                    pads.rumble_triggers(controller, left, right);
+                }
             }
             ControlEvent::SetControllerLed { controller, r, g, b } => pads.set_led(controller, r, g, b),
             ControlEvent::AdaptiveTriggers { controller, event_flags, type_left, type_right, left, right } => {
@@ -351,7 +360,11 @@ impl Streaming {
                 }
                 self.cursor_error(reason.to_owned());
             }
-            ControlEvent::SteamHaptic(haptic) => pads.steam_haptic(&haptic),
+            ControlEvent::SteamHaptic(haptic) => {
+                if self.rumble_allowed() {
+                    pads.steam_haptic(&haptic);
+                }
+            }
             ControlEvent::SteamSettings(settings) => pads.steam_settings(&settings),
             ControlEvent::SteamRejected { message_type, error } => {
                 eprintln!(

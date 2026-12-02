@@ -487,16 +487,12 @@ mod tests {
         shared.need_idr.store(true, Ordering::Release);
 
         let video = NdlVideo { shared: Arc::clone(&shared) };
-        let p_frame = Frame {
-            number: 1,
-            frame_type: FrameType::P,
-            ..Default::default()
-        };
-        let idr_frame = Frame {
-            number: 2,
-            frame_type: FrameType::Idr,
-            ..Default::default()
-        };
+        let mut p_frame = Frame::default();
+        p_frame.number = 1;
+        p_frame.frame_type = FrameType::P;
+        let mut idr_frame = Frame::default();
+        idr_frame.number = 2;
+        idr_frame.frame_type = FrameType::Idr;
 
         // Two consecutive P-frames must be dropped while keeping need_idr armed.
         assert_eq!(video.submit_with(&ndl, &p_frame), DecodeStatus::NeedIdr);

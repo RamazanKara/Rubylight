@@ -63,9 +63,21 @@ public class TrackpadContext implements TouchContext {
     private float sensitivityX = 1;
     private float sensitivityY = 1;
 
+    /** Shared across paired finger contexts (actionIndex 0 & 1) so scroll state latches until all fingers lift. */
+    public static final class GestureState {
+        boolean scrolled;
+    }
+
+    private GestureState gestureState = new GestureState();
+    private boolean multiTapButtonUpPending;
+    private byte multiTapButton = MouseButtonPacket.BUTTON_RIGHT;
+    private float tapSlop = TAP_MOVEMENT_THRESHOLD;
+
     private static final int TAP_MOVEMENT_THRESHOLD = 30;
+    private static final int TAP_MOVEMENT_THRESHOLD_DP = 12;
     private static final int TAP_TIME_THRESHOLD = 230;
     private static final int CLICK_RELEASE_DELAY = TAP_TIME_THRESHOLD;
+    private static final int MULTI_TAP_RELEASE_DELAY = 100;
     // Unit: millimetres/ms.
     private static final double SCROLL_FLICK_THRESHOLD = 0.1;
     // High-resolution scroll units (120 is one notch) per millimetre of finger travel at 100%;
@@ -104,6 +116,23 @@ public class TrackpadContext implements TouchContext {
         this.sensitivityX = (float) sensitivityX / 100 * speed / 100;
         this.sensitivityY = (float) sensitivityY / 100 * speed / 100;
         this.view = view;
+        if (view != null) {
+            setDensity(view.getResources().getDisplayMetrics().density);
+        }
+    }
+
+    /** Scales tap movement slop with screen density (~12 dp). */
+    public void setDensity(float density) {
+        if (density > 0f) {
+            this.tapSlop = Math.max(12f, TAP_MOVEMENT_THRESHOLD_DP * density);
+        }
+    }
+
+    /** Shares gesture scroll latch state across paired finger contexts. */
+    public void setGestureState(GestureState state) {
+        if (state != null) {
+            this.gestureState = state;
+        }
     }
 
     /** Extra scale for pointer movement only, read at the start of each touch; scrolling is not scaled. */
@@ -212,6 +241,39 @@ public class TrackpadContext implements TouchContext {
         }
     };
 
+    private final Runnable multiTapReleaseRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (multiTapButtonUpPending) {
+                multiTapButtonUpPending = false;
+                conn.sendMouseButtonUp(multiTapButton);
+            }
+        }
+    };
+
+    private void flushPendingMultiTapRelease() {
+        if (multiTapButtonUpPending) {
+            handler.removeCallbacks(multiTapReleaseRunnable);
+            multiTapButtonUpPending = false;
+            conn.sendMouseButtonUp(multiTapButton);
+        }
+    }
+
+    private void sendHeldMultiTapClick(byte button) {
+        flushPendingMultiTapRelease();
+        conn.sendMouseButtonDown(button);
+        multiTapButton = button;
+        multiTapButtonUpPending = true;
+        handler.postDelayed(multiTapReleaseRunnable, MULTI_TAP_RELEASE_DELAY);
+    }
+
+    private void clearGestureRunnables() {
+        handler.removeCallbacks(momentumRunnable);
+        handler.removeCallbacks(scrollMomentumRunnable);
+        handler.removeCallbacks(clickReleaseRunnable);
+        handler.removeCallbacks(scrollTransitionRunnable);
+    }
+
     private final Runnable momentumRunnable = new Runnable() {
         @Override
         public void run() {
@@ -287,11 +349,11 @@ public class TrackpadContext implements TouchContext {
     private boolean isWithinTapBounds(int touchX, int touchY) {
         int xDelta = Math.abs(touchX - originalTouchX);
         int yDelta = Math.abs(touchY - originalTouchY);
-        return xDelta <= TAP_MOVEMENT_THRESHOLD && yDelta <= TAP_MOVEMENT_THRESHOLD;
+        return xDelta <= tapSlop && yDelta <= tapSlop;
     }
 
     private boolean isTap(long eventTime) {
-        if (confirmedDrag || confirmedMove || confirmedScroll) {
+        if (confirmedDrag || confirmedMove || confirmedScroll || gestureState.scrolled) {
             return false;
         }
 
@@ -322,7 +384,7 @@ public class TrackpadContext implements TouchContext {
         }
         if (isFlicking) {
             isFlicking = false;
-            handler.removeCallbacksAndMessages(null);
+            clearGestureRunnables();
             if (confirmedDrag) {
                 conn.sendMouseButtonUp(activeDragButton);
                 confirmedDrag = false;
@@ -339,6 +401,9 @@ public class TrackpadContext implements TouchContext {
             // Cancel any pending scroll->move transition.
             clickedMiddle = false;
             gestureNonTap = false;
+            if (pointerCount <= 1) {
+                gestureState.scrolled = false;
+            }
             handler.removeCallbacks(scrollTransitionRunnable);
             isScrollTransitioning = false;
             maxPointerCountInGesture = pointerCount;
@@ -364,6 +429,7 @@ public class TrackpadContext implements TouchContext {
         } else {
             long elapsed = eventTime - originalTouchTime;
             boolean tapEligible = !gestureNonTap
+                    && !gestureState.scrolled
                     && !confirmedMove
                     && !confirmedScroll
                     && !confirmedDrag
@@ -372,16 +438,14 @@ public class TrackpadContext implements TouchContext {
                     && elapsed >= 0
                     && elapsed <= TAP_TIME_THRESHOLD;
             if (pointerCount == 2 && maxPointerCountInGesture == 3 && !clickedMiddle && tapEligible) {
-                conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_MIDDLE);
-                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
+                sendHeldMultiTapClick(MouseButtonPacket.BUTTON_MIDDLE);
                 isClickPending = false;
                 isDblClickPending = false;
                 confirmedDrag = false;
                 clickedMiddle = true;
-            // Second finger released, should trigger right click immediately
+            // Second finger released, should trigger right click with a 100ms hold so polled games see it
             } else if (pointerCount == 1 && maxPointerCountInGesture == 2 && !clickedMiddle && tapEligible) {
-                conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
-                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+                sendHeldMultiTapClick(MouseButtonPacket.BUTTON_RIGHT);
                 isClickPending = false;
                 isDblClickPending = false;
                 confirmedDrag = false;
@@ -416,7 +480,7 @@ public class TrackpadContext implements TouchContext {
         byte buttonIndex = getMouseButtonIndex();
 
         if (isDblClickPending) {
-            handler.removeCallbacksAndMessages(null);
+            clearGestureRunnables();
             conn.sendMouseButtonUp(activeDragButton);
             conn.sendMouseButtonDown(activeDragButton);
             conn.sendMouseButtonUp(activeDragButton);
@@ -426,7 +490,7 @@ public class TrackpadContext implements TouchContext {
             gestureNonTap = true;
         }
         else if (confirmedDrag) {
-            handler.removeCallbacksAndMessages(null);
+            clearGestureRunnables();
 
             double speed = Math.sqrt(velocityX * velocityX + velocityY * velocityY);
             if (speed > FLICK_THRESHOLD) {
@@ -446,7 +510,7 @@ public class TrackpadContext implements TouchContext {
             isClickPending = true;
             pendingClickButton = buttonIndex;
 
-            handler.removeCallbacksAndMessages(null);
+            clearGestureRunnables();
             handler.postDelayed(clickReleaseRunnable, CLICK_RELEASE_DELAY);
         }
         else if (confirmedMove) {
@@ -458,8 +522,8 @@ public class TrackpadContext implements TouchContext {
                     handler.post(scrollMomentumRunnable);
                 }
             } else if (speed > FLICK_THRESHOLD) {
-                // A 1-finger move can flick. A >1 finger move that wasn't a scroll shouldn't cause a mouse move flick.
-                if (maxPointerCountInGesture == 1) {
+                // A 1-finger move can flick. A >1 finger move or post-scroll lift shouldn't cause a mouse move flick.
+                if (maxPointerCountInGesture == 1 && !gestureState.scrolled) {
                     isFlicking = true;
                     handler.post(momentumRunnable);
                 }
@@ -554,8 +618,8 @@ public class TrackpadContext implements TouchContext {
             short sendDeltaY = (short)pendingDeltaY;
 
             if (pointerCount == 1) {
-                // Don't move the mouse immediately after a scroll
-                if (!isScrollTransitioning) {
+                // Don't move the mouse after a scroll until all fingers have lifted
+                if (!isScrollTransitioning && !gestureState.scrolled) {
                     if (sendDeltaX != 0 || sendDeltaY != 0) {
                         sendMove(sendDeltaX, sendDeltaY);
                     }
@@ -591,11 +655,14 @@ public class TrackpadContext implements TouchContext {
     @Override
     public void cancelTouch() {
         cancelled = true;
+        gestureState.scrolled = false;
 
         if (isFlicking) {
             isFlicking = false;
-            handler.removeCallbacksAndMessages(null);
+            clearGestureRunnables();
         }
+
+        flushPendingMultiTapRelease();
 
         if (isClickPending) {
             handler.removeCallbacks(clickReleaseRunnable);
@@ -618,7 +685,11 @@ public class TrackpadContext implements TouchContext {
 
     @Override
     public void setPointerCount(int pointerCount) {
-        if (this.pointerCount == 2 && pointerCount == 1) {
+        if (pointerCount == 0) {
+            gestureState.scrolled = false;
+            handler.removeCallbacks(scrollTransitionRunnable);
+            isScrollTransitioning = false;
+        } else if (this.pointerCount == 2 && pointerCount == 1) {
             // We just finished a 2-finger scroll.
             // Block mouse movement for a short period to avoid stray movement
             // from the remaining finger before it's lifted.
@@ -661,12 +732,15 @@ public class TrackpadContext implements TouchContext {
 
         // Check if we've exceeded the maximum distance moved
         distanceMoved += Math.sqrt(Math.pow(eventX - lastTouchX, 2) + Math.pow(eventY - lastTouchY, 2));
-        if (distanceMoved >= TAP_MOVEMENT_THRESHOLD) {
+        if (distanceMoved >= tapSlop) {
             confirmedMove = true;
         }
     }
 
     private void checkForConfirmedScroll() {
         confirmedScroll = (actionIndex == 1 && pointerCount == 2 && confirmedMove);
+        if (confirmedScroll) {
+            gestureState.scrolled = true;
+        }
     }
 }

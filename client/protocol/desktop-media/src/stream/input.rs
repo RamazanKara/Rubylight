@@ -197,6 +197,7 @@ impl Streaming {
                     self.focused = false;
                     self.raise_all_keys();
                     if !self.settings.background_controllers {
+                        pads.stop_rumble();
                         self.session.input(|q| pads.release(q));
                     }
                     if self.captured {
@@ -213,6 +214,9 @@ impl Streaming {
                 SDL_EVENT_MOUSE_MOTION => {
                     let m = event.motion;
                     if self.facts.touch && self.captured && matches!(m.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID) { return; }
+                    if !self.captured && !crate::handheld::gamescope() && !SDL_CursorVisible() {
+                        SDL_ShowCursor();
+                    }
                     if !pointer_goes_out(self.captured, self.focused) {
                         return;
                     }
@@ -308,16 +312,32 @@ impl Streaming {
                         }
                 }
                 SDL_EVENT_AUDIO_DEVICE_ADDED => {
+                    self.shared
+                        .audio_devices_changed
+                        .fetch_add(1, Ordering::AcqRel);
+                    crate::stream::invalidate_audio_device_cache();
+                    if let Some(mic) = &mut self.microphone {
+                        mic.note_audio_devices_changed();
+                    }
                     if self.controller_audio_available() {
                         pads.auto_audio();
                         self.session.input(|q| pads.announce_new(q));
                     }
+                    self.route_microphones(pads);
                 }
                 SDL_EVENT_AUDIO_DEVICE_REMOVED => {
+                    self.shared
+                        .audio_devices_changed
+                        .fetch_add(1, Ordering::AcqRel);
+                    crate::stream::invalidate_audio_device_cache();
+                    if let Some(mic) = &mut self.microphone {
+                        mic.note_audio_devices_changed();
+                    }
                     pads.removed_audio_device(event.adevice.which);
                     if self.sends_controllers() {
                         self.session.input(|q| pads.announce_new(q));
                     }
+                    self.route_microphones(pads);
                 }
                 _ => {
                     // A controller event the input filter applied while the loop waited in the
@@ -518,10 +538,53 @@ impl Streaming {
                     return;
                 }
                 Some(Action::Fullscreen) => {
-                    // SAFETY: a live window.
+                    // SAFETY: a live window on the main thread.
                     unsafe {
                         let fullscreen = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN != 0;
-                        SDL_SetWindowFullscreen(window, !fullscreen);
+                        if fullscreen {
+                            SDL_SetWindowFullscreenMode(window, std::ptr::null());
+                            SDL_SetWindowFullscreen(window, false);
+                        } else {
+                            let exclusive = self.settings.window_mode
+                                == crate::config::WindowMode::Fullscreen
+                                && !crate::handheld::gamescope()
+                                && !crate::kms::active();
+                            if exclusive {
+                                let id = SDL_GetDisplayForWindow(window);
+                                let mut mode: SDL_DisplayMode = std::mem::zeroed();
+                                let refresh_hz = if self.plan.vrr {
+                                    let mut count = 0;
+                                    let modes = SDL_GetFullscreenDisplayModes(id, &mut count);
+                                    let mut top = 0.0f32;
+                                    if !modes.is_null() {
+                                        for i in 0..count.max(0) as usize {
+                                            if let Some(m) = (*modes.add(i)).as_ref() {
+                                                top = top.max(m.refresh_rate);
+                                            }
+                                        }
+                                        SDL_free(modes.cast());
+                                    }
+                                    if top > 0.0 { top } else { self.facts.fps as f32 }
+                                } else {
+                                    self.facts.fps as f32
+                                };
+                                if SDL_GetClosestFullscreenDisplayMode(
+                                    id,
+                                    self.facts.width,
+                                    self.facts.height,
+                                    refresh_hz,
+                                    true,
+                                    &mut mode,
+                                ) {
+                                    SDL_SetWindowFullscreenMode(window, &mode);
+                                } else {
+                                    SDL_SetWindowFullscreenMode(window, std::ptr::null());
+                                }
+                            } else {
+                                SDL_SetWindowFullscreenMode(window, std::ptr::null());
+                            }
+                            SDL_SetWindowFullscreen(window, true);
+                        }
                     }
                     self.raise_all_keys();
                     return;

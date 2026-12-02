@@ -457,4 +457,25 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn reach_info_strips_internet_candidates_when_internet_is_off() {
+        let with_internet = InviteUri {
+            external_ipv4: Some("203.0.113.5".parse().unwrap()),
+            mapped_ports: true,
+            ..link()
+        };
+        let lan_only = reach_info(&with_internet, false).expect("valid invite info");
+        assert!(lan_only.ipv6.is_empty());
+        assert!(lan_only.external_ipv4.is_none());
+        assert!(!lan_only.mapped_ports);
+        assert!(lan_only.endpoints.is_empty());
+        assert_eq!(lan_only.ports.http, with_internet.ports.http);
+
+        let full = reach_info(&with_internet, true).expect("valid invite info");
+        assert!(!full.ipv6.is_empty());
+        assert!(full.external_ipv4.is_some());
+        assert!(full.mapped_ports);
+        assert!(!full.endpoints.is_empty());
+    }
 }

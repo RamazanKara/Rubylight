@@ -81,7 +81,10 @@ pub trait ChordSdlExt {
 impl ChordSdlExt for Chord {
     fn held(self, mods: SDL_Keymod) -> bool {
         let has = |flag: SDL_Keymod| mods.0 & flag.0 != 0;
-        (!self.ctrl || has(SDL_KMOD_CTRL))
+        let ctrl_ok = !self.ctrl
+            || has(SDL_KMOD_CTRL)
+            || (self.command && cfg!(target_os = "macos") && has(SDL_KMOD_GUI));
+        ctrl_ok
             && (!self.alt || has(SDL_KMOD_ALT))
             && (!self.shift || has(SDL_KMOD_SHIFT))
     }

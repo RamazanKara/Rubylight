@@ -198,6 +198,32 @@ public class GameMouseInputTest {
         }
     }
 
+    @Test
+    public void compositeMouseRelativeAndTouchpadSourcesWithFingerToolTypeForwardRelativeMotion() {
+        int composite = InputDevice.SOURCE_MOUSE_RELATIVE | InputDevice.SOURCE_TOUCHPAD;
+        android.app.Activity activity = Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        android.view.View view = new android.view.View(activity);
+        com.limelight.binding.input.capture.AndroidNativePointerCaptureProvider provider =
+                new com.limelight.binding.input.capture.AndroidNativePointerCaptureProvider(activity, view);
+
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        coords[0].setAxisValue(MotionEvent.AXIS_RELATIVE_X, 14f);
+        coords[0].setAxisValue(MotionEvent.AXIS_RELATIVE_Y, -9f);
+        MotionEvent event = MotionEvent.obtain(1000, 1000, MotionEvent.ACTION_MOVE, 1, props, coords,
+                0, 0, 1, 1, 0, 0, composite, 0);
+        try {
+            assertTrue("Composite mouse-relative source with TOOL_TYPE_FINGER must have relative axes",
+                    provider.eventHasRelativeMouseAxes(event));
+            assertEquals(14f, provider.getRelativeAxisX(event), 0.01f);
+            assertEquals(-9f, provider.getRelativeAxisY(event), 0.01f);
+        } finally {
+            event.recycle();
+        }
+    }
+
     private static class RecordingConnection extends NvConnection {
         final List<Boolean> rightButton = new ArrayList<>();
         final List<Short> vScrolls = new ArrayList<>();

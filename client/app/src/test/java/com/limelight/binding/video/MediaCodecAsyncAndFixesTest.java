@@ -492,8 +492,6 @@ public class MediaCodecAsyncAndFixesTest {
 
         long now = System.nanoTime();
         long frameNs = 1_000_000_000L / 60;
-        renderer.frameLatencyStats.onDecoderInput(5, 5, now - 25_000_000L, 0, now - 25_000_000L, (char) 0);
-        renderer.frameLatencyStats.onDecoderOutput(5, 5, now - 1_000_000L);
         renderer.numFramesIn = 2;
         renderer.numFramesOut = 1;
         renderer.decoderDepthBase = 0;
@@ -506,10 +504,15 @@ public class MediaCodecAsyncAndFixesTest {
         assertTrue(renderer.debt.shouldDrop());
 
         // Trigger 65 zero-wait async checks with no coalesced newer frame.
+        // Each released frame records its own input/output residency so noteDebt() sees real 24 ms debt.
         // Without the fix, 60 calls to onNoNewer() bake the 23 ms debt into the floor and clear shouldDrop().
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         for (int i = 0; i < 65; i++) {
-            renderer.framePresenter.releaseNewestOutput(5, 5, info, android.os.SystemClock.elapsedRealtimeNanos());
+            long pts = 5 + i;
+            long frameNow = System.nanoTime();
+            renderer.frameLatencyStats.onDecoderInput((int) pts, pts, frameNow - 25_000_000L, 0, frameNow - 25_000_000L, (char) 0);
+            renderer.frameLatencyStats.onDecoderOutput(5, pts, frameNow - 1_000_000L);
+            renderer.framePresenter.releaseNewestOutput(5, pts, info, android.os.SystemClock.elapsedRealtimeNanos());
         }
         assertTrue("async zero-wait miss must not falsely bake debt into baseline via onNoNewer()",
                 renderer.debt.shouldDrop());

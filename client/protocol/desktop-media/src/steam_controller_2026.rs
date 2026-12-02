@@ -4009,4 +4009,16 @@ mod tests {
         assert_eq!(mgr.paused_count(), 0);
         mgr.shutdown();
     }
+
+    #[test]
+    fn linux_hidraw_uevent_and_ioctl_helpers_parse_sc26_entries() {
+        let uevent = "DRIVER=hid-generic\nHID_ID=0003:000028DE:00001302\nHID_NAME=Steam Controller\n";
+        assert_eq!(parse_hid_id_uevent(uevent), Some((VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID)));
+        assert_eq!(parse_hid_id_uevent("HID_NAME=NoId\n"), None);
+        assert_eq!(parse_hex_interface("02\n"), Some(2));
+        assert_eq!(parse_hex_interface("0a"), Some(10));
+        assert_eq!(parse_hex_interface(""), None);
+        assert_eq!(linux_hidiocsfeature(65), 0xC041_4806);
+        assert_eq!(linux_hidiocgfeature(65), 0xC041_4807);
+    }
 }

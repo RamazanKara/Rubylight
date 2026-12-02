@@ -279,7 +279,14 @@ public final class ModernController {
 
     /** Puts every control where the layout says on the frame's current size. */
     void place() {
-        int width = frame.getWidth(), height = frame.getHeight();
+        int padL = frame.getPaddingLeft(), padT = frame.getPaddingTop();
+        int padR = frame.getPaddingRight(), padB = frame.getPaddingBottom();
+        lastPadL = padL;
+        lastPadT = padT;
+        lastPadR = padR;
+        lastPadB = padB;
+        int width = Math.max(0, frame.getWidth() - padL - padR);
+        int height = Math.max(0, frame.getHeight() - padT - padB);
         float density = context.getResources().getDisplayMetrics().density;
         for (Map.Entry<PadLayout.Control, PadControlView> entry : views.entrySet()) {
             PadLayout.Control control = entry.getKey();
@@ -324,6 +331,76 @@ public final class ModernController {
             view.setRestingAlpha(prefs.oscOpacity / 100f * layout.spec(control).opacity / 100f);
         }
         overlay.place(shown, editor != null, prefs.oscOpacity / 100f);
+        updateGestureExclusion(padL, padT, width, height, density);
+    }
+
+    /**
+     * Excludes edge-adjacent controls from Android 10+ back-gesture swipes, capping each vertical
+     * edge at Android's 200 dp per-edge budget.
+     */
+    private void updateGestureExclusion(int padL, int padT, int contentW, int contentH, float density) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        if (!shown || editor != null || contentW <= 0 || contentH <= 0) {
+            ViewCompat.setSystemGestureExclusionRects(frame, Collections.emptyList());
+            return;
+        }
+        int frameW = frame.getWidth();
+        int frameH = frame.getHeight();
+        int edgeZone = Math.round(32 * density);
+        int maxEdgeBudget = Math.round(200 * density);
+        List<Rect> leftRects = new ArrayList<>();
+        List<Rect> rightRects = new ArrayList<>();
+        for (PadControlView view : views.values()) {
+            if (view.getVisibility() != View.VISIBLE) continue;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) view.getLayoutParams();
+            int left = padL + lp.leftMargin;
+            int top = Math.max(0, padT + lp.topMargin);
+            int right = left + lp.width;
+            int bottom = Math.min(frameH, top + lp.height);
+            if (bottom <= top) continue;
+            if (left <= padL + edgeZone) {
+                leftRects.add(new Rect(0, top, Math.min(frameW, Math.max(right, padL + edgeZone)), bottom));
+            }
+            if (right >= padL + contentW - edgeZone) {
+                rightRects.add(new Rect(Math.max(0, Math.min(left, frameW - edgeZone)), top, frameW, bottom));
+            }
+        }
+        for (PadCustomButton btn : layout.customButtons()) {
+            btn.bounds(contentW, contentH, density, box);
+            int left = padL + Math.round(box[0]);
+            int top = Math.max(0, padT + Math.round(box[1]));
+            int right = left + Math.round(box[2]);
+            int bottom = Math.min(frameH, top + Math.round(box[3]));
+            if (bottom <= top) continue;
+            if (left <= padL + edgeZone) {
+                leftRects.add(new Rect(0, top, Math.min(frameW, Math.max(right, padL + edgeZone)), bottom));
+            }
+            if (right >= padL + contentW - edgeZone) {
+                rightRects.add(new Rect(Math.max(0, Math.min(left, frameW - edgeZone)), top, frameW, bottom));
+            }
+        }
+        List<Rect> combined = new ArrayList<>();
+        addCappedEdgeRects(leftRects, maxEdgeBudget, combined);
+        addCappedEdgeRects(rightRects, maxEdgeBudget, combined);
+        ViewCompat.setSystemGestureExclusionRects(frame, combined);
+    }
+
+    private static void addCappedEdgeRects(List<Rect> edgeRects, int budgetPx, List<Rect> out) {
+        if (edgeRects.isEmpty() || budgetPx <= 0) return;
+        edgeRects.sort((a, b) -> Integer.compare(a.top, b.top));
+        int used = 0;
+        for (Rect r : edgeRects) {
+            if (used >= budgetPx) break;
+            int remaining = budgetPx - used;
+            int h = r.height();
+            if (h <= remaining) {
+                out.add(r);
+                used += h;
+            } else {
+                out.add(new Rect(r.left, r.top, r.right, r.top + remaining));
+                used = budgetPx;
+            }
+        }
     }
 
     /**
@@ -425,6 +502,9 @@ public final class ModernController {
 
     public void removeElements() {
         frame.removeOnLayoutChangeListener(resize);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ViewCompat.setSystemGestureExclusionRects(frame, Collections.emptyList());
+        }
         if (frame.getTag(R.id.pad_safe_insets_observer) == safeInsetsListener) {
             frame.setTag(R.id.pad_safe_insets_observer, null);
         }
@@ -458,7 +538,10 @@ public final class ModernController {
      * below it; NaN when none of them shows.
      */
     public float topRowBottom() {
-        int width = frame.getWidth(), height = frame.getHeight();
+        int padL = frame.getPaddingLeft(), padT = frame.getPaddingTop();
+        int padR = frame.getPaddingRight(), padB = frame.getPaddingBottom();
+        int width = Math.max(0, frame.getWidth() - padL - padR);
+        int height = Math.max(0, frame.getHeight() - padT - padB);
         if (!shown || editor != null || width == 0 || height == 0) return Float.NaN;
         float density = context.getResources().getDisplayMetrics().density, bottom = Float.NaN;
         for (PadLayout.Control control : new PadLayout.Control[] {PadLayout.Control.SELECT, PadLayout.Control.HOME,
@@ -467,13 +550,29 @@ public final class ModernController {
             layout.bounds(control, width, height, density, box);
             // Only the middle of the top edge counts: a row moved elsewhere leaves the button its own place.
             if (box[1] > height / 3f || Math.abs(box[0] + box[2] / 2 - width / 2f) > width / 4f) continue;
-            bottom = Float.isNaN(bottom) ? box[1] + box[3] : Math.max(bottom, box[1] + box[3]);
+            float rowBottom = padT + box[1] + box[3];
+            bottom = Float.isNaN(bottom) ? rowBottom : Math.max(bottom, rowBottom);
         }
         return bottom;
     }
 
     public boolean isEditing() {
         return editor != null;
+    }
+
+    /** Whether the open layout editor has unsaved edits that Back should confirm before discarding. */
+    public boolean hasUnsavedEdits() {
+        return editor != null && editor.canUndo();
+    }
+
+    /** Leaves the layout editor on Back, prompting to confirm when unsaved edits exist. */
+    public void requestCancelEditing() {
+        if (editor == null) return;
+        if (editor.canUndo()) {
+            editor.confirmDiscard();
+        } else {
+            finishEditing(false);
+        }
     }
 
     /** Whether the controls are on screen, unless the editor covers them. */
@@ -501,6 +600,7 @@ public final class ModernController {
         if (editor == null) return;
         PadEditor closing = editor;
         editor = null;
+        closing.dismissSubDialogs();
         frame.removeView(closing);
         if (save) save(closing.draft(), closing.perGame(), closing.forController() ? editTarget : null);
         else load(); // Cancel after a rotation shows the new orientation's saved layout, not the old one.

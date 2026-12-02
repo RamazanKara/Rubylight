@@ -307,7 +307,7 @@ final class GameAdaptation {
                 .setMessage(R.string.stream_bitrate_help).setView(fields)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, null).create();
-        fields.addView(BitrateSlider.create(game, input, bitrateKbps, () -> applyFromSlider(bitrateDialog)));
+        fields.addView(BitrateSlider.create(game, input, bitrateKbps));
         fields.addView(field);
         game.menuActions.showStreamDialog(bitrateDialog);
         bitrateDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {

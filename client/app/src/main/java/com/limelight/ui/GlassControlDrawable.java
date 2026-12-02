@@ -53,6 +53,15 @@ final class GlassControlDrawable extends Drawable {
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private boolean focused, checked, active;
+    private float fillOpacity = 1f;
+
+    /** Scales {@link Kind#KEY} fill opacity (0..1) while keeping rims and labels crisp. */
+    void setFillOpacity(float opacity) {
+        float clamped = Math.max(0f, Math.min(1f, opacity));
+        if (fillOpacity == clamped) return;
+        fillOpacity = clamped;
+        invalidateSelf();
+    }
 
     /** The fill at rest and the rim's top colour: for a test. */
     int restFill() {
@@ -180,7 +189,12 @@ final class GlassControlDrawable extends Drawable {
 
     int fillNow() {
         int base = checked ? checkedFill : fillColor;
-        return focused || active ? ColorUtils.compositeColors(lift, base) : base;
+        int color = focused || active ? ColorUtils.compositeColors(lift, base) : base;
+        if (kind == Kind.KEY && fillOpacity < 1f) {
+            int alpha = Math.round((color >>> 24) * fillOpacity);
+            return ColorUtils.setAlphaComponent(color, alpha);
+        }
+        return color;
     }
 
     boolean ringShown() {

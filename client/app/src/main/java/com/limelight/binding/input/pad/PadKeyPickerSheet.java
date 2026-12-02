@@ -94,7 +94,15 @@ final class PadKeyPickerSheet {
     }
 
     static void show(Context context, PadCustomButton source, OnPickedListener listener) {
-        if (context == null || source == null || listener == null) return;
+        AlertDialog dialog = create(context, source, listener);
+        if (dialog == null) return;
+        Activity activity = findActivity(context);
+        if (activity != null) ActionSheet.keepSystemBarsHidden(dialog, activity);
+        StreamGlass.show(dialog);
+    }
+
+    static AlertDialog create(Context context, PadCustomButton source, OnPickedListener listener) {
+        if (context == null || source == null || listener == null) return null;
         PadCustomButton working = source.copy();
         float density = context.getResources().getDisplayMetrics().density;
         int pad = dp(density, 14);
@@ -227,7 +235,7 @@ final class PadKeyPickerSheet {
         rebuildKeys.run();
         refreshUi[0].run();
 
-        new NavigationDialogBuilder(context)
+        return new NavigationDialogBuilder(context)
                 .setTitle(R.string.pad_picker_title)
                 .setView(scroll)
                 .setNegativeButton(android.R.string.cancel, null)
@@ -235,8 +243,15 @@ final class PadKeyPickerSheet {
                     working.setLabel(labelInput.getText().toString());
                     listener.onPicked(working);
                 })
-                .create()
-                .show();
+                .create();
+    }
+
+    private static Activity findActivity(Context context) {
+        while (context instanceof ContextWrapper) {
+            if (context instanceof Activity) return (Activity) context;
+            context = ((ContextWrapper) context).getBaseContext();
+        }
+        return null;
     }
 
     static void applyEntry(PadCustomButton target, Entry entry, boolean appendToChord) {

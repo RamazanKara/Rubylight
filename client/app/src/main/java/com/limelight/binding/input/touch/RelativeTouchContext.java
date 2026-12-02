@@ -19,6 +19,7 @@ public class RelativeTouchContext implements TouchContext {
     private boolean confirmedMove;
     private boolean confirmedDrag;
     private boolean confirmedScroll;
+    private boolean gestureScrolled;
     private boolean pendingButtonUp;
     private double distanceMoved;
     private float xFactor, yFactor;
@@ -124,7 +125,7 @@ public class RelativeTouchContext implements TouchContext {
 
     private boolean isTap(long eventTime)
     {
-        if (confirmedDrag || confirmedMove || confirmedScroll) {
+        if (confirmedDrag || confirmedMove || confirmedScroll || gestureScrolled) {
             return false;
         }
 
@@ -168,6 +169,9 @@ public class RelativeTouchContext implements TouchContext {
             maxPointerCountInGesture = pointerCount;
             originalTouchTime = eventTime;
             cancelled = confirmedDrag = confirmedMove = confirmedScroll = false;
+            if (pointerCount <= 1) {
+                gestureScrolled = false;
+            }
             distanceMoved = 0;
 
             if (actionIndex == 0) {
@@ -200,7 +204,7 @@ public class RelativeTouchContext implements TouchContext {
             conn.sendMouseButtonUp(buttonIndex);
             confirmedDrag = false;
         }
-        else if (actionIndex == 0 && confirmedMove && !confirmedScroll && maxPointerCountInGesture == 1) {
+        else if (actionIndex == 0 && confirmedMove && !confirmedScroll && !gestureScrolled && maxPointerCountInGesture == 1) {
             // A flick keeps the pointer gliding when momentum is on.
             pointer.release(eventTime);
         }
@@ -258,8 +262,12 @@ public class RelativeTouchContext implements TouchContext {
     private void checkForConfirmedScroll() {
         // Enter scrolling mode if we've already left the tap zone
         // and we have 2 fingers on screen. Leave scroll mode if
-        // we no longer have 2 fingers on screen
+        // we no longer have 2 fingers on screen, but keep gestureScrolled
+        // latched until all fingers lift so the remaining finger never jumps the cursor.
         confirmedScroll = (actionIndex == 0 && pointerCount == 2 && confirmedMove);
+        if (confirmedScroll) {
+            gestureScrolled = true;
+        }
     }
 
     @Override
@@ -290,7 +298,7 @@ public class RelativeTouchContext implements TouchContext {
                     if (confirmedScroll) {
                         conn.sendMouseHighResScroll((short)(deltaY * SCROLL_SPEED_FACTOR));
                     }
-                } else {
+                } else if (!gestureScrolled) {
                     if (deltaX != 0 || deltaY != 0) {
                         pointer.moveBy(deltaX, deltaY);
                     }
@@ -311,6 +319,7 @@ public class RelativeTouchContext implements TouchContext {
             return;
         }
         cancelled = true;
+        gestureScrolled = false;
 
         // Cancel the drag timer
         cancelDragTimer();
@@ -331,6 +340,9 @@ public class RelativeTouchContext implements TouchContext {
     @Override
     public void setPointerCount(int pointerCount) {
         this.pointerCount = pointerCount;
+        if (pointerCount == 0) {
+            gestureScrolled = false;
+        }
 
         if (pointerCount > maxPointerCountInGesture) {
             maxPointerCountInGesture = pointerCount;

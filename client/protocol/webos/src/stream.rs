@@ -390,17 +390,24 @@ pub fn start(client: Result<HostClient, String>, request: Request, events: Sende
             let result = connect(client, request, &events, &interrupt);
             match result {
                 Ok(running) => {
-                    if interrupt.is_interrupted()
-                        || !send_event(
-                            &events,
-                            Event::StreamStarted {
-                                session_id,
-                                running: Box::new(running),
-                            },
-                        )
-                    {
+                    if interrupt.is_interrupted() {
                         running.session.stop();
                         running.media.unload();
+                    } else {
+                        match events.send(Event::StreamStarted {
+                            session_id,
+                            running: Box::new(running),
+                        }) {
+                            Ok(()) => crate::sdl::wake(),
+                            Err(std::sync::mpsc::SendError(Event::StreamStarted {
+                                running,
+                                ..
+                            })) => {
+                                running.session.stop();
+                                running.media.unload();
+                            }
+                            Err(_) => {}
+                        }
                     }
                 }
                 Err(ConnectError::ConfirmReplace) => {

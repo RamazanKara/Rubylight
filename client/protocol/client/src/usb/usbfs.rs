@@ -345,12 +345,6 @@ impl<K: Kernel> UsbfsDevice<K> {
         }
     }
 
-    /// A standard request that changes the kernel's state, run through its ioctl; None for
-    /// any other, which goes to the device.
-    fn intercept(&self, transfer: &Transfer) -> Option<Reply> {
-        self.inner.intercept(transfer)
-    }
-
     /// The URB and buffer for `transfer`, or the status it fails with.
     fn build(&self, transfer: &Transfer) -> Result<(UrbBox, Vec<u8>, Shape), i32> {
         if transfer.is_control() {
@@ -965,3 +959,35 @@ impl<K: Kernel> Drop for UsbfsDevice<K> {
 #[cfg(test)]
 #[path = "usbfs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod ep0_direction_tests {
+    use super::*;
+
+    #[test]
+    fn build_control_derives_ep0_direction_from_bm_request_type() {
+        // Zero-length IN request where USB/IP header direction is Out (0), bmRequestType bit 7 = 1.
+        let transfer = Transfer {
+            seqnum: 1,
+            endpoint: 0,
+            direction: Direction::Out,
+            flags: 0,
+            length: 0,
+            start_frame: 0,
+            interval: 0,
+            setup: [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00],
+            data: Vec::new(),
+            iso: Vec::new(),
+        };
+        let (urb, _, _) = build_control(&transfer).expect("control URB builds");
+        assert_eq!(urb.urb().endpoint, 0x80);
+
+        let out_transfer = Transfer {
+            setup: [0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00],
+            ..transfer
+        };
+        assert!(is_intercepted(&out_transfer));
+        let (out_urb, _, _) = build_control(&out_transfer).expect("OUT control URB builds");
+        assert_eq!(out_urb.urb().endpoint, 0x00);
+    }
+}

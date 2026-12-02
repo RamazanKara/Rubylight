@@ -48,4 +48,9 @@ fn chords_read_in_the_language_in_use_and_typing_keys_stay_in_text_fields() {
     assert!(!Chord::ctrl(Key::N).types());
     assert_eq!(Chord::of_keys(&["CTRL".into(), "ALT".into(), "SHIFT".into(), "TAB".into()]).text(), "Ctrl+Alt+Shift+Tab");
     assert_eq!(Chord::of_keys(&["CTRL".into(), "PAGE_UP".into()]).text(), "Ctrl+PgUp");
+    assert_eq!(Chord::command(Key::N).caps_for(true), ["Cmd", "N"]);
+    assert_eq!(Chord::command(Key::N).caps_for(false), ["Ctrl", "N"]);
+    assert_eq!(Chord::nightjar(Key::Tab).caps_for(true), ["Ctrl", "Alt", "Shift", "Tab"]);
+    let screenshot = KEYS.iter().find(|b| b.action == Action::Screenshot).unwrap();
+    assert_eq!(screenshot.scope, Scope::Launcher, "unmodified F12 stays in Launcher");
 }

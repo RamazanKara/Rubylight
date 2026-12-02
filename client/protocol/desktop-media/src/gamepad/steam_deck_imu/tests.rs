@@ -594,3 +594,34 @@ fn on_demand_attach_keeps_xbox_arrival_and_clears_on_reset() {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }
+
+#[test]
+fn extra_buttons_preserve_brief_taps_wake_loop_and_cancel_gen_resets_touches() {
+    let imu = DeckImu::new(PathBuf::from("test-deck-hidraw"));
+    let wakes = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    imu.set_waker(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::AcqRel);
+    }));
+
+    // Rapid press + release within one video frame keeps both transitions and wakes the loop.
+    imu.shared.update_extra_buttons(button::PADDLE1);
+    imu.shared.update_extra_buttons(0);
+    assert_eq!(wakes.load(Ordering::Acquire), 2);
+    assert_eq!(imu.drain_extra_transitions(), vec![button::PADDLE1, 0]);
+    assert!(imu.drain_extra_transitions().is_empty());
+
+    // Touch cancel generation resets the reader's local DeckTouchTracker cleanly.
+    let mut touches = DeckTouchTracker::default();
+    let active = [
+        DeckPadTouch { touching: true, x: 0.5, y: 0.5, pressure: 1.0 },
+        DeckPadTouch::default(),
+    ];
+    let _ = touches.update(active, true);
+    assert_ne!(touches.active_mask(), 0);
+    let mut last_gen = imu.shared.touch_cancel_gen.load(Ordering::Acquire);
+    imu.shared.touch_cancel_gen.fetch_add(1, Ordering::AcqRel);
+    assert!(imu.shared.sync_touch_cancel(&mut last_gen, &mut touches));
+    assert_eq!(touches.active_mask(), 0);
+    assert!(!imu.shared.sync_touch_cancel(&mut last_gen, &mut touches));
+}

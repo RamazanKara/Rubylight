@@ -2,12 +2,18 @@ package com.limelight.ui;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
+
+import androidx.core.graphics.ColorUtils;
+import androidx.core.view.ViewCompat;
 
 import com.limelight.R;
 import com.limelight.binding.input.keyboard.PcKey;
@@ -16,6 +22,7 @@ import com.limelight.binding.input.keyboard.PcKeyboardLayout;
 import com.limelight.binding.input.keyboard.PcModifier;
 import com.limelight.binding.input.keyboard.StickyModifiers;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -36,16 +43,24 @@ public final class PcKeyboardView extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Runnable ticker = this::tick;
+    private final float density;
     private final float gap;
+    private final int translucentRim;
     private float unitX, unitY;
+    private float keyOpacity = 1f;
     private boolean ticking, haptics = true;
     private int heightLimit = Integer.MAX_VALUE;
 
     public PcKeyboardView(Context context, PcKeyboardController controller) {
+        this(context, controller, 100);
+    }
+
+    public PcKeyboardView(Context context, PcKeyboardController controller, int opacityPercent) {
         super(context);
         this.controller = controller;
-        float density = context.getResources().getDisplayMetrics().density;
+        density = context.getResources().getDisplayMetrics().density;
         gap = Math.max(1.5f, 2 * density);
+        keyOpacity = Math.max(0f, Math.min(1f, opacityPercent / 100f));
         boolean highContrast = AppTheme.isHighContrast(context);
         Context glass = StreamGlass.themed(context);
         key = color(context, R.color.nj_color_surface_high);
@@ -59,6 +74,7 @@ public final class PcKeyboardView extends View {
         focus = color(context, highContrast ? R.color.nj_hc_focus_ring_color : R.color.nj_focus_ring_color);
         focusOnLocked = color(context, highContrast ? R.color.nj_hc_color_on_moon : R.color.nj_color_on_moon);
         rim = highContrast ? color(context, R.color.nj_hc_color_rim) : 0;
+        translucentRim = color(context, R.color.nj_tint_control_rim_mid);
         label = color(context, highContrast ? R.color.nj_hc_color_label : R.color.nj_color_label);
         labelSecondary = highContrast ? label : color(context, R.color.nj_color_label_secondary);
         stroke.setStyle(Paint.Style.STROKE);
@@ -66,6 +82,18 @@ public final class PcKeyboardView extends View {
         text.setTypeface(Typeface.DEFAULT_BOLD);
         setFocusable(false);
         setContentDescription(context.getString(R.string.pc_keyboard_title));
+    }
+
+    /** Updates key-cap fill opacity (0..100%) while keeping labels crisp. */
+    public void setOpacityPercent(int opacityPercent) {
+        float clamped = Math.max(0f, Math.min(1f, opacityPercent / 100f));
+        if (keyOpacity == clamped) return;
+        keyOpacity = clamped;
+        invalidate();
+    }
+
+    float keyOpacity() {
+        return keyOpacity;
     }
 
     private static int color(Context context, int id) {
@@ -128,11 +156,46 @@ public final class PcKeyboardView extends View {
         PcKeyboardLayout layout = controller.layout();
         unitX = w / layout.widthUnits();
         unitY = h / (float) layout.rowCount();
+        updateGestureExclusion(w, h);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        updateGestureExclusion(right - left, bottom - top);
+    }
+
+    /**
+     * Excludes left and right edge bands (capped at Android's 200 dp per-edge budget) so tapping
+     * edge keys (Esc, Tab, Shift, Backspace, Enter) never triggers Android 10+ back gestures.
+     */
+    private void updateGestureExclusion(int w, int h) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || w <= 0 || h <= 0) return;
+        int edgeWidth = Math.min(w / 2, Math.round(32 * density));
+        int bandHeight = Math.min(h, Math.round(200 * density));
+        int top = Math.max(0, h - bandHeight);
+        List<Rect> rects = new ArrayList<>(2);
+        rects.add(new Rect(0, top, edgeWidth, h));
+        rects.add(new Rect(Math.max(0, w - edgeWidth), top, w, h));
+        ViewCompat.setSystemGestureExclusionRects(this, rects);
     }
 
     private void bounds(PcKey key, int row, RectF out) {
         out.set(key.x * unitX + gap / 2, row * unitY + gap / 2,
                 (key.x + key.width) * unitX - gap / 2, (row + 1) * unitY - gap / 2);
+    }
+
+    private int applyKeyOpacity(int baseColor) {
+        if (keyOpacity >= 0.99f) return baseColor;
+        int alpha = Math.round(Color.alpha(baseColor) * keyOpacity);
+        return ColorUtils.setAlphaComponent(baseColor, alpha);
+    }
+
+    private int applyLabelOpacity(int baseColor) {
+        if (keyOpacity >= 0.99f) return baseColor;
+        float labelAlpha = Math.max(0.75f, keyOpacity);
+        int alpha = Math.round(Color.alpha(baseColor) * labelAlpha);
+        return ColorUtils.setAlphaComponent(baseColor, alpha);
     }
 
     @Override
@@ -144,6 +207,12 @@ public final class PcKeyboardView extends View {
         float baseSize = Math.min(unitY * 0.42f, unitX * 0.5f);
         float ring = Math.max(2f, unitY * 0.07f);
         stroke.setStrokeWidth(ring);
+        boolean translucent = keyOpacity < 0.99f;
+        if (translucent) {
+            text.setShadowLayer(Math.max(1f, 2f * density), 0f, Math.max(1f, density), 0xCC000000);
+        } else {
+            text.clearShadowLayer();
+        }
         boolean shift = controller.engine().modifiers().isActive(PcModifier.SHIFT);
         boolean altGr = controller.engine().modifiers().isActive(PcModifier.ALTGR);
         // The header's close button draws its own ring while it holds the selection.
@@ -158,12 +227,14 @@ public final class PcKeyboardView extends View {
                 StickyModifiers.State state = key.modifier == null ? StickyModifiers.State.OFF
                         : controller.engine().modifiers().state(key.modifier);
                 boolean pressed = controller.engine().isKeyHeld(key);
-                fill.setColor(pressed ? keyPressed : state == StickyModifiers.State.LOCKED ? locked
-                        : state == StickyModifiers.State.ONCE ? armed : key.modifier != null ? keyModifier : this.key);
+                int baseFill = pressed ? keyPressed : state == StickyModifiers.State.LOCKED ? locked
+                        : state == StickyModifiers.State.ONCE ? armed : key.modifier != null ? keyModifier : this.key;
+                fill.setColor(applyKeyOpacity(baseFill));
                 canvas.drawRoundRect(rect, radius, radius, fill);
-                if (rim != 0) {
+                int keyRim = rim != 0 ? rim : (translucent ? translucentRim : 0);
+                if (keyRim != 0) {
                     stroke.setStrokeWidth(Math.max(1f, gap / 2));
-                    stroke.setColor(rim);
+                    stroke.setColor(keyRim);
                     canvas.drawRoundRect(rect, radius, radius, stroke);
                     stroke.setStrokeWidth(ring);
                 }
@@ -187,17 +258,18 @@ public final class PcKeyboardView extends View {
             size *= room / measured;
             text.setTextSize(size);
         }
-        text.setColor(color);
+        int effectiveColor = applyLabelOpacity(color);
+        text.setColor(effectiveColor);
         float x = rect.centerX();
         float y = rect.centerY() - (text.ascent() + text.descent()) / 2;
         // A key with a second legend shows it small in the corner: the shifted character on the main layout.
         if (key.shiftLabel != null && !shift && key.shiftLabel.length() <= 2) {
             float small = Math.min(size * 0.6f, baseSize * 0.6f);
             text.setTextSize(small);
-            text.setColor(color == this.label ? labelSecondary : color);
+            text.setColor(applyLabelOpacity(color == this.label ? labelSecondary : color));
             canvas.drawText(key.shiftLabel, rect.left + rect.width() * 0.26f, rect.top + rect.height() * 0.34f, text);
             text.setTextSize(size);
-            text.setColor(color);
+            text.setColor(effectiveColor);
             y = rect.centerY() + size * 0.5f;
         }
         canvas.drawText(label, x, y, text);

@@ -14,11 +14,13 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::core::{implement, Interface, GUID};
+use windows::core::{implement, Interface, GUID, PCWSTR};
 use windows::Win32::Foundation::{E_INVALIDARG, PROPERTYKEY};
 use windows::Win32::Media::Audio::{
-    eCapture, eConsole, eRender, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, DEVICE_STATE_ACTIVE, PKEY_AudioEndpoint_FormFactor, WAVEFORMATEX, WAVE_FORMAT_PCM, Headphones, Headset,
+    eCapture, eConsole, eRender, EDataFlow, ERole, IAudioSessionControl2, IAudioSessionManager2,
+    IMMDevice, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
+    MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE, PKEY_AudioEndpoint_FormFactor,
+    WAVEFORMATEX, WAVE_FORMAT_PCM, Headphones, Headset,
 };
 use windows::Win32::Media::DxMediaObjects::{
     IMediaBuffer, IMediaBuffer_Impl, IMediaObject, DMO_MEDIA_TYPE, DMO_OUTPUT_DATA_BUFFER, DMO_OUTPUT_DATA_BUFFERF_INCOMPLETE,
@@ -270,6 +272,105 @@ impl DrainTracker {
     }
 }
 
+/// Watches Windows default playback/capture audio endpoints (`eRender | eCapture`, `eConsole`)
+/// so `VoiceCapture` and `MicEcho::Auto` rebind cleanly when headphones/headsets/mics hotplug.
+#[implement(IMMNotificationClient)]
+struct DefaultDeviceWatch {
+    changed: Arc<AtomicBool>,
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl IMMNotificationClient_Impl for DefaultDeviceWatch_Impl {
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> windows::core::Result<()> {
+        if (flow == eRender || flow == eCapture) && role == eConsole {
+            self.changed.store(true, Ordering::Release);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
+        Ok(())
+    }
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+struct NotificationRegistration {
+    enumerator: IMMDeviceEnumerator,
+    client: IMMNotificationClient,
+}
+
+impl NotificationRegistration {
+    fn install(changed: Arc<AtomicBool>, wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Option<Self> {
+        let client: IMMNotificationClient = DefaultDeviceWatch { changed, wake }.into();
+        // SAFETY: COM is initialized on the calling thread; paired with unregister on drop.
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            enumerator.RegisterEndpointNotificationCallback(&client).ok()?;
+            Some(Self { enumerator, client })
+        }
+    }
+}
+
+impl Drop for NotificationRegistration {
+    fn drop(&mut self) {
+        // SAFETY: registered above on the same enumerator.
+        let _ = unsafe {
+            self.enumerator
+                .UnregisterEndpointNotificationCallback(&self.client)
+        };
+    }
+}
+
+/// Standalone default-device watcher thread for `MicEcho::Auto` when plain SDL capture is active
+/// (e.g. headphones were plugged in at open, then unplugged mid-stream).
+pub struct DefaultAudioWatch {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl DefaultAudioWatch {
+    pub fn start(changed: Arc<AtomicBool>, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("nightjar-mic-watch".into())
+            .spawn(move || {
+                let _com = Com::init();
+                let Some(_reg) = NotificationRegistration::install(changed, Some(wake)) else {
+                    return;
+                };
+                while !thread_stop.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+            .ok()?;
+        Some(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for DefaultAudioWatch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// The capture thread: started once the DSP is set up, stopped and joined on drop.
 pub struct VoiceCapture {
     stop: Arc<AtomicBool>,
@@ -278,11 +379,12 @@ pub struct VoiceCapture {
 
 impl VoiceCapture {
     /// Starts capturing with the DSP's noise suppression and automatic gain as `choice` says;
-    /// `frames` gets the DSP's output in 10 ms frames until it returns false, and `failed` once if
-    /// the DSP fails while running.
+    /// `frames` gets the DSP's output in 10 ms frames until it returns false, `device_changed` runs
+    /// if the default render/capture device changes, and `failed` runs once if the DSP fails.
     pub fn start(
         choice: Choice,
         mut frames: impl FnMut(&[f32]) -> bool + Send + 'static,
+        device_changed: impl FnOnce() + Send + 'static,
         failed: impl FnOnce(String) + Send + 'static,
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
@@ -292,6 +394,8 @@ impl VoiceCapture {
             .name("nightjar-voice-capture".into())
             .spawn(move || {
                 let _com = Com::init();
+                let default_changed = Arc::new(AtomicBool::new(false));
+                let _watch = NotificationRegistration::install(default_changed.clone(), None);
                 // SAFETY: the DSP lives and is used on this thread only.
                 let dsp = match unsafe { open_dsp(choice) } {
                     Ok(dsp) => {
@@ -308,14 +412,23 @@ impl VoiceCapture {
                 let frame = RATE as usize / 100;
                 let mut samples: Vec<f32> = Vec::with_capacity(frame * 4);
                 let mut drain = DrainTracker::default();
+                let mut rebind = false;
                 let error = 'run: loop {
                     if thread_stop.load(Ordering::Relaxed) {
+                        break None;
+                    }
+                    if default_changed.load(Ordering::Acquire) {
+                        rebind = true;
                         break None;
                     }
                     std::thread::sleep(Duration::from_millis(10));
                     drain.begin_wake();
                     loop {
                         if thread_stop.load(Ordering::Relaxed) {
+                            break 'run None;
+                        }
+                        if default_changed.load(Ordering::Acquire) {
+                            rebind = true;
                             break 'run None;
                         }
                         let mut output = [DMO_OUTPUT_DATA_BUFFER {
@@ -363,7 +476,9 @@ impl VoiceCapture {
                 };
                 // SAFETY: as above.
                 let _ = unsafe { dsp.FreeStreamingResources() };
-                if let Some(error) = error {
+                if rebind && !thread_stop.load(Ordering::Relaxed) {
+                    device_changed();
+                } else if let Some(error) = error {
                     failed(error);
                 }
             })
@@ -462,7 +577,7 @@ mod tests {
     #[ignore]
     fn the_voice_capture_dsp_opens_and_gives_ten_millisecond_frames() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let capture = VoiceCapture::start(DEFAULT_FEATURES, move |frame| tx.send(frame.len()).is_ok(), |error| panic!("{error}")).unwrap();
+        let capture = VoiceCapture::start(DEFAULT_FEATURES, move |frame| tx.send(frame.len()).is_ok(), || {}, |error| panic!("{error}")).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         drop(capture);
         let lengths: Vec<usize> = rx.try_iter().collect();

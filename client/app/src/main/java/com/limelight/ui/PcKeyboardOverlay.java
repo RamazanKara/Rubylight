@@ -56,7 +56,7 @@ public final class PcKeyboardOverlay extends LinearLayout {
                         showCloseSelection();
                     }
                 });
-        keys = new PcKeyboardView(context, controller);
+        keys = new PcKeyboardView(context, controller, opacityPercent);
         view[0] = keys;
 
         LinearLayout header = new LinearLayout(context);

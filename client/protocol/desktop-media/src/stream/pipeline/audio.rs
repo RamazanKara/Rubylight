@@ -124,6 +124,12 @@ pub struct Audio {
     /// Preferred SDL playback device name; empty opens the OS default.
     output_device: String,
     stream: *mut SDL_AudioStream,
+    /// SDL device ID that `stream` was opened against (default or explicit device ID).
+    opened_device_id: SDL_AudioDeviceID,
+    /// Stream channel count once initialized, for reopening SDL output on hotplug.
+    channels: usize,
+    /// Last observed `shared.audio_devices_changed` generation.
+    last_device_gen: u64,
     /// 7.1.4's output instead of `stream`: SDL opens at most 8 channels.
     #[cfg(windows)]
     wasapi: Option<super::super::wasapi::Output>,
@@ -137,16 +143,101 @@ unsafe impl Send for Audio {}
 
 impl Audio {
     pub fn new(shared: Arc<Shared>, passthrough: u8, output_device: String) -> Self {
+        let last_device_gen = shared.audio_devices_changed.load(Ordering::Acquire);
         Self {
             shared,
             playout: None,
             passthrough,
             output_device,
             stream: std::ptr::null_mut(),
+            opened_device_id: SDL_AudioDeviceID(0),
+            channels: 0,
+            last_device_gen,
             #[cfg(windows)]
             wasapi: None,
             callback: std::ptr::null(),
         }
+    }
+
+    /// Opens (or reopens after audio device hotplug) SDL's playback stream for `self.playout`.
+    fn open_sdl_stream(&mut self, device_id: SDL_AudioDeviceID) {
+        let Some(playout) = self.playout.as_ref().cloned() else {
+            return;
+        };
+        if !self.stream.is_null() {
+            // SAFETY: opened previously on this Audio instance; destroys callback registration first.
+            unsafe { SDL_DestroyAudioStream(self.stream) };
+            self.stream = std::ptr::null_mut();
+        }
+        if !self.callback.is_null() {
+            // SAFETY: leaked via Arc::into_raw when the previous stream was opened.
+            drop(unsafe { Arc::from_raw(self.callback) });
+            self.callback = std::ptr::null();
+        }
+        self.opened_device_id = SDL_AudioDeviceID(0);
+        let spec = SDL_AudioSpec {
+            format: SDL_AUDIO_F32,
+            channels: self.channels as i32,
+            freq: 48000,
+        };
+        // SAFETY: SDL audio subsystem is active; `spec` outlives the call.
+        unsafe {
+            self.stream = SDL_OpenAudioDeviceStream(
+                device_id,
+                &spec,
+                None,
+                std::ptr::null_mut(),
+            );
+            if self.stream.is_null() {
+                eprintln!("nightjar: no audio output ({})", crate::sdl::error());
+                self.shared.counters.audio_channels.store(0, Ordering::Relaxed);
+                return;
+            }
+            self.opened_device_id = device_id;
+            self.callback = Arc::into_raw(playout);
+            if !SDL_SetAudioStreamGetCallback(self.stream, Some(conceal), self.callback as *mut c_void) {
+                eprintln!("nightjar: late audio plays silence, not concealment ({})", crate::sdl::error());
+                lock(&*self.callback).without_requests();
+            }
+            SDL_ResumeAudioStreamDevice(self.stream);
+        }
+        self.shared
+            .counters
+            .audio_channels
+            .store(self.channels as u64, Ordering::Relaxed);
+    }
+
+    /// Re-evaluates SDL playback device routing when an audio device was added or removed.
+    fn maybe_reopen_on_hotplug(&mut self) {
+        #[cfg(windows)]
+        if self.wasapi.is_some() {
+            return;
+        }
+        let current_gen = self.shared.audio_devices_changed.load(Ordering::Acquire);
+        if current_gen == self.last_device_gen {
+            return;
+        }
+        self.last_device_gen = current_gen;
+        if self.channels == 0 || self.playout.is_none() {
+            return;
+        }
+        let named = !self.output_device.trim().is_empty();
+        // SAFETY: `self.stream` is checked non-null before querying its bound device.
+        let detached = !self.stream.is_null()
+            && unsafe { SDL_GetAudioStreamDevice(self.stream).0 == 0 };
+        if !self.stream.is_null() && !named && !detached {
+            return;
+        }
+        let wanted = if named {
+            resolve_playback_device(&self.output_device, &playback_devices())
+        } else {
+            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK
+        };
+        if !self.stream.is_null() && !detached && wanted == self.opened_device_id {
+            return;
+        }
+        eprintln!("nightjar: audio output devices changed; reopening playback stream");
+        self.open_sdl_stream(wanted);
     }
 
     /// Where `play` puts what it decoded, locked for the call: the output's lock first, as the
@@ -302,6 +393,8 @@ impl AudioRenderer for Audio {
             self.shared.notify(Notice::PassthroughOpus);
         }
         let channels = decoder.channels();
+        self.channels = channels;
+        self.last_device_gen = self.shared.audio_devices_changed.load(Ordering::Acquire);
         #[cfg(windows)]
         if channels == super::super::wasapi::CHANNELS {
             self.init_wasapi(decoder, setup.packet_duration_ms);
@@ -333,6 +426,7 @@ impl AudioRenderer for Audio {
                 self.playout = Some(Arc::new(Mutex::new(Playout::new(decoder, setup.packet_duration_ms, 0))));
                 return Ok(());
             }
+            self.opened_device_id = device_id;
             // How much the device takes at once: the cushion led with must cover it.
             let mut device = std::mem::zeroed::<SDL_AudioSpec>();
             let mut device_frames = 0;
@@ -360,6 +454,7 @@ impl AudioRenderer for Audio {
     }
 
     fn play(&mut self, packet: Option<&[u8]>) {
+        self.maybe_reopen_on_hotplug();
         let Some(playout) = self.playout.as_ref() else {
             return;
         };

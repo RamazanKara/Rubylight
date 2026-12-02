@@ -235,4 +235,20 @@ public class PadEditorStudioTest extends ModernControllerHarness {
         touch(MotionEvent.ACTION_UP, midX + 6, 500);
         controller.finishEditing(false);
     }
+
+    @Test public void globalOpacityAppliesToCustomItemsAndEnablesUndoAndBackConfirms() {
+        open();
+        editor.addCustomButton();
+        editor.addTouchZone();
+        editor.select(null);
+        editor.setOpacity(45);
+        assertEquals(45, editor.draft().customButtons().get(0).opacity);
+        assertEquals(45, editor.draft().touchZones().get(0).opacity);
+        assertTrue(editor.canUndo());
+        assertTrue(controller.hasUnsavedEdits());
+        controller.requestCancelEditing();
+        // Unsaved edits keep editor open behind discard confirmation dialog.
+        assertTrue(controller.isEditing());
+        controller.finishEditing(false);
+    }
 }

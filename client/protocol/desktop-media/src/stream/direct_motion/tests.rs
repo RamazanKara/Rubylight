@@ -115,7 +115,7 @@ fn anything_queued_holds_the_direct_events_after_it() {
 fn shortcuts_and_keys_without_a_code_stay_on_the_main_loop() {
     let chord = SDL_Keymod(SDL_KMOD_CTRL.0 | SDL_KMOD_ALT.0 | SDL_KMOD_SHIFT.0);
     assert_eq!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_TAB, chord, true), None, "stream controls");
-    assert_eq!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_F12, SDL_KMOD_NONE, true), None, "screenshot");
+    assert!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_F12, SDL_KMOD_NONE, true).is_some(), "plain F12 reaches the host mid-stream");
     assert!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_TAB, chord, false).is_some(), "the chord's release");
     assert!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_TAB, SDL_KMOD_NONE, true).is_some(), "Tab alone");
     assert_eq!(direct_key(Some(PRESENTING), (0, 0), SDL_SCANCODE_UNKNOWN, SDL_KMOD_NONE, true), None);

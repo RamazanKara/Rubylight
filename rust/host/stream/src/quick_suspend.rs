@@ -353,7 +353,7 @@ pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
         let suspended = match freeze(h, by, &mut suspend::Thaw) {
             Ok(suspended) => suspended,
             Err((refused, Some(leftover))) => {
-                *slot = Some(leftover);
+                *slot = Some(*leftover);
                 let _ = h.quick_suspend.changed();
                 return Err(refused);
             }
@@ -394,7 +394,7 @@ fn freeze(
     h: &Host,
     by: String,
     thaw: &mut impl Thaw,
-) -> Result<Suspended, (Refused, Option<Suspended>)> {
+) -> Result<Suspended, (Refused, Option<Box<Suspended>>)> {
     let os = |error: anyhow::Error| {
         tracing::warn!(error = %format!("{error:#}"), "Quick Suspend failed");
         (refusal(Reason::IoOrOsError), None)
@@ -453,11 +453,11 @@ fn freeze(
                         .map(|(record, _)| record.clone())
                         .collect();
                     let count = remaining.processes.len();
-                    Some(Suspended {
+                    Some(Box::new(Suspended {
                         journal: remaining,
                         count,
                         by,
-                    })
+                    }))
                 };
                 let reason = match error {
                     suspend::SuspendError::Protected => Reason::ProtectedProcess,

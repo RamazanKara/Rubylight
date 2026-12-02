@@ -287,6 +287,8 @@ pub struct Microphone {
     _capture: Option<Box<Capture>>,
     #[cfg(windows)]
     voice: Voice,
+    #[cfg(windows)]
+    _default_watch: Option<super::voice_capture::DefaultAudioWatch>,
     shared: Arc<Shared>,
     sender: SyncSender<Vec<u8>>,
     pub packets: Receiver<Vec<u8>>,
@@ -295,22 +297,49 @@ pub struct Microphone {
     /// Noise suppression and automatic gain, for whichever capture runs: sonora's on SDL's
     /// frames, the Voice Capture DSP's own with Windows' echo cancellation.
     cleanup: Choice,
+    /// Echo cancellation mode and chosen device name, used to decide whether hotplug should reopen.
+    echo: MicEcho,
+    input_device: String,
+    /// Set by `IMMNotificationClient` or SDL audio hotplug events when capture should reopen.
+    reopen_requested: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Microphone {
-    fn new(shared: Arc<Shared>, gain: u32, cleanup: Choice) -> Self {
+    fn new(shared: Arc<Shared>, gain: u32, cleanup: Choice, echo: MicEcho, input_device: &str) -> Self {
         let (sender, packets) = sync_channel(4);
         Self {
             stream: None,
             _capture: None,
             #[cfg(windows)]
             voice: Voice::None,
+            #[cfg(windows)]
+            _default_watch: None,
             shared,
             sender,
             packets,
             gain,
             cleanup,
+            echo,
+            input_device: input_device.trim().to_owned(),
+            reopen_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    /// Marks the microphone for reopen after an SDL audio hotplug event when it uses a named
+    /// device, `MicEcho::Auto`/AEC, or its active SDL stream became detached.
+    pub fn note_audio_devices_changed(&mut self) {
+        let detached = self.stream.is_some_and(|s| {
+            // SAFETY: `s` is a live SDL audio stream owned by `self`.
+            unsafe { SDL_GetAudioStreamDevice(s.as_ptr()).0 == 0 }
+        });
+        if detached || !self.input_device.is_empty() || self.echo != MicEcho::Off {
+            self.reopen_requested.store(true, Ordering::Release);
+        }
+    }
+
+    /// Returns whether audio endpoint hotplug asked to reopen this microphone.
+    pub fn take_reopen_requested(&self) -> bool {
+        self.reopen_requested.swap(false, Ordering::AcqRel)
     }
 
     /// Opens the microphone with echo cancellation as `echo` asks, where this system has it. On
@@ -324,7 +353,7 @@ impl Microphone {
             let devices = recording_devices();
             if let Some(id) = resolve_recording_device(chosen, &devices) {
                 eprintln!("nightjar: the microphone records from chosen device {chosen:?}");
-                let mut microphone = Self::new(shared, gain, cleanup);
+                let mut microphone = Self::new(shared, gain, cleanup, echo, chosen);
                 microphone.start_sdl(id)?;
                 return Ok(microphone);
             }
@@ -332,12 +361,12 @@ impl Microphone {
         }
         #[cfg(windows)]
         if echo != MicEcho::Off {
-            return Self::open_voice(shared, echo, gain, cleanup);
+            return Self::open_voice(shared, echo, gain, cleanup, chosen);
         }
         let wanted = !cfg!(windows) && echo.wanted(false);
         let devices = if wanted { recording_devices() } else { Vec::new() };
         let names: Vec<String> = devices.iter().map(|(_, name)| name.clone()).collect();
-        let mut microphone = Self::new(shared, gain, cleanup);
+        let mut microphone = Self::new(shared, gain, cleanup, echo, chosen);
         match plan(wanted, false, &names) {
             Source::EchoCanceller(index) => {
                 let (id, name) = &devices[index];
@@ -366,6 +395,11 @@ impl Microphone {
                     self.voice = Voice::None;
                     if let Some(why) = why {
                         without_echo_cancellation(&self.shared, crate::strings::trf("Echo cancellation could not start: {}. The microphone is sent without it.", &[&why]));
+                    } else if self.echo == MicEcho::Auto && self._default_watch.is_none() {
+                        self._default_watch = super::voice_capture::DefaultAudioWatch::start(
+                            self.reopen_requested.clone(),
+                            self.shared.waker(),
+                        );
                     }
                     self.start_sdl(SDL_AUDIO_DEVICE_DEFAULT_RECORDING)?;
                 }
@@ -390,14 +424,15 @@ impl Microphone {
     }
 
     #[cfg(windows)]
-    fn open_voice(shared: Arc<Shared>, echo: MicEcho, gain: u32, cleanup: Choice) -> Result<Self, String> {
-        let mut microphone = Self::new(shared.clone(), gain, cleanup);
+    fn open_voice(shared: Arc<Shared>, echo: MicEcho, gain: u32, cleanup: Choice, chosen: &str) -> Result<Self, String> {
+        let mut microphone = Self::new(shared.clone(), gain, cleanup, echo, chosen);
         let (answer, opening) = std::sync::mpsc::channel();
         let sender = microphone.sender.clone();
+        let reopen_requested = microphone.reopen_requested.clone();
         let spawned = std::thread::Builder::new().name("nightjar-mic-open".into()).spawn(move || {
             let wanted = echo.wanted(echo == MicEcho::Auto && super::voice_capture::private_output());
             let opened = if plan(wanted, true, &[]) == Source::VoiceCapture {
-                match Self::start_voice(shared.clone(), sender, gain, cleanup) {
+                match Self::start_voice(shared.clone(), sender, gain, cleanup, reopen_requested) {
                     Ok((voice, failed)) => Opened::Voice(voice, failed),
                     Err(error) => {
                         eprintln!("nightjar: Windows' echo cancellation cannot run ({error}); the microphone is sent without it");
@@ -426,7 +461,13 @@ impl Microphone {
     /// Windows' echo canceller, with its own noise suppression and AGC as `cleanup` says: they run
     /// after its echo cancellation, so sonora's would only suppress the same frame twice.
     #[cfg(windows)]
-    fn start_voice(shared: Arc<Shared>, sender: SyncSender<Vec<u8>>, gain: u32, cleanup: Choice) -> Result<(super::voice_capture::VoiceCapture, Receiver<String>), String> {
+    fn start_voice(
+        shared: Arc<Shared>,
+        sender: SyncSender<Vec<u8>>,
+        gain: u32,
+        cleanup: Choice,
+        reopen_requested: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<(super::voice_capture::VoiceCapture, Receiver<String>), String> {
         let mut encoder = Encoder::new(super::voice_capture::RATE as i32)?;
         let frames_shared = shared.clone();
         // The canceller lends its samples: a gain other than 100 % scales a copy.
@@ -454,7 +495,17 @@ impl Microphone {
             }
         };
         let (fail, failed) = std::sync::mpsc::channel();
-        let voice = super::voice_capture::VoiceCapture::start(cleanup, frames, move |error| canceller_failed(&fail, &shared, error))?;
+        let rebind_shared = shared.clone();
+        let voice = super::voice_capture::VoiceCapture::start(
+            cleanup,
+            frames,
+            move || {
+                eprintln!("nightjar: Windows default audio device changed; reopening microphone");
+                reopen_requested.store(true, Ordering::Release);
+                rebind_shared.wake();
+            },
+            move |error| canceller_failed(&fail, &shared, error),
+        )?;
         eprintln!(
             "nightjar: the microphone runs through Windows' echo cancellation (its noise suppression {}, its automatic gain {})",
             if cleanup.noise_suppression { "on" } else { "off" },

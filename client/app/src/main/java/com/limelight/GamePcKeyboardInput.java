@@ -136,9 +136,7 @@ final class GamePcKeyboardInput {
         owner.pcKeyboardAxisDevice = -1;
         game.pcKeyboard.setVisibility(View.GONE);
         if (game.controllerHandler != null) game.controllerHandler.setPadCapture(null);
-        if (game.grabbedInput && !game.cursorVisible && !isKeyboardOverlayVisible() && game.inputCaptureProvider != null) {
-            game.inputCaptureProvider.hideCursor();
-        }
+        if (game.touchInput != null) game.touchInput.syncCursorVisibility();
     }
 
     private void padToPcKeyboard(PcKeyboardController.Pad pad, boolean down) {
@@ -326,9 +324,7 @@ final class GamePcKeyboardInput {
         if (game.keyboardOverlay == null) return;
         game.touchInput.releaseDesktopInput();
         game.keyboardOverlay.setVisibility(View.GONE);
-        if (game.grabbedInput && !game.cursorVisible && game.inputCaptureProvider != null) {
-            game.inputCaptureProvider.hideCursor();
-        }
+        if (game.touchInput != null) game.touchInput.syncCursorVisibility();
     }
 
     void releaseAll() {

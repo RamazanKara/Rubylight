@@ -64,8 +64,7 @@ final class GameRateChangeControl {
         com.google.android.material.textfield.TextInputLayout bitrateField = rateChangeField(
                 game.getString(R.string.stream_bitrate), bitrateText[0], density);
         final AlertDialog[] opened = new AlertDialog[1];
-        com.limelight.ui.StepSlider bitrateSlider = BitrateSlider.create(game, bitrateField.getEditText(), bitrateKbps,
-                () -> GameAdaptation.applyFromSlider(opened[0]));
+        com.limelight.ui.StepSlider bitrateSlider = BitrateSlider.create(game, bitrateField.getEditText(), bitrateKbps);
         fields.addView(bitrateSlider);
         fields.addView(bitrateField);
         if (askingStream == stream) {

@@ -449,9 +449,9 @@ impl DeckImuShared {
         last_gen: &mut u64,
         touches: &mut DeckTouchTracker,
     ) -> bool {
-        let gen = self.touch_cancel_gen.load(Ordering::Acquire);
-        if gen != *last_gen {
-            *last_gen = gen;
+        let generation = self.touch_cancel_gen.load(Ordering::Acquire);
+        if generation != *last_gen {
+            *last_gen = generation;
             *touches = DeckTouchTracker::default();
             true
         } else {

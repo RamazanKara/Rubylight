@@ -88,7 +88,46 @@ impl App {
     }
 
     /// Routes an event to the stream menu while it is open; returns whether the menu consumed it.
+    /// With "Buttons to show/hide the stream menu" set, controller buttons pass the menu combo's
+    /// gate first: the combo closes the menu, and its buttons do nothing in it on the way.
     pub(super) fn dispatch_stream_menu(
+        &mut self,
+        event: &SDL_Event,
+        kind: SDL_EventType,
+        key_action: Option<Action>,
+        repeat: bool,
+    ) -> bool {
+        use nightjar_policy::controller::menu_combo::{Gate, Step};
+        if matches!(kind, SDL_EVENT_GAMEPAD_BUTTON_DOWN | SDL_EVENT_GAMEPAD_BUTTON_UP) && self.stream_controllers_allowed() {
+            // SAFETY: union member read by event type.
+            let b = unsafe { event.gbutton };
+            if b.button < 32 {
+                let shoulders = 1 << SDL_GAMEPAD_BUTTON_LEFT_SHOULDER.0 | 1 << SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0;
+                match self.overlay.menu_gate.step(1 << b.button, b.down, self.pads.menu_combo_mask(), shoulders) {
+                    Step::Pass => {}
+                    Step::Swallow => return true,
+                    Step::Close => {
+                        self.overlay.menu_gate = Gate::default();
+                        if let Some((streaming, _)) = self.streaming.as_mut() {
+                            streaming.toggle_menu(self.window, &mut self.pads);
+                            self.overlay.sync_to_stream(streaming);
+                        }
+                        return true;
+                    }
+                    Step::Replay => {
+                        // The shoulder held back on its press, pressed and let go now.
+                        let mut press = *event;
+                        press.gbutton.r#type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+                        press.gbutton.down = true;
+                        self.dispatch_stream_menu_inner(&press, SDL_EVENT_GAMEPAD_BUTTON_DOWN, None, false);
+                    }
+                }
+            }
+        }
+        self.dispatch_stream_menu_inner(event, kind, key_action, repeat)
+    }
+
+    fn dispatch_stream_menu_inner(
         &mut self,
         event: &SDL_Event,
         kind: SDL_EventType,

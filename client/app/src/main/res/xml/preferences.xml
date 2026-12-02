@@ -625,7 +625,7 @@
             android:title="@string/title_checkbox_flip_face_buttons"
             android:dialogMessage="@string/summary_checkbox_flip_face_buttons"
             android:defaultValue="false" />
-        <com.limelight.preferences.MaterialListPreference
+        <com.limelight.preferences.GamepadComboPreference
             android:key="list_gamepad_quit_combo"
             android:title="@string/title_list_gamepad_quit_combo"
             android:dialogMessage="@string/summary_list_gamepad_quit_combo"
@@ -694,6 +694,14 @@
             android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_stream_menu" android:title="@string/stream_menu_settings">
+        <!-- Leaves out the stream exit shortcut's combination, and offers Reset (GamepadComboPreference). -->
+        <com.limelight.preferences.GamepadComboPreference
+            android:key="list_gamepad_menu_combo"
+            android:title="@string/title_list_gamepad_menu_combo"
+            android:dialogMessage="@string/summary_list_gamepad_menu_combo"
+            android:entries="@array/gamepad_menu_combo_names"
+            android:entryValues="@array/gamepad_menu_combo_values"
+            android:defaultValue="unset" />
         <com.limelight.preferences.MaterialListPreference
             android:key="list_control_center_scale"
             android:title="@string/title_control_center_scale"

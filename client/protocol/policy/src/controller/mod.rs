@@ -10,6 +10,7 @@ pub mod combos;
 pub mod deadzone;
 pub mod haptics_sensor;
 pub mod mapping;
+pub mod menu_combo;
 pub mod maps;
 pub mod slots;
 pub mod state_machine;

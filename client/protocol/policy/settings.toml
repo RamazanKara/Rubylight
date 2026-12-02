@@ -685,6 +685,12 @@ type = "String"
 value = "list_gamepad_quit_combo"
 
 [[android_const]]
+name = "GAMEPAD_MENU_COMBO_PREF_STRING"
+vis = "package"
+type = "String"
+value = "list_gamepad_menu_combo"
+
+[[android_const]]
 name = "BACK_AS_GUIDE_PREF_STRING"
 vis = "package"
 type = "String"
@@ -2388,6 +2394,16 @@ scope = "global"
 advice = "Off by default. Enable on handhelds, USB-C telescopic grips or on-screen controls to report this Android device's battery level and charging status as the controller's battery so Steam Big Picture and games can display it. Controllers that already report their own battery are unaffected."
 
 [[android_setting]]
+key = "list_gamepad_menu_combo"
+category = "category_stream_menu"
+tier = "more"
+kind = "list"
+xml_default = "unset"
+scope = "global"
+desktop_key = "gamepad_menu_combo"
+advice = "Unset by default. Choose a combination to open the Control Center from the controller, and hold it again to close it; the combination that leaves the stream can't be picked. Every choice holds LB and RB, so in the Control Center LB and RB run their tiles when let go instead of when pressed."
+
+[[android_setting]]
 key = "list_control_center_scale"
 category = "category_stream_menu"
 tier = "more"
@@ -4070,6 +4086,7 @@ rust_type = "Option<GamepadQuitCombo>"
 default_expr = "None"
 scope = "layer"
 override_allowed = true
+android_key = "list_gamepad_menu_combo"
 
 [[desktop_setting]]
 key = "stream_menu_buttons"

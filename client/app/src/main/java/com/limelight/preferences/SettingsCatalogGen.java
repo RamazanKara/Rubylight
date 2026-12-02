@@ -85,6 +85,7 @@ public class SettingsCatalogGen {
     static final String BACK_AS_META_PREF_STRING = "checkbox_back_as_meta";
     static final String BACK_OPENS_MENU_PREF_STRING = "checkbox_back_opens_menu";
     static final String GAMEPAD_QUIT_COMBO_PREF_STRING = "list_gamepad_quit_combo";
+    static final String GAMEPAD_MENU_COMBO_PREF_STRING = "list_gamepad_menu_combo";
     static final String BACK_AS_GUIDE_PREF_STRING = "checkbox_back_as_guide";
     static final String GUIDE_MENU_HOLD_PREF_STRING = "list_guide_menu_hold";
     public static final int DEFAULT_GUIDE_MENU_HOLD_MS = 1000;

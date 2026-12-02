@@ -254,32 +254,61 @@ fn usb_steer_menu_steps_triggers_and_closes_on_guide_or_menu_combo() {
 
     // Opening the menu via Guide hold leaves SPECIAL still down on the first report: releasing it
     // does not immediately close the menu, and an already-held LT does not step.
-    let (clear, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.8, 0.0);
+    let (clear, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.8, 0.0, 0);
     assert!(clear);
     assert_eq!(count, 0);
-    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.1, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.1, 0.0, 0);
     assert_eq!(count, 0);
 
     // Pulling LT and RT steps once each and requires releasing below 0.25 before stepping again.
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.7);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.7, 0);
     assert_eq!(&keys[..count], &[keycode::BUTTON_L2, keycode::BUTTON_R2]);
-    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.4, 0.6);
+    let (_, _, count) = states.steer_menu_with_triggers(2, 0, 0.4, 0.6, 0);
     assert_eq!(count, 0, "hysteresis holds until <= 0.25");
-    let _ = states.steer_menu_with_triggers(2, 0, 0.1, 0.1);
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.0);
+    let _ = states.steer_menu_with_triggers(2, 0, 0.1, 0.1, 0);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.6, 0.0, 0);
     assert_eq!(&keys[..count], &[keycode::BUTTON_L2]);
 
     // A fresh Guide press-and-release inside the menu emits BUTTON_MODE to close it.
-    let (_, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.0, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, button::SPECIAL, 0.0, 0.0, 0);
     assert_eq!(count, 0);
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0, 0);
     assert_eq!(&keys[..count], &[keycode::BUTTON_MODE]);
 
     // Pressing MENU_COMBO_MASK suppresses LB/RB tile hotkeys and closes once released.
-    let (_, _, count) = states.steer_menu_with_triggers(2, button::PLAY | button::LB, 0.0, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, button::PLAY | button::LB, 0.0, 0.0, 0);
     assert_eq!(count, 0, "LB in a Start chord does not fire a tile hotkey");
-    let (_, _, count) = states.steer_menu_with_triggers(2, MENU_COMBO_MASK, 0.0, 0.0);
+    let (_, _, count) = states.steer_menu_with_triggers(2, MENU_COMBO_MASK, 0.0, 0.0, 0);
     assert_eq!(count, 0);
-    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0);
+    let (_, keys, count) = states.steer_menu_with_triggers(2, 0, 0.0, 0.0, 0);
     assert_eq!(&keys[..count], &[keycode::BUTTON_MODE]);
+}
+
+/// The chosen menu combo arms the menu like the built-in one, never when it is the quit combo, and
+/// closes a menu a USB pad steers without its shoulders running their tiles on the way.
+#[test]
+fn chosen_menu_combo_arms_and_closes_a_steered_menu() {
+    let mask = menu_combo_mask("lb_rb_x_y", "off");
+    assert_eq!(mask, button::LB | button::RB | button::X | button::Y);
+    assert_eq!(menu_combo_mask("unset", "off"), 0);
+    assert_eq!(menu_combo_mask("lb_rb_a_b", "lb_rb_a_b"), 0, "the quit combo wins");
+    assert!(should_arm_menu_combo_with(mask, mask) && should_arm_menu_combo_with(MENU_COMBO_MASK, mask));
+    assert!(!should_arm_menu_combo_with(mask, 0) && !should_arm_menu_combo_with(button::LB | button::RB, mask));
+
+    let mut states = UsbInputStates::default();
+    let _ = states.steer_menu_with_triggers(4, 0, 0.0, 0.0, mask);
+    let mut held = 0;
+    let mut all = Vec::new();
+    for b in [button::LB, button::RB, button::X, button::Y] {
+        held |= b;
+        let (_, keys, count) = states.steer_menu_with_triggers(4, held, 0.0, 0.0, mask);
+        all.extend_from_slice(&keys[..count]);
+    }
+    assert_eq!(all, [keycode::BUTTON_MODE], "only the close goes out");
+    // A shoulder alone runs its tile when let go.
+    let _ = states.steer_menu_with_triggers(5, 0, 0.0, 0.0, mask);
+    let (_, _, count) = states.steer_menu_with_triggers(5, button::LB, 0.0, 0.0, mask);
+    assert_eq!(count, 0);
+    let (_, keys, count) = states.steer_menu_with_triggers(5, 0, 0.0, 0.0, mask);
+    assert_eq!(&keys[..count], [keycode::BUTTON_L1]);
 }

@@ -127,6 +127,8 @@ pub(crate) struct StreamOverlay {
     pub(crate) hints: session_page::Hints,
     pub(crate) menu_page: stream_menu::Page,
     pub(crate) menu_hotkey: Option<nightjar_policy::stream_menu::Hotkey>,
+    /// The held buttons while the menu is open, for its show/hide combo (`menu_combo::Gate`).
+    pub(crate) menu_gate: nightjar_policy::controller::menu_combo::Gate,
     pub(crate) menu_hotkeys: Vec<nightjar_policy::stream_menu::Hotkey>,
     /// The game's cover from the launcher's PC, while the launch curtain is down.
     pub(crate) curtain_art: Option<nightjar_desktop_ui::hosts::Art>,
@@ -160,6 +162,7 @@ impl StreamOverlay {
             self.session_page_requested = false;
             self.menu_page = stream_menu::Page::Grid;
             self.menu_hotkey = None;
+            self.menu_gate = Default::default();
             self.controller_audio.on_fold_closed();
             // Closed: the next frame the Control Center draws is an opening, back where it was left.
             self.center.closed();

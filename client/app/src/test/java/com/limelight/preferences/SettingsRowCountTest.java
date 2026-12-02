@@ -44,7 +44,7 @@ public class SettingsRowCountTest {
     }
 
     /** Settings' rows at the defaults, every More row open, including Show debug settings, NJ#187 controller mouse sensitivity, NJ#191 compact overlay device info, NJ#190 Picture position, Pinch to zoom, NJ#224 stick outer dead zone, NJ#225 Control Center size, NJ#239 report device battery, and NJ#243 unbundled Phone performance hints. */
-    static final int ROWS_AT_DEFAULTS = 120;
+    static final int ROWS_AT_DEFAULTS = 121;
 
     @Test
     public void rowCountsAtTheDefaults() {

@@ -325,7 +325,7 @@ final class ControllerButtonRouter {
 
         // Wait for the menu combo to lift so it cannot activate a menu item. It goes by the
         // held buttons: a clickpad press before Start+RB took Select and LB out of inputMap.
-        if (NightjarInputJni.shouldArmMenuCombo(ControllerHandler.heldButtons(context))) {
+        if (NightjarInputJni.shouldArmMenuComboWith(ControllerHandler.heldButtons(context), handler.menuComboMask)) {
             context.pendingExit = true;
         }
 

@@ -7,7 +7,8 @@ use nightjar_policy::controller::deadzone::{fixed_step_delta, fixed_step_next};
 use nightjar_policy::controller::state_machine::{
     CAPTURED_BUTTONS, GuideOp, MouseTickPlan, ScrollStick, UsbInputStates, guide_hold_step,
     hold_quit_combo, mouse_packet_step, mouse_silenced, mouse_tick_step, pick_menu_mouse_target,
-    quit_button_flag, quit_combo_mask, release_quit_combo, should_arm_menu_combo,
+    menu_combo_mask, quit_button_flag, quit_combo_mask, release_quit_combo, should_arm_menu_combo,
+    should_arm_menu_combo_with,
     should_open_menu_on_release, start_long_press_toggles_mouse, tap_hold_remaining_ms,
     usb_guide_hold_step,
 };
@@ -48,10 +49,11 @@ fn usb_steer_menu_step(
     buttons: jint,
     left_trigger: jfloat,
     right_trigger: jfloat,
+    menu_combo: jint,
     out_keys: &mut [i32; 14],
 ) -> (jint, usize) {
     let Some((clear_combos, keys, count)) = USB_STATE_SLAB.with(handle, |s| {
-        s.steer_menu_with_triggers(controller_id, buttons as u32, left_trigger, right_trigger)
+        s.steer_menu_with_triggers(controller_id, buttons as u32, left_trigger, right_trigger, menu_combo as u32)
     }) else {
         out_keys[0] = 0;
         return (0, 1);
@@ -70,6 +72,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_usbSteer
     buttons: jint,
     left_trigger: jfloat,
     right_trigger: jfloat,
+    menu_combo: jint,
     out_keys: JIntArray,
 ) -> jint {
     let mut buf = [0i32; 14];
@@ -79,6 +82,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_usbSteer
         buttons,
         left_trigger,
         right_trigger,
+        menu_combo,
         &mut buf,
     );
     write_ints(&mut env, &out_keys, &buf[..len]);
@@ -212,6 +216,57 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_shouldAr
     held_buttons: jint,
 ) -> jboolean {
     jbool(should_arm_menu_combo(held_buttons as u32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_menuComboMask(
+    mut env: JNIEnv,
+    _: JClass,
+    menu: JString,
+    quit: JString,
+) -> jint {
+    let menu = string(&mut env, &menu);
+    let quit = string(&mut env, &quit);
+    menu_combo_mask(menu.as_deref().unwrap_or(""), quit.as_deref().unwrap_or("")) as jint
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_shouldArmMenuComboWith(
+    _: JNIEnv,
+    _: JClass,
+    held_buttons: jint,
+    custom: jint,
+) -> jboolean {
+    jbool(should_arm_menu_combo_with(held_buttons as u32, custom as u32))
+}
+
+/// One controller button in the open stream menu sheet, through the menu combo's gate kept in
+/// `state` (4 ints, [`nightjar_policy::controller::menu_combo::Gate::pack`]). Returns 0 Pass,
+/// 1 Swallow, 2 Replay, 3 Close.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_menuComboGateStep(
+    mut env: JNIEnv,
+    _: JClass,
+    state: JIntArray,
+    bit: jint,
+    down: jboolean,
+    combo: jint,
+    shoulders: jint,
+) -> jint {
+    use nightjar_policy::controller::menu_combo::{Gate, Step};
+    let mut raw = [0i32; 4];
+    if env.get_int_array_region(&state, 0, &mut raw).is_err() {
+        return 0;
+    }
+    let mut gate = Gate::unpack(raw.map(|v| v as u32));
+    let step = gate.step(bit as u32, down != JNI_FALSE, combo as u32, shoulders as u32);
+    write_ints(&mut env, &state, &gate.pack().map(|v| v as i32));
+    match step {
+        Step::Pass => 0,
+        Step::Swallow => 1,
+        Step::Replay => 2,
+        Step::Close => 3,
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -502,7 +557,7 @@ mod tests {
     fn invalid_and_destroyed_usb_state_handles_zero_outputs() {
         let mut steer_out = [99i32; 14];
         assert_eq!(
-            usb_steer_menu_step(0, 1, 0x10, 0.0, 0.0, &mut steer_out),
+            usb_steer_menu_step(0, 1, 0x10, 0.0, 0.0, 0, &mut steer_out),
             (0, 1)
         );
         assert_eq!(steer_out[0], 0);
@@ -511,12 +566,12 @@ mod tests {
         let handle = USB_STATE_SLAB.insert(UsbInputStates::default());
         let mut active_steer = [0i32; 14];
         assert_eq!(
-            usb_steer_menu_step(handle, 3, 0, 0.0, 0.0, &mut active_steer),
+            usb_steer_menu_step(handle, 3, 0, 0.0, 0.0, 0, &mut active_steer),
             (0, 1)
         );
         assert_eq!(active_steer[0], 1);
         assert_eq!(
-            usb_steer_menu_step(handle, 3, 0x1000, 0.0, 0.0, &mut active_steer),
+            usb_steer_menu_step(handle, 3, 0x1000, 0.0, 0.0, 0, &mut active_steer),
             (1, 2)
         );
         assert_ne!(
@@ -527,7 +582,7 @@ mod tests {
 
         let mut destroyed_steer = [77i32; 14];
         assert_eq!(
-            usb_steer_menu_step(handle, 3, 0x1000, 0.0, 0.0, &mut destroyed_steer),
+            usb_steer_menu_step(handle, 3, 0x1000, 0.0, 0.0, 0, &mut destroyed_steer),
             (0, 1)
         );
         assert_eq!(destroyed_steer[0], 0);

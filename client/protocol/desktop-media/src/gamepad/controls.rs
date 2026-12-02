@@ -202,6 +202,11 @@ impl Gamepads {
         &self.menu_buttons
     }
 
+    /// The chosen stream menu combo's buttons as `1 << SDL_GamepadButton` bits; 0 when Unset.
+    pub fn menu_combo_mask(&self) -> u32 {
+        super::menu_combo_mask(self.menu_combo, self.quit_combo)
+    }
+
     pub fn quit_combo(&self) -> crate::config::GamepadQuitCombo {
         self.quit_combo
     }

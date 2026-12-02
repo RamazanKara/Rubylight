@@ -228,7 +228,7 @@ public class SettingsStructureTest {
                     Arrays.asList(StreamSettings.SECTIONS.get(StreamSettings.CONTROLLER_SECTION)));
             // How the menu opens and what it holds, in one place; the keyboard's shortcuts sit with the keyboard.
             PreferenceGroup menu = (PreferenceGroup) open(screen, "controller").findPreference("category_stream_menu");
-            assertEquals(Arrays.asList("list_control_center_scale", "list_guide_menu_hold", "back_button",
+            assertEquals(Arrays.asList("list_gamepad_menu_combo", "list_control_center_scale", "list_guide_menu_hold", "back_button",
                     "checkbox_floating_menu_button", "list_stream_menu_button_y", "list_stream_menu_button_x",
                     "list_stream_menu_button_lb", "list_stream_menu_button_rb"), keys(menu));
             PreferenceGroup keyboard = (PreferenceGroup) open(screen, "input").findPreference("category_keyboard_shortcuts");

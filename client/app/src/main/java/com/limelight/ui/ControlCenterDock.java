@@ -519,6 +519,16 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         }
     }
 
+    // "Buttons to show/hide the stream menu" as button flags (0: Unset) and its gate (nightjar-policy menu_combo).
+    private int menuCombo;
+    private final int[] menuComboGate = new int[4];
+
+    /** The chosen stream menu combo, which closes the Control Center; its buttons do nothing here on the way. 0 for none. */
+    public void setMenuCombo(int mask) {
+        menuCombo = mask;
+        java.util.Arrays.fill(menuComboGate, 0);
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -526,7 +536,36 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
             if (source != null) InputSource.remember(source);
             if (source == InputSource.PAD) padSeen(InputSource.vendorOf(event));
         }
+        if (menuCombo != 0 && fromController(event)) {
+            int bit = com.limelight.nvstream.jni.NightjarInputJni.quitButtonFlag(event.getKeyCode());
+            if (bit != 0) {
+                if (event.getRepeatCount() > 0) {
+                    if ((menuComboGate[1] & bit) != 0) return true;
+                } else if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
+                    int step = com.limelight.nvstream.jni.NightjarInputJni.menuComboGateStep(menuComboGate, bit,
+                            event.getAction() == KeyEvent.ACTION_DOWN, menuCombo,
+                            com.limelight.nvstream.input.ControllerPacket.LB_FLAG | com.limelight.nvstream.input.ControllerPacket.RB_FLAG);
+                    if (step == 1) return true;
+                    if (step == 3) {
+                        dismiss();
+                        return true;
+                    }
+                    // A shoulder held back on its press runs now, as a whole press.
+                    if (step == 2) {
+                        KeyEvent press = KeyEvent.changeAction(event, KeyEvent.ACTION_DOWN);
+                        if (!steer(press.getKeyCode(), press)) super.dispatchKeyEvent(press);
+                    }
+                }
+            }
+        }
         return dpadEchoes.drop(event) || steer(event.getKeyCode(), event) || super.dispatchKeyEvent(event);
+    }
+
+    // Real controller keys; the USB driver's keys come already gated (UsbInputStates::steer_menu_with_triggers).
+    private static boolean fromController(KeyEvent event) {
+        int source = event.getSource();
+        return (source & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD
+                || (source & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK;
     }
 
     private static int chordBit(int key) {

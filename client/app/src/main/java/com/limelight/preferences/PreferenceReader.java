@@ -315,6 +315,7 @@ final class PreferenceReader {
         config.backAsMeta = prefs.getBoolean(BACK_AS_META_PREF_STRING, false);
         config.backOpensMenu = prefs.getBoolean(BACK_OPENS_MENU_PREF_STRING, false);
         config.gamepadQuitCombo = prefs.getString(GAMEPAD_QUIT_COMBO_PREF_STRING, "off");
+        config.gamepadMenuCombo = prefs.getString(GAMEPAD_MENU_COMBO_PREF_STRING, "unset");
         config.backAsGuide = prefs.getBoolean(BACK_AS_GUIDE_PREF_STRING, false);
         config.guideMenuHoldMs = PreferenceResolution.guideMenuHoldMs(prefs.getString(GUIDE_MENU_HOLD_PREF_STRING, null));
         config.captureSystemKeys = prefs.getBoolean(CAPTURE_SYSTEM_KEYS_PREF_STRING, true);

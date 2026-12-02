@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 199;
+pub const ANDROID_SETTING_COUNT: usize = 200;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 152;
 
@@ -375,6 +375,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_gamepad_touchpad_as_mouse",
         desktop_key: "gamepad_touchpad_as_mouse",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_gamepad_menu_combo",
+        desktop_key: "gamepad_menu_combo",
         tier: "more",
         scope: "global",
     },

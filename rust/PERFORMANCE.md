@@ -6,6 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Automatic mouse mode's cursor state: the control thread's read of Windows' cursor and clip, and the encode loop before and after on an RTX 4070 | [December 2, automatic mouse mode's cursor state](#december-2-automatic-mouse-modes-cursor-state-control-thread-and-encode-loop) |
 | HDR desktop streamed as SDR with BT.2446 Method B: GPU cost of the conversion with `hdr_sdr_tone_map` on and off, grey and saturated 4K, 1:1 and 1080p, 8 and 10-bit, compute and graphics paths, and the cheaper gamut step's error | [November 26, HDR desktop to SDR stream](#november-26-hdr-desktop-to-sdr-stream-bt2446-method-b-conversion-cost) |
 | AMF output collected on a thread of its own, now the default: how often the blocking output query held a finished picture, the encode tail, end to end and CPU, AV1 and HEVC beside a 60 fps and an uncapped GPU load, 6.1.0's release package with the thread off and on | [November 20, AMF output on a thread of its own](#november-20-amf-output-on-a-thread-of-its-own-by-default) |
 | The window in front counts as moving only after half a second: a strip behind a window repainting in bursts (the real one and a fixture), the October case of a 240 Hz window beside a VRR game, a hitching game beside it, and a window in front repainting for over half a second, 6.1.0's host against the fix | [November 20, the window in front counts as moving after half a second](#november-20-the-window-in-front-counts-as-moving-after-half-a-second) |
@@ -85,6 +86,52 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | PyroWave encode overlap, send buffer, Nightjar receive path | [November 10, PyroWave at 1.4 Gbps](#november-10-pyrowave-at-14-gbps-to-a-780m-laptop) |
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
+
+## December 2: automatic mouse mode's cursor state, control thread and encode loop
+
+What automatic mouse mode (#205) adds to the host. Release builds on an RTX 4070 (NVENC) under Windows 11, on a headless PC whose only display is Rubylight's virtual display (2560x1440, 288 Hz). Before is `origin/main` at `d0fe2c0668`, after is the change at `4f4832db14`. Both were built with `cargo build --release -p butterpollo --bin butterpollo`, with the same toolchain and target folder.
+
+**Control thread.** While a client asks for cursor state, each control pass reads Windows' cursor and clip once (`GetCursorInfo`, `GetClipCursor`). `display_layout::os_cursor_cost`, 10,000 reads, three runs:
+
+| Run | Average | Median | p99 | Max |
+| --- | --- | --- | --- | --- |
+| 1 | 0.79 µs | 0.80 µs | 0.80 µs | 8.2 µs |
+| 2 | 0.79 µs | 0.80 µs | 0.80 µs | 24.7 µs |
+| 3 | 0.82 µs | 0.80 µs | 1.50 µs | 19.3 µs |
+
+The pass runs at most every 8 ms, so this is about 0.01 % of the control thread. The maximums are thread scheduling. A client that does not ask for state (stock Moonlight, older Nightjar) causes no reads.
+
+**Encode loop.** The frame path's only change passes one existing bool (`separated`) to the cursor state each frame.
+
+Method:
+- `rust/release/e2e.py --record --skip-first 5`, HEVC 2560x1440 at 60 fps, NVENC, with the receiver decoding through D3D11VA.
+- An isolated test host with its own config and ports. The installed host had no session.
+- Six 45 s legs, interleaved before, after, after, before, before, after.
+
+Medians from the joined timing record, ms, as the range over each arm's three legs:
+
+| Stage | Before | After |
+| --- | --- | --- |
+| capture | 2.074–2.113 | 1.969–2.019 |
+| convert | 0.189–0.192 | 0.188–0.190 |
+| encode | 2.356–2.364 | 2.359–2.375 |
+| host_total | 5.855–5.860 | 5.848–5.899 |
+| end_to_end | 8.625–8.627 | 8.617–8.660 |
+
+The p99 values match too:
+- convert: 0.340–0.345 before, 0.340–0.346 after.
+- encode: 2.516–2.527 before, 2.513–2.552 after.
+- host_total: 21.35–21.49 before, 21.38–21.47 after.
+
+The arms overlap in every stage, and the differences are within the spread between one arm's legs.
+
+Capture was Windows Graphics Capture, not the Desktop Duplication the design names. On this headless PC, Desktop Duplication of the idle virtual display delivered no frame within 10 s, because the display driver takes no frames once its stream has ended. The PC has no physical monitor. The bool is passed the same way whatever the capture method.
+
+The receiver does not ask for cursor state, so these legs measure the frame path without the control-thread reads above.
+
+Every leg failed `e2e.py`'s gap check, with 32–46 intervals over about 25 ms per leg in both arms alike. With no stream driving it, Windows composes the virtual display at about 65 Hz.
+
+Not measured: Desktop Duplication on a physical monitor, AMD AMF, and a whole stream with a client asking for cursor state (only the reads themselves were timed).
 
 ## November 26: HDR desktop to SDR stream (BT.2446 Method B), conversion cost
 

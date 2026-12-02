@@ -803,6 +803,15 @@ impl Media {
                             &crate::win_bridge::HostVddBridge,
                         );
                     let vdd_capable = vdd_owned && vdd_cap;
+                    let vdd_adapter_vendor = if vdd_capable {
+                        butterpollo_win_graphics::vdd_encode::VddEncoderSession::probe_adapter_info(
+                            &display.output,
+                            &crate::win_bridge::HostVddBridge,
+                        )
+                        .0
+                    } else {
+                        None
+                    };
 
                     loop {
                         let was_promoting = std::mem::take(&mut promoting);
@@ -877,6 +886,7 @@ impl Media {
                             capture,
                             run_media,
                             vdd_return,
+                            vdd_adapter_vendor,
                         )? {
                             run::RunExit::Stopped => return Ok(()),
                             run::RunExit::PromoteToVddDirect(promoted) => {

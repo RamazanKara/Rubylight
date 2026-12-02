@@ -524,6 +524,10 @@ impl Hosts {
         let id = match known {
             Some(at) => {
                 let host = &mut self.list[at];
+                if !redeemed.address.ip().is_loopback() || host.record.address.is_empty() {
+                    host.record.address = redeemed.address.ip().to_string();
+                    host.record.http_port = redeemed.address.port();
+                }
                 host.record.server_certificate = Some(redeemed.server_certificate_pem.clone());
                 host.record.internet_play = Some(redeemed.reply.clone());
                 host.record.https_port = redeemed.https_port;

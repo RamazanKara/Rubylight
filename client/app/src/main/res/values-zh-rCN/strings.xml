@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">串流时无法在 PC 扬声器上播放（设备正忙或已断开）。耳机和远程设备仍可正常使用。</string>
     <string name="party_audio_bt_a2dp_notice">正在使用设备内置麦克风，以保持蓝牙耳机的立体声音质。</string>
     <string name="title_seekbar_stick_outer_deadzone">摇杆外圈死区</string>
-    <string name="summary_seekbar_stick_outer_deadzone">在摇杆推到外圈前提前达到 100% 输入。仅在老化摇杆无法推满边缘时调高。</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">在摇杆推到外圈前提前达到 100% 输入。仅在老化摇杆无法推满边缘时调高。</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外圈 %2$d%% · 扳机 %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">本地鼠标光标</string>
     <string name="summary_checkbox_local_mouse_cursor">按屏幕刷新率在本地绘制鼠标或触摸板光标，实现零延迟。隐藏光标的游戏仍会收到原始移动数据。</string>

@@ -187,7 +187,9 @@ public final class PcKeyboardView extends View {
 
     private int applyKeyOpacity(int baseColor) {
         if (keyOpacity >= 0.99f) return baseColor;
-        int alpha = Math.round(Color.alpha(baseColor) * keyOpacity);
+        // Soften key fill over the translucent tray backdrop so the two dark layers do not
+        // double-composite into a near-opaque sheet at low opacity settings (Rubylight #145).
+        int alpha = Math.round(Color.alpha(baseColor) * keyOpacity * 0.6f);
         return ColorUtils.setAlphaComponent(baseColor, alpha);
     }
 

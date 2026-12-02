@@ -546,3 +546,47 @@ async fn a_driver_that_let_go_is_only_stopped_when_its_port_is_gone() {
         }]
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_while_opening_waits_for_attach_and_tracks_failed_detach() {
+    let (vhci, connections) = FakeVhci::scripted(
+        true,
+        Script {
+            failed_detaches: 1,
+            attach_finish_delay: Some(Duration::from_millis(120)),
+            ..Script::default()
+        },
+    );
+    let forwarding = forwarding(vhci.clone());
+    let token = asked(&forwarding, 9);
+    let opened = forwarding
+        .claim(&token, "cert-phone", Instant::now())
+        .unwrap();
+    let id = forwarding.list()[0].id;
+    let (tunnel, mut client) = tokio::io::duplex(1 << 16);
+    let served = tokio::spawn({
+        let forwarding = forwarding.clone();
+        async move { forwarding.serve(opened, tunnel).await }
+    });
+    serve_import(&mut client, VID).await;
+    // Wait until the driver completed its import exchange and is now finishing `attach`.
+    let _driver = connections.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(forwarding.detach(id).unwrap());
+
+    tokio::time::timeout(Duration::from_secs(5), served)
+        .await
+        .unwrap()
+        .unwrap();
+    // `open` waited for the in-flight `attach` to return port 3, attempted `detach(3)`,
+    // and recorded `detach_failed` when that detach failed instead of swallowing it.
+    assert_eq!(vhci.detached(), [(3, BUSID.to_owned())]);
+    let listed = forwarding.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].state, listed[0].port),
+        ("detach_failed", Some(3))
+    );
+    // Retrying from the console succeeds and clears the entry.
+    assert!(forwarding.detach(id).unwrap());
+    assert!(forwarding.list().is_empty());
+}

@@ -127,13 +127,16 @@ export class PlayStream extends ConsoleStream {
    */
   static async pairing(pin: string, name: string, url = playSignalUrl(location)): Promise<{ result: Promise<{ stream: PlayStream; credentials: Credentials }>; cancel: () => void }> {
     const { sig } = await opened(url);
-    const result = sig.request('request-pairing', { pin, clientName: name }, 'paired', PAIRING_TIMEOUT_MS).then(
-      async (paired) => ({ stream: await PlayStream.ready(sig), credentials: { clientId: String(paired.clientId), secret: String(paired.clientSecret) } }),
-      (error: unknown) => {
+    const result = sig
+      .request('request-pairing', { pin, clientName: name }, 'paired', PAIRING_TIMEOUT_MS)
+      .then(async (paired) => ({
+        stream: await PlayStream.ready(sig),
+        credentials: { clientId: String(paired.clientId), secret: String(paired.clientSecret) },
+      }))
+      .catch((error: unknown) => {
         sig.close();
         throw error;
-      },
-    );
+      });
     return { result, cancel: () => sig.close() };
   }
 

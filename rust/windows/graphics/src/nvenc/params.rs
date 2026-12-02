@@ -260,6 +260,10 @@ mod tests {
             offset_of!(NV_ENC_CONFIG_H264, sliceMode)
         );
         assert_eq!(
+            o::H264_VUI - o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG_H264, h264VUIParameters)
+        );
+        assert_eq!(
             o::H264_CHROMA_FORMAT_IDC - o::CFG_CODEC_CONFIG,
             offset_of!(NV_ENC_CONFIG_H264, chromaFormatIDC)
         );
@@ -268,8 +272,54 @@ mod tests {
             offset_of!(NV_ENC_CONFIG_HEVC, sliceMode)
         );
         assert_eq!(
+            o::HEVC_VUI - o::CFG_CODEC_CONFIG,
+            offset_of!(NV_ENC_CONFIG_HEVC, hevcVUIParameters)
+        );
+        assert_eq!(
             o::HEVC_OUTPUT_BIT_DEPTH - o::CFG_CODEC_CONFIG,
             offset_of!(NV_ENC_CONFIG_HEVC, outputBitDepth)
+        );
+        assert_eq!(
+            o::VUI_VIDEO_SIGNAL_TYPE_PRESENT,
+            offset_of!(
+                NV_ENC_CONFIG_H264_VUI_PARAMETERS,
+                videoSignalTypePresentFlag
+            )
+        );
+        assert_eq!(
+            o::VUI_VIDEO_FORMAT,
+            offset_of!(NV_ENC_CONFIG_H264_VUI_PARAMETERS, videoFormat)
+        );
+        assert_eq!(
+            o::VUI_VIDEO_FULL_RANGE,
+            offset_of!(NV_ENC_CONFIG_H264_VUI_PARAMETERS, videoFullRangeFlag)
+        );
+        assert_eq!(
+            o::VUI_COLOUR_DESCRIPTION_PRESENT,
+            offset_of!(
+                NV_ENC_CONFIG_H264_VUI_PARAMETERS,
+                colourDescriptionPresentFlag
+            )
+        );
+        assert_eq!(
+            o::VUI_COLOUR_PRIMARIES,
+            offset_of!(NV_ENC_CONFIG_H264_VUI_PARAMETERS, colourPrimaries)
+        );
+        assert_eq!(
+            o::VUI_TRANSFER_CHARACTERISTICS,
+            offset_of!(NV_ENC_CONFIG_H264_VUI_PARAMETERS, transferCharacteristics)
+        );
+        assert_eq!(
+            o::VUI_COLOUR_MATRIX,
+            offset_of!(NV_ENC_CONFIG_H264_VUI_PARAMETERS, colourMatrix)
+        );
+        assert_eq!(
+            o::VUI_CHROMA_SAMPLE_LOCATION_FLAG,
+            offset_of!(NV_ENC_CONFIG_H264_VUI_PARAMETERS, chromaSampleLocationFlag)
+        );
+        assert_eq!(
+            o::VUI_BITSTREAM_RESTRICTION_FLAG,
+            offset_of!(NV_ENC_CONFIG_H264_VUI_PARAMETERS, bitstreamRestrictionFlag)
         );
         assert_eq!(
             o::AV1_COLOR_RANGE - o::CFG_CODEC_CONFIG,

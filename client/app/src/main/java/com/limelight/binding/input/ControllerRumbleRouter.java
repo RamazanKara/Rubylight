@@ -100,11 +100,22 @@ final class ControllerRumbleRouter {
         }
 
         int[] vibratorIds = vm.getVibratorIds();
+        if (vibratorIds == null || vibratorIds.length == 0) {
+            vm.cancel();
+            return;
+        }
         CombinedVibration.ParallelCombination combo = CombinedVibration.startParallel();
-        for (int i = 0; i < vibratorIds.length; i++) {
+        int count = Math.min(vibratorIds.length, 2);
+        boolean added = false;
+        for (int i = 0; i < count; i++) {
             if (rumbleAmpOut[i] != 0) {
                 combo.addVibrator(vibratorIds[i], VibrationEffect.createOneShot(60000, rumbleAmpOut[i]));
+                added = true;
             }
+        }
+        if (!added) {
+            vm.cancel();
+            return;
         }
 
         VibrationAttributes.Builder vibrationAttributes = new VibrationAttributes.Builder();
@@ -123,11 +134,22 @@ final class ControllerRumbleRouter {
         }
 
         int[] vibratorIds = vm.getVibratorIds();
+        if (vibratorIds == null || vibratorIds.length == 0) {
+            vm.cancel();
+            return;
+        }
         CombinedVibration.ParallelCombination combo = CombinedVibration.startParallel();
-        for (int i = 0; i < vibratorIds.length; i++) {
+        int count = Math.min(vibratorIds.length, rumbleAmpOut.length);
+        boolean added = false;
+        for (int i = 0; i < count; i++) {
             if (rumbleAmpOut[i] != 0) {
                 combo.addVibrator(vibratorIds[i], VibrationEffect.createOneShot(60000, rumbleAmpOut[i]));
+                added = true;
             }
+        }
+        if (!added) {
+            vm.cancel();
+            return;
         }
 
         VibrationAttributes.Builder vibrationAttributes = new VibrationAttributes.Builder();

@@ -579,7 +579,7 @@ impl VideoReceiver {
             }
         } else {
             let frame = le32(datagram, 12);
-            if frame != 0 && frame < self.queue.current_frame_number() {
+            if frame != 0 && is_before32(frame, self.queue.current_frame_number()) {
                 return;
             }
         }

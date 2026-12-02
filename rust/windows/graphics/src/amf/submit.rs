@@ -573,7 +573,17 @@ impl Encoder {
         // Any earlier VPE surface can no longer be the newest submission once
         // this frame is converted; release it before asking VPE for a new one.
         self.vpe_kept = None;
-        let idr = idr || self.hdr_metadata.needs_idr() || self.recover;
+        let rollover_idr = !idr
+            && !self.hdr_metadata.needs_idr()
+            && !self.recover
+            && self.references.needs_idr_rollover(self.index as u64 + 1);
+        if rollover_idr {
+            tracing::info!(
+                frame = self.index as u64 + 1,
+                "forcing HEVC keyframe rollover before 2^15 picture order count"
+            );
+        }
+        let idr = idr || self.hdr_metadata.needs_idr() || self.recover || rollover_idr;
         if self._device.device.as_raw() != image.gpu.device.as_raw() {
             bail!("GPU frame and encoder must use the same D3D11 device");
         }

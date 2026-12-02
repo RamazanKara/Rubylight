@@ -200,6 +200,31 @@ impl Slots {
         }
     }
 
+    /// Reserves an idle slot exclusively for retaining a copy of the direct surface so
+    /// `republish` / `hand_out` cannot read it concurrently while the GPU copy runs.
+    #[must_use]
+    pub fn reserve_still_slot(&mut self) -> Option<usize> {
+        if self.full.is_empty() {
+            self.free.pop()
+        } else {
+            None
+        }
+    }
+
+    /// Returns a slot reserved by [`Self::reserve_still_slot`] back to `free` and records it as
+    /// the retained snapshot when `copied` succeeded and no newer frame queued meanwhile.
+    pub fn finish_retain(&mut self, slot: usize, seq: u64, copied: bool) -> bool {
+        if !self.free.contains(&slot) {
+            self.free.push(slot);
+        }
+        if copied && self.full.is_empty() {
+            self.stash = Some((slot, 0, seq));
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn retained(&mut self, slot: usize, seq: u64) {
         self.stash = Some((slot, 0, seq));
     }
@@ -381,6 +406,24 @@ mod tests {
         s.hand_out(slot);
         assert_eq!(s.republish(), None);
         s.release(slot);
+        conserved(&s);
+    }
+
+    #[test]
+    fn reserve_still_slot_excludes_slot_from_republish_until_finish_retain() {
+        let mut s = live();
+        compose(&mut s, false, 1);
+        let (Some((slot, ..)), ..) = s.take_within(1) else {
+            panic!("queued");
+        };
+        s.release(slot);
+        assert_eq!(s.republish(), Some((slot, 0, 1)));
+        let reserved = s.reserve_still_slot().expect("idle slot reserved");
+        assert_eq!(reserved, slot);
+        // While retaining the GPU copy into `reserved`, `republish` must not hand out that slot.
+        assert_eq!(s.republish(), None);
+        assert!(s.finish_retain(reserved, 2, true));
+        assert_eq!(s.republish(), Some((reserved, 0, 2)));
         conserved(&s);
     }
 }

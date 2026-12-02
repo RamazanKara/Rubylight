@@ -55,33 +55,63 @@ impl FallbackState {
 
 /// Checks whether a live host-fallback stream on a Rubylight virtual display is currently
 /// eligible to promote back to in-driver encoding (for example after the Couch Menu closes).
+///
+/// Pure in-memory eligibility runs first using the cached `adapter_vendor` so streams held on
+/// the host path by static settings (such as dynamic HDR metadata) never execute DXGI, CCD,
+/// SetupAPI, or `WUDFHost` IOCTLs on the hot video loop.
 pub(super) fn can_promote_to_vdd_direct(
     s: &Session,
     c: &Config,
     prepared: &crate::display_session::Ready,
     output: &str,
     stream: &butterpollo_media_policy::rtsp::Negotiated,
+    adapter_vendor: Option<u32>,
 ) -> bool {
-    let (adapter_vendor, _) =
-        VddEncoderSession::probe_adapter_info(output, &crate::win_bridge::HostVddBridge);
-    let decision = eval_eligibility_parts(
+    let quick = eval_eligibility_parts(
         s,
         c,
         prepared,
-        output,
         stream,
+        stream.display_size(),
         true,
         true,
         adapter_vendor,
         false,
     );
-    if !decision.is_in_driver() {
+    if !quick.is_in_driver() {
         return false;
+    }
+    let actual_size = display_mode_size(output, stream);
+    if actual_size != stream.display_size() {
+        let verified = eval_eligibility_parts(
+            s,
+            c,
+            prepared,
+            stream,
+            actual_size,
+            true,
+            true,
+            adapter_vendor,
+            false,
+        );
+        if !verified.is_in_driver() {
+            return false;
+        }
     }
     if stream.hdr && !stream.sdr_10bit && display_hdr_enabled(output) == Some(false) {
         return false;
     }
     true
+}
+
+fn display_mode_size(
+    output: &str,
+    stream: &butterpollo_media_policy::rtsp::Negotiated,
+) -> (u32, u32) {
+    butterpollo_win_display::display::mode(output)
+        .ok()
+        .map(|m| (m.dmPelsWidth, m.dmPelsHeight))
+        .unwrap_or_else(|| stream.display_size())
 }
 
 /// Outcome of running the in-driver virtual display encode loop.
@@ -108,8 +138,8 @@ fn eval_eligibility(
         s,
         c,
         &display.prepared,
-        &display.output,
         stream,
+        display_mode_size(&display.output, stream),
         is_rubylight_vdd,
         driver_supports_encode,
         adapter_vendor,
@@ -122,17 +152,13 @@ fn eval_eligibility_parts(
     s: &Session,
     c: &Config,
     prepared: &crate::display_session::Ready,
-    output: &str,
     stream: &butterpollo_media_policy::rtsp::Negotiated,
+    display_size: (u32, u32),
     is_rubylight_vdd: bool,
     driver_supports_encode: bool,
     adapter_vendor: Option<u32>,
     app_window_active: bool,
 ) -> Eligibility {
-    let display_size = butterpollo_win_display::display::mode(output)
-        .ok()
-        .map(|m| (m.dmPelsWidth, m.dmPelsHeight))
-        .unwrap_or_else(|| stream.display_size());
     let single_owner_moonlight = s.launch.role == Role::Stream
         && s.launch.transport != butterpollo_session::session::Transport::WebRtc
         && s.launch.guest().is_none()
@@ -498,6 +524,7 @@ impl SessionThread<'_> {
 
         let mut video_qos = crate::stream::qos::Tagged::default();
         let mut live_at = Instant::now() + Duration::from_millis(250);
+        let mut hdr_check_due = Instant::now() + Duration::from_secs(1);
         let mut metadata_due = Instant::now();
         let mut telemetry_due = Instant::now() + Duration::from_secs(5);
         let mut encode_ms_samples: Vec<f64> = Vec::with_capacity(1024);
@@ -587,7 +614,7 @@ impl SessionThread<'_> {
                     &inline_sender.link_watch,
                     webrtc_sender,
                 );
-                if stream.hdr && !stream.sdr_10bit {
+                if stream.hdr && !stream.sdr_10bit && now >= hdr_check_due {
                     if display_hdr_enabled(&display.output) == Some(false) {
                         let since = *hdr_sdr_since.get_or_insert(now);
                         if now.saturating_duration_since(since)
@@ -596,8 +623,10 @@ impl SessionThread<'_> {
                             fallback_reason = Some("display-hdr-dropped");
                             break;
                         }
+                        hdr_check_due = now + Duration::from_millis(500);
                     } else {
                         hdr_sdr_since = None;
+                        hdr_check_due = now + Duration::from_secs(1);
                     }
                 }
             }

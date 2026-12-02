@@ -74,7 +74,7 @@ public class SteamControllerBleDriver extends AbstractController {
     private static final long SETUP_WATCHDOG_MS = 10_000L;
     private static final long CONNECT_WATCHDOG_MS = 40_000L;
     private static final long WRITE_RETRY_MS = 50L;
-    private static final long CLOSE_FALLBACK_MS = 400L;
+    private static final long CLOSE_FALLBACK_MS = 1500L;
     private static final long RUMBLE_RESEND_MS = 40L;
     private static final long RUMBLE_HOLD_MS = 500L;
     private static final int MAX_PENDING_WRITES = 32;
@@ -140,8 +140,8 @@ public class SteamControllerBleDriver extends AbstractController {
     private byte lastBatteryPercent = MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN;
     private volatile long accelIntervalNs;
     private volatile long gyroIntervalNs;
-    private long lastAccelNs;
-    private long lastGyroNs;
+    private volatile long lastAccelNs;
+    private volatile long lastGyroNs;
     private volatile boolean imuActive;
 
     private volatile boolean steamHapticActive;
@@ -233,10 +233,11 @@ public class SteamControllerBleDriver extends AbstractController {
         return Arrays.copyOfRange(report, 1, report.length);
     }
 
-    /** Builds the ID-less BLE GATT {@code 0x87} link setup/keep-alive command. */
+    /** Builds the ID-less BLE GATT {@code 0x87} link setup/keep-alive or teardown restore command. */
     static byte[] buildLinkSettingsCommand(boolean active, boolean imuEnabled) {
         int lizard = active ? 0 : 1;
         int imu = (active && imuEnabled) ? SteamController2026Driver.IMU_MODE_GYRO_ACCEL : 0;
+        int watchdog = active ? 0 : 1;
         return new byte[] {
                 SteamController2026Driver.CMD_SET_SETTINGS_VALUES,
                 9,
@@ -247,7 +248,7 @@ public class SteamControllerBleDriver extends AbstractController {
                 (byte) (imu & 0xFF),
                 (byte) ((imu >> 8) & 0xFF),
                 SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE,
-                0,
+                (byte) watchdog,
                 0,
         };
     }
@@ -377,7 +378,7 @@ public class SteamControllerBleDriver extends AbstractController {
             if (stopped) return;
             stopped = true;
             g = gatt;
-            restore = g != null && writeChar != null && handler != null;
+            restore = g != null && writeChar != null;
             closing = restore;
             if (restore) {
                 writeQueue.clear();
@@ -387,9 +388,11 @@ public class SteamControllerBleDriver extends AbstractController {
                             SteamController2026Driver.buildRumbleReport((short) 0, (short) 0), true, false, false));
                 }
                 writeQueue.add(new Pending(writeChar,
+                        new byte[] {SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, 0}, false, false, false));
+                writeQueue.add(new Pending(writeChar,
                         new byte[] {SteamController2026Driver.CMD_SET_DEFAULT_DIGITAL_MAPPINGS, 0}, false, false, false));
                 writeQueue.add(new Pending(writeChar,
-                        new byte[] {SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, 0}, false, false, false));
+                        buildLinkSettingsCommand(false, false), false, false, false));
             }
             wasAnnounced = announced;
             announced = false;
@@ -400,7 +403,9 @@ public class SteamControllerBleDriver extends AbstractController {
         }
         if (restore) {
             flushWrites();
-            handler.postDelayed(closeLink, CLOSE_FALLBACK_MS);
+            if (handler != null) {
+                handler.postDelayed(closeLink, CLOSE_FALLBACK_MS);
+            }
         } else {
             closeLink.run();
         }

@@ -560,7 +560,8 @@ impl VddEncoderSession {
                 unit,
                 idr,
                 after_invalidation: (au.flags & au::AU_RECOVERY_ANCHOR) != 0,
-                frame_cap_bytes: None,
+                frame_cap_bytes: (self.last_max_au_bytes > 0)
+                    .then_some(u64::from(self.last_max_au_bytes)),
                 reencoded: false,
                 frame_cap_target: None,
                 latency,

@@ -499,6 +499,10 @@ fn connect(
         play_local_audio: settings.play_audio_on_host,
         gamepad_mask: u32::from(request.gamepad_mask),
         persist_gamepads: false,
+        virtual_display: settings.virtual_display,
+        virtual_display_scale: settings.virtual_display_scale,
+        virtual_display_dpi: settings.virtual_display_dpi,
+        host_display: settings.host_display.into(),
         // A host that follows a game's start keeps its desktop behind the curtain until then.
         launch_curtain: true,
         ..Default::default()

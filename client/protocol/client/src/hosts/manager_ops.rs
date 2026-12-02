@@ -460,6 +460,14 @@ impl HostManager {
     /// Clears pooled clients and internet tunnels after an OS network transition, skipping any
     /// host that already succeeded polling at or after `at_ms`.
     pub fn reset_network_state(&self, available: bool, at_ms: u64) {
+        struct ResetGuard<'a>(&'a std::sync::atomic::AtomicUsize);
+        impl Drop for ResetGuard<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+        self.inner.resetting_network.fetch_add(1, Ordering::AcqRel);
+        let _reset_guard = ResetGuard(&self.inner.resetting_network);
         self.inner.network_epoch.fetch_add(1, Ordering::AcqRel);
         self.inner.pool.clear();
         let arcs: Vec<_> = self

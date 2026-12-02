@@ -168,8 +168,8 @@
     pin = newPin();
     try {
       const pairing = await PlayStream.pairing(pin, name);
+      if (gone || attempt !== current) return pairing.cancel();
       cancelPairing = pairing.cancel;
-      if (attempt !== current) return pairing.cancel();
       const { stream: paired, credentials } = await pairing.result;
       cancelPairing = null;
       try {
@@ -229,6 +229,10 @@
   }
 
   async function ready(opened: PlayStream) {
+    if (gone) {
+      opened.close();
+      return;
+    }
     stream = opened;
     host = opened.gatewayName;
     opened.onended = (reason, closed) => ended(opened, reason, closed);
@@ -236,7 +240,9 @@
     opened.onmuted = () => (muted = true);
     const receivable = receivableCodecs(RTCRtpReceiver.getCapabilities?.('video'));
     options = streamOptions(opened.capabilities, receivable);
-    choice = defaultChoice(options, await hardwareCodecs(receivable), savedChoice());
+    const preferred = await hardwareCodecs(receivable);
+    if (gone || stream !== opened) return;
+    choice = defaultChoice(options, preferred, savedChoice());
     if (!choice) return failed(new Error('This browser cannot play any picture the PC sends.'));
     await library();
   }
@@ -602,6 +608,7 @@
 
   onDestroy(() => {
     gone = true;
+    attempt = null;
     cursor.reset();
     if (frame) cancelAnimationFrame(frame);
     clearTimeout(hintTimer);

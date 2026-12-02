@@ -101,6 +101,7 @@ final class GamePcKeyboardInput {
                             FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM));
             ViewCompat.requestApplyInsets(game.pcKeyboard);
         } else {
+            game.pcKeyboard.setOpacityPercent(game.prefConfig.pcKeyboardOpacity);
             game.pcKeyboard.setVisibility(View.VISIBLE);
             game.pcKeyboard.bringToFront();
         }

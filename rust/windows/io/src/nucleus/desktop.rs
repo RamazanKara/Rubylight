@@ -158,7 +158,16 @@ fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
         found: Vec::new(),
     };
     // SAFETY: `scan` outlives the synchronous EnumWindows call that reads it through `visit`.
-    unsafe { EnumWindows(Some(visit), LPARAM((&mut scan as *mut Scan<'_>) as isize))? };
+    // EnumWindows returns FALSE with ERROR_SUCCESS when `visit` stops early (at WINDOW_LIMIT)
+    // or on an empty/isolated desktop; only a real Win32 error should fail enumeration.
+    unsafe {
+        SetLastError(WIN32_ERROR(0));
+        if let Err(err) = EnumWindows(Some(visit), LPARAM((&mut scan as *mut Scan<'_>) as isize))
+            && GetLastError() != WIN32_ERROR(0)
+        {
+            return Err(err.into());
+        }
+    }
     Ok(scan.found)
 }
 

@@ -517,4 +517,93 @@ public class MediaCodecAsyncAndFixesTest {
         assertTrue("async zero-wait miss must not falsely bake debt into baseline via onNoNewer()",
                 renderer.debt.shouldDrop());
     }
+
+    @Test
+    public void wakeInputWaitersDoesNotDiscardQueuedInputIndices() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.asyncMode.registerCallback(codec);
+
+        // Simulate MediaCodec delivering live input indices, then an out-of-lock wakeInputWaiters().
+        AsyncShadowCodec.callback.onInputBufferAvailable(codec, 3);
+        AsyncShadowCodec.callback.onInputBufferAvailable(codec, 4);
+        renderer.asyncMode.wakeInputWaiters();
+
+        assertEquals(3, renderer.asyncMode.pollInputIndexImmediate());
+        assertEquals(4, renderer.asyncMode.pollInputIndexImmediate());
+        assertEquals(-1, renderer.asyncMode.pollInputIndexImmediate());
+    }
+
+    @Test
+    public void flushAndStartDiscardsPreFlushCallbacksQueuedBeforeFlush() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = codec;
+        renderer.videoDecoder = codec;
+        renderer.asyncMode.registerCallback(codec);
+
+        // Block callbackThread briefly so a pre-flush callback is queued ahead of the flush barrier.
+        CountDownLatch inBlocker = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        AsyncShadowCodec.callbackHandler.post(() -> {
+            inBlocker.countDown();
+            try {
+                releaseBlocker.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) { }
+        });
+        assertTrue(inBlocker.await(5, TimeUnit.SECONDS));
+
+        // Stale pre-flush callback queued before flushAndStart().
+        AsyncShadowCodec.callbackHandler.post(() ->
+                AsyncShadowCodec.callback.onInputBufferAvailable(codec, 99));
+
+        renderer.asyncMode.flushAndStart(codec);
+
+        // Post-start callback queued after the flush barrier.
+        CountDownLatch done = new CountDownLatch(1);
+        AsyncShadowCodec.callbackHandler.post(() -> {
+            AsyncShadowCodec.callback.onInputBufferAvailable(codec, 12);
+            done.countDown();
+        });
+
+        releaseBlocker.countDown();
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+        List<Integer> received = new ArrayList<>();
+        int next;
+        while ((next = renderer.asyncMode.pollInputIndexImmediate()) >= 0) {
+            received.add(next);
+        }
+        assertFalse("stale pre-flush index 99 must be discarded", received.contains(99));
+        assertEquals("post-start indices from start() and after must arrive intact",
+                java.util.Arrays.asList(0, 1, 12), received);
+    }
+
+    @Test
+    public void av1DolbyVisionBaseFormatIncludesLevelAndDvvcRecord() {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_AV1_MAIN10;
+        renderer.initialWidth = 2560;
+        renderer.initialHeight = 1600;
+        renderer.refreshRate = 165;
+
+        MediaFormat format = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
+        assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110,
+                format.getInteger(MediaFormat.KEY_PROFILE));
+        assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120,
+                format.getInteger(MediaFormat.KEY_LEVEL));
+        java.nio.ByteBuffer csd2 = format.getByteBuffer("csd-2");
+        assertNotNull("AV1 Dolby Vision must attach dvvC in csd-2", csd2);
+        assertEquals(24, csd2.remaining());
+        byte[] dvvc = new byte[24];
+        csd2.get(dvvc);
+        assertEquals(1, dvvc[0]); // version major 1
+        assertEquals(0, dvvc[1]); // version minor 0
+        assertEquals((10 << 1), dvvc[2] & 0xFF); // profile 10, level high bit 0
+        assertEquals(((10 & 0x1F) << 3) | 0x05, dvvc[3] & 0xFF); // level 10, rpu=1, el=0, bl=1
+        assertEquals(0x10, dvvc[4] & 0xFF); // bl_signal_compatibility_id = 1 (HDR10)
+    }
 }

@@ -183,6 +183,8 @@
       choice = defaultChoice(offered, preferred, savedChoice());
       phase = 'ready';
     } catch (cause) {
+      stream?.close();
+      stream = null;
       if (gone) return;
       refused = cause instanceof RefusedError;
       error = message(cause);

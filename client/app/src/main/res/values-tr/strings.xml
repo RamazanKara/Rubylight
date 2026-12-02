@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Akış sırasında PC hoparlörlerinde çalınamadı (aygıt meşgul veya bağlantısı kesildi). Kulaklıklar ve bağlı cihazlar normal devam eder.</string>
     <string name="party_audio_bt_a2dp_notice">Bluetooth kulaklıkların stereo kalması için cihazın dahili mikrofonu kullanılıyor.</string>
     <string name="title_seekbar_stick_outer_deadzone">Çubuk dış ölü bölgesi</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Dış kenara değmeden %100 çubuk girişine ulaşır. Yalnızca yıpranmış bir çubuk kenarda tam hıza ulaşamıyorsa artırın.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Dış kenara değmeden %100 çubuk girişine ulaşır. Yalnızca yıpranmış bir çubuk kenarda tam hıza ulaşamıyorsa artırın.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Dış %2$d%% · Tetik %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Yerel fare imleci</string>
     <string name="summary_checkbox_local_mouse_cursor">Sıfır gecikme için fare veya dokunmatik yüzey imlecini ekran yenileme hızında yerel olarak çizer. İmleci gizleyen oyunlar yine ham hareketi alır.</string>

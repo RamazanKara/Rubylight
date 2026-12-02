@@ -892,3 +892,39 @@ fn control_center_screenshots() {
         }
     }
 }
+
+/// Regression test for nightjar#256: on TV 960x540 (1080p @ 200% zoom), pressing Right from
+/// the first Quick card must move focus to the right-hand card in the same row instead of
+/// jumping diagonally up into the Audio tab pill.
+#[test]
+fn right_arrow_from_first_quick_card_reaches_second_card_not_tab_bar() {
+    let ctx = context();
+    let mut demo = Demo::new();
+    demo.size = vec2(960.0, 540.0);
+    demo.settle(&ctx);
+
+    let first_id = ctx.memory(|m| m.focused()).expect("first Quick card focused");
+    let first_rect = ctx.read_response(first_id).expect("first card rect").rect;
+    assert!(!demo.state.on_tabs, "initial focus starts in Quick page cards, not tabs");
+
+    let right = egui::Event::Key {
+        key: Key::ArrowRight,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = demo.frame(&ctx, vec![right]);
+    let _ = demo.frame(&ctx, Vec::new());
+
+    let second_id = ctx.memory(|m| m.focused()).expect("second Quick card focused");
+    let second_rect = ctx.read_response(second_id).expect("second card rect").rect;
+    assert_ne!(second_id, first_id, "Right moved focus off the first card");
+    assert!(!demo.state.on_tabs, "Right must not jump onto the tab bar");
+    assert_eq!(demo.state.tab, DrawerTab::Quick, "Right must stay on the Quick tab");
+    assert!(
+        second_rect.left() > first_rect.right() - 1.0
+            && (second_rect.center().y - first_rect.center().y).abs() < 4.0,
+        "expected sibling card to the right of {first_rect:?}, got {second_rect:?}"
+    );
+}

@@ -47,6 +47,7 @@ impl SessionThread<'_> {
         capture: Captured<'_>,
         media: RunMedia,
         vdd_return_eligible: bool,
+        mut vdd_adapter_vendor: Option<u32>,
     ) -> Result<RunExit> {
         let SessionThread { m, h, s } = *self;
         let Workers {
@@ -368,7 +369,16 @@ impl SessionThread<'_> {
                         *due = Instant::now() + Duration::from_secs(30);
                     }
                 }
+                let prev_output = output.clone();
                 sync_stream_output(s, &prepared, latest, &mut output);
+                if vdd_return_eligible && output != prev_output {
+                    vdd_adapter_vendor =
+                        butterpollo_win_graphics::vdd_encode::VddEncoderSession::probe_adapter_info(
+                            &output,
+                            &crate::win_bridge::HostVddBridge,
+                        )
+                        .0;
+                }
                 timings.live_tick(
                     h,
                     s,
@@ -383,7 +393,8 @@ impl SessionThread<'_> {
                     &inline_sender.link_watch,
                     webrtc_sender,
                 );
-                if vdd_return_eligible
+                let vdd_check_start = Instant::now();
+                let can_promote = vdd_return_eligible
                     && switching.is_none()
                     && backend == "idd-push"
                     && vdd_direct::can_promote_to_vdd_direct(
@@ -392,8 +403,12 @@ impl SessionThread<'_> {
                         &prepared,
                         &output,
                         &stream,
-                    )
-                {
+                        vdd_adapter_vendor,
+                    );
+                if vdd_return_eligible {
+                    checks.record(vdd_check_start.elapsed());
+                }
+                if can_promote {
                     let now = Instant::now();
                     let since = *vdd_eligible_since.get_or_insert(now);
                     if now.saturating_duration_since(since) >= VDD_RETURN_HYSTERESIS {

@@ -444,6 +444,11 @@ impl Decoder {
     fn presenter_refused(&mut self) -> bool {
         let ready_us = self.shared.present_refused.swap(0, Ordering::Relaxed);
         if ready_us == 0 || ready_us < self.installed_us { return false; }
+        #[cfg(target_os = "macos")]
+        if self.vt_direct.is_some() {
+            self.fallback_from_vt_direct("its pictures cannot be shown");
+            return true;
+        }
         let Some(backend) = self.decoder.as_ref().map(|decoder| decoder.hardware) else { return false };
         if backend == Hardware::None {
             eprintln!("nightjar: the software decoder's pictures cannot be shown either; ending the stream");

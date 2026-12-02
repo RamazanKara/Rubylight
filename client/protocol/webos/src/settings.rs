@@ -1,11 +1,11 @@
 //! What a stream asks for, from Nightjar's shared settings: the same catalog the desktop app
 //! edits (`nightjar_desktop_config`), with each PC's and game's own settings applied first.
 
-use nightjar_desktop_config::config::{AudioChannels, CodecPreference, Settings};
+use nightjar_desktop_config::config::{AudioChannels, CodecPreference, HostDisplay, Settings};
 use nightjar_desktop_config::stream_types::{Display, stream_mode};
 use nightjar_policy::viewport_scale::{FormFactor, Viewport, scale};
 
-/// The panel a "native" stream size follows: a 4K TV at 60 Hz.
+/// Fallback TV panel when SDL-webOS does not report the panel resolution or refresh rate.
 pub const TV_DISPLAY: Display = Display {
     width: 3840,
     height: 2160,
@@ -33,13 +33,17 @@ pub struct StreamOptions {
     pub surround: bool,
     pub play_audio_on_host: bool,
     pub sops: bool,
+    pub virtual_display: bool,
+    pub virtual_display_scale: u32,
+    pub virtual_display_dpi: u32,
+    pub host_display: HostDisplay,
 }
 
 impl StreamOptions {
     /// `settings` already holds the PC's and the game's own values. Surround plays as 5.1 PCM
     /// where the TV's output takes six channels, else stereo.
-    pub fn from_settings(settings: &Settings, multichannel: bool) -> Self {
-        let (width, height, fps, _) = stream_mode(settings, TV_DISPLAY);
+    pub fn from_settings(settings: &Settings, display: Display, multichannel: bool) -> Self {
+        let (width, height, fps, _) = stream_mode(settings, display);
         let bitrate_kbps = if settings.bitrate_kbps == 0 {
             nightjar_policy::bitrate::default_kbps(width, height, fps)
         } else {
@@ -62,6 +66,10 @@ impl StreamOptions {
             surround: multichannel && settings.audio != AudioChannels::Stereo,
             play_audio_on_host: settings.play_audio_on_host,
             sops: settings.sops,
+            virtual_display: settings.virtual_display,
+            virtual_display_scale: settings.virtual_display_scale,
+            virtual_display_dpi: settings.virtual_display_dpi,
+            host_display: settings.host_display,
         }
     }
 

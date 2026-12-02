@@ -26,6 +26,7 @@ import java.util.Locale;
 public final class PcKeyboardOverlay extends LinearLayout {
     private final PcKeyboardController controller;
     private final PcKeyboardView keys;
+    private final GlassPanelDrawable background;
     private final TextView layoutName;
     private final ImageButton closeButton;
     private final GradientDrawable closeRing;
@@ -39,9 +40,10 @@ public final class PcKeyboardOverlay extends LinearLayout {
         setOrientation(VERTICAL);
         // The stream's see-through glass, round at the top like a sheet; no blur under it while the game plays.
         float corner = 18 * density;
-        // The opacity setting is the panel fill's alpha, as on the desktop controls; the keys stay opaque and readable.
-        GlassPanelDrawable background = GlassPanelDrawable.hud(context, new float[] {corner, corner, corner, corner, 0, 0, 0, 0});
-        background.setFillOpacity(opacityPercent / 100f);
+        // Scale the tray backdrop softer than the keys below 100% so the two dark layers do not
+        // double-composite into a near-opaque background at low opacity settings (Rubylight #145).
+        background = GlassPanelDrawable.hud(context, new float[] {corner, corner, corner, corner, 0, 0, 0, 0});
+        background.setFillOpacity(panelOpacity(opacityPercent));
         setBackground(background);
         // Keys must not take focus from the stream or draw the system focus ring around the panel.
         setFocusable(false);
@@ -101,6 +103,17 @@ public final class PcKeyboardOverlay extends LinearLayout {
 
         addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, Math.round(34 * density)));
         addView(keys, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    }
+
+    private static float panelOpacity(int opacityPercent) {
+        return Math.max(0f, Math.min(1f, opacityPercent / 100f));
+    }
+
+    /** Updates the tray and key transparency when the cached overlay is re-shown. */
+    public void setOpacityPercent(int opacityPercent) {
+        background.setFillOpacity(panelOpacity(opacityPercent));
+        keys.setOpacityPercent(opacityPercent);
+        invalidate();
     }
 
     public PcKeyboardController controller() {

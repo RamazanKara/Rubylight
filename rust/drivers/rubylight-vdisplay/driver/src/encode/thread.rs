@@ -81,10 +81,10 @@ impl DriverEncoder {
         }
     }
 
-    fn invalidate_ref_frames(&mut self, ts: u64) {
+    fn invalidate_ref_frames(&mut self, first: u64, last: u64) {
         match self {
             Self::Amf(e) => e.request_keyframe(),
-            Self::Nvenc(e) => e.invalidate_ref_frames(ts),
+            Self::Nvenc(e) => e.invalidate_ref_frames(first, last),
         }
     }
 
@@ -127,10 +127,11 @@ impl DriverEncoder {
         present_qpc: u64,
         submit_qpc: u64,
         repeat: bool,
+        wire_seq: u64,
     ) -> Result<bool, i32> {
         match self {
             Self::Amf(e) => e.submit(frame, present_qpc, submit_qpc, repeat),
-            Self::Nvenc(e) => e.submit(frame, present_qpc, submit_qpc, repeat),
+            Self::Nvenc(e) => e.submit(frame, present_qpc, submit_qpc, repeat, wire_seq),
         }
     }
 
@@ -163,21 +164,21 @@ pub struct ThreadCtx {
 
 pub struct EncodeThread {
     stop: Arc<AtomicBool>,
-    stop_event: OwnedHandle,
+    stop_event: Arc<OwnedHandle>,
     join: Option<JoinHandle<()>>,
 }
 
 impl EncodeThread {
     pub fn spawn(ctx: ThreadCtx) -> Option<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let stop_event = OwnedHandle::event(true)?;
+        let stop_event = Arc::new(OwnedHandle::event(true)?);
         let t_stop = stop.clone();
-        let stop_raw = stop_event.as_raw().0 as usize;
+        let t_stop_event = stop_event.clone();
         let join = std::thread::Builder::new()
             .name("rlvd-encode".into())
             .spawn(move || {
                 let _mmcss = Mmcss::distribution("encode");
-                run_thread(ctx, t_stop, stop_raw);
+                run_thread(ctx, t_stop, t_stop_event);
             })
             .ok()?;
         Some(Self {
@@ -292,7 +293,7 @@ fn open_backend(
     )
 }
 
-fn run_thread(ctx: ThreadCtx, stop: Arc<AtomicBool>, stop_event_raw: usize) {
+fn run_thread(ctx: ThreadCtx, stop: Arc<AtomicBool>, stop_event: Arc<OwnedHandle>) {
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
     };
@@ -345,9 +346,11 @@ fn run_thread(ctx: ThreadCtx, stop: Arc<AtomicBool>, stop_event_raw: usize) {
     let mut wire_seq = session.wire_seq_base.load(Ordering::Acquire);
     let mut publish_seq: u32 = 0;
     let mut pending_keyframe = false;
+    let mut pending_recovery_anchor = false;
+    let mut draining_for_format = false;
     let mut wedged = false;
 
-    let stop_h = windows::Win32::Foundation::HANDLE(stop_event_raw as *mut core::ffi::c_void);
+    let stop_h = stop_event.as_raw();
     let mut wait_handles = [stop_h, pool.frame_event_raw(), enc.ready_event_raw()];
 
     while !stop.load(Ordering::Acquire) {
@@ -367,9 +370,10 @@ fn run_thread(ctx: ThreadCtx, stop: Arc<AtomicBool>, stop_event_raw: usize) {
                     enc.request_keyframe();
                     pending_keyframe = true;
                 }
-                Ctl::InvalidateRefFrames(ts) => {
-                    enc.invalidate_ref_frames(ts);
+                Ctl::InvalidateRefFrames(first, last) => {
+                    enc.invalidate_ref_frames(first, last);
                     pending_keyframe = true;
+                    pending_recovery_anchor = true;
                 }
                 Ctl::ReconfigureBitrate(kbps) => {
                     let applied = enc.reconfigure_bitrate(kbps);
@@ -391,9 +395,13 @@ fn run_thread(ctx: ThreadCtx, stop: Arc<AtomicBool>, stop_event_raw: usize) {
 
         let mut progressed = false;
 
+        if draining_for_format && enc.in_flight() == 0 {
+            draining_for_format = false;
+        }
+
         // 2. Submit before poll whenever pipeline has room and AU slot table has free room.
         let has_au_room = session.section.slot_states().contains(&au::FREE);
-        if has_au_room && enc.in_flight() < MAX_INFLIGHT {
+        if !draining_for_format && has_au_room && enc.in_flight() < MAX_INFLIGHT {
             let (taken, shed) = pool.take_within(generation, 1);
             if shed > 0 {
                 session.section.add_u64(au::H_DROPPED_TOTAL, shed);
@@ -412,73 +420,77 @@ fn run_thread(ctx: ThreadCtx, stop: Arc<AtomicBool>, stop_event_raw: usize) {
                     drop(frame);
                     pool.release(generation, slot);
                     if enc.in_flight() > 0 {
-                        continue;
-                    }
-                    dbglog!(
-                        "[rlvd] swap-chain format {:?} != encoder {:?}; reopening encoder",
-                        target_fmt.0,
-                        enc.dxgi_format().0
-                    );
-                    let mut live_req = req;
-                    live_req.bitrate_kbps = enc.applied_bitrate_kbps().max(500);
-                    live_req.max_au_bytes = enc.max_au_bytes();
-                    match open_backend_with_req(
-                        &ctx.device,
-                        &live_req,
-                        generation,
-                        target_fmt,
-                        pool.clone(),
-                    ) {
-                        Ok(new_enc) => {
-                            enc = new_enc;
-                            wait_handles[2] = enc.ready_event_raw();
-                            continue;
+                        // Fall through to step 3 so in-flight frames drain instead of livelocking.
+                        draining_for_format = true;
+                    } else {
+                        dbglog!(
+                            "[rlvd] swap-chain format {:?} != encoder {:?}; reopening encoder",
+                            target_fmt.0,
+                            enc.dxgi_format().0
+                        );
+                        let mut live_req = req;
+                        live_req.bitrate_kbps = enc.applied_bitrate_kbps().max(500);
+                        live_req.max_au_bytes = enc.max_au_bytes();
+                        match open_backend_with_req(
+                            &ctx.device,
+                            &live_req,
+                            generation,
+                            target_fmt,
+                            pool.clone(),
+                        ) {
+                            Ok(new_enc) => {
+                                enc = new_enc;
+                                wait_handles[2] = enc.ready_event_raw();
+                                continue;
+                            }
+                            Err(reply) => {
+                                session
+                                    .section
+                                    .store_u32(au::H_DRIVER_STATUS, driver_status::SUBMIT_FAILED);
+                                session
+                                    .section
+                                    .store_u32(au::H_DRIVER_STATUS_DETAIL, reply.hresult as u32);
+                                session.section.store_encoder_state(au::ENCODER_WEDGED);
+                                wedged = true;
+                                dbglog!(
+                                    "[rlvd] encode format reopen declined: status={} hr={}",
+                                    reply.status,
+                                    reply.hresult
+                                );
+                                break;
+                            }
                         }
-                        Err(reply) => {
+                    }
+                } else {
+                    let submit_qpc = qpc_now();
+                    let pts_qpc = if frame.present_qpc != 0 {
+                        frame.present_qpc
+                    } else {
+                        submit_qpc
+                    };
+                    let submit_wire_seq = u64::from(wire_seq.wrapping_add(enc.in_flight() as u32));
+                    match enc.submit(frame, pts_qpc, submit_qpc, repeat, submit_wire_seq) {
+                        Ok(true) => {
+                            pending_keyframe = false;
+                            progressed = true;
+                        }
+                        Ok(false) => {
+                            // AMF_INPUT_FULL: return slot and poll outputs first.
+                            pool.release(generation, slot);
+                        }
+                        Err(code) => {
+                            pool.release(generation, slot);
                             session
                                 .section
                                 .store_u32(au::H_DRIVER_STATUS, driver_status::SUBMIT_FAILED);
                             session
                                 .section
-                                .store_u32(au::H_DRIVER_STATUS_DETAIL, reply.hresult as u32);
+                                .store_u32(au::H_DRIVER_STATUS_DETAIL, code as u32);
                             session.section.store_encoder_state(au::ENCODER_WEDGED);
                             wedged = true;
-                            dbglog!(
-                                "[rlvd] encode format reopen declined: status={} hr={}",
-                                reply.status,
-                                reply.hresult
-                            );
+                            dbglog!("[rlvd] encode submit fatal error: {code}");
                             break;
                         }
-                    }
-                }
-                let submit_qpc = qpc_now();
-                let pts_qpc = if frame.present_qpc != 0 {
-                    frame.present_qpc
-                } else {
-                    submit_qpc
-                };
-                match enc.submit(frame, pts_qpc, submit_qpc, repeat) {
-                    Ok(true) => {
-                        pending_keyframe = false;
-                        progressed = true;
-                    }
-                    Ok(false) => {
-                        // AMF_INPUT_FULL: return slot and poll outputs first.
-                        pool.release(generation, slot);
-                    }
-                    Err(code) => {
-                        pool.release(generation, slot);
-                        session
-                            .section
-                            .store_u32(au::H_DRIVER_STATUS, driver_status::SUBMIT_FAILED);
-                        session
-                            .section
-                            .store_u32(au::H_DRIVER_STATUS_DETAIL, code as u32);
-                        session.section.store_encoder_state(au::ENCODER_WEDGED);
-                        wedged = true;
-                        dbglog!("[rlvd] encode submit fatal error: {code}");
-                        break;
                     }
                 }
             }
@@ -494,12 +506,14 @@ fn run_thread(ctx: ThreadCtx, stop: Arc<AtomicBool>, stop_event_raw: usize) {
                     if au.last {
                         pool.release(generation, au.slot);
                     }
+                    let recovery_anchor = au.first && std::mem::take(&mut pending_recovery_anchor);
                     if publish_au(
                         &session,
                         &mut ring,
                         &mut wire_seq,
                         &mut publish_seq,
                         &au,
+                        recovery_anchor,
                         &pool,
                     ) {
                         session.section.store_encoder_state(au::ENCODER_ENCODING);
@@ -548,6 +562,7 @@ fn publish_au(
     wire_seq: &mut u32,
     publish_seq: &mut u32,
     au: &EncodedAu,
+    recovery_anchor: bool,
     pool: &EncodePool,
 ) -> bool {
     let len = u32::try_from(au.bytes.len()).unwrap_or(u32::MAX);
@@ -573,6 +588,9 @@ fn publish_au(
     }
     if au.repeat {
         slot_flags |= au::AU_REPEAT;
+    }
+    if recovery_anchor {
+        slot_flags |= au::AU_RECOVERY_ANCHOR;
     }
     let rec = AuSlot {
         offset,

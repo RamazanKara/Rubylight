@@ -226,7 +226,7 @@ fn needed(h: &Shared) -> bool {
 
 /// Gives the running rendezvous the devices and invites of now, and stops it once nothing needs
 /// it.
-pub(crate) fn refresh(h: &Shared) {
+pub fn refresh(h: &Shared) {
     let Some(service) = service() else { return };
     if needed(h) {
         service.set_devices(devices(h));

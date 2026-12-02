@@ -877,6 +877,7 @@ impl<T> ZeroReorderQueue<T> {
 #[cfg(target_os = "macos")]
 pub mod native {
     use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
 
     use super::{
@@ -1031,6 +1032,7 @@ pub mod native {
     struct CallbackState {
         queue: Mutex<ZeroReorderQueue<RetainedPixelBuffer>>,
         last_error: Mutex<Option<i32>>,
+        dropped_frames: AtomicU64,
         sink: Option<OutputSink>,
     }
 
@@ -1055,7 +1057,8 @@ pub mod native {
             && pixel_buffer.is_null()
             && (info_flags & VT_DECODE_INFO_FRAME_DROPPED) != 0
         {
-            // Real-time frame drop reported with `noErr`: do not flag a decode error.
+            // Real-time frame drop reported with `noErr`: session is still responsive.
+            state.dropped_frames.fetch_add(1, Ordering::Relaxed);
             return;
         }
         if status != 0 || pixel_buffer.is_null() {
@@ -1123,6 +1126,7 @@ pub mod native {
             let state = Arc::new(CallbackState {
                 queue: Mutex::new(ZeroReorderQueue::default()),
                 last_error: Mutex::new(None),
+                dropped_frames: AtomicU64::new(0),
                 sink,
             });
             let ctx = Arc::as_ptr(&state) as *mut c_void;
@@ -1255,6 +1259,11 @@ pub mod native {
         /// Returns and clears the most recent asynchronous decode error status, if any.
         pub fn take_last_error(&self) -> Option<i32> {
             self.state.last_error.lock().ok()?.take()
+        }
+
+        /// Total frames reported with `kVTDecodeInfo_FrameDropped` (real-time drop, `noErr`).
+        pub fn dropped_frames(&self) -> u64 {
+            self.state.dropped_frames.load(Ordering::Relaxed)
         }
     }
 

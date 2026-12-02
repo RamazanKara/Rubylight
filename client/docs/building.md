@@ -198,7 +198,7 @@ The workflow passes them to Gradle as the `BP_*` variables above, so local build
 
 ### Google Play
 
-Publishing a GitHub release (directly from `.github/workflows/release.yml` via `workflow_call`, or making a draft public by hand; prereleases and release candidates are skipped) runs `.github/workflows/play.yml`. It downloads that release's `nightjar-<version>.aab`, the bundle's mapping and the native symbols and runs `scripts/play_upload.py`, which uploads them to Google Play and sets the release on one track with the notes from `fastlane/metadata/android/<locale>/changelogs/<versionCode>.txt` (`de` becomes `de-DE`; Play allows 500 characters per language). The track is the `PLAY_TRACK` repository variable: `alpha` (the closed test) when unset, `production` once the app is live. Committing the upload sends it, with any other pending Play Console changes, for review straight away (managed publishing is off). If Play accepts only a draft release, the script uploads a draft and says so, and the release is rolled out in Play Console. To upload a release again or to another track, run the workflow by hand with the tag and track.
+Publishing a GitHub release (directly from `.github/workflows/release.yml` via `workflow_call`, or making a draft public by hand; prereleases and release candidates are skipped) runs `.github/workflows/play.yml`. It downloads that release's `nightjar-<version>.aab`, the bundle's mapping and the native symbols and runs `scripts/play_upload.py`, which uploads them to Google Play and sets the release on one track with the notes from `fastlane/metadata/android/<locale>/changelogs/<versionCode>.txt` (`de` becomes `de-DE`; Play allows 500 characters per language). The track is the `PLAY_TRACK` repository variable (`production` when unset; set `alpha` for closed testing). Committing the upload sends it, with any other pending Play Console changes, for review straight away (managed publishing is off). If Play accepts only a draft release, the script uploads a draft and says so, and the release is rolled out in Play Console. To upload a release again or to another track, run the workflow by hand with the tag and track.
 
 It needs the `PLAY_SERVICE_ACCOUNT_JSON` secret: the JSON key of a Google Cloud service account with the Google Play Android Developer API enabled in its project, invited in Play Console (Users and permissions) with release rights for Nightjar. Without it the run only leaves a notice. Set it from the key file and delete the file afterwards:
 
@@ -206,10 +206,11 @@ It needs the `PLAY_SERVICE_ACCOUNT_JSON` secret: the JSON key of a Google Cloud 
 Get-Content -Raw C:\path\to\key.json | gh secret set PLAY_SERVICE_ACCOUNT_JSON -R RamazanKara/nightjar
 ```
 
-To check the key and its Play Console access without uploading anything, run the workflow by hand with `check_only`: it opens an edit, lists the tracks and discards it.
+To check the key and its Play Console access without uploading anything, run the workflow by hand with `check_only`: it opens an edit, lists the tracks and discards it. To push updated store listing copy and screenshots from `fastlane/metadata/android` without uploading a bundle, run it with `sync_listing=true`.
 
 ```sh
 gh workflow run play.yml -R RamazanKara/nightjar -f check_only=true
+gh workflow run play.yml -R RamazanKara/nightjar -f sync_listing=true
 ```
 
 ## Documentation checks

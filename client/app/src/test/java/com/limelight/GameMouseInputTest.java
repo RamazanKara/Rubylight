@@ -224,6 +224,47 @@ public class GameMouseInputTest {
         }
     }
 
+    @Test
+    public void trackpadSwapAxisAndSensitivityApplyToCompositeMouseRelativeEvents() {
+        int composite = InputDevice.SOURCE_MOUSE_RELATIVE | InputDevice.SOURCE_TOUCHPAD;
+        RecordingConnection connection = new RecordingConnection();
+        Game game = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.mouseSpeed = 100;
+        prefs.trackpadSwapAxis = true;
+        prefs.trackpadSensitivityX = -100;
+        prefs.trackpadSensitivityY = 100;
+        ReflectionHelpers.setField(game, "conn", connection);
+        ReflectionHelpers.setField(game, "prefConfig", prefs);
+        ReflectionHelpers.setField(game, "inputCaptureProvider", new InputCaptureProvider() {
+            @Override public boolean isCapturingActive() { return true; }
+            @Override public boolean eventHasRelativeMouseAxes(MotionEvent e) { return true; }
+            @Override public float getRelativeAxisX(MotionEvent e) { return e.getAxisValue(MotionEvent.AXIS_RELATIVE_X); }
+            @Override public float getRelativeAxisY(MotionEvent e) { return e.getAxisValue(MotionEvent.AXIS_RELATIVE_Y); }
+        });
+        ReflectionHelpers.setField(game, "grabbedInput", true);
+        ReflectionHelpers.setField(game, "connected", true);
+        GameMouseInput mouse = new GameMouseInput(game);
+        GamePhysicalTouchpad touchpad = new GamePhysicalTouchpad(game);
+
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        coords[0].setAxisValue(MotionEvent.AXIS_RELATIVE_X, 14f);
+        coords[0].setAxisValue(MotionEvent.AXIS_RELATIVE_Y, -9f);
+        MotionEvent move = MotionEvent.obtain(1000, 1000, MotionEvent.ACTION_MOVE, 1, props, coords,
+                0, 0, 1, 1, 0, 0, composite, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(null, move, composite, touchpad);
+            assertEquals(1, connection.moves.size());
+            // Swapped: (rawY = -9, rawX = 14); X inverted (-100%): (+9, +14).
+            assertArrayEquals(new int[] {9, 14}, connection.moves.get(0));
+        } finally {
+            move.recycle();
+        }
+    }
+
     private static class RecordingConnection extends NvConnection {
         final List<Boolean> rightButton = new ArrayList<>();
         final List<Short> vScrolls = new ArrayList<>();

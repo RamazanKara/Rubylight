@@ -333,6 +333,9 @@ final class ControllerTestOutputs {
 
     @RequiresApi(31)
     private void vibrate(int[] ids) {
+        if (ids == null || ids.length == 0) {
+            return;
+        }
         CombinedVibration.ParallelCombination combination = CombinedVibration.startParallel();
         for (int id : ids) {
             combination.addVibrator(id, VibrationEffect.createOneShot(RUMBLE_MS, VibrationEffect.DEFAULT_AMPLITUDE));

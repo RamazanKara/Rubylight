@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Không thể phát trên loa PC khi đang truyền phát (thiết bị bận hoặc ngắt kết nối). Tai nghe và các thiết bị từ xa vẫn hoạt động bình thường.</string>
     <string name="party_audio_bt_a2dp_notice">Đang dùng micrô tích hợp của thiết bị để giữ âm thanh stereo cho tai nghe Bluetooth.</string>
     <string name="title_seekbar_stick_outer_deadzone">Vùng chết ngoài của cần</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Đạt 100% tín hiệu cần trước khi chạm vành ngoài. Chỉ tăng nếu cần bị mòn không đạt hết tốc độ ở mép.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Đạt 100% tín hiệu cần trước khi chạm vành ngoài. Chỉ tăng nếu cần bị mòn không đạt hết tốc độ ở mép.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ngoài %2$d%% · Cò %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Con trỏ chuột cục bộ</string>
     <string name="summary_checkbox_local_mouse_cursor">Vẽ con trỏ chuột hoặc bàn di chuột cục bộ ở tần số quét màn hình để không bị trễ. Trò chơi ẩn con trỏ vẫn nhận chuyển động thô.</string>

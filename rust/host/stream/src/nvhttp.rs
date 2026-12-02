@@ -300,17 +300,36 @@ pub fn end_device(h: &Shared, device: &str) {
         crate::remote_display::disconnect(h, Some(&uuid));
     }
 }
-/// Releases what an unpaired or turned off device held, Radeon settings and game files, for
-/// both of its screens: each screen's stream claims them under its own identity.
+/// Ends every session and in-flight launch of all paired devices (called on unpair-all).
+pub fn end_all_devices(h: &Shared) {
+    h.stop_launch(|_| true);
+    let canceled = h.sessions.lock().unwrap().request_stop(None);
+    drop(canceled);
+    crate::remote_display::disconnect(h, None);
+}
+/// Releases what an unpaired or turned off device held — guest places, parked controllers,
+/// Radeon settings, game files, and Internet Play rendezvous entries — for both of its screens.
 pub fn release_device(h: &Shared, device: &str) {
     let device = butterpollo_session::state::device_uuid(device);
+    h.device_guests.remove_device(h, device);
     for uuid in [
         device.to_owned(),
         butterpollo_session::state::second_screen_uuid(device),
     ] {
+        h.controller_sessions.unplug_device(&uuid);
         h.radeon.release_device(&uuid);
         h.game_files.release_device(&h.directory, &uuid);
     }
+    crate::internet_play::refresh(h);
+}
+/// Releases guest places, parked controllers, Radeon settings, game files, and Internet Play
+/// rendezvous entries for all devices (called on unpair-all).
+pub fn release_all_devices(h: &Shared) {
+    h.device_guests.remove_all(h);
+    h.controller_sessions.unplug_all();
+    h.radeon.release_all();
+    h.game_files.release_all(&h.directory);
+    crate::internet_play::refresh(h);
 }
 /// Watching a stream needs the view or the launch permission, as in
 /// Vibepollo: a device that may launch a game may also resume it.

@@ -566,6 +566,7 @@ final class GameConnection {
                         ? game.getIntent().getLongExtra(Game.EXTRA_TRIP_RESUME_STARTED, 0) : game.recoveryStartedAt;
                 long remaining = NightjarPolicyJni.recoveryWindowMs() - (SystemClock.elapsedRealtime() - deadlineFrom);
                 if (remaining <= 0) {
+                    game.attemptedConnection = true;
                     if (game.spinner != null) { game.spinner.dismiss(); game.spinner = null; }
                     game.streamRecovery.showReconnectDialog(
                             R.string.conn_terminated_title, game.getString(R.string.stream_recovery_exhausted));

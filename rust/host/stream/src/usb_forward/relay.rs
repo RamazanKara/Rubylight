@@ -19,6 +19,9 @@ use tokio::{
 
 /// How long the driver may take to import the device, the client's answer included.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a stop while opening waits for an in-flight driver attach to finish after closing the
+/// loopback listener, so we learn any hub port it allocated before unplugging.
+const STOP_ATTACH_WAIT: Duration = Duration::from_secs(5);
 /// Transfers in flight on one device; a driver keeps a few per endpoint.
 const MAX_IN_FLIGHT: usize = 512;
 
@@ -50,7 +53,7 @@ impl UsbForwarding {
             }) => (driver, tcp_port, port),
             Ok(OpenOutcome::Stopped { tcp_port, port }) => {
                 if let Err(error) = unplug_blocking(vhci, port, tcp_port, busid).await {
-                    tracing::debug!(port = ?port, error = format!("{error:#}"), "USB detach after stop while opening");
+                    return self.stuck(&opened, port, tcp_port, error, Vec::new());
                 }
                 return self.finish(&opened, Vec::new());
             }
@@ -179,13 +182,13 @@ where
             .await
             .context("the driver's attach stopped")?
     });
-    let (imported, attached) = {
+    let mut stopped = false;
+    let (imported, mut attached) = {
         let mut import = std::pin::pin!(tokio::time::timeout(
             OPEN_TIMEOUT,
             import(vhci, listener, relay, tunnel, &opened.device)
         ));
         let (mut imported, mut attached) = (None, None);
-        let mut stopped = false;
         while imported.is_none() || attached.is_none() {
             tokio::select! {
                 () = opened.stop.notified() => {
@@ -204,12 +207,21 @@ where
                 }
             }
         }
-        if stopped {
-            let port = attached.and_then(Result::ok);
-            return Ok(OpenOutcome::Stopped { tcp_port, port });
-        }
-        (imported.unwrap(), attached.unwrap())
+        (imported, attached)
     };
+    if stopped {
+        // `import` (and its loopback listener) has been dropped above; drop any accepted driver
+        // socket too so an in-flight `vhci.attach()` unblocks and reports any allocated hub port.
+        drop(imported);
+        if attached.is_none() {
+            attached = tokio::time::timeout(STOP_ATTACH_WAIT, &mut attach)
+                .await
+                .ok();
+        }
+        let port = attached.and_then(Result::ok);
+        return Ok(OpenOutcome::Stopped { tcp_port, port });
+    }
+    let (imported, attached) = (imported.unwrap(), attached.unwrap());
     // The caller unplugs whatever the driver may hold once the attach started.
     let failed = |reason, error, port| OpenFailed {
         reason,

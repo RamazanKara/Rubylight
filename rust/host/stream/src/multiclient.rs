@@ -906,6 +906,40 @@ impl DeviceGuests {
         client.allows_host_control()
             || running_game(h).is_some_and(|(_, owner)| owner == device_uuid(&client.uuid))
     }
+
+    /// Ends every guest place and waiting join request of `device` (when the device is unpaired
+    /// or disabled).
+    pub fn remove_device(&self, h: &Host, device: &str) {
+        let device = device_uuid(device);
+        let removed = locked(&self.state).remove_device(device);
+        self.finish_removed(h, removed);
+    }
+
+    /// Ends every guest place and waiting join request (on unpair-all).
+    pub fn remove_all(&self, h: &Host) {
+        let removed = locked(&self.state).remove_all();
+        self.finish_removed(h, removed);
+    }
+
+    fn finish_removed(&self, h: &Host, removed: Vec<(u32, Option<String>)>) {
+        self.answered.notify_all();
+        if !removed.is_empty() {
+            let mut kbm = locked(&self.kbm);
+            for &(id, _) in &removed {
+                kbm.forget(id);
+            }
+            drop(kbm);
+            for (id, launch) in removed {
+                self.unplug_guest_pad(h, id);
+                if let Some(launch) = launch {
+                    end_stream(h, &launch, Ended::Revoked);
+                }
+            }
+            let still_streaming = locked(&self.state).streaming();
+            self.streaming.store(still_streaming, Ordering::Release);
+        }
+        self.wake_sweeper();
+    }
 }
 
 mod view;

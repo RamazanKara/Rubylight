@@ -571,27 +571,36 @@ fn wireless_unknown_link_ceiling_caps_without_exceeding_route() {
 }
 
 #[test]
-fn pacer_scales_send_slack_to_preserve_half_interval_for_sub_500us_batches() {
+fn sub_500us_high_bitrate_batches_keep_full_pace_across_500us_timer_wakes() {
+    // Regression test for Rubylight #211: on 2.5GbE PyroWave (2.375 Gbps pace),
+    // a 7x8 KiB segmented batch (~57.6 KiB payload) has a ~194 µs wire interval.
+    // Windows high-res waitable timers wake on a ~500 µs floor, so clamping slack
+    // to interval/2 pushed `due` into the future on every batch and capped wire
+    // throughput at ~900 Mbps.
     let start = Instant::now();
     let mut pacer = Pacer::new(start);
-    // 1000 wire bytes (934 payload + 66 IPv4 overhead) at 32 Mbps = 250 µs wire interval.
-    let bps = 32_000_000;
-    let interval = Duration::from_micros(250);
-    let after_idle = start + Duration::from_millis(50);
-    pacer.sent(after_idle, 934, 1, false, bps);
-    assert_eq!(
-        pacer.due(),
-        after_idle + interval / 2,
-        "250 µs batch after idle gap must preserve at least half its wire interval (125 µs)"
+    let bps = 2_375_000_000;
+    let payload = 7 * 8224;
+    let packets = 7;
+    let timer_quantum = Duration::from_micros(500);
+    let lead = Duration::from_micros(300);
+    let mut now = start;
+    // Simulate one ~1.38 MB 4K120 PyroWave frame (24 batches).
+    for _ in 0..24 {
+        let due = pacer.due();
+        if due > now && due.saturating_duration_since(now) > lead {
+            now += timer_quantum;
+        }
+        now += Duration::from_micros(25);
+        pacer.sent(now, payload, packets, false, bps);
+    }
+    let elapsed = now.duration_since(start);
+    assert!(
+        elapsed < Duration::from_millis(6),
+        "24x57.6 KiB batches at 2.375 Gbps took {elapsed:?} (expected ~4.7 ms, not ~12 ms)"
     );
-
-    // 2000 wire bytes at 32 Mbps = 500 µs wire interval -> slack capped at 250 µs (interval / 2).
-    let after_stall = after_idle + Duration::from_millis(10);
-    let interval_500 = Duration::from_micros(500);
-    pacer.sent(after_stall, 2 * 934, 2, false, bps);
-    assert_eq!(
-        pacer.due(),
-        after_stall + interval_500 / 2,
-        "500 µs batch after stall must preserve 250 µs instead of collapsing to 0 µs"
-    );
+    // An idle gap still grants no unbounded catch-up credit: `due` resets to `completed`.
+    let after_idle = now + Duration::from_millis(50);
+    pacer.sent(after_idle, payload, packets, false, bps);
+    assert_eq!(pacer.due(), after_idle);
 }

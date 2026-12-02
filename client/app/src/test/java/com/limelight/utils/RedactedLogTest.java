@@ -36,6 +36,20 @@ public class RedactedLogTest {
     }
 
     @Test
+    public void compositorKeepaliveAndDolbyVisionDiagnosticsSurviveReportFiltering() {
+        RedactedLog log = new RedactedLog();
+        log.add("INFO", "Compositor keepalive started: view_black (100 ms)");
+        log.add("INFO", "CompositorWatch: steady upstream with post-handoff judder (bad=25%); sending 500ms compositor pulse");
+        log.add("INFO", "Dolby Vision decoder c2.dolby.vision.decoder lacks profile 10");
+        for (int i = 0; i < 500; i++) log.add("INFO", "frame 12345 queued");
+        String snapshot = log.snapshot();
+        assertTrue(snapshot.contains("Compositor keepalive started: view_black (100 ms)"));
+        assertTrue(snapshot.contains("CompositorWatch: steady upstream with post-handoff judder"));
+        assertTrue(snapshot.contains("Dolby Vision decoder c2.dolby.vision.decoder lacks profile 10"));
+        assertEquals(3, snapshot.split("\n").length);
+    }
+
+    @Test
     public void keepsControllerSetupAndFirstFeedbackWithoutHighRateInputNoise() {
         RedactedLog log = new RedactedLog();
         log.add("INFO", "DualSense USB waveform backend ready");

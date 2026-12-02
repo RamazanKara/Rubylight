@@ -460,4 +460,52 @@ public class SteamControllerBleDriverTest {
         assertEquals("gatt.disconnect() must be called at most once", 1, FakeBluetoothGatt.disconnects.get());
         assertEquals("gatt.close() must be called at most once", 1, FakeBluetoothGatt.closes.get());
     }
+
+    @Test
+    public void stopRestoresDefaultSettingsMappingsLizardModeAndWatchdogBeforeClosingGatt() {
+        RecordingListener listener = new RecordingListener();
+        SteamControllerBleDriver driver = new SteamControllerBleDriver(0x5C04, listener, null, null, true);
+        BluetoothGatt gatt = Shadow.newInstanceOf(BluetoothGatt.class);
+        BluetoothGattCharacteristic featureChar = new BluetoothGattCharacteristic(
+                UUID.fromString("100f6c34-1735-4313-b402-38567131e5f3"),
+                BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_READ,
+                BluetoothGattCharacteristic.PERMISSION_WRITE);
+        ReflectionHelpers.setField(driver, "gatt", gatt);
+        ReflectionHelpers.setField(driver, "writeChar", featureChar);
+
+        // Simulate a keep-alive write already in flight when stop() is called.
+        byte[] keepAlive = SteamControllerBleDriver.buildLinkSettingsCommand(true, true);
+        assertEquals(0, keepAlive[3]); // lizard off while active
+        assertEquals(0, keepAlive[9]); // watchdog off while active
+        driver.enqueueWrite(keepAlive);
+        assertEquals(1, FakeBluetoothGatt.writtenValues.size());
+
+        driver.stop();
+        // GATT must remain open until all three restore writes finish.
+        assertEquals(0, FakeBluetoothGatt.closes.get());
+
+        // Complete the in-flight keep-alive; restore sequence must flush in exact order.
+        driver.gattCallback.onCharacteristicWrite(gatt, featureChar, BluetoothGatt.GATT_SUCCESS);
+        assertEquals(2, FakeBluetoothGatt.writtenValues.size());
+        assertArrayEquals(new byte[] {SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, 0},
+                FakeBluetoothGatt.writtenValues.get(1));
+
+        driver.gattCallback.onCharacteristicWrite(gatt, featureChar, BluetoothGatt.GATT_SUCCESS);
+        assertEquals(3, FakeBluetoothGatt.writtenValues.size());
+        assertArrayEquals(new byte[] {SteamController2026Driver.CMD_SET_DEFAULT_DIGITAL_MAPPINGS, 0},
+                FakeBluetoothGatt.writtenValues.get(2));
+
+        driver.gattCallback.onCharacteristicWrite(gatt, featureChar, BluetoothGatt.GATT_SUCCESS);
+        assertEquals(4, FakeBluetoothGatt.writtenValues.size());
+        byte[] restoreCmd = SteamControllerBleDriver.buildLinkSettingsCommand(false, false);
+        assertEquals(1, restoreCmd[3]); // lizard on on stop
+        assertEquals(1, restoreCmd[9]); // watchdog re-enabled on stop
+        assertArrayEquals(restoreCmd, FakeBluetoothGatt.writtenValues.get(3));
+        assertEquals(0, FakeBluetoothGatt.closes.get());
+
+        // Completing the final restore write disconnects and closes GATT cleanly.
+        driver.gattCallback.onCharacteristicWrite(gatt, featureChar, BluetoothGatt.GATT_SUCCESS);
+        assertEquals(1, FakeBluetoothGatt.disconnects.get());
+        assertEquals(1, FakeBluetoothGatt.closes.get());
+    }
 }

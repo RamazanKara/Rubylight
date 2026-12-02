@@ -37,6 +37,10 @@ on:
         description: Only check the service account's access; upload nothing
         type: boolean
         default: false
+      sync_listing:
+        description: Sync store listing text and images from fastlane/metadata/android; upload no bundle
+        type: boolean
+        default: false
       track:
         description: Track (empty uses the PLAY_TRACK variable or production)
         required: false
@@ -72,15 +76,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.key.outputs.ok == 'true'
         with:
-          ref: ${{ inputs.check_only && github.sha || env.TAG }}
+          ref: ${{ (inputs.check_only || inputs.sync_listing) && github.sha || env.TAG }}
           persist-credentials: false
       - name: Check access only
         if: steps.key.outputs.ok == 'true' && inputs.check_only
         run: |
           python3 -m pip install --quiet --disable-pip-version-check google-api-python-client==2.169.0 google-auth==2.40.1
           python3 scripts/play_upload.py --check
+      - name: Sync store listing
+        if: steps.key.outputs.ok == 'true' && !inputs.check_only && inputs.sync_listing
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check google-api-python-client==2.169.0 google-auth==2.40.1
+          python3 scripts/test_play_upload.py
+          python3 scripts/play_upload.py --sync-listing --metadata fastlane/metadata/android
       - name: Fetch the release files
-        if: steps.key.outputs.ok == 'true' && !inputs.check_only
+        if: steps.key.outputs.ok == 'true' && !inputs.check_only && !inputs.sync_listing
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -96,7 +107,7 @@ jobs:
           echo "MAPPING=$mapping" >> "$GITHUB_ENV"
           ls -l "$RUNNER_TEMP/play"
       - name: Upload to Google Play
-        if: steps.key.outputs.ok == 'true' && !inputs.check_only
+        if: steps.key.outputs.ok == 'true' && !inputs.check_only && !inputs.sync_listing
         run: |
           set -euo pipefail
           python3 -m pip install --quiet --disable-pip-version-check google-api-python-client==2.169.0 google-auth==2.40.1

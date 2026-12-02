@@ -40,6 +40,7 @@ pub(super) struct VtDirect {
     in_flight: Arc<Mutex<VecDeque<(u64, VtInFlight)>>>,
     next_seq: u64,
     last_decoded_count: u64,
+    last_dropped_count: u64,
     stall_since_us: Option<u64>,
 }
 
@@ -55,6 +56,7 @@ impl VtDirect {
             in_flight: Arc::new(Mutex::new(VecDeque::with_capacity(IN_FLIGHT_LIMIT))),
             next_seq: 0,
             last_decoded_count,
+            last_dropped_count: 0,
             stall_since_us: None,
         }
     }
@@ -69,6 +71,7 @@ impl VtDirect {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        self.last_dropped_count = 0;
         self.stall_since_us = None;
     }
 
@@ -80,6 +83,13 @@ impl VtDirect {
         if decoded_now != self.last_decoded_count {
             self.last_decoded_count = decoded_now;
             self.stall_since_us = None;
+        }
+        if let Some(session) = &self.session {
+            let dropped_now = session.dropped_frames();
+            if dropped_now != self.last_dropped_count {
+                self.last_dropped_count = dropped_now;
+                self.stall_since_us = None;
+            }
         }
 
         let new_key = parameter_set_key(self.codec, frame.data());
@@ -96,6 +106,9 @@ impl VtDirect {
                 eprintln!(
                     "nightjar: direct VideoToolbox decode error ({err}); recovering on incoming key frame"
                 );
+                // Give the incoming recovery keyframe a fresh stall window instead of timing out
+                // before it is submitted.
+                self.stall_since_us = None;
             } else {
                 eprintln!(
                     "nightjar: direct VideoToolbox decode error ({err}); asking for a key frame"

@@ -191,21 +191,34 @@ final class GamePhysicalTouchpad {
                 nativeYLenMm = 0;
             }
         }
+        boolean swapAxis = game.prefConfig.trackpadSwapAxis;
+        boolean invertX = game.prefConfig.trackpadSensitivityX < 0;
+        boolean invertY = game.prefConfig.trackpadSensitivityY < 0;
         int count = 0;
         for (int i = 0; i < pointers; i++) {
             if (i == lifted) {
                 continue;
             }
             ids[count] = event.getPointerId(i);
-            xs[count] = TouchpadSurface.unit(event.getX(i), nativeXMin, nativeXMax);
-            ys[count] = TouchpadSurface.unit(event.getY(i), nativeYMin, nativeYMax);
+            float u = TouchpadSurface.unit(event.getX(i), nativeXMin, nativeXMax);
+            float v = TouchpadSurface.unit(event.getY(i), nativeYMin, nativeYMax);
+            if (swapAxis) {
+                float tmp = u;
+                u = v;
+                v = tmp;
+            }
+            if (invertX) u = 1f - u;
+            if (invertY) v = 1f - v;
+            xs[count] = u;
+            ys[count] = v;
             pressures[count] = Math.max(0f, Math.min(1f, event.getPressure(i)));
             count++;
         }
         boolean button = (event.getButtonState() & MotionEvent.BUTTON_PRIMARY) != 0;
         nativeTouchpadHeld = count > 0 || button;
         game.conn.sendTouchpadFrame(deviceId, ids, xs, ys, pressures, count, button,
-                nativeXLenMm, nativeYLenMm);
+                swapAxis ? nativeYLenMm : nativeXLenMm,
+                swapAxis ? nativeXLenMm : nativeYLenMm);
     }
 
     private boolean handleTouchpadTouch(MotionEvent event) {

@@ -353,3 +353,54 @@ fn repair_advances_next_past_sole_surviving_anchor() {
     assert_eq!(references.slots[3], Some(12));
     assert_eq!(references.slots[1], Some(24));
 }
+#[test]
+fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
+    // Disabled LTR and explicit-counter codecs (H.264/AV1) never force rollover.
+    for mut references in [
+        References::new(0, Counter::PictureOrder),
+        References::new(4, Counter::Explicit),
+    ] {
+        let idr = references.plan(1, true);
+        references.accepted(1, &idr);
+        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES + 10_000));
+    }
+
+    // Before any IDR is accepted, no rollover is requested.
+    let mut references = References::new(4, Counter::PictureOrder);
+    assert!(!references.needs_idr_rollover(1));
+    assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES + 10));
+
+    // After IDR at frame 1, rollover fires at frame 1 + HEVC_POC_ROLLOVER_FRAMES (well before 2^15).
+    const {
+        assert!(HEVC_POC_ROLLOVER_FRAMES < (1 << 15));
+    }
+    let idr = references.plan(1, true);
+    references.accepted(1, &idr);
+    assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES));
+    assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+
+    // Even if an LTR invalidation is pending right at the rollover boundary,
+    // forcing the IDR clears it and resets the counter for the next window.
+    let pre = references.plan(HEVC_POC_ROLLOVER_FRAMES, false);
+    references.accepted(HEVC_POC_ROLLOVER_FRAMES, &pre);
+    assert!(references.invalidate(HEVC_POC_ROLLOVER_FRAMES, HEVC_POC_ROLLOVER_FRAMES));
+    assert!(references.invalidation_pending());
+    assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+
+    let rollover_frame = 1 + HEVC_POC_ROLLOVER_FRAMES;
+    let rollover = references.plan(rollover_frame, true);
+    assert_eq!(
+        (
+            rollover.mark,
+            rollover.reference,
+            rollover.after_invalidation
+        ),
+        (Some(0), None, false)
+    );
+    references.accepted(rollover_frame, &rollover);
+    assert!(!references.invalidation_pending());
+    assert!(!references.needs_idr_rollover(rollover_frame + 1));
+    assert!(!references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES - 1));
+    assert!(references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES));
+}

@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Impossible de lire sur les haut-parleurs du PC pendant le stream (appareil occupé ou déconnecté). Les casques et appareils distants continuent normalement.</string>
     <string name="party_audio_bt_a2dp_notice">Le micro intégré est utilisé pour conserver la stéréo sur le casque Bluetooth.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zone morte extérieure du stick</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Atteint 100 % d’amplitude du stick avant le bord extérieur. Augmentez uniquement si un stick usé n’atteint plus la vitesse maximale.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Atteint 100 % d’amplitude du stick avant le bord extérieur. Augmentez uniquement si un stick usé n’atteint plus la vitesse maximale.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gâchette %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Curseur de souris local</string>
     <string name="summary_checkbox_local_mouse_cursor">Dessine le curseur de souris ou pavé tactile localement à la fréquence de l’écran sans latence. Les jeux qui masquent le curseur reçoivent toujours les mouvements bruts.</string>

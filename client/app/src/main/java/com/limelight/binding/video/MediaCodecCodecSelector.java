@@ -443,8 +443,17 @@ final class MediaCodecCodecSelector {
 
     int probePacked444Modes(int formats, int width, int height, int fps) {
         r.packedTenBitIssue = null;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || r.prefs.useTextureView) return 0;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            LimeLog.info("Packed 4:4:4 skipped: requires Android 10+");
+            return 0;
+        }
+        if (r.prefs.useTextureView) {
+            LimeLog.info("Packed 4:4:4 skipped: disabled when TextureView is enabled");
+            return 0;
+        }
         Packed444 geometry = new Packed444(1, width, height, 0, 0);
+        int packedW = geometry.paddedWidth;
+        int packedH = geometry.paddedHeight * 2;
         int modes = 0;
         MediaCodecInfo[] decoders = {r.hevcDecoder, r.av1Decoder};
         String[] codecs = {"hevc", "av1"};
@@ -457,7 +466,18 @@ final class MediaCodecCodecSelector {
             if (decoder == null || !decoder.isHardwareAccelerated() || decoder.isSoftwareOnly()) continue;
             try {
                 MediaCodecInfo.VideoCapabilities caps = decoder.getCapabilitiesForType(mimes[codec]).getVideoCapabilities();
-                if (!caps.areSizeAndRateSupported(geometry.paddedWidth, geometry.paddedHeight * 2, fps)) continue;
+                if (!caps.isSizeSupported(packedW, packedH)) {
+                    LimeLog.warning("Packed 4:4:4 skipped for " + decoder.getName() + ": " +
+                            packedW + "x" + packedH + " is outside decoder size limits");
+                    continue;
+                }
+                if (!caps.areSizeAndRateSupported(packedW, packedH, fps)) {
+                    // Android XML blocks-per-second caps are often lower than real hardware decode
+                    // throughput (nightjar#253: 3200x2880@120 on Snapdragon 8 Gen 2). Probe anyway;
+                    // PackedFallback reconnects cleanly if configure or runtime decode rejects it.
+                    LimeLog.info("Packed 4:4:4 " + decoder.getName() + " declared frame rate below " +
+                            packedW + "x" + packedH + "@" + fps + " fps; probing anyway");
+                }
                 for (int depth = 0; depth < 2; depth++) {
                     int bit = codec * 2 + depth;
                     if ((formats & formatBits[bit]) == 0) continue;
@@ -481,6 +501,8 @@ final class MediaCodecCodecSelector {
                     if (outcome == PackedFallback.Outcome.PASS) {
                         modes |= 1 << bit;
                     } else {
+                        LimeLog.warning("Packed 4:4:4 sampling probe " + outcome + " for " +
+                                decoderName + (tenBit ? " 10-bit" : " 8-bit"));
                         if (depth == 1) r.packedTenBitIssue = MediaCodecDecoderRenderer.ISSUE_TEN_BIT_SAMPLING;
                         if (outcome == PackedFallback.Outcome.TIMEOUT) {
                             break;

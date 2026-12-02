@@ -425,18 +425,28 @@ impl Guests {
     /// disconnected, also after it expired. False when there was no such invite and nobody
     /// watches with it.
     pub fn revoke(&self, id: &str) -> bool {
-        let mut inner = self.inner.lock().unwrap();
-        let mut found = inner.invites.revoke(id);
-        inner.addresses.remove(id);
-        // Its guests are told to leave; until they have, their media still needs the ports.
-        if !inner.joined.values().any(|j| j.link.id == id) && inner.internet.remove(id) {
+        let (found, notify) = {
+            let mut inner = self.inner.lock().unwrap();
+            let before_open = self.net.open();
+            let before_internet = self.net.internet_wanted();
+            let mut found = inner.invites.revoke(id);
+            inner.addresses.remove(id);
+            // Its guests are told to leave; until they have, their media still needs the ports.
+            if !inner.joined.values().any(|j| j.link.id == id) {
+                inner.internet.remove(id);
+            }
+            for joined in inner.joined.values().filter(|j| j.link.id == id) {
+                let _ = joined.leave.send(Leave::Revoked);
+                found = true;
+            }
+            self.sync_network(&mut inner);
+            let notify =
+                self.net.open() != before_open || self.net.internet_wanted() != before_internet;
+            (found, notify)
+        };
+        if notify {
             self.net.notify_mapping_changed();
         }
-        for joined in inner.joined.values().filter(|j| j.link.id == id) {
-            let _ = joined.leave.send(Leave::Revoked);
-            found = true;
-        }
-        self.sync_network(&mut inner);
         found
     }
 
@@ -547,15 +557,20 @@ impl Guests {
 
     /// A guest's stream ended, however it did.
     pub fn left(&self, id: u64) {
-        let mut inner = self.inner.lock().unwrap();
-        if inner.joined.remove(&id).is_some() {
-            let before = inner.internet.len();
-            inner.prune(unix_now());
-            self.sync_network(&mut inner);
-            if inner.internet.len() < before {
-                drop(inner);
-                self.net.notify_mapping_changed();
+        let notify = {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.joined.remove(&id).is_some() {
+                let before_open = self.net.open();
+                let before_internet = self.net.internet_wanted();
+                inner.prune(unix_now());
+                self.sync_network(&mut inner);
+                self.net.open() != before_open || self.net.internet_wanted() != before_internet
+            } else {
+                false
             }
+        };
+        if notify {
+            self.net.notify_mapping_changed();
         }
     }
 

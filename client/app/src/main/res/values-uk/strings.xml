@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Не вдалося відтворити на динаміках ПК під час трансляції (пристрій зайнятий або від’єднаний). Навушники та віддалені пристрої працюють як зазвичай.</string>
     <string name="party_audio_bt_a2dp_notice">Використовується вбудований мікрофон, щоб Bluetooth-навушники залишалися у стереорежимі.</string>
     <string name="title_seekbar_stick_outer_deadzone">Зовнішня мертва зона стіка</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Досягає 100% відхилення стіка ще до краю. Збільшуйте, лише якщо зношений стік не доходить до максимуму.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Досягає 100% відхилення стіка ще до краю. Збільшуйте, лише якщо зношений стік не доходить до максимуму.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Зовн. %2$d%% · Курок %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Локальний курсор миші</string>
     <string name="summary_checkbox_local_mouse_cursor">Малювати курсор миші або тачпада локально з частотою екрана для нульової затримки. Ігри, що ховають курсор, усе одно отримують сирий рух.</string>

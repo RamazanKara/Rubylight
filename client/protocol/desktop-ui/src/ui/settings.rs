@@ -437,6 +437,10 @@ impl Launcher {
     /// past the chips to the search or the chrome. Down from a chip goes to the first row, and Up
     /// from the rows that passed over the chips goes to the open section's chip.
     fn chips_to_rows(&mut self, ui: &Ui, rows: Rect, chips: &[Id], entries: &[(&'static str, Id)]) {
+        if egui::Popup::is_any_open(ui.ctx()) {
+            self.settings_view.vertical_from = None;
+            return;
+        }
         let focused = ui.memory(|m| m.focused());
         let rect = |id: Id| ui.ctx().read_response(id).map(|r| r.rect);
         if let Some((from, down)) = self.settings_view.vertical_from.take() {
@@ -558,6 +562,10 @@ impl Launcher {
     /// control with another left of it in its row (its Reset) still goes there, and a slider or a
     /// number field keeps the key for itself.
     fn left_to_sections(&mut self, ui: &Ui, rows: Rect, entries: &[(&'static str, Id)]) {
+        if egui::Popup::is_any_open(ui.ctx()) {
+            self.settings_view.left_from = None;
+            return;
+        }
         let focused = ui.memory(|m| m.focused());
         let rect = |id: Id| ui.ctx().read_response(id).map(|r| r.rect);
         let in_rows = |id: Id| rect(id).is_some_and(|r| rows.contains(r.center()));
@@ -565,12 +573,15 @@ impl Launcher {
             let open = entries.iter().find(|&&(name, _)| name == self.settings_view.section);
             // In the same row: beside the control focus left, not above or below it.
             let same_row = |id: Id| in_rows(id) && rect(id).is_some_and(|r| r.top() < from_rect.bottom() && from_rect.top() < r.bottom());
-            let strayed = focused.is_some_and(|id| id != from && !same_row(id) && open.is_none_or(|&(_, entry)| entry != id));
+            let strayed = focused.is_some_and(|id| {
+                (id == from || !same_row(id)) && open.is_none_or(|&(_, entry)| entry != id)
+            });
             if let (true, Some(&(_, entry))) = (strayed, open) {
                 ui.memory_mut(|m| m.request_focus(entry));
                 ui.ctx().request_repaint();
             }
         }
+        // Only track unconsumed Left keys: sliders and text fields consume Left for themselves.
         let left = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::ArrowLeft, pressed: true, modifiers, .. } if !modifiers.any())));
         if let Some(from) = focused.filter(|&id| left && in_rows(id)) {
             self.settings_view.left_from = rect(from).map(|r| (from, r));

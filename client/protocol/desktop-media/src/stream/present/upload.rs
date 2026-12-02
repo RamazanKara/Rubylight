@@ -494,8 +494,10 @@ impl VideoTexture {
             self.pyrowave_stages.reset();
         }
         #[cfg(target_os = "macos")]
-        {
-            self.held_vt = None;
+        if self.held_vt.is_some() {
+            // Destroy `self.texture` before releasing the retained `CVPixelBuffer` backing its
+            // IOSurface so early failures in `upload_frame` never leave a dangling Metal texture.
+            self.destroy();
         }
         let info = source.frame().info();
         // Only a D3D11VA picture (below) is drawn by `stream::direct`.

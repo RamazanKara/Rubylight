@@ -677,6 +677,7 @@ pub mod offsets {
     pub const H264_MAX_REF_FRAMES: usize = CFG_CODEC_CONFIG + 60;
     pub const H264_SLICE_MODE: usize = CFG_CODEC_CONFIG + 64;
     pub const H264_SLICE_MODE_DATA: usize = CFG_CODEC_CONFIG + 68;
+    pub const H264_VUI: usize = CFG_CODEC_CONFIG + 72;
     pub const H264_LTR_NUM_FRAMES: usize = CFG_CODEC_CONFIG + 184;
     pub const H264_CHROMA_FORMAT_IDC: usize = CFG_CODEC_CONFIG + 192;
     pub const H264_OUTPUT_BIT_DEPTH: usize = CFG_CODEC_CONFIG + 212;
@@ -690,8 +691,20 @@ pub mod offsets {
     pub const HEVC_LTR_NUM_FRAMES: usize = CFG_CODEC_CONFIG + 36;
     pub const HEVC_SLICE_MODE: usize = CFG_CODEC_CONFIG + 52;
     pub const HEVC_SLICE_MODE_DATA: usize = CFG_CODEC_CONFIG + 56;
+    pub const HEVC_VUI: usize = CFG_CODEC_CONFIG + 64;
     pub const HEVC_OUTPUT_BIT_DEPTH: usize = CFG_CODEC_CONFIG + 200;
     pub const HEVC_INPUT_BIT_DEPTH: usize = CFG_CODEC_CONFIG + 204;
+
+    /// Byte offsets within `NV_ENC_CONFIG_H264_VUI_PARAMETERS` (shared with HEVC VUI).
+    pub const VUI_VIDEO_SIGNAL_TYPE_PRESENT: usize = 8;
+    pub const VUI_VIDEO_FORMAT: usize = 12;
+    pub const VUI_VIDEO_FULL_RANGE: usize = 16;
+    pub const VUI_COLOUR_DESCRIPTION_PRESENT: usize = 20;
+    pub const VUI_COLOUR_PRIMARIES: usize = 24;
+    pub const VUI_TRANSFER_CHARACTERISTICS: usize = 28;
+    pub const VUI_COLOUR_MATRIX: usize = 32;
+    pub const VUI_CHROMA_SAMPLE_LOCATION_FLAG: usize = 36;
+    pub const VUI_BITSTREAM_RESTRICTION_FLAG: usize = 48;
 
     pub const AV1_BITFIELD1: usize = CFG_CODEC_CONFIG + 16;
     pub const AV1_CHROMA_FORMAT_IDC_BIT: u32 = 7;

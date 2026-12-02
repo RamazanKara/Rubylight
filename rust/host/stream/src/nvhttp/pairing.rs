@@ -436,6 +436,7 @@ fn finish_invite(
             tracing::error!(error = %format!("{error:#}"), "an invited device could not be saved");
             error.context(crate::pairing_approvals::NotSaved)
         })?;
+    let mut applied_invite = existing.is_none();
     if existing.is_some() {
         let mut next = state.clone();
         if let Some(client) = next.clients.iter_mut().find(|c| c.uuid == uuid)
@@ -443,7 +444,19 @@ fn finish_invite(
         {
             next.save(&h.paired_path)?;
             *state = next;
+            applied_invite = true;
         }
+    }
+    if !applied_invite {
+        // An already-paired full client keeps its own pairing without burning a single-use invite.
+        drop(state);
+        tracing::info!(
+            client = %p.name,
+            invite,
+            %peer,
+            "already-paired device redeemed an invite; keeping existing pairing and leaving invite unspent"
+        );
+        return Ok(vec![("paired".into(), "1".into())]);
     }
     // Spent only now: a device that could not be saved leaves the link usable. `paired` is still
     // held, so no other pairing took it meanwhile; one taken back or ended in between pairs
@@ -490,6 +503,7 @@ pub(super) async fn unpair(
         return xml(500, &[("unpaired", "0".into())], Some(e.to_string()));
     }
     end_device(&h, device);
+    h.notify_webrtc_clients_changed();
     release_device(&h, device);
     xml(200, &[("unpaired", "1".into())], None)
 }

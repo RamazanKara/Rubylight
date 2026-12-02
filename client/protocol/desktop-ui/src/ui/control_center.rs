@@ -135,11 +135,14 @@ pub struct State {
     on_tabs: bool,
     /// A bumper (`LB`/`RB`) or trigger (`LT`/`RT`) requested stepping forward (`true`) or back.
     step: Option<bool>,
+    /// Horizontal arrow started from this page widget; keep it inside the page if focus strays
+    /// into the footer on an odd-card row.
+    horiz_from: Option<Id>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { tab: DrawerTab::Quick, focus: None, open: false, on_tabs: false, step: None }
+        Self { tab: DrawerTab::Quick, focus: None, open: false, on_tabs: false, step: None, horiz_from: None }
     }
 }
 
@@ -149,6 +152,7 @@ impl State {
         self.open = false;
         self.on_tabs = false;
         self.step = None;
+        self.horiz_from = None;
     }
 
     pub fn is_open(&self) -> bool {
@@ -386,7 +390,7 @@ fn tab_widths(measured: &[f32], avail: f32) -> Vec<f32> {
 }
 
 /// 4-pill top tab bar (`Quick` | `Picture` | `Audio` | `Controls & PC`) directly under the header.
-fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>, bar: Rect) {
+fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>, bar: Rect, allow_focus: bool) {
     let ctx = ui.ctx().clone();
     let (ink, quiet) = inks();
     let high = crate::theme::high_contrast();
@@ -444,7 +448,7 @@ fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>
 
         let selected = tab == state.tab;
         let label = tab.label();
-        let sense = if frame.sub_page { Sense::hover() } else { Sense::click() };
+        let sense = if !frame.sub_page && allow_focus { Sense::click() } else { Sense::hover() };
         let mut response = ui.interact(pill, tab_id(tab), sense);
         if response.clicked() && !selected {
             state.tab = tab;
@@ -529,8 +533,25 @@ pub fn show(
         }
     }
     let active_tab = state.tab;
+    let horiz_key = !frame.sub_page
+        && ctx.input(|i| {
+            !i.pointer.any_pressed()
+                && !i.pointer.any_released()
+                && i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key {
+                            key: Key::ArrowLeft | Key::ArrowRight,
+                            pressed: true,
+                            modifiers,
+                            ..
+                        } if !modifiers.any()
+                    )
+                })
+        });
     let mut shown = Shown::default();
     let mut footer_area = Rect::NOTHING;
+    let mut page_area = Rect::NOTHING;
     egui::Area::new(Id::unique("control-center"))
         .order(Order::Middle)
         .fixed_pos(screen.min)
@@ -560,6 +581,16 @@ pub fn show(
                 pos2(g.content.left() - ring, tabs_rect.bottom() + 12.0 - ring),
                 pos2(g.content.right() + ring, footer_rect.top() - 10.0),
             );
+            page_area = page_rect;
+
+            if let Some(from) = state.horiz_from.take()
+                && let Some(focused) = ctx.memory(|m| m.focused())
+                && focused != from
+                && ctx.read_response(focused).is_some_and(|r| footer_rect.intersects(r.rect))
+            {
+                ctx.memory_mut(|m| m.request_focus(from));
+                ctx.request_repaint();
+            }
 
             // Paint the page before the tab bar so the first card claims default focus on open.
             if page_rect.height() > 8.0 {
@@ -583,8 +614,20 @@ pub fn show(
                 ctx.data_mut(|d| d.insert_temp(footer_id, used));
                 ctx.request_repaint();
             }
-            tab_bar(ui, state, &available, frame, tabs_rect);
+            // Keep Left/Right inside the page cards from jumping diagonally up into the tab pills
+            // (nightjar#256: on 960x540 TV viewports, the Audio tab pill scores closer than Card 1).
+            let allow_tab_focus = state.on_tabs || !horiz_key;
+            tab_bar(ui, state, &available, frame, tabs_rect, allow_tab_focus);
         });
+
+    if horiz_key
+        && !state.on_tabs
+        && let Some(id) = ctx.memory(|m| m.focused())
+        && ctx.read_response(id).is_some_and(|r| page_area.contains(r.rect.center()))
+    {
+        state.horiz_from = Some(id);
+        ctx.request_repaint();
+    }
 
     if !frame.sub_page && let Some(id) = ctx.memory(|m| m.focused()) {
         let leaving = ctx.read_response(id).is_some_and(|r| footer_area.intersects(r.rect));

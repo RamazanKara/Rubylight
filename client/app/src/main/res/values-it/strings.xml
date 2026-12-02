@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Impossibile riprodurre sugli altoparlanti del PC durante lo stream (dispositivo occupato o scollegato). Cuffie e dispositivi remoti continuano normalmente.</string>
     <string name="party_audio_bt_a2dp_notice">Microfono integrato in uso per mantenere le cuffie Bluetooth in stereo.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zona morta esterna dello stick</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Raggiunge il 100% di corsa dello stick prima del bordo esterno. Aumenta solo se uno stick usurato non raggiunge la velocità massima.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Raggiunge il 100% di corsa dello stick prima del bordo esterno. Aumenta solo se uno stick usurato non raggiunge la velocità massima.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Est. %2$d%% · Grilletto %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Cursore mouse locale</string>
     <string name="summary_checkbox_local_mouse_cursor">Disegna il cursore di mouse o touchpad localmente alla frequenza dello schermo senza ritardo. I giochi che nascondono il cursore ricevono comunque il movimento grezzo.</string>

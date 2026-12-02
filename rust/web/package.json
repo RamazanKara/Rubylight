@@ -1,7 +1,7 @@
 {
   "name": "butterpollo-web",
   "private": true,
-  "version": "7.1.0",
+  "version": "7.1.2",
   "type": "module",
   "description": "Rubylight administration console",
   "scripts": {

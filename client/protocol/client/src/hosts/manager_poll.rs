@@ -82,7 +82,7 @@ impl HostManager {
         else {
             return false;
         };
-        let (network_lock, initial_state, snap_before, last_internet_read_ms) = {
+        let network_lock = {
             let t = arc.lock().unwrap_or_else(|e| e.into_inner());
             if t.removal_tombstone {
                 return false;
@@ -90,16 +90,14 @@ impl HostManager {
             if !force && !t.poll_state.is_poll_due(self.now_ms(), false) {
                 return false;
             }
-            (
-                Arc::clone(&t.network_lock),
-                t.snapshot.state,
-                t.snapshot.clone(),
-                t.last_internet_read_ms,
-            )
+            Arc::clone(&t.network_lock)
         };
 
         let mut net_guard = Some(network_lock.lock().unwrap_or_else(|e| e.into_inner()));
         let epoch_before = self.inner.network_epoch.load(Ordering::Acquire);
+        if self.inner.resetting_network.load(Ordering::Acquire) > 0 {
+            return false;
+        }
         {
             let mut count = self
                 .inner
@@ -111,16 +109,27 @@ impl HostManager {
         let _active_guard = ActivePollGuard(&self.inner);
 
         let pass_cancel = PollCancel::new();
-        let displaced_cancel = {
+        let (initial_state, snap_before, last_internet_read_ms, displaced_cancel) = {
             let mut t = arc.lock().unwrap_or_else(|e| e.into_inner());
             let bg_stopped = bg_stop.is_some_and(|sig| {
                 *sig.0.lock().unwrap_or_else(|e| e.into_inner())
                     || !self.inner.polling_active.load(Ordering::Acquire)
             });
-            if t.removal_tombstone || bg_stopped || self.inner.shutdown_cancel.is_cancelled() {
+            if t.removal_tombstone
+                || bg_stopped
+                || self.inner.shutdown_cancel.is_cancelled()
+                || self.inner.resetting_network.load(Ordering::Acquire) > 0
+                || self.inner.network_epoch.load(Ordering::Acquire) != epoch_before
+            {
                 return false;
             }
-            t.active_cancel.replace(pass_cancel.clone())
+            let displaced = t.active_cancel.replace(pass_cancel.clone());
+            (
+                t.snapshot.state,
+                t.snapshot.clone(),
+                t.last_internet_read_ms,
+                displaced,
+            )
         };
         if let Some(prev) = displaced_cancel {
             prev.cancel();
@@ -129,6 +138,13 @@ impl HostManager {
             arc: Arc::clone(&arc),
             cancel: pass_cancel.clone(),
         };
+        // Re-check after registering `pass_cancel` so a concurrent `reset_network_state()` that
+        // already drained `active_cancel` cannot be stalled behind this poll.
+        if self.inner.resetting_network.load(Ordering::Acquire) > 0
+            || self.inner.network_epoch.load(Ordering::Acquire) != epoch_before
+        {
+            return false;
+        }
         let is_cancelled =
             || pass_cancel.is_cancelled() || self.inner.shutdown_cancel.is_cancelled();
 

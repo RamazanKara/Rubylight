@@ -582,6 +582,56 @@ impl Guests {
         &self.revoked
     }
 
+    /// Removes any guest places and denies any waiting join requests for `device` (when the
+    /// device is unpaired or disabled). Returns `(guest_id, launch)` pairs for removed guests.
+    pub fn remove_device(&mut self, device: &str) -> Vec<(u32, Option<String>)> {
+        let mut changed = false;
+        for req in &mut self.requests {
+            if req.device == device && req.answer.is_none() {
+                req.answer = Some(Answer::Denied);
+                changed = true;
+            }
+        }
+        let mut removed = Vec::new();
+        let mut kept = Vec::with_capacity(self.guests.len());
+        for guest in self.guests.drain(..) {
+            if guest.device == device {
+                removed.push((guest.id, guest.launch));
+                changed = true;
+            } else {
+                kept.push(guest);
+            }
+        }
+        self.guests = kept;
+        if changed {
+            self.changed();
+        }
+        removed
+    }
+
+    /// Removes all guest places and denies all waiting join requests (on unpair-all).
+    pub fn remove_all(&mut self) -> Vec<(u32, Option<String>)> {
+        let mut changed = false;
+        for req in &mut self.requests {
+            if req.answer.is_none() {
+                req.answer = Some(Answer::Denied);
+                changed = true;
+            }
+        }
+        let removed: Vec<_> = self
+            .guests
+            .drain(..)
+            .map(|guest| (guest.id, guest.launch))
+            .collect();
+        if !removed.is_empty() {
+            changed = true;
+        }
+        if changed {
+            self.changed();
+        }
+        removed
+    }
+
     /// Changes what guest `id` may do; its stream follows at once.
     pub fn set_permission(&mut self, id: u32, permission: Permission) -> bool {
         let Some(guest) = self.guests.iter_mut().find(|g| g.id == id) else {
@@ -744,5 +794,61 @@ mod owner_promotion_tests {
         assert_eq!(guests.owner(), Some("guest-b"));
         assert_eq!(guests.guests().len(), 1);
         assert_eq!(guests.guests()[0].device, "guest-c");
+    }
+
+    #[test]
+    fn remove_device_and_remove_all_clear_guests_and_deny_waiting_requests() {
+        let mut guests = Guests::default();
+        let now = 1_700_000_000;
+        let instant = Instant::now();
+        assert!(guests.follow_game(Some(("gen-1", "owner-a"))).is_empty());
+        let Admission::Granted { id: guest_b, .. } = guests.admit(
+            "guest-b",
+            "Guest B",
+            JoinPolicy::Allow,
+            Permission::Controller,
+            now,
+            instant,
+        ) else {
+            panic!("expected immediate grant");
+        };
+        assert!(guests.joined(guest_b, "launch-b"));
+        let Admission::Waiting { id: req_c } = guests.admit(
+            "guest-c",
+            "Guest C",
+            JoinPolicy::Ask,
+            Permission::View,
+            now,
+            instant,
+        ) else {
+            panic!("expected waiting request");
+        };
+        let Admission::Granted { id: guest_d, .. } = guests.admit(
+            "guest-d",
+            "Guest D",
+            JoinPolicy::Allow,
+            Permission::View,
+            now,
+            instant,
+        ) else {
+            panic!("expected immediate grant");
+        };
+        assert!(guests.joined(guest_d, "launch-d"));
+
+        let removed_b = guests.remove_device("guest-b");
+        assert_eq!(removed_b, vec![(guest_b, Some("launch-b".to_owned()))]);
+        assert!(guests.get(guest_b).is_none());
+
+        let removed_c = guests.remove_device("guest-c");
+        assert!(removed_c.is_empty());
+        assert_eq!(
+            guests.outcome(req_c, instant),
+            Admission::Refused(Refusal::Denied)
+        );
+
+        let removed_rest = guests.remove_all();
+        assert_eq!(removed_rest, vec![(guest_d, Some("launch-d".to_owned()))]);
+        assert!(guests.guests().is_empty());
+        assert_eq!(guests.waiting().count(), 0);
     }
 }

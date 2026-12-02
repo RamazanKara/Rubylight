@@ -126,7 +126,6 @@ impl Bridge {
         match event {
             TransportEvent::Connected => {
                 let _ = self.link.send(Link::Connected);
-                self.keyframe(IdrReason::Connected);
             }
             TransportEvent::Closed => {
                 let _ = self.link.send(Link::Closed);

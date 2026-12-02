@@ -528,15 +528,21 @@ fn launch_back_half(
     }
     // A co-op player's controller drives its slot's pad, never one of its own; a view-only
     // guest has none on the PC.
-    if let Some(value) = args.get("rlControllers")
+    let prepared_controllers = if let Some(value) = args.get("rlControllers")
         && launch.nucleus.is_none()
         && h.device_guests.gamepads_allowed(&launch)
-        && let Err(error) = crate::controller_sessions::prepare(h, &launch, value)
     {
-        let canceled = h.sessions.lock().unwrap().pending.remove(&id);
-        drop(canceled);
-        return Err(error);
-    }
+        match crate::controller_sessions::prepare(h, &launch, value) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                let canceled = h.sessions.lock().unwrap().pending.remove(&id);
+                drop(canceled);
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
     if let Some(session) = &session {
         session.app_starting();
     }
@@ -602,6 +608,9 @@ fn launch_back_half(
     }
     if let Some(vsync) = vsync {
         vsync.keep();
+    }
+    if let Some(controllers) = prepared_controllers {
+        controllers.keep();
     }
     drop(preparing);
     let mode = args.get("mode").map_or("", String::as_str);

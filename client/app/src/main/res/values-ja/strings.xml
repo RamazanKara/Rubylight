@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">ストリーミング中にPCスピーカーで再生できませんでした（デバイスが使用中または切断されています）。ヘッドホンとリモート端末は通常どおり再生されます。</string>
     <string name="party_audio_bt_a2dp_notice">Bluetoothヘッドホンのステレオ音質を保つため、端末の内蔵マイクを使用しています。</string>
     <string name="title_seekbar_stick_outer_deadzone">スティックの外側デッドゾーン</string>
-    <string name="summary_seekbar_stick_outer_deadzone">外周に当たる前にスティック入力を100%へ到達させます。摩耗したスティックが端まで届かない場合のみ上げてください。</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">外周に当たる前にスティック入力を100%へ到達させます。摩耗したスティックが端まで届かない場合のみ上げてください。</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外側 %2$d%% · トリガー %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">ローカルマウスカーソル</string>
     <string name="summary_checkbox_local_mouse_cursor">マウスやタッチパッドのカーソルを画面のリフレッシュレートでローカル描画し、遅延をなくします。カーソルを隠すゲームにも生データが届きます。</string>

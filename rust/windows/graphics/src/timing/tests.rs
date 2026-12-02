@@ -307,53 +307,32 @@ fn disable_power_throttling_falls_back_to_execution_speed_on_win10() {
 }
 
 #[test]
-fn effective_paced_lead_caps_at_half_remaining_and_wait_paced_decays_after_spike() -> Result<()> {
-    // A latched 1000 µs lead cannot swallow 250–520 µs high-refresh batch intervals.
-    assert_eq!(
-        effective_paced_lead(PACED_LEAD_MAX_US, Duration::from_micros(400)),
-        Duration::from_micros(200)
-    );
-    assert_eq!(
-        effective_paced_lead(PACED_LEAD_MAX_US, Duration::from_micros(250)),
-        Duration::from_micros(125)
-    );
-    assert_eq!(
-        effective_paced_lead(300, Duration::from_millis(2)),
-        Duration::from_micros(300)
-    );
-    assert_eq!(
-        effective_paced_lead(PACED_LEAD_MAX_US, Duration::from_millis(2)),
-        Duration::from_micros(u64::from(PACED_LEAD_MAX_US))
-    );
-
-    // Latch the timer's measured lead at PACED_LEAD_MAX_US (simulating an OS scheduling spike)
-    // and run short 400 µs paced waits: the timer must still sleep (not collapse to 0 µs)
-    // and its measured lead must decay rather than staying latched forever.
+fn wait_paced_skips_sub_lead_waits_and_decays_latched_lead_over_accumulated_deadlines() -> Result<()>
+{
+    // Regression test for Rubylight #211: sub-lead deadlines (~194 µs batches at 2.375 Gbps)
+    // must return immediately without arming Windows' ~500 µs waitable timer on every batch;
+    // once accumulated deadlines exceed the lead, the timer sleeps and decays a spiked lead.
     let timer = Timer::new()?;
     timer.1.store(PACED_LEAD_MAX_US, Ordering::Relaxed);
-    let mut waited_at_least_200us = false;
-    for _ in 0..8 {
-        let start = Instant::now();
-        timer.until_paced(start + Duration::from_micros(400));
-        if start.elapsed() >= Duration::from_micros(200) {
-            waited_at_least_200us = true;
+    let start = Instant::now();
+    let interval = Duration::from_micros(194);
+    let mut due = start;
+    for _ in 0..24 {
+        due += interval;
+        if due > Instant::now() {
+            timer.until_paced(due);
         }
     }
+    let elapsed = start.elapsed();
+    // 24 * 194 µs = 4.656 ms target; forcing a 500 µs kernel wait per batch took ~12 ms.
     assert!(
-        waited_at_least_200us,
-        "sub-millisecond wait_paced collapsed into an unpaced burst"
+        elapsed < Duration::from_millis(9),
+        "24x194 µs paced waits took {elapsed:?}; sub-lead waits should not sleep on every batch"
     );
-    // On a healthy machine lead decays below the 1000 µs cap; also confirm a single
-    // long-enough wait with small lateness drops the stored lead.
-    let timer2 = Timer::new()?;
-    timer2.1.store(PACED_LEAD_MAX_US, Ordering::Relaxed);
-    for _ in 0..10 {
-        timer2.until_paced(Instant::now() + Duration::from_millis(2));
-    }
     assert!(
-        timer2.1.load(Ordering::Relaxed) < PACED_LEAD_MAX_US,
-        "lead remained latched at {}",
-        timer2.1.load(Ordering::Relaxed)
+        timer.1.load(Ordering::Relaxed) < PACED_LEAD_MAX_US,
+        "latched lead did not decay once accumulated deadlines exceeded it: {}",
+        timer.1.load(Ordering::Relaxed)
     );
     Ok(())
 }

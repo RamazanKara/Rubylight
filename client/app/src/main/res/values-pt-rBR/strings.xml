@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Não foi possível reproduzir nos alto-falantes do PC durante a transmissão (dispositivo ocupado ou desconectado). Fones e dispositivos remotos continuam normalmente.</string>
     <string name="party_audio_bt_a2dp_notice">Usando o microfone integrado do dispositivo para manter os fones Bluetooth em estéreo.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zona morta externa do analógico</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Atinge 100% do analógico antes de encostar na borda externa. Aumente apenas se um analógico gasto não alcançar velocidade máxima na borda.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Atinge 100% do analógico antes de encostar na borda externa. Aumente apenas se um analógico gasto não alcançar velocidade máxima na borda.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gatilho %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Cursor de mouse local</string>
     <string name="summary_checkbox_local_mouse_cursor">Desenha o cursor do mouse ou touchpad localmente na taxa de atualização da tela para zero atraso. Jogos que ocultam o cursor ainda recebem movimento bruto.</string>

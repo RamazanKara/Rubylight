@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Не удалось вывести звук на динамики ПК во время трансляции (устройство занято или отключено). Наушники и удалённые устройства работают как обычно.</string>
     <string name="party_audio_bt_a2dp_notice">Используется встроенный микрофон, чтобы Bluetooth-наушники оставались в стереорежиме.</string>
     <string name="title_seekbar_stick_outer_deadzone">Внешняя мёртвая зона стика</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Достигает 100% отклонения стика раньше края. Увеличивайте, только если изношенный стик не доходит до максимума.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Достигает 100% отклонения стика раньше края. Увеличивайте, только если изношенный стик не доходит до максимума.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Внеш. %2$d%% · Курок %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Локальный курсор мыши</string>
     <string name="summary_checkbox_local_mouse_cursor">Отрисовывать курсор мыши или тачпада локально с частотой экрана для нулевой задержки. Игры, скрывающие курсор, всё равно получают сырое движение.</string>

@@ -41,7 +41,7 @@ use crate::keyboard::Keyboard;
 use crate::pads::{Action as PadAction, Pads};
 use crate::logf;
 use crate::sdl::{self, Event as SdlEvent, Sdl};
-use crate::settings::{StreamOptions, TV_DISPLAY};
+use crate::settings::StreamOptions;
 use crate::stream::{self, LaunchIntent, Running};
 
 /// Maximum number of ready box-art GPU textures retained in VRAM on the TV before LRU eviction.
@@ -303,7 +303,15 @@ impl<'a> App<'a> {
             settings.ui_zoom = crate::settings::tv_zoom_percent();
             let _ = store.save_settings(&settings);
         }
-        let mut launcher = Launcher::new(settings, store.profiles(), store.shortcuts(), TV_DISPLAY);
+        let display = sdl.tv_display();
+        logf!(
+            "TV panel: {}x{} @ {:.0} Hz (reported: {})",
+            display.width,
+            display.height,
+            display.refresh_hz,
+            display.refresh_reported
+        );
+        let mut launcher = Launcher::new(settings, store.profiles(), store.shortcuts(), display);
         // Settings leaves out what only the desktop app does with a stream.
         launcher.tv = true;
         // Every webOS TV that runs Nightjar shows HDR10: HDR's Auto turns it on, as on an HDR
@@ -969,8 +977,6 @@ impl<'a> App<'a> {
                     } else {
                         self.nav(k);
                     }
-                } else if !self.overlay.open {
-                    self.egui_key(k, false, false);
                 }
             }
             None => {
@@ -1404,7 +1410,7 @@ impl<'a> App<'a> {
         if let Some(overrides) = h.record.app_settings(&app.uuid, app.id) {
             settings = overrides.apply(&settings);
         }
-        let options = StreamOptions::from_settings(&settings, self.multichannel);
+        let options = StreamOptions::from_settings(&settings, self.launcher.display, self.multichannel);
         // The controllers play with this PC's and game's own Controller settings.
         self.pads.configure(&settings);
         logf!(
@@ -1647,6 +1653,10 @@ impl<'a> App<'a> {
     }
 
     fn went_to_background(&mut self) {
+        if self.launcher.settings_dirty {
+            let _ = self.store.save_settings(&self.launcher.settings);
+            self.launcher.settings_dirty = false;
+        }
         if self.running.is_some() {
             logf!("went to the background: stopping the stream, the game keeps running");
             self.end_stream(
@@ -2673,8 +2683,8 @@ impl<'a> App<'a> {
                 ten_bit: false,
                 pyrowave: false,
                 packed_from_memory: false,
-                screen_width: crate::settings::TV_DISPLAY.width,
-                screen_height: crate::settings::TV_DISPLAY.height,
+                screen_width: self.launcher.display.width,
+                screen_height: self.launcher.display.height,
             };
             let device = nightjar_policy::doctor_v2::DeviceFacts {
                 platform: nightjar_policy::doctor_v2::Platform::Linux,

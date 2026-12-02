@@ -790,6 +790,7 @@ fn focus_first_option(ui: &Ui, button: &Response, first_option: Option<egui::Id>
     let by_key = ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
     if open && !was_open && by_key && let Some(first) = first_option {
         ui.ctx().memory_mut(|m| m.request_focus(first));
+        ui.ctx().request_repaint();
     }
 }
 

@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">Nie udało się odtworzyć na głośnikach PC podczas strumieniowania (urządzenie zajęte lub odłączone). Słuchawki i urządzenia zdalne działają normalnie.</string>
     <string name="party_audio_bt_a2dp_notice">Używany jest wbudowany mikrofon, aby utrzymać dźwięk stereo w słuchawkach Bluetooth.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zewnętrzna martwa strefa drążka</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Osiąga 100% wychylenia drążka przed dotarciem do krawędzi. Zwiększ tylko wtedy, gdy zużyty drążek nie osiąga pełnego zakresu.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Osiąga 100% wychylenia drążka przed dotarciem do krawędzi. Zwiększ tylko wtedy, gdy zużyty drążek nie osiąga pełnego zakresu.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Zewn. %2$d%% · Spust %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Lokalny kursor myszy</string>
     <string name="summary_checkbox_local_mouse_cursor">Rysuj kursor myszy lub touchpada lokalnie z odświeżaniem ekranu dla zerowego opóźnienia. Gry ukrywające kursor nadal otrzymują surowy ruch.</string>

@@ -525,10 +525,11 @@ impl HidBackend for LinuxHidrawBackend {
             let Some((vid, pid)) = parse_hid_id_uevent(&uevent) else {
                 continue;
             };
-            let interface_number = std::fs::read_to_string(sys_dev.join("..").join("bInterfaceNumber"))
-                .ok()
-                .and_then(|s| parse_hex_interface(&s))
-                .unwrap_or(-1);
+            let interface_number =
+                std::fs::read_to_string(sys_dev.join("..").join("bInterfaceNumber"))
+                    .ok()
+                    .and_then(|s| parse_hex_interface(&s))
+                    .unwrap_or(-1);
             collect_sc26_candidate(
                 &mut found,
                 vid,
@@ -618,10 +619,12 @@ fn init_and_probe(dev: &mut dyn HidDevice, pid: u16) -> AttributesBuilder {
     builder
 }
 
-fn restore_ble_lizard_mode(dev: &mut dyn HidDevice) {
-    // Stop rumble and restore keyboard/mouse lizard mode when releasing a BLE link so
-    // the controller stays usable on the desktop after Nightjar exits or releases it.
+fn restore_lizard_mode(dev: &mut dyn HidDevice) {
+    // Stop rumble and restore default settings, digital mappings, keyboard/mouse lizard mode,
+    // and the firmware watchdog when releasing any SC26 handle (USB, puck, or BLE) so the
+    // controller keeps working on the desktop after Nightjar exits or releases it.
     let _ = dev.write_output(&[0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let _ = dev.send_feature_report(&sc26_hid::build_load_default_settings_request());
     let _ = dev.send_feature_report(&sc26_hid::build_set_default_digital_mappings_request());
     let _ = dev.send_feature_report(&sc26_hid::build_link_settings_request(false, false));
 }
@@ -654,10 +657,8 @@ pub(crate) struct Sc26Controller {
 
 impl Drop for Sc26Controller {
     fn drop(&mut self) {
-        if self.is_ble()
-            && let Some(device) = self.device.as_deref_mut()
-        {
-            restore_ble_lizard_mode(device);
+        if let Some(device) = self.device.as_deref_mut() {
+            restore_lizard_mode(device);
         }
     }
 }
@@ -883,17 +884,15 @@ impl Sc26Controller {
         local_events: &mut Vec<SDL_Event>,
     ) -> bool {
         let is_ble = self.is_ble();
-        if is_ble
-            && now.saturating_duration_since(self.last_keepalive_at) >= BLE_KEEPALIVE_INTERVAL
+        if is_ble && now.saturating_duration_since(self.last_keepalive_at) >= BLE_KEEPALIVE_INTERVAL
         {
             self.last_keepalive_at = now;
             let imu_enabled = self.imu_enabled;
             if let Some(device) = self.device.as_deref_mut() {
-                let _ = device.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
-                let _ = device.send_feature_report(&sc26_hid::build_link_settings_request(
-                    true,
-                    imu_enabled,
-                ));
+                let _ =
+                    device.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
+                let _ = device
+                    .send_feature_report(&sc26_hid::build_link_settings_request(true, imu_enabled));
             }
         }
         let mut buf = [0u8; FEATURE_REPORT_SIZE];
@@ -1079,9 +1078,9 @@ enum WorkerReport {
 impl WorkerReport {
     fn path(&self) -> &str {
         match self {
-            Self::Input { path, .. }
-            | Self::Battery { path, .. }
-            | Self::Disconnected { path } => path,
+            Self::Input { path, .. } | Self::Battery { path, .. } | Self::Disconnected { path } => {
+                path
+            }
         }
     }
 }
@@ -1140,9 +1139,7 @@ impl WorkerDevice {
 
 impl Drop for WorkerDevice {
     fn drop(&mut self) {
-        if self.is_ble() {
-            restore_ble_lizard_mode(self.device.as_mut());
-        }
+        restore_lizard_mode(self.device.as_mut());
     }
 }
 
@@ -1188,11 +1185,7 @@ impl Sc26Worker {
     }
 
     fn send(&self, cmd: WorkerCmd) {
-        let mut inbox = self
-            .shared
-            .inbox
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|p| p.into_inner());
         if matches!(cmd, WorkerCmd::WriteOutput { .. }) {
             while inbox.haptic_count >= MAX_QUEUED_HAPTIC_CMDS {
                 if let Some(pos) = inbox
@@ -1220,11 +1213,7 @@ impl Sc26Worker {
         if !self.has_events() {
             return;
         }
-        let mut outbox = self
-            .shared
-            .outbox
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut outbox = self.shared.outbox.lock().unwrap_or_else(|p| p.into_inner());
         while let Some(ev) = outbox.events.pop_front() {
             if matches!(ev, WorkerEvent::Input { .. }) {
                 outbox.input_count = outbox.input_count.saturating_sub(1);
@@ -1449,9 +1438,12 @@ fn run_sc26_worker(
                         && dev.device.send_feature_report(&report).is_ok()
                         && reapply_ble_link
                     {
-                        let _ = dev.device.send_feature_report(
-                            &sc26_hid::build_link_settings_request(true, dev.imu_enabled),
-                        );
+                        let _ =
+                            dev.device
+                                .send_feature_report(&sc26_hid::build_link_settings_request(
+                                    true,
+                                    dev.imu_enabled,
+                                ));
                     }
                 }
                 WorkerCmd::SetImu { path, enabled } => {
@@ -1483,8 +1475,7 @@ fn run_sc26_worker(
         if scanning
             && !windows_usb_opening
             && (force_scan
-                || last_scan
-                    .is_none_or(|at| now.saturating_duration_since(at) >= rescan_interval))
+                || last_scan.is_none_or(|at| now.saturating_duration_since(at) >= rescan_interval))
         {
             force_scan = false;
             last_scan = Some(now);
@@ -1602,9 +1593,9 @@ fn run_sc26_worker(
                 let _ = devices[i]
                     .device
                     .send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
-                let _ = devices[i].device.send_feature_report(
-                    &sc26_hid::build_link_settings_request(true, imu_enabled),
-                );
+                let _ = devices[i]
+                    .device
+                    .send_feature_report(&sc26_hid::build_link_settings_request(true, imu_enabled));
             }
             let mut alive = true;
             for iter in 0..MAX_REPORTS_PER_TICK {
@@ -1674,7 +1665,8 @@ fn run_sc26_worker(
             if !wait.is_zero() {
                 drop(shared.inbox_wake.wait_timeout(inbox, wait));
             }
-        } else if !received_any && (!single_device || poll_started.elapsed() < Duration::from_millis(1))
+        } else if !received_any
+            && (!single_device || poll_started.elapsed() < Duration::from_millis(1))
         {
             drop(
                 shared
@@ -1768,7 +1760,13 @@ impl Sc26Manager {
 
     /// True when the background `nightjar-sc26` HID worker thread is currently spawned.
     pub fn has_worker(&self) -> bool {
-        matches!(&self.driver, Sc26Driver::Async { worker: Some(_), .. })
+        matches!(
+            &self.driver,
+            Sc26Driver::Async {
+                worker: Some(_),
+                ..
+            }
+        )
     }
 
     pub fn count(&self) -> usize {
@@ -2203,18 +2201,21 @@ impl Sc26Manager {
         }
         let mut taken = *sdl_taken;
         for c in &self.controllers {
-            if usize::from(c.index) < limit {
-                taken[usize::from(c.index)] = true;
+            let idx = usize::from(c.index);
+            if idx < limit && !sdl_taken[idx] {
+                taken[idx] = true;
             }
         }
         for c in &mut self.controllers {
-            if usize::from(c.index) >= limit {
+            let idx = usize::from(c.index);
+            if idx >= limit || sdl_taken[idx] {
                 let Some(slot) = (0..limit).find(|&slot| !taken[slot]) else {
                     c.refused = true;
                     c.announced = false;
                     continue;
                 };
                 c.index = slot as u8;
+                c.announced = false;
                 taken[slot] = true;
             }
             c.sent_as = c.index;
@@ -2322,11 +2323,9 @@ impl Sc26Manager {
                         match staged_events.pop_front().unwrap() {
                             WorkerEvent::Input {
                                 path, decoded, at, ..
-                            } => pending_reports.push_back(WorkerReport::Input {
-                                path,
-                                decoded,
-                                at,
-                            }),
+                            } => {
+                                pending_reports.push_back(WorkerReport::Input { path, decoded, at })
+                            }
                             WorkerEvent::Battery { path, battery, .. } => {
                                 pending_reports.push_back(WorkerReport::Battery { path, battery });
                             }
@@ -2360,8 +2359,7 @@ impl Sc26Manager {
                         }
                     }
                     WorkerReport::Disconnected { path } => {
-                        if let Some(pos) =
-                            self.controllers.iter().position(|c| c.info.path == path)
+                        if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path)
                         {
                             let mut gone = self.controllers.remove(pos);
                             drained
@@ -3676,19 +3674,79 @@ mod tests {
         let mut busid_lookups: Vec<String> = Vec::new();
         let candidates: &[(u16, u16, u16, i32, &str)] = &[
             // Non-SC26 Valve devices must never trigger CfgMgr32 / rusb busid scans.
-            (VALVE_VENDOR_ID, 0x1205, HID_VENDOR_USAGE_PAGE, 2, "steam-deck"),
-            (VALVE_VENDOR_ID, 0x11FF, HID_VENDOR_USAGE_PAGE, 0, "steam-virtual-pad"),
-            (VALVE_VENDOR_ID, 0x1102, HID_VENDOR_USAGE_PAGE, 2, "og-steam-controller"),
-            (VALVE_VENDOR_ID, 0x1142, HID_VENDOR_USAGE_PAGE, 2, "og-sc-dongle"),
-            (VALVE_VENDOR_ID, 0x2101, HID_VENDOR_USAGE_PAGE, 0, "valve-index"),
+            (
+                VALVE_VENDOR_ID,
+                0x1205,
+                HID_VENDOR_USAGE_PAGE,
+                2,
+                "steam-deck",
+            ),
+            (
+                VALVE_VENDOR_ID,
+                0x11FF,
+                HID_VENDOR_USAGE_PAGE,
+                0,
+                "steam-virtual-pad",
+            ),
+            (
+                VALVE_VENDOR_ID,
+                0x1102,
+                HID_VENDOR_USAGE_PAGE,
+                2,
+                "og-steam-controller",
+            ),
+            (
+                VALVE_VENDOR_ID,
+                0x1142,
+                HID_VENDOR_USAGE_PAGE,
+                2,
+                "og-sc-dongle",
+            ),
+            (
+                VALVE_VENDOR_ID,
+                0x2101,
+                HID_VENDOR_USAGE_PAGE,
+                0,
+                "valve-index",
+            ),
             // SC26 lizard mouse/keyboard boot collections must also be rejected before busid lookup.
-            (VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, 0x0001, 0, "sc26-lizard-mouse"),
-            (VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, 0, 1, "sc26-lizard-kbd"),
+            (
+                VALVE_VENDOR_ID,
+                SC26_USB_PRODUCT_ID,
+                0x0001,
+                0,
+                "sc26-lizard-mouse",
+            ),
+            (
+                VALVE_VENDOR_ID,
+                SC26_USB_PRODUCT_ID,
+                0,
+                1,
+                "sc26-lizard-kbd",
+            ),
             // SC26 BLE vendor interface has no USB busid and skips busid lookup.
-            (VALVE_VENDOR_ID, SC26_BLE_PRODUCT_ID, HID_VENDOR_USAGE_PAGE, -1, "sc26-ble-0"),
+            (
+                VALVE_VENDOR_ID,
+                SC26_BLE_PRODUCT_ID,
+                HID_VENDOR_USAGE_PAGE,
+                -1,
+                "sc26-ble-0",
+            ),
             // SC26 USB & Puck vendor interfaces DO resolve busid once; duplicate path is skipped.
-            (VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, HID_VENDOR_USAGE_PAGE, 2, "sc26-usb-0"),
-            (VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, HID_VENDOR_USAGE_PAGE, 2, "sc26-usb-0"),
+            (
+                VALVE_VENDOR_ID,
+                SC26_USB_PRODUCT_ID,
+                HID_VENDOR_USAGE_PAGE,
+                2,
+                "sc26-usb-0",
+            ),
+            (
+                VALVE_VENDOR_ID,
+                SC26_USB_PRODUCT_ID,
+                HID_VENDOR_USAGE_PAGE,
+                2,
+                "sc26-usb-0",
+            ),
             (VALVE_VENDOR_ID, SC26_PUCK_PRODUCT_ID, 0, 2, "sc26-puck-0"),
         ];
 
@@ -3723,11 +3781,11 @@ mod tests {
 
     #[test]
     fn worker_runs_hid_io_keepalive_arbitration_and_ble_drop_off_main_thread() {
-        use std::thread::ThreadId;
         use nightjar_policy::sc26_hid::{
-            CMD_CLEAR_DIGITAL_MAPPINGS, CMD_SET_DEFAULT_DIGITAL_MAPPINGS,
-            INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE, SC26_BLE_PRODUCT_ID,
+            CMD_CLEAR_DIGITAL_MAPPINGS, CMD_SET_DEFAULT_DIGITAL_MAPPINGS, INPUT_REPORT_WIRELESS_ID,
+            INPUT_REPORT_WIRELESS_SIZE, SC26_BLE_PRODUCT_ID,
         };
+        use std::thread::ThreadId;
 
         #[derive(Default)]
         struct WorkerMockState {
@@ -3845,7 +3903,10 @@ mod tests {
         // Wait for async discovery + init_and_probe on the `nightjar-sc26` thread.
         let deadline = Instant::now() + Duration::from_secs(2);
         while mgr.count() < 2 {
-            assert!(Instant::now() < deadline, "worker did not open both SC26 devices in time");
+            assert!(
+                Instant::now() < deadline,
+                "worker did not open both SC26 devices in time"
+            );
             let _ = mgr.scan(&registry, &[], false, 16, false);
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -3854,7 +3915,8 @@ mod tests {
         assert!(
             init_pkts
                 .iter()
-                .any(|p| SteamAttributes::decode(p).is_ok_and(|a| a.firmware_build_time == 0x6A4D_85E3)),
+                .any(|p| SteamAttributes::decode(p)
+                    .is_ok_and(|a| a.firmware_build_time == 0x6A4D_85E3)),
             "probed attributes must arrive from the background worker"
         );
 
@@ -3867,7 +3929,10 @@ mod tests {
         let mut got_input = false;
         let deadline = Instant::now() + Duration::from_secs(2);
         while !got_input {
-            assert!(Instant::now() < deadline, "worker did not deliver input report");
+            assert!(
+                Instant::now() < deadline,
+                "worker did not deliver input report"
+            );
             let drained = mgr.drain_reports(true);
             got_input = !drained.events.is_empty();
             std::thread::sleep(Duration::from_millis(5));
@@ -3884,7 +3949,10 @@ mod tests {
             .iter()
             .all(|w| w.as_slice() != [0x82, 0, 2, 0xFA])
         {
-            assert!(Instant::now() < deadline, "worker did not write haptic output");
+            assert!(
+                Instant::now() < deadline,
+                "worker did not write haptic output"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
 
@@ -3906,7 +3974,10 @@ mod tests {
             .count()
             <= ka_before
         {
-            assert!(Instant::now() < deadline, "BLE keep-alive did not run on worker thread");
+            assert!(
+                Instant::now() < deadline,
+                "BLE keep-alive did not run on worker thread"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
 
@@ -3927,7 +3998,10 @@ mod tests {
         let _ = mgr.arbitrate(&registry, &[], false, 16, Some(&mut q));
         let deadline = Instant::now() + Duration::from_secs(2);
         while mgr.count() < 2 {
-            assert!(Instant::now() < deadline, "resumed USB SC26 did not reopen asynchronously");
+            assert!(
+                Instant::now() < deadline,
+                "resumed USB SC26 did not reopen asynchronously"
+            );
             let _ = mgr.scan(&registry, &[], false, 16, false);
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -3970,10 +4044,17 @@ mod tests {
         let _ = mgr.scan(&registry, &[], false, 16, false);
         let deadline = Instant::now() + Duration::from_secs(2);
         while state.lock().unwrap().open_count < 1 {
-            assert!(Instant::now() < deadline, "worker did not open SC26 handle in time");
+            assert!(
+                Instant::now() < deadline,
+                "worker did not open SC26 handle in time"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(mgr.count(), 0, "Opened event must still be undrained on main thread");
+        assert_eq!(
+            mgr.count(),
+            0,
+            "Opened event must still be undrained on main thread"
+        );
         assert_eq!(state.lock().unwrap().close_count, 0);
 
         // Claim the SC26 for USB forwarding and run `arbitrate_hid`: the worker MUST close the
@@ -4012,13 +4093,63 @@ mod tests {
 
     #[test]
     fn linux_hidraw_uevent_and_ioctl_helpers_parse_sc26_entries() {
-        let uevent = "DRIVER=hid-generic\nHID_ID=0003:000028DE:00001302\nHID_NAME=Steam Controller\n";
-        assert_eq!(parse_hid_id_uevent(uevent), Some((VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID)));
+        let uevent =
+            "DRIVER=hid-generic\nHID_ID=0003:000028DE:00001302\nHID_NAME=Steam Controller\n";
+        assert_eq!(
+            parse_hid_id_uevent(uevent),
+            Some((VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID))
+        );
         assert_eq!(parse_hid_id_uevent("HID_NAME=NoId\n"), None);
         assert_eq!(parse_hex_interface("02\n"), Some(2));
         assert_eq!(parse_hex_interface("0a"), Some(10));
         assert_eq!(parse_hex_interface(""), None);
         assert_eq!(linux_hidiocsfeature(65), 0xC041_4806);
         assert_eq!(linux_hidiocgfeature(65), 0xC041_4807);
+    }
+
+    #[test]
+    fn assign_slots_avoids_sdl_collisions_and_enforces_host_limit() {
+        let state = Arc::new(Mutex::new(MockState {
+            devices: (0..3)
+                .map(|i| HidDeviceInfo {
+                    path: format!("/dev/hidraw-sc26-{i}"),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_USB_PRODUCT_ID,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: 2,
+                    busid: Some(format!("1-{i}")),
+                })
+                .collect(),
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state)));
+        let _ = mgr.scan(&registry, &[], false, 16, false);
+        assert_eq!(mgr.count(), 3);
+        assert_eq!(mgr.used_indices().collect::<Vec<_>>(), vec![0, 1, 2]);
+
+        // SDL already owns slots 0 and 1; host limit is 4. SC26 controllers at 0 and 1 must move
+        // into free slot 3 (slot 2 stays held by SC26 #2), leaving the third refused.
+        let mut sdl_taken = [false; MAX_PADS];
+        sdl_taken[0] = true;
+        sdl_taken[1] = true;
+        mgr.assign_slots(&sdl_taken, false, 4);
+
+        let accepted: Vec<u8> = mgr
+            .controllers
+            .iter()
+            .filter(|c| !c.refused)
+            .map(|c| c.sent_as)
+            .collect();
+        assert_eq!(accepted.len(), 2);
+        assert!(accepted.contains(&2));
+        assert!(accepted.contains(&3));
+        assert_eq!(mgr.refused_count(), 1);
+        assert_eq!(mgr.active_mask(), (1 << 2) | (1 << 3));
+
+        // Lowering host limit to 2 when SDL holds 0 and 1 refuses all SC26 controllers.
+        mgr.assign_slots(&sdl_taken, false, 2);
+        assert_eq!(mgr.refused_count(), 3);
+        assert_eq!(mgr.active_mask(), 0);
     }
 }

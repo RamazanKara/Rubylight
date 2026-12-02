@@ -349,6 +349,7 @@ pub fn grid(ui: &mut Ui, layout: &Layout, saved: &Shortcuts, hotkey: Option<Hotk
         };
         if focus_first && index == 0 {
             response.request_focus();
+            ui.ctx().request_repaint();
         }
         response.clicked()
     });
@@ -492,6 +493,7 @@ fn cards_for_modules(
         };
         if focus_first && index == 0 {
             response.request_focus();
+            ui.ctx().request_repaint();
         }
         if response.clicked() {
             picked = Some(chosen(cell));
@@ -625,6 +627,7 @@ pub fn shortcuts_page(ui: &mut Ui, saved: &Shortcuts, focus_first: bool) -> Opti
         };
         if focus_first && index == 0 {
             response.request_focus();
+            ui.ctx().request_repaint();
         }
         response.clicked()
     });

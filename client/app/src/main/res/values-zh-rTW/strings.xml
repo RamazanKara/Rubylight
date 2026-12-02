@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">串流時無法在 PC 喇叭上播放（裝置忙碌中或已中斷連線）。耳機與遠端裝置仍會正常運作。</string>
     <string name="party_audio_bt_a2dp_notice">正在使用裝置內建麥克風，以維持藍牙耳機的立體聲音質。</string>
     <string name="title_seekbar_stick_outer_deadzone">搖桿外圈死區</string>
-    <string name="summary_seekbar_stick_outer_deadzone">在搖桿碰觸外緣前即達到 100% 輸入。僅在老舊搖桿無法推滿邊緣時調高。</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">在搖桿碰觸外緣前即達到 100% 輸入。僅在老舊搖桿無法推滿邊緣時調高。</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · 外圈 %2$d%% · 扳機 %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">本機滑鼠游標</string>
     <string name="summary_checkbox_local_mouse_cursor">依螢幕更新頻率於本機繪製滑鼠或觸控板游標，實現零延遲。隱藏游標的遊戲仍會收到原始移動資料。</string>

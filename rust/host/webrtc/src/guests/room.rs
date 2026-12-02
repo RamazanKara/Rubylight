@@ -510,7 +510,7 @@ pub(crate) fn start(
     let server_still_on =
         || h.config.read().unwrap().webrtc_server() && !h.stop.load(Ordering::Acquire);
     let client = rt.clients.console_device(h, username).map_err(|code| {
-        if code == ErrorCode::NotAuthenticated {
+        if code == ErrorCode::ClientDisabled {
             GuestRoomError::Conflict(
                 "Your console device is disabled on Devices; enable it to open this PC to guests."
                     .into(),

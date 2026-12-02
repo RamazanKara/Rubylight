@@ -493,11 +493,17 @@ impl Gamepads {
             self.refresh_deck_imu();
             return;
         }
-        // The slots in-limit controllers already hold; the rest are free for a refused pad.
+        // The slots in-limit controllers (both SDL pads and SC26) already hold; the rest are free
+        // for any out-of-limit controller.
         let mut taken = [false; MAX_PADS];
         for pad in &self.pads {
             if u16::from(pad.index) < limit {
                 taken[usize::from(pad.index)] = true;
+            }
+        }
+        for idx in self.sc26.used_indices() {
+            if u16::from(idx) < limit {
+                taken[usize::from(idx)] = true;
             }
         }
         for pad in &mut self.pads {
@@ -508,12 +514,21 @@ impl Gamepads {
                     continue;
                 };
                 pad.index = slot as u8;
+                pad.announced = false;
                 taken[slot] = true;
             }
             pad.sent_as = pad.index;
             pad.refused = false;
         }
-        self.sc26.assign_slots(&taken, false, limit as u8);
+        // Pass only SDL-held slots into `sc26.assign_slots` so SC26 controllers keep their own
+        // in-limit slots while still detecting any collision with SDL pads.
+        let mut sdl_taken = [false; MAX_PADS];
+        for pad in &self.pads {
+            if !pad.refused && u16::from(pad.index) < limit {
+                sdl_taken[usize::from(pad.index)] = true;
+            }
+        }
+        self.sc26.assign_slots(&sdl_taken, false, limit as u8);
         self.refresh_deck_imu();
     }
 

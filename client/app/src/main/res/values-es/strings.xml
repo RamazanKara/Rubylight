@@ -646,7 +646,7 @@
     <string name="party_audio_pc_speakers_unavailable">No se pudo reproducir en los altavoces del PC durante la transmisión (dispositivo ocupado o desconectado). Los auriculares y dispositivos remotos siguen con normalidad.</string>
     <string name="party_audio_bt_a2dp_notice">Se usa el micrófono integrado del dispositivo para mantener los auriculares Bluetooth en estéreo.</string>
     <string name="title_seekbar_stick_outer_deadzone">Zona muerta exterior del stick</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Alcanza el 100 % de recorrido del stick antes de tocar el borde exterior. Súbelo solo si un stick desgastado no llega al máximo.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Alcanza el 100 % de recorrido del stick antes de tocar el borde exterior. Súbelo solo si un stick desgastado no llega al máximo.</string>
     <string name="controller_studio_deadzone_readout_outer">%1$d%% · Ext. %2$d%% · Gatillo %3$d%%</string>
     <string name="title_checkbox_local_mouse_cursor">Cursor de ratón local</string>
     <string name="summary_checkbox_local_mouse_cursor">Dibuja el cursor del ratón o panel táctil localmente a la frecuencia de la pantalla sin retraso. Los juegos que ocultan el cursor siguen recibiendo el movimiento directo.</string>

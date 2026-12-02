@@ -461,6 +461,22 @@ fn refused_switch_does_not_cancel_callers_launch_and_end_device_stops_launch() {
     drop(canceled);
     assert!(webrtc_stream.stopping());
     assert!(!coop_stream.stopping());
+
+    // end_all_devices stops any in-flight launch across all devices.
+    let transition = f.host.launch_transition.lock().unwrap();
+    let _any_launch = f.host.launch_started("someone-else");
+    let host = f.host.clone();
+    let ended_all = std::thread::spawn(move || {
+        crate::nvhttp::end_all_devices(&host);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !f.host.launch_stopped() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(f.host.launch_stopped());
+    drop(_any_launch);
+    drop(transition);
+    ended_all.join().unwrap();
 }
 
 #[test]

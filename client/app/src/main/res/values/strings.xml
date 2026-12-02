@@ -185,7 +185,7 @@
     <string name="summary_seekbar_deadzone">Ignores small stick movement near the center. Raise to fix stick drift; games may still apply their own dead zone.</string>
     <string name="suffix_seekbar_deadzone">%</string>
     <string name="title_seekbar_stick_outer_deadzone">Stick outer dead zone</string>
-    <string name="summary_seekbar_stick_outer_deadzone">Reaches 100% stick input before hitting the outer rim. Raise only if a worn stick cannot reach full speed at the edge.</string>
+    <string name="summary_seekbar_stick_outer_deadzone" formatted="false">Reaches 100% stick input before hitting the outer rim. Raise only if a worn stick cannot reach full speed at the edge.</string>
     <string name="title_seekbar_trigger_deadzone">Trigger dead zone</string>
     <string name="summary_seekbar_trigger_deadzone" formatted="false">Ignores accidental light trigger touches. Raise if triggers activate on their own.</string>
     <string name="title_checkbox_xb1_driver">USB controller driver</string>

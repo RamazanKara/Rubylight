@@ -47,6 +47,35 @@ final class GameMouseInput {
         return false;
     }
 
+    static boolean isTrackpadDeviceName(String name) {
+        if (name == null || name.isEmpty()) {
+            return false;
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("touchpad") ||
+                lower.contains("trackpad") ||
+                lower.contains("book cover") ||
+                lower.contains("keyboard cover") ||
+                lower.contains("smart cover") ||
+                lower.contains("folio");
+    }
+
+    static boolean isTrackpadMotionEvent(MotionEvent event, int eventSource) {
+        if ((eventSource & InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD ||
+                (eventSource & InputDevice.SOURCE_CLASS_POSITION) != 0) {
+            return true;
+        }
+        if (event.getPointerCount() > 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
+            return true;
+        }
+        InputDevice device = event.getDevice();
+        if (device != null) {
+            return device.supportsSource(InputDevice.SOURCE_TOUCHPAD) ||
+                    isTrackpadDeviceName(device.getName());
+        }
+        return false;
+    }
+
     static boolean isMouseOrNonFingerEvent(MotionEvent event, int eventSource) {
         // A touchpad's finger touches carry no action button; only its clicks do. Clicks are handled
         // below like a mouse, and the touches go to the trackpad gesture handling.
@@ -108,12 +137,30 @@ final class GameMouseInput {
             return;
         }
 
+        boolean trackpadAxes = isTrackpadMotionEvent(event, eventSource) ||
+                (game.prefConfig.trackpadSwapAxis &&
+                        event.getDevice() == null &&
+                        (eventSource & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE);
+
         // Always update the position before sending any button events. If we're
         // dealing with a stylus without hover support, our position might be
         // significantly different than before.
         if (game.inputCaptureProvider.eventHasRelativeMouseAxes(event)) {
-            short deltaX = (short)mouseDeltaX.scale(game.inputCaptureProvider.getRelativeAxisX(event), game.prefConfig.mouseSpeed / 100f);
-            short deltaY = (short)mouseDeltaY.scale(game.inputCaptureProvider.getRelativeAxisY(event), game.prefConfig.mouseSpeed / 100f);
+            float rawX = game.inputCaptureProvider.getRelativeAxisX(event);
+            float rawY = game.inputCaptureProvider.getRelativeAxisY(event);
+            float scaleX = game.prefConfig.mouseSpeed / 100f;
+            float scaleY = scaleX;
+            if (trackpadAxes) {
+                if (game.prefConfig.trackpadSwapAxis) {
+                    float tmp = rawX;
+                    rawX = rawY;
+                    rawY = tmp;
+                }
+                scaleX *= game.prefConfig.trackpadSensitivityX / 100f;
+                scaleY *= game.prefConfig.trackpadSensitivityY / 100f;
+            }
+            short deltaX = (short)mouseDeltaX.scale(rawX, scaleX);
+            short deltaY = (short)mouseDeltaY.scale(rawY, scaleY);
 
             if (deltaX != 0 || deltaY != 0) {
                 if (game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()) {
@@ -149,7 +196,23 @@ final class GameMouseInput {
 
                     // Touchpads must be smaller than (65535, 65535)
                     if (xMax <= Short.MAX_VALUE && yMax <= Short.MAX_VALUE) {
-                        game.conn.sendMousePosition((short)event.getX(), (short)event.getY(),
+                        float posX = event.getX();
+                        float posY = event.getY();
+                        if (game.prefConfig.trackpadSwapAxis) {
+                            float tmpPos = posX;
+                            posX = posY;
+                            posY = tmpPos;
+                            int tmpMax = xMax;
+                            xMax = yMax;
+                            yMax = tmpMax;
+                        }
+                        if (game.prefConfig.trackpadSensitivityX < 0) {
+                            posX = xMax - posX;
+                        }
+                        if (game.prefConfig.trackpadSensitivityY < 0) {
+                            posY = yMax - posY;
+                        }
+                        game.conn.sendMousePosition((short)posX, (short)posY,
                                 (short)xMax, (short)yMax);
                     }
                 }
@@ -165,11 +228,18 @@ final class GameMouseInput {
         }
 
         if (event.getActionMasked() == MotionEvent.ACTION_SCROLL) {
-            int vScroll = mouseScrollV.scale(event.getAxisValue(MotionEvent.AXIS_VSCROLL), 120f);
+            float rawVScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            float rawHScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
+            if (trackpadAxes && game.prefConfig.trackpadSwapAxis) {
+                float tmp = rawVScroll;
+                rawVScroll = rawHScroll;
+                rawHScroll = tmp;
+            }
+            int vScroll = mouseScrollV.scale(rawVScroll, 120f);
             if (vScroll != 0) {
                 game.conn.sendMouseHighResScroll((short) vScroll);
             }
-            int hScroll = mouseScrollH.scale(event.getAxisValue(MotionEvent.AXIS_HSCROLL), 120f);
+            int hScroll = mouseScrollH.scale(rawHScroll, 120f);
             if (hScroll != 0) {
                 game.conn.sendMouseHighResHScroll((short) hScroll);
             }

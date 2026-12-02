@@ -258,8 +258,9 @@ struct Pad {
     mouse: Mouse,
     touchpad: Touchpad,
     contacts: Vec<(u8, u32)>,
-    /// For menu navigation with the stick: the last direction it was held in.
-    stick_nav: Option<Nav>,
+    /// For menu navigation with the stick: independent X/Y latched directions (-1, 0, +1)
+    /// with engage/release hysteresis so diagonal tilts do not oscillate between axes.
+    stick_nav: [i8; 2],
 }
 
 impl Pad {
@@ -443,7 +444,7 @@ impl Pads {
                 mouse: Mouse::default(),
                 touchpad: Touchpad::default(),
                 contacts: Vec::new(),
-                stick_nav: None,
+                stick_nav: [0, 0],
             },
         );
         Some((name, instance_id))
@@ -916,40 +917,37 @@ impl Pads {
         }
     }
 
-    /// The left stick as menu navigation: a direction once when it is pushed past half way.
+    /// The left stick as menu navigation: independent X/Y latching with hysteresis so slight
+    /// diagonal tilts never bounce between directions.
     pub fn stick_nav(&mut self, instance_id: i32, axis: u8, value: i16) -> Option<Nav> {
+        const ENGAGE: i32 = 24_000;
+        const RELEASE: i32 = 12_000;
         let pad = self.pads.get_mut(&instance_id)?;
-        let held = |v: i16, neg: Nav, pos: Nav| {
-            if v < -16_000 {
-                Some(neg)
-            } else if v > 16_000 {
-                Some(pos)
-            } else {
-                None
-            }
-        };
-        let dir = match axis {
-            pad::AXIS_LEFTX => held(value, Nav::Left, Nav::Right),
-            pad::AXIS_LEFTY => held(value, Nav::Up, Nav::Down),
+        let (slot, neg, pos) = match axis {
+            pad::AXIS_LEFTX => (0, Nav::Left, Nav::Right),
+            pad::AXIS_LEFTY => (1, Nav::Up, Nav::Down),
             _ => return None,
         };
-        let horizontal = axis == pad::AXIS_LEFTX;
-        let was = pad.stick_nav;
-        let same_axis = matches!(
-            (was, horizontal),
-            (Some(Nav::Left | Nav::Right), true) | (Some(Nav::Up | Nav::Down), false)
-        );
-        if dir.is_none() {
-            if same_axis {
-                pad.stick_nav = None;
-            }
+        let v = i32::from(value);
+        let prev = pad.stick_nav[slot];
+        let next = if v <= -ENGAGE {
+            -1
+        } else if v >= ENGAGE {
+            1
+        } else if v.abs() < RELEASE {
+            0
+        } else {
+            prev
+        };
+        if next == prev {
             return None;
         }
-        if dir == was {
-            return None;
+        pad.stick_nav[slot] = next;
+        match next {
+            -1 => Some(neg),
+            1 => Some(pos),
+            _ => None,
         }
-        pad.stick_nav = dir;
-        dir
     }
 
     /// Rumble the host asked for on gamepad `number`, shaped by the Vibration setting.

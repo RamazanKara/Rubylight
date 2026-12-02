@@ -391,4 +391,51 @@ public class MediaCodecDolbyVisionTest {
             codec.release();
         }
     }
+
+    @Test
+    public void av1DolbyVisionBaseFormatIncludesAv1CInCsd0AndDvvCInCsd2() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            MediaCodecDecoderRenderer renderer = renderer(activity.get());
+            ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_AV1_MAIN10);
+            ReflectionHelpers.setField(renderer, "initialWidth", 2560);
+            ReflectionHelpers.setField(renderer, "initialHeight", 1600);
+            ReflectionHelpers.setField(renderer, "refreshRate", 165);
+
+            MediaFormat format = ReflectionHelpers.callInstanceMethod(renderer, "createBaseMediaFormat",
+                    ReflectionHelpers.ClassParameter.from(String.class, HdrFormatPolicy.MIME_DOLBY_VISION));
+            assertEquals(CodecProfileLevel.DolbyVisionProfileDvav110, format.getInteger(MediaFormat.KEY_PROFILE));
+            assertTrue("AV1 Dolby Vision must set csd-0 (av1C)", format.containsKey("csd-0"));
+            assertTrue("AV1 Dolby Vision must set csd-2 (dvvC)", format.containsKey("csd-2"));
+
+            java.nio.ByteBuffer csd0 = format.getByteBuffer("csd-0");
+            byte[] av1c = new byte[csd0.remaining()];
+            csd0.get(av1c);
+            assertArrayEquals(new byte[] {(byte) 0x81, 14, 0x4C, 0x00}, av1c);
+
+            java.nio.ByteBuffer csd2 = format.getByteBuffer("csd-2");
+            byte[] dvvc = new byte[csd2.remaining()];
+            csd2.get(dvvc);
+            assertEquals(24, dvvc.length);
+            assertEquals(1, dvvc[0]); // dv_version_major
+            assertEquals(0, dvvc[1]); // dv_version_minor
+            assertEquals(10, (dvvc[2] >> 1) & 0x7F); // profile 10
+            assertEquals(0x05, dvvc[3] & 0x07); // rpu_present=1, el_present=0, bl_present=1
+            assertEquals(0x10, dvvc[4]); // bl_signal_compatibility_id=1
+
+            // Verify level table across common AV1 modes.
+            assertArrayEquals(new byte[] {(byte) 0x81, 9, 0x4C, 0x00},
+                    MediaCodecSession.buildAv1ConfigRecord(1920, 1080, 60));
+            assertArrayEquals(new byte[] {(byte) 0x81, 12, 0x4C, 0x00},
+                    MediaCodecSession.buildAv1ConfigRecord(2560, 1600, 60));
+            assertArrayEquals(new byte[] {(byte) 0x81, 13, 0x4C, 0x00},
+                    MediaCodecSession.buildAv1ConfigRecord(3840, 2160, 60));
+
+            // HEVC Dolby Vision continues to deliver VPS/SPS/PPS in-band without synthetic csd-0/csd-2.
+            ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_H265_MAIN10);
+            MediaFormat hevcDv = ReflectionHelpers.callInstanceMethod(renderer, "createBaseMediaFormat",
+                    ReflectionHelpers.ClassParameter.from(String.class, HdrFormatPolicy.MIME_DOLBY_VISION));
+            assertFalse(hevcDv.containsKey("csd-0"));
+            assertFalse(hevcDv.containsKey("csd-2"));
+        }
+    }
 }

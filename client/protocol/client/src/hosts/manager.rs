@@ -87,6 +87,9 @@ pub(super) struct Inner {
     /// Monotonic counter bumped on every [`HostManager::reset_network_state`] so stale
     /// pre-roam STUN resolutions cannot commit after an OS network transition.
     pub(super) network_epoch: AtomicU64,
+    /// Number of active [`HostManager::reset_network_state`] passes draining `network_lock`s so
+    /// queued polls yield immediately instead of starting a new dead-network poll/punch.
+    pub(super) resetting_network: std::sync::atomic::AtomicUsize,
     pub(super) active_polls: Mutex<usize>,
     pub(super) active_polls_cv: Condvar,
     pub(super) stopping_threads: Mutex<Vec<JoinHandle<()>>>,
@@ -178,6 +181,7 @@ impl HostManager {
                 polling_active: AtomicBool::new(false),
                 vpn_active: AtomicBool::new(false),
                 network_epoch: AtomicU64::new(0),
+                resetting_network: std::sync::atomic::AtomicUsize::new(0),
                 active_polls: Mutex::new(0),
                 active_polls_cv: Condvar::new(),
                 stopping_threads: Mutex::new(Vec::new()),

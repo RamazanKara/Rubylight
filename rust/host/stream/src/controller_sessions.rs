@@ -38,6 +38,14 @@ pub fn key(launch: &Launch) -> String {
 /// starts through Steam ([`crate::stream::launched_through_steam`]). Every path that gives a
 /// launch or a stream its controllers takes them here, so none leaves the answer out.
 pub fn acquire_for(h: &Shared, launch: &Launch, config: &Config) -> Result<Arc<GamepadThread>> {
+    acquire_for_checked(h, launch, config).map(|(pads, _)| pads)
+}
+
+fn acquire_for_checked(
+    h: &Shared,
+    launch: &Launch,
+    config: &Config,
+) -> Result<(Arc<GamepadThread>, bool)> {
     let steam_app = crate::stream::launched_through_steam(h, launch);
     let mut kept: BTreeSet<String> = {
         let sessions = h.sessions.lock().unwrap();
@@ -61,7 +69,7 @@ pub fn acquire_for(h: &Shared, launch: &Launch, config: &Config) -> Result<Arc<G
         ));
     }
     h.controller_sessions
-        .acquire_keeping(launch, config, steam_app, &kept)
+        .acquire_keeping_checked(launch, config, steam_app, &kept)
 }
 impl Pool {
     fn reap_stopped(&self) {
@@ -114,6 +122,17 @@ impl Pool {
         steam_app: bool,
         kept: &BTreeSet<String>,
     ) -> Result<Arc<GamepadThread>> {
+        self.acquire_keeping_checked(launch, config, steam_app, kept)
+            .map(|(pads, _)| pads)
+    }
+
+    fn acquire_keeping_checked(
+        &self,
+        launch: &Launch,
+        config: &Config,
+        steam_app: bool,
+        kept: &BTreeSet<String>,
+    ) -> Result<(Arc<GamepadThread>, bool)> {
         let key = key(launch);
         let profile = gamepad_profile(config.get("gamepad", "auto"));
         let mut policy = Policy::resolve(config)?;
@@ -153,7 +172,7 @@ impl Pool {
             pads.set_warnings(launch.warnings.clone());
             pads.set_policy(policy);
             self.stop_removed(removed);
-            return Ok(pads);
+            return Ok((pads, false));
         }
         {
             let mut entries = self.0.lock().unwrap();
@@ -200,7 +219,7 @@ impl Pool {
                 idle: Instant::now(),
             },
         );
-        Ok(pads)
+        Ok((pads, true))
     }
     /// Unplugs the pads of the controllers under `key`: a parked session is stopped and
     /// removed; one a stream holds gets a state with no controller active, which unplugs every
@@ -242,6 +261,29 @@ impl Pool {
                 self.stop_removed(vec![pads]);
                 true
             }
+        }
+    }
+    /// Unplugs every controller session belonging to `client_uuid` across all roles: parked
+    /// sessions are stopped and removed, active ones unplug their virtual pads immediately.
+    pub fn unplug_device(&self, client_uuid: &str) {
+        let prefix = format!("{client_uuid}:");
+        let keys: Vec<String> = self
+            .0
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|k| k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for key in keys {
+            self.unplug(&key);
+        }
+    }
+    /// Unplugs every controller session in the pool (called on unpair-all).
+    pub fn unplug_all(&self) {
+        let keys: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
+        for key in keys {
+            self.unplug(&key);
         }
     }
     /// Whether a stream still holds any controller session; parked ones
@@ -391,10 +433,33 @@ fn arrivals(value: &str) -> Result<Vec<Input>> {
         })
         .collect()
 }
-pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<()> {
+/// RAII guard for controllers newly created by [`prepare`]. If the launch fails or is cancelled
+/// before it hands off to the client, dropping this guard unplugs the newly created session so it
+/// does not linger parked in the pool. Call [`Self::keep`] once the launch is committed.
+pub struct PreparedControllers {
+    host: Shared,
+    key: Option<String>,
+}
+
+impl PreparedControllers {
+    /// Commits the prepared controllers to the pending launch so dropping the guard keeps them.
+    pub fn keep(mut self) {
+        self.key = None;
+    }
+}
+
+impl Drop for PreparedControllers {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.host.controller_sessions.unplug(&key);
+        }
+    }
+}
+
+pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<Option<PreparedControllers>> {
     let events = arrivals(value)?;
     if events.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     if events.iter().any(|e| {
         !launch
@@ -407,7 +472,11 @@ pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<()> {
     if !Policy::resolve(&config)?.controller {
         bail!("controllers are disabled on the host");
     }
-    let pads = acquire_for(h, launch, &config)?;
+    let (pads, created) = acquire_for_checked(h, launch, &config)?;
+    let guard = created.then(|| PreparedControllers {
+        host: h.clone(),
+        key: Some(key(launch)),
+    });
     pads.activate();
     let mut mask = 0;
     for event in events {
@@ -418,10 +487,13 @@ pub fn prepare(h: &Shared, launch: &Launch, value: &str) -> Result<()> {
     }
     let ready = pads.wait_ready(mask, Duration::from_secs(12));
     pads.park();
+    // Release our strong reference before returning an error so dropping `guard` removes and stops
+    // a newly created session instead of seeing `strong_count > 1`.
+    drop(pads);
     if !ready {
         bail!("{}", not_ready(&launch.warnings.snapshot()));
     }
-    Ok(())
+    Ok(guard)
 }
 /// What a launch says when its controllers did not appear in time. A missing
 /// driver or USB/IP client has raised its own warning by then, and that
@@ -723,6 +795,71 @@ mod tests {
         ] {
             assert!(arrivals(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn prepared_controllers_guard_unplugs_on_drop_and_unplug_device_clears_all_roles() {
+        let f = crate::state::test_support::Fixture::new();
+        let paired = f.client(0);
+        let make = |uuid: &str, role| {
+            let mut client = paired.clone();
+            client.uuid = uuid.into();
+            f.launch(client, role)
+        };
+        let phone_stream = make("phone", Role::Stream);
+        let phone_input = make("phone", Role::InputOnly);
+        let tv_stream = make("tv", Role::Stream);
+        let config = Config::default();
+
+        // A freshly created controller session is removed if its PreparedControllers guard drops.
+        let (pads, created) = acquire_for_checked(&f.host, &phone_stream, &config).unwrap();
+        assert!(created);
+        let guard = PreparedControllers {
+            host: f.host.clone(),
+            key: Some(key(&phone_stream)),
+        };
+        drop(pads);
+        drop(guard);
+        assert!(
+            !f.host
+                .controller_sessions
+                .0
+                .lock()
+                .unwrap()
+                .contains_key(&key(&phone_stream))
+        );
+
+        // Calling `.keep()` retains the parked session; `unplug_device` clears all roles for that
+        // device without touching another device's parked session.
+        let (pads, created) = acquire_for_checked(&f.host, &phone_stream, &config).unwrap();
+        assert!(created);
+        let guard = PreparedControllers {
+            host: f.host.clone(),
+            key: Some(key(&phone_stream)),
+        };
+        guard.keep();
+        drop(pads);
+        // Re-acquiring the same key reports `created = false`.
+        let (reused, created_again) = acquire_for_checked(&f.host, &phone_stream, &config).unwrap();
+        assert!(!created_again);
+        let input_pads = acquire_for(&f.host, &phone_input, &config).unwrap();
+        let tv_pads = acquire_for(&f.host, &tv_stream, &config).unwrap();
+        drop((reused, input_pads, tv_pads));
+
+        f.host.controller_sessions.unplug_device("phone");
+        let remaining: Vec<String> = f
+            .host
+            .controller_sessions
+            .0
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(remaining, vec!["tv:Stream".to_owned()]);
+
+        f.host.controller_sessions.unplug_all();
+        assert!(f.host.controller_sessions.0.lock().unwrap().is_empty());
     }
 
     mod properties {

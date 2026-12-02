@@ -507,10 +507,16 @@ impl Pacer {
     pub fn due(&self) -> Instant {
         self.due
     }
-    /// Called immediately after a batch is sent. Up to `SEND_SLACK.min(interval / 2)`
-    /// of send time and timer overshoot consumes the interval; beyond that, a stall or
-    /// idle gap earns no catch-up credit, so the next batch preserves at least half its
-    /// wire interval even for sub-500 µs high-refresh batches.
+    /// Called immediately after a batch is sent. Up to [`SEND_SLACK`] of send
+    /// time and timer overshoot consumes the interval; beyond that, a stall or
+    /// idle gap earns no catch-up credit, so the next batch waits at least the
+    /// interval less [`SEND_SLACK`].
+    ///
+    /// Keeping the full [`SEND_SLACK`] (rather than clamping it to `interval / 2`)
+    /// is essential on multi-gigabit links where segmented 64 KiB batches have
+    /// sub-500 µs wire intervals (~194 µs at 2.375 Gbps): clamping slack forced
+    /// a future deadline on every batch even when the previous Windows timer
+    /// wake overshot by ~500 µs, capping throughput at ~900 Mbps (#211).
     /// Account for bytes on the wire, including one header per datagram.
     pub fn sent(
         &mut self,
@@ -522,8 +528,7 @@ impl Pacer {
     ) {
         let bytes = payload.saturating_add(packets.saturating_mul(overhead(ipv6)));
         let interval = Duration::from_secs_f64(bytes as f64 * 8. / bps.max(1) as f64);
-        let slack = SEND_SLACK.min(interval / 2);
-        self.due = (self.due + interval).max(completed + interval.saturating_sub(slack));
+        self.due = (self.due + interval).max(completed + interval.saturating_sub(SEND_SLACK));
     }
 }
 

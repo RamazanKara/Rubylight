@@ -110,8 +110,7 @@ final class MediaCodecRecovery {
                 if (r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH) {
                     LimeLog.warning("Flushing decoder");
                     try {
-                        r.videoDecoder.flush();
-                        r.asyncMode.onPostFlush(r.videoDecoder);
+                        r.asyncMode.flushAndStart(r.videoDecoder);
                         r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
                     } catch (IllegalStateException e) {
                         e.printStackTrace();

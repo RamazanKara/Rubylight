@@ -143,11 +143,18 @@ impl Gfx {
                 ..Default::default()
             },
         );
+        let focused_before = self.egui.memory(|m| m.focused());
         let mut output = self.egui.run_ui(raw, |ui| draw(ui));
-        let repaint_delay = output
+        let focused_after = self.egui.memory(|m| m.focused());
+        let mut repaint_delay = output
             .viewport_output
             .get(&ViewportId::ROOT)
             .map_or(Duration::MAX, |v| v.repaint_delay);
+        if focused_before != focused_after {
+            // egui::Focus::end_pass updates focus after widgets paint without scheduling a repaint;
+            // draw immediately so the focus ring moves on the new widget instead of staying stale.
+            repaint_delay = Duration::ZERO;
+        }
         let primitives = self
             .egui
             .tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);

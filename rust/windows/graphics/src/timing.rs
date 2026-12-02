@@ -149,12 +149,8 @@ impl Timer {
     }
     fn wait_paced(&self, deadline: Instant, signal: Option<&Signal>) -> Result<bool> {
         let now = Instant::now();
-        let remaining = deadline.saturating_duration_since(now);
-        if remaining.is_zero() {
-            return Ok(false);
-        }
         let lead_us = self.1.load(Ordering::Relaxed);
-        let lead = effective_paced_lead(lead_us, remaining);
+        let lead = Duration::from_micros(u64::from(lead_us));
         let Some(target) = deadline.checked_sub(lead) else {
             return Ok(false);
         };
@@ -260,14 +256,6 @@ impl Timer {
             // Recheck the monotonic deadline after an early timer or bounded timeout.
         }
     }
-}
-/// Effective wake lead for a paced wait with `remaining` left until its
-/// deadline: never more than half of `remaining`, so a transient scheduling
-/// spike that pushed the adaptive lead near [`PACED_LEAD_MAX_US`] cannot
-/// collapse short sub-millisecond intervals into unpaced bursts or starve
-/// its own decay.
-fn effective_paced_lead(lead_us: u32, remaining: Duration) -> Duration {
-    Duration::from_micros(u64::from(lead_us)).min(remaining / 2)
 }
 /// One-eighth exponential average of measured lateness. A single long stall
 /// moves the lead by at most 1/8 of the cap.

@@ -23,6 +23,8 @@ pub(crate) struct Script {
     pub(crate) failed_detaches: usize,
     /// Whether the driver's connection is still open when it detaches.
     pub(crate) watch_driver: bool,
+    /// Optional delay inside `attach` after the import exchange completes.
+    pub(crate) attach_finish_delay: Option<Duration>,
 }
 
 pub fn client(allow_usb: bool) -> butterpollo_session::state::Client {
@@ -154,6 +156,9 @@ impl Vhci for FakeVhci {
         self.connections.lock().unwrap().send(driver)?;
         if self.script.attach_fails {
             bail!("usbip.exe attach did not finish");
+        }
+        if let Some(delay) = self.script.attach_finish_delay {
+            std::thread::sleep(delay);
         }
         Ok(3)
     }

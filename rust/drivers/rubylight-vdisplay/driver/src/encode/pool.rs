@@ -271,23 +271,18 @@ impl EncodePool {
         desc: &D3D11_TEXTURE2D_DESC,
         seq: u64,
     ) -> bool {
+        // Reserve the slot out of `free` before dropping the lock so `take_republish` cannot
+        // submit it to AMF/NVENC while `copy_into_slot` is recreating or writing its texture.
         let slot = {
-            let g = lock(&self.inner);
-            g.slots.still_slot()
+            let mut g = lock(&self.inner);
+            g.slots.reserve_still_slot()
         };
         let Some(slot) = slot else {
             return false;
         };
-        if !self.copy_into_slot(slot, surface, desc) {
-            return false;
-        }
+        let copied = self.copy_into_slot(slot, surface, desc);
         let mut g = lock(&self.inner);
-        if g.slots.still_slot() == Some(slot) {
-            g.slots.retained(slot, seq);
-            true
-        } else {
-            false
-        }
+        g.slots.finish_retain(slot, seq, copied)
     }
 
     /// Take the next queued frame within `budget` (shedding older frames first) for `generation`.

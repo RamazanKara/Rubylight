@@ -829,15 +829,21 @@ pub fn build_set_default_digital_mappings_request() -> [u8; FEATURE_REPORT_SIZE]
     build_feature_request(CMD_SET_DEFAULT_DIGITAL_MAPPINGS, &[])
 }
 
+pub fn build_load_default_settings_request() -> [u8; FEATURE_REPORT_SIZE] {
+    build_feature_request(CMD_LOAD_DEFAULT_SETTINGS, &[])
+}
+
 pub fn build_disable_lizard_mode_request() -> [u8; FEATURE_REPORT_SIZE] {
     build_feature_request(CMD_SET_SETTINGS_VALUES, &[SETTING_LIZARD_MODE, 0, 0])
 }
 
-/// Builds the combined SC26 link setup / keep-alive feature report (`0x87`): lizard mode
-/// (`0` while active, `1` on stop), IMU mode (`0x18` when active & enabled, else `0`), and
-/// Steam watchdog disabled (`0`) so firmware never reverts settings between keep-alives.
+/// Builds the combined SC26 link setup / keep-alive or teardown restore feature report (`0x87`):
+/// lizard mode (`0` while active, `1` on stop), IMU mode (`0x18` when active & enabled, else `0`),
+/// and Steam watchdog (`0` while active so firmware keeps custom state between keep-alives, `1`
+/// on stop to re-enable firmware fallback).
 pub fn build_link_settings_request(active: bool, imu_enabled: bool) -> [u8; FEATURE_REPORT_SIZE] {
     let lizard = u8::from(!active);
+    let watchdog = u8::from(!active);
     let imu = if active && imu_enabled {
         IMU_MODE_GYRO_ACCEL
     } else {
@@ -854,7 +860,7 @@ pub fn build_link_settings_request(active: bool, imu_enabled: bool) -> [u8; FEAT
             imu[0],
             imu[1],
             SETTING_STEAM_WATCHDOG_ENABLE,
-            0,
+            watchdog,
             0,
         ],
     )
@@ -1546,6 +1552,25 @@ mod tests {
                 0,
                 SETTING_STEAM_WATCHDOG_ENABLE,
                 0,
+                0
+            ]
+        );
+
+        let restore = build_link_settings_request(false, false);
+        assert_eq!(restore[0], FEATURES_REPORT_ID);
+        assert_eq!(restore[1], CMD_SET_SETTINGS_VALUES);
+        assert_eq!(restore[2], 9);
+        assert_eq!(
+            &restore[3..12],
+            &[
+                SETTING_LIZARD_MODE,
+                1,
+                0,
+                SETTING_IMU_MODE,
+                0,
+                0,
+                SETTING_STEAM_WATCHDOG_ENABLE,
+                1,
                 0
             ]
         );

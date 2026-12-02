@@ -39,6 +39,16 @@ impl Counter {
 /// Repairs since the IDR whose skipped frames are remembered: a loss whose
 /// last shown frame is older gets a keyframe.
 const REPAIRS: usize = 64;
+/// Maximum frames after an IDR before forcing a fresh HEVC keyframe when
+/// long-term references are active.
+///
+/// Some hardware decoders (e.g., LG webOS NDL DirectMedia) wrap or store
+/// `PicOrderCntVal` in signed 16 bits (`32,767`) when resolving long-term
+/// reference POCs, freezing playback at `2^15` frames after the last IDR
+/// (`Rubylight#213`). Rolling over at `30,000` frames (~8.3 min at 60 fps,
+/// ~4.2 min at 120 fps) resets POC to 0 with ample margin and negligible
+/// bitrate overhead.
+pub const HEVC_POC_ROLLOVER_FRAMES: u64 = 30_000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub mark: Option<usize>,
@@ -85,6 +95,18 @@ impl References {
     }
     pub fn invalidation_pending(&self) -> bool {
         self.pending.is_some()
+    }
+    /// Whether `frame` should force a fresh keyframe to reset HEVC
+    /// `PicOrderCntVal` before signed 16-bit rollover (`2^15`).
+    ///
+    /// Returns `false` when LTR is disabled, for codecs whose counter does not
+    /// depend on HEVC POC ([`Counter::Explicit`]), or before the first IDR has
+    /// been accepted.
+    pub fn needs_idr_rollover(&self, frame: u64) -> bool {
+        self.enabled()
+            && self.counter == Counter::PictureOrder
+            && self.last_idr > 0
+            && frame.saturating_sub(self.last_idr) >= HEVC_POC_ROLLOVER_FRAMES
     }
     pub fn disable(&mut self) {
         *self = Self::default();

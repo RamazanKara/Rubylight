@@ -633,4 +633,32 @@ public class SteamController2026DriverTest {
         UsbPads.await(() -> UsbPads.Connection.claims.get() == 2);
         assertEquals(2, UsbPads.Connection.claims.get());
     }
+
+    @Test
+    public void stopRestoresDefaultSettingsMappingsLizardModeAndWatchdog() throws Exception {
+        UsbPads.Connection.inputReport = buildInputReport(
+                0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0, (short) 0,
+                (short) 0, (short) 0, 0, (short) 0, (short) 0, 0, (short) 0, (short) 0, (short) 0);
+        UsbDevice pad = sc26Device("/dev/bus/usb/001/031", SteamController2026Driver.PRODUCT_ID_PUCK);
+        UsbDeviceConnection conn = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        SteamController2026Driver driver = new SteamController2026Driver(pad, conn, 5, listener);
+        assertTrue(driver.start());
+        UsbPads.await(() -> listener.has("added"));
+
+        int beforeStop = UsbPads.Connection.controlOuts.size();
+        driver.stop();
+        UsbPads.await(() -> UsbPads.Connection.closes.get() == 1 && listener.has("removed"));
+
+        List<byte[]> stopReports = new ArrayList<>(
+                UsbPads.Connection.controlOuts.subList(beforeStop, UsbPads.Connection.controlOuts.size()));
+        assertEquals("stop must send load-defaults, default-mappings, and restore-lizard reports",
+                3, stopReports.size());
+        assertEquals(SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, stopReports.get(0)[1]);
+        assertEquals(SteamController2026Driver.CMD_SET_DEFAULT_DIGITAL_MAPPINGS, stopReports.get(1)[1]);
+        assertArrayEquals(SteamController2026Driver.buildRestoreLizardSettingsReport(), stopReports.get(2));
+        assertEquals(SteamController2026Driver.SETTING_LIZARD_MODE, stopReports.get(2)[3]);
+        assertEquals(1, stopReports.get(2)[4]);
+        assertEquals(SteamController2026Driver.SETTING_STEAM_WATCHDOG_ENABLE, stopReports.get(2)[9]);
+        assertEquals(1, stopReports.get(2)[10]);
+    }
 }

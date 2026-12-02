@@ -32,6 +32,7 @@ final class MediaCodecAsyncMode {
     static final String ASYNC_SWITCH = "async_codec";
     static final int INPUT_QUEUE_CAPACITY = 32;
     private static final int WAKE_SENTINEL = -1;
+    private static final long STOP_JOIN_TIMEOUT_MS = 3_000L;
 
     private static final class PendingOutput {
         int index;
@@ -49,6 +50,9 @@ final class MediaCodecAsyncMode {
     private volatile Handler callbackHandler;
     private volatile ArrayBlockingQueue<Integer> availableInputBuffers;
     private final AtomicInteger codecGeneration = new AtomicInteger();
+    // Counts in-flight flush barriers posted to callbackHandler: any callback executing while > 0
+    // was enqueued before MediaCodec.flush() and carries invalidated buffer indices.
+    private final AtomicInteger pendingFlushCount = new AtomicInteger();
 
     // Accessed only on callbackThread.
     private final ArrayDeque<PendingOutput> pendingOutputs = new ArrayDeque<>(16);
@@ -152,6 +156,7 @@ final class MediaCodecAsyncMode {
                 return;
             }
             generation = codecGeneration.incrementAndGet();
+            pendingFlushCount.set(0);
             ArrayBlockingQueue<Integer> inputQueue = availableInputBuffers;
             if (inputQueue != null) {
                 inputQueue.clear();
@@ -161,7 +166,8 @@ final class MediaCodecAsyncMode {
             codec.setCallback(new MediaCodec.Callback() {
                 @Override
                 public void onInputBufferAvailable(MediaCodec mc, int index) {
-                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
+                    if (!active || r.stopping || pendingFlushCount.get() > 0 ||
+                            generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
                     ArrayBlockingQueue<Integer> queue = availableInputBuffers;
@@ -177,7 +183,8 @@ final class MediaCodecAsyncMode {
 
                 @Override
                 public void onOutputBufferAvailable(MediaCodec mc, int index, BufferInfo info) {
-                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
+                    if (!active || r.stopping || pendingFlushCount.get() > 0 ||
+                            generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
                     // Stamp availability at callback entry (like Punktfunk) before coalescing.
@@ -187,7 +194,8 @@ final class MediaCodecAsyncMode {
 
                 @Override
                 public void onError(MediaCodec mc, CodecException e) {
-                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
+                    if (!active || r.stopping || pendingFlushCount.get() > 0 ||
+                            generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
                     r.recovery.handleDecoderException(e);
@@ -196,7 +204,8 @@ final class MediaCodecAsyncMode {
 
                 @Override
                 public void onOutputFormatChanged(MediaCodec mc, MediaFormat format) {
-                    if (!active || r.stopping || generation != codecGeneration.get() || mc != r.videoDecoder) {
+                    if (!active || r.stopping || pendingFlushCount.get() > 0 ||
+                            generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
                     enqueuePendingOutput(-1, 0L, 0L, format);
@@ -315,16 +324,43 @@ final class MediaCodecAsyncMode {
     }
 
     /**
-     * In async mode, {@link MediaCodec#flush()} moves the codec into the Flushed sub-state until
-     * {@link MediaCodec#start()} is called again to resume callbacks.
+     * Flushes {@code codec} and resumes async callbacks with a Looper barrier so stale callbacks
+     * queued on {@code callbackHandler} prior to {@link MediaCodec#flush()} are discarded before
+     * post-start callbacks are delivered.
      */
-    void onPostFlush(MediaCodec codec) {
-        if (!active || codec == null) return;
-        ArrayBlockingQueue<Integer> queue = availableInputBuffers;
-        if (queue != null) {
-            queue.clear();
+    void flushAndStart(MediaCodec codec) {
+        if (codec == null) return;
+        if (!active) {
+            codec.flush();
+            return;
         }
-        codec.start();
+        Handler handler = callbackHandler;
+        boolean fenced = false;
+        if (handler != null) {
+            pendingFlushCount.incrementAndGet();
+            fenced = true;
+        }
+        try {
+            ArrayBlockingQueue<Integer> queue = availableInputBuffers;
+            if (queue != null) {
+                queue.clear();
+            }
+            clearPendingOutputsLocked();
+            codec.flush();
+            if (fenced) {
+                // Posted after synchronous flush() and before start(): executes after all pre-flush
+                // messages already in callbackHandler's queue and before any post-start callbacks.
+                if (!handler.post(() -> pendingFlushCount.updateAndGet(c -> Math.max(0, c - 1)))) {
+                    pendingFlushCount.updateAndGet(c -> Math.max(0, c - 1));
+                }
+                fenced = false;
+            }
+            codec.start();
+        } finally {
+            if (fenced) {
+                pendingFlushCount.updateAndGet(c -> Math.max(0, c - 1));
+            }
+        }
     }
 
     /**
@@ -345,11 +381,15 @@ final class MediaCodecAsyncMode {
         }
     }
 
-    /** Wakes any thread blocked in {@link #pollInputIndex} during shutdown or recovery. */
+    /**
+     * Wakes any thread blocked in {@link #pollInputIndex} during shutdown or recovery.
+     * Never clears the queue here: callers invoke this outside {@code codecRecoveryMonitor}, so
+     * clearing could race with a freshly restarted codec and permanently discard live input buffer
+     * indices. {@link #clearBuffersForRecovery()} clears under the recovery monitor once quiesced.
+     */
     void wakeInputWaiters() {
         ArrayBlockingQueue<Integer> queue = availableInputBuffers;
         if (queue != null) {
-            queue.clear();
             queue.offer(WAKE_SENTINEL);
         }
     }
@@ -369,6 +409,7 @@ final class MediaCodecAsyncMode {
             active = false;
             modeCommitted = false;
             codecGeneration.incrementAndGet();
+            pendingFlushCount.set(0);
             quiescePosted.set(false);
             callbackHandler = null;
             callbackThread = null;
@@ -386,9 +427,16 @@ final class MediaCodecAsyncMode {
             }
             boolean interrupted = false;
             if (Thread.currentThread() != thread) {
+                long deadlineMs = android.os.SystemClock.uptimeMillis() + STOP_JOIN_TIMEOUT_MS;
                 while (thread.isAlive()) {
+                    long remainingMs = deadlineMs - android.os.SystemClock.uptimeMillis();
+                    if (remainingMs <= 0L) {
+                        LimeLog.warning("Timed out waiting for async MediaCodec callback thread to stop");
+                        thread.quit();
+                        break;
+                    }
                     try {
-                        thread.join();
+                        thread.join(remainingMs);
                     } catch (InterruptedException e) {
                         interrupted = true;
                     }

@@ -41,7 +41,7 @@ const SWAP_BOUND: Duration = Duration::from_millis(1500);
 #[derive(Clone, Copy, Debug)]
 pub enum Ctl {
     RequestKeyframe,
-    InvalidateRefFrames(u64),
+    InvalidateRefFrames(u64, u64),
     ReconfigureBitrate(u32),
     SetHdrMeta([u8; 28]),
     SetMaxAuBytes(u32),
@@ -52,7 +52,9 @@ impl Ctl {
     pub fn from_request(req: &EncodeCtlRequest) -> Option<Self> {
         Some(match req.op {
             ctl_op::REQUEST_KEYFRAME => Self::RequestKeyframe,
-            ctl_op::INVALIDATE_REF_FRAMES => Self::InvalidateRefFrames(u64::from(req.arg0)),
+            ctl_op::INVALIDATE_REF_FRAMES => {
+                Self::InvalidateRefFrames(u64::from(req.arg0), u64::from(req.arg1))
+            }
             ctl_op::RECONFIGURE_BITRATE => Self::ReconfigureBitrate(req.arg0),
             ctl_op::SET_HDR_META => Self::SetHdrMeta(req.payload),
             ctl_op::SET_MAX_AU_BYTES => Self::SetMaxAuBytes(req.arg0),

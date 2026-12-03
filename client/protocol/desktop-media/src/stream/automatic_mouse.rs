@@ -120,9 +120,13 @@ impl Streaming {
         let mut local = self.local_pointer(window, &map);
         let over_picture = local.is_some();
         let now = recovery::now_ms();
+        // A press the input filter sent during the present is held already, though its event
+        // waits for this pass's events, after the states: a camera drag never ends in a jump.
+        let held = !self.mouse_down.is_empty() || self.direct_motion.any_sent_button_down();
         let Some(auto) = self.mouse_auto.as_mut() else {
             return;
         };
+        auto.policy.set_buttons_held(now, held);
         if map.picture.0 > 0 && map.picture.1 > 0 && map.picture != auto.picture {
             auto.picture = map.picture;
             auto.policy.set_picture(map.picture);

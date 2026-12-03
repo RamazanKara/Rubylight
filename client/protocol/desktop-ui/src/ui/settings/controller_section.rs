@@ -103,6 +103,11 @@ pub(super) fn draw_controller_section(
             }
         }).response
     });
+    // Reset (or a file) can give the exit shortcut the Control Center's combo; that one goes back to its
+    // default, Start+Select, which no exit shortcut is.
+    if s.gamepad_menu_combo.quit() == Some(s.gamepad_quit_combo) {
+        s.gamepad_menu_combo = crate::config::GamepadMenuCombo::default();
+    }
     setting_row(ui, s, rows, &["controller_mouse"], "Controller mouse mode", "Hold Start to toggle between gamepad and mouse mode. Turn off if triggered accidentally; the Control Center Mouse tile still works.", |ui, s| toggle(ui, &mut s.controller_mouse));
     rows.when(s.controller_mouse);
     setting_row(ui, s, rows, &["analog_scrolling"], "Mouse-mode scroll stick", "Choose which stick scrolls in controller mouse mode while the other moves the cursor.", |ui, s| {

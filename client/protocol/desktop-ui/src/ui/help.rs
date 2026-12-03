@@ -187,8 +187,13 @@ impl Launcher {
                     ui.add_space(space::XS);
                     let mut pieces = shortcuts::chord_for(Scope::Stream, Action::StreamControls).map(|c| glyphs::chord(c, false)).unwrap_or_default();
                     if let Some(pad) = shortcuts::pad_in(Scope::Stream).find(|b| b.action == Action::StreamControls) {
-                        pieces.push(Piece::Or);
-                        pieces.extend(style.stream_press_with(pad, quit, self.settings.back_opens_menu, self.settings.gamepad_menu_combo));
+                        let press = style.stream_press_with(pad, quit, self.settings.back_opens_menu, self.settings.gamepad_menu_combo);
+                        // No controller way ("Off") goes unsaid beside the keyboard's.
+                        let off = matches!(press.as_slice(), [Piece::Word(word)] if word == tr("Off"));
+                        if !(off && !pieces.is_empty()) {
+                            pieces.push(Piece::Or);
+                            pieces.extend(press);
+                        }
                     }
                     ui.horizontal_wrapped(|ui| {
                         glyphs::show(ui, &pieces);

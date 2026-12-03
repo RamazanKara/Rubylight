@@ -555,7 +555,9 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
                         dismiss();
                         return true;
                     }
-                    // A combo button held back on its press runs now, as a whole press.
+                    // A combo button held back on its press runs now, as a whole press; not when the release
+                    // was cancelled (focus taken, the pad gone), which never let go of it here.
+                    if (step == 2 && event.isCanceled()) return true;
                     if (step == 2) {
                         KeyEvent press = KeyEvent.changeAction(event, KeyEvent.ACTION_DOWN);
                         if (!steer(press.getKeyCode(), press)) super.dispatchKeyEvent(press);

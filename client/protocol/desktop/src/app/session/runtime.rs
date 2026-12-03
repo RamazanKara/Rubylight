@@ -98,7 +98,14 @@ impl App {
         repeat: bool,
     ) -> bool {
         use nightjar_policy::controller::menu_combo::{Gate, Step};
-        if matches!(kind, SDL_EVENT_GAMEPAD_BUTTON_DOWN | SDL_EVENT_GAMEPAD_BUTTON_UP) && self.stream_controllers_allowed() {
+        let button = matches!(kind, SDL_EVENT_GAMEPAD_BUTTON_DOWN | SDL_EVENT_GAMEPAD_BUTTON_UP);
+        let allowed = button && self.stream_controllers_allowed();
+        // The gate's held buttons go stale once their releases can go unseen: the window lost focus,
+        // a controller left, or its buttons stopped reaching the stream. It starts over.
+        if matches!(kind, SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_GAMEPAD_REMOVED) || (button && !allowed) {
+            self.overlay.menu_gate = Gate::default();
+        }
+        if allowed {
             // SAFETY: union member read by event type.
             let b = unsafe { event.gbutton };
             if b.button < 32 {

@@ -70,7 +70,10 @@ public class GamepadComboPreference extends MaterialListPreference {
 
     @Override
     protected void customizePicker(MaterialAlertDialogBuilder builder) {
-        if (isMenu() && !MENU_DEFAULT.equals(getValue())) {
+        // Not when the exit shortcut holds the default: one combination never does both.
+        SharedPreferences prefs = getSharedPreferences();
+        boolean defaultTaken = prefs != null && MENU_DEFAULT.equals(taken(prefs, getKey()));
+        if (isMenu() && !MENU_DEFAULT.equals(getValue()) && !defaultTaken) {
             builder.setPositiveButton(R.string.gamepad_menu_combo_reset, (dialog, which) -> {
                 if (callChangeListener(MENU_DEFAULT)) setValue(MENU_DEFAULT);
             });

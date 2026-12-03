@@ -63,7 +63,7 @@ In automatic mode the client sends one enable for the whole stream, with bits 0 
   - A change of position alone is sent unreliable and unsequenced on channel 0, as version 1 is today.
   - A change of `VISIBLE`, `CLIPPED`, `COMPOSITED` or the clip rect is sent **twice with the same seq**: once unreliable, which is never queued behind a 64 KB `IMAGE` on the reliable channel, and once reliable, which cannot be lost. Whichever copy arrives first is applied, and the other is dropped by seq.
   - The first state after an enable goes the same two ways.
-  - After the client's mouse motion, an unchanged state of a visible cursor that is not `COMPOSITED` goes again, unreliable under the next seq. A game that puts its cursor back on one spot before each read (re-centring) would otherwise look still, and recentring detection needs repeated host moves (§4.1).
+  - When the PC holds its cursor against the client's mouse input, an unchanged state goes again, unreliable under the next seq. That is when, after the client's input, a frame noted since shows a visible cursor that is not `COMPOSITED` where none of the client's latest 16 absolute positions put it (3 picture pixels or 0.25 % of the longer side), or the input was relative. A game that puts its cursor back on one spot before each read (re-centring) would otherwise look still, and recentring detection needs repeated host moves (§4.1). The host makes this call, not the client, because no network delay sits between its input and its frames: a short memory is enough, as in the reference host. An echo of the client's own input, or a frame from before it, is never sent again.
 - **Validation.** This follows Rubylight's convention plus the stricter rules of the reference client library.
   - A message is dropped when it is shorter than 20 bytes, its version is 2 with unknown flag bits or a non-zero reserved field, or `CLIPPED` comes with `clip_left > clip_right` or `clip_top > clip_bottom`.
   - Clip fields are ignored without `CLIPPED`.
@@ -137,7 +137,7 @@ In automatic mode the client sends one enable for the whole stream, with bits 0 
 `0x5542` reports every move of the PC's cursor, including the ones the client caused with its own absolute input. The client tells them apart itself, so the host stays a plain reporter and the client stays host-neutral.
 
 - **History.** The client records each absolute position it queues, normalized the way the wire normalizes positions, including those it queues in absolute input before the host's first state (a lock, or taking the mouse back in desktop pointer). The history holds up to 256 entries. It is cleared when relative input starts or ends, when the session ends, and on every followed host move.
-  - It has **no time window**. Instead, when a report matches entry *k*, every entry older than *k* is dropped. Input is applied in order and the capture reports the newest position, so an older position can never come back.
+  - It has **no time window**. Instead, when a report matches entry *k*, *k* and every entry older than it are dropped. Input is applied in order and the capture reports the newest position, so none of them comes back as an echo. A later report of *k*'s position is the host's own move, as when a game keeps putting its cursor back on a spot the client passed through (re-centring).
   - Count alone covers any round trip: a 1000 Hz mouse sends fewer than 256 positions in 250 ms, and the queue coalesces further.
 - **Classification of a visible, not `COMPOSITED` state report R.**
   1. R is within tolerance of the local cursor: the two are in sync, and nothing happens.
@@ -331,13 +331,13 @@ The alternative (uncaptured pointer with `PointerIcon.create`) is described in �
 **Checks:**
 - **Unit.**
   - The protocol: byte-exact vectors, truncation at every field, and fuzz.
-  - `client_cursor`: separated/composited, clip changes, one seq, reliable marking, `follow_output`, an unchanged state sent again after mouse motion.
+  - `client_cursor`: separated/composited, clip changes, one seq, reliable marking, `follow_output`, an unchanged state sent again when the PC holds the cursor against the client's input and never for an echo.
   - `clip_in_picture`: letterbox, clamping, 1×1 lock, off-display clip.
-  - `cursor_mode`: every case of `tst_cursormodepolicy`, plus echo classification and pruning, tolerance edges, `COMPOSITED` holding the mode, confinement, and a cursor put back on one spot capturing while the mouse moves.
+  - `cursor_mode`: every case of `tst_cursormodepolicy`, plus echo classification and pruning (an acknowledged position coming back is a move), tolerance edges, `COMPOSITED` holding the mode, confinement, and a cursor put back on one spot capturing while the mouse moves.
   - Desktop: request flags, the switch sequence with a fake SDL.
   - Android: Robolectric for `GameMouseInput`/`TrackpadPointer` and the JNI wrapper; `SettingsKeysTest` and migration.
 - **Loopback.**
-  - A reconnect scenario: a v3 request gets version 2 states, with state changes both ways under one seq, and relative mouse packets send a cursor held on one spot again; a v2 request gets version 1 positions only.
+  - A reconnect scenario: a v3 request gets version 2 states, with state changes both ways under one seq, and a cursor held on one spot against relative and absolute mouse packets goes again while the client's own position does not; a v2 request gets version 1 positions only.
   - `extension_tests.rs`: stock DESCRIBE unchanged.
   - `tests/interop`: Nightjar's engine applies states in seq order with a reordered unreliable copy.
 - **Gates.** `python tools/arch_check.py`, `python tools/code_map.py check`, `tools\dev.ps1 check`, `python tools/generated_docs.py --check`, `python tools/i18n.py check`, `python client/scripts/generate-settings.py --check`.

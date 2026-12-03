@@ -14,14 +14,21 @@
 //! ([`ClientCursor::note_frame`]), the control loop notes Windows' own cursor once a pass
 //! ([`ClientCursor::note_os`]), and [`derive_state`] combines the two. A change of position
 //! alone goes unreliable; any other change, and the first state of a session, goes unreliable
-//! and reliable with the same seq. After a client's mouse motion
-//! ([`ClientCursor::note_mouse_motion`]) an unchanged state of a visible cursor goes again,
-//! unreliable: a game that puts its cursor back on one spot (re-centring) still reaches the
-//! client as moves.
+//! and reliable with the same seq.
+//!
+//! An unchanged state goes again, unreliable, when the PC holds its cursor against the client's
+//! mouse ([`ClientCursor::note_mouse_input`]): after the client's input, a frame shows the
+//! visible cursor where none of the client's latest absolute positions put it, or the input was
+//! relative. A game that puts its cursor back on one spot (re-centring) still reaches the client
+//! as moves then, and an echo of the client's own input never does. The host tells the two
+//! apart because it holds no network delay: its short memory of injected positions is enough,
+//! as in the reference host (Nonary/vibeshine#367).
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::input::Input;
 use rubylight_protocol::cursor_shape::{
     CACHE_ENTRIES, CURSOR_POSITION_BYTES, LEGACY_MAX_EDGE, MAX_SCALE, MIN_SCALE,
 };
@@ -32,6 +39,17 @@ pub use rubylight_protocol::cursor_shape::{
 
 /// Changes closer than this are coalesced: at most about 60 messages a second.
 pub const INTERVAL: Duration = Duration::from_millis(16);
+
+/// How many of the client's latest absolute positions count as where its own input put the
+/// cursor. The reference host kept 8 against Windows' cursor; 16 also covers a frame captured
+/// just before the newest input arrived.
+pub const INJECTED_POSITIONS: usize = 16;
+
+/// How close the cursor lands to an injected position to be that position's, in picture pixels,
+/// at least: the rounding between the client's reference size, the desktop, `SendInput` and the
+/// capture. A quarter of a percent of the picture's longer side when that is more.
+const INJECTED_TOLERANCE_PIXELS: f64 = 3.0;
+const INJECTED_TOLERANCE_FRACTION: f64 = 0.0025;
 
 /// The pointer as the capture supplies it.
 #[derive(Clone, Copy)]
@@ -159,9 +177,6 @@ pub struct ClientCursor {
     dirty: AtomicBool,
     /// Whether a cursor position update (0x5542) waits to be sent, read without the lock.
     pos_dirty: AtomicBool,
-    /// A client's mouse motion was injected since the owner's last state was taken, set
-    /// without the lock on the input path.
-    moved: AtomicBool,
     state: Mutex<State>,
 }
 
@@ -218,6 +233,57 @@ struct Session {
     resend_state: bool,
     /// Whether the noted shape draws nothing, for the shape it was worked out for.
     blank: Option<BlankShape>,
+    /// The client's latest absolute positions as injected, normalized like positions, newest
+    /// last (state sessions).
+    injected: VecDeque<(u16, u16)>,
+    /// The client's mouse input since the last state was taken (state sessions).
+    motion: Option<Motion>,
+    /// The picture the newest frame was normalized across, for the injected tolerance.
+    picture: (u32, u32),
+}
+
+/// The client's mouse input since the last state was taken.
+#[derive(Clone, Copy, Debug, Default)]
+struct Motion {
+    /// Some of it was relative: wherever the cursor is, the client did not place it.
+    relative: bool,
+    /// A frame was noted since: the newest reading follows the input.
+    fresh: bool,
+}
+
+impl Session {
+    /// After the client's mouse input, whether an unchanged `state` shows the PC holding the
+    /// cursor against it: a fresh frame has a visible, separated cursor where none of the
+    /// client's latest absolute positions put it, or the input was relative.
+    fn held_by_pc(&self, state: &CursorState) -> bool {
+        let Some(motion) = self.motion.filter(|motion| motion.fresh) else {
+            return false;
+        };
+        if !state.visible || state.composited {
+            return false;
+        }
+        if motion.relative {
+            return true;
+        }
+        let (tx, ty) = injected_tolerance(self.picture);
+        !self
+            .injected
+            .iter()
+            .any(|&(x, y)| x.abs_diff(state.x_norm) <= tx && y.abs_diff(state.y_norm) <= ty)
+    }
+}
+
+/// [`INJECTED_TOLERANCE_PIXELS`] per axis in normalized units across `picture`.
+fn injected_tolerance(picture: (u32, u32)) -> (u16, u16) {
+    let longer = f64::from(picture.0.max(picture.1));
+    let pixels = INJECTED_TOLERANCE_PIXELS.max(longer * INJECTED_TOLERANCE_FRACTION);
+    let axis = |extent: u32| {
+        let span = f64::from(extent.saturating_sub(1).max(1));
+        (pixels * f64::from(u16::MAX) / span)
+            .ceil()
+            .min(f64::from(u16::MAX)) as u16
+    };
+    (axis(picture.0), axis(picture.1))
 }
 
 /// Whether a shape draws nothing, and the shape: its pixels (kept, so their identity stays
@@ -252,6 +318,9 @@ impl Session {
             sent_state: None,
             resend_state: false,
             blank: None,
+            injected: VecDeque::with_capacity(INJECTED_POSITIONS),
+            motion: None,
+            picture: (0, 0),
         }
     }
 }
@@ -371,6 +440,14 @@ impl ClientCursor {
                     .frame
                     .map_or(session.last_visible, |frame| frame.position),
             };
+            if picture.0 > 0 && picture.1 > 0 {
+                session.picture = picture;
+            }
+            // A reading taken after the client's input: an unchanged state may now say the PC
+            // holds the cursor.
+            if let Some(motion) = session.motion.as_mut() {
+                motion.fresh = true;
+            }
             // Whether its shape draws nothing is the control thread's work, once a shape.
             let frame = FrameCursor {
                 separated,
@@ -524,13 +601,43 @@ impl ClientCursor {
         )
     }
 
-    /// The stream injected a client's mouse motion, relative or absolute. The owner's next state
-    /// goes out even if unchanged when it shows a cursor the client sees separately (visible,
-    /// not composited): a game that puts its cursor back on one spot before each read would
-    /// otherwise look still, and the client needs repeated reports of that spot (three within
-    /// 300 ms) to tell it is being re-centred.
-    pub fn note_mouse_motion(&self) {
-        self.moved.store(true, Ordering::Release);
+    /// The input the stream is about to inject, for a state session: the client's absolute
+    /// positions, normalized like positions, are where its own input puts the cursor, and any
+    /// mouse input (relative too) lets the next fresh frame say whether the PC holds the cursor
+    /// elsewhere ([`Self::take_state`]). Input without mouse motion changes nothing.
+    pub fn note_mouse_input<'a>(&self, inputs: impl IntoIterator<Item = &'a Input>) {
+        let mut mouse = inputs
+            .into_iter()
+            .filter(|input| matches!(input, Input::Absolute { .. } | Input::Relative { .. }))
+            .peekable();
+        if mouse.peek().is_none() {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        let Some(session) = state.session.as_mut().filter(|s| s.want_state) else {
+            return;
+        };
+        let mut relative = false;
+        for input in mouse {
+            match *input {
+                Input::Absolute {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    if session.injected.len() == INJECTED_POSITIONS {
+                        session.injected.pop_front();
+                    }
+                    session
+                        .injected
+                        .push_back(injected_position(x, y, width, height));
+                }
+                _ => relative = true,
+            }
+        }
+        let motion = session.motion.get_or_insert_with(Motion::default);
+        motion.relative |= relative;
     }
 
     /// Windows' cursor as the control loop read it for control peer `owner`'s state session;
@@ -548,18 +655,16 @@ impl ClientCursor {
     }
 
     /// The state (0x5542 version 2) to send control peer `owner` now, if its state session's
-    /// state changed since the last one sent (any field), or is unchanged with a visible,
-    /// separate cursor after mouse motion ([`Self::note_mouse_motion`]), and whether it also
-    /// goes reliably: the first after an enable, the first after the stream changed display,
-    /// and any change beyond the position. Nothing before the session's first frame.
+    /// state changed since the last one sent (any field), or is unchanged while the PC holds
+    /// the cursor against the client's mouse input ([`Self::note_mouse_input`]), and whether it
+    /// also goes reliably: the first after an enable, the first after the stream changed
+    /// display, and any change beyond the position. Nothing before the session's first frame.
     pub fn take_state(&self, owner: usize) -> Option<(Vec<u8>, bool)> {
         let mut state = self.state.lock().unwrap();
         let State { session, pos_seq } = &mut *state;
         let session = session
             .as_mut()
             .filter(|s| s.owner == owner && s.want_state)?;
-        // Cleared every pass, so only motion since the last one sends an unchanged state.
-        let moved = self.moved.swap(false, Ordering::AcqRel);
         let mut frame = session.frame?;
         frame.blank = frame.visible
             && match &session.noted {
@@ -573,10 +678,15 @@ impl ClientCursor {
         }
         let reliable = match session.sent_state {
             Some(sent) if !session.resend_state => {
-                // The motion left the cursor where it was: the client hears that spot again.
-                let held = moved && next.visible && !next.composited;
-                if (CursorState { seq: 0, ..sent }) == next && !held {
-                    return None;
+                if (CursorState { seq: 0, ..sent }) == next {
+                    // The PC holds its cursor against the client's input: the client hears that
+                    // spot again. A fresh frame that shows nothing new ends the wait.
+                    if !session.held_by_pc(&next) {
+                        if session.motion.is_some_and(|motion| motion.fresh) {
+                            session.motion = None;
+                        }
+                        return None;
+                    }
                 }
                 sent.changes_more_than_position(&next)
             }
@@ -585,8 +695,20 @@ impl ClientCursor {
         next.seq = next_seq(pos_seq);
         session.sent_state = Some(next);
         session.resend_state = false;
+        // A state that went covers the input before it, fresh or not: the next is judged anew.
+        session.motion = None;
         Some((next.encode().to_vec(), reliable))
     }
+}
+
+/// An absolute position as the client sent it (`x` across `width`, the reference size less
+/// one), normalized as positions are: the client normalizes what it sends the same way.
+fn injected_position(x: i16, y: i16, width: i16, height: i16) -> (u16, u16) {
+    let extent = |size: i16| u32::try_from(i32::from(size) + 1).unwrap_or(0);
+    (
+        CursorPosition::normalize(i32::from(x), extent(width)),
+        CursorPosition::normalize(i32::from(y), extent(height)),
+    )
 }
 
 /// The message to send control peer `owner` now; see [`ClientCursor::take`].

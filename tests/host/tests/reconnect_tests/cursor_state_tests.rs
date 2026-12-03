@@ -1,8 +1,8 @@
 //! Cursor state (0x5542 version 2) for automatic mouse mode through the real RTSP server and
 //! control loop: a request with `want_state` gets complete states, a change of position alone
-//! once and any other change twice (unreliable and reliable) under one seq, and the client's
-//! mouse motion sends an unchanged visible state again; a version 2 request without it still
-//! gets 12-byte version 1 positions. The fixture has no capture or injector, so the tests note
+//! once and any other change twice (unreliable and reliable) under one seq, and a cursor the PC
+//! holds against the client's mouse input goes again unchanged; a version 2 request without it
+//! still gets 12-byte version 1 positions. The fixture has no capture or injector, so the tests note
 //! the frame and Windows' cursor as the encode loop and control pass do.
 use super::*;
 use butterpollo_input_policy::client_cursor::{
@@ -26,15 +26,29 @@ fn request(enabled: bool, want_state: bool) -> Vec<u8> {
     .encode_bytes()
 }
 
-/// Moonlight's relative mouse move (magic 7) on the input channel.
+/// Moonlight's input channel message.
 const INPUT_MESSAGE_TYPE: u16 = 0x0206;
 
+/// A relative mouse move (magic 7).
 fn relative_move(dx: i16, dy: i16) -> Vec<u8> {
     let mut b = vec![0u8; 12];
     b[..4].copy_from_slice(&8u32.to_be_bytes());
     b[4..8].copy_from_slice(&7u32.to_le_bytes());
     b[8..10].copy_from_slice(&dx.to_be_bytes());
     b[10..12].copy_from_slice(&dy.to_be_bytes());
+    b
+}
+
+/// An absolute mouse position (magic 5) across the stream, its reference size less one as
+/// Moonlight sends it.
+fn absolute_position(x: i16, y: i16) -> Vec<u8> {
+    let mut b = vec![0u8; 18];
+    b[..4].copy_from_slice(&14u32.to_be_bytes());
+    b[4..8].copy_from_slice(&5u32.to_le_bytes());
+    b[8..10].copy_from_slice(&x.to_be_bytes());
+    b[10..12].copy_from_slice(&y.to_be_bytes());
+    b[14..16].copy_from_slice(&(STREAM.0 as i16 - 1).to_be_bytes());
+    b[16..18].copy_from_slice(&(STREAM.1 as i16 - 1).to_be_bytes());
     b
 }
 
@@ -194,11 +208,12 @@ async fn a_state_request_gets_states_and_flag_changes_both_ways_under_one_seq() 
     h.finish().await
 }
 
-/// A game that keeps its visible cursor on one spot, putting it back before each frame: every
-/// pass that injects the client's mouse motion sends that spot again under the next seq, which
-/// the client needs to tell the cursor is being re-centred. Without motion nothing more goes.
+/// A game that keeps its visible cursor on one spot, putting it back before each frame. After
+/// the client's relative input, or an absolute position the PC did not keep, a frame that still
+/// shows that spot sends it again under the next seq, which the client needs to tell the cursor
+/// is being re-centred. A frame that shows the client's own position sends nothing more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mouse_motion_sends_a_cursor_held_on_one_spot_again() -> Result<()> {
+async fn a_cursor_the_pc_holds_against_the_clients_input_goes_again() -> Result<()> {
     let h = Harness::configured(10_000, 1, "capture=ddx\n").await?;
     let launch = h.launch(0, false).await?;
     let (session, client) = h.play(&launch).await?;
@@ -213,16 +228,23 @@ async fn mouse_motion_sends_a_cursor_held_on_one_spot_again() -> Result<()> {
     })
     .await;
     let arrow: Arc<[u8]> = [0, 0, 0, 255].repeat(4 * 4).into();
-    let pointer = Pointer {
-        width: 4,
-        height: 4,
-        hotspot: [0, 0],
-        logic: false,
-        pixels: &arrow,
+    // The capture's frames: the cursor at the centre, whatever the input did.
+    let frame = || {
+        session.client_cursor.note_frame(
+            Some(Pointer {
+                width: 4,
+                height: 4,
+                hotspot: [0, 0],
+                logic: false,
+                pixels: &arrow,
+            }),
+            "fake",
+            Some([320, 240]),
+            STREAM,
+            true,
+        );
     };
-    session
-        .client_cursor
-        .note_frame(Some(pointer), "fake", Some([320, 240]), STREAM, true);
+    frame();
     until("the first state, both copies", WAIT, || {
         states(&client).len() >= 2
     })
@@ -231,17 +253,38 @@ async fn mouse_motion_sends_a_cursor_held_on_one_spot_again() -> Result<()> {
     assert_eq!(states(&client).len(), 2, "unchanged: nothing more");
     let first = states(&client)[0];
 
-    // Each move reaches the host, and the frame still shows the cursor at the centre.
-    for seq in 1..=3u32 {
-        client.send_encrypted(&launch.key, seq, INPUT_MESSAGE_TYPE, &relative_move(5, 0));
+    // Relative moves, then an absolute position elsewhere: the frames still show the centre.
+    let inputs = [
+        relative_move(5, 0),
+        relative_move(5, 0),
+        absolute_position(500, 240),
+    ];
+    for (n, input) in inputs.iter().enumerate() {
+        client.send_encrypted(&launch.key, n as u32 + 1, INPUT_MESSAGE_TYPE, input);
         until("the centre again", WAIT, || {
-            states(&client).len() >= 2 + seq as usize
+            frame();
+            states(&client).len() > 2 + n
         })
         .await;
     }
+    // The client's own position at the centre: the frames show its echo, nothing more goes.
+    client.send_encrypted(
+        &launch.key,
+        4,
+        INPUT_MESSAGE_TYPE,
+        &absolute_position(320, 240),
+    );
+    for _ in 0..10 {
+        frame();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     settle().await;
     let all = states(&client);
-    assert_eq!(all.len(), 5, "one state per pass with motion: {all:?}");
+    assert_eq!(
+        all.len(),
+        5,
+        "one state per input the PC held against: {all:?}"
+    );
     for (i, again) in all[2..].iter().enumerate() {
         assert_eq!(
             *again,

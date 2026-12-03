@@ -281,22 +281,36 @@ fn echoes_in_flight_are_not_moves() {
     for x in [1000, 2000, 3000, 4000] {
         e.note_sent(x, 500);
     }
-    // The local cursor is at 4000 while the host still reports 2000: an echo, and the entry
-    // before it can never come back.
+    // The local cursor is at 4000 while the host still reports 2000: an echo, acknowledged with
+    // the entry before it.
     assert_eq!(e.classify((2010, 505), Some((4000, 500)), TOL), Classified::Echo);
-    assert_eq!(e.len(), 3);
+    assert_eq!(e.len(), 2);
     assert_eq!(e.classify((1000, 500), Some((4000, 500)), TOL), Classified::HostMove, "dropped");
-    // Caught up: in sync, and nothing before the match is kept.
+    // Caught up: in sync, and nothing up to the match is kept.
     let mut e = Echoes::default();
     for x in [1000, 2000, 3000, 4000] {
         e.note_sent(x, 500);
     }
     assert_eq!(e.classify((4000, 500), Some((4000, 500)), TOL), Classified::InSync);
-    assert_eq!(e.len(), 1);
+    assert!(e.is_empty());
     // Somewhere the client never sent, away from the local cursor: the host moved it.
     assert_eq!(e.classify((9000, 9000), Some((4000, 500)), TOL), Classified::HostMove);
     // No local cursor over the picture and nothing in flight: every report is a move.
     assert_eq!(Echoes::default().classify((5, 5), None, TOL), Classified::HostMove);
+}
+
+/// Once the host has reported a position the client sent, that position coming back is the
+/// host's own move: a game re-centring onto a spot the client passed through is still heard,
+/// also while the client keeps sending one position, as at a window edge.
+#[test]
+fn an_acknowledged_position_that_comes_back_is_a_move() {
+    let mut e = Echoes::default();
+    e.note_sent(1000, 500);
+    assert_eq!(e.classify((1000, 500), Some((1000, 500)), TOL), Classified::InSync);
+    e.note_sent(3000, 500);
+    assert_eq!(e.classify((1000, 500), Some((3000, 500)), TOL), Classified::HostMove);
+    e.note_sent(3000, 500);
+    assert_eq!(e.classify((1000, 500), Some((3000, 500)), TOL), Classified::HostMove);
 }
 
 #[test]
@@ -428,13 +442,17 @@ fn the_controller_mouse_is_followed_and_never_switches() {
 }
 
 /// A game that keeps its visible cursor on one spot and puts it back after every move: the host
-/// reports that spot again after each move it injects. Those reports are host moves, so the
-/// next motion captures, and the mouse stays captured while they keep coming. Once the mouse
-/// stops they stop, and the re-centring runs out.
+/// reports that spot again after each move it injects. Those reports are host moves, also when
+/// the client's own first move landed on that spot and the host acknowledged it, so the next
+/// motion captures, and the mouse stays captured while they keep coming. Once the mouse stops
+/// they stop, and the re-centring runs out.
 #[test]
 fn a_cursor_put_back_on_one_spot_captures_while_the_mouse_moves() {
     let mut m = automatic();
     let centre = visible(32768, 32768);
+    // The client's first small move lands on the centre, and the host reports it there.
+    m.note_sent(32768, 32768);
+    assert_eq!(m.on_state(990, centre, Some((32768, 32768)), TOL), None, "in sync");
     // Absolute input: the local cursor moves on, and the PC's cursor comes back to the centre.
     m.note_sent(33168, 32768);
     assert_eq!(

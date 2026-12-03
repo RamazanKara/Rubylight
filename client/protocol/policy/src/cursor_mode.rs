@@ -286,8 +286,10 @@ pub enum Classified {
 
 /// The absolute positions the client sent, normalized like the wire (`0..=65535`), so a report
 /// of one of them coming back is not taken for a move of the host's own. No time window: once
-/// a report matches an entry, every older entry is dropped, since input is applied in order and
-/// the capture reports the newest position. Cleared when relative input starts or ends, when a
+/// a report matches an entry, that entry and every older one are dropped, since input is applied
+/// in order and the capture reports the newest position. That position coming back later is
+/// the host's own move, as when a game keeps putting its cursor back on a spot the client passed
+/// through (re-centring). Cleared when relative input starts or ends, when a
 /// session ends, and on a followed host move: positions sent in absolute input before the host's
 /// first state (taking the mouse back) are still on their way.
 #[derive(Clone, Debug, Default)]
@@ -329,10 +331,11 @@ impl Echoes {
         let near = |a: (u16, u16), b: (u16, u16)| {
             a.0.abs_diff(b.0) <= tolerance.0 && a.1.abs_diff(b.1) <= tolerance.1
         };
-        // The oldest match: entries before it can never come back.
+        // The oldest match is acknowledged: neither it nor the entries before it come back as
+        // echoes.
         let matched = self.sent.iter().position(|&sent| near(sent, report));
         if let Some(at) = matched {
-            self.sent.drain(..at);
+            self.sent.drain(..=at);
         }
         if local.is_some_and(|local| near(local, report)) {
             Classified::InSync

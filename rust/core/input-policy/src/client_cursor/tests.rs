@@ -1113,52 +1113,89 @@ fn a_state_session_sends_changes_with_the_reliable_copy_only_beyond_the_position
     assert_eq!(cursor.take_state(1), None);
 }
 
-/// A game that keeps its visible cursor on one spot and puts it back after every move: after
-/// the client's mouse motion the unchanged state goes again, unreliable with the next seq, so
-/// the client hears the re-centring. It goes once per motion, only in the owner's pass, and
-/// never for a hidden cursor or one in the video, which the client does not follow.
+/// The client's absolute position, as the input path decodes it: `x` across the reference
+/// size less one, as sent.
+fn absolute(x: i16, y: i16) -> Input {
+    Input::Absolute {
+        x,
+        y,
+        width: 1919,
+        height: 1079,
+    }
+}
+
+/// A game that keeps its visible cursor on one spot and puts it back after every move. Once a
+/// frame noted after the client's input shows the cursor where none of the client's latest
+/// absolute positions put it, or after relative input, the unchanged state goes again,
+/// unreliable with the next seq, so the client hears the re-centring. An echo of the client's own
+/// position, a stale frame, a hidden cursor and one in the video never go again.
 #[test]
-fn mouse_motion_sends_an_unchanged_visible_state_again() {
+fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
     let cursor = ClientCursor::default();
     let arrow = solid(4, 4, [10, 20, 30, 255]);
     assert_eq!(cursor.on_request(&state_request(true), true, 1), Some(true));
-    assert!(cursor.note_frame(
-        Some(pointer(&arrow, 4, 4)),
-        "D1",
-        Some([960, 540]),
-        (1920, 1080),
-        true
-    ));
+    let centre = || {
+        cursor.note_frame(
+            Some(pointer(&arrow, 4, 4)),
+            "D1",
+            Some([960, 540]),
+            (1920, 1080),
+            true,
+        )
+    };
+    assert!(centre());
     let (first, _) = taken_state(&cursor, 1).unwrap();
     assert!(first.visible && !first.composited);
     assert_eq!(cursor.take_state(1), None, "unchanged");
+    let again = |seq: u32| {
+        let (state, reliable) = taken_state(&cursor, 1).expect("the state again");
+        assert!(!reliable, "only the position was reported");
+        assert_eq!(state, CursorState { seq, ..first });
+    };
 
-    // Motion the game undid before the frame: the frame still shows the centre.
-    cursor.note_mouse_motion();
-    assert!(!cursor.note_frame(
-        Some(pointer(&arrow, 4, 4)),
-        "D1",
-        Some([960, 540]),
-        (1920, 1080),
-        true
-    ));
+    // Relative input: nothing until a frame noted after it, then that spot again, once.
+    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }]);
+    assert_eq!(cursor.take_state(1), None, "no frame after the input yet");
+    assert!(!centre());
     assert_eq!(cursor.take_state(2), None, "another peer's pass");
-    let (again, reliable) = taken_state(&cursor, 1).unwrap();
-    assert!(!reliable, "only the position was reported");
+    again(first.seq + 1);
+    assert_eq!(cursor.take_state(1), None, "once per input");
+    assert!(!centre());
+    assert_eq!(cursor.take_state(1), None, "a frame without input");
+
+    // The client put its cursor elsewhere and the frame still shows the centre: held.
+    cursor.note_mouse_input(&[absolute(1500, 540)]);
+    assert!(!centre());
+    again(first.seq + 2);
+
+    // The client's own position at the centre: an echo, never sent again, and the fresh frame
+    // ends the wait.
+    cursor.note_mouse_input(&[absolute(1500, 540), absolute(960, 540)]);
+    assert!(!centre());
+    assert_eq!(cursor.take_state(1), None, "where the client put it");
+    // So does a newer position the frame catches up with only later.
+    cursor.note_mouse_input(&[absolute(1000, 540)]);
+    assert!(!centre());
     assert_eq!(
-        again,
-        CursorState {
-            seq: first.seq + 1,
-            ..first
-        }
+        cursor.take_state(1),
+        None,
+        "the centre was the client's a moment ago"
     );
-    assert_eq!(cursor.take_state(1), None, "once per motion");
+
+    // Only the latest positions count: once the centre is old, the PC holds it there.
+    let moves: Vec<Input> = (0..INJECTED_POSITIONS as i16)
+        .map(|step| absolute(1100 + step, 540))
+        .collect();
+    cursor.note_mouse_input(&moves);
+    assert!(!centre());
+    again(first.seq + 3);
 
     // A hidden cursor: its unchanged state does not go again.
     assert!(cursor.note_frame(None, "D1", None, (1920, 1080), true));
     let (hidden, _) = taken_state(&cursor, 1).unwrap();
     assert!(!hidden.visible);
-    cursor.note_mouse_motion();
+    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }]);
+    cursor.note_frame(None, "D1", None, (1920, 1080), true);
     assert_eq!(cursor.take_state(1), None, "hidden");
 
     // Nor a cursor in the video.
@@ -1173,8 +1210,37 @@ fn mouse_motion_sends_an_unchanged_visible_state_again() {
     cursor.note_frame(None, "D1", None, (1920, 1080), false);
     let (composited, _) = taken_state(&cursor, 1).unwrap();
     assert!(composited.visible && composited.composited);
-    cursor.note_mouse_motion();
+    cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }]);
+    cursor.note_frame(None, "D1", None, (1920, 1080), false);
     assert_eq!(cursor.take_state(1), None, "composited");
+}
+
+/// A request without state ignores the input; input without mouse motion is nothing to judge.
+#[test]
+fn only_mouse_motion_in_a_state_session_is_noted() {
+    let cursor = ClientCursor::default();
+    let arrow = solid(4, 4, [10, 20, 30, 255]);
+    assert_eq!(cursor.on_request(&state_request(true), true, 1), Some(true));
+    assert!(cursor.note_frame(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([960, 540]),
+        (1920, 1080),
+        true
+    ));
+    assert!(taken_state(&cursor, 1).is_some());
+    cursor.note_mouse_input(&[Input::MouseButton {
+        button: 1,
+        down: true,
+    }]);
+    cursor.note_frame(
+        Some(pointer(&arrow, 4, 4)),
+        "D1",
+        Some([960, 540]),
+        (1920, 1080),
+        true,
+    );
+    assert_eq!(cursor.take_state(1), None, "a click moves nothing");
 }
 
 /// The capture loses separation (idd-push re-arming, a large cursor): the cursor is in the

@@ -82,14 +82,9 @@ pub struct GpuImage {
     /// Whether the picture changed the foreground window, from WGC's dirty
     /// regions: `None` when the capture cannot tell (`Freshness::observe_focus`).
     pub focus: Option<bool>,
-    /// This picture repeats the previous one: constant-rate capture
-    /// (`capture = wgcc`) published it again because nothing was composed for
-    /// the stream's slot. Its stamps are the publication's, not a composition's.
-    pub repeat: bool,
-    /// The capture publication that first carried this content, when the
-    /// capture publishes repeats (`capture = wgcc`): a repeat keeps it, so an
-    /// enhancement reuses the picture it made from the same content. 0 when
-    /// the capture does not repeat.
+    /// The capture publication that first carried this content: static-desktop
+    /// cursor-only updates keep it, so repeat caches and enhancements reuse the
+    /// picture made from the same desktop pixels. 0 when unset.
     pub origin: u64,
     /// Whether this picture reflects an updated desktop surface (always `true`
     /// except for Desktop Duplication pointer-only updates with `LastPresentTime == 0`).
@@ -158,7 +153,6 @@ impl GpuImage {
             ready,
             lease: None,
             focus: None,
-            repeat: false,
             origin: 0,
             desktop_updated: true,
         }
@@ -173,7 +167,6 @@ impl GpuImage {
         self.cursor = source.cursor.clone();
         self.separated_cursor = source.separated_cursor;
         self.focus = source.focus;
-        self.repeat = source.repeat;
         self.origin = source.origin;
         self.desktop_updated = source.desktop_updated;
     }
@@ -213,7 +206,6 @@ impl GpuImage {
             ready: self.ready.clone(),
             lease: self.lease.clone(),
             focus: self.focus,
-            repeat: self.repeat,
             origin: self.origin,
             desktop_updated: self.desktop_updated,
         }

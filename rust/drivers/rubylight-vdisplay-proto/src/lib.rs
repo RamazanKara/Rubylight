@@ -28,9 +28,7 @@ extern crate std;
 
 pub mod control;
 pub mod cursor;
-pub mod drain;
 pub mod edid;
-pub mod encode;
 pub mod modes;
 pub mod ring;
 

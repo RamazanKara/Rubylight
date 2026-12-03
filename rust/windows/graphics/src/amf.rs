@@ -13,12 +13,9 @@ mod output;
 mod output_thread;
 mod properties;
 mod rate_control;
-mod reencode_pool;
 mod repeat_cache;
 mod submit;
 mod units;
-mod vpe;
-pub(crate) use vpe::wanted_for as vpe_wanted_for;
 
 use crate::text::{static_wide, to_wide};
 use crate::{
@@ -28,7 +25,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::WarningSink;
 use butterpollo_media_policy::encoder_backlog::{
-    self, AMF_SURFACE_LIMIT, AmfBacklog, OUTPUT_THREAD_QUERY_TIMEOUT, QUERY_TIMEOUT,
+    AMF_SURFACE_LIMIT, AmfBacklog, OUTPUT_THREAD_QUERY_TIMEOUT, QUERY_TIMEOUT,
 };
 use butterpollo_media_policy::encoder_policy::KeyframeCapScale;
 use butterpollo_win_abi::amf::*;
@@ -260,14 +257,6 @@ pub struct Encoder {
     /// The statistics pass behind the D3D11 conversion, for a stream that
     /// wants dynamic metadata and converts there.
     graphics_stats: Option<Box<crate::gpu_color::HdrStats>>,
-    /// AMF's video converter in front of the encoder (`amd_vpe`), on the
-    /// D3D11 context; frames it refuses take the D3D11 shader conversion.
-    vpe: Option<Box<vpe::Vpe>>,
-    /// The newest VPE output surface kept while its frame can still trigger
-    /// `reencodes_cut`, avoiding a per-frame D3D11 copy on non-cut frames.
-    vpe_kept: Option<(i64, gpu::Surface)>,
-    /// Reusable 2-texture single-slice D3D11 pool for VPE scene-cut IDR re-encodes.
-    reencode_pool: submit::ReencodePool,
     last_query: Option<AMF_RESULT>,
     last_submit: Option<AMF_RESULT>,
     /// When AMF last accepted an input, for the stream's stage timings.
@@ -293,10 +282,7 @@ pub struct Encoder {
     unit_idr_reported: bool,
     /// Encoder focus: the ROI map and its counters.
     focus: focus::State,
-    /// `amd_output_prediction`: `poll` skips a query the oldest frame
-    /// cannot answer yet.
-    prediction: output::Prediction,
-    /// `amd_output_thread`: QueryOutput runs on a thread of its own.
+    /// QueryOutput runs on a dedicated output thread.
     output_thread: Option<output_thread::OutputThread>,
     /// The next [`Encoder::encode_gpu`] call repeats the previous picture.
     repeat: bool,
@@ -333,18 +319,6 @@ impl Encoder {
     #[cfg(test)]
     pub(crate) fn conversion_reuses(&self) -> u64 {
         self.converted_reuses
-    }
-    /// Release any kept VPE output surface for `pts` back to AMF's pool.
-    pub(super) fn release_vpe_kept(&mut self, pts: i64) {
-        if self.vpe_kept.as_ref().is_some_and(|(kept, _)| *kept == pts) {
-            self.vpe_kept = None;
-        }
-    }
-    /// AMF's video converter refused a long run of frames for a lasting reason
-    /// (`plan::GIVE_WAY_AFTER`): an encoder without it, converting on the compute queue,
-    /// serves this stream better.
-    pub fn vpe_gave_way(&self) -> bool {
-        self.vpe.as_ref().is_some_and(|vpe| vpe.gave_way)
     }
     /// Whether this encoder's frames are converted on a compute queue.
     pub fn converts_on_compute(&self) -> bool {
@@ -402,7 +376,6 @@ impl Encoder {
             drain_total_wait_us = self.drain_telemetry.total_wait_us(),
             drain_max_wait_us = self.drain_telemetry.max_wait_us(),
             drain_slow_count = self.drain_telemetry.slow_drains,
-            skipped_queries = self.prediction.skipped,
             in_flight = self.in_flight.len(),
             retained = self.ownership.retained(),
             oldest_pts = ?oldest.map(|s| s.pts),
@@ -561,9 +534,6 @@ impl Drop for Encoder {
     fn drop(&mut self) {
         // Its last query returns before the component terminates.
         self.output_thread.take();
-        // Release any kept VPE output surface while VPE and the AMF context
-        // are still live.
-        self.vpe_kept = None;
         let in_flight = self.in_flight.len();
         let lost = self.device_removed();
         if !self.component.is_null() && self.initialized {
@@ -595,7 +565,6 @@ impl Drop for Encoder {
         self.last_converted.take();
         // Destroy the converter before its context and dynamically loaded runtime.
         self.gpu_convert.take();
-        self.reencode_pool.clear();
         self.focus.clear_roi_pool();
         self.graphics_stats.take();
         // SAFETY: Self owns each non-null interface reference. Terminating the component
@@ -610,8 +579,6 @@ impl Drop for Encoder {
                 }
                 ((*(*self.component).pVtbl).Release.unwrap())(self.component);
             }
-            // After the encoder has released the converter's output surfaces.
-            self.vpe.take();
             // After the encoder has let go of its D3D12 inputs.
             self.compute.take();
             if !self.context.is_null() {

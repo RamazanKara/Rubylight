@@ -219,16 +219,8 @@ impl Capture {
             Self::Closed => "closed",
         }
     }
-    pub fn set_claim_grid(
-        &mut self,
-        grid: std::sync::Arc<std::sync::Mutex<ClaimGrid>>,
-        enabled: bool,
-    ) {
-        if let Self::Wgc(wgc) = self {
-            wgc.grid = enabled.then_some(grid);
-        } else if let Self::WgcWorker(worker) = self {
-            worker.set_claim_grid(enabled.then_some(grid));
-        } else if let Self::IddPush(session) = self {
+    pub fn set_claim_grid(&mut self, grid: std::sync::Arc<std::sync::Mutex<ClaimGrid>>) {
+        if let Self::IddPush(session) = self {
             session.set_claim_grid(grid);
         }
     }
@@ -401,18 +393,16 @@ impl Capture {
                 tracing::debug!(%error, "GPU priority remains at the process default");
             }
             session.owned.warnings = warnings.clone();
-            if crate::compute::enabled(config) {
-                // Keep pooled textures NT-handle shared even if AMF's source
-                // cannot be opened by D3D12 `Handoff`, so downstream AMF and
-                // PyroWave conversion still runs on D3D12 compute.
-                session.owned.shared = true;
-                match crate::compute::Compute::for_device(&session.gpu.device)
-                    .and_then(|compute| crate::compute::Handoff::new(compute, &session.gpu))
-                {
-                    Ok(compute) => session.owned.compute = Some(compute),
-                    Err(error) => {
-                        warnings.set("capture_compute", &format!("AMD Direct Capture compute copies unavailable ({error:#}); copying on the graphics queue. Lower game GPU load or update the graphics driver if capture stutters."));
-                    }
+            // Keep pooled textures NT-handle shared even if AMF's source
+            // cannot be opened by D3D12 `Handoff`, so downstream AMF and
+            // PyroWave conversion still runs on D3D12 compute.
+            session.owned.shared = true;
+            match crate::compute::Compute::for_device(&session.gpu.device)
+                .and_then(|compute| crate::compute::Handoff::new(compute, &session.gpu))
+            {
+                Ok(compute) => session.owned.compute = Some(compute),
+                Err(error) => {
+                    warnings.set("capture_compute", &format!("AMD Direct Capture compute copies unavailable ({error:#}); copying on the graphics queue. Lower game GPU load or update the graphics driver if capture stutters."));
                 }
             }
             return Ok(Self::AmdDirect(Box::new(session)));
@@ -478,14 +468,12 @@ impl Capture {
             }
             let mut duplication = Duplication::new_device(gpu, hdr)?;
             duplication.owned.warnings = warnings.clone();
-            if crate::compute::enabled(config) {
-                match crate::compute::Compute::for_device(&duplication.gpu.device)
-                    .and_then(|compute| crate::compute::Handoff::new(compute, &duplication.gpu))
-                {
-                    Ok(compute) => duplication.owned.compute = Some(compute),
-                    Err(error) => {
-                        warnings.set("capture_compute", &format!("Compute capture copies unavailable ({error:#}); copying on the graphics queue. Lower game GPU load or update the graphics driver if capture stutters."))
-                    }
+            match crate::compute::Compute::for_device(&duplication.gpu.device)
+                .and_then(|compute| crate::compute::Handoff::new(compute, &duplication.gpu))
+            {
+                Ok(compute) => duplication.owned.compute = Some(compute),
+                Err(error) => {
+                    warnings.set("capture_compute", &format!("Compute capture copies unavailable ({error:#}); copying on the graphics queue. Lower game GPU load or update the graphics driver if capture stutters."))
                 }
             }
             Ok(duplication)
@@ -510,7 +498,7 @@ impl Capture {
             // and NVIDIA drivers. The same fenced handoff used by DDX keeps the
             // copy and the AMF or NVENC conversion off a busy graphics queue. Keep an independent
             // switch for comparisons and drivers that need the D3D11 path.
-            if config.boolean("wgc_compute_copy", true) && crate::compute::enabled(config) {
+            if config.boolean("wgc_compute_copy", true) {
                 match crate::compute::Compute::for_device(&capture.gpu.device)
                     .and_then(|compute| crate::compute::Handoff::new(compute, &capture.gpu))
                 {

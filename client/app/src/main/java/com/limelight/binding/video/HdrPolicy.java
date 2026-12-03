@@ -218,7 +218,7 @@ public final class HdrPolicy {
      * @param toneMapped the Vulkan renderer tone maps its current swapchain (isHdrToneMapped)
      */
     public static boolean handsBackFromVulkan(boolean hdrReported, boolean toneMapped) {
-        return NightjarPolicyJni.hdrHandsBackFromVulkan(hdrReported, toneMapped);
+        return hdrReported && toneMapped;
     }
 
     /**
@@ -231,7 +231,7 @@ public final class HdrPolicy {
      * @param stopFinished VulkanRendererBridge.stop returned true: the native stop completed
      */
     public static boolean handOverAfterVulkanStop(boolean hadRenderer, boolean stopFinished) {
-        return NightjarPolicyJni.hdrHandOverAfterVulkanStop(hadRenderer, stopFinished);
+        return !hadRenderer || stopFinished;
     }
 
     /**

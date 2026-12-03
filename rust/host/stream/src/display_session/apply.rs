@@ -1,5 +1,4 @@
 //! Stream display preparation, Windows mode application, and desktop-refusal retry.
-use super::baseline::GoldenLease;
 use super::lifecycle::{Ready, StreamPreparation};
 use super::mode_report::ModeReport;
 use super::policy::{
@@ -187,23 +186,6 @@ impl Prepared {
         let output = output_override
             .unwrap_or(config.get("output_name", ""))
             .trim();
-        let golden = if launch.role == Role::Stream
-            && !guest_room
-            && config.boolean("dd_always_restore_from_golden", false)
-        {
-            crate::maintenance::baseline(h)?
-                .filter(|snapshot| {
-                    let connected = snapshot.displays_connected();
-                    if !connected {
-                        tracing::info!("saved display baseline names displays that are not connected; restoring the layout from before the stream");
-                    }
-                    connected
-                })
-                .map(|snapshot| GoldenLease::new(h, snapshot, config))
-                .transpose()?
-        } else {
-            None
-        };
         let client_display = client_display(launch);
         let background = butterpollo_session::background::enabled(config);
         let joining_physical =
@@ -581,7 +563,6 @@ impl Prepared {
             _profile: None,
             _retained: retained,
             _vulkan: vulkan,
-            _golden: golden,
             mode: stream_mode(stream),
             layout_owner: layout_owner(
                 launch,

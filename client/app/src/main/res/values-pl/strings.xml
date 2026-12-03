@@ -13,8 +13,6 @@
     <string name="frame_warp_reason_full_chroma">pełna chrominancja jest włączona</string>
     <string name="frame_warp_reason_renderer">ścieżka GPU nie uruchomiła się</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp rysuje obraz bez skalowania.</string>
-    <string name="title_tv_display_compatibility">Zgodność kompozytora TV</string>
-    <string name="summary_tv_display_compatibility">Zostaw wyłączone na większości telewizorów; Nightjar włącza to automatycznie przy zacięciu tempa klatek. Włącz, aby wymusić od razu na telewizorach z przycięciami lub migotaniem.</string>
     <string name="scut_deleted_pc">Komputer usunięty</string>
     <string name="scut_not_paired">Komputer niesparowany</string>
     <string name="help_loading_title">Pomoc</string>
@@ -67,9 +65,6 @@
     <string name="conn_establishing_title">Łączenie</string>
     <string name="conn_establishing_msg">Nawiązywanie połączenia</string>
     <string name="conn_metered">Ta sieć może naliczać opłaty za dane, a strumieniowanie zużywa ich dużo.</string>
-    <string name="conn_client_latency">Średni czas dekodowania:</string>
-    <string name="conn_client_latency_hw">Czas dekodowania sprzętowego:</string>
-    <string name="conn_hardware_latency">Średni czas dekodowania sprzętowego:</string>
     <string name="conn_starting">Uruchamianie</string>
     <string name="conn_error_title">Błąd połączenia</string>
     <string name="conn_terminated_title">Połączenie zakończone</string>
@@ -208,8 +203,6 @@
     <string name="summary_checkbox_small_icon_mode">Pokazuj mniejsze okładki, aby na ekranie zmieściło się więcej gier.</string>
     <string name="title_quick_resume">Szybkie wznawianie</string>
     <string name="summary_quick_resume">Po wybraniu komputera od razu wróć do działającej gry z pominięciem listy gier. W razie potrzeby otwórz bibliotekę z menu komputera.</string>
-    <string name="title_checkbox_enable_sops">Optymalizuj ustawienia gier (SOPS)</string>
-    <string name="summary_checkbox_enable_sops">Pozwól komputerowi dostosować ustawienia w grze do strumieniowania. Wyłącz, jeśli chcesz zachować własne ustawienia grafiki.</string>
     <string name="title_checkbox_host_audio">Pozostaw dźwięk na komputerze</string>
     <string name="title_unlock_fps">Pokaż wszystkie liczby klatek</string>
     <string name="title_checkbox_disable_warnings">Ukryj ostrzeżenia o połączeniu</string>
@@ -237,8 +230,6 @@
     <string name="summary_enable_hdr">Włącza HDR dla jaśniejszych świateł i szerszej palety barw. Wymaga ekranu HDR oraz włączonego HDR na komputerze.</string>
     <string name="title_full_range">Pełny zakres kolorów</string>
     <string name="summary_full_range">Żąda pełnego zakresu kolorów 0-255. Zostaw wyłączone, jeśli komputer lub ekran nie używa pełnego zakresu — inaczej czerń i światła mogą się obcinać.</string>
-    <string name="title_enable_post_stream_toast">Podsumowanie dekodowania po strumieniu</string>
-    <string name="summary_enable_post_stream_toast">Pokazuj średni czas dekodowania wideo tego urządzenia po zakończeniu strumienia (sam czas dekodowania, nie całkowite opóźnienie).</string>
     <string name="toast_controller_type_changed">Sterowanie ruchem może zmienić typ kontrolera.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
@@ -263,8 +254,6 @@
     <string name="pacing_balanced">Zrównoważone</string>
     <string name="pacing_balanced_alt">Zrównoważone z limitem FPS</string>
     <string name="pacing_smoothness">Najpłynniejsze wideo (większe opóźnienie)</string>
-    <string name="pacing_balanced_every">Zrównoważone, zachowaj każdą klatkę</string>
-    <string name="pacing_host_times">Rytm komputera</string>
     <string name="title_analog_scrolling">Drążek przewijania w trybie myszy</string>
     <string name="summary_analog_scrolling">Wybierz drążek służący do przewijania w trybie myszy kontrolera, podczas gdy drugi porusza kursorem.</string>
     <string name="analogscroll_none">Obie gałki poruszają myszą</string>
@@ -282,12 +271,7 @@
     <string name="yuv444_fallback_hdr">Pełny kolor 4:4:4 jest niedostępny z HDR. HDR ma pierwszeństwo.</string>
     <string name="title_virtual_display">Ekran wirtualny</string>
     <string name="title_vrr">Zmienna częstotliwość odświeżania</string>
-    <string name="summary_vrr">Synchronizuje ekrany z adaptacyjnym odświeżaniem z napływającymi klatkami (zastępuje Tempo klatek). Wł. zapobiega rozrywaniu przy równym ruchu; Najszybciej wyświetla klatki natychmiast dla najniższego opóźnienia.</string>
-    <string-array name="vrr_choice_names">
-        <item>Wyłączone</item>
-        <item>Wł.</item>
-        <item>Najszybciej</item>
-    </string-array>
+    <string name="summary_vrr">Synchronizuje ekrany z adaptacyjnym odświeżaniem z napływającymi klatkami (zastępuje Tempo klatek).</string>
     <string name="title_virtual_display_scale">Rozdzielczość renderowania komputera</string>
     <string name="summary_virtual_display_scale" formatted="false">Rozdzielczość renderowania na komputerze jako procent rozdzielczości strumienia. Powyżej 100% daje ostrzejszy obraz (supersampling); poniżej 100% zmniejsza obciążenie GPU.</string>
     <string name="title_virtual_display_dpi">Skalowanie ekranu komputera</string>
@@ -301,24 +285,10 @@
     <string name="latency_csv_saved">CSV opóźnień zapisany.</string>
     <string name="latency_csv_failed">Nie udało się zapisać CSV opóźnień.</string>
     <string name="latency_csv_lost">Wiersze CSV utracone przez zaległości: %1$d</string>
-    <string name="title_codec_low_latency">Tryb niskiego opóźnienia Androida</string>
-    <string name="summary_codec_low_latency">Żądaj standardowego trybu dekodera o niskim opóźnieniu w systemie Android. Wyłącz tylko, jeśli obraz się zamraża lub zniekształca.</string>
-    <string name="title_vendor_low_latency">Tryb niskiego opóźnienia chipsetu</string>
-    <string name="summary_vendor_low_latency">Włącz dekodowanie o niskim opóźnieniu specyficzne dla układu SoC. Wyłącz tylko, jeśli obraz staje się niestabilny na tym urządzeniu.</string>
-    <string name="title_codec_performance">Wskazówki wydajności dekodera</string>
-    <string name="summary_codec_performance">Żądaj maksymalnego taktowania i priorytetu dekodera dla niższego opóźnienia. Zużywa nieco więcej baterii.</string>
     <string name="title_phone_performance_hints">Wskazówki wydajności telefonu</string>
     <string name="summary_phone_performance_hints">Zgłaszaj czasy dekodowania do Android, aby przyspieszać CPU, gdy dekodowanie nie nadąża. Wyłączaj tylko przy porównywaniu wydajności.</string>
-    <string name="title_gpu_max_clocks">Zwiększ wydajność GPU dla PyroWave</string>
-    <string name="summary_gpu_max_clocks">Utrzymuj wyższe taktowanie GPU dla szybszego dekodowania PyroWave kosztem większego nagrzewania i zużycia baterii.</string>
     <string name="title_fractional_vsync">Ułamkowy V-Sync</string>
     <string name="summary_fractional_vsync">Na ekranach odświeżanych 2x-4x szybciej niż FPS strumienia (np. 60 FPS na 120 Hz) utrzymuje każdą klatkę równomiernie, redukując zacięcia przy lekkim wzroście opóźnienia.</string>
-    <string name="title_texture_view">Zgodny widok wideo</string>
-    <string name="summary_texture_view">Diagnostyka: alternatywny renderer wideo na wypadek czarnego lub migoczącego ekranu. Zwiększa obciążenie i wyłącza HDR, 10-bitowy SDR oraz PyroWave.</string>
-    <string name="title_unbatched_input">Niegrupowane dane myszy i pióra</string>
-    <string name="summary_unbatched_input">Wysyłaj zdarzenia myszy i pióra natychmiast zamiast grupowania dla niższego opóźnienia. Myszy o wysokim odpytywaniu zużywają nieco więcej CPU i pasma.</string>
-    <string name="title_network_priority">Priorytet dla ruchu strumienia</string>
-    <string name="summary_network_priority">Nadaj wątkom strumienia i ruchowi sieciowemu wyższy priorytet w systemie. Wyłączaj tylko przy diagnostyce.</string>
     <string name="stream_menu">Strumień</string>
     <string name="stream_disconnect">Rozłącz</string>
     <string name="stream_clipboard_send">Wyślij schowek do komputera</string>
@@ -443,11 +413,6 @@
     <string name="keyboard_shortcuts_replace_button">Zastąp</string>
     <string name="keyboard_shortcuts_exported">Skróty wyeksportowane.</string>
     <string name="keyboard_shortcuts_file_error">Nie udało się odczytać ani zapisać pliku skrótów. Sprawdź dostęp do plików i użyj prawidłowego eksportu skrótów zawierającego maksymalnie 32 skróty.</string>
-    <string name="title_disable_hevc_low_latency">Flagi niskich opóźnień HEVC</string>
-    <string name="summary_disable_hevc_low_latency">Steruje flagami niskiego opóźnienia dla dekoderów HEVC. Automatycznie pomija znane problematyczne dekodery; wybierz Wyłączone, jeśli HEVC przycina lub się zawiesza.</string>
-    <string name="hevc_low_latency_auto">Automatycznie</string>
-    <string name="hevc_low_latency_on">Wł.</string>
-    <string name="hevc_low_latency_off">Wył.</string>
     <string name="title_oled_black">Czerń OLED</string>
     <string name="continue_here_playing_on">%1$s jest uruchomione na %2$s</string>
     <string name="continue_here_action">Kontynuuj tutaj</string>
@@ -477,13 +442,10 @@
         <item>Wł.</item>
         <item>Wł., dopasowana do gry</item>
     </string-array>
-    <string name="title_arr_fixed_timing">Stały takt na ekranach adaptacyjnych</string>
-    <string name="summary_arr_fixed_timing">Traktuje ekran z adaptacyjnym odświeżaniem jako stałe Hz przy wyłączonym VRR, aby utrzymać równe tempo klatek. Zostaw wyłączone, jeśli ruch nie przycina bez VRR.</string>
     <string name="tag_unused_adaptive_screen">Nie używane: ten ekran sam ustawia odświeżanie</string>
     <string name="tag_unused_refresh">Nie używane przy %1$d Hz tego ekranu: to nie jest 2–4 razy liczba klatek na sekundę</string>
     <string name="tag_unused_refresh_switched">Nie używane przy %1$d Hz, na które strumienie przełączają ten ekran: to nie jest 2–4 razy liczba klatek na sekundę</string>
     <string name="tag_unused_with">Nie używane z %1$s</string>
-    <string name="tag_every_frame_with">Zachowywanie każdej klatki nie jest używane z %1$s</string>
     <string name="scut_outdated_title">Nieaktualny skrót</string>
     <string name="scut_pc_gone">Komputera z tego skrótu nie ma już wśród twoich komputerów. Dodaj go ponownie w sekcji Komputery.</string>
     <string name="scut_pc_unpaired">To urządzenie nie jest już sparowane z komputerem z tego skrótu. Sparuj je ponownie w sekcji Komputery.</string>
@@ -607,7 +569,7 @@
     <string name="controller_studio_touchpad">Touchpad</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Spust %2$d%%</string>
     <string name="controller_studio_a11y_summary">Studio kontrolera: układ przycisków %1$s, martwa strefa drążka %2$d%%, martwa strefa spustów %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Flagi niskich opóźnień HEVC zostały automatycznie wyłączone dla tego dekodera, aby zapobiec zawieszaniu. Zmień w Ustawienia → Zaawansowane.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Flagi niskich opóźnień HEVC zostały automatycznie wyłączone dla tego dekodera, aby zapobiec zawieszaniu.</string>
     <string name="hub_sync_sheet_title">Zsynchronizowane profile i nadpisania PC</string>
     <string name="hub_sync_sheet_summary">Profile, układy kontrolera i nadpisania zsynchronizowane z tym PC</string>
     <string name="hub_sync_revision">Zsynchronizowano z PC (wersja %1$d)</string>

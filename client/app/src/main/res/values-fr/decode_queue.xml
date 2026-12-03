@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">Limite de file du décodeur</string>
-    <string name="summary_decode_queue_frames">Nombre maximal d’images mises en mémoire tampon avant rejet si le décodage prend du retard. Une valeur basse évite la latence croissante sur appareils lents ; ignoré par les décodeurs matériels directs.</string>
-    <string name="decode_queue_frames_3">3 images</string>
-    <string name="decode_queue_frames_5">5 images</string>
-    <string name="decode_queue_frames_8">8 images</string>
-    <string name="decode_queue_frames_15">15 images</string>
-</resources>

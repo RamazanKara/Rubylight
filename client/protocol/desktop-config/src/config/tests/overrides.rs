@@ -3,18 +3,10 @@
 use super::super::*;
 
 #[test]
-fn grouped_video_packets_are_on_by_default_and_in_old_files() {
-    assert!(Settings::default().receive_coalescing);
-    let old: Settings = serde_json::from_str(r#"{"fps":60,"client_roaming":false}"#).unwrap();
-    assert!(old.receive_coalescing);
-    let off: Settings = serde_json::from_str(r#"{"receive_coalescing":false}"#).unwrap();
-    assert!(!off.receive_coalescing);
-}
-
-#[test]
 fn recover_interrupted_streams_turns_on_once_and_a_later_off_is_kept() {
     assert!(Settings::default().auto_reconnect);
     let dir = std::env::temp_dir().join(format!("nightjar-reconnect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let store = Store::at(dir.clone()).unwrap();
     std::fs::write(dir.join("settings.json"), r#"{"auto_reconnect": false}"#).unwrap();
     let mut settings = store.settings();
@@ -22,26 +14,8 @@ fn recover_interrupted_streams_turns_on_once_and_a_later_off_is_kept() {
     settings.auto_reconnect = false;
     store.save_settings(&settings).unwrap();
     assert!(!store.settings().auto_reconnect, "the user's off after the switch is kept");
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn tear_free_vrr_is_on_by_default() {
-    assert!(Settings::default().vrr_tear_free);
-}
-
-#[test]
-fn real_vrr_turns_on_once_and_a_later_off_is_kept() {
-    assert!(Settings::default().present_at_host_times);
-    let dir = std::env::temp_dir().join(format!("nightjar-real-vrr-{}", std::process::id()));
-    let store = Store::at(dir.clone()).unwrap();
-    std::fs::write(dir.join("settings.json"), r#"{"present_at_host_times": false, "auto_reconnect_default_on": true}"#)
-        .unwrap();
-    let mut settings = store.settings();
-    assert!(settings.present_at_host_times, "an old file's off is switched on once");
-    settings.present_at_host_times = false;
-    store.save_settings(&settings).unwrap();
-    assert!(!store.settings().present_at_host_times, "the user's off after the switch is kept");
+    std::fs::write(dir.join("settings.json"), r#"{"auto_reconnect": false, "auto_reconnect_default_on": true}"#).unwrap();
+    assert!(!store.settings().auto_reconnect, "previously migrated off choice stays off");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -105,41 +79,15 @@ fn usb_forwarding_is_off_by_default_and_in_old_files() {
     assert_eq!(serde_json::from_str::<Settings>(r#"{"usb_auto":["28de:1304"]}"#).unwrap().usb_auto, ["28de:1304"]);
 }
 
-#[test]
-fn telling_the_host_the_link_speed_is_on_by_default_and_in_old_files() {
-    assert!(Settings::default().tell_host_link_speed);
-    let old: Settings = serde_json::from_str(r#"{"fps":60,"tell_host_wireless":false}"#).unwrap();
-    assert!(old.tell_host_link_speed && !old.tell_host_wireless);
-    let off: Settings = serde_json::from_str(r#"{"tell_host_link_speed":false}"#).unwrap();
-    assert!(!off.tell_host_link_speed);
-}
-
-/// The one switch for both hints writes both keys: a file that saved only one of them off loads with
-/// both off, in the main settings and in a layer.
-#[test]
-fn one_network_hint_off_turns_both_off() {
-    for key in ["tell_host_wireless", "tell_host_link_speed"] {
-        let json = format!(r#"{{"{key}":false}}"#);
-        let mut settings: Settings = serde_json::from_str(&json).unwrap();
-        settings.migrate();
-        assert!(!settings.tell_host_wireless && !settings.tell_host_link_speed, "{key}");
-        let layer: Overrides = serde_json::from_str(&json).unwrap();
-        assert_eq!(layer.0.get("tell_host_wireless"), Some(&serde_json::json!(false)), "{key}");
-        assert_eq!(layer.0.get("tell_host_link_speed"), Some(&serde_json::json!(false)), "{key}");
-    }
-    let mut on: Settings = serde_json::from_str("{}").unwrap();
-    on.migrate();
-    assert!(on.tell_host_wireless && on.tell_host_link_speed);
-    let layer: Overrides = serde_json::from_str(r#"{"tell_host_wireless":true}"#).unwrap();
-    assert!(!layer.0.contains_key("tell_host_link_speed"));
-}
-
 /// Lower bitrate's three switches fold into its one value once, in the main settings and in every
 /// override layer: a player who had it off keeps it off, and the old keys are never written again.
 #[test]
 fn the_three_bitrate_switches_fold_into_lower_bitrate_once() {
     use nightjar_policy::choices::LowerBitrate;
     assert_eq!(Settings::default().lower_bitrate, LowerBitrate::Off);
+    let dir = std::env::temp_dir().join(format!("nightjar-bitrate-fold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::at(dir.clone()).unwrap();
     let key = |name: &str, value: Option<bool>| value.map(|v| format!(r#""{name}":{v},"#)).unwrap_or_default();
     for busy in [None, Some(false), Some(true)] {
         for lost in [None, Some(false), Some(true)] {
@@ -152,16 +100,15 @@ fn the_three_bitrate_switches_fold_into_lower_bitrate_once() {
                 } else {
                     LowerBitrate::Off
                 };
-                let mut s: Settings = serde_json::from_str(&format!("{{{fields}\"fps\":60}}")).unwrap();
-                s.migrate();
+                std::fs::write(dir.join("settings.json"), format!("{{{fields}\"fps\":60}}")).unwrap();
+                let s = store.settings();
                 assert_eq!(s.lower_bitrate, expected, "{fields}");
                 let saved = serde_json::to_string(&s).unwrap();
                 assert!(!saved.contains("adaptive_bitrate") && !saved.contains("client_hint_bitrate") && !saved.contains("keep_bitrate"), "{saved}");
                 assert!(saved.contains(&format!(r#""lower_bitrate":"{}""#, expected.as_str())), "{saved}");
-                // Migrating again changes nothing.
-                let mut again: Settings = serde_json::from_str(&saved).unwrap();
-                again.migrate();
-                assert_eq!(again, s);
+                // Loading again changes nothing.
+                store.save_settings(&s).unwrap();
+                assert_eq!(store.settings(), s);
 
                 // An override layer holds the choice as its own, over a main Never.
                 let layer: Overrides = serde_json::from_str(&format!("{{{fields}\"fps\":60}}")).unwrap();
@@ -174,6 +121,7 @@ fn the_three_bitrate_switches_fold_into_lower_bitrate_once() {
             }
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
     // A layer saved under the new key keeps it.
     let both: Overrides = serde_json::from_str(r#"{"keep_bitrate":true,"lower_bitrate":"sooner"}"#).unwrap();
     assert_eq!(both.apply(&Settings::default()).lower_bitrate, LowerBitrate::WhenFramesLost);
@@ -186,19 +134,6 @@ fn retired_link_probe_in_saved_files_is_ignored_without_error() {
     let layer: Overrides = serde_json::from_str(r#"{"link_probe":true,"fps":60}"#).unwrap();
     assert!(!layer.has(&["link_probe"]));
     assert_eq!(layer.apply(&Settings::default()).fps, 60);
-}
-
-#[test]
-fn instant_input_and_stream_priority_are_on_by_default_and_round_trip() {
-    let defaults = Settings::default();
-    assert!(defaults.unbatched_input && defaults.network_priority);
-    // A settings file from before the fields existed turns both on, as Android does.
-    let old: Settings = serde_json::from_str(r#"{"fps":60,"network_grace_ms":5000}"#).unwrap();
-    assert!(old.unbatched_input && old.network_priority);
-    let off = Settings { unbatched_input: false, network_priority: false, ..Settings::default() };
-    let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
-    assert_eq!(back, off);
-    assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&defaults).unwrap()).unwrap(), defaults);
 }
 
 #[test]
@@ -461,10 +396,10 @@ fn earlier_settings_read_as_the_merged_choices_in_every_layer() {
     let dir = std::env::temp_dir().join(format!("nightjar-merged-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     let store = Store::at(dir.clone()).unwrap();
-    // Main settings: only "Prefer YUV 4:4:4" on, a 12-second wait, desktop's old stepper floors.
-    std::fs::write(dir.join("settings.json"), r#"{"prefer_yuv444":true,"network_grace_ms":12000,"quality_min_short_edge":256,"quality_min_fps":75,"controllers":false,"mic_gain":1000}"#).unwrap();
+    // Main settings: retired `experimental_packed_444` folds into `prefer_yuv444`, plus shared lists.
+    std::fs::write(dir.join("settings.json"), r#"{"experimental_packed_444":true,"network_grace_ms":12000,"quality_min_short_edge":256,"quality_min_fps":75,"controllers":false,"mic_gain":1000}"#).unwrap();
     let settings = store.settings();
-    assert!(settings.prefer_yuv444 && settings.experimental_packed_444, "either on reads as Automatic");
+    assert!(settings.prefer_yuv444, "retired experimental_packed_444 folds into prefer_yuv444");
     assert_eq!((settings.network_grace_ms, settings.quality_min_short_edge, settings.quality_min_fps), (15_000, 360, 60));
     assert_eq!(settings.mic_gain, 400);
     assert!(!settings.controllers && settings.multi_controller, "Controllers off stays Off; a player each comes back with it");
@@ -476,29 +411,29 @@ fn earlier_settings_read_as_the_merged_choices_in_every_layer() {
     migrated.migrate();
     assert_eq!(migrated, defaults);
     assert_eq!((defaults.network_grace_ms, defaults.quality_min_short_edge, defaults.quality_min_fps), (3000, 720, 30));
-    assert!(!defaults.prefer_yuv444 && !defaults.experimental_packed_444 && defaults.controllers && defaults.multi_controller && defaults.sops);
-    // A PC's, a game's and a profile's own values: either key gets both, neither stays unset.
+    assert!(!defaults.prefer_yuv444 && defaults.controllers && defaults.multi_controller);
+    // A PC's, a game's and a profile's own values: retired experimental_packed_444 folds into prefer_yuv444.
     let layer = |json: &str| -> Overrides { serde_json::from_str(json).unwrap() };
     let packed = layer(r#"{"experimental_packed_444":true}"#);
     assert!(packed.has(&["prefer_yuv444"]) && packed.apply(&Settings::default()).prefer_yuv444);
     let off = layer(r#"{"prefer_yuv444":false}"#);
-    let on = Settings { prefer_yuv444: true, experimental_packed_444: true, ..Settings::default() };
+    let on = Settings { prefer_yuv444: true, ..Settings::default() };
     let applied = off.apply(&on);
-    assert!(!applied.prefer_yuv444 && !applied.experimental_packed_444, "a layer's Off wins over the main Automatic");
+    assert!(!applied.prefer_yuv444, "a layer's Off wins over the main Automatic");
     let neither = layer(r#"{"fps":120}"#);
-    assert!(!neither.has(&SHARP_COLOR_KEYS) && neither.apply(&on).experimental_packed_444, "inherited");
+    assert!(!neither.has(&SHARP_COLOR_KEYS) && neither.apply(&on).prefer_yuv444, "inherited");
     assert_eq!(layer(r#"{"network_grace_ms":5000}"#).apply(&Settings::default()).network_grace_ms, 5000, "Off as stored");
     assert_eq!(layer(r#"{"quality_min_fps":15}"#).apply(&Settings::default()).quality_min_fps, 30);
     let hosts_file = serde_json::json!([{"name": "Desk", "settings": {"experimental_packed_444": true}, "app_settings": {"id:7": {"prefer_yuv444": true, "experimental_packed_444": false}}}]);
     std::fs::write(dir.join("hosts.json"), hosts_file.to_string()).unwrap();
     let hosts = store.hosts();
     let own = hosts[0].settings.as_ref().unwrap();
-    assert_eq!(serde_json::to_value(own).unwrap(), serde_json::json!({"experimental_packed_444": true, "prefer_yuv444": true}));
+    assert_eq!(serde_json::to_value(own).unwrap(), serde_json::json!({"prefer_yuv444": true}));
     let game = hosts[0].app_settings("", 7).unwrap();
-    assert_eq!(serde_json::to_value(game).unwrap(), serde_json::json!({"experimental_packed_444": true, "prefer_yuv444": true}));
+    assert_eq!(serde_json::to_value(game).unwrap(), serde_json::json!({"prefer_yuv444": true}));
     std::fs::write(dir.join("profiles.json"), r#"{"entries":[{"id":1,"name":"Travel","settings":{"prefer_yuv444":true,"network_grace_ms":40000}}]}"#).unwrap();
     let profile = &store.profiles().entries[0].settings;
-    assert_eq!(serde_json::to_value(profile).unwrap(), serde_json::json!({"prefer_yuv444": true, "experimental_packed_444": true, "network_grace_ms": 30000}));
+    assert_eq!(serde_json::to_value(profile).unwrap(), serde_json::json!({"prefer_yuv444": true, "network_grace_ms": 30000}));
     std::fs::remove_dir_all(dir).ok();
 }
 

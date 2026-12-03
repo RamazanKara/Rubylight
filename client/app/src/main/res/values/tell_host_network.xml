@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">Report network type to PC</string>
-    <string name="summary_tell_host_network">Share Wi-Fi status and Ethernet speed with the PC so packet pacing tunes immediately. Turn off only for troubleshooting.</string>
-</resources>

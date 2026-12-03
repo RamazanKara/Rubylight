@@ -8,10 +8,11 @@
 //! host has no native API at all (an older Rubylight, Sunshine, Apollo).
 
 use super::device_approval::FEATURE_PAIRING_APPROVE;
-use super::session_guests::{FEATURE_GUEST_INVITES, FEATURE_SESSION_GUESTS};
 use super::native_api::capabilities::Capabilities;
 use super::native_api::library::{Game, Library};
-use super::native_api::session::{Owner, Session, SessionApp, State};
+pub use super::native_api::session::{MovedTo, PlayingOn};
+use super::native_api::session::{Owner, Session, State};
+use super::session_guests::{FEATURE_GUEST_INVITES, FEATURE_SESSION_GUESTS};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -59,20 +60,6 @@ pub struct AddedGame {
     pub extra: GameExtra,
 }
 
-/// The game another device plays, from `GET /session` (`playing_on`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlayingOn {
-    pub device: String,
-    pub app: SessionApp,
-}
-
-/// Where this device's stream went, from `GET /session` (`moved_to`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MovedTo {
-    pub device: String,
-    pub since_unix_ms: u64,
-}
-
 /// The part of `GET /session` Continue here reads. Both are absent where the host does not say
 /// them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +100,9 @@ pub struct FilePermissions {
 }
 
 fn bool_or_false<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    Ok(serde_json::Value::deserialize(deserializer)?.as_bool().unwrap_or(false))
+    Ok(serde_json::Value::deserialize(deserializer)?
+        .as_bool()
+        .unwrap_or(false))
 }
 
 /// `GET /capabilities` with the fields of newer hosts, read from the same body.
@@ -127,19 +116,28 @@ impl NativeCapabilities {
     /// Whether a device that resumes another device's game joins it as a guest, and the guests
     /// list, approval prompt and Join are offered.
     pub fn offers_session_guests(&self) -> bool {
-        self.capabilities.features.iter().any(|f| f == FEATURE_SESSION_GUESTS)
+        self.capabilities
+            .features
+            .iter()
+            .any(|f| f == FEATURE_SESSION_GUESTS)
     }
 
     /// Whether the PC makes invites to play over the internet. Its guests list and join prompts
     /// are then read too, even with `guest_join` off: a friend's device paired from an invite
     /// always waits for the player to let it in.
     pub fn offers_guest_invites(&self) -> bool {
-        self.capabilities.features.iter().any(|f| f == FEATURE_GUEST_INVITES)
+        self.capabilities
+            .features
+            .iter()
+            .any(|f| f == FEATURE_GUEST_INVITES)
     }
 
     /// Whether this PC can approve new devices at all, for this device or another.
     pub fn offers_pairing_approve(&self) -> bool {
-        self.capabilities.features.iter().any(|f| f == FEATURE_PAIRING_APPROVE)
+        self.capabilities
+            .features
+            .iter()
+            .any(|f| f == FEATURE_PAIRING_APPROVE)
     }
 
     /// Whether this device may list and approve devices waiting to pair on this PC: with
@@ -205,8 +203,17 @@ impl<'de> Deserialize<'de> for NativeCapabilities {
         let files = Files::deserialize(&value).map_err(D::Error::custom)?;
         // Capabilities deserializes the 3.0 permissions strictly as bools; strip non-bools here so
         // malformed 3.0 fields read as refused (`false`) without rejecting older fields beside them.
-        if let Some(perms) = value.get_mut("permissions").and_then(serde_json::Value::as_object_mut) {
-            for key in ["usb", "shared_folders", "coop_join", "restart_shutdown", "pairing_approve"] {
+        if let Some(perms) = value
+            .get_mut("permissions")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for key in [
+                "usb",
+                "shared_folders",
+                "coop_join",
+                "restart_shutdown",
+                "pairing_approve",
+            ] {
                 if perms.get(key).is_some_and(|v| !v.is_boolean()) {
                     perms.remove(key);
                 }
@@ -234,9 +241,7 @@ impl NativeCapabilities {
                     obj.insert("features".into(), serde_json::Value::Array(Vec::new()));
                 }
             }
-            let host = obj
-                .entry("host")
-                .or_insert_with(|| serde_json::json!({}));
+            let host = obj.entry("host").or_insert_with(|| serde_json::json!({}));
             if !host.is_object() {
                 *host = serde_json::json!({});
             }
@@ -352,7 +357,10 @@ fn normalize_game_value(
         return Err("added game is missing install_id".to_owned());
     }
     if !added && install_id.is_none() {
-        fields.insert("install_id".into(), serde_json::Value::String(String::new()));
+        fields.insert(
+            "install_id".into(),
+            serde_json::Value::String(String::new()),
+        );
     }
     let app_id_ok = fields
         .get("app_id")
@@ -416,23 +424,31 @@ fn normalize_game_value(
             (hero, logo, landscape)
         }
         _ => {
-            fields.insert(
-                "artwork".into(),
-                serde_json::json!({ "version": "" }),
-            );
+            fields.insert("artwork".into(), serde_json::json!({ "version": "" }));
             (None, None, None)
         }
     };
 
-    let launchable = fields.get("launchable").and_then(serde_json::Value::as_bool);
-    let last_played = fields.get("last_played").and_then(serde_json::Value::as_u64);
-    let playtime_minutes = fields.get("playtime_minutes").and_then(serde_json::Value::as_u64);
+    let launchable = fields
+        .get("launchable")
+        .and_then(serde_json::Value::as_bool);
+    let last_played = fields
+        .get("last_played")
+        .and_then(serde_json::Value::as_u64);
+    let playtime_minutes = fields
+        .get("playtime_minutes")
+        .and_then(serde_json::Value::as_u64);
     let collections: Vec<String> = fields
         .get("collections")
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|name| name.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+        .filter_map(|name| {
+            name.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
         .collect();
 
     if fields.get("last_played").is_some_and(|v| !v.is_u64()) {
@@ -527,7 +543,9 @@ impl Serialize for NativeLibrary {
                     .and_then(|id| self.collections.get(id))
                     .cloned()
                     .filter(|v| !v.is_empty());
-                let Some(fields) = game.as_object_mut() else { continue };
+                let Some(fields) = game.as_object_mut() else {
+                    continue;
+                };
                 if !extra.added && install_id.is_none() {
                     fields.insert("install_id".into(), serde_json::Value::Null);
                 }
@@ -539,7 +557,10 @@ impl Serialize for NativeLibrary {
                 if let Some(launchable) = extra.launchable {
                     fields.insert("launchable".into(), launchable.into());
                 }
-                if let Some(art) = fields.get_mut("artwork").and_then(serde_json::Value::as_object_mut) {
+                if let Some(art) = fields
+                    .get_mut("artwork")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
                     if let Some(hero) = extra.hero {
                         art.insert("hero".into(), hero.into());
                     }
@@ -650,16 +671,19 @@ mod tests {
 
     #[test]
     fn parse_added_accepts_bare_wrapped_or_library_and_rejects_missing_ids() {
-        let bare: serde_json::Value = serde_json::from_str(r#"{"install_id":"i9","app_id":9}"#).unwrap();
+        let bare: serde_json::Value =
+            serde_json::from_str(r#"{"install_id":"i9","app_id":9}"#).unwrap();
         let parsed = parse_added(&bare, "gog:c").unwrap().unwrap();
         assert_eq!(parsed.game.install_id, "i9");
         assert_eq!(parsed.game.app_id, 9);
         assert_eq!(parsed.game.title, "");
 
-        let unadded: serde_json::Value = serde_json::from_str(r#"{"install_id":null,"added":false}"#).unwrap();
+        let unadded: serde_json::Value =
+            serde_json::from_str(r#"{"install_id":null,"added":false}"#).unwrap();
         assert!(parse_added(&unadded, "gog:c").unwrap().is_none());
 
-        let invalid: serde_json::Value = serde_json::from_str(r#"{"title":"Celeste","added":true}"#).unwrap();
+        let invalid: serde_json::Value =
+            serde_json::from_str(r#"{"title":"Celeste","added":true}"#).unwrap();
         assert!(parse_added(&invalid, "gog:c").is_err());
     }
 
@@ -713,4 +737,3 @@ mod tests {
         assert_eq!(lib.last_played.get("i4"), None);
     }
 }
-

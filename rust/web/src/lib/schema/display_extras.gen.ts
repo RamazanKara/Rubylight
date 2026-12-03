@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { nvidiaGate, nvidiaReason, type Setting } from '../settings-types';
-import { VIRTUAL_DISPLAY_OS_GATE, rtss, rtssReflexCaution, rtxHdr, virtualDisplayOs } from './rules.gen';
+import { VIRTUAL_DISPLAY_OS_GATE, rtssReflexCaution, rtxHdr, virtualDisplayOs } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -26,24 +26,11 @@ export const settings: Setting[] = [
     key: 'frame_limiter_enable',
     label: 'Limit FPS on physical monitors',
     description: 'Also cap game FPS to the stream rate when streaming physical monitors for smoother pacing. Virtual displays are already capped automatically.',
-    details: 'Requires RTSS (see Frame limiter). Without this, automatic capping turns off if the display refresh is below 1.5x the cap to avoid periodic stutter.',
+    details: 'Requires RTSS. Without this, automatic capping turns off if the display refresh is below 1.5x the cap to avoid periodic stutter.',
     category: 'frame-limiting',
     group: 'Frame limiter',
     control: { kind: 'toggle' },
     default: false,
-    inactiveHint: 'Set Frame limiter to Automatic or RTSS to use this setting.',
-    visibleWhen: rtss,
-  },
-  {
-    key: 'frame_limiter_provider',
-    label: 'Frame limiter',
-    description: 'Caps game FPS using RivaTuner Statistics Server (RTSS) for smooth pacing. Choose None to disable all automatic frame limiting.',
-    details: 'Automatic uses RTSS silently when installed and skips limiting if missing. RTSS warns if RTSS is not installed. Previous RTSS limits are restored after streaming.',
-    category: 'frame-limiting',
-    group: 'Frame limiter',
-    control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic (RTSS)' }, { value: 'rtss', label: 'RTSS' }, { value: 'none', label: 'None' }] },
-    aliases: { match: 'letters', spellings: { disabled: 'none' } },
-    default: 'auto',
   },
   {
     key: 'frame_limiter_fps_limit',
@@ -53,8 +40,6 @@ export const settings: Setting[] = [
     group: 'Frame limiter',
     control: { kind: 'number', min: 0, max: 1000, step: 0.001, unit: 'fps' },
     default: 0,
-    inactiveHint: 'Set Frame limiter to Automatic or RTSS to use this setting.',
-    visibleWhen: rtss,
   },
   {
     key: 'virtual_display_refresh',
@@ -75,8 +60,6 @@ export const settings: Setting[] = [
     group: 'RTSS',
     control: { kind: 'text', placeholder: 'C:\\Program Files (x86)\\RivaTuner Statistics Server', mono: true, browse: 'directory' },
     default: '',
-    inactiveHint: 'Set Frame limiter to Automatic or RTSS (RTSS must be installed).',
-    visibleWhen: rtss,
   },
   {
     key: 'rtss_frame_limit_type',
@@ -88,22 +71,7 @@ export const settings: Setting[] = [
     control: { kind: 'select', options: [{ value: 'async', label: 'Asynchronous' }, { value: 'front edge sync', label: 'Front edge sync' }, { value: 'back edge sync', label: 'Back edge sync' }, { value: 'nvidia reflex', label: 'NVIDIA Reflex (NVIDIA only)' }] },
     aliases: { match: 'letters' },
     default: 'async',
-    inactiveHint: 'Set Frame limiter to Automatic or RTSS (RTSS must be installed).',
-    visibleWhen: rtss,
     cautionWhen: rtssReflexCaution,
-  },
-  {
-    key: 'rtss_allow_virtual_display_override',
-    label: 'Apply RTSS mode to virtual displays',
-    description: 'Use your chosen RTSS sync mode on virtual displays instead of the automatic mode.',
-    details: 'Apps marked as using game-provided frame generation keep Front edge sync / Reflex to prevent high input latency.',
-    category: 'frame-limiting',
-    group: 'RTSS',
-    control: { kind: 'toggle' },
-    default: false,
-    inactiveHint: 'Set Frame limiter to Automatic or RTSS (RTSS must be installed).',
-    visibleWhen: rtss,
-    advanced: true,
   },
   {
     key: 'dd_hdr_option',

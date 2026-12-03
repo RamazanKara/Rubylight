@@ -60,15 +60,4 @@ public class ContentRateFrameRateGatingTest {
         edit().putBoolean(KEY, true).putBoolean("checkbox_reduce_refresh_rate", true).commit();
         assertTrue(PreferenceConfiguration.readPreferences(app()).contentRateFrameRate);
     }
-
-    @Test public void vrrOnATextureViewDoesNotTrackTheRate() {
-        edit().putBoolean("checkbox_vrr", true).putBoolean("checkbox_texture_view", true).commit();
-        assertFalse(PreferenceConfiguration.readPreferences(app()).contentRateFrameRate);
-    }
-
-    @Test public void textureViewTakesTheVoteAway() {
-        edit().putBoolean(KEY, true).putBoolean("checkbox_reduce_refresh_rate", true)
-                .putBoolean("checkbox_texture_view", true).commit();
-        assertFalse(PreferenceConfiguration.readPreferences(app()).contentRateFrameRate);
-    }
 }

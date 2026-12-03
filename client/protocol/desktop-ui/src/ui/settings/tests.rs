@@ -19,7 +19,7 @@ fn reset_all_keeps_the_language_and_the_settings_without_a_row() {
         overlay: true,
         overlay_mode: crate::config::OverlayMode::Debug,
         language: Language::German,
-        beam_race: true,
+        packet_size: 1392,
         ui_zoom: 150,
         multi_controller: false,
         deadzone: 12,
@@ -27,7 +27,7 @@ fn reset_all_keeps_the_language_and_the_settings_without_a_row() {
         ..Settings::default()
     };
     let reset = reset_to_defaults(&changed);
-    assert_eq!(reset, Settings { language: Language::German, beam_race: true, ..Settings::default() });
+    assert_eq!(reset, Settings { language: Language::German, packet_size: 1392, ..Settings::default() });
 }
 
 #[test]
@@ -50,74 +50,12 @@ fn every_listed_row_names_a_setting_and_says_its_value() {
     assert_eq!(value(Settings::default(), "open_on_start"), "Home");
     assert_eq!(value(Settings { console_home: false, ..Settings::default() }, "open_on_start"), "Show my PCs");
     assert_eq!(value(Settings::default(), "prefer_yuv444"), "Off");
-    assert_eq!(value(Settings { experimental_packed_444: true, ..Settings::default() }, "prefer_yuv444"), "On");
+    assert_eq!(value(Settings { prefer_yuv444: true, ..Settings::default() }, "prefer_yuv444"), "On");
     assert_eq!(value(Settings::default(), "network_grace_ms"), "Off", "the desktop's 3 s default is within the connection's own timeout");
     assert_eq!(value(Settings { network_grace_ms: 30_000, ..Settings::default() }, "network_grace_ms"), "30 s");
     assert_eq!(value(Settings::default(), "align_video_top"), "Center");
-    // Variable refresh rate says the one choice its three keys make, under any of them.
-    let fastest = Settings { present_at_host_times: false, vrr_tear_free: false, ..Settings::default() };
-    for key in ["vrr", "present_at_host_times", "vrr_tear_free"] {
-        assert_eq!(value(Settings::default(), key), "On");
-        assert_eq!(value(fastest.clone(), key), "Fastest");
-        assert_eq!(value(Settings { vrr: false, ..Settings::default() }, key), "Off");
-    }
-    let mixed = Settings { vrr_tear_free: false, ..Settings::default() };
-    assert_eq!(value(mixed, "vrr"), if vrr_tear_free_applies() { "Custom" } else { "On" });
-}
-
-/// The choice each of the eight saved combinations makes, where `vrr_tear_free` applies
-/// (Windows, Linux) and where it does not (macOS).
-#[test]
-fn variable_refresh_rate_reads_every_saved_combination() {
-    use VrrChoice::{Custom, Fastest, Off, On};
-    // (vrr, present_at_host_times, vrr_tear_free) -> where it applies, where it does not.
-    let table = [
-        ((false, false, false), Off, Off),
-        ((false, false, true), Off, Off),
-        ((false, true, false), Off, Off),
-        ((false, true, true), Off, Off),
-        ((true, false, false), Fastest, Fastest),
-        ((true, false, true), Custom, Fastest),
-        ((true, true, false), Custom, On),
-        ((true, true, true), On, On),
-    ];
-    for ((vrr, present_at_host_times, vrr_tear_free), applies, elsewhere) in table {
-        let s = Settings { vrr, present_at_host_times, vrr_tear_free, ..Settings::default() };
-        assert_eq!(vrr_choice_where(&s, true), applies, "{vrr} {present_at_host_times} {vrr_tear_free} where tear-free applies");
-        assert_eq!(vrr_choice_where(&s, false), elsewhere, "{vrr} {present_at_host_times} {vrr_tear_free} where it does not");
-        assert_ne!(elsewhere, Custom, "never Custom where tear-free does not apply");
-        assert_eq!(vrr_choice(&s), if vrr_tear_free_applies() { applies } else { elsewhere });
-    }
-    assert_eq!(vrr_choice(&Settings::default()), On, "the defaults are On");
-}
-
-/// On and Fastest write all three keys, Off only `vrr`; Custom is shown, never offered, and
-/// choosing it writes nothing. Reset all puts the three back together.
-#[test]
-fn choosing_variable_refresh_rate_writes_its_keys() {
-    use VrrChoice::{Custom, Fastest, Off, On};
-    assert_eq!(VrrChoice::OFFERED, [Off, On, Fastest]);
-    assert!(!VrrChoice::OFFERED.contains(&Custom));
-    for bits in 0..8u8 {
-        let before = Settings { vrr: bits & 1 != 0, present_at_host_times: bits & 2 != 0, vrr_tear_free: bits & 4 != 0, ..Settings::default() };
-        let chose = |choice| {
-            let mut s = before.clone();
-            set_vrr_choice(&mut s, choice);
-            s
-        };
-        let on = chose(On);
-        assert_eq!((on.vrr, on.present_at_host_times, on.vrr_tear_free), (true, true, true), "{bits}");
-        assert_eq!(vrr_choice(&on), On);
-        let fastest = chose(Fastest);
-        assert_eq!((fastest.vrr, fastest.present_at_host_times, fastest.vrr_tear_free), (true, false, false), "{bits}");
-        assert_eq!(vrr_choice(&fastest), Fastest);
-        let off = chose(Off);
-        assert_eq!(off, Settings { vrr: false, ..before.clone() }, "Off changes only vrr ({bits})");
-        assert_eq!(vrr_choice(&off), Off);
-        assert_eq!(chose(Custom), before, "Custom writes nothing ({bits})");
-        let reset = reset_to_defaults(&fastest);
-        assert_eq!((reset.vrr, reset.present_at_host_times, reset.vrr_tear_free), (true, true, true));
-    }
+    assert_eq!(value(Settings::default(), "vrr"), "On");
+    assert_eq!(value(Settings { vrr: false, ..Settings::default() }, "vrr"), "Off");
 }
 
 /// "Startup screen" saves both of its keys, and each choice reads back as itself.

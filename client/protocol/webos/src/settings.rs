@@ -65,7 +65,7 @@ impl StreamOptions {
             hdr: settings.hdr,
             surround: multichannel && settings.audio != AudioChannels::Stereo,
             play_audio_on_host: settings.play_audio_on_host,
-            sops: settings.sops,
+            sops: false,
             virtual_display: settings.virtual_display,
             virtual_display_scale: settings.virtual_display_scale,
             virtual_display_dpi: settings.virtual_display_dpi,

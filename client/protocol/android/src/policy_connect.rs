@@ -11,8 +11,8 @@ use nightjar_policy::connect_text::{
 };
 use nightjar_policy::launch::Role;
 use nightjar_policy::mic_route::{
-    ControllerMicState, MicRouteView, mic_disables_echo_cancellation, microphone_wanted,
-    slice_controller_owns_route, slice_is_muted_for_reconnect, slice_route_view,
+    ControllerMicState, MicRouteView, microphone_wanted, slice_controller_owns_route,
+    slice_is_muted_for_reconnect, slice_route_view,
 };
 use nightjar_policy::permissions::{
     StreamPermissionContext, can_change_bitrate, can_disconnect_remote_session,
@@ -170,15 +170,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_microp
         mic_only != 0,
         remote_monitor != 0,
     ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarSessionJni_micDisablesEchoCancellation(
-    _: JNIEnv,
-    _: JClass,
-    mic_only: jboolean,
-) -> jboolean {
-    jb(mic_disables_echo_cancellation(mic_only != 0))
 }
 
 #[unsafe(no_mangle)]

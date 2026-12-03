@@ -238,12 +238,12 @@ pub struct Session<P = (), A = ()> {
     path_epoch: AtomicU64,
     /// Slower pacing once the client's link has dropped a keyframe.
     pub keyframe_loss: std::sync::Mutex<butterpollo_media_policy::keyframe_loss::KeyframeLoss>,
-    /// FEC percentage for the next video frame; the video sender reads it per
-    /// frame, and `adaptive_fec` moves it from the client's 0x5502 reports.
+    /// FEC percentage for the next video frame; the video sender reads it per frame.
     pub fec_percent: AtomicU32,
-    pub adaptive_fec: std::sync::Mutex<butterpollo_media_policy::adaptive_fec::AdaptiveFec>,
+    /// Configured/capped FEC percentage kept as the floor for recovery frames.
+    fec_ceiling: AtomicU32,
     /// Statistical FEC from the client's 0x5539 reports, for a client that
-    /// launched with `rlFecPercentage=auto`; `adaptive_fec` is off then.
+    /// launched with `rlFecPercentage=auto`.
     pub client_fec:
         std::sync::Mutex<Option<butterpollo_media_policy::statistical_fec::StatisticalFec>>,
     /// Whether `client_fec` is set: frames skip its lock otherwise.
@@ -389,10 +389,8 @@ impl<P, A> Session<P, A> {
             adaptive_pacing_on_loss: AtomicBool::new(false),
             path_epoch: AtomicU64::new(0),
             keyframe_loss: Default::default(),
-            fec_percent: AtomicU32::new(
-                butterpollo_media_policy::adaptive_fec::AdaptiveFec::default().percent() as u32,
-            ),
-            adaptive_fec: Default::default(),
+            fec_percent: AtomicU32::new(20),
+            fec_ceiling: AtomicU32::new(20),
             client_fec: Default::default(),
             client_fec_on: AtomicBool::new(false),
             fec_revision: AtomicU64::new(1),

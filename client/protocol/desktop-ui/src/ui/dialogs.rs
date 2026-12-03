@@ -481,26 +481,6 @@ impl Launcher {
         self.focus_dialog = true;
     }
 
-    /// Once per install: lists the PCs that keep settings of their own or for games, which
-    /// before 4.1.1 an A press on an inherited row could pin without a choice. Waits while
-    /// another dialog is open. True when `settings.kept_settings_checked` changed and needs saving.
-    pub fn show_kept_settings_once(&mut self, hosts: &[Host]) -> bool {
-        if self.settings.kept_settings_checked || !matches!(self.dialog, Dialog::None) {
-            return false;
-        }
-        self.settings.kept_settings_checked = true;
-        // Words come when drawn: at start the language setting isn't applied yet.
-        let pcs: Vec<KeptPc> = hosts.iter().filter_map(|host| {
-            let (own, games) = host.record.own_settings();
-            (own || games > 0).then(|| KeptPc { name: host.display_name().to_owned(), own, games })
-        }).collect();
-        if !pcs.is_empty() {
-            self.dialog = Dialog::KeptSettings { pcs };
-            self.focus_dialog = true;
-        }
-        true
-    }
-
     /// The PC answered a pairing request. Returns true when this device is now paired and the
     /// PIN dialog was still open. Pairing that was cancelled meanwhile says nothing: a failure
     /// the user walked away from is not shown as an error.

@@ -81,8 +81,6 @@ pub enum Command {
     SaveHostSettings(u64),
     AppSettings { host: u64, app: nightjar_policy::http::App },
     SaveAppSettings(u64),
-    /// Every PC and game follows its profile or the main settings again (`Dialog::KeptSettings`).
-    ResetKeptSettings,
     ProfileSettings(u64),
     SaveProfile(u64),
     SaveProfiles,
@@ -363,9 +361,6 @@ pub enum Dialog {
     ConfirmExit,
     /// Shut down, restart or sleep this PC? Asked once more from `ConfirmExit`.
     ConfirmPower(crate::power_types::Offer),
-    /// Shown once after updating: the PCs that keep settings of their own or for games, one
-    /// line each, and a reset of them all (`Launcher::show_kept_settings_once`).
-    KeptSettings { pcs: Vec<KeptPc> },
     /// A start that failed before its first frame: the launch scene's card, with the start's
     /// stream settings in a line and the network test it offers (`launch_scene`).
     ConnectFailed { launch: ConnectingView, body: String, settings: Option<String>, test: launch_scene::CardTest },

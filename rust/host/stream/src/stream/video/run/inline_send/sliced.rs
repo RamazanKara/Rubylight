@@ -47,8 +47,7 @@ impl InlineSender {
                 .tag(wire_frame, claim.as_ref().map(|claim| claim.presented));
             let route = self.link_watch.get(peer);
             self.link = Some(route);
-            let bitrate = ctx.s.bitrate.load(Ordering::Relaxed);
-            let crate::video_send::recovery::Pace { bps, needed } =
+            let crate::video_send::recovery::Pace { bps, needed, safe } =
                 crate::video_send::recovery::pace_with(
                     ctx.s,
                     self.pacing_config,
@@ -57,9 +56,6 @@ impl InlineSender {
                     peer,
                     route,
                 );
-            let safe = butterpollo_media_policy::network_pacing::rate_bps(
-                0, bitrate, route.bps, true, needed,
-            );
             let bps = ctx.s.keyframe_loss_bps(bps, safe, wire_frame, false);
             self.inline_paced |= butterpollo_media_policy::network_pacing::paced(bps, needed);
             let packetize_started = Instant::now();
@@ -167,7 +163,7 @@ impl InlineSender {
                             ctx.timer.until_paced(self.network_pacer.due());
                         }
                         let budget =
-                            butterpollo_media_policy::pacing_high_hz::startup_batch_payload_limit(
+                            butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
                                 wire_frame,
                                 bps,
                                 remaining[0].len(),

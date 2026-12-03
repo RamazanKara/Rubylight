@@ -1,21 +1,15 @@
-//! The stream menu both clients draw: a grid of tiles, four to a row, the user's own shortcuts as
-//! tiles at its end with Add after them, and under it Close and the ways out of the session.
-//! What a client cannot do here (a remote monitor has no keyboard, a desktop no on-screen
-//! controls) it leaves out of its offers; this decides where everything offered sits, in what
-//! order, which controller button reaches a tile while the menu is open, and the short name both
-//! clients give each tile ([`label`]).
+//! The stream menu catalog both clients share: tile definitions, ordering, controller hotkeys,
+//! and short labels ([`label`]) used by the Control Center (`crate::control_center::dock`) and
+//! shortcut/hotkey helpers (`crate::shortcuts`).
 //!
 //! Android's `StreamMenu` asks through `StreamMenuModel` (protocol/android, [`json::call`]);
-//! desktop Nightjar's stream menu (main.rs) calls [`layout`] directly.
+//! desktop Nightjar calls `control_center::dock` directly.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::shortcuts::{self, ShortcutError};
-
-/// Tiles in a row of the grid.
-pub const COLUMNS: usize = 4;
 
 /// Where a tile sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,8 +82,6 @@ const fn footer(id: &'static str, label: Option<Label>) -> Tile {
     Tile { id, place: Place::Footer, hotkey: None, label }
 }
 
-/// The first page's own tile for what sits one level down.
-pub const MORE: &str = "more";
 /// Closes the menu; always first in the footer.
 pub const CLOSE: &str = "close";
 
@@ -163,12 +155,11 @@ pub fn tile(id: &str) -> Option<&'static Tile> {
 /// The grid's tile that saves a new shortcut, as [`label`] names it ([`Cell::Add`] in a layout).
 pub const ADD: &str = "add";
 
-/// The short name both clients give a tile in the grid or under it: every grid tile, More, Add,
-/// Return to stream ([`CLOSE`]) and the ways out. None for a More page's rows and for a way out
-/// only one client offers in words of its own.
+/// The short name both clients give a tile in the Control Center or under it: every card tile,
+/// Add, Return to stream ([`CLOSE`]) and the ways out. None for rows that keep the client's own
+/// words.
 pub fn label(id: &str) -> Option<Label> {
     match id {
-        MORE => Some(l("more", "More")),
         CLOSE => Some(l("return", "Return to stream")),
         ADD => Some(l("add_shortcut", "Add shortcut")),
         _ => tile(id).and_then(|t| t.label),
@@ -178,7 +169,7 @@ pub fn label(id: &str) -> Option<Label> {
 /// Every label [`label`] gives, each key once, for the clients' tests.
 pub fn labels() -> Vec<Label> {
     let mut all: Vec<Label> = Vec::new();
-    for id in [MORE, CLOSE, ADD].into_iter().chain(TILES.iter().map(|t| t.id)) {
+    for id in [CLOSE, ADD].into_iter().chain(TILES.iter().map(|t| t.id)) {
         if let Some(label) = label(id)
             && !all.iter().any(|known| known.key == label.key)
         {
@@ -223,17 +214,6 @@ pub enum Cell {
     Add,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Layout {
-    pub grid: Vec<Cell>,
-    /// One level down, in order.
-    pub more: Vec<&'static str>,
-    /// Close, then the ways out of the session.
-    pub footer: Vec<&'static str>,
-    /// What each button runs now, in the grid or under it: only what is offered.
-    pub buttons: BTreeMap<Hotkey, &'static str>,
-}
-
 /// A button's choice in [`Buttons`] that leaves it doing nothing in the menu.
 pub const NO_TILE: &str = "none";
 
@@ -244,7 +224,7 @@ pub type Buttons = BTreeMap<Hotkey, String>;
 
 /// Whether a button can be given this tile: what shows on the first page, in the grid or under it.
 /// Quality is one choice, as `bitrate`, and Quit game one, as `quit_game` (both read Quit game);
-/// [`layout_with_buttons`] finds whichever a stream offers.
+/// [`resolve_buttons`] finds whichever a stream offers.
 /// A controller button never pauses or resumes the game: Suspend and Resume game are tapped.
 pub fn assignable(tile: &Tile) -> bool {
     tile.label.is_some()
@@ -277,21 +257,15 @@ impl std::fmt::Display for UnknownTile {
     }
 }
 
-/// The menu for what the client offers and how many shortcuts the user saved. `shortcuts` is
-/// `None` where shortcuts cannot be sent (no keyboard permission, a remote monitor): then
-/// neither they nor Add show.
-pub fn layout(offers: &[Offer], shortcuts: Option<usize>) -> Result<Layout, UnknownTile> {
-    layout_with_buttons(offers, shortcuts, &Buttons::new())
-}
-
-/// [`layout`] with the user's choices for the controller's buttons.
-pub fn layout_with_buttons(offers: &[Offer], shortcuts: Option<usize>, buttons: &Buttons) -> Result<Layout, UnknownTile> {
+/// Validates every offered tile ID against [`TILES`] and resolves each controller [`Hotkey`] to
+/// the tile it runs for this stream (only offered tiles are bound).
+pub(crate) fn resolve_buttons(offers: &[Offer], buttons: &Buttons) -> Result<BTreeMap<Hotkey, &'static str>, UnknownTile> {
     for offer in offers {
-        if offer.id == MORE || offer.id == CLOSE || tile(&offer.id).is_none() {
+        if offer.id == CLOSE || tile(&offer.id).is_none() {
             return Err(UnknownTile(offer.id.clone()));
         }
     }
-    let mut layout = Layout { footer: vec![CLOSE], ..Layout::default() };
+    let mut resolved = BTreeMap::new();
     for key in Hotkey::ALL {
         let offered = |id: &str| offers.iter().any(|o| o.id == id);
         let target = button_tile(key, buttons).and_then(|id| match id {
@@ -300,48 +274,10 @@ pub fn layout_with_buttons(offers: &[Offer], shortcuts: Option<usize>, buttons: 
             id => offered(id).then_some(id),
         });
         if let Some(id) = target {
-            layout.buttons.insert(key, id);
+            resolved.insert(key, id);
         }
     }
-    for tile in TILES {
-        let Some(offer) = offers.iter().find(|o| o.id == tile.id) else { continue };
-        match tile.place {
-            Place::Grid => {
-                // A tile with two buttons shows the first.
-                let hotkey = Hotkey::ALL.into_iter().find(|key| layout.buttons.get(key) == Some(&tile.id));
-                layout.grid.push(Cell::Tile { id: tile.id, on: offer.on, hotkey });
-            }
-            Place::More => layout.more.push(tile.id),
-            Place::Footer => layout.footer.push(tile.id),
-        }
-    }
-    if !layout.more.is_empty() {
-        layout.grid.push(Cell::Tile { id: MORE, on: None, hotkey: None });
-    }
-    if let Some(count) = shortcuts {
-        layout.grid.extend((0..count.min(shortcuts::MAX_SHORTCUTS)).map(Cell::Shortcut));
-        if count < shortcuts::MAX_SHORTCUTS {
-            layout.grid.push(Cell::Add);
-        }
-    }
-    Ok(layout)
-}
-
-impl Layout {
-    /// The grid cell a controller button runs, if a tile with that button is offered. A way out
-    /// under the grid has no cell: see [`Self::buttons`].
-    pub fn hotkey(&self, key: Hotkey) -> Option<usize> {
-        let id = *self.buttons.get(&key)?;
-        self.grid.iter().position(|cell| matches!(cell, Cell::Tile { id: tile, .. } if *tile == id))
-    }
-
-    /// The tile ID in a grid cell, or None for a shortcut or Add.
-    pub fn tile_id(&self, index: usize) -> Option<&'static str> {
-        match self.grid.get(index) {
-            Some(Cell::Tile { id, .. }) => Some(id),
-            _ => None,
-        }
-    }
+    Ok(resolved)
 }
 
 // Moonlight's video format bits (moonlight-common-c's VIDEO_FORMAT_MASK_*), as both clients
@@ -417,8 +353,6 @@ pub mod json {
     #[derive(Deserialize)]
     #[serde(tag = "op", rename_all = "snake_case")]
     enum Request {
-        /// The menu: `offers` and the saved shortcuts' count (absent when they cannot be sent).
-        Layout { offers: Vec<Offer>, shortcuts: Option<usize>, #[serde(default)] buttons: Buttons },
         /// The built-ins not saved under a name of their own, given each saved shortcut's keys.
         BuiltIns { saved: Vec<Vec<String>> },
         /// The key picker's keys.
@@ -429,7 +363,7 @@ pub mod json {
         ChordLabel { keys: Vec<String> },
         /// The header's line for the stream's mode ([`mode_line`]); null while it is not known.
         ModeLine { width: u32, height: u32, fps: u32, format: u32, hdr: bool },
-        /// Each tile ID's label key ([`label`]), for the grid, More, Add, Return and the ways out.
+        /// Each tile ID's label key ([`label`]), for the Control Center cards, Add, Return and the ways out.
         Labels,
         /// Android's stream hotkeys with the user's `bindings` ([`shortcuts::bound`]).
         Hotkeys { bindings: shortcuts::HotkeyBindings },
@@ -469,10 +403,6 @@ pub mod json {
 
     fn answer(request: Request) -> Result<Value, Refusal> {
         Ok(match request {
-            Request::Layout { offers, shortcuts, buttons } => match layout_with_buttons(&offers, shortcuts, &buttons) {
-                Ok(layout) => serde_json::to_value(layout).expect("layout serializes"),
-                Err(UnknownTile(id)) => return Err(ShortcutError::Invalid(format!("unknown tile {id}")).into()),
-            },
             Request::BuiltIns { saved } => {
                 let saved: Vec<_> = saved.into_iter().map(|keys| shortcuts::Shortcut { id: String::new(), name: String::new(), keys }).collect();
                 Value::Array(shortcuts::built_ins(&saved).iter().map(|b| {
@@ -491,7 +421,7 @@ pub mod json {
             Request::ChordLabel { keys } => json!(shortcuts::chord_label(&keys)),
             Request::ModeLine { width, height, fps, format, hdr } => json!(mode_line(width, height, fps, format, hdr)),
             Request::Labels => {
-                let ids = [MORE, CLOSE, ADD].into_iter().chain(TILES.iter().map(|t| t.id));
+                let ids = [CLOSE, ADD].into_iter().chain(TILES.iter().map(|t| t.id));
                 Value::Object(ids.filter_map(|id| label(id).map(|l| (id.to_string(), json!(l.key)))).collect())
             }
             Request::Hotkeys { bindings } => {

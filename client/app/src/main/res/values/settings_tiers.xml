@@ -62,15 +62,10 @@
         <item>check_updates_now</item>
     </string-array>
     <string-array name="settings_tier_advanced" translatable="false">
-        <item>low_latency_decoding</item>
-        <item>low_latency_customize</item>
         <item>checkbox_phone_performance_hints</item>
         <item>gpu_driver</item>
     </string-array>
     <string-array name="settings_tier_debug" translatable="false">
         <item>list_fec_choice</item>
-        <item>checkbox_tell_host_wireless</item>
-        <item>checkbox_network_priority</item>
-        <item>checkbox_unbatched_input</item>
     </string-array>
 </resources>

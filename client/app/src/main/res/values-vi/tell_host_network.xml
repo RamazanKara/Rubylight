@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">Báo loại mạng cho PC</string>
-    <string name="summary_tell_host_network">Chia sẻ trạng thái Wi-Fi và tốc độ Ethernet với PC để điều chỉnh nhịp gói tức thì. Chỉ tắt khi khắc phục sự cố.</string>
-</resources>

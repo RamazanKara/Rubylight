@@ -502,7 +502,7 @@ fn a_device_s_overrides_take_the_current_setting_names() {
     let loaded = PairedState::load(&p).unwrap();
     assert_eq!(
         loaded.clients[0].extra["config_overrides"],
-        json!({"packed_444": "false", "virtual_display_refresh": "vrr",
+        json!({"virtual_display_refresh": "vrr",
                "dd_hdr_option": "force_off", "keyboard": "true"})
     );
 }

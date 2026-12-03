@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Recuperação da fila de exibição</string>
-    <string name="summary_display_queue_recovery">Descarta um quadro quando a tela acumula uma atualização extra de atraso para manter a resposta ágil. Desative se saltos ocasionais incomodarem.</string>
-</resources>

@@ -53,7 +53,7 @@ if ($Remove) {
 New-Item -ItemType Directory -Force $home_ | Out-Null
 # Administrators and SYSTEM may change the scripts; everyone else may only run them.
 icacls $home_ /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-foreach ($script in 'elevated.ps1', 'elevated-task.ps1', 'vdd-bench-elevated.ps1') {
+foreach ($script in 'elevated.ps1', 'elevated-task.ps1') {
     Copy-Item (Join-Path $PSScriptRoot $script) $home_ -Force
 }
 # The WebRTC end-to-end harness's steps (rust/tests/webrtc_client/host.cjs), served by the same task.

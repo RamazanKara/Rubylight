@@ -166,23 +166,6 @@
     <item name="nj_tier_probe_p90_budget_fraction" type="dimen" format="float">0.7</item>
     <integer name="nj_tier_baked_thumb_w">96</integer>
     <integer name="nj_tier_baked_thumb_h">54</integer>
-    <dimen name="nj_glass_chrome_lens_blur">20dp</dimen>
-    <item name="nj_glass_chrome_lens_saturate" type="dimen" format="float">1.2</item>
-    <item name="nj_glass_chrome_lens_brightness" type="dimen" format="float">0.42</item>
-    <color name="nj_glass_chrome_lens_fill">#D9111319</color>
-    <color name="nj_glass_chrome_lens_sheen_top">#08FFFFFF</color>
-    <item name="nj_glass_chrome_lens_sheen_end" type="dimen" format="float">0.2</item>
-    <color name="nj_glass_chrome_lens_rim_top">#29FFFFFF</color>
-    <color name="nj_glass_chrome_lens_rim_mid">#12FFFFFF</color>
-    <color name="nj_glass_chrome_lens_rim_bottom">#14FFFFFF</color>
-    <dimen name="nj_glass_chrome_lens_rim_width">1dp</dimen>
-    <color name="nj_glass_chrome_lens_shadow_color">#99000000</color>
-    <dimen name="nj_glass_chrome_lens_shadow_y">14dp</dimen>
-    <dimen name="nj_glass_chrome_lens_shadow_blur">36dp</dimen>
-    <dimen name="nj_glass_chrome_lens_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chrome_lens_lens_blur">0dp</dimen>
-    <item name="nj_glass_chrome_lens_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chrome_lens_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_chrome_live_blur">20dp</dimen>
     <item name="nj_glass_chrome_live_saturate" type="dimen" format="float">1.2</item>
     <item name="nj_glass_chrome_live_brightness" type="dimen" format="float">0.42</item>
@@ -196,10 +179,6 @@
     <color name="nj_glass_chrome_live_shadow_color">#99000000</color>
     <dimen name="nj_glass_chrome_live_shadow_y">14dp</dimen>
     <dimen name="nj_glass_chrome_live_shadow_blur">36dp</dimen>
-    <dimen name="nj_glass_chrome_live_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chrome_live_lens_blur">0dp</dimen>
-    <item name="nj_glass_chrome_live_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chrome_live_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_chrome_baked_blur">0dp</dimen>
     <item name="nj_glass_chrome_baked_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_chrome_baked_brightness" type="dimen" format="float">0.42</item>
@@ -213,10 +192,6 @@
     <color name="nj_glass_chrome_baked_shadow_color">#99000000</color>
     <dimen name="nj_glass_chrome_baked_shadow_y">14dp</dimen>
     <dimen name="nj_glass_chrome_baked_shadow_blur">36dp</dimen>
-    <dimen name="nj_glass_chrome_baked_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chrome_baked_lens_blur">0dp</dimen>
-    <item name="nj_glass_chrome_baked_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chrome_baked_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_chrome_solid_blur">0dp</dimen>
     <item name="nj_glass_chrome_solid_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_chrome_solid_brightness" type="dimen" format="float">1.0</item>
@@ -230,27 +205,6 @@
     <color name="nj_glass_chrome_solid_shadow_color">#00000000</color>
     <dimen name="nj_glass_chrome_solid_shadow_y">0dp</dimen>
     <dimen name="nj_glass_chrome_solid_shadow_blur">0dp</dimen>
-    <dimen name="nj_glass_chrome_solid_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chrome_solid_lens_blur">0dp</dimen>
-    <item name="nj_glass_chrome_solid_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chrome_solid_lens_brightness" type="dimen" format="float">1.0</item>
-    <dimen name="nj_glass_panel_lens_blur">24dp</dimen>
-    <item name="nj_glass_panel_lens_saturate" type="dimen" format="float">1.15</item>
-    <item name="nj_glass_panel_lens_brightness" type="dimen" format="float">0.36</item>
-    <color name="nj_glass_panel_lens_fill">#E6111319</color>
-    <color name="nj_glass_panel_lens_sheen_top">#06FFFFFF</color>
-    <item name="nj_glass_panel_lens_sheen_end" type="dimen" format="float">0.12</item>
-    <color name="nj_glass_panel_lens_rim_top">#26FFFFFF</color>
-    <color name="nj_glass_panel_lens_rim_mid">#0FFFFFFF</color>
-    <color name="nj_glass_panel_lens_rim_bottom">#14FFFFFF</color>
-    <dimen name="nj_glass_panel_lens_rim_width">1dp</dimen>
-    <color name="nj_glass_panel_lens_shadow_color">#A6000000</color>
-    <dimen name="nj_glass_panel_lens_shadow_y">20dp</dimen>
-    <dimen name="nj_glass_panel_lens_shadow_blur">56dp</dimen>
-    <dimen name="nj_glass_panel_lens_lens_width">0dp</dimen>
-    <dimen name="nj_glass_panel_lens_lens_blur">0dp</dimen>
-    <item name="nj_glass_panel_lens_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_panel_lens_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_panel_live_blur">24dp</dimen>
     <item name="nj_glass_panel_live_saturate" type="dimen" format="float">1.15</item>
     <item name="nj_glass_panel_live_brightness" type="dimen" format="float">0.36</item>
@@ -264,10 +218,6 @@
     <color name="nj_glass_panel_live_shadow_color">#A6000000</color>
     <dimen name="nj_glass_panel_live_shadow_y">20dp</dimen>
     <dimen name="nj_glass_panel_live_shadow_blur">56dp</dimen>
-    <dimen name="nj_glass_panel_live_lens_width">0dp</dimen>
-    <dimen name="nj_glass_panel_live_lens_blur">0dp</dimen>
-    <item name="nj_glass_panel_live_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_panel_live_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_panel_baked_blur">0dp</dimen>
     <item name="nj_glass_panel_baked_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_panel_baked_brightness" type="dimen" format="float">0.36</item>
@@ -281,10 +231,6 @@
     <color name="nj_glass_panel_baked_shadow_color">#A6000000</color>
     <dimen name="nj_glass_panel_baked_shadow_y">20dp</dimen>
     <dimen name="nj_glass_panel_baked_shadow_blur">56dp</dimen>
-    <dimen name="nj_glass_panel_baked_lens_width">0dp</dimen>
-    <dimen name="nj_glass_panel_baked_lens_blur">0dp</dimen>
-    <item name="nj_glass_panel_baked_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_panel_baked_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_panel_solid_blur">0dp</dimen>
     <item name="nj_glass_panel_solid_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_panel_solid_brightness" type="dimen" format="float">1.0</item>
@@ -298,27 +244,6 @@
     <color name="nj_glass_panel_solid_shadow_color">#00000000</color>
     <dimen name="nj_glass_panel_solid_shadow_y">0dp</dimen>
     <dimen name="nj_glass_panel_solid_shadow_blur">0dp</dimen>
-    <dimen name="nj_glass_panel_solid_lens_width">0dp</dimen>
-    <dimen name="nj_glass_panel_solid_lens_blur">0dp</dimen>
-    <item name="nj_glass_panel_solid_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_panel_solid_lens_brightness" type="dimen" format="float">1.0</item>
-    <dimen name="nj_glass_menu_lens_blur">0dp</dimen>
-    <item name="nj_glass_menu_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_menu_lens_brightness" type="dimen" format="float">1.0</item>
-    <color name="nj_glass_menu_lens_fill">#EB111319</color>
-    <color name="nj_glass_menu_lens_sheen_top">#05FFFFFF</color>
-    <item name="nj_glass_menu_lens_sheen_end" type="dimen" format="float">0.1</item>
-    <color name="nj_glass_menu_lens_rim_top">#26FFFFFF</color>
-    <color name="nj_glass_menu_lens_rim_mid">#0FFFFFFF</color>
-    <color name="nj_glass_menu_lens_rim_bottom">#14FFFFFF</color>
-    <dimen name="nj_glass_menu_lens_rim_width">1dp</dimen>
-    <color name="nj_glass_menu_lens_shadow_color">#A6000000</color>
-    <dimen name="nj_glass_menu_lens_shadow_y">20dp</dimen>
-    <dimen name="nj_glass_menu_lens_shadow_blur">56dp</dimen>
-    <dimen name="nj_glass_menu_lens_lens_width">0dp</dimen>
-    <dimen name="nj_glass_menu_lens_lens_blur">0dp</dimen>
-    <item name="nj_glass_menu_lens_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_menu_lens_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_menu_live_blur">0dp</dimen>
     <item name="nj_glass_menu_live_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_menu_live_brightness" type="dimen" format="float">1.0</item>
@@ -332,10 +257,6 @@
     <color name="nj_glass_menu_live_shadow_color">#A6000000</color>
     <dimen name="nj_glass_menu_live_shadow_y">20dp</dimen>
     <dimen name="nj_glass_menu_live_shadow_blur">56dp</dimen>
-    <dimen name="nj_glass_menu_live_lens_width">0dp</dimen>
-    <dimen name="nj_glass_menu_live_lens_blur">0dp</dimen>
-    <item name="nj_glass_menu_live_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_menu_live_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_menu_baked_blur">0dp</dimen>
     <item name="nj_glass_menu_baked_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_menu_baked_brightness" type="dimen" format="float">1.0</item>
@@ -349,10 +270,6 @@
     <color name="nj_glass_menu_baked_shadow_color">#A6000000</color>
     <dimen name="nj_glass_menu_baked_shadow_y">20dp</dimen>
     <dimen name="nj_glass_menu_baked_shadow_blur">56dp</dimen>
-    <dimen name="nj_glass_menu_baked_lens_width">0dp</dimen>
-    <dimen name="nj_glass_menu_baked_lens_blur">0dp</dimen>
-    <item name="nj_glass_menu_baked_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_menu_baked_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_menu_solid_blur">0dp</dimen>
     <item name="nj_glass_menu_solid_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_menu_solid_brightness" type="dimen" format="float">1.0</item>
@@ -366,27 +283,6 @@
     <color name="nj_glass_menu_solid_shadow_color">#00000000</color>
     <dimen name="nj_glass_menu_solid_shadow_y">0dp</dimen>
     <dimen name="nj_glass_menu_solid_shadow_blur">0dp</dimen>
-    <dimen name="nj_glass_menu_solid_lens_width">0dp</dimen>
-    <dimen name="nj_glass_menu_solid_lens_blur">0dp</dimen>
-    <item name="nj_glass_menu_solid_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_menu_solid_lens_brightness" type="dimen" format="float">1.0</item>
-    <dimen name="nj_glass_chip_lens_blur">10dp</dimen>
-    <item name="nj_glass_chip_lens_saturate" type="dimen" format="float">1.15</item>
-    <item name="nj_glass_chip_lens_brightness" type="dimen" format="float">0.42</item>
-    <color name="nj_glass_chip_lens_fill">#B8111319</color>
-    <color name="nj_glass_chip_lens_sheen_top">#08FFFFFF</color>
-    <item name="nj_glass_chip_lens_sheen_end" type="dimen" format="float">0.3</item>
-    <color name="nj_glass_chip_lens_rim_top">#26FFFFFF</color>
-    <color name="nj_glass_chip_lens_rim_mid">#0DFFFFFF</color>
-    <color name="nj_glass_chip_lens_rim_bottom">#14FFFFFF</color>
-    <dimen name="nj_glass_chip_lens_rim_width">1dp</dimen>
-    <color name="nj_glass_chip_lens_shadow_color">#52000000</color>
-    <dimen name="nj_glass_chip_lens_shadow_y">3dp</dimen>
-    <dimen name="nj_glass_chip_lens_shadow_blur">10dp</dimen>
-    <dimen name="nj_glass_chip_lens_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chip_lens_lens_blur">0dp</dimen>
-    <item name="nj_glass_chip_lens_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chip_lens_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_chip_live_blur">10dp</dimen>
     <item name="nj_glass_chip_live_saturate" type="dimen" format="float">1.15</item>
     <item name="nj_glass_chip_live_brightness" type="dimen" format="float">0.42</item>
@@ -400,10 +296,6 @@
     <color name="nj_glass_chip_live_shadow_color">#52000000</color>
     <dimen name="nj_glass_chip_live_shadow_y">3dp</dimen>
     <dimen name="nj_glass_chip_live_shadow_blur">10dp</dimen>
-    <dimen name="nj_glass_chip_live_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chip_live_lens_blur">0dp</dimen>
-    <item name="nj_glass_chip_live_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chip_live_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_chip_baked_blur">0dp</dimen>
     <item name="nj_glass_chip_baked_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_chip_baked_brightness" type="dimen" format="float">0.42</item>
@@ -417,10 +309,6 @@
     <color name="nj_glass_chip_baked_shadow_color">#52000000</color>
     <dimen name="nj_glass_chip_baked_shadow_y">3dp</dimen>
     <dimen name="nj_glass_chip_baked_shadow_blur">10dp</dimen>
-    <dimen name="nj_glass_chip_baked_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chip_baked_lens_blur">0dp</dimen>
-    <item name="nj_glass_chip_baked_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chip_baked_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_chip_solid_blur">0dp</dimen>
     <item name="nj_glass_chip_solid_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_chip_solid_brightness" type="dimen" format="float">1.0</item>
@@ -434,10 +322,6 @@
     <color name="nj_glass_chip_solid_shadow_color">#00000000</color>
     <dimen name="nj_glass_chip_solid_shadow_y">0dp</dimen>
     <dimen name="nj_glass_chip_solid_shadow_blur">0dp</dimen>
-    <dimen name="nj_glass_chip_solid_lens_width">0dp</dimen>
-    <dimen name="nj_glass_chip_solid_lens_blur">0dp</dimen>
-    <item name="nj_glass_chip_solid_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_chip_solid_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_menu_window_blur">0dp</dimen>
     <item name="nj_glass_menu_window_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_menu_window_brightness" type="dimen" format="float">1.0</item>
@@ -451,10 +335,6 @@
     <color name="nj_glass_menu_window_shadow_color">#A6000000</color>
     <dimen name="nj_glass_menu_window_shadow_y">20dp</dimen>
     <dimen name="nj_glass_menu_window_shadow_blur">56dp</dimen>
-    <dimen name="nj_glass_menu_window_lens_width">0dp</dimen>
-    <dimen name="nj_glass_menu_window_lens_blur">0dp</dimen>
-    <item name="nj_glass_menu_window_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_menu_window_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_glass_menu_hud_blur">0dp</dimen>
     <item name="nj_glass_menu_hud_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_glass_menu_hud_brightness" type="dimen" format="float">1.0</item>
@@ -468,10 +348,6 @@
     <color name="nj_glass_menu_hud_shadow_color">#00000000</color>
     <dimen name="nj_glass_menu_hud_shadow_y">0dp</dimen>
     <dimen name="nj_glass_menu_hud_shadow_blur">0dp</dimen>
-    <dimen name="nj_glass_menu_hud_lens_width">0dp</dimen>
-    <dimen name="nj_glass_menu_hud_lens_blur">0dp</dimen>
-    <item name="nj_glass_menu_hud_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_glass_menu_hud_lens_brightness" type="dimen" format="float">1.0</item>
     <color name="nj_tint_group_fill">#CC181B24</color>
     <color name="nj_tint_group_rim_top">#1FFFFFFF</color>
     <color name="nj_tint_group_rim_mid">#12FFFFFF</color>
@@ -612,24 +488,6 @@
     <color name="nj_oled_tint_group_on_sky_fill">#14FFFFFF</color>
     <color name="nj_oled_tint_fade">#000000</color>
     <color name="nj_oled_cover_placeholder">#121318</color>
-    <dimen name="nj_day_glass_chrome_lens_blur">20dp</dimen>
-    <item name="nj_day_glass_chrome_lens_saturate" type="dimen" format="float">1.2</item>
-    <item name="nj_day_glass_chrome_lens_brightness" type="dimen" format="float">1.04</item>
-    <color name="nj_day_glass_chrome_lens_fill">#D9FFFFFF</color>
-    <color name="nj_day_glass_chrome_lens_sheen_top">#24FFFFFF</color>
-    <item name="nj_day_glass_chrome_lens_sheen_end" type="dimen" format="float">0.25</item>
-    <color name="nj_day_glass_chrome_lens_rim_top">#E6FFFFFF</color>
-    <color name="nj_day_glass_chrome_lens_rim_mid">#66FFFFFF</color>
-    <color name="nj_day_glass_chrome_lens_rim_bottom">#A6FFFFFF</color>
-    <dimen name="nj_day_glass_chrome_lens_rim_width">1dp</dimen>
-    <color name="nj_day_glass_chrome_lens_hairline">#1A0F172A</color>
-    <color name="nj_day_glass_chrome_lens_shadow_color">#240F172A</color>
-    <dimen name="nj_day_glass_chrome_lens_shadow_y">12dp</dimen>
-    <dimen name="nj_day_glass_chrome_lens_shadow_blur">32dp</dimen>
-    <dimen name="nj_day_glass_chrome_lens_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_chrome_lens_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_chrome_lens_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_chrome_lens_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_day_glass_chrome_live_blur">20dp</dimen>
     <item name="nj_day_glass_chrome_live_saturate" type="dimen" format="float">1.2</item>
     <item name="nj_day_glass_chrome_live_brightness" type="dimen" format="float">1.04</item>
@@ -644,10 +502,6 @@
     <color name="nj_day_glass_chrome_live_shadow_color">#240F172A</color>
     <dimen name="nj_day_glass_chrome_live_shadow_y">12dp</dimen>
     <dimen name="nj_day_glass_chrome_live_shadow_blur">32dp</dimen>
-    <dimen name="nj_day_glass_chrome_live_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_chrome_live_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_chrome_live_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_chrome_live_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_day_glass_chrome_baked_blur">0dp</dimen>
     <item name="nj_day_glass_chrome_baked_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_day_glass_chrome_baked_brightness" type="dimen" format="float">1.04</item>
@@ -662,28 +516,6 @@
     <color name="nj_day_glass_chrome_baked_shadow_color">#240F172A</color>
     <dimen name="nj_day_glass_chrome_baked_shadow_y">12dp</dimen>
     <dimen name="nj_day_glass_chrome_baked_shadow_blur">32dp</dimen>
-    <dimen name="nj_day_glass_chrome_baked_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_chrome_baked_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_chrome_baked_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_chrome_baked_lens_brightness" type="dimen" format="float">1.0</item>
-    <dimen name="nj_day_glass_panel_lens_blur">24dp</dimen>
-    <item name="nj_day_glass_panel_lens_saturate" type="dimen" format="float">1.15</item>
-    <item name="nj_day_glass_panel_lens_brightness" type="dimen" format="float">1.04</item>
-    <color name="nj_day_glass_panel_lens_fill">#E8FFFFFF</color>
-    <color name="nj_day_glass_panel_lens_sheen_top">#24FFFFFF</color>
-    <item name="nj_day_glass_panel_lens_sheen_end" type="dimen" format="float">0.14</item>
-    <color name="nj_day_glass_panel_lens_rim_top">#E6FFFFFF</color>
-    <color name="nj_day_glass_panel_lens_rim_mid">#66FFFFFF</color>
-    <color name="nj_day_glass_panel_lens_rim_bottom">#A6FFFFFF</color>
-    <dimen name="nj_day_glass_panel_lens_rim_width">1dp</dimen>
-    <color name="nj_day_glass_panel_lens_hairline">#1A0F172A</color>
-    <color name="nj_day_glass_panel_lens_shadow_color">#2E0F172A</color>
-    <dimen name="nj_day_glass_panel_lens_shadow_y">18dp</dimen>
-    <dimen name="nj_day_glass_panel_lens_shadow_blur">52dp</dimen>
-    <dimen name="nj_day_glass_panel_lens_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_panel_lens_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_panel_lens_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_panel_lens_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_day_glass_panel_live_blur">24dp</dimen>
     <item name="nj_day_glass_panel_live_saturate" type="dimen" format="float">1.15</item>
     <item name="nj_day_glass_panel_live_brightness" type="dimen" format="float">1.04</item>
@@ -698,10 +530,6 @@
     <color name="nj_day_glass_panel_live_shadow_color">#2E0F172A</color>
     <dimen name="nj_day_glass_panel_live_shadow_y">18dp</dimen>
     <dimen name="nj_day_glass_panel_live_shadow_blur">52dp</dimen>
-    <dimen name="nj_day_glass_panel_live_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_panel_live_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_panel_live_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_panel_live_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_day_glass_panel_baked_blur">0dp</dimen>
     <item name="nj_day_glass_panel_baked_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_day_glass_panel_baked_brightness" type="dimen" format="float">1.04</item>
@@ -716,28 +544,6 @@
     <color name="nj_day_glass_panel_baked_shadow_color">#2E0F172A</color>
     <dimen name="nj_day_glass_panel_baked_shadow_y">18dp</dimen>
     <dimen name="nj_day_glass_panel_baked_shadow_blur">52dp</dimen>
-    <dimen name="nj_day_glass_panel_baked_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_panel_baked_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_panel_baked_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_panel_baked_lens_brightness" type="dimen" format="float">1.0</item>
-    <dimen name="nj_day_glass_chip_lens_blur">12dp</dimen>
-    <item name="nj_day_glass_chip_lens_saturate" type="dimen" format="float">1.4</item>
-    <item name="nj_day_glass_chip_lens_brightness" type="dimen" format="float">1.08</item>
-    <color name="nj_day_glass_chip_lens_fill">#C7FFFFFF</color>
-    <color name="nj_day_glass_chip_lens_sheen_top">#40FFFFFF</color>
-    <item name="nj_day_glass_chip_lens_sheen_end" type="dimen" format="float">0.5</item>
-    <color name="nj_day_glass_chip_lens_rim_top">#F2FFFFFF</color>
-    <color name="nj_day_glass_chip_lens_rim_mid">#66FFFFFF</color>
-    <color name="nj_day_glass_chip_lens_rim_bottom">#A6FFFFFF</color>
-    <dimen name="nj_day_glass_chip_lens_rim_width">1dp</dimen>
-    <color name="nj_day_glass_chip_lens_hairline">#1A0F172A</color>
-    <color name="nj_day_glass_chip_lens_shadow_color">#1F0F172A</color>
-    <dimen name="nj_day_glass_chip_lens_shadow_y">3dp</dimen>
-    <dimen name="nj_day_glass_chip_lens_shadow_blur">10dp</dimen>
-    <dimen name="nj_day_glass_chip_lens_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_chip_lens_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_chip_lens_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_chip_lens_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_day_glass_chip_live_blur">12dp</dimen>
     <item name="nj_day_glass_chip_live_saturate" type="dimen" format="float">1.4</item>
     <item name="nj_day_glass_chip_live_brightness" type="dimen" format="float">1.08</item>
@@ -752,10 +558,6 @@
     <color name="nj_day_glass_chip_live_shadow_color">#1F0F172A</color>
     <dimen name="nj_day_glass_chip_live_shadow_y">3dp</dimen>
     <dimen name="nj_day_glass_chip_live_shadow_blur">10dp</dimen>
-    <dimen name="nj_day_glass_chip_live_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_chip_live_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_chip_live_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_chip_live_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_day_glass_chip_baked_blur">0dp</dimen>
     <item name="nj_day_glass_chip_baked_saturate" type="dimen" format="float">1.0</item>
     <item name="nj_day_glass_chip_baked_brightness" type="dimen" format="float">1.08</item>
@@ -770,10 +572,6 @@
     <color name="nj_day_glass_chip_baked_shadow_color">#1F0F172A</color>
     <dimen name="nj_day_glass_chip_baked_shadow_y">3dp</dimen>
     <dimen name="nj_day_glass_chip_baked_shadow_blur">10dp</dimen>
-    <dimen name="nj_day_glass_chip_baked_lens_width">0dp</dimen>
-    <dimen name="nj_day_glass_chip_baked_lens_blur">0dp</dimen>
-    <item name="nj_day_glass_chip_baked_lens_saturate" type="dimen" format="float">1.0</item>
-    <item name="nj_day_glass_chip_baked_lens_brightness" type="dimen" format="float">1.0</item>
     <dimen name="nj_layout_stage_max_width">1760dp</dimen>
     <dimen name="nj_layout_touch_min">48dp</dimen>
     <item name="nj_layout_tv_scale_factor" type="dimen" format="float">1.5</item>

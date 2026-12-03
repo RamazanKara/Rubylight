@@ -13,9 +13,9 @@ on:
     # commit builds it in the windows job. The host builds Nightjar's shared
     # protocol crates (core, wire, native-api, traverse, client, policy,
     # vendor/rusty_enet) from client/protocol by path, not desktop/android/ffi/cli.
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/actions/setup-windows-rust/**']
   pull_request:
-    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml']
+    paths: ['rust/**', '!rust/**/*.md', 'client/protocol/**', '!client/protocol/**/*.md', '!client/protocol/build-android.sh', '!client/protocol/desktop/**', '!client/protocol/desktop-config/**', '!client/protocol/desktop-media/**', '!client/protocol/desktop-ui/**', '!client/protocol/android/**', '!client/protocol/cli/**', '!client/protocol/ffi/**', '!client/protocol/vendor/sdl3-src/**', 'tests/**', '!tests/**/*.md', 'Cargo.*', 'rust-toolchain.toml', '.cargo/**', 'clippy.toml', 'third-party/**', '.github/workflows/rust-windows.yml', '.github/actions/setup-windows-rust/**']
   workflow_dispatch:
     inputs:
       publish:
@@ -121,26 +121,10 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+      - uses: ./.github/actions/setup-windows-rust
         id: msys
         with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-lld
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-vulkan-headers
-            mingw-w64-ucrt-x86_64-opus
-            mingw-w64-ucrt-x86_64-nasm
-            make
-      - name: Rust toolchain
-        run: |
-          rustup toolchain install 1.98.1-x86_64-pc-windows-gnu --profile minimal --component rustfmt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          components: rustfmt
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest
       # Nothing from these jobs ships, so a signed release's tests and
       # clippy use the cache too. Swatinem/rust-cache handles ~/.cargo/registry.
@@ -150,12 +134,12 @@ jobs:
           path: ~/AppData/Local/ButterpolloRust/sdk
           key: rust-sdk-v6-pyro-a32b05e0-patched-ffmpeg-8.1.3
       # Precompiled DXBC blobs (rust/windows/abi/build_shaders.rs): content-addressed by
-      # color.hlsl, flags and d3dcompiler_47.dll metadata; saves ~25 min per job.
+      # HLSL sources, flags and d3dcompiler_47.dll metadata; saves ~25 min per job.
       - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         id: shader-cache
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/build_shaders.rs') }}
+          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
       # id); include root Cargo.toml so [profile.*] changes rotate cleanly.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -198,26 +182,10 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+      - uses: ./.github/actions/setup-windows-rust
         id: msys
         with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-lld
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-vulkan-headers
-            mingw-w64-ucrt-x86_64-opus
-            mingw-w64-ucrt-x86_64-nasm
-            make
-      - name: Rust toolchain
-        run: |
-          rustup toolchain install 1.98.1-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          components: rustfmt clippy
       # The web console build needs Vite 7's Node.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
@@ -246,7 +214,7 @@ jobs:
         id: shader-cache
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/build_shaders.rs') }}
+          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
       # Compiled dependencies, one cache per job (rust-cache keys on the job
       # id); include root Cargo.toml so [profile.*] changes rotate cleanly.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -296,31 +264,11 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+      - uses: ./.github/actions/setup-windows-rust
         id: msys
         with:
-          msystem: UCRT64
-          update: true
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-clang
-            mingw-w64-ucrt-x86_64-lld
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-vulkan-headers
-            mingw-w64-ucrt-x86_64-opus
-            mingw-w64-ucrt-x86_64-nasm
-            make
-      - name: Rust toolchains
-        run: |
-          rustup toolchain install 1.98.1-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          rustup target add x86_64-pc-windows-msvc --toolchain 1.98.1-x86_64-pc-windows-gnu
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # The display and virtual gamepad drivers' own workspaces (rust/drivers/rubylight-vdisplay, rubylight-vgamepad).
-          rustup toolchain install 1.98.1-x86_64-pc-windows-msvc --profile minimal
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          components: rustfmt clippy
+          msvc_drivers: 'true'
       # The drivers build against the Windows Driver Kit (IddCx stub,
       # VhfUm.lib, stampinf, Inf2Cat); installed only when the image lacks it.
       - name: Windows Driver Kit
@@ -349,7 +297,7 @@ jobs:
         if: env.SIGNPATH_ENABLED != 'true'
         with:
           path: ~/AppData/Local/ButterpolloRust/shader-cache
-          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/build_shaders.rs') }}
+          key: rust-shaders-v1-${{ hashFiles('rust/windows/abi/src/shaders/color.hlsl', 'rust/windows/abi/src/shaders/rtx_video.hlsl', 'rust/windows/abi/build_shaders.rs') }}
       # Compiled dependencies (not the workspace crates), keyed on Cargo.lock,
       # Cargo.toml ([profile.*]) and the toolchain; only main saves. The target is $RUNNER_TEMP's.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0

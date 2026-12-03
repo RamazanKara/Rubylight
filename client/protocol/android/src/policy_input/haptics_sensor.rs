@@ -10,20 +10,11 @@ use nightjar_policy::controller::haptics_sensor::{
     single_vibrator_plan, usb_motion_rate,
 };
 use nightjar_policy::rumble::{
-    RumbleFeel, allows, pwm_timings, scale_motor, shape, shape_amplitude, single_motor_amplitude,
+    RumbleFeel, pwm_timings, scale_motor, shape, shape_amplitude, single_motor_amplitude,
 };
 
 use super::{MOTION_FILTER_SLAB, RUMBLE_SLAB, jbool, write_floats, write_ints, write_longs};
 use crate::string;
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_rumbleAllows(
-    _: JNIEnv,
-    _: JClass,
-    rumble_disabled: jboolean,
-) -> jboolean {
-    jbool(allows(rumble_disabled != JNI_FALSE))
-}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_rumbleFeelFromKey(

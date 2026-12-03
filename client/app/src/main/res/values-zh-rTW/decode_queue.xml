@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">解碼器佇列上限</string>
-    <string name="summary_decode_queue_frames">解碼落後時丟棄影格前最多緩衝的影格數。較低值可避免慢速裝置延遲累積；直接硬體解碼器會忽略此項。</string>
-    <string name="decode_queue_frames_3">3 個影格</string>
-    <string name="decode_queue_frames_5">5 個影格</string>
-    <string name="decode_queue_frames_8">8 個影格</string>
-    <string name="decode_queue_frames_15">15 個影格</string>
-</resources>

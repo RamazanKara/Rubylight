@@ -125,7 +125,6 @@ pub(super) fn capture_config(config: &Config) -> Config {
     const KEYS: &[&str] = &[
         "adapter_name",
         "adapter_pnp_id",
-        "gpu_compute_conversion",
         "wgc_compute_copy",
         "wgc_high_rate_capture",
         "wgc_drain_to_newest",
@@ -150,7 +149,7 @@ pub(super) fn handoff(
     config: &Config,
     warnings: &dyn butterpollo_media_policy::WarningSink,
 ) -> Option<crate::compute::Handoff> {
-    if !config.boolean("wgc_compute_copy", true) || !crate::compute::enabled(config) {
+    if !config.boolean("wgc_compute_copy", true) {
         return None;
     }
     match crate::compute::Compute::for_device(&gpu.device)
@@ -218,15 +217,6 @@ pub(super) enum Back {
 /// The helper's returned slots, and the capture worker's wake.
 type Notify = (Arc<Mutex<Vec<usize>>>, Arc<crate::timing::Signal>);
 impl Lease {
-    /// A keyed-mutex frame-ring texture of Rubylight's display driver, handed
-    /// back with key 0.
-    pub(in crate::capture) fn ring(slot: usize, keyed: crate::compute::KeyedLease) -> Self {
-        Self {
-            slot,
-            back: Back::Keyed(keyed),
-            notify: None,
-        }
-    }
     /// A fence-ring slot of Rubylight's display driver.
     pub(in crate::capture) fn fenced(slot: usize, lent: super::idd_push::Lent) -> Self {
         Self {

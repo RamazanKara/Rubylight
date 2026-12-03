@@ -227,20 +227,6 @@ final class StreamSettingsSearchAndSummaries {
                 if (prefs.getBoolean(AppTheme.HIGH_CONTRAST, false)) {
                     value = value + "\n" + fragment.getString(R.string.theme_high_contrast_note);
                 }
-            } else if (StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY.equals(pref.getKey())) {
-                value = fragment.getString(fragment.customizeOpen() ? R.string.low_latency_customize_open : R.string.low_latency_customize_closed);
-            } else if (Arrays.asList(PreferenceConfiguration.LOW_LATENCY_DECODING_KEYS).contains(pref.getKey())) {
-                // The master switch and profiles write preferences without going through these views.
-                setCheckedIfChanged((SwitchPreference) pref, prefs.getBoolean(pref.getKey(), true));
-                continue;
-            } else if (StreamSettings.LOW_LATENCY_DECODING_KEY.equals(pref.getKey())) {
-                // On only when every part is on; individual switches below can partially disable it.
-                int on = PreferenceConfiguration.lowLatencyDecodingCount(prefs);
-                setCheckedIfChanged((SwitchPreference) pref, on == PreferenceConfiguration.LOW_LATENCY_DECODING_KEYS.length);
-                boolean partial = on > 0 && (on < PreferenceConfiguration.LOW_LATENCY_DECODING_KEYS.length ||
-                        prefs.getBoolean(PreferenceConfiguration.DISABLE_HEVC_LOW_LATENCY_PREF_STRING, false));
-                setSummaryIfChanged(pref, partial ? fragment.getString(R.string.settings_low_latency_partial) : null);
-                continue;
             } else if (StreamSettings.AUTOMATIC_BITRATE_KEY.equals(pref.getKey())) {
                 // Off once the slider is moved; profiles and presets write the flag without this view.
                 setCheckedIfChanged((SwitchPreference) pref, !PreferenceConfiguration.isBitrateUserSet(prefs));
@@ -248,10 +234,6 @@ final class StreamSettingsSearchAndSummaries {
             } else if (SettingRules.TAGGED_SWITCHES.contains(pref.getKey())) {
                 // A switch has no value line; where it does nothing with the other settings it says why.
                 setSummaryIfChanged(pref, SettingRules.unusedReason(activity, pref.getKey(), prefs));
-                continue;
-            } else if ("checkbox_display_queue_recovery".equals(pref.getKey())) {
-                // A switch has no value line; where the take-back does nothing it says why.
-                setSummaryIfChanged(pref, SettingRules.displayQueueRecoveryUnused(activity, prefs));
                 continue;
             } else if (SettingRules.micEffect(pref.getKey()) != null && !(pref instanceof ListPreference)) {
                 // The switches have no value line; it says when the device lacks the effect.
@@ -283,11 +265,6 @@ final class StreamSettingsSearchAndSummaries {
             }
             if (value != null && !SettingRules.TAGGED_SWITCHES.contains(pref.getKey())) {
                 String unused = SettingRules.unusedReason(activity, pref.getKey(), prefs);
-                if (unused != null) value = fragment.getString(R.string.settings_joined, value, unused);
-            }
-            if (value != null && SettingRules.FRAME_PACING.equals(pref.getKey())) {
-                // A choice the renderer ignores says so in the value line, as Upscaling does.
-                String unused = SettingRules.framePacingUnused(activity, prefs);
                 if (unused != null) value = fragment.getString(R.string.settings_joined, value, unused);
             }
             if (value != null && PreferenceConfiguration.BITRATE_PREF_STRING.equals(pref.getKey())) {

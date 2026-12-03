@@ -2,8 +2,8 @@
 
 [Nightjar docs](../index.md) › [Engineering notes](../index.md#engineering-notes)
 
-The non-root debug APK includes an offline marketing fixture mode. Package IDs stay
-`com.butterpollo.client` / `com.butterpollo.client.root`. All demo activities,
+The debug APK includes an offline marketing fixture mode. The package ID stays
+`com.butterpollo.client` (`.debug` suffix in debug builds). All demo activities,
 fixtures, scripted metrics, PNG artwork and MP4 samples live in `app/src/debug`;
 release variants do not compile or package them. Normal app launches still use
 the real computer manager and streaming connection.
@@ -15,12 +15,12 @@ present. Build from the repository root:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-21.0.12.101-hotspot'  # any JDK 21; see docs/building.md
-.\gradlew.bat :app:assembleNonRootDebug :app:testNonRootDebugUnitTest :app:lintNonRootDebug --no-daemon --max-workers=2
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon --max-workers=2
 ```
 
 The unit tests need JDK 21: Robolectric's Android 16 tests stop with `UnsupportedOperationException` on JDK 17.
 
-APK: `app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk`.
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
 No extra flavor or dependency is required. If the build user's home is read-only,
 point `GRADLE_USER_HOME` and `ANDROID_USER_HOME` at writable local directories.
 
@@ -30,7 +30,7 @@ Install that APK on an English-language Android device/emulator. The caller runs
 adb; these instructions and scripts do not start an emulator.
 
 ```powershell
-adb install -r app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.butterpollo.client.debug/com.limelight.demo.DemoLauncherActivity
 adb shell am start -n com.butterpollo.client.debug/com.limelight.demo.DemoLauncherActivity --es state library
 adb shell am start -n com.butterpollo.client.debug/com.limelight.demo.DemoLauncherActivity --es state pc-settings

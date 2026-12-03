@@ -20,16 +20,15 @@ import com.limelight.ui.Motion;
 import com.limelight.ui.Springs;
 
 /**
- * A settings preview card: a small drawn picture of what a choice does (a frame timeline, a tone curve, a pixel edge,
+ * A settings preview card: a small drawn picture of what a choice does (a frame timeline, a tone curve,
  * a screen with bars), on the control surface with its 1 dp rim, over the card's own text. A setting's row shows the
  * picture of its current choice; its picker shows one card per choice, the chosen one in the amber container and the
  * focused one in the ring (SettingsPreviews). The picture is a few shapes drawn at run time: amber is what the choice
  * gives, neutral is the reference, high contrast draws lines only. Nothing moves at rest; a changed choice springs to
- * its new picture, or cuts with Reduce motion. The geometry is PreviewPacing, PreviewTone, PreviewEdge and
- * PreviewScaling.
+ * its new picture, or cuts with Reduce motion. The geometry is PreviewPacing, PreviewTone and PreviewScaling.
  */
 public class SettingsPreviewCard extends LinearLayout {
-    static final int NONE = -1, PACING = 0, TONE = 1, EDGE = 2, SCALING = 3;
+    static final int NONE = -1, PACING = 0, TONE = 1, SCALING = 3;
     /** Compact visual chip picture height over caption; sleeker density without losing diagram clarity. */
     private static final float PICTURE_DP = 46f, PAD_DP = 10f, GAP_DP = 6f, CHIP_MIN_HEIGHT_DP = 84f;
     // Material's disabled content opacity, as in color/text_on_surface.xml
@@ -99,7 +98,7 @@ public class SettingsPreviewCard extends LinearLayout {
         this.owner = owner;
         this.kind = kind;
         if (same && state == to) return;
-        float shown = kind == EDGE ? PreviewInks.lerp(from, to, progress.getValue()) : to;
+        float shown = to;
         land();
         to = state;
         if (!same || Motion.reduced(getContext())) {
@@ -214,9 +213,6 @@ public class SettingsPreviewCard extends LinearLayout {
                 break;
             case TONE:
                 PreviewTone.draw(canvas, box, Math.round(from), Math.round(to), t, inks);
-                break;
-            case EDGE:
-                PreviewEdge.draw(canvas, box, from, to, t, inks);
                 break;
             default:
                 PreviewScaling.draw(canvas, box, Math.round(from), Math.round(to), t, inks);

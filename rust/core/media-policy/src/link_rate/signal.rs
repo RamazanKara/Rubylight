@@ -45,29 +45,12 @@ impl LinkRate {
     fn observe_rtt(&mut self, now: Instant, rtt: Duration) {
         if !rtt.is_zero() && self.ping_fresh(now) {
             self.minimum_rtt = Some(self.minimum_rtt.map_or(rtt, |m| m.min(rtt)));
-            match self.rtt_floor.back_mut() {
-                Some((at, low)) if now.saturating_duration_since(*at) < Duration::from_secs(1) => {
-                    *low = (*low).min(rtt);
-                }
-                _ => {
-                    if self.rtt_floor.len() >= FLOOR_BUCKETS {
-                        self.rtt_floor.pop_front();
-                    }
-                    self.rtt_floor.push_back((now, rtt));
-                }
-            }
-            while self
-                .rtt_floor
-                .front()
-                .is_some_and(|(at, _)| now.saturating_duration_since(*at) > QUEUE_FLOOR_WINDOW)
-            {
-                self.rtt_floor.pop_front();
-            }
+            self.rtt_floor.observe(now, rtt);
         }
     }
 
     pub(super) fn rtt_floor(&self) -> Option<Duration> {
-        self.rtt_floor.iter().map(|(_, low)| *low).min()
+        self.rtt_floor.floor()
     }
 
     pub(super) fn clear_queue_watch(&mut self) {
@@ -197,8 +180,7 @@ impl LinkRate {
                 // `minimum_rtt` stays, so `rtt_elevated` keeps holding probes
                 // and the reorder baseline sees the same RTT as before. No
                 // new queue is looked for until a probe raises the rate again.
-                self.rtt_floor.clear();
-                self.rtt_floor.push_back((now, self.rtt));
+                self.rtt_floor.reset(now, self.rtt);
                 self.raised_at = None;
                 self.loss_cut_at = None;
                 self.clear_queue_watch();

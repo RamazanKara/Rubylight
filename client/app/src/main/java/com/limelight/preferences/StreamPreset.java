@@ -20,24 +20,13 @@ public enum StreamPreset {
     // Wi-Fi / Away's frame rate, never above the panel's top rate.
     static final int WIFI_AWAY_FPS = 60;
 
-    // Switches that cut latency. All are on by default, and Native turns them back on; the other presets leave
-    // them as they are. Max GPU clocks is not one of them: it is opt-in, and only Battery saver changes it (to off).
+    // Switches that cut latency. On by default, and Native turns it back on; the other presets leave it as is.
     static final String[] LATENCY_SWITCHES = {
-            "checkbox_codec_low_latency",
-            "checkbox_vendor_low_latency",
             "checkbox_phone_performance_hints",
-            "checkbox_drop_late_frames",
-            "checkbox_unbatched_input",
-            "checkbox_network_priority",
     };
 
-    // Where Android's low-latency mode can corrupt the picture, it starts off and only the person turns it
-    // on, with its own switch or the "Low-latency decoding" master that sets it too. No preset sets it or asks for it.
     static boolean setsLatencySwitch(String key) {
-        return !"checkbox_codec_low_latency".equals(key) ||
-                // The model first: everything else never starts MediaCodecHelper for this.
-                !MediaCodecHelper.LOW_LATENCY_CORRUPTION_MODEL.equals(Build.MODEL) ||
-                !MediaCodecHelper.hasLowLatencyCorruptingDecoder();
+        return true;
     }
 
     int fps(float panelMaxHz) {
@@ -91,15 +80,10 @@ public enum StreamPreset {
                 !fps.equals(preferences.getString(PreferenceConfiguration.FPS_PREF_STRING, PreferenceConfiguration.DEFAULT_FPS)) ||
                 preferences.getInt(PreferenceConfiguration.BITRATE_PREF_STRING, bitrate) != bitrate ||
                 vrrOffered && preferences.getBoolean("checkbox_vrr", false) ||
-                !pacing().equals(FramePacingChoice.pacing(FramePacingChoice.read(preferences))) ||
+                !pacing().equals(FramePacingChoice.read(preferences)) ||
                 !"off".equals(preferences.getString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off")) ||
-                preferences.getBoolean("checkbox_reduce_refresh_rate", false) != (this == BATTERY_SAVER) ||
-                preferences.getBoolean("checkbox_codec_performance", true) != (this != BATTERY_SAVER)) {
+                preferences.getBoolean("checkbox_reduce_refresh_rate", false) != (this == BATTERY_SAVER)) {
             return false;
-        }
-        if (this == BATTERY_SAVER) {
-            return !preferences.getBoolean(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING,
-                    PreferenceConfiguration.DEFAULT_GPU_MAX_CLOCKS);
         }
         if (this == NATIVE) {
             for (String key : LATENCY_SWITCHES) {
@@ -123,17 +107,11 @@ public enum StreamPreset {
                 .putInt(PreferenceConfiguration.BITRATE_PREF_STRING,
                         PreferenceConfiguration.getShownDefaultBitrate(preferences, resolution, fps, null))
                 .putBoolean(PreferenceConfiguration.BITRATE_USER_SET_PREF_STRING, false)
-                // Variable refresh rate Off: Real VRR stays as it was (VrrChoice).
                 .putBoolean("checkbox_vrr", false)
                 .putString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off")
-                // Frame pacing as its row shows it: this pacing, not the PC's frame times (FramePacingChoice).
                 .putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, pacing())
-                .putBoolean(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, false)
-                .putBoolean("checkbox_reduce_refresh_rate", this == BATTERY_SAVER)
-                .putBoolean("checkbox_codec_performance", this != BATTERY_SAVER);
-        if (this == BATTERY_SAVER) {
-            editor.putBoolean(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING, false);
-        } else if (this == NATIVE) {
+                .putBoolean("checkbox_reduce_refresh_rate", this == BATTERY_SAVER);
+        if (this == NATIVE) {
             for (String key : LATENCY_SWITCHES) {
                 if (setsLatencySwitch(key)) editor.putBoolean(key, true);
             }

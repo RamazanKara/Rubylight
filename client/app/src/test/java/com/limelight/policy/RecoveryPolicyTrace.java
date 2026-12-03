@@ -11,7 +11,7 @@ public final class RecoveryPolicyTrace {
     private long startedAt;
 
     public RecoveryPolicyTrace(int attempts, long startedAt) {
-        this.attempts = Math.max(0, Math.min(NightjarPolicyJni.recoveryMaxAttempts(), attempts));
+        this.attempts = Math.max(0, Math.min(NightjarPolicyJni.RECOVERY_MAX_ATTEMPTS, attempts));
         this.startedAt = Math.max(0L, startedAt);
     }
 

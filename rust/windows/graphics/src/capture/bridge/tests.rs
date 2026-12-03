@@ -102,11 +102,10 @@ fn helper_is_not_given_the_retired_realtime_setting() {
 }
 #[test]
 fn helper_receives_only_capture_settings_and_no_host_secrets_or_commands() {
-    let source = Config::parse("adapter_name = AMD\ngpu_compute_conversion = false\nwgc_high_rate_capture = true\nwgc_drain_to_newest = true\nwgc_helper_streaming_scope = true\ncredentials_file = secret\nprep_cmd = run-something\nport = 47989\nwgc_user_helper = true\n").unwrap();
+    let source = Config::parse("adapter_name = AMD\nwgc_high_rate_capture = true\nwgc_drain_to_newest = true\nwgc_helper_streaming_scope = true\ncredentials_file = secret\nprep_cmd = run-something\nport = 47989\nwgc_user_helper = true\n").unwrap();
     let filtered = capture_config(&source);
-    assert_eq!(filtered.values.len(), 5);
+    assert_eq!(filtered.values.len(), 4);
     assert_eq!(filtered.get("adapter_name", ""), "AMD");
-    assert!(!filtered.boolean("gpu_compute_conversion", true));
     assert!(filtered.boolean("wgc_high_rate_capture", false));
     assert!(filtered.boolean("wgc_drain_to_newest", false));
     assert!(filtered.boolean("wgc_helper_streaming_scope", false));

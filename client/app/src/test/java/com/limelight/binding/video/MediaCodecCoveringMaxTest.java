@@ -67,8 +67,8 @@ public class MediaCodecCoveringMaxTest {
         String source = new String(Files.readAllBytes(
                 Paths.get("src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java")), StandardCharsets.UTF_8);
         assertEquals("covering_max", MediaCodecDecoderRenderer.COVERING_SWITCH);
-        assertTrue("the setting, which the property overrides",
-                source.contains("MediaCodecHelper.debugSwitch(COVERING_SWITCH, prefs.coveringDecoderSize)"));
+        assertTrue("off by default, which the property overrides",
+                source.contains("MediaCodecHelper.debugSwitch(COVERING_SWITCH, false)"));
         assertTrue(source.contains("if (adaptivePlayback && coveringSize != null && !coveringRefused"));
         assertTrue("a try with the covering never throws",
                 source.contains("throwOnCodecError && !dolbyVision && !coveringApplied)"));

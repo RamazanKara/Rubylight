@@ -636,26 +636,15 @@ fn start(
         ));
     }
     let link = butterpollo_win_io::net::routed_link(peer);
-    let (configured_kbps, paced, loss_permille) = {
-        let config = h.config.read().unwrap();
-        (
-            config.manual_pacing_kbps().unwrap_or(0),
-            config.webrtc_pacing(),
-            config.webrtc_loss_permille(),
-        )
-    };
+    let configured_kbps = h.config.read().unwrap().manual_pacing_kbps().unwrap_or(0);
     let options = TransportOptions {
-        pacing: if paced {
-            Pacing::Paced {
-                configured_kbps,
-                link_bps: link.bps,
-                wireless: link.wireless,
-            }
-        } else {
-            Pacing::Off
+        pacing: Pacing::Paced {
+            configured_kbps,
+            link_bps: link.bps,
+            wireless: link.wireless,
         },
         video_queue: GUEST_VIDEO_QUEUE,
-        loss_permille,
+        loss_permille: 0,
         ..TransportOptions::default()
     };
     let handle = MediaHandle::spawn(

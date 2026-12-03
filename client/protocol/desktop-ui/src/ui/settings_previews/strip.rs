@@ -9,8 +9,8 @@ use crate::theme::{
     ON_SURFACE_VARIANT, OUTLINE_VARIANT, SURFACE_LOW,
 };
 use crate::ui::settings::{
-    frame_pacing_choice, simple_caps, simple_hdr_name, simple_row_custom, simple_smoothness_name,
-    simple_state, FramePacingChoice, SimpleRow,
+    simple_caps, simple_hdr_name, simple_row_custom, simple_smoothness_name, simple_state,
+    SimpleRow,
 };
 use crate::ui::{glass, spring, Display};
 use egui::{pos2, vec2, CornerRadius, Id, Rect, Sense, Shape, Stroke, StrokeKind, Ui};
@@ -47,9 +47,9 @@ pub(in crate::ui) fn recommended_strip(
         tr(simple_smoothness_name(choices.smoothness)).to_owned()
     };
     let pacing_pic = if s.vrr && vrr_offered {
-        FramePacingChoice::HostTimes
+        Picture::PacingVrr
     } else {
-        frame_pacing_choice(s)
+        Picture::Pacing(s.frame_pacing)
     };
 
     let hdr_mode = if hdr_custom {
@@ -67,7 +67,7 @@ pub(in crate::ui) fn recommended_strip(
             key: "pacing",
             title: tr("Pacing"),
             value: smoothness_val,
-            picture: Picture::Pacing(pacing_pic),
+            picture: pacing_pic,
         },
         StripChip {
             key: "video_fit",

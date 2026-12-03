@@ -1,4 +1,4 @@
-"""Run after assembleNonRootDebug, or select an APK with --apk.
+"""Run after assembleDebug, or select an APK with --apk.
 
 Needs Python 3 and an Android 35+ AVD (Google APIs, not Google Play).
 Uses a disposable, read-only AVD session and a loopback serverinfo fixture.
@@ -1005,8 +1005,8 @@ def main():
     global DEBUGGABLE, SHOTS, LOGS, PACKAGE, SERIAL
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", type=Path,
-                        default=ROOT / "app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk",
-                        help="APK to install; defaults to the nonRoot debug build")
+                        default=ROOT / "app/build/outputs/apk/debug/app-debug.apk",
+                        help="APK to install; defaults to the debug build")
     parser.add_argument("--avd", default=os.environ.get("NIGHTJAR_AVD", "sunset"),
                         help="Existing rootable AVD name (default: NIGHTJAR_AVD or sunset)")
     parser.add_argument("--port", type=int, default=5554,
@@ -1141,14 +1141,11 @@ def main():
             find("Connect to your PC")
             screenshot("01-launch")
             native = native_resolution()
-            latency_switches = ("checkbox_codec_low_latency", "checkbox_vendor_low_latency",
-                                "checkbox_phone_performance_hints", "checkbox_drop_late_frames",
-                                "checkbox_unbatched_input", "checkbox_network_priority")
+            latency_switches = ("checkbox_phone_performance_hints",)
             prefs(f"{PACKAGE}_preferences", lambda root: pref_value(root, "prefs_version") == "4" and
                   pref_value(root, "list_resolution") == native and pref_value(root, "frame_pacing") == "latency" and
-                  all(pref_value(root, key) == "true" for key in latency_switches) and
-                  pref_value(root, "checkbox_gpu_max_clocks") in (None, "false"),
-                  f"Fresh install is not at native {native} with every latency setting on and GPU clocks left alone")
+                  all(pref_value(root, key) == "true" for key in latency_switches),
+                  f"Fresh install is not at native {native} with every latency setting on")
             tap("android:id/button1")
             # Settings, App, Help opens the bundled help, which needs no network.
             open_help()

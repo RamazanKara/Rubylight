@@ -6,7 +6,6 @@ use super::super::*;
 /// nothing that needs the GPU renderer (Linux would switch to it, or refuse with OpenGL set).
 pub(crate) fn input_only_settings(settings: &mut config::Settings) {
     settings.hdr = false;
-    settings.experimental_packed_444 = false;
     (settings.prefer_yuv444, settings.sdr_10bit) = (false, false);
     (settings.upscaling, settings.frame_warp) = (config::Upscaling::Bilinear, false);
     settings.codec = config::CodecPreference::H264;
@@ -28,12 +27,11 @@ pub(crate) fn small_stream(settings: &mut config::Settings) {
     (settings.upscaling, settings.frame_warp) = (config::Upscaling::Bilinear, false);
 }
 
-/// What a decoder check's result holds for: the decoder, the formats it checked, and "Vulkan video
-/// first", which changes the backend order both checks decode through (`Hardware::order`).
+/// What a decoder check's result holds for: the decoder and the formats it checked.
 pub(crate) type ProbeKey = (Hardware, u32, bool);
 
-pub(crate) fn probe_key(hardware: Hardware, wanted: u32, settings: &config::Settings) -> ProbeKey {
-    (hardware, wanted, settings.vulkan_video_first)
+pub(crate) fn probe_key(hardware: Hardware, wanted: u32, _settings: &config::Settings) -> ProbeKey {
+    (hardware, wanted, false)
 }
 
 /// Cached result of `color_probe::probe_base`. A transient V4L2 M2M failure (Nightjar #77) is

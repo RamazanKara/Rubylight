@@ -201,7 +201,7 @@ impl SendQueue {
             if now >= self.due {
                 batch.rate_bps = self.rate();
                 let datagram = self.paced.front().map_or(0, |p| p.data.len());
-                let limit = butterpollo_media_policy::pacing_high_hz::batch_payload_limit(
+                let limit = network_pacing::batch_payload_limit_for_period(
                     batch.rate_bps,
                     datagram.max(1),
                     self.ipv6,

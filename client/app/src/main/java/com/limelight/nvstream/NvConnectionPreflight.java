@@ -560,8 +560,8 @@ final class NvConnectionPreflight {
                     context.connListener.displayTransientMessage(appContext.getString(R.string.frame_warp_update_host));
                 }
                 boolean clientWireless = WiredLink.tellsHostWireless(
-                        hintPrefs.tellHostWireless, conn.hostDetails.caps.family(), wirelessRoute);
-                int sentLinkMbps = hintPrefs.tellHostLinkSpeed ? pyroWaveLinkMbps : 0;
+                        true, conn.hostDetails.caps.family(), wirelessRoute);
+                int sentLinkMbps = pyroWaveLinkMbps;
                 int pyroWavePaceMbps = pyroWave
                         ? PyroWavePaceStore.paceMbpsFor(appContext, conn.hostDetails.uuid, pyroWaveLinkMbps) : 0;
                 ByteBuffer ib = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN);
@@ -584,10 +584,10 @@ final class NvConnectionPreflight {
                     MoonBridge.requestPyroWaveEarly(PyroWaveDecoderRenderer.wantsEarlyRecords(
                             pyroWave, conn.hostDetails.caps.has(HostCapabilities.Feature.PYROWAVE_RECORDS),
                             PyroWaveDecoderRenderer.earlyRecordsAllowed()));
-                    MoonBridge.requestCodecDirect(hintPrefs.codecDirect);
-                    MoonBridge.requestReceiveDecodePriority(hintPrefs.receiveDecodePriority);
-                    MoonBridge.requestReceiveCoalescing(hintPrefs.receiveCoalescing);
-                    MoonBridge.setDecodeQueueBound(hintPrefs.decodeQueueFrames);
+                    MoonBridge.requestCodecDirect(true);
+                    MoonBridge.requestReceiveDecodePriority(true);
+                    MoonBridge.requestReceiveCoalescing(true);
+                    MoonBridge.setDecodeQueueBound(15);
                     MoonBridge.requestRoaming(hintPrefs.clientRoaming, hintPrefs.roamingMetered);
                     MoonBridge.requestAudioPassthrough(NvConnectionAudio.audioPassthroughCodecs(
                             hintPrefs.audioPassthrough, hintPrefs.muteAudio,
@@ -604,7 +604,7 @@ final class NvConnectionPreflight {
                             context.streamConfig.getAudioConfiguration().toInt(), context.negotiatedVideoFormats,
                             context.streamConfig.getClientRefreshRateX100(), context.riKey.getEncoded(), ib.array(),
                             context.videoCapabilities, context.streamConfig.getColorSpace(), context.streamConfig.getColorRange(),
-                            hintPrefs.unbatchedInput, hintPrefs.networkPriority, conn.hostDetails.caps.nativeFeatures(),
+                            true, true, conn.hostDetails.caps.nativeFeatures(),
                             context.streamConfig.getApp().getRole() == NvApp.Role.INPUT_ONLY
                                     && !context.streamConfig.getApp().isSmallStreamInputOnly(),
                             context.streamConfig.getApp().getRole() == NvApp.Role.REMOTE_MONITOR,
@@ -632,7 +632,7 @@ final class NvConnectionPreflight {
                     }
                     conn.roamingWatch = RoamingNetworkWatch.start(appContext, streamNetwork, context.connListener,
                             () -> conn.networkMoved = true);
-                    conn.startInputPolling(hintPrefs.unbatchedInput);
+                    conn.startInputPolling(true);
                     NvConnectionAudio.startMicrophone(conn, false);
                     started = true;
                 }

@@ -33,7 +33,7 @@ impl ProfileFiles {
             paired: config.path("file_state", directory, "sunshine_state.json"),
             credentials: config.path("credentials_file", directory, credentials),
             apps: config.path("file_apps", directory, "apps.json"),
-            aliases: config.path("vibeshine_file_state", directory, "vibeshine_state.json"),
+            aliases: directory.join("vibeshine_state.json"),
             certificate: config.path("cert", directory, "credentials/cacert.pem"),
             key: config.path("pkey", directory, "credentials/cakey.pem"),
         }

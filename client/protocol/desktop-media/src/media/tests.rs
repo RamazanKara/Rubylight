@@ -520,8 +520,7 @@ fn linux_tries_vaapi_then_vulkan_then_v4l2_m2m_then_nvdec_and_other_choices_alon
         assert_eq!(order(device, Choice::Off, gpu_first), [vaapi, v4l2, nvdec], "NIGHTJAR_VULKAN_VIDEO=0");
     }
     assert_eq!(Hardware::linux_order(device, Choice::Default, false, &mesa).1, "VA-API first, its pictures mapped into the renderer's Vulkan images");
-    // The setting, off by default, unless the environment says on or off.
-    assert!(!crate::config::Settings::default().vulkan_video_first);
+    // Off by default unless the environment says on or off.
     assert!(!crate::vulkan_video::gpu_first(None, false));
     assert!(crate::vulkan_video::gpu_first(None, true));
     assert!(crate::vulkan_video::gpu_first(Some(true), false));

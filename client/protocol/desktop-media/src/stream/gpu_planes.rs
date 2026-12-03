@@ -36,15 +36,11 @@ use super::pyrowave_sdk::{zero_copy::SharedImages, GpuConfig};
 pub struct Pool {
     free: VecDeque<usize>,
     after: Vec<u64>,
-    /// Readers that hold a set without holding its lease (a slice waiting to be drawn): a set
-    /// released while one holds it goes back to the pool when the last of them lets go.
-    pins: Vec<u32>,
-    released: Vec<bool>,
 }
 
 impl Pool {
     pub fn new(sets: usize) -> Self {
-        Self { free: (0..sets).collect(), after: vec![0; sets], pins: vec![0; sets], released: vec![false; sets] }
+        Self { free: (0..sets).collect(), after: vec![0; sets] }
     }
 
     pub fn acquire(&mut self) -> Option<(usize, u64)> {
@@ -56,32 +52,7 @@ impl Pool {
     pub fn release(&mut self, set: usize, after: Option<u64>) {
         debug_assert!(!self.free.contains(&set), "plane set {set} freed twice");
         if let Some(value) = after { self.after[set] = self.after[set].max(value); }
-        if self.pins[set] > 0 { self.released[set] = true; } else { self.free.push_back(set); }
-    }
-
-    /// A reader holds `set` until `unpin`.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn pin(&mut self, set: usize) {
-        self.pins[set] += 1;
-    }
-
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn unpin(&mut self, set: usize) {
-        debug_assert!(self.pins[set] > 0, "plane set {set} unpinned more than pinned");
-        self.pins[set] = self.pins[set].saturating_sub(1);
-        if self.pins[set] == 0 && std::mem::take(&mut self.released[set]) { self.free.push_back(set); }
-    }
-
-    /// The reuse-fence value a decode into `set` has to wait for now.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn after(&self, set: usize) -> u64 {
-        self.after[set]
-    }
-
-    /// A draw read `set` and will signal `value`: whatever decodes into it next waits for that.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn read_until(&mut self, set: usize, value: u64) {
-        self.after[set] = self.after[set].max(value);
+        self.free.push_back(set);
     }
 
     #[cfg(test)]
@@ -139,12 +110,6 @@ impl Planes {
         self.reuse_value.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// What a decode into `set` has to wait for on the reuse fence right now: the draws that read
-    /// it so far, which a slice's draw adds to while the frame is still being decoded.
-    pub fn wait_for(&self, set: usize) -> u64 {
-        self.pool().after(set)
-    }
-
     pub fn textures(&self, set: usize) -> &[ID3D11Texture2D; 3] {
         &self.sets[set]
     }
@@ -155,34 +120,6 @@ impl Planes {
 
     pub fn reuse_fence(&self) -> &ID3D11Fence {
         &self.reuse_fence
-    }
-}
-
-/// A reader of a plane set that is not its owner (a slice waiting to be drawn while its frame is
-/// still decoding): the set is not reused until the reader is dropped, even if the frame is
-/// abandoned and its lease dropped.
-#[cfg(windows)]
-pub struct Pin {
-    planes: Arc<Planes>,
-    set: usize,
-}
-
-#[cfg(windows)]
-impl Pin {
-    pub fn set(&self) -> usize { self.set }
-
-    pub fn planes(&self) -> &Arc<Planes> { &self.planes }
-
-    /// A draw from the set will signal `value` on the reuse fence: the next decode waits for it.
-    pub fn read_until(&self, value: u64) {
-        self.planes.pool().read_until(self.set, value);
-    }
-}
-
-#[cfg(windows)]
-impl Drop for Pin {
-    fn drop(&mut self) {
-        self.planes.pool().unpin(self.set);
     }
 }
 
@@ -212,12 +149,6 @@ impl Lease {
     #[cfg(test)]
     pub fn decode_fence(&self) -> &ID3D11Fence {
         &self.planes.decode_fence
-    }
-
-    /// A reader for the slices of the frame that will fill this set.
-    pub fn pin(&self) -> Pin {
-        self.planes.pool().pin(self.set);
-        Pin { planes: self.planes.clone(), set: self.set }
     }
 
     /// Gives the set back after the presenter queued a `Signal` of `value` on the reuse fence
@@ -297,10 +228,6 @@ impl Planes {
         Some((Lease { planes: self.clone(), set, freed: AtomicBool::new(false) }, after))
     }
 }
-
-/// There are no slices to read on this platform.
-#[cfg(unix)]
-pub struct Pin;
 
 /// One plane set held by a picture.
 #[cfg(unix)]

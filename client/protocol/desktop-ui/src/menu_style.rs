@@ -6,28 +6,15 @@
 //! The states follow the launcher's: hover and press lift a control, and keyboard or controller
 //! focus is the one amber ring around it, so nothing moves.
 
-use egui::{vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
+use egui::{vec2, Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui};
 
 use crate::config::GamepadQuitCombo;
 use crate::glyphs::{self, icon, Icon, Piece, Style};
 use crate::shortcuts::{self, Action, Chord, Scope};
 use crate::strings::tr;
 use crate::theme::{high_contrast, radius, regular, semibold, shade, space, text, ACCENT_TEXT, ERROR, ON_MOON, ON_MOON_CONTAINER, ON_SURFACE, ON_SURFACE_VARIANT, SURFACE_LOWEST};
-use crate::ui::{design_tokens as t, focus_ring, glass, lift_shapes, name_for_readers, round_button, toggle, Tone};
+use crate::ui::{design_tokens as t, focus_ring, glass, lift_shapes, name_for_readers, toggle, Tone};
 
-/// The menus' width with their margin.
-pub const WIDTH: f32 = 452.0;
-/// The panel's margin.
-const MARGIN: f32 = 20.0;
-/// The panel's distance from the window's edges.
-const OUTER: f32 = 24.0;
-/// The panel's corner.
-const CORNER: f32 = 32.0;
-/// How far the focus ring reaches outside a control: a page keeps this much room inside its clip.
-const HALO: f32 = 10.0;
-/// How far the ring's glow reaches here: it fades out inside the panel's margin, and so inside a
-/// page's clip and the panel's round corners. The launcher's wider glow would be cut in a line.
-const HALO_REACH: f32 = MARGIN - t::FOCUS_GAP - t::FOCUS_RING_WIDTH;
 /// A row's inner padding left and right, so its icon, label and control sit inside its hover fill.
 pub const PAD: f32 = 12.0;
 /// An action row's height.
@@ -36,99 +23,6 @@ const ROW: f32 = 44.0;
 const ICON: f32 = 18.0;
 /// Where a row's label starts: after its padding, its icon and a gap.
 const LABEL_X: f32 = PAD + ICON + PAD;
-
-/// A menu: the panel at the right of the stream, as tall as what it holds, without egui's title bar
-/// (the menu draws its own title). The surface goes under `add`, once its size is known.
-pub fn show(ctx: &egui::Context, title: &str, id: &str, add: impl FnOnce(&mut Ui)) {
-    let inside = (ctx.content_rect().width() - 2.0 * OUTER).min(WIDTH) - 2.0 * MARGIN;
-    egui::Window::new(title)
-        .id(egui::Id::unique(id))
-        .title_bar(false)
-        .anchor(Align2::RIGHT_TOP, vec2(-OUTER, OUTER))
-        .collapsible(false)
-        .resizable(false)
-        .min_width(inside)
-        .max_width(inside)
-        .frame(Frame::new().inner_margin(Margin::same(MARGIN as i8)))
-        .show(ctx, |ui| {
-            let place = ui.painter().add(Shape::Noop);
-            ui.set_width(inside);
-            let ctx = ui.ctx().clone();
-            glass::with_halo_reach(&ctx, HALO_REACH, || add(ui));
-            let mut shapes = Vec::new();
-            glass::menu_surface(&mut shapes, ui.ctx(), ui.min_rect().expand(MARGIN), CORNER);
-            // The window's clip stops at its edge, and the shadow falls past that.
-            let mut painter = ui.painter().clone();
-            painter.set_clip_rect(ui.ctx().content_rect());
-            painter.set(place, Shape::Vec(shapes));
-        });
-}
-
-/// A menu's content: as tall as the window allows less a margin, scrolling beyond that. egui
-/// lays a new window out in at most 400 points the first time, which cut the menu short.
-pub fn body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    body_above(ui, 0.0, add)
-}
-
-/// [`body`] for a page that keeps something in view above and under the part that scrolls: what
-/// the window drew above it already, and `reserve` points under it (see [`pinned`]).
-pub fn body_above<R>(ui: &mut Ui, reserve: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let above = ui.cursor().top() - ui.max_rect().top();
-    let room = (ui.ctx().content_rect().height() - 2.0 * (OUTER + MARGIN) - above - reserve).max(TILE);
-    // A child as tall as the room rather than Ui::set_max_height, which puts the cursor back at the
-    // window's top, under what it drew already.
-    ui.allocate_ui(egui::vec2(ui.available_width(), room), |ui| {
-        egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            // The scroll area's own edges would cut the focus ring and its glow. Past them on both ends
-            // lies only the empty gap to the head and the footer.
-            ui.set_clip_rect(ui.clip_rect().expand(HALO));
-            ui.add_space(HALO);
-            let inner = add(ui);
-            ui.add_space(HALO);
-            inner
-        })
-        .inner
-    })
-    .inner
-}
-
-/// The room a [`pinned`] part took last frame, for [`body_above`] to leave under the scrolling
-/// part; before the first frame, about Return to stream and one row of exits.
-pub fn pinned_room(ctx: &egui::Context, id: &str) -> f32 {
-    ctx.data(|d| d.get_temp(egui::Id::unique(("pinned", id)))).unwrap_or(space::L + EXIT)
-}
-
-/// A part that stays in view under the scrolling part (the stream menu's ways out); its height is
-/// kept for [`pinned_room`].
-pub fn pinned<R>(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let response = ui.scope(add);
-    let height = response.response.rect.height();
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(("pinned", id)), height));
-    response.inner
-}
-
-/// The menu's title and, under it, what streams from where.
-pub fn header(ui: &mut Ui, title: &str, line: &str) {
-    ui.add(egui::Label::new(RichText::new(title).font(semibold(text::SECTION)).color(ON_SURFACE)).truncate());
-    ui.add_space(2.0);
-    ui.add(egui::Label::new(RichText::new(line).font(regular(text::LABEL)).color(ON_SURFACE_VARIANT)).truncate());
-    ui.add_space(space::M);
-}
-
-/// The grid's head: [`header`] with the round close beside it. Says whether the close was used.
-pub fn head(ui: &mut Ui, title: &str, line: &str) -> bool {
-    const CLOSE: f32 = 44.0;
-    let top = ui.cursor().min;
-    let close = Rect::from_min_size(Pos2::new(top.x + ui.available_width() - CLOSE, top.y), Vec2::splat(CLOSE));
-    let closed = round_button(ui, close, crate::ui::Icon::Close, tr("Return to stream")).clicked();
-    ui.scope(|ui| {
-        ui.set_max_width(ui.available_width() - CLOSE - space::S);
-        ui.set_min_height(CLOSE);
-        header(ui, title, line);
-    });
-    closed
-}
 
 /// A group's caption: what the rows under it are about.
 pub fn caption(ui: &mut Ui, label: &str) {

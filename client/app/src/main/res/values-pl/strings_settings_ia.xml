@@ -11,16 +11,12 @@
     <string name="settings_category_pc_display">Ekran komputera</string>
     <string name="settings_category_usb">USB</string>
     <string name="settings_category_keyboard">Klawiatura</string>
-    <string name="settings_category_decoder">Dekoder</string>
     <string name="settings_category_diagnostics">Diagnostyka</string>
     <string name="settings_needs_host_support">Wymaga obsługi przez komputer</string>
     <string name="settings_help_summary">Poradnik konfiguracji, instrukcja parowania i typowe rozwiązania.</string>
     <string name="settings_latency_benchmark_summary">Zmierz lokalne opóźnienie dekodowania i wyświetlania obrazu na tym urządzeniu bez łączenia z komputerem.</string>
-    <string name="settings_low_latency_partial">Częściowo wyłączone</string>
     <string name="upscaling_hdr_short">Nieużywane z HDR</string>
     <string name="upscaling_pyrowave_short">PyroWave używa SGSR</string>
-    <string name="title_low_latency_decoding">Dekodowanie o niskim opóźnieniu</string>
-    <string name="summary_low_latency_decoding">Włącz tryby dekodera o niskim opóźnieniu systemu Android i układu SoC, aby zminimalizować lag. Wyłączaj tylko przy diagnostyce problemów z obrazem.</string>
     <string name="settings_touch_mode_help">Touchpad: przeciągnij, aby przesunąć kursor, dotknij, aby kliknąć.\nTouchpad (gesty jak w touchpadzie): dodaje dotknięcie z przeciągnięciem, przewijanie dwoma palcami i bezwładność.\nMysz bezpośrednia: klika w miejscu dotknięcia.\nWielodotyk: wysyła natywne wejście dotykowe (bez obsługi działa jak Mysz bezpośrednia).\nKursor lokalny: rysuje lokalny wskaźnik podążający za palcem; dotknij, aby kliknąć.\nDotyk wyłączony: ignoruje dotyk podczas gry z kontrolerem.</string>
     <string name="resolution_screen">Rozmiar ekranu (%1$s)</string>
     <string name="resolution_screen_cutout">Rozmiar ekranu z pominięciem wycięcia aparatu (%1$s)</string>

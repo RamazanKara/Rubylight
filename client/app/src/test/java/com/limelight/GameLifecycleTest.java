@@ -628,24 +628,6 @@ public class GameLifecycleTest {
     }
 
     @Test
-    public void rootKeyboardCallbacksUseTheMainThread() throws Exception {
-        Game activity = Robolectric.buildActivity(Game.class).get();
-        AtomicReference<Thread> callbackThread = new AtomicReference<>();
-        ReflectionHelpers.setField(activity, "keyboardTranslator", new KeyboardTranslator() {
-            @Override public short translate(int keycode, int deviceId) {
-                callbackThread.set(Thread.currentThread());
-                return 0;
-            }
-        });
-        Thread inputThread = new Thread(() -> activity.keyboardEvent(true, (short) 29));
-        inputThread.start();
-        inputThread.join(2000);
-        assertFalse(inputThread.isAlive());
-        org.robolectric.shadows.ShadowLooper.idleMainLooper();
-        assertSame(Looper.getMainLooper().getThread(), callbackThread.get());
-    }
-
-    @Test
     public void stoppingAStreamReleasesPowerLocksBeforeTheErrorDialogIsClosed() {
         ActivityController<Game> controller = Robolectric.buildActivity(Game.class).create();
         Game activity = controller.get();

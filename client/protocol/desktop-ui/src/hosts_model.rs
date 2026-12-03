@@ -472,6 +472,7 @@ impl Hosts {
         self.facts.get(key)
     }
 
+    #[cfg(test)]
     pub fn put_facts(&mut self, key: &str, facts: Facts) {
         Arc::make_mut(&mut self.facts).insert(key.to_owned(), facts);
         Arc::make_mut(&mut self.facts_asked).insert(key.to_owned());

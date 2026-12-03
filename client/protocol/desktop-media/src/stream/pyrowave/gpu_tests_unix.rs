@@ -101,7 +101,7 @@ fn setup(width: usize, height: usize, full: bool, ten: bool, range: i32) -> Vide
 }
 
 fn decoded(output: Output, setup: VideoSetup) -> Decoded {
-    Decoded { picture: output.picture, setup, rtp: 0, number: 0, receive_us: 0, enqueue_us: 0, input_us: 0, ready_us: 0, host_latency: 0, early: 0, first_block_us: 0, bands: Vec::new(), race: Default::default(), race_seq: 0, visible: None }
+    Decoded { picture: output.picture, setup, rtp: 0, number: 0, receive_us: 0, enqueue_us: 0, input_us: 0, ready_us: 0, host_latency: 0, early: 0, first_block_us: 0, visible: None }
 }
 
 fn gpu_decoder(case: &Case, slots: usize) -> Pyrowave {
@@ -127,7 +127,7 @@ fn shared_decoder_with(rig: &Rig, case: &Case, slots: usize, handoff: PlaneHando
 
 /// Uploads `decoded` the way the presenter does and reads the texture back as RGBA32F.
 fn present(rig: &Rig, texture: &mut VideoTexture, decoded: &Decoded) -> Vec<f32> {
-    assert!(texture.upload(rig.renderer, decoded, None), "upload failed: {:?} {}", texture.failure, crate::sdl::error());
+    assert!(texture.upload(rig.renderer, decoded), "upload failed: {:?} {}", texture.failure, crate::sdl::error());
     // Planes left for the back buffer (`draw_direct`) are drawn into the texture, as for SDL.
     let drawn = texture.sdl_texture(rig.renderer);
     assert_eq!(drawn, texture.texture, "{:?}", texture.failure);
@@ -458,7 +458,7 @@ fn zero_copy_against_readback_timing_at_1080p_and_4k() {
                 let ready = start.elapsed();
                 let picture = decoded(output, setup);
                 let start = Instant::now();
-                assert!(texture.upload(rig.renderer, &picture, None), "upload failed: {:?}", texture.failure);
+                assert!(texture.upload(rig.renderer, &picture), "upload failed: {:?}", texture.failure);
                 let uploaded = start.elapsed();
                 // As the window does: SDL submits the renderer's commands only when it presents, and
                 // until then every plane texture they sample stays in use, so each copy or upload

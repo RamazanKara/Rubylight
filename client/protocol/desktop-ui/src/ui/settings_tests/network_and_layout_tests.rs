@@ -89,19 +89,13 @@ fn settings_screenshots() {
             shoot(&mut f, "settings-reset-all");
             f.l.settings_view.confirm_reset = false;
             f.l.settings_view.section = "Video";
-            // Variable refresh rate on a display that offers it: the row, its list, and a mix of
-            // its keys the list does not offer.
+            // Variable refresh rate on a display that offers it.
             let mut f = fresh();
             f.l.tearing_supported = true;
             f.l.go(Screen::Settings);
             f.l.settings_view.section = "Display & image";
             f.l.settings_view.to_top = true;
             shoot(&mut f, "settings-vrr");
-            click_value(&mut f, "Variable refresh rate", "On");
-            shoot(&mut f, "settings-vrr-list");
-            click_last(&mut f, "Fastest");
-            f.l.settings.vrr_tear_free = true;
-            shoot(&mut f, "settings-vrr-custom");
             // Presets at the defaults (Native marked), and the question a chip asks.
             let mut f = fresh();
             (f.l.settings.fps, f.l.settings.bitrate_kbps) = (0, 0);
@@ -110,19 +104,13 @@ fn settings_screenshots() {
             f.l.ask(Dialog::ConfirmPreset(Preset::BatterySaver));
             shoot(&mut f, "dialog-preset");
             f.l.dialog = Dialog::None;
-            // The microphone's rows, and Frame pacing's PC's frame times (V-Sync's row gives way).
+            // The microphone's rows.
             f.l.settings.microphone = true;
-            f.l.settings.host_frame_times = true;
             f.l.settings_view.more = [true; crate::ui::settings::SECTION_COUNT];
             f.l.settings_view.section = "Audio";
             f.l.settings_view.to_top = true;
             shoot(&mut f, "settings-microphone");
-            f.l.settings_view.section = "Display & image";
-            f.l.settings_view.to_top = true;
-            f.settle();
-            f.scroll_to_end();
-            shoot(&mut f, "settings-frame-pacing-host");
-            // Frame pacing's list on a screen without VRR, the PC's frame times among its choices.
+            // Frame pacing's list on a screen without VRR.
             let mut f = fresh();
             f.l.go(Screen::Settings);
             f.l.settings_view.section = "Display & image";
@@ -310,7 +298,7 @@ fn the_tests_have_no_row_without_a_pc_that_runs_them() {
         in_section(&mut f, "Streaming");
         assert!(!shows(&f, "Connection test") && shows(&f, "Auto-reconnect") && shows(&f, "Seamless network roaming"), "{:?}", f.drawn);
         in_section(&mut f, "Debug");
-        assert!(!shows(&f, "PyroWave pace calibration") && shows(&f, "Post-stream decode summary"), "{:?}", f.drawn);
+        assert!(!shows(&f, "PyroWave pace calibration") && shows(&f, "Error correction (FEC)"), "{:?}", f.drawn);
         assert!(test_pcs(Screen::Settings, &f.hosts, Host::bandwidth_test).is_empty());
     }
     // A paired PC that never said it has a speed test (stock hosts): the delay test is there.

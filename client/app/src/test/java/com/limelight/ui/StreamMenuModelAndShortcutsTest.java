@@ -258,10 +258,10 @@ public class StreamMenuModelAndShortcutsTest {
         offeredIds.addAll(Arrays.asList("shortcuts", "end_host_session", "disconnect", "quit_game", "close_game"));
         List<StreamMenuModel.Offer> allOffers = new ArrayList<>();
         for (String id : offeredIds) allOffers.add(new StreamMenuModel.Offer(id, null));
-        // layout() refuses unknown tile IDs, holding every StreamMenu.Item to protocol/policy/src/stream_menu.rs.
-        StreamMenuModel.Layout layout = StreamMenuModel.layout(allOffers, null);
-        assertTrue(layout.more.contains("end_host_session"));
-        for (String id : Arrays.asList("disconnect", "quit_game", "close_game")) assertTrue(id + " in footer", layout.footer.contains(id));
+        // dock() refuses unknown tile IDs, holding every StreamMenu.Item to protocol/policy/src/stream_menu.rs.
+        ControlCenterModel.Dock dock = ControlCenterModel.dock(allOffers, null, Collections.emptyMap(), Collections.emptySet());
+        assertTrue(dock.page(ControlCenterModel.POWER).rows.contains("end_host_session"));
+        for (String id : Arrays.asList("disconnect", "quit_game", "close_game")) assertTrue(id + " in footer", dock.footer.contains(id));
     }
 
     /** Two ways out under every page, Disconnect and Quit game, the one red control; End session is a row on Power, and asks first there. */

@@ -163,7 +163,6 @@ public class MediaCodecDiagnosticsTest {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
             PreferenceConfiguration prefs = new PreferenceConfiguration();
-            prefs.displayQueueRecovery = true;
             prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
             prefs.vrr = false;
             MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,

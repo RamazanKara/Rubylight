@@ -106,17 +106,10 @@ impl VrrPacing {
         Self { lfc, ..self }
     }
 
-    /// Applies Whole frames under VRR (`config::VrrWait`) to Tear-free VRR's wait: Automatic leaves
-    /// the turn to `distrust_scan`, Scan keeps the beam's wait and does not take that turn (a wait
-    /// that would cost the next picture its turn still presents with sync interval 1,
-    /// `scan_sync::scan_wait`), VSync presents with sync interval 1 from the start. A sync
-    /// `NIGHTJAR_VRR_SYNC` set (`env_set`) stays as set.
-    pub fn with_wait(mut self, wait: crate::config::VrrWait, env_set: bool) -> Self {
-        use crate::config::VrrWait;
-        if !env_set && wait == VrrWait::VSync {
-            self.distrust_scan();
-        }
-        self.sync_forced = env_set || wait != VrrWait::Automatic;
+    /// Locks Tear-free VRR's sync choice when `NIGHTJAR_VRR_SYNC` set it (`env_set`), so
+    /// `distrust_scan` does not override an explicit measurement switch.
+    pub fn with_sync_forced(mut self, env_set: bool) -> Self {
+        self.sync_forced = env_set;
         self
     }
 

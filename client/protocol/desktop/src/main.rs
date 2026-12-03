@@ -59,7 +59,6 @@ use gui::{Gui, Scale};
 use hosts::{Apps, Event as HostEvent, Hosts};
 use media::Hardware;
 use shortcuts::{Action, Scope};
-use stream::present::pacing;
 use stream::{ConnectFailed, Connecting, Display, Exit, LaunchPlan, Streaming};
 use strings::{tr, trf};
 use ui::{Combo, Command, ConnectingView, Dialog, Launcher, Screen, View};
@@ -531,16 +530,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         ui::demo::fill(&mut hosts_view, &mut launcher, &gui.ctx);
         hosts.apply_ui_demo(hosts_view);
     }
-    // A stream started from the command line waits for the next ordinary start.
-    let mut save_failed_told = false;
-    if cli.is_none()
-        && std::env::var_os("NIGHTJAR_AUTOSTREAM").is_none()
-        && launcher.show_kept_settings_once(&hosts.ui_view().list)
-        && let Err(e) = store.save_settings(&launcher.settings) {
-            eprintln!("nightjar: saving settings failed: {e}");
-            save_failed_told = true;
-            launcher.notify(crate::strings::tr("Changes could not be saved"), app::save_failed_text(store.dir()));
-        }
+    let save_failed_told = false;
     // A file that is there but cannot be read is not an identity to create a new one over: its
     // pairing key may still be recovered, so it stays as it is and the player is told.
     let mut identity_unreadable = false;

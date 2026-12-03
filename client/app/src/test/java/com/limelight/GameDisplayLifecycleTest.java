@@ -193,7 +193,6 @@ public class GameDisplayLifecycleTest {
     @Test public void externalTextureDestructionStopsDecoderBeforeFallbackAndOnlyOnce() {
         RecordingGame game = Robolectric.buildActivity(RecordingGame.class).get();
         PreferenceConfiguration prefs = new PreferenceConfiguration();
-        prefs.useTextureView = true;
         ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
         MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(game, prefs, null, 0,
                 false, false, "", null) {

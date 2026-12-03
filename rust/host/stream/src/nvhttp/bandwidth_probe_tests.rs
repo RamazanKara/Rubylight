@@ -64,20 +64,6 @@ async fn a_paired_client_gets_the_bytes_it_asked_for_and_waits_between_probes() 
     drop(session);
 }
 
-#[tokio::test]
-async fn the_probe_is_gone_when_it_is_off() {
-    let f = Fixture::new();
-    f.client(u32::MAX);
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("bandwidth_probe".into(), "false".into());
-    let (status, ..) = get(&f, true, "?bytes=65536").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-}
-
 #[test]
 fn the_body_ends_at_its_size_or_its_deadline() {
     use tokio::io::AsyncReadExt;

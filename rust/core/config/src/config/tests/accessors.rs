@@ -59,15 +59,6 @@ fn a_shared_folder_is_a_folder_on_a_drive() {
 }
 
 #[test]
-fn webrtc_video_is_paced_unless_the_measurement_switch_turns_it_off() {
-    let mut config = super::Config::default();
-    assert!(config.webrtc_pacing());
-    let saved = serde_json::json!({"webrtc_pacing": "false"});
-    config.update(saved.as_object().unwrap()).unwrap();
-    assert!(!config.webrtc_pacing());
-}
-
-#[test]
 fn file_transfer_is_off_with_4_gib_uploads_paced_at_50_mbps_while_streaming() {
     let mut config = super::Config::default();
     assert!(!config.file_transfer());
@@ -116,34 +107,6 @@ fn usb_forwarding_is_off_with_4_devices_at_once() {
 }
 
 #[test]
-fn webrtc_rtx_is_on_and_datagram_loss_is_off_until_set() {
-    let mut config = super::Config::default();
-    assert!(config.webrtc_rtx());
-    assert_eq!(config.webrtc_loss_permille(), 0);
-    let saved = serde_json::json!({"webrtc_rtx": "false", "webrtc_loss_permille": "1500"});
-    config.update(saved.as_object().unwrap()).unwrap();
-    assert!(!config.webrtc_rtx());
-    assert_eq!(config.webrtc_loss_permille(), 1000);
-}
-
-#[test]
-fn encoder_output_switches_keep_the_measured_paths_until_set() {
-    let mut config = super::Config::default();
-    assert!(!config.amd_output_prediction());
-    assert!(config.amd_output_thread());
-    assert!(config.nvenc_output_event());
-    let saved = serde_json::json!({
-        "amd_output_prediction": "true",
-        "amd_output_thread": "false",
-        "nvenc_output_event": "false",
-    });
-    config.update(saved.as_object().unwrap()).unwrap();
-    assert!(config.amd_output_prediction());
-    assert!(!config.amd_output_thread());
-    assert!(!config.nvenc_output_event());
-}
-
-#[test]
 fn pyrowave_encode_overlap_is_retired_and_dropped_on_load_and_save() {
     let parsed = super::Config::parse("pyrowave_encode_overlap = true\n").unwrap();
     assert_eq!(parsed.get("pyrowave_encode_overlap", ""), "");
@@ -160,46 +123,19 @@ fn pyrowave_encode_overlap_is_retired_and_dropped_on_load_and_save() {
 }
 
 #[test]
-fn playnite_focus_exit_on_first_folds_into_playnite_focus_attempts() {
-    // True folds into playnite_focus_attempts = 1 in sunshine.conf and removes the retired key.
+fn retired_playnite_focus_keys_are_dropped() {
     let parsed =
         super::Config::parse("playnite_focus_attempts = 5\nplaynite_focus_exit_on_first = true\n")
             .unwrap();
-    assert_eq!(parsed.get("playnite_focus_attempts", ""), "1");
-    assert_eq!(parsed.get("playnite_focus_exit_on_first", ""), "");
-
-    // False drops the retired key and preserves playnite_focus_attempts.
-    let parsed_off =
-        super::Config::parse("playnite_focus_attempts = 5\nplaynite_focus_exit_on_first = false\n")
-            .unwrap();
-    assert_eq!(parsed_off.get("playnite_focus_attempts", ""), "5");
-    assert_eq!(parsed_off.get("playnite_focus_exit_on_first", ""), "");
-
-    // Zero keeps focusing disabled even when exit_on_first was true.
-    let parsed_zero =
-        super::Config::parse("playnite_focus_attempts = 0\nplaynite_focus_exit_on_first = true\n")
-            .unwrap();
-    assert_eq!(parsed_zero.get("playnite_focus_attempts", ""), "0");
-    assert_eq!(parsed_zero.get("playnite_focus_exit_on_first", ""), "");
-
-    // JSON save and app/device override layers migrate identically.
-    let mut config = super::Config::default();
-    let saved = serde_json::json!({ "playnite_focus_exit_on_first": true });
-    config.update(saved.as_object().unwrap()).unwrap();
-    assert_eq!(config.get("playnite_focus_attempts", ""), "1");
-    assert_eq!(config.get("playnite_focus_exit_on_first", ""), "");
-
+    assert!(!parsed.values.contains_key("playnite_focus_attempts"));
+    assert!(!parsed.values.contains_key("playnite_focus_exit_on_first"));
     let mut overrides =
         serde_json::json!({ "playnite_focus_attempts": 4, "playnite_focus_exit_on_first": true })
             .as_object()
             .unwrap()
             .clone();
     assert!(super::migrate_overrides(&mut overrides));
-    assert_eq!(
-        overrides.get("playnite_focus_attempts"),
-        Some(&serde_json::json!(1))
-    );
-    assert!(!overrides.contains_key("playnite_focus_exit_on_first"));
+    assert!(overrides.is_empty());
 }
 
 #[test]
@@ -225,38 +161,6 @@ fn the_stream_resolution_cap_is_native_until_set_and_refuses_other_text() {
     let native = serde_json::json!({ "max_stream_resolution": "native" });
     config.update(native.as_object().unwrap()).unwrap();
     assert_eq!(config.max_stream_resolution(), None);
-}
-
-#[test]
-fn audio_passthrough_is_on_unless_turned_off() {
-    assert!(super::Config::default().audio_passthrough());
-    for (text, on) in [
-        ("audio_passthrough = true\n", true),
-        ("audio_passthrough = disabled\n", false),
-        ("audio_passthrough = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().audio_passthrough(),
-            on,
-            "{text}"
-        );
-    }
-}
-
-#[test]
-fn client_roaming_is_on_unless_turned_off() {
-    assert!(super::Config::default().client_roaming());
-    for (text, on) in [
-        ("client_roaming = true\n", true),
-        ("client_roaming = off\n", false),
-        ("client_roaming = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().client_roaming(),
-            on,
-            "{text}"
-        );
-    }
 }
 
 #[test]
@@ -332,39 +236,6 @@ fn the_update_check_time_is_a_time_of_day_and_unset_otherwise() {
 }
 
 #[test]
-fn frame_warp_is_on_unless_turned_off() {
-    assert!(super::Config::default().frame_warp());
-    for (text, on) in [
-        ("frame_warp = true\n", true),
-        ("frame_warp = disabled\n", false),
-        ("frame_warp = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().frame_warp(),
-            on,
-            "{text}"
-        );
-    }
-    assert!(super::override_allowed("frame_warp"));
-}
-
-#[test]
-fn the_bandwidth_probe_is_on_unless_turned_off() {
-    assert!(super::Config::default().bandwidth_probe());
-    for (text, on) in [
-        ("bandwidth_probe = true\n", true),
-        ("bandwidth_probe = disabled\n", false),
-        ("bandwidth_probe = 0\n", false),
-    ] {
-        assert_eq!(
-            super::Config::parse(text).unwrap().bandwidth_probe(),
-            on,
-            "{text}"
-        );
-    }
-}
-
-#[test]
 fn keyboard_layout_takes_client_us_or_a_klid() {
     use super::KeyboardLayoutSetting::{Client, Klid, Us};
     let layout = |text: &str| super::Config::parse(text).unwrap().keyboard_layout();
@@ -427,21 +298,9 @@ webrtc_media_port = 99999
 }
 
 #[test]
-fn direct_driver_push_defaults_to_the_fence_ring_unless_turned_off() {
-    let fence = |text: &str| super::Config::parse(text).unwrap().idd_push_fence_ring();
-    assert!(fence(""));
-    assert!(fence("port = 47989"));
-    assert!(fence("idd_push_fence_ring = true"));
-    assert!(!fence("idd_push_fence_ring = false"));
-    assert!(!fence("idd_push_fence_ring = off"));
-    assert!(super::Config::default().idd_push_fence_ring());
-}
-
-#[test]
 fn hardware_metrics_defaults_and_file_interval_bounds() {
     let defaults = super::Config::default();
     assert!(defaults.hardware_metrics());
-    assert!(defaults.packed_444());
     assert_eq!(defaults.hardware_metrics_interval(), 1000);
     assert!(defaults.list("hardware_metrics_selection").is_empty());
     for (value, expected) in [

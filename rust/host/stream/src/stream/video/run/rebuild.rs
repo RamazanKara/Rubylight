@@ -26,7 +26,7 @@ pub(super) fn apply_pending_reconfigure(
     };
     let Some(to) = requested else { return };
     let from = butterpollo_media_policy::reconfigure::Mode::of(stream);
-    let enabled = config::stream_reconfigure_enabled(runtime_config);
+    let enabled = true;
     match butterpollo_media_policy::reconfigure::refusal(stream, enabled) {
         Some(reason) => {
             refuse_switch(
@@ -339,7 +339,6 @@ pub(super) fn rebuild_encoder_now(
     compute_demotion: &mut ComputeDemotion,
     converting_on_compute: &mut bool,
     nvenc_on_compute: &mut bool,
-    vpe_gave_way: bool,
     inline_sender: &InlineSender,
     focus: &mut crate::stream_focus::Focus,
     enhancer: &mut crate::nvidia_enhance::Enhancer,
@@ -380,28 +379,26 @@ pub(super) fn rebuild_encoder_now(
             "encoder conversion moves to the graphics queue: a second encoder failure within the window while the compute queue converted"
         );
     }
-    let mut tuning = runtime_config.clone();
-    if vpe_gave_way {
-        tuning.values.insert("amd_vpe".into(), "false".into());
-    }
+    let allow_compute = !compute_demotion.demoted();
     if compute_demotion.demoted() {
-        tuning
-            .values
-            .insert("gpu_compute_conversion".into(), "false".into());
-        if butterpollo_win_graphics::compute::enabled(runtime_config) {
-            let retry = if compute_demotion.sticky() {
-                "Compute is not tried again for this stream."
-            } else {
-                "Compute is tried again after 5 minutes without a failure."
-            };
-            s.launch.warnings.set(
-                "encoder_compute_recovery",
-                format!("Compute conversion paused after an encoder failure on the compute path; converting on the graphics queue, where a busy game can delay frames. {retry} Lower game GPU load or update the graphics driver if this repeats."),
-            );
-        }
+        let retry = if compute_demotion.sticky() {
+            "Compute is not tried again for this stream."
+        } else {
+            "Compute is tried again after 5 minutes without a failure."
+        };
+        s.launch.warnings.set(
+            "encoder_compute_recovery",
+            format!("Compute conversion paused after an encoder failure on the compute path; converting on the graphics queue, where a busy game can delay frames. {retry} Lower game GPU load or update the graphics driver if this repeats."),
+        );
     }
     progress.mark(crate::stall_watch::Phase::EncoderCreate);
-    match crate::win_bridge::new_encoder_gpu(stream, image, &tuning, &s.launch.warnings) {
+    match crate::win_bridge::new_encoder_gpu(
+        stream,
+        image,
+        runtime_config,
+        &s.launch.warnings,
+        allow_compute,
+    ) {
         Ok(mut created) => {
             if created.compute_fell_back() {
                 compute_demotion.demote_sticky(Instant::now());

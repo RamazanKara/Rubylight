@@ -67,8 +67,8 @@ GRADLE_WIDE = ('client/build.gradle', 'client/settings.gradle', 'client/gradle.p
                'client/app/src/main/AndroidManifest.xml')
 # Client workspace files outside its members that change every member's build.
 CLIENT_WIDE = ('client/protocol/Cargo.toml', 'client/protocol/Cargo.lock', 'client/protocol/vendor/')
-GRADLE_TASK = ':app:testNonRootDebugUnitTest'
-GRADLE_LINT_TASK = ':app:lintNonRootDebug'
+GRADLE_TASK = ':app:testDebugUnitTest'
+GRADLE_LINT_TASK = ':app:lintDebug'
 
 
 @dataclasses.dataclass

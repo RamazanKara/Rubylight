@@ -1,7 +1,5 @@
 //! Direct3D 11 shader compilation, planar conversion, and 4:4:4 surface tests.
 
-use std::cell::Cell;
-
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -33,19 +31,6 @@ fn the_packed_presentation_takes_frame_warps_rows() {
         // SAFETY: Plain compiler calls on static source.
         assert!(unsafe { super::compile(source, windows::core::s!("present"), windows::core::s!("ps_5_0")) }.is_ok());
     }
-}
-
-#[test]
-fn a_slice_draw_that_was_not_recorded_still_signals_the_reuse_fence() {
-    let signals = Cell::new(0);
-    let signal = || { signals.set(signals.get() + 1); Ok(()) };
-    let result = after_slice_draw(Err("cannot read the PyroWave planes".into()), signal);
-    assert_eq!(signals.get(), 1, "a decode into the set waits for the value the slice noted");
-    assert_eq!(result.unwrap_err(), "cannot read the PyroWave planes", "and the draw's error is the one reported");
-    assert!(after_slice_draw(Ok(()), signal).is_ok());
-    assert_eq!(signals.get(), 2);
-    let result = after_slice_draw(Ok(()), || Err("device removed".into()));
-    assert_eq!(result.unwrap_err(), "device removed");
 }
 
 fn from_half(bits: u16) -> f32 {
@@ -219,7 +204,7 @@ fn draw_surface_on_warp(format: DXGI_FORMAT, width: u32, height: u32, color_rang
                 let mut view = None;
                 device.CreateShaderResourceView(texture.as_ref().unwrap(), None, Some(&mut view)).unwrap();
                 let fragment = pass.surface_fragment().unwrap();
-                pass.record_pass(&fragment, 4, &[view], &surface_parameters(parameters, format).unwrap(), None).unwrap();
+                pass.record_pass(&fragment, 4, &[view], &surface_parameters(parameters, format).unwrap()).unwrap();
             }
         }
         read_back(&device, &context, &target)

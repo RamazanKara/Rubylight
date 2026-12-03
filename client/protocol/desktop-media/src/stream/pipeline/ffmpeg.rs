@@ -566,11 +566,10 @@ impl Decoder {
                 timing.record_samples += 1;
             }
             drop(timing);
-            self.shared.count_race(&output.race);
             let decoded = Decoded { picture: output.picture, setup, rtp: frame.rtp_timestamp, number: frame.number,
                 receive_us: frame.receive_time_us,
                 enqueue_us: frame.enqueue_time_us, input_us: start, ready_us, host_latency: frame.host_processing_latency,
-                early, first_block_us: output.first_block_us, race: output.race, bands: output.bands, race_seq: output.race_seq, visible: None };
+                early, first_block_us: output.first_block_us, visible: None };
             self.shared.queue(decoded);
             return DecodeStatus::Ok;
         }
@@ -655,9 +654,6 @@ impl Decoder {
                     host_latency: own.host_latency,
                     early: 0,
                     first_block_us: 0,
-                    race: Default::default(),
-                    bands: Vec::new(),
-                    race_seq: 0,
                     visible: None,
                 };
                 if pooled { shared.queue_pooled(decoded, pool_waiting) } else { shared.queue(decoded) }

@@ -276,13 +276,13 @@ fn a_sender_taking_over_mid_stream_continues_the_inline_numbering() {
 }
 
 #[test]
-fn the_sender_thread_accepts_client_reports_for_adaptive_fec() {
+fn the_sender_thread_accepts_client_fec_status_reports() {
     let fixture = crate::state::test_support::Fixture::new();
     let session = fixture.session(
         fixture.client(0),
         butterpollo_session::session::Role::Stream,
     );
-    session.configure_fec(true, 20);
+    session.configure_fec(20);
     let socket = Arc::new(ReplySocket::bind("127.0.0.1:0").unwrap());
     let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
     let sender = Sender::new(
@@ -307,9 +307,9 @@ fn the_sender_thread_accepts_client_reports_for_adaptive_fec() {
     session.record_fec_status(&[
         0, 0, 0, 1, 0, 11, 0, 0, 0, 0, 0, 10, 0, 2, 0, 10, 0, 0, 20, 0, 1,
     ]);
+    assert_eq!(session.info()["performance"]["fec_reports"], 1);
     assert_eq!(session.info()["performance"]["fec_invalid_reports"], 0);
-    session.tick_fec(Instant::now() + Duration::from_secs(60));
-    assert!(session.fec_percent() < 20);
+    assert_eq!(session.fec_percent(), 20);
 }
 
 #[test]

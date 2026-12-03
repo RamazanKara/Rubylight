@@ -24,33 +24,28 @@ public class HostStreamProfileTest {
         assertEquals(Integer.valueOf(70), upscaled.upscalingSharpness);
     }
 
-    /** A layer's Variable refresh rate carries VRR and Real VRR together; layers saved before read as they streamed. */
+    /** A layer's Variable refresh rate is a single switch; legacy real_vrr keys are ignored cleanly. */
     @Test
-    public void aLayersVariableRefreshRateCarriesBothSwitches() {
+    public void aLayersVariableRefreshRateIsASingleBooleanAndIgnoresLegacyRealVrr() {
         HostStreamProfile own = new HostStreamProfile();
-        VrrChoice.save(own, VrrChoice.FASTEST);
-        assertEquals("v2;vrr=true;real_vrr=false", own.serialize());
+        own.vrr = true;
+        assertEquals("v2;vrr=true", own.serialize());
         HostStreamProfile read = HostStreamProfile.deserialize(own.serialize());
         assertEquals(Boolean.TRUE, read.vrr);
-        assertEquals(Boolean.FALSE, read.realVrr);
         assertEquals("one value", 1, read.count());
 
-        VrrChoice.save(own, VrrChoice.ON);
-        assertEquals("v2;vrr=true;real_vrr=true", own.serialize());
-        VrrChoice.save(own, VrrChoice.OFF);
-        assertEquals("Off leaves Real VRR to the layers below", "v2;vrr=false", own.serialize());
-        VrrChoice.save(own, null);
+        own.vrr = false;
+        assertEquals("v2;vrr=false", own.serialize());
+        own.vrr = null;
         assertTrue(own.isEmpty());
 
-        // Taken from a layer as one value, with both switches.
-        HostStreamProfile fastest = HostStreamProfile.deserialize("v2;vrr=true;real_vrr=false");
+        // Legacy serialized profiles carrying real_vrr deserialize cleanly.
+        HostStreamProfile legacyFastest = HostStreamProfile.deserialize("v2;vrr=true;real_vrr=false");
+        assertEquals(Boolean.TRUE, legacyFastest.vrr);
         HostStreamProfile merged = new HostStreamProfile();
-        merged.take(HostStreamProfile.Field.VRR, fastest);
+        merged.take(HostStreamProfile.Field.VRR, legacyFastest);
         assertEquals(Boolean.TRUE, merged.vrr);
-        assertEquals(Boolean.FALSE, merged.realVrr);
 
-        // Real VRR alone is not a value (SettingsKeysTest checks what a layer streams with).
-        assertNull(HostStreamProfile.deserialize("v2;vrr=false;real_vrr=true").realVrr);
         assertTrue(HostStreamProfile.deserialize("v2;real_vrr=false").isEmpty());
     }
 
@@ -132,7 +127,6 @@ public class HostStreamProfileTest {
         HostStreamProfile restored = HostStreamProfile.deserialize(profile.serialize());
         assertEquals(profile.serialize(), restored.serialize());
         PreferenceConfiguration config = new PreferenceConfiguration();
-        config.useTextureView = true;
         config.vrr = true;
         config.resolutionFollowsScreen = true;
         restored.applyTo(config);
@@ -151,16 +145,13 @@ public class HostStreamProfileTest {
         assertFalse(config.vrr);
         assertEquals(UpscalingPolicy.Mode.SGSR1, config.upscalingMode);
         assertEquals(30, config.upscalingSharpness);
-        assertFalse(config.useTextureView);
     }
 
     @Test
     public void ownSwitchesCanTurnGlobalOnesOff() {
         PreferenceConfiguration config = new PreferenceConfiguration();
-        config.useTextureView = true;
         config.virtualDisplay = config.enableHdr = config.fullRange = config.enableYuv444 = config.vrr = true;
         HostStreamProfile.deserialize("v2;virtual=false;hdr=false;full_range=false;yuv444=false;vrr=false").applyTo(config);
-        assertTrue(config.useTextureView);
         assertFalse(config.virtualDisplay);
         assertFalse(config.enableHdr);
         assertFalse(config.fullRange);
@@ -377,12 +368,9 @@ public class HostStreamProfileTest {
         assertNull(profile.fullRange);
         assertNull(profile.codec);
         assertNull(profile.vrr);
-        assertNull(profile.realVrr);
         assertNull(profile.upscalingMode);
         assertNull(profile.upscalingSharpness);
         assertNull(profile.pacing);
-        assertNull(profile.hostFrameTimes);
-        assertNull(profile.dropLateFrames);
         assertEquals(Integer.valueOf(40000), profile.bitrate);
         assertEquals(Integer.valueOf(125), profile.renderScale);
         assertEquals(Boolean.TRUE, profile.virtualDisplay);

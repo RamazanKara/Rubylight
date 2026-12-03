@@ -1,128 +1,16 @@
 //! Nucleus Co-op sessions (native `GET /coop` and `POST /coop/join`), offered while the host
-//! lists the `coop` feature: [`Feature::Coop`](super::Feature::Coop). The pinned native API types
-//! predate them, so they live here, read as tolerantly as the host's own.
+//! lists the `coop` feature: [`Feature::Coop`](super::Feature::Coop).
 //!
 //! Joining seats the device and holds its slot for two minutes; the stream itself is the normal
 //! launch of the session's `app_id`, whose refusals (Nucleus Co-op missing, no handler, busy)
 //! come back from the launch as they do for any app.
 
-use super::native_api::error::ErrorCode;
 use super::Error;
-use serde::{Deserialize, Serialize};
-
-/// A co-op library entry: an app whose exe has a Nucleus Co-op handler.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CoopGame {
-    /// The entry's id in the app list; launching it starts a session or joins the running one.
-    pub app_id: u32,
-    /// `<app name> (Co-op)`.
-    pub title: String,
-    /// The handler's GUID.
-    pub game: String,
-    pub max_players: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CoopPhase {
-    /// Nucleus Co-op is starting the game instances.
-    Starting,
-    Running,
-    Ended,
-    /// A phase from a newer host.
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CoopEndReason {
-    Ended,
-    Empty,
-    Crashed,
-    Failed,
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CoopEnd {
-    pub reason: CoopEndReason,
-    /// What stopped, for `crashed` and `failed`.
-    #[serde(default)]
-    pub detail: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CoopPlayer {
-    pub slot: u32,
-    /// The device's name; `None` for a free slot.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// This device's own slot.
-    #[serde(default)]
-    pub you: bool,
-    /// The device's stream is gone; it keeps the slot for a while.
-    #[serde(default)]
-    pub away: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CoopSession {
-    pub id: u32,
-    /// The co-op entry to launch once joined.
-    pub app_id: u32,
-    pub title: String,
-    #[serde(default)]
-    pub game: String,
-    pub phase: CoopPhase,
-    #[serde(default)]
-    pub end: Option<CoopEnd>,
-    #[serde(default)]
-    pub players: Vec<CoopPlayer>,
-    #[serde(default)]
-    pub free_slots: u32,
-    /// A join by this device would succeed now.
-    #[serde(default)]
-    pub joinable: bool,
-    /// Why this device cannot join, as the host words it; `None` when it can.
-    #[serde(default)]
-    pub refusal: Option<String>,
-}
-
-impl CoopSession {
-    /// This device already holds a slot here (and may be away from it).
-    pub fn seated(&self) -> bool {
-        self.players.iter().any(|player| player.you)
-    }
-}
-
-/// `GET /coop`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Coop {
-    pub available: bool,
-    /// Why co-op is not available; `None` when it is.
-    #[serde(default)]
-    pub reason: Option<String>,
-    #[serde(default)]
-    pub games: Vec<CoopGame>,
-    /// Co-op sessions only: a background stream is private.
-    #[serde(default)]
-    pub sessions: Vec<CoopSession>,
-}
-
-#[derive(Serialize)]
-pub struct JoinRequest {
-    pub session: u32,
-}
-
-/// `POST /coop/join`: the slot is held for this device until it launches `app_id`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CoopJoined {
-    pub session: u32,
-    pub slot: u32,
-    pub app_id: u32,
-}
+pub use super::native_api::coop::{
+    Coop, End as CoopEnd, EndReason as CoopEndReason, Game as CoopGame, JoinRequest,
+    Joined as CoopJoined, Phase as CoopPhase, Player as CoopPlayer, Session as CoopSession,
+};
+use super::native_api::error::ErrorCode;
 
 /// Why a co-op call failed, for the words the UI shows. Each keeps the host's message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,8 +40,7 @@ impl CoopProblem {
             (_, Some(ErrorCode::TemporarilyUnavailable)) | (Some(503), _) => {
                 Self::Unavailable(message)
             }
-            // `coop_refused` is newer than the pinned codes: it reads as Unknown with a 409.
-            (Some(409), _) => Self::Refused(message),
+            (_, Some(ErrorCode::CoopRefused)) | (Some(409), _) => Self::Refused(message),
             _ => Self::Other(message),
         }
     }

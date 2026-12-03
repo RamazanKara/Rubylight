@@ -83,7 +83,7 @@ public class StreamRecoveryPolicyTest {
             startedAt = res[2];
         }
         assertEquals(4, spent);
-        assertTrue(now - 40000 < NightjarPolicyJni.recoveryWindowMs());
+        assertTrue(now - 40000 < NightjarPolicyJni.RECOVERY_WINDOW_MS);
     }
 
     @Test public void gracefulPermanentAndUnknownErrorsDoNotRetry() {

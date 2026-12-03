@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jint, jlong, jlongArray, jstring};
-use nightjar_core::pin_lock::{Clock, PinGate, PinStore, RingPinCrypto, hasher, throttle};
+use nightjar_core::pin_lock::{Clock, PinGate, PinStore, RingPinCrypto, hasher};
 
 use crate::slab::{Slab, lock};
 
@@ -293,79 +293,4 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPinJni_hasherCons
         return JNI_FALSE;
     };
     jbool(hasher::constant_time_equals(&a_bytes, &b_bytes))
-}
-
-// --- PinThrottle ---
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPinJni_throttleDelayAfter(
-    _: JNIEnv,
-    _: JClass,
-    fails: jint,
-) -> jlong {
-    let fails = u32::try_from(fails).unwrap_or(0);
-    throttle::delay_after(fails)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPinJni_throttleOnBoot(
-    mut env: JNIEnv,
-    _: JClass,
-    fails: jint,
-    lock_until: jlong,
-    lock_boot: jlong,
-    now: jlong,
-    boot: jlong,
-) -> jlongArray {
-    let stored = throttle::State {
-        fails: u32::try_from(fails).unwrap_or(0),
-        lock_until,
-        lock_boot,
-    };
-    let next = throttle::on_boot(stored, now, boot, lock_boot == boot);
-    let changed = if next == stored { 0 } else { 1 };
-    long_array(
-        &mut env,
-        &[
-            jlong::from(next.fails),
-            next.lock_until,
-            next.lock_boot,
-            changed,
-        ],
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPinJni_throttleRemainingMs(
-    _: JNIEnv,
-    _: JClass,
-    lock_until: jlong,
-    now: jlong,
-) -> jlong {
-    let state = throttle::State {
-        fails: 0,
-        lock_until,
-        lock_boot: 0,
-    };
-    throttle::remaining_ms(state, now)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPinJni_throttleFailed(
-    mut env: JNIEnv,
-    _: JClass,
-    fails: jint,
-    now: jlong,
-    boot: jlong,
-) -> jlongArray {
-    let state = throttle::State {
-        fails: u32::try_from(fails).unwrap_or(0),
-        lock_until: 0,
-        lock_boot: 0,
-    };
-    let next = throttle::failed(state, now, boot);
-    long_array(
-        &mut env,
-        &[jlong::from(next.fails), next.lock_until, next.lock_boot],
-    )
 }

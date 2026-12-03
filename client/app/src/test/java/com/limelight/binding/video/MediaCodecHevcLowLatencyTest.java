@@ -198,22 +198,6 @@ public class MediaCodecHevcLowLatencyTest {
     }
 
     @Test
-    public void theStoredModeKeepsOffFromTheOlderSwitch() {
-        android.content.SharedPreferences prefs = org.robolectric.RuntimeEnvironment.getApplication()
-                .getSharedPreferences("hevc-mode-test", 0);
-        assertEquals(PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO, PreferenceConfiguration.readHevcLowLatencyMode(prefs));
-        prefs.edit().putString(PreferenceConfiguration.HEVC_LOW_LATENCY_MODE_PREF_STRING, "on").commit();
-        assertEquals(PreferenceConfiguration.HEVC_LOW_LATENCY_ON, PreferenceConfiguration.readHevcLowLatencyMode(prefs));
-        // Off saved by the older switch (or a profile or reset that writes it) wins over the list's key.
-        prefs.edit().putBoolean(PreferenceConfiguration.DISABLE_HEVC_LOW_LATENCY_PREF_STRING, true).commit();
-        assertEquals(PreferenceConfiguration.HEVC_LOW_LATENCY_OFF, PreferenceConfiguration.readHevcLowLatencyMode(prefs));
-        // And turning that "disable" back off without the list leaves Auto, not a stale Off.
-        prefs.edit().clear().putString(PreferenceConfiguration.HEVC_LOW_LATENCY_MODE_PREF_STRING, "off")
-                .putBoolean(PreferenceConfiguration.DISABLE_HEVC_LOW_LATENCY_PREF_STRING, false).commit();
-        assertEquals(PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO, PreferenceConfiguration.readHevcLowLatencyMode(prefs));
-    }
-
-    @Test
     public void otherHevcDecodersKeepTheFlagsWithoutTheOptIn() {
         for (String name : new String[] {OTHER_HEVC, "c2.qti.hevc.decoder", "c2.exynos.hevc.decoder"}) {
             MediaFormat format = tunedFormat(name, HEVC, false);
@@ -384,7 +368,6 @@ public class MediaCodecHevcLowLatencyTest {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             PreferenceConfiguration prefs = new PreferenceConfiguration();
             prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
-            prefs.codecLowLatency = prefs.vendorLowLatency = true;
             MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
                     null, 0, false, false, "", null);
             assertNotNull(ReflectionHelpers.getField(renderer, "hevcDecoder"));
@@ -392,35 +375,24 @@ public class MediaCodecHevcLowLatencyTest {
         }
     }
 
-    // NJ#182: Xiaomi Box 3rd Gen / Onn Box with c2.amlogic.hevc.decoder must drop HEVC RFI on Auto
-    // alongside HEVC low-latency flags, and restore both when the user selects On.
+    // NJ#182: Xiaomi Box 3rd Gen / Onn Box with c2.amlogic.hevc.decoder must drop HEVC RFI automatically
+    // alongside HEVC low-latency flags.
     @Test
     @Config(shadows = com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
             instrumentedPackages = "com.limelight.nvstream.jni")
-    public void negotiationDisablesHevcRfiOnCodec2AmlogicUnderAutoAndRestoresOnOn() {
+    public void negotiationDisablesHevcRfiOnCodec2AmlogicAutomatically() {
         ShadowBuild.setManufacturer("Xiaomi");
         ShadowBuild.setModel("MiTV-AFMU0");
         ReflectionHelpers.setStaticField(MediaCodecHelper.class, "isFireTv", false);
         ShadowMediaCodecList.addCodec(decoder(AML_HEVC, HEVC));
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
-            PreferenceConfiguration autoPrefs = new PreferenceConfiguration();
-            autoPrefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
-            autoPrefs.codecLowLatency = autoPrefs.vendorLowLatency = true;
-            autoPrefs.hevcLowLatencyMode = PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
-            MediaCodecDecoderRenderer autoRenderer = new MediaCodecDecoderRenderer(activity.get(), autoPrefs,
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
+            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
                     null, 0, false, false, "", null);
-            assertNotNull(ReflectionHelpers.getField(autoRenderer, "hevcDecoder"));
-            assertEquals(0, autoRenderer.getCapabilities() & MoonBridge.CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC);
-            assertFalse(ReflectionHelpers.<Boolean>getField(autoRenderer, "refFrameInvalidationHevc10"));
-
-            PreferenceConfiguration onPrefs = new PreferenceConfiguration();
-            onPrefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
-            onPrefs.codecLowLatency = onPrefs.vendorLowLatency = true;
-            onPrefs.hevcLowLatencyMode = PreferenceConfiguration.HEVC_LOW_LATENCY_ON;
-            MediaCodecDecoderRenderer onRenderer = new MediaCodecDecoderRenderer(activity.get(), onPrefs,
-                    null, 0, false, false, "", null);
-            assertTrue((onRenderer.getCapabilities() & MoonBridge.CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC) != 0);
-            assertTrue(ReflectionHelpers.<Boolean>getField(onRenderer, "refFrameInvalidationHevc10"));
+            assertNotNull(ReflectionHelpers.getField(renderer, "hevcDecoder"));
+            assertEquals(0, renderer.getCapabilities() & MoonBridge.CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC);
+            assertFalse(ReflectionHelpers.<Boolean>getField(renderer, "refFrameInvalidationHevc10"));
         }
     }
 
@@ -465,52 +437,25 @@ public class MediaCodecHevcLowLatencyTest {
     }
 
     @Test
-    @Config(shadows = com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
-            instrumentedPackages = "com.limelight.nvstream.jni")
-    public void negotiationDoesNotAdvertiseHevcRfiWhenTheOverrideDisablesIt() {
-        ShadowMediaCodecList.addCodec(decoder(OTHER_HEVC, HEVC));
-        for (boolean disable : new boolean[] {false, true}) {
-            try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
-                PreferenceConfiguration prefs = new PreferenceConfiguration();
-                prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
-                prefs.codecLowLatency = prefs.vendorLowLatency = true;
-                prefs.disableHevcLowLatency = disable;
-                MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
-                        null, 0, false, false, "", null);
-                assertNotNull(ReflectionHelpers.getField(renderer, "hevcDecoder"));
-                assertEquals(!disable, (renderer.getCapabilities() & MoonBridge.CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC) != 0);
-            }
-        }
-    }
-
-    @Test
     @Config(shadows = RecordingCodec.class)
-    public void streamStartupAndRestartApplyTheOptInWithoutReassertingDisabledFlags() {
-        // Off on another decoder, Auto there, Auto on an Amlogic decoder, and On there.
-        String[] names = {OTHER_HEVC, OTHER_HEVC, AML_HEVC, AML_HEVC};
-        int[] modes = {PreferenceConfiguration.HEVC_LOW_LATENCY_OFF, PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO,
-                PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO, PreferenceConfiguration.HEVC_LOW_LATENCY_ON};
-        for (int run = 0; run < names.length; run++) {
+    public void streamStartupAndRestartApplyAutoPolicyWithoutReassertingDisabledFlags() {
+        String[] names = {OTHER_HEVC, AML_HEVC};
+        for (String name : names) {
             ShadowToast.reset();
-            RecordingCodec.name = names[run];
+            RecordingCodec.name = name;
             RecordingCodec.mime = HEVC;
-            boolean optIn = modes[run] == PreferenceConfiguration.HEVC_LOW_LATENCY_OFF;
-            boolean disable = optIn ||
-                    (names[run].equals(AML_HEVC) && modes[run] == PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO);
+            boolean disable = name.equals(AML_HEVC);
             try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
                 PreferenceConfiguration prefs = new PreferenceConfiguration();
                 prefs.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
-                prefs.codecLowLatency = prefs.vendorLowLatency = prefs.codecPerformance = true;
-                prefs.disableHevcLowLatency = optIn;
-                prefs.hevcLowLatencyMode = modes[run];
                 MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
                         null, 0, false, false, "", null);
-                MediaCodecInfo hevcInfo = decoder(names[run], HEVC);
+                MediaCodecInfo hevcInfo = decoder(name, HEVC);
                 ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_H265);
                 ReflectionHelpers.setField(renderer, "hevcDecoder", hevcInfo);
-                // NJ#182: Auto on c2.amlogic.* skips HEVC RFI just like explicit Off.
+                // NJ#182: Auto on c2.amlogic.* skips HEVC RFI alongside HEVC low-latency flags.
                 boolean expectedRfi = MediaCodecHelper.decoderSupportsRefFrameInvalidationHevc(
-                        hevcInfo, prefs.codecLowLatency, prefs.vendorLowLatency, prefs.hevcLowLatency());
+                        hevcInfo, true, true, PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO);
                 assertEquals(!disable, expectedRfi);
                 ReflectionHelpers.setField(renderer, "refFrameInvalidationHevc", expectedRfi);
                 ReflectionHelpers.setField(renderer, "initialWidth", 1920);
@@ -519,12 +464,10 @@ public class MediaCodecHevcLowLatencyTest {
                 RecordingCodec.runtimeParameterCalls = 0;
                 try {
                     assertEquals(0, renderer.initializeDecoder(true));
-                    assertEquals(disable ? 1 : 2, (int) ReflectionHelpers.getField(renderer, "outputBufferQueueLimit"));
+                    assertEquals(1, (int) ReflectionHelpers.getField(renderer, "outputBufferQueueLimit"));
                     assertEquals(!disable, (boolean) ReflectionHelpers.getField(renderer, "refFrameInvalidationActive"));
-                    boolean expectedToast = names[run].equals(AML_HEVC) &&
-                            modes[run] == PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
-                    assertEquals(expectedToast ? 1 : 0, ShadowToast.shownToastCount());
-                    if (expectedToast) {
+                    assertEquals(disable ? 1 : 0, ShadowToast.shownToastCount());
+                    if (disable) {
                         assertEquals(activity.get().getString(R.string.hevc_low_latency_auto_disabled_notice),
                                 ShadowToast.getTextOfLatestToast());
                     }
@@ -539,7 +482,7 @@ public class MediaCodecHevcLowLatencyTest {
                     codec.stop();
                     ReflectionHelpers.callInstanceMethod(renderer, "configureAndStartDecoder",
                             ClassParameter.from(MediaFormat.class, format));
-                    assertEquals(expectedToast ? 1 : 0, ShadowToast.shownToastCount());
+                    assertEquals(disable ? 1 : 0, ShadowToast.shownToastCount());
                     assertEquals(disable ? 0 : 2, RecordingCodec.runtimeParameterCalls);
                     assertEquals(!disable, format.containsKey(MediaFormat.KEY_LOW_LATENCY));
                     assertEquals(!disable, format.containsKey(AML_LOW_LATENCY));
@@ -553,39 +496,13 @@ public class MediaCodecHevcLowLatencyTest {
 
     @Test
     @Config(shadows = RecordingCodec.class)
-    public void autoDisabledNoticeToastSkippedWhenLowLatencySettingsOffOrNonHevc() {
-        ShadowToast.reset();
-        RecordingCodec.name = AML_HEVC;
-        RecordingCodec.mime = HEVC;
-        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
-            PreferenceConfiguration prefs = new PreferenceConfiguration();
-            prefs.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
-            prefs.codecLowLatency = prefs.vendorLowLatency = false;
-            prefs.hevcLowLatencyMode = PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
-            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
-                    null, 0, false, false, "", null);
-            ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_H265);
-            ReflectionHelpers.setField(renderer, "hevcDecoder", decoder(AML_HEVC, HEVC));
-            ReflectionHelpers.setField(renderer, "initialWidth", 1920);
-            ReflectionHelpers.setField(renderer, "initialHeight", 1080);
-            ReflectionHelpers.setField(renderer, "refreshRate", 60);
-            try {
-                assertEquals(0, renderer.initializeDecoder(true));
-                assertEquals(0, ShadowToast.shownToastCount());
-            } finally {
-                renderer.stop();
-                renderer.cleanup();
-            }
-        }
-
+    public void autoDisabledNoticeToastSkippedWhenNonHevc() {
         ShadowToast.reset();
         RecordingCodec.name = "c2.amlogic.avc.decoder";
         RecordingCodec.mime = "video/avc";
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             PreferenceConfiguration prefs = new PreferenceConfiguration();
             prefs.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
-            prefs.codecLowLatency = prefs.vendorLowLatency = true;
-            prefs.hevcLowLatencyMode = PreferenceConfiguration.HEVC_LOW_LATENCY_AUTO;
             MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
                     null, 0, false, false, "", null);
             ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_H264);

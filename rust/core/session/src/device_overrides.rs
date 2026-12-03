@@ -225,17 +225,12 @@ fn check_known_override(key: &str, raw: &str) -> Result<()> {
         "virtual_display_refresh" => {
             check_enum_override(key, raw, &["legacy", "enabled", "480hz", "vrr", "disabled"])?;
         }
-        "frame_limiter_provider" => {
-            check_enum_override(key, raw, &["auto", "rtss", "none"])?;
-        }
         "audio_capture_mode" => check_enum_override(key, raw, &["system", "game"])?,
         "mouse_mode" => check_enum_override(key, raw, &["auto", "virtual_mouse", "injection"])?,
         "touch_mode" => check_enum_override(key, raw, &["client", "mouse", "trackpad"])?,
         "dd_activate_virtual_display"
-        | "packed_444"
         | "frame_limiter_enable"
         | "stream_mic"
-        | "audio_surround_714"
         | "controller"
         | "stream_audio"
         | "keyboard"
@@ -438,8 +433,7 @@ mod tests {
                 "dd_manual_refresh_rate": 59.94,
                 "dd_manual_rotation": 90,
                 "dd_hdr_option": "force_on",
-                "hevc_mode": 2,
-                "packed_444": true
+                "hevc_mode": 2
             }),
             true,
         )
@@ -457,7 +451,7 @@ mod tests {
             json!({"dd_manual_rotation": 45}),
             json!({"dd_hdr_option": "always"}),
             json!({"hevc_mode": 9}),
-            json!({"packed_444": "maybe"}),
+            json!({"phase_lock": "maybe"}),
         ] {
             assert!(
                 check_config_overrides(&bad, false).is_err(),

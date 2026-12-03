@@ -168,8 +168,8 @@ fn a_pcs_settings_list_every_section_without_a_fold() {
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
-    // Debug by the same rule as Settings (`a_pcs_settings_list_debug_by_the_same_rule`).
-    assert_eq!(rail_entries(&f), ["Video", "Display & image", "Controller", "Mouse & keyboard", "Audio", "Streaming", "Advanced"]);
+    // Debug by the same rule as Settings (`a_pcs_settings_list_debug_by_the_same_rule`); Advanced only holds app-global keys.
+    assert_eq!(rail_entries(&f), ["Video", "Display & image", "Controller", "Mouse & keyboard", "Audio", "Streaming"]);
 }
 
 /// Opens every section's fold, as its "More … settings" row does.
@@ -683,7 +683,7 @@ fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
     f.l.tv = true;
     f.settle();
     let entries = rail_entries(&f);
-    for gone in ["Display & image", "Mouse & keyboard", "Debug"] {
+    for gone in ["Display & image", "Mouse & keyboard", "Advanced", "Debug"] {
         assert!(!entries.contains(&gone), "{gone} is listed: {entries:?}");
     }
     assert!(entries.contains(&"Controller") && entries.contains(&"Streaming"), "{entries:?}");

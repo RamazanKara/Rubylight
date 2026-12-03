@@ -30,8 +30,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check generated settings and documentation links
         run: |
-          python3 scripts/generate-settings.py
-          git diff --exit-code -- docs/settings.md
+          python3 scripts/generate-settings.py --check
+          python3 scripts/test_generate_settings.py
           python3 scripts/test_gen_design_tokens.py
           python3 scripts/test_play_upload.py
           node --test scripts/check-doc-links.test.mjs scripts/build-release.test.mjs scripts/add-device-results.test.mjs scripts/device-docs.test.mjs scripts/device-results-issue.test.mjs
@@ -137,14 +137,14 @@ jobs:
           echo 'BP_KEYSTORE_PASSWORD=validation' >> "$GITHUB_ENV"
           echo 'BP_KEY_ALIAS=validation' >> "$GITHUB_ENV"
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
-      - name: Build both flavors
+      - name: Build debug and release APKs
         run: >-
           bash gradlew --no-daemon --max-workers=4
-          :app:assembleNonRootDebug :app:assembleNonRootRelease :app:assembleRootRelease
+          :app:assembleDebug :app:assembleRelease
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nightjar-debug
-          path: app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Emulator smoke test
         if: inputs.prerelease_tag
@@ -168,12 +168,12 @@ jobs:
             exit 1
           fi
           NIGHTJAR_EMULATOR_GPU=swiftshader_indirect NIGHTJAR_BOOT_TIMEOUT=420 \
-            python3 scripts/emulator-smoke.py --apk app/build/outputs/apk/nonRoot/release/app-nonRoot-release.apk
+            python3 scripts/emulator-smoke.py --apk app/build/outputs/apk/release/app-release.apk
       - name: Build arm64 test APK
         if: inputs.prerelease_tag
         run: |
-          bash gradlew --no-daemon --max-workers=2 -PabiFilters=arm64-v8a :app:assembleNonRootDebug
-          cp app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk nightjar-arm64-debug.apk
+          bash gradlew --no-daemon --max-workers=2 -PabiFilters=arm64-v8a :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk nightjar-arm64-debug.apk
       - name: Publish pre-release
         if: inputs.prerelease_tag
         env:
@@ -216,11 +216,11 @@ jobs:
           echo 'BP_KEYSTORE_PASSWORD=validation' >> "$GITHUB_ENV"
           echo 'BP_KEY_ALIAS=validation' >> "$GITHUB_ENV"
           echo 'BP_KEY_PASSWORD=validation' >> "$GITHUB_ENV"
-      # The release variants lint as the release scripts build them; nonRoot debug is the dev build.
-      - name: Lint both flavors
+      # The release variant lints as the release scripts build it; debug is the dev build.
+      - name: Lint debug and release
         run: >-
           bash gradlew --no-daemon --max-workers=4
-          :app:lintNonRootDebug :app:lintNonRootRelease :app:lintRootRelease
+          :app:lintDebug :app:lintRelease
   unit-tests:
     name: unit-tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
@@ -245,15 +245,10 @@ jobs:
           shared-key: unit-tests
           key: ${{ hashFiles('protocol/Cargo.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
-      # The shared suite runs sharded across two runners in the nonRoot flavor; shard 1 also runs
-      # the root flavor's src/testRoot tests (app/build.gradle).
       - name: Run the unit tests
-        run: |
-          tasks=(:app:testNonRootDebugUnitTest)
-          if [ "${{ matrix.shard }}" = "1" ]; then
-            tasks+=(:app:testRootDebugUnitTest)
-          fi
-          bash gradlew --no-daemon --max-workers=4 -PtestShard=${{ matrix.shard }}/2 "${tasks[@]}"
+        run: >-
+          bash gradlew --no-daemon --max-workers=4
+          -PtestShard=${{ matrix.shard }}/2 :app:testDebugUnitTest
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">批量处理接收的视频数据包</string>
-    <string name="summary_receive_coalescing">批量读取视频数据包以降低高码率下的 CPU 占用。若画面出现花屏或黑屏，请关闭。</string>
-</resources>

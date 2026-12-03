@@ -90,14 +90,6 @@ fn a_wireless_client_gets_adaptive_pacing_on_h26x_and_av1_unless_something_owns_
             off,
             [true; 4],
         ),
-        // Keyframe-loss pacing can still be switched off.
-        (
-            "keyframe_loss_pacing=false",
-            on,
-            [false; 4],
-            off,
-            [false; 4],
-        ),
     ];
     for (text, wireless, wireless_keyframe, wired, wired_keyframe) in cases {
         let config = super::Config::parse(text).unwrap();
@@ -135,9 +127,6 @@ fn a_wireless_client_gets_adaptive_pacing_on_h26x_and_av1_unless_something_owns_
 fn keyframe_loss_pacing_is_on_unless_a_fixed_rate_or_adaptation_owns_pacing() {
     for (text, enabled) in [
         ("", true),
-        ("keyframe_loss_pacing=true", true),
-        ("keyframe_loss_pacing=invalid", true),
-        ("keyframe_loss_pacing=false", false),
         ("packet_pacing=0", true),
         ("packet_pacing=auto", true),
         ("packet_pacing=off", true),
@@ -149,7 +138,6 @@ fn keyframe_loss_pacing_is_on_unless_a_fixed_rate_or_adaptation_owns_pacing() {
         let config = super::Config::parse(text).unwrap();
         assert_eq!(config.keyframe_loss_pacing(0, false), enabled, "{text}");
     }
-    assert!(super::override_allowed("keyframe_loss_pacing"));
 }
 
 #[test]
@@ -580,7 +568,6 @@ fn adaptive_pacing_after_loss_only_applies_to_wired_auto_conventional_streams() 
         ("packet_pacing=off", off),
         ("packet_pacing=always", off),
         ("packet_pacing=80000", off),
-        ("keyframe_loss_pacing=false", off),
     ] {
         let config = super::Config::parse(text).unwrap();
         for codec in 0..4u8 {

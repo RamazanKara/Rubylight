@@ -103,7 +103,7 @@ final class GameVideoRefresh {
             LimeLog.info("Best display mode: " + bestMode.getPhysicalWidth() + "x" +
                     bestMode.getPhysicalHeight() + "x" + bestMode.getRefreshRate());
             DisplayFrameRatePolicy.configureWindowDisplayMode(
-                    output.getVideoWindow(), currentMode, bestMode, game.prefConfig.useTextureView,
+                    output.getVideoWindow(), currentMode, bestMode, false,
                     television, game.externalPresentation != null);
             displayRefreshRate = bestMode.getRefreshRate();
         }
@@ -117,7 +117,7 @@ final class GameVideoRefresh {
         }
         logDisplayRefreshPolicy(display, arrSupported);
 
-        if (!game.prefConfig.useTextureView && game.prefConfig.upscalingMode == UpscalingPolicy.Mode.OFF) {
+        if (game.prefConfig.upscalingMode == UpscalingPolicy.Mode.OFF) {
             // Keep decoder buffers at stream resolution; the compositor scales them to the view.
             game.renderView.getHolder().setFixedSize(game.prefConfig.width, game.prefConfig.height);
         }
@@ -143,7 +143,7 @@ final class GameVideoRefresh {
 
     void refreshSurfaceFrameRateVote() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && game.surfaceCreated && game.videoSurface != null &&
-                game.videoSurface.isValid() && !game.prefConfig.useTextureView) {
+                game.videoSurface.isValid()) {
             voteSurfaceFrameRate(game.videoSurface);
         }
     }
@@ -247,7 +247,7 @@ final class GameVideoRefresh {
 
     void syncWindowDisplayMode(float targetHz, boolean seamlessOnly) {
         DisplayFrameRatePolicy.syncWindowDisplayMode(output.getVideoWindow(), output.getVideoDisplay(),
-                targetHz, output.mayReduceRefreshRate(), seamlessOnly, game.useArr, game.prefConfig.useTextureView,
+                targetHz, output.mayReduceRefreshRate(), seamlessOnly, game.useArr, false,
                 output.isTelevision(), game.externalPresentation != null,
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && game.isInPictureInPictureMode());
     }
@@ -256,7 +256,7 @@ final class GameVideoRefresh {
         if (refreshSwitchMonitor == null) {
             refreshSwitchMonitor = new RefreshSwitchMonitor(game);
         }
-        if (game.videoSurface != null && game.videoSurface.isValid() && !game.prefConfig.useTextureView) {
+        if (game.videoSurface != null && game.videoSurface.isValid()) {
             // Re-apply the surface frame-rate vote after Vulkan/PyroWave swapchain creation binds the ANativeWindow (nightjar#168).
             voteSurfaceFrameRate(game.videoSurface);
         }
@@ -326,7 +326,7 @@ final class GameVideoRefresh {
             return false;
         }
         return DisplayFrameRatePolicy.syncsWindowDisplayModeWithVote(
-                game.useArr, game.prefConfig.useTextureView, output.isTelevision(), game.externalPresentation != null);
+                game.useArr, false, output.isTelevision(), game.externalPresentation != null);
     }
 
     private void recoverPinnedRefresh(long nowMs, Display display, Float voteHz, RefreshSwitchDiagnosis.Result settled) {
@@ -482,8 +482,7 @@ final class GameVideoRefresh {
         }
         boolean overlayVisible = (game.overlays != null && game.overlays.isPerformanceOverlayVisible())
                 || refreshHeartbeat != null;
-        boolean manualOn = game.prefConfig != null && game.prefConfig.tvDisplayCompatibility;
-        int action = game.decoderRenderer.pollCompositorKeepaliveAction(overlayVisible, manualOn);
+        int action = game.decoderRenderer.pollCompositorKeepaliveAction(overlayVisible, false);
         String event;
         while ((event = game.decoderRenderer.takeCompositorWatchEvent()) != null) {
             LimeLog.info(event);
@@ -493,7 +492,7 @@ final class GameVideoRefresh {
         } else if (action == com.limelight.binding.video.CompositorWatch.ACTION_KEEP_ON) {
             output.setAutoCompositorKeepalive(true);
         } else if (action == com.limelight.binding.video.CompositorWatch.ACTION_STOP) {
-            if (overlayVisible || manualOn) {
+            if (overlayVisible) {
                 output.clearAutoCompositorKeepalive();
             } else {
                 output.setAutoCompositorKeepalive(false);
@@ -588,7 +587,7 @@ final class GameVideoRefresh {
         return DisplayFrameRatePolicy.followsContentRate(Build.VERSION.SDK_INT,
                 game.prefConfig.contentRateFrameRate,
                 MoonBridge.hostSupportsControlMessage(MoonBridge.CONTROL_MESSAGE_CLOCK_SYNC),
-                game.useArr, game.prefConfig.vrr, game.prefConfig.useTextureView);
+                game.useArr, game.prefConfig.vrr, false);
     }
 
     // Moves the surface's frame rate vote to the rate the game presents at once that held steady,

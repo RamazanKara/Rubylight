@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use butterpollo_config::config::{Config, HDR_OPTION, HDR_REQUEST, current_name, override_allowed};
-use butterpollo_input_policy::audio_haptics::{CURVE, ENABLED, GATE, SETTINGS, STRENGTH};
+use butterpollo_input_policy::audio_haptics::{ENABLED, SETTINGS, STRENGTH};
 use butterpollo_input_policy::couch_menu::chord::{KeyChord, OpenWith, PadButtons};
 use butterpollo_media_policy::{display_policy, encoder_policy, framegen, nvidia_enhance, rtsp};
 use butterpollo_session::config_ext::ConfigExt;
@@ -21,22 +21,10 @@ fn change(config: &mut Config, key: &str, value: &str) -> Result<()> {
 #[test]
 fn audio_haptics_settings_are_checked_on_save_and_override_per_device() {
     let mut config = Config::default();
-    for (key, value) in [
-        (ENABLED, "true"),
-        (STRENGTH, "0"),
-        (STRENGTH, "200"),
-        (CURVE, "soft"),
-        (GATE, "-80"),
-        (GATE, "-10"),
-    ] {
+    for (key, value) in [(ENABLED, "true"), (STRENGTH, "0"), (STRENGTH, "200")] {
         change(&mut config, key, value).unwrap();
     }
-    for (key, value) in [
-        (ENABLED, "sometimes"),
-        (STRENGTH, "250"),
-        (CURVE, "wobbly"),
-        (GATE, "0"),
-    ] {
+    for (key, value) in [(ENABLED, "sometimes"), (STRENGTH, "250")] {
         let error = change(&mut config, key, value).unwrap_err();
         assert!(error.to_string().contains(key), "{key}={value}: {error}");
     }
@@ -212,13 +200,13 @@ fn rtx_hdr_keeps_the_display_sdr_for_an_hdr_stream_only_where_it_runs() {
 }
 
 #[test]
-fn exact_display_remapping_hdr_override_and_disabled_policy() {
-    let c = Config::parse("dd_mode_remapping={\"mixed\":[{\"requested_resolution\":\"1920x1080\",\"requested_fps\":\"59.94\",\"final_resolution\":\"2560x1440\",\"final_refresh_rate\":\"119.88\"}]}\ndd_hdr_request_override=force_off\n").unwrap();
+fn hdr_override_and_disabled_display_policy_apply() {
+    let c = Config::parse("dd_hdr_request_override=force_off\n").unwrap();
     let r =
         display_policy::display_request_rate(&c, 1920, 1080, framegen::Rate(59940), true, false)
             .unwrap();
-    assert_eq!(r.resolution, Some((2560, 1440)));
-    assert_eq!(r.refresh, Some(119880));
+    assert_eq!(r.resolution, Some((1920, 1080)));
+    assert_eq!(r.refresh, Some(59940));
     assert_eq!(r.hdr, Some(false));
     let c = Config::parse("dd_configuration_option=disabled\ndd_refresh_rate_option=manual\ndd_manual_refresh_rate=119.88\n").unwrap();
     let r =
@@ -255,7 +243,6 @@ fn virtual_display_refresh_and_hdr_request_integrate_across_policies() {
         framegen::virtual_refresh(&config),
         framegen::VirtualRefresh::Disabled
     );
-    assert_eq!(current_name("experimental_packed_444"), "packed_444");
     assert_eq!(
         current_name("frame_limiter_auto_virtual_framegen"),
         "virtual_display_refresh"

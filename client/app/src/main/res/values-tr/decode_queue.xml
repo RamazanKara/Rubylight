@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">Kod çözücü kuyruk sınırı</string>
-    <string name="summary_decode_queue_frames">Kod çözme geride kaldığında kare düşürülmeden önce arabelleğe alınan en fazla kare sayısı. Düşük değerler yavaş cihazlarda artan gecikmeyi önler; doğrudan donanım kod çözücülerce yok sayılır.</string>
-    <string name="decode_queue_frames_3">3 kare</string>
-    <string name="decode_queue_frames_5">5 kare</string>
-    <string name="decode_queue_frames_8">8 kare</string>
-    <string name="decode_queue_frames_15">15 kare</string>
-</resources>

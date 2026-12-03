@@ -4,15 +4,6 @@ import { adjust, rotations } from './rules.gen';
 
 export const settings: Setting[] = [
   {
-    key: 'audio_surround_714',
-    label: '7.1.4 surround audio',
-    description: 'Allow clients to request 7.1.4 surround audio with height channels. Height channels stay silent unless your playback device supports them.',
-    category: 'audio',
-    group: 'Sound',
-    control: { kind: 'toggle' },
-    default: true,
-  },
-  {
     key: 'pen_barrel_roll',
     label: 'Stylus barrel roll',
     description: 'Forward stylus rotation angle for pens and devices that report barrel roll. Requires Native pen and touch.',
@@ -68,17 +59,6 @@ export const settings: Setting[] = [
     group: 'Webhooks',
     control: { kind: 'text', placeholder: '[{"url": "https://…", "events": ["app.started"], "secret": "…"}]', mono: true },
     default: '[]',
-    pending: true,
-  },
-  {
-    key: 'qr_pairing',
-    label: 'QR code pairing',
-    description: 'Display a one-time QR code on Home and Devices so Nightjar can pair by scanning instead of typing a PIN.',
-    details: "Contains a single-use PIN, passphrase (expires after 3 minutes), and this PC's certificate fingerprint.",
-    category: 'general',
-    group: 'Pairing',
-    control: { kind: 'toggle' },
-    default: true,
     pending: true,
   },
   {

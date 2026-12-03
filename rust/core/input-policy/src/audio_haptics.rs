@@ -19,15 +19,11 @@ use butterpollo_config::config::{Config, parse_boolean, parse_integer};
 
 pub const ENABLED: &str = "audio_haptics";
 pub const STRENGTH: &str = "audio_haptics_strength";
-pub const CURVE: &str = "audio_haptics_curve";
-pub const GATE: &str = "audio_haptics_gate";
 /// The settings. A global or per-app save applies to the next packet; a
 /// per-device override from the client's next stream (its record is the launch's).
-pub const SETTINGS: [&str; 4] = [ENABLED, STRENGTH, CURVE, GATE];
+pub const SETTINGS: [&str; 2] = [ENABLED, STRENGTH];
 /// Strength in percent of the default mapping.
 pub const STRENGTHS: std::ops::RangeInclusive<i64> = 0..=200;
-/// The noise gate in dBFS of the low band.
-pub const GATES: std::ops::RangeInclusive<i64> = -80..=-10;
 
 /// How long the game's own haptics or rumble keep audio haptics off for that
 /// controller. Games that rumble only on hits stay with their own feel.
@@ -150,8 +146,8 @@ impl Settings {
         Ok(Self {
             enabled: config.boolean(ENABLED, default.enabled),
             strength: config.integer(STRENGTH, default.strength.into()) as u16,
-            curve: Curve::parse(config.get(CURVE, "linear")).unwrap_or_default(),
-            gate_db: config.integer(GATE, default.gate_db.into()) as i16,
+            curve: default.curve,
+            gate_db: default.gate_db,
         })
     }
 }
@@ -162,10 +158,6 @@ pub fn check(key: &str, value: &str) -> Result<()> {
         ENABLED if parse_boolean(value).is_none() => bail!("{key} must be true or false"),
         STRENGTH if !parse_integer(value).is_some_and(|v| STRENGTHS.contains(&v)) => {
             bail!("{key} must be between 0 and 200 percent")
-        }
-        CURVE if Curve::parse(value).is_none() => bail!("{key} must be linear, soft or punchy"),
-        GATE if !parse_integer(value).is_some_and(|v| GATES.contains(&v)) => {
-            bail!("{key} must be between -80 and -10 dBFS")
         }
         _ => Ok(()),
     }

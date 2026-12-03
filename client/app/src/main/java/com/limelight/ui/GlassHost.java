@@ -75,7 +75,7 @@ public class GlassHost extends FrameLayout {
     }
 
     boolean isLive() {
-        return (tier == GlassTier.LENS || tier == GlassTier.LIVE) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        return tier == GlassTier.LIVE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
     }
 
     /** The ambient the baked tier samples; {@code animate} crossfades to it. */

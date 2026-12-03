@@ -546,7 +546,6 @@ public class GameWindowRefreshModeTest {
         prefs.width = 2400;
         prefs.height = 1080;
         prefs.fps = 120;
-        prefs.tvDisplayCompatibility = true;
         android.widget.FrameLayout holder = new android.widget.FrameLayout(activity);
         StreamView view = new StreamView(activity);
         view.initializeSurface(false);
@@ -566,7 +565,8 @@ public class GameWindowRefreshModeTest {
             ReflectionHelpers.setField(activity, "videoSurface", surface);
             ReflectionHelpers.setField(activity, "surfaceCreated", true);
             vote(activity, surface);
-            activity.videoOutput.updateCompositorHeartbeat();
+            activity.videoOutput.setAutoCompositorKeepalive(true);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertNotNull("TV keepalive starts before #168 activates", activity.videoOutput.compositorHeartbeat);
             assertTrue(activity.videoOutput.compositorHeartbeat.running());
 

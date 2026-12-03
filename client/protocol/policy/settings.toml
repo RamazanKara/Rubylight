@@ -24,9 +24,8 @@ decode_queue_frames_default = 15
 quality_min_short_edges = [360, 540, 720, 1080, 1440]
 quality_min_fps = [30, 45, 60, 90, 120]
 network_grace_choices_s = [0, 15, 20, 30, 60]
-sharp_color_desktop_keys = ["prefer_yuv444", "experimental_packed_444"]
-sharp_color_android_keys = ["checkbox_yuv444", "experimental_packed_444"]
-low_latency_decoding_android_keys = ["checkbox_codec_low_latency", "checkbox_vendor_low_latency"]
+sharp_color_desktop_keys = ["prefer_yuv444"]
+sharp_color_android_keys = ["checkbox_yuv444"]
 removed_auto_bitrate_limit_android_keys = ["list_auto_bitrate_min_kbps", "list_auto_bitrate_max_kbps"]
 
 [android]
@@ -208,6 +207,365 @@ key = "link_probe"
 replacement = ""
 reason = "Pre-stream automatic link probe measured worse and was removed"
 
+[[retired]]
+platform = "desktop"
+key = "beam_race"
+replacement = ""
+reason = "Experimental PyroWave beam-racing presenter missed its default-on gate and was removed"
+
+[[retired]]
+platform = "desktop"
+key = "beam_race_margin_ms"
+replacement = ""
+reason = "Experimental PyroWave beam-racing presenter missed its default-on gate and was removed"
+
+[[retired]]
+platform = "android"
+key = "experimental_packed_444"
+replacement = "checkbox_yuv444"
+in_android_retired_set = true
+reason = "Folded into checkbox_yuv444 (Sharper colored text); saved values migrate once"
+
+[[retired]]
+platform = "android"
+key = "checkbox_receive_coalescing"
+replacement = ""
+in_android_retired_set = true
+reason = "UDP receive coalescing is always on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_tell_host_wireless"
+replacement = ""
+in_android_retired_set = true
+reason = "Wireless network hints to Rubylight hosts are always on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_tell_host_link_speed"
+replacement = ""
+in_android_retired_set = true
+reason = "Wired link speed hints to hosts are always on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_unbatched_input"
+replacement = ""
+in_android_retired_set = true
+reason = "Unbatched mouse and pen input is always on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_network_priority"
+replacement = ""
+in_android_retired_set = true
+reason = "Streaming thread and socket priority is always on"
+
+[[retired]]
+platform = "android"
+key = "list_decode_queue_frames"
+replacement = ""
+in_android_retired_set = true
+reason = "Decode queue bound uses the fixed 15-frame engine default"
+
+[[retired]]
+platform = "android"
+key = "checkbox_enable_sops"
+replacement = ""
+in_android_retired_set = true
+reason = "Legacy GeForce Experience game optimization (SOPS) switch removed"
+
+[[retired]]
+platform = "android"
+key = "checkbox_enable_post_stream_toast"
+replacement = ""
+in_android_retired_set = true
+reason = "Post-stream decode time toast superseded by the live performance overlay"
+
+[[retired]]
+platform = "android"
+key = "checkbox_drop_late_frames"
+replacement = ""
+in_android_retired_set = true
+reason = "Balanced pacing always keeps the newest frame; Smoothest video keeps every frame"
+
+[[retired]]
+platform = "android"
+key = "checkbox_host_frame_times"
+replacement = ""
+in_android_retired_set = true
+reason = "Fixed-refresh host-frame-times grid toggle removed"
+
+[[retired]]
+platform = "android"
+key = "checkbox_real_vrr"
+replacement = "checkbox_vrr"
+in_android_retired_set = true
+reason = "Real VRR is always enabled when Variable refresh rate is on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_codec_low_latency"
+replacement = ""
+in_android_retired_set = true
+reason = "Android low-latency decoder flags are automatic with corruption guard"
+
+[[retired]]
+platform = "android"
+key = "checkbox_vendor_low_latency"
+replacement = ""
+in_android_retired_set = true
+reason = "Vendor low-latency decoder keys are automatic with hang quarantine"
+
+[[retired]]
+platform = "android"
+key = "checkbox_codec_performance"
+replacement = ""
+in_android_retired_set = true
+reason = "Decoder priority and operating-rate hints are always on"
+
+[[retired]]
+platform = "android"
+key = "list_hevc_low_latency_mode"
+replacement = ""
+in_android_retired_set = true
+reason = "HEVC low-latency Amlogic handling is automatic"
+
+[[retired]]
+platform = "android"
+key = "checkbox_disable_hevc_low_latency"
+replacement = ""
+in_android_retired_set = true
+reason = "HEVC low-latency Amlogic handling is automatic"
+
+[[retired]]
+platform = "android"
+key = "checkbox_submit_hint"
+replacement = ""
+in_android_retired_set = true
+reason = "Receive and input thread performance hints follow phone performance hints automatically"
+
+[[retired]]
+platform = "android"
+key = "checkbox_codec_direct"
+replacement = ""
+in_android_retired_set = true
+reason = "Direct decoder input buffer submission is always on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_receive_decode_priority"
+replacement = ""
+in_android_retired_set = true
+reason = "Receive thread decoder priority is always on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_display_queue_recovery"
+replacement = ""
+in_android_retired_set = true
+reason = "Display queue recovery watch is always on"
+
+[[retired]]
+platform = "android"
+key = "checkbox_covering_decoder_size"
+replacement = ""
+in_android_retired_set = true
+reason = "Foldable covering decoder pre-sizing switch removed"
+
+[[retired]]
+platform = "android"
+key = "checkbox_arr_fixed_timing"
+replacement = ""
+in_android_retired_set = true
+reason = "Android 16 ARR fixed-timing diagnostic switch removed"
+
+[[retired]]
+platform = "android"
+key = "checkbox_texture_view"
+replacement = ""
+in_android_retired_set = true
+reason = "Legacy TextureView video surface fallback removed; SurfaceView is always used"
+
+[[retired]]
+platform = "android"
+key = "checkbox_gpu_max_clocks"
+replacement = ""
+in_android_retired_set = true
+reason = "Adreno max-clocks PyroWave override removed"
+
+[[retired]]
+platform = "android"
+key = "checkbox_tv_display_compatibility"
+replacement = ""
+in_android_retired_set = true
+reason = "TV compositor keepalive is handled automatically by CompositorWatch"
+
+[[retired]]
+platform = "android"
+key = "receive_decode_priority_default_on"
+replacement = ""
+in_android_retired_set = true
+reason = "Migration marker for retired checkbox_receive_decode_priority"
+
+[[retired]]
+platform = "android"
+key = "submit_hint_default_on"
+replacement = ""
+in_android_retired_set = true
+reason = "Migration marker for retired checkbox_submit_hint"
+
+[[retired]]
+platform = "android"
+key = "codec_low_latency_corruption_off"
+replacement = ""
+in_android_retired_set = true
+reason = "Migration marker for retired checkbox_codec_low_latency"
+
+[[retired]]
+platform = "desktop"
+key = "experimental_packed_444"
+replacement = "prefer_yuv444"
+reason = "Folded into prefer_yuv444 (Sharper colored text); saved values migrate once"
+
+[[retired]]
+platform = "desktop"
+key = "receive_coalescing"
+replacement = ""
+reason = "UDP receive coalescing is always on"
+
+[[retired]]
+platform = "desktop"
+key = "tell_host_wireless"
+replacement = ""
+reason = "Wireless network hints to Rubylight hosts are always on"
+
+[[retired]]
+platform = "desktop"
+key = "tell_host_link_speed"
+replacement = ""
+reason = "Wired link speed hints to hosts are always on"
+
+[[retired]]
+platform = "desktop"
+key = "unbatched_input"
+replacement = ""
+reason = "Unbatched mouse and pen input is always on"
+
+[[retired]]
+platform = "desktop"
+key = "network_priority"
+replacement = ""
+reason = "Streaming thread and socket priority is always on"
+
+[[retired]]
+platform = "desktop"
+key = "decode_queue_frames"
+replacement = ""
+reason = "Decode queue bound uses the fixed 15-frame engine default"
+
+[[retired]]
+platform = "desktop"
+key = "sops"
+replacement = ""
+reason = "Legacy GeForce Experience game optimization (SOPS) switch removed"
+
+[[retired]]
+platform = "desktop"
+key = "post_stream_decode_time"
+replacement = ""
+reason = "Post-stream decode time notice superseded by the live performance overlay"
+
+[[retired]]
+platform = "desktop"
+key = "drop_late_frames"
+replacement = ""
+reason = "Balanced pacing always keeps the newest frame; Smoothest video keeps every frame"
+
+[[retired]]
+platform = "desktop"
+key = "host_frame_times"
+replacement = ""
+reason = "Fixed-refresh host-frame-times grid toggle removed"
+
+[[retired]]
+platform = "desktop"
+key = "present_at_host_times"
+replacement = "vrr"
+reason = "Real VRR is always enabled when Variable refresh rate is on"
+
+[[retired]]
+platform = "desktop"
+key = "vrr_tear_free"
+replacement = "vrr"
+reason = "Tear-free VRR pacing is always enabled when Variable refresh rate is on"
+
+[[retired]]
+platform = "desktop"
+key = "vrr_wait"
+replacement = ""
+reason = "Tear-free VRR wait strategy uses Automatic"
+
+[[retired]]
+platform = "desktop"
+key = "early_decode"
+replacement = ""
+reason = "PyroWave early-decode experiment switch removed; NIGHTJAR_EARLY_DECODE env override remains for benchmarking"
+
+[[retired]]
+platform = "desktop"
+key = "vulkan_video_first"
+replacement = ""
+reason = "Linux Vulkan Video order debug switch removed; NIGHTJAR_VULKAN_VIDEO_GPU_FIRST env override remains"
+
+[[retired]]
+platform = "desktop"
+key = "vulkan_rfi"
+replacement = ""
+reason = "Vulkan Video RFI debug switch removed; NIGHTJAR_VULKAN_RFI env override remains"
+
+[[retired]]
+platform = "desktop"
+key = "videotoolbox_rfi"
+replacement = ""
+reason = "VideoToolbox RFI debug switch removed; NIGHTJAR_VIDEOTOOLBOX_RFI env override remains"
+
+[[retired]]
+platform = "desktop"
+key = "video_planes"
+replacement = ""
+reason = "Linux KMS hardware video planes are always enabled under KMS output"
+
+[[retired]]
+platform = "desktop"
+key = "high_performance_gpu_power"
+replacement = ""
+reason = "Linux AMD GPU high-performance power hold debug toggle removed"
+
+[[retired]]
+platform = "desktop"
+key = "auto_reconnect_default_on"
+replacement = "settings_version"
+reason = "Replaced by single settings_version schema marker"
+
+[[retired]]
+platform = "desktop"
+key = "real_vrr_default_on"
+replacement = ""
+reason = "Obsolete after retiring present_at_host_times"
+
+[[retired]]
+platform = "desktop"
+key = "kept_settings_checked"
+replacement = ""
+reason = "Legacy pre-4.1.1 one-time dialog removed"
+
+[[retired]]
+platform = "desktop"
+key = "ui_zoom_auto_migrated"
+replacement = "settings_version"
+reason = "Replaced by single settings_version schema marker"
+
 [[renamed]]
 platform = "android"
 old = "checkbox_auto_bitrate"
@@ -299,12 +657,6 @@ name = "STRETCH_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_stretch_video"
-
-[[android_const]]
-name = "SOPS_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_enable_sops"
 
 [[android_const]]
 name = "DISABLE_TOASTS_PREF_STRING"
@@ -607,18 +959,6 @@ type = "String"
 value = "list_network_grace"
 
 [[android_const]]
-name = "TELL_HOST_WIRELESS_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_tell_host_wireless"
-
-[[android_const]]
-name = "TELL_HOST_LINK_SPEED_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_tell_host_link_speed"
-
-[[android_const]]
 name = "FEC_CHOICE_PREF_STRING"
 vis = "package"
 type = "String"
@@ -901,12 +1241,6 @@ type = "String"
 value = "checkbox_native_touchpad"
 
 [[android_const]]
-name = "LATENCY_TOAST_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_enable_post_stream_toast"
-
-[[android_const]]
 name = "RETIRED_RUST_ENGINE_PREF_STRING"
 vis = "package"
 type = "String"
@@ -947,12 +1281,6 @@ name = "RETIRED_CHIPSET_TUNING_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_experimental_chipset_tuning"
-
-[[android_const]]
-name = "TV_DISPLAY_COMPATIBILITY_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_tv_display_compatibility"
 
 [[android_const]]
 name = "FRAME_PACING_PREF_STRING"
@@ -1039,30 +1367,6 @@ type = "String"
 value = "checkbox_report_device_battery"
 
 [[android_const]]
-name = "CODEC_LOW_LATENCY_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_codec_low_latency"
-
-[[android_const]]
-name = "VENDOR_LOW_LATENCY_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_vendor_low_latency"
-
-[[android_const]]
-name = "DISABLE_HEVC_LOW_LATENCY_PREF_STRING"
-vis = "public"
-type = "String"
-value = "checkbox_disable_hevc_low_latency"
-
-[[android_const]]
-name = "HEVC_LOW_LATENCY_MODE_PREF_STRING"
-vis = "public"
-type = "String"
-value = "list_hevc_low_latency_mode"
-
-[[android_const]]
 name = "HEVC_LOW_LATENCY_AUTO"
 vis = "public"
 type = "int"
@@ -1081,34 +1385,10 @@ type = "int"
 value = 2
 
 [[android_const]]
-name = "CODEC_PERFORMANCE_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_codec_performance"
-
-[[android_const]]
 name = "PHONE_PERFORMANCE_HINTS_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_phone_performance_hints"
-
-[[android_const]]
-name = "GPU_MAX_CLOCKS_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_gpu_max_clocks"
-
-[[android_const]]
-name = "DEFAULT_GPU_MAX_CLOCKS"
-vis = "package"
-type = "boolean"
-value = false
-
-[[android_const]]
-name = "DROP_LATE_FRAMES_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_drop_late_frames"
 
 [[android_const]]
 name = "FRACTIONAL_VSYNC_PREF_STRING"
@@ -1123,58 +1403,10 @@ type = "boolean"
 value = false
 
 [[android_const]]
-name = "DISPLAY_QUEUE_RECOVERY_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_display_queue_recovery"
-
-[[android_const]]
-name = "TEXTURE_VIEW_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_texture_view"
-
-[[android_const]]
-name = "UNBATCHED_INPUT_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_unbatched_input"
-
-[[android_const]]
-name = "NETWORK_PRIORITY_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_network_priority"
-
-[[android_const]]
-name = "SUBMIT_HINT_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_submit_hint"
-
-[[android_const]]
-name = "COVERING_DECODER_SIZE_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_covering_decoder_size"
-
-[[android_const]]
 name = "RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_pyrowave_preacquire"
-
-[[android_const]]
-name = "CODEC_DIRECT_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_codec_direct"
-
-[[android_const]]
-name = "RECEIVE_DECODE_PRIORITY_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_receive_decode_priority"
 
 [[android_const]]
 name = "CLIENT_ROAMING_PREF_STRING"
@@ -1189,22 +1421,10 @@ type = "String"
 value = "checkbox_roaming_metered"
 
 [[android_const]]
-name = "RECEIVE_COALESCING_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_receive_coalescing"
-
-[[android_const]]
 name = "JUMBO_FRAMES_PREF_STRING"
 vis = "package"
 type = "String"
 value = "jumbo_frames"
-
-[[android_const]]
-name = "DECODE_QUEUE_FRAMES_PREF_STRING"
-vis = "package"
-type = "String"
-value = "list_decode_queue_frames"
 
 [[android_const]]
 name = "DEFAULT_DECODE_QUEUE_FRAMES"
@@ -1249,28 +1469,10 @@ type = "String"
 value = "checkbox_vrr"
 
 [[android_const]]
-name = "HOST_FRAME_TIMES_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_host_frame_times"
-
-[[android_const]]
-name = "REAL_VRR_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_real_vrr"
-
-[[android_const]]
 name = "CONTENT_RATE_FRAME_RATE_PREF_STRING"
 vis = "package"
 type = "String"
 value = "checkbox_content_rate_frame_rate"
-
-[[android_const]]
-name = "ARR_FIXED_TIMING_PREF_STRING"
-vis = "package"
-type = "String"
-value = "checkbox_arr_fixed_timing"
 
 [[android_const]]
 name = "UPSCALING_PREF_STRING"
@@ -1319,12 +1521,6 @@ name = "DEFAULT_STRETCH"
 vis = "package"
 type = "boolean"
 value = false
-
-[[android_const]]
-name = "DEFAULT_SOPS"
-vis = "package"
-type = "boolean"
-value = true
 
 [[android_const]]
 name = "DEFAULT_DISABLE_TOASTS"
@@ -1561,12 +1757,6 @@ type = "String"
 value = "2"
 
 [[android_const]]
-name = "DEFAULT_LATENCY_TOAST"
-vis = "package"
-type = "boolean"
-value = false
-
-[[android_const]]
 name = "DEFAULT_FRAME_PACING"
 vis = "package"
 type = "String"
@@ -1697,24 +1887,6 @@ name = "AUTO_RECONNECT_DEFAULT_ON_PREF_STRING"
 vis = "package"
 type = "String"
 value = "auto_reconnect_default_on"
-
-[[android_const]]
-name = "RECEIVE_DECODE_PRIORITY_DEFAULT_ON_PREF_STRING"
-vis = "package"
-type = "String"
-value = "receive_decode_priority_default_on"
-
-[[android_const]]
-name = "SUBMIT_HINT_DEFAULT_ON_PREF_STRING"
-vis = "package"
-type = "String"
-value = "submit_hint_default_on"
-
-[[android_const]]
-name = "CODEC_LOW_LATENCY_CORRUPTION_OFF_PREF_STRING"
-vis = "package"
-type = "String"
-value = "codec_low_latency_corruption_off"
 
 [[android_const]]
 name = "OVERLAY_MODE_PREF_STRING"
@@ -1897,7 +2069,7 @@ kind = "action"
 scope = "layer"
 desktop_key = "prefer_yuv444"
 picker = { array = "@array/sharp_color_names", default_index = 0 }
-advice = "Off by default. On streams full color detail (4:4:4) so colored text and thin lines stay crisp: native 4:4:4 where this device decodes it and the PC encodes it, else packed full chroma where both offer it (HEVC or AV1), else neither, and the app says once per PC why not. With PyroWave it asks for PyroWave 4:4:4 where the PC and this device offer it. HDR keeps priority: packed full chroma runs with HDR only where both sides have a 10-bit packed mode. Stored as `checkbox_yuv444` and `experimental_packed_444`, both written; either one on from an older version reads as Automatic. The decision is nightjar-core's, the same as desktop Nightjar's."
+advice = "Off by default. On streams full color detail (4:4:4) so colored text and thin lines stay crisp: native 4:4:4 where this device decodes it and the PC encodes it, else packed full chroma where both offer it (HEVC or AV1), else neither, and the app says once per PC why not. With PyroWave it asks for PyroWave 4:4:4 where the PC and this device offer it. HDR keeps priority: packed full chroma runs with HDR only where both sides have a 10-bit packed mode. Stored as `checkbox_yuv444`; older `experimental_packed_444` values migrate automatically. The decision is nightjar-core's, the same as desktop Nightjar's."
 
 [[android_setting]]
 key = "checkbox_enable_sdr_10bit"
@@ -2002,11 +2174,11 @@ advice = "Automatic uses landscape on phones and any orientation on tablets, squ
 key = "checkbox_vrr"
 category = "category_display_main"
 tier = "main"
-kind = "list"
-xml_default = "off"
+kind = "bool"
+xml_default = "false"
 scope = "layer"
 desktop_key = "vrr"
-advice = "Off by default. On and Fastest enable Android's automatic ARR policy on a screen that has ARR (Android 16), or run the stream at the screen's highest refresh rate on any other screen (a lower seamless multiple of the game's rate where the highest would judder and the host sends frame times, `vrrContentVote`), where each frame still waits for the next refresh; both override pacing to Lowest latency and disable the lower refresh rate; hosts that support VRR are asked for it too. On (Real VRR) shows each frame at its host timestamp plus a steady delay, so the screen refreshes in step with the game rather than the network: the delay covers the frames that arrive together, a frame later than that is shown when it is ready, and the frames behind a late one keep the game's spacing. It adds that delay (about 1 to 4 ms in desktop Nightjar's measurements); choose Fastest, which shows each frame the moment it arrives, for the lowest latency. With On, hosts that announce clock sync (Rubylight) add the host-to-present latency to the performance overlay; PyroWave streams follow the choice too. Offered from Android 6; before it, it is hidden and reads as Off, here and in PC, game and profile settings, and the saved choice is kept. Stored as `checkbox_vrr` (On for On and Fastest) and `checkbox_real_vrr` (Real VRR: On for On, Off for Fastest, on by default; Off keeps it); a PC, game or profile value sets both. Desktop Nightjar's Variable refresh rate (`vrr` and `present_at_host_times`) is the same setting."
+advice = "Off by default. On enables Android's automatic ARR policy with Real VRR on a screen that has ARR (Android 16), or runs the stream at the screen's highest refresh rate on any other screen (a lower seamless multiple of the game's rate where the highest would judder and the host sends frame times, `vrrContentVote`); overrides pacing to Lowest latency and disables the lower refresh rate; hosts that support VRR are asked for it too. Real VRR shows each frame at its host timestamp plus a steady delay so the screen refreshes in step with the game rather than the network. Hosts that announce clock sync (Rubylight) add host-to-present latency to the performance overlay; PyroWave streams follow the choice too. Offered from Android 6; before it, hidden and reads as Off. Desktop Nightjar's Variable refresh rate (`vrr`) is the same setting."
 
 [[android_setting]]
 key = "frame_pacing"
@@ -2017,7 +2189,7 @@ xml_default = "latency"
 scope = "layer"
 desktop_key = "frame_pacing"
 shown_while = { parent = "checkbox_vrr", on = false }
-advice = "Lowest latency by default; a main row of Display & image. Lowest latency for response; Balanced for cadence, with only the newest frame at each refresh, or Balanced, keep every frame, which shows each frame in turn and can add delay; Balanced with FPS limit to cap pacing; Smoothest video to retain frames at the cost of delay; PC's frame times for even motion on a fixed refresh when the network or decoder adds jitter: each MediaCodec frame is released at its host timestamp plus a delay learned from recent frames, on the screen's vsync grid, which adds that delay (usually a few milliseconds). Hosts that announce clock sync (Rubylight) add the host-to-present latency to the performance overlay; PyroWave streams are not affected. Stored as before in `frame_pacing` (its four pacings), `checkbox_drop_late_frames` and `checkbox_host_frame_times`. With a PC that takes phase-lock reports (Rubylight), frames are timed to the screen (the overlay's and problem report's “Timed to your screen”) except with Balanced on the vsync queue, an upscaler, Render through Vulkan, Frame Warp or an adaptive refresh screen; with other PCs Balanced at the screen's top rate waits on the vsync queue, which dropped 5.7% of frames at 120 fps on 120 Hz. With Render through Vulkan or Frame Warp the PC's frame times and keeping every frame are not used, nor the PC's frame times with PyroWave, and the row says so. Hidden while Variable refresh rate is on."
+advice = "Lowest latency by default; a main row of Display & image. Lowest latency for response; Balanced for cadence, showing only the newest frame at each refresh; Balanced with FPS limit to cap pacing; Smoothest video to retain frames at the cost of delay. With a PC that takes phase-lock reports (Rubylight), frames are timed to the screen (the overlay's and problem report's “Timed to your screen”) except with Balanced on the vsync queue, an upscaler, Render through Vulkan, Frame Warp or an adaptive refresh screen. Hidden while Variable refresh rate is on."
 
 [[android_setting]]
 key = "more_display"
@@ -2046,16 +2218,6 @@ xml_default = "off"
 scope = "global"
 shown_while = { parent = "checkbox_vrr", on = false }
 advice = "Off by default. Off, On or On, matched to the game, stored as before in `checkbox_reduce_refresh_rate` and `checkbox_content_rate_frame_rate`. On allows a lower screen refresh for power savings. Matched to the game: on a screen with several refresh modes, once the game's frame rate has held steady for two seconds, Android is told that rate and may move the screen to a mode that divides it evenly, for example 60 Hz for a 60 fps game in a 120 fps stream. Only seamless changes are requested (Android 11 or newer), at most one every two seconds. It needs a host that announces clock sync (Rubylight); with another host, a TextureView or PyroWave it works as On. Hidden while Variable refresh rate is on."
-
-[[android_setting]]
-key = "checkbox_arr_fixed_timing"
-category = "category_display_refresh"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-shown_while = { parent = "checkbox_vrr", on = false }
-advice = "Off by default. Shown on an Android 16 screen with adaptive refresh (ARR) while Variable refresh rate is off. On: phase-lock reports, the PC's-frame-times vsync grid and the display queue take-back run as on a fixed refresh. An ARR panel presents at any multiple of its tearing-effect signal after its minimum frame interval (AOSP), so its refresh is a fixed grid at the top rate only where that signal runs at the top rate. Off until a measurement on an ARR phone shows it helps; Android only, as desktop has no ARR."
 
 [[android_setting]]
 key = "upscaling_mode"
@@ -3084,16 +3246,6 @@ desktop_key = "network_grace_ms"
 advice = "Off by default: the stream ends after 10 seconds without contact. 15, 20, 30 or 60 seconds keeps it open through a Wi-Fi roam, a short dropout or a VPN moving between Wi-Fi and mobile data; the picture freezes until the network returns. Longer waits only help if the host waits too, so raise its own client timeout. When the wait runs out the stream ends with a message saying so, and Auto-reconnect, if on, then reconnects. See [network drops](video-and-latency.md#network-drops)."
 
 [[android_setting]]
-key = "checkbox_receive_coalescing"
-category = "category_streaming_connection"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-desktop_key = "receive_coalescing"
-advice = "On by default. The network stack hands over several video packets in one read (UDP GRO), which saves work at high bitrates. Turn it off if the picture turns blocky or black at some bitrates, which a network adapter that merges packets wrongly can cause. Applies to the next stream."
-
-[[android_setting]]
 key = "jumbo_frames"
 category = "category_streaming_connection"
 tier = "more"
@@ -3153,16 +3305,6 @@ kind = "bool"
 xml_default = "false"
 scope = "global"
 advice = "Enable to keep a small video window when leaving the app. Input and overlay are hidden there; requires device support."
-
-[[android_setting]]
-key = "checkbox_covering_decoder_size"
-category = "category_streaming"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-shown_only = "on a device that folds, or with Orientation set to Rotate with device"
-advice = "Off by default, under Streaming's More rows, after Dual screen. Sizes the decoder up front for the largest picture a fold or turn can bring, to save the decoder restart and key frame on the first one. On foldables whose two screens are separate displays it changes nothing."
 
 [[android_setting]]
 key = "checkbox_input_only_any_host"
@@ -3348,58 +3490,6 @@ desktop_key = "reduce_motion"
 advice = "Follow system reduces motion when Android's animation scale is 0 or animators are off. Reduce always swaps the focus zoom and sheet slide for a plain ring; Full always animates. Applies immediately and stays separate from stream profiles."
 
 [[android_setting]]
-key = "low_latency_decoding"
-category = "category_advanced_settings"
-tier = "main"
-kind = "bool"
-scope = "global"
-advice = "Leave on. Sets Android low-latency mode and Chipset low-latency mode together; turn off only to test a decoding problem. Performance hints stay independent below. The individual decoder flags are behind Customize; the row says when one is off."
-
-[[android_setting]]
-key = "low_latency_customize"
-category = "category_advanced_settings"
-tier = "main"
-kind = "action"
-scope = "global"
-advice = "Opens or closes the individual decoder flags under Low-latency decoding: Android low-latency mode, Chipset low-latency mode, Decoder performance hints and HEVC low-latency flags. Settings search finds them while it is closed."
-
-[[android_setting]]
-key = "checkbox_codec_low_latency"
-category = "category_advanced_settings"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-advice = "Leave on for supported Android 11+ decoders. Disable when comparing a decoder freeze or artifact."
-
-[[android_setting]]
-key = "checkbox_vendor_low_latency"
-category = "category_advanced_settings"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-advice = "Leave on for supported chipset decoder keys. Disable to isolate vendor-specific instability."
-
-[[android_setting]]
-key = "checkbox_codec_performance"
-category = "category_advanced_settings"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-advice = "Leave on for decoder priority/rate hints. Disable to compare heat or battery use."
-
-[[android_setting]]
-key = "list_hevc_low_latency_mode"
-category = "category_advanced_settings"
-tier = "more"
-kind = "list"
-xml_default = "auto"
-scope = "global"
-advice = "Auto by default: every HEVC decoder gets the Android and vendor low-latency flags except non-Fire-TV Codec2 Amlogic decoders (`c2.amlogic`), where Auto omits those flags and disables HEVC reference-frame invalidation (notifying once on stream start) to avoid ~1 FPS display stalls; Fire TV and older `omx.amlogic` decoders keep the flags. On forces the flags on `c2.amlogic` decoders too (and restores HEVC RFI outside Fire TV), with a warning in the log. Off omits them on any device and disables HEVC reference-frame invalidation; choose Off if HEVC video stutters or freezes. H.264, AV1 and decoder performance hints keep their own settings. Off is stored in the older switch's key `checkbox_disable_hevc_low_latency` as true, so older saved values and profiles keep their meaning; this key only tells Auto from On. Applies to the next stream and decoder benchmark; changing it invalidates previous benchmark results."
-
-[[android_setting]]
 key = "checkbox_phone_performance_hints"
 category = "category_advanced_settings"
 tier = "main"
@@ -3417,24 +3507,6 @@ scope = "global"
 advice = "Import and select a compatible Adreno or Mali (MediaTek) Vulkan driver for PyroWave and Vulkan video rendering. Shown on arm64 Adreno and Mali devices only. The system driver remains the default; changes apply to the next stream."
 
 [[android_setting]]
-key = "checkbox_gpu_max_clocks"
-category = "category_advanced_compatibility"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-advice = "Off by default. Optionally request higher Adreno GPU clocks during PyroWave streaming to reduce decode time; this can increase power use and heat. Thermal protection remains active. Installs that already stored a choice keep it. Shown on Adreno devices only."
-
-[[android_setting]]
-key = "checkbox_texture_view"
-category = "category_advanced_compatibility"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-advice = "Try for black or flickering video or misplaced output. Adds composition work and is disabled for HDR, 10-bit SDR color and PyroWave."
-
-[[android_setting]]
 key = "checkbox_vulkan_render"
 category = "category_advanced_compatibility"
 tier = "more"
@@ -3450,46 +3522,6 @@ tier = "main"
 kind = "action"
 scope = "global"
 advice = "Shows or hides the Advanced rows that are not main: compatibility and More options. Settings search and links find them while it is closed."
-
-[[android_setting]]
-key = "checkbox_display_queue_recovery"
-category = "category_advanced_compatibility"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-shown_while = { parent = "checkbox_vrr", on = false }
-advice = "On by default; in Advanced, Compatibility. With Lowest latency or Balanced pacing on a fixed refresh, where the device reports when frames are shown: when the screen keeps frames waiting a whole refresh longer than the stream's own level for 3 s, one frame is skipped and the wait is checked after; skips that change nothing turn it off for the stream. The log's `Display queue:` lines show each step. Turn it off to compare a stray skip against the added wait. Hidden with the other pacings, Frame pacing's PC's frame times (frames are scheduled then and nothing is skipped) and Variable refresh rate. Where it does nothing its line says why: an adaptive refresh screen without Fixed timing on adaptive screens, Render through Vulkan, Frame Warp or an upscaler. Android only: desktop has no compositor display queue."
-
-[[android_setting]]
-key = "checkbox_enable_sops"
-category = "category_advanced_compatibility"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-desktop_key = "sops"
-advice = "Leave on. Tells the PC whether it may optimize a game's settings for this stream. Rubylight only passes the choice on to commands you run on the PC, as SUNSHINE_CLIENT_ENABLE_SOPS; other hosts may change the game's settings themselves."
-
-[[android_setting]]
-key = "checkbox_tv_display_compatibility"
-category = "category_advanced_compatibility"
-tier = "more"
-kind = "bool"
-xml_default = "@bool/default_tv_display_compatibility"
-scope = "global"
-shown_only = "on a TV (Android TV), elsewhere with Show debug settings"
-advice = "Off by default on every device (including Android TV), titled TV compositor compatibility. During a stream, Nightjar's `CompositorWatch` (`video_queue/compositor_watch.rs`) watches decoder release timestamps and `MediaCodec.OnFrameRenderedListener` callbacks automatically: if callbacks drop below 15% for 3 s, it probes the compositor keepalive and locks it on for the rest of the stream when callbacks recover (observed on a TCL Smart TV Pro MT9689, recovering from 0% to 97.72% `rendered` callbacks and eliminating HWC `OSD display queue` jank warnings); if callbacks remain live while steady decoder releases suffer >=20% post-handoff render judder for 4 s, it first sends a 500 ms one-shot pulse and promotes to locked keepalive if judder persists or relapses. When active (automatically or via this switch), on Android 10+ (API 29+) `SurfaceView` streams it attaches an invisible `1x1` transparent child `SurfaceControl` (`PixelFormat.RGBA_8888`, `PorterDuff.Mode.CLEAR`, ticked once a second at `1000 ms` on a background `HandlerThread` — no visible dot and no UI/`RenderThread` work); older Android or `TextureView` falls back to an imperceptible `1x1` physical-pixel `View` alternating `#02010101` / `#03010101`. Turning this switch on forces the keepalive on from the first frame for TVs whose picture freezes, flashes or restarts right away before automatic detection fires. Listed on TVs and elsewhere with Show debug settings (or while on). Stops while paused, in picture-in-picture, in input-only mode, and when the stream ends; on an external display it targets that display's video surface."
-
-[[android_setting]]
-key = "list_decode_queue_frames"
-category = "category_advanced_compatibility"
-tier = "more"
-kind = "list"
-xml_default = "15"
-scope = "global"
-desktop_key = "decode_queue_frames"
-advice = "15 frames by default, the bound it had before it was a setting; in Advanced, Compatibility. How many complete frames may wait for a decoder that falls behind before they are dropped and the PC is asked for a key frame. Fewer frames keep delay from building up on a slow decoder, at the cost of more frequent stutters while the key frame arrives. Both streaming engines use it, but only with a decoder that queues frames: most hardware decoders take each frame directly and have no queue, so the choice does nothing for them. Leave it at 15 unless the picture lags further and further behind on a slow device. Desktop Nightjar has the same setting. Applies to the next stream."
 
 [[android_setting]]
 key = "game_info_steamgriddb"
@@ -3527,69 +3559,12 @@ desktop_key = "error_correction"
 advice = "PC's setting by default: the PC adds the recovery data its own settings call for. Automatic asks it to follow the losses this device reports; 10, 20, 30 or 50 % fixes the share. Rubylight PCs and Sunshine-based PCs that accept it take this choice; other PCs use their own setting either way."
 
 [[android_setting]]
-key = "checkbox_tell_host_wireless"
-category = "category_debug"
-tier = "main"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-desktop_key = "tell_host_wireless"
-advice = "On by default. Tells a Rubylight PC when this device streams over Wi-Fi and how fast its wired port is, so it paces the stream for them from the start, and never sends faster than the port can take. Other PCs are not told. Stored as `checkbox_tell_host_wireless` and `checkbox_tell_host_link_speed`, written together."
-
-[[android_setting]]
-key = "checkbox_network_priority"
-category = "category_debug"
-tier = "main"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-desktop_key = "network_priority"
-advice = "Enable to compare scheduling under load. Requests streaming thread priority on this device."
-
-[[android_setting]]
-key = "checkbox_unbatched_input"
-category = "category_debug"
-tier = "main"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-desktop_key = "unbatched_input"
-advice = "Enable to bypass display-rate input batching. High-rate input can increase CPU and network load."
-
-[[android_setting]]
 key = "more_debug"
 category = "category_more_debug"
 tier = "main"
 kind = "action"
 scope = "global"
 advice = "Shows or hides the Debug rows that are not main: the decoder switches and Diagnostics. Settings search and links find them while it is closed."
-
-[[android_setting]]
-key = "checkbox_submit_hint"
-category = "category_debug_decoder"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-advice = "On by default, under Debug's More rows. Also reports the threads that hand frames to the decoder (the receive thread and the input worker) to Android's performance hints. On a TCL Smart TV Pro (MediaTek MT9689) it lowered receive to release by about 1 ms at the median and 4 to 6 ms at the 95th percentile; on a Retroid Pocket 6 it made no measurable difference. Turn it off to compare."
-
-[[android_setting]]
-key = "checkbox_codec_direct"
-category = "category_debug_decoder"
-tier = "more"
-kind = "bool"
-xml_default = "@bool/default_codec_direct"
-scope = "global"
-advice = "On by default, under Debug's More rows. H.264, HEVC and AV1 frames go into the decoder's buffer in place, one copy fewer. Turn it off if video stops or shows errors on this device."
-
-[[android_setting]]
-key = "checkbox_receive_decode_priority"
-category = "category_debug_decoder"
-tier = "more"
-kind = "bool"
-xml_default = "true"
-scope = "global"
-advice = "On by default, under Debug's More rows. With Prioritize stream traffic on and frames going to the decoder directly, gives the receive thread the decoder's priority. Measured on the Retroid Pocket 6 with all CPUs loaded, the p95 receive-to-release averaged 3.38 ms On against 3.54 ms Off over four legs each (the legs overlapped), with the median unchanged and idle no different; turn it off to compare."
 
 [[android_setting]]
 key = "checkbox_show_gyro_diagnostics"
@@ -3607,16 +3582,6 @@ tier = "more"
 kind = "action"
 scope = "global"
 advice = "Opens a saved PC's PyroWave pace calibration on that PC's settings, where it is measured: the fastest pace at which the PC's PyroWave frames arrive whole. Shown while a paired PC can measure it or has one saved; with several it asks which one first. Stores nothing here."
-
-[[android_setting]]
-key = "checkbox_enable_post_stream_toast"
-category = "category_debug_diagnostics"
-tier = "more"
-kind = "bool"
-xml_default = "false"
-scope = "global"
-desktop_key = "post_stream_decode_time"
-advice = "Enable to see the average decode time after a session ends; it is not end-to-end latency."
 
 [[android_setting]]
 key = "latency_benchmark"
@@ -3643,6 +3608,13 @@ scope = "global"
 advice = "Open to create, rename, duplicate or delete named profiles (sets of stream values such as Home 4K120 or Hotel), pick the profile in use, and optionally let the network pick one when a stream starts. A profile sets only the values chosen in it. See [named profiles](#named-profiles-and-game-settings)."
 
 # ---------- Desktop Settings struct fields (client/protocol/desktop-config) ----------
+
+[[desktop_setting]]
+key = "settings_version"
+rust_type = "u32"
+default_expr = "1"
+scope = "migration"
+override_allowed = false
 
 [[desktop_setting]]
 key = "width"
@@ -3689,27 +3661,6 @@ default_expr = "nightjar_policy::choices::LowerBitrate::Off"
 scope = "layer"
 override_allowed = true
 android_key = "lower_bitrate"
-
-[[desktop_setting]]
-key = "retired_busy_bitrate"
-rust_type = "Option<bool>"
-default_expr = "None"
-scope = "retired"
-override_allowed = false
-
-[[desktop_setting]]
-key = "retired_lost_bitrate"
-rust_type = "Option<bool>"
-default_expr = "None"
-scope = "retired"
-override_allowed = false
-
-[[desktop_setting]]
-key = "retired_keep_bitrate"
-rust_type = "Option<bool>"
-default_expr = "None"
-scope = "retired"
-override_allowed = false
 
 [[desktop_setting]]
 key = "adaptive_quality"
@@ -3765,13 +3716,6 @@ default_expr = "nightjar_policy::video_codec::hdr::HdrFormatChoice::Auto"
 scope = "layer"
 override_allowed = true
 android_key = "list_hdr_format"
-
-[[desktop_setting]]
-key = "experimental_packed_444"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
 
 [[desktop_setting]]
 key = "prefer_yuv444"
@@ -3867,27 +3811,6 @@ override_allowed = true
 android_key = "checkbox_vrr"
 
 [[desktop_setting]]
-key = "present_at_host_times"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "vrr_tear_free"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "vrr_wait"
-rust_type = "VrrWait"
-default_expr = "VrrWait::Automatic"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
 key = "vsync"
 rust_type = "bool"
 default_expr = "true"
@@ -3901,20 +3824,6 @@ default_expr = "FramePacing::Latency"
 scope = "layer"
 override_allowed = true
 android_key = "frame_pacing"
-
-[[desktop_setting]]
-key = "drop_late_frames"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "host_frame_times"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
 
 [[desktop_setting]]
 key = "fractional_vsync"
@@ -4189,27 +4098,6 @@ scope = "layer"
 override_allowed = true
 
 [[desktop_setting]]
-key = "early_decode"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "beam_race"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "beam_race_margin_ms"
-rust_type = "u32"
-default_expr = "0"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
 key = "pyrowave_decoder"
 rust_type = "PyroWaveDecoder"
 default_expr = "PyroWaveDecoder::default()"
@@ -4234,20 +4122,6 @@ override_allowed = false
 key = "display_output"
 rust_type = "DisplayOutput"
 default_expr = "DisplayOutput::Automatic"
-scope = "global"
-override_allowed = false
-
-[[desktop_setting]]
-key = "video_planes"
-rust_type = "bool"
-default_expr = "true"
-scope = "global"
-override_allowed = false
-
-[[desktop_setting]]
-key = "high_performance_gpu_power"
-rust_type = "bool"
-default_expr = "false"
 scope = "global"
 override_allowed = false
 
@@ -4337,14 +4211,6 @@ scope = "layer"
 override_allowed = true
 
 [[desktop_setting]]
-key = "receive_coalescing"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-android_key = "checkbox_receive_coalescing"
-
-[[desktop_setting]]
 key = "jumbo_frames"
 rust_type = "bool"
 default_expr = "false"
@@ -4422,85 +4288,12 @@ scope = "layer"
 override_allowed = true
 
 [[desktop_setting]]
-key = "tell_host_wireless"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-android_key = "checkbox_tell_host_wireless"
-
-[[desktop_setting]]
-key = "tell_host_link_speed"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "unbatched_input"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-android_key = "checkbox_unbatched_input"
-
-[[desktop_setting]]
-key = "network_priority"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-android_key = "checkbox_network_priority"
-
-[[desktop_setting]]
-key = "vulkan_video_first"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "vulkan_rfi"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
-key = "videotoolbox_rfi"
-rust_type = "bool"
-default_expr = "false"
-scope = "layer"
-override_allowed = true
-
-[[desktop_setting]]
 key = "auto_reconnect"
 rust_type = "bool"
 default_expr = "true"
 scope = "layer"
 override_allowed = true
 android_key = "checkbox_auto_reconnect"
-
-[[desktop_setting]]
-key = "auto_reconnect_default_on"
-rust_type = "bool"
-default_expr = "true"
-scope = "migration"
-override_allowed = false
-
-[[desktop_setting]]
-key = "real_vrr_default_on"
-rust_type = "bool"
-default_expr = "true"
-scope = "migration"
-override_allowed = false
-
-[[desktop_setting]]
-key = "kept_settings_checked"
-rust_type = "bool"
-default_expr = "false"
-scope = "migration"
-override_allowed = false
 
 [[desktop_setting]]
 key = "virtual_display"
@@ -4556,22 +4349,6 @@ default_expr = "None"
 scope = "layer"
 override_allowed = true
 android_key = "list_rtx_video"
-
-[[desktop_setting]]
-key = "sops"
-rust_type = "bool"
-default_expr = "true"
-scope = "layer"
-override_allowed = true
-android_key = "checkbox_enable_sops"
-
-[[desktop_setting]]
-key = "decode_queue_frames"
-rust_type = "u32"
-default_expr = "15"
-scope = "layer"
-override_allowed = true
-android_key = "list_decode_queue_frames"
 
 [[desktop_setting]]
 key = "full_range"
@@ -4735,13 +4512,6 @@ override_allowed = false
 android_key = "list_control_center_scale"
 
 [[desktop_setting]]
-key = "ui_zoom_auto_migrated"
-rust_type = "bool"
-default_expr = "true"
-scope = "migration"
-override_allowed = false
-
-[[desktop_setting]]
 key = "high_contrast"
 rust_type = "bool"
 default_expr = "false"
@@ -4788,14 +4558,6 @@ default_expr = "true"
 scope = "global"
 override_allowed = false
 android_key = "checkbox_check_updates"
-
-[[desktop_setting]]
-key = "post_stream_decode_time"
-rust_type = "bool"
-default_expr = "false"
-scope = "global"
-override_allowed = false
-android_key = "checkbox_enable_post_stream_toast"
 
 [[desktop_setting]]
 key = "wake_relay"

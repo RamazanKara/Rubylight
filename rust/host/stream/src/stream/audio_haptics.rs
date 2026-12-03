@@ -114,7 +114,7 @@ impl PeerHaptics {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use butterpollo_input_policy::audio_haptics::{Curve, STRENGTH};
+    use butterpollo_input_policy::audio_haptics::STRENGTH;
 
     fn warned(warnings: &Warnings) -> bool {
         warnings.snapshot().iter().any(|w| w.code == WARNING)
@@ -134,10 +134,10 @@ mod tests {
         let warnings = Warnings::default();
         let mut peer = PeerHaptics::default();
         peer.follow(1, &warnings, || {
-            config(&[("audio_haptics", "on"), ("audio_haptics_curve", "soft")])
+            config(&[("audio_haptics", "on"), (STRENGTH, "120")])
         });
         assert!(peer.arbiter.settings().enabled);
-        assert_eq!(peer.arbiter.settings().curve, Curve::Soft);
+        assert_eq!(peer.arbiter.settings().strength, 120);
         // The same version is not read again.
         peer.follow(1, &warnings, || panic!("read again"));
         peer.follow(2, &warnings, || {

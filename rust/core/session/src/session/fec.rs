@@ -1,4 +1,4 @@
-//! Per-session adaptive and statistical FEC configuration, feedback handling, and sizing.
+//! Per-session FEC configuration, feedback handling, and sizing.
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -39,7 +39,7 @@ impl<P, A> Session<P, A> {
                 let keyframe = loss.is_keyframe(frame);
                 if matches!(
                     block,
-                    butterpollo_media_policy::adaptive_fec::Block::Unrecoverable
+                    butterpollo_media_policy::performance::Block::Unrecoverable
                 ) {
                     let latched =
                         loss.unrecoverable(frame, last_sent.unwrap(), period, Instant::now());
@@ -54,39 +54,26 @@ impl<P, A> Session<P, A> {
                 if self.path_epoch.load(Ordering::Acquire) == path_epoch {
                     pacing.on_block_kind(frame, last_sent.unwrap(), period, block, keyframe);
                 }
-                drop(pacing);
-                let mut fec = self.adaptive_fec.lock().unwrap();
-                if fec.enabled() {
-                    fec.on_block(Instant::now(), block);
-                    self.fec_percent
-                        .store(fec.percent() as u32, Ordering::Release);
-                }
             }
         }
     }
     /// Starts the stream's FEC at the configured percentage (`fec_percentage`,
-    /// 0-100), which adaptive FEC never exceeds. Off, or with a client that never
-    /// reports, every frame uses the configured percentage. Returns it.
-    pub fn configure_fec(&self, adaptive: bool, configured: usize) -> usize {
-        let mut fec = self.adaptive_fec.lock().unwrap();
-        *fec = if self.config.codec == 3 {
-            butterpollo_media_policy::adaptive_fec::AdaptiveFec::pyrowave(adaptive, configured)
-        } else {
-            butterpollo_media_policy::adaptive_fec::AdaptiveFec::new(adaptive, configured)
-        };
-        let percent = fec.percent();
+    /// 0-100, or up to 255 for PyroWave). Returns it.
+    pub fn configure_fec(&self, configured: usize) -> usize {
+        let cap = if self.config.codec == 3 { 255 } else { 100 };
+        let percent = configured.min(cap);
+        self.fec_ceiling.store(percent as u32, Ordering::Release);
         self.fec_percent.store(percent as u32, Ordering::Release);
         percent
     }
     /// Starts the stream's FEC as the client chose it with `rlFecPercentage`:
-    /// the host's own (`adaptive` and `configured`, as [`Self::configure_fec`]),
+    /// the host's own (`configured`, as [`Self::configure_fec`]),
     /// a fixed share capped at `maximum` (`FEC_MAX_PERCENTAGE`), or statistical
     /// FEC up to `maximum` that keeps `configured` until the client's reports
     /// arrive. PyroWave keeps its own protection. Returns the first percentage.
     pub fn configure_fec_choice(
         &self,
         choice: butterpollo_media_policy::extensions::FecChoice,
-        adaptive: bool,
         configured: usize,
         maximum: u8,
     ) -> usize {
@@ -99,7 +86,7 @@ impl<P, A> Session<P, A> {
         self.fec_revision.fetch_add(1, Ordering::Release);
         if self.config.codec == 3 || choice == FecChoice::Host {
             drop(client);
-            return self.configure_fec(adaptive, configured);
+            return self.configure_fec(configured);
         }
         let fallback = configured.min(255) as u8;
         let percent = match choice {
@@ -118,8 +105,8 @@ impl<P, A> Session<P, A> {
                 fallback
             }
         };
-        *self.adaptive_fec.lock().unwrap() =
-            butterpollo_media_policy::adaptive_fec::AdaptiveFec::fixed(percent);
+        self.fec_ceiling
+            .store(u32::from(percent), Ordering::Release);
         self.fec_percent
             .store(u32::from(percent), Ordering::Release);
         self.fec_split.store(u32::from(percent), Ordering::Release);
@@ -215,7 +202,7 @@ impl<P, A> Session<P, A> {
                 .map(|fec| fec.percent(Instant::now(), self.fec_shards(payload_bytes)));
             if let Some(percent) = statistical {
                 return if recovery {
-                    percent.max(self.adaptive_fec.lock().unwrap().ceiling())
+                    percent.max(self.fec_ceiling())
                 } else {
                     percent
                 };
@@ -227,6 +214,10 @@ impl<P, A> Session<P, A> {
     /// (`rlFecPercentage=auto`) rather than taking a fixed percentage.
     pub fn statistical_fec(&self) -> bool {
         self.client_fec_on.load(Ordering::Acquire)
+    }
+    /// Configured/capped FEC percentage kept as the floor for recovery frames.
+    pub fn fec_ceiling(&self) -> usize {
+        self.fec_ceiling.load(Ordering::Acquire) as usize
     }
     /// Under `rlFecPercentage=auto`, the largest recovery frame whose own
     /// [`Self::video_fec_percent`] still applies in full within Moonlight's
@@ -241,7 +232,7 @@ impl<P, A> Session<P, A> {
         }
         let slice = self.config.packet_size.saturating_sub(16).max(1);
         let minimum = self.config.min_fec;
-        let ceiling = self.adaptive_fec.lock().unwrap().ceiling();
+        let ceiling = self.fec_ceiling();
         let rev = self.fec_revision.load(Ordering::Acquire);
         let last_at = *self.last_fec_report_at.lock().unwrap();
         let fresh = last_at.is_some_and(|at| {
@@ -318,34 +309,26 @@ impl<P, A> Session<P, A> {
     }
     /// The FEC percentage for a video frame about to be packetized. A
     /// keyframe or the frame after a reference invalidation (`recovery`)
-    /// repairs a loss the client is waiting on, and a keyframe is several
-    /// frames' worth of packets: losing it costs another round trip and
-    /// another keyframe. Such a frame gets the configured percentage, however
-    /// far a clean link let adaptive FEC fall (to 5%) before the loss.
+    /// gets at least the configured percentage.
     pub fn frame_fec_percent(&self, recovery: bool) -> usize {
         let current = self.fec_percent();
         if recovery {
-            current.max(self.adaptive_fec.lock().unwrap().ceiling())
+            current.max(self.fec_ceiling())
         } else {
             current
         }
     }
-    /// Lets adaptive FEC fall on a clean link; call regularly. Returns the
-    /// `(old, new)` percentage to log, at most once a second.
+    /// Updates statistical FEC when reports stop arriving; call regularly.
+    /// Returns the `(old, new)` percentage to log, at most once a second.
     pub fn tick_fec(&self, now: Instant) -> Option<(usize, usize)> {
-        if let Some(fec) = self.client_fec.lock().unwrap().as_mut() {
-            // Reports that stopped hand the stream back to the host's percentage.
-            let percent = fec.percent(now, self.typical_fec_shards());
-            self.fec_percent.store(percent as u32, Ordering::Release);
-            return fec.log_due(now, percent);
-        }
-        let mut fec = self.adaptive_fec.lock().unwrap();
-        if !fec.enabled() {
+        if !self.client_fec_on.load(Ordering::Acquire) {
             return None;
         }
-        fec.tick(now);
-        self.fec_percent
-            .store(fec.percent() as u32, Ordering::Release);
-        fec.log_due(now)
+        let mut client = self.client_fec.lock().unwrap();
+        let fec = client.as_mut()?;
+        // Reports that stopped hand the stream back to the host's percentage.
+        let percent = fec.percent(now, self.typical_fec_shards());
+        self.fec_percent.store(percent as u32, Ordering::Release);
+        fec.log_due(now, percent)
     }
 }

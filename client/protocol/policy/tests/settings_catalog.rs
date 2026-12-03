@@ -37,7 +37,7 @@ fn retired_and_shared_catalog_tables_are_well_formed() {
         cat::ANDROID_RENAMED_KEYS,
         &[("checkbox_auto_bitrate", "adaptive_bitrate")]
     );
-    assert!(cat::SHARED_SETTINGS.len() >= 80);
+    assert!(cat::SHARED_SETTINGS.len() >= 65);
     for shared in cat::SHARED_SETTINGS {
         assert!(!shared.android_key.is_empty());
         assert!(!shared.desktop_key.is_empty());

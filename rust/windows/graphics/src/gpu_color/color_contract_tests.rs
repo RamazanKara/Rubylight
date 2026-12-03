@@ -47,27 +47,19 @@ fn standard_chroma_is_left_sited_and_pyrowave_remains_center_sited() -> Result<(
             }
         }
     };
-    for compute in [false, true] {
-        let mut converter = Converter::new(&gpu, &config, (64, 64, Pixel::Bgra8))?;
-        if !compute {
-            converter.compute = None;
-        }
-        check_standard(&readback(&gpu, converter.convert(&uploaded)?.as_ref())?);
-        let mut planar = PlanarConverter::new(&gpu, &config, (64, 64, Pixel::Bgra8))?;
-        if !compute {
-            planar.compute = None;
-        }
-        planar.convert(&uploaded, [100., 1.])?;
-        for (plane, expected) in [(1, [461_u16, 512, 461, 512]), (2, [736, 512, 736, 512])] {
-            let bytes = plane_bytes(&gpu, &planar.textures[plane])?;
-            // PyroWave uses full-normalized 10-bit codes in R16_UNORM planes.
-            for (word, expected) in bytes[..8].as_chunks::<2>().0.iter().zip(expected) {
-                let actual = (f64::from(u16::from_le_bytes(*word)) * 1023. / 65535.).round() as u16;
-                assert!(
-                    actual.abs_diff(expected) <= 1,
-                    "PyroWave plane {plane}: {actual} != {expected}"
-                );
-            }
+    let mut converter = Converter::new(&gpu, &config, (64, 64, Pixel::Bgra8))?;
+    check_standard(&readback(&gpu, converter.convert(&uploaded)?.as_ref())?);
+    let mut planar = PlanarConverter::new(&gpu, &config, (64, 64, Pixel::Bgra8))?;
+    planar.convert(&uploaded, [100., 1.])?;
+    for (plane, expected) in [(1, [461_u16, 512, 461, 512]), (2, [736, 512, 736, 512])] {
+        let bytes = plane_bytes(&gpu, &planar.textures[plane])?;
+        // PyroWave uses full-normalized 10-bit codes in R16_UNORM planes.
+        for (word, expected) in bytes[..8].as_chunks::<2>().0.iter().zip(expected) {
+            let actual = (f64::from(u16::from_le_bytes(*word)) * 1023. / 65535.).round() as u16;
+            assert!(
+                actual.abs_diff(expected) <= 1,
+                "PyroWave plane {plane}: {actual} != {expected}"
+            );
         }
     }
     let compute = crate::compute::Compute::for_device(&gpu.device)?;
@@ -115,21 +107,16 @@ fn sdr_bt2020_gpu_matches_reference_primaries_and_transfer() -> Result<()> {
         // as FP16 scRGB, with 100-nit SDR white represented by 1.25.
         for image in [image, make_image(&[linear], 64, 64)] {
             let uploaded = GpuImage::upload_settled(&gpu, &image)?;
-            for compute in [false, true] {
-                let mut converter = Converter::new(&gpu, &config, (64, 64, image.pixel))?;
-                if !compute {
-                    converter.compute = None;
-                }
-                let output = readback(&gpu, converter.convert(&uploaded)?.as_ref())?;
-                for (actual, expected) in [output[0], output[4096], output[4097]]
-                    .into_iter()
-                    .zip(expected)
-                {
-                    assert!(
-                        actual.abs_diff(expected) <= 1,
-                        "GPU: {actual} != {expected}"
-                    );
-                }
+            let mut converter = Converter::new(&gpu, &config, (64, 64, image.pixel))?;
+            let output = readback(&gpu, converter.convert(&uploaded)?.as_ref())?;
+            for (actual, expected) in [output[0], output[4096], output[4097]]
+                .into_iter()
+                .zip(expected)
+            {
+                assert!(
+                    actual.abs_diff(expected) <= 1,
+                    "GPU: {actual} != {expected}"
+                );
             }
         }
     }
@@ -147,21 +134,16 @@ fn sdr_bt2020_gpu_matches_reference_primaries_and_transfer() -> Result<()> {
         sdr_tone_map: false,
         ..Default::default()
     };
-    for compute in [false, true] {
-        let mut converter = Converter::new(&gpu, &config, (64, 64, Pixel::RgbaF16))?;
-        if !compute {
-            converter.compute = None;
-        }
-        let output = readback(&gpu, converter.convert(&uploaded)?.as_ref())?;
-        for (actual, expected) in [output[0], output[4096], output[4097]]
-            .into_iter()
-            .zip([746, 256, 338])
-        {
-            assert!(
-                actual.abs_diff(expected) <= 1,
-                "extended scRGB: {actual} != {expected}"
-            );
-        }
+    let mut converter = Converter::new(&gpu, &config, (64, 64, Pixel::RgbaF16))?;
+    let output = readback(&gpu, converter.convert(&uploaded)?.as_ref())?;
+    for (actual, expected) in [output[0], output[4096], output[4097]]
+        .into_iter()
+        .zip([746, 256, 338])
+    {
+        assert!(
+            actual.abs_diff(expected) <= 1,
+            "extended scRGB: {actual} != {expected}"
+        );
     }
     Ok(())
 }
@@ -169,8 +151,7 @@ fn sdr_bt2020_gpu_matches_reference_primaries_and_transfer() -> Result<()> {
 #[test]
 #[ignore = "requires D3D11 P010 conversion and D3D12 compute"]
 fn hdr_chroma_is_filtered_in_light_on_every_path() -> Result<()> {
-    use butterpollo_media_policy::amf_vpe::{Source, Transfer};
-    use butterpollo_media_policy::image_quality as q;
+    use butterpollo_media_policy::image_quality::{self as q, Source, Transfer};
     let _com = ComGuard::new()?;
     let gpu = Device::new("")?;
     let compute = crate::compute::Compute::for_device(&gpu.device)?;
@@ -235,21 +216,11 @@ fn hdr_chroma_is_filtered_in_light_on_every_path() -> Result<()> {
             csc_mode: 4,
             ..Default::default()
         };
-        let mut paths = Vec::new();
-        for with_compute in [false, true] {
-            let mut converter = Converter::new(&gpu, &config, (64, 16, image.pixel))?;
-            if !with_compute {
-                converter.compute = None;
-            }
-            paths.push((
-                if with_compute {
-                    "D3D11 compute"
-                } else {
-                    "D3D11 graphics"
-                },
-                readback(&gpu, converter.convert(&source)?.as_ref())?,
-            ));
-        }
+        let mut converter = Converter::new(&gpu, &config, (64, 16, image.pixel))?;
+        let mut paths = vec![(
+            "D3D11 compute",
+            readback(&gpu, converter.convert(&source)?.as_ref())?,
+        )];
         let mut converter = crate::compute::Converter::new(compute.clone(), 64, 16, true)?;
         converter.values = constants(&config, (64, 16, image.pixel), [100., 1.], None);
         let converted = converter.convert(

@@ -47,22 +47,20 @@ pub(in crate::ui) fn preset_current(s: &Settings, vrr_offered: bool) -> presets:
         default_bitrate: s.bitrate_kbps == 0,
         default_vrr: !vrr_offered || s.vrr == defaults.vrr,
         default_upscaling: s.upscaling == defaults.upscaling,
-        // The PC's frame times are no preset's pacing, as on Android (`StreamPreset.matches`).
         pacing: match s.frame_pacing {
-            _ if s.host_frame_times => None,
             FramePacing::Latency => Some(presets::Pacing::Latency),
             FramePacing::CapFps => Some(presets::Pacing::CapFps),
             FramePacing::Balanced => Some(presets::Pacing::Balanced),
             FramePacing::Smoothness => Some(presets::Pacing::Smoothness),
         },
-        latency_switches_on: s.drop_late_frames && s.unbatched_input && s.network_priority,
+        latency_switches_on: true,
         power: None,
     }
 }
 
 /// The keys [`apply_preset`] sets.
-pub(super) const PRESET_KEYS: [&str; 12] =
-    ["width", "height", "native_scale", "fps", "bitrate_kbps", "vrr", "upscaling", "frame_pacing", "host_frame_times", "drop_late_frames", "unbatched_input", "network_priority"];
+pub(super) const PRESET_KEYS: [&str; 8] =
+    ["width", "height", "native_scale", "fps", "bitrate_kbps", "vrr", "upscaling", "frame_pacing"];
 
 /// Whether `section` holds a row a preset changes: only those show the presets.
 pub(in crate::ui) fn preset_section(section: &str) -> bool {
@@ -84,10 +82,6 @@ pub(in crate::ui) fn apply_preset(s: &mut Settings, preset: Preset) {
         presets::Pacing::Balanced => FramePacing::Balanced,
         presets::Pacing::Smoothness => FramePacing::Smoothness,
     };
-    s.host_frame_times = false;
-    if preset.sets_latency_switches() {
-        (s.drop_late_frames, s.unbatched_input, s.network_priority) = (true, true, true);
-    }
 }
 
 /// Every setting the page shows back at its default, but the language: Android's Reset all
@@ -313,38 +307,13 @@ pub(super) fn roaming_name(choice: Roaming) -> &'static str {
     }
 }
 
-/// "4:4:4 full color" is On while either of its two keys is on (`nightjar_policy::sharp_color`).
+/// "4:4:4 full color" is On (`prefer_yuv444`).
 pub(in crate::ui) fn sharp_color(s: &Settings) -> bool {
-    s.prefer_yuv444 || s.experimental_packed_444
+    s.prefer_yuv444
 }
 
 pub(super) fn sharp_color_name(on: bool) -> &'static str {
     if on { tr("On") } else { tr("Off") }
-}
-
-/// "Variable refresh rate" as one choice over its three keys, which settings.json keeps as they
-/// are: `vrr`, `present_at_host_times` (the game's timing) and `vrr_tear_free` (whole frames).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::ui) enum VrrChoice {
-    Off,
-    /// The game's timing, whole frames.
-    On,
-    /// Each frame on arrival; it can tear.
-    Fastest,
-    /// A mix of the keys none of the others writes (the old separate switches, or a hand-edited
-    /// file): shown as the value, never offered, and kept until another choice is made.
-    Custom,
-}
-
-impl VrrChoice {
-    /// The choices the list offers.
-    pub(super) const OFFERED: [VrrChoice; 3] = [VrrChoice::Off, VrrChoice::On, VrrChoice::Fastest];
-}
-
-/// Whether `vrr_tear_free` does something on this platform: Windows and Linux wait out a scan
-/// under way; macOS has no such wait, so the key reads as nothing there.
-pub(in crate::ui) const fn vrr_tear_free_applies() -> bool {
-    cfg!(any(windows, target_os = "linux"))
 }
 
 /// Whether fractional V-Sync can hold pictures under SDL's video driver `video_driver`: Windows'
@@ -461,102 +430,6 @@ pub(in crate::ui) fn video_driver() -> String {
     String::new()
 }
 
-/// The choice the saved keys make, on this platform.
-pub(in crate::ui) fn vrr_choice(s: &Settings) -> VrrChoice {
-    vrr_choice_where(s, vrr_tear_free_applies())
-}
-
-/// The choice the saved keys make where `vrr_tear_free` applies, or where it does not (only the
-/// game's timing then tells On from Fastest).
-pub(in crate::ui) fn vrr_choice_where(s: &Settings, tear_free_applies: bool) -> VrrChoice {
-    match (s.vrr, s.present_at_host_times, s.vrr_tear_free) {
-        (false, ..) => VrrChoice::Off,
-        (true, true, true) => VrrChoice::On,
-        (true, false, false) => VrrChoice::Fastest,
-        (true, host_times, _) if !tear_free_applies => if host_times { VrrChoice::On } else { VrrChoice::Fastest },
-        (true, ..) => VrrChoice::Custom,
-    }
-}
-
-/// Saves a choice into the three keys: On and Fastest write all three, Off only `vrr`, so the
-/// others come back with VRR. Custom writes nothing.
-pub(in crate::ui) fn set_vrr_choice(s: &mut Settings, choice: VrrChoice) {
-    match choice {
-        VrrChoice::Off => s.vrr = false,
-        VrrChoice::On => (s.vrr, s.present_at_host_times, s.vrr_tear_free) = (true, true, true),
-        VrrChoice::Fastest => (s.vrr, s.present_at_host_times, s.vrr_tear_free) = (true, false, false),
-        VrrChoice::Custom => {}
-    }
-}
-
-/// "Frame pacing" as one choice over its three keys, which settings.json keeps as they are:
-/// `frame_pacing`, `drop_late_frames` (Balanced's newest frame) and `host_frame_times` (the PC's
-/// frame times, which take over from the pacing). Android's `FramePacingChoice`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::ui) enum FramePacingChoice {
-    Latency,
-    /// Balanced, the newest picture at each refresh.
-    Balanced,
-    /// Balanced, each picture in turn.
-    BalancedEvery,
-    CapFps,
-    Smoothness,
-    HostTimes,
-}
-
-impl FramePacingChoice {
-    /// The choices the list offers, in Android's order.
-    pub(in crate::ui) const ALL: [FramePacingChoice; 6] = [FramePacingChoice::Latency, FramePacingChoice::Balanced, FramePacingChoice::BalancedEvery,
-        FramePacingChoice::CapFps, FramePacingChoice::Smoothness, FramePacingChoice::HostTimes];
-}
-
-/// The choice the saved keys make: the PC's frame times whatever pacing is under them, and
-/// Balanced's newest-frame key only with Balanced.
-pub(in crate::ui) fn frame_pacing_choice(s: &Settings) -> FramePacingChoice {
-    if s.host_frame_times { return FramePacingChoice::HostTimes; }
-    match s.frame_pacing {
-        FramePacing::Latency => FramePacingChoice::Latency,
-        FramePacing::Balanced if s.drop_late_frames => FramePacingChoice::Balanced,
-        FramePacing::Balanced => FramePacingChoice::BalancedEvery,
-        FramePacing::CapFps => FramePacingChoice::CapFps,
-        FramePacing::Smoothness => FramePacingChoice::Smoothness,
-    }
-}
-
-/// Saves a choice into the three keys: the PC's frame times leave the pacing under them for when
-/// another choice comes back, and only Balanced's two choices write its newest-frame key.
-pub(in crate::ui) fn set_frame_pacing_choice(s: &mut Settings, choice: FramePacingChoice) {
-    s.host_frame_times = choice == FramePacingChoice::HostTimes;
-    match choice {
-        FramePacingChoice::Latency => s.frame_pacing = FramePacing::Latency,
-        FramePacingChoice::Balanced => (s.frame_pacing, s.drop_late_frames) = (FramePacing::Balanced, true),
-        FramePacingChoice::BalancedEvery => (s.frame_pacing, s.drop_late_frames) = (FramePacing::Balanced, false),
-        FramePacingChoice::CapFps => s.frame_pacing = FramePacing::CapFps,
-        FramePacingChoice::Smoothness => s.frame_pacing = FramePacing::Smoothness,
-        FramePacingChoice::HostTimes => {}
-    }
-}
-
-pub(in crate::ui) fn frame_pacing_choice_name(choice: FramePacingChoice) -> &'static str {
-    match choice {
-        FramePacingChoice::Latency => tr(FramePacing::Latency.label()),
-        FramePacingChoice::Balanced => tr(FramePacing::Balanced.label()),
-        FramePacingChoice::BalancedEvery => tr("Balanced, keep every frame"),
-        FramePacingChoice::CapFps => tr(FramePacing::CapFps.label()),
-        FramePacingChoice::Smoothness => tr(FramePacing::Smoothness.label()),
-        FramePacingChoice::HostTimes => tr("PC’s frame times"),
-    }
-}
-
-pub(super) fn vrr_choice_name(choice: VrrChoice) -> &'static str {
-    match choice {
-        VrrChoice::Off => tr("Off"),
-        VrrChoice::On => tr("On"),
-        VrrChoice::Fastest => tr("Fastest"),
-        VrrChoice::Custom => tr("Custom"),
-    }
-}
-
 /// Video position: the picture at the window's centre or its top (`align_video_top`).
 pub(super) fn video_position_name(top: bool) -> &'static str {
     if top { tr("Top") } else { tr("Center") }
@@ -590,7 +463,7 @@ impl Preview {
     /// The picture of the value `s` holds.
     pub(in crate::ui) fn picture(self, s: &Settings) -> Picture {
         match self {
-            Preview::FramePacing => Picture::Pacing(frame_pacing_choice(s)),
+            Preview::FramePacing => Picture::Pacing(s.frame_pacing),
             Preview::Hdr => Picture::Tone { hdr: s.hdr },
             Preview::Upscaling => Picture::Edge { upscaling: s.upscaling, sharpness: s.upscale_sharpness as f32 / 100.0 },
             Preview::VideoSize => Picture::Screen { scaling: s.video_scaling, top: s.align_video_top },
@@ -600,7 +473,7 @@ impl Preview {
     /// The name of the value `s` holds, as the row's control says it.
     pub(in crate::ui) fn caption(self, s: &Settings) -> &'static str {
         match self {
-            Preview::FramePacing => frame_pacing_choice_name(frame_pacing_choice(s)),
+            Preview::FramePacing => tr(s.frame_pacing.label()),
             Preview::Hdr => if s.hdr { tr("On") } else { tr("Off") },
             Preview::Upscaling => tr(s.upscaling.label()),
             Preview::VideoSize => tr(s.video_scaling.label()),
@@ -623,7 +496,7 @@ impl Preview {
         use crate::config::{Upscaling, VideoScaling};
         let mut words: Vec<&'static str> = self.legend().iter().map(|(_, meaning)| tr(meaning)).collect();
         match self {
-            Preview::FramePacing => words.extend(FramePacingChoice::ALL.map(frame_pacing_choice_name)),
+            Preview::FramePacing => words.extend(FramePacing::ALL.map(|mode| tr(mode.label()))),
             // On and Off name no setting.
             Preview::Hdr => {}
             Preview::Upscaling => words.extend([Upscaling::Bilinear, Upscaling::Fsr1, Upscaling::Sgsr1].map(|mode| tr(mode.label()))),

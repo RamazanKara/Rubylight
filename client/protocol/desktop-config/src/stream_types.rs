@@ -33,9 +33,6 @@ impl Display {
 pub enum PacingMode {
     HostTimes,
     Immediate,
-    /// Immediate, with the slices of a frame presented ahead of the beam (B10 step 4). Never
-    /// chosen by `pacing`: the stream switches to it when the display's probe allows.
-    BeamRace,
     Vsync,
 }
 
@@ -44,17 +41,15 @@ impl PacingMode {
         match self {
             PacingMode::HostTimes => "VRR, PC frame times",
             PacingMode::Immediate => "Immediate",
-            PacingMode::BeamRace => "Beam race",
             PacingMode::Vsync => "V-Sync",
         }
     }
 }
 
 /// The pacing without VRR: V-Sync, or immediate when the settings turn V-Sync off and the frame
-/// pacing is the lowest latency (every other frame pacing waits for the refresh, and so do the
-/// PC's frame times, whose pictures go out for a refresh).
+/// pacing is the lowest latency (every other frame pacing waits for the refresh).
 pub fn without_vrr(settings: &Settings) -> PacingMode {
-    if settings.vsync || settings.frame_pacing.forces_vsync() || settings.host_frame_times {
+    if settings.vsync || settings.frame_pacing.forces_vsync() {
         PacingMode::Vsync
     } else {
         PacingMode::Immediate

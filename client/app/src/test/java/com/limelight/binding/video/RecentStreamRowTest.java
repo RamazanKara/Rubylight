@@ -83,8 +83,6 @@ public class RecentStreamRowTest {
         ShadowBuild.setModel(model);
         PreferenceConfiguration prefs = new PreferenceConfiguration();
         prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
-        prefs.codecLowLatency = true;
-        prefs.vendorLowLatency = true;
         renderer = new MediaCodecDecoderRenderer(activity.get(), prefs, null, 0, false, false, "", null);
         ReflectionHelpers.setField(renderer, "renderTarget", surface);
         ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_H265);
@@ -184,7 +182,6 @@ public class RecentStreamRowTest {
         stream("AFTNE4E43F", "c2.mtk.hevc.decoder", 512);
         PreferenceConfiguration prefs = ReflectionHelpers.getField(renderer, "prefs");
         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
-        prefs.dropLateFrames = true;
         ReflectionHelpers.setField(renderer, "hostPhaseLock", true);
         ReflectionHelpers.setField(renderer, "balancedOnOutput", 2700L);
         ReflectionHelpers.setField(renderer, "balancedOnVsync", 3L);
@@ -204,7 +201,7 @@ public class RecentStreamRowTest {
         String section = RecentStreams.section();
         for (String part : new String[] {"out 10 rendered 4", "| pacing balanced (release passes as outputs came out 2700, " +
                 "outputs queued for vsync 3), PC frame times off, timed to your screen on, report batches 2650, ARR screen on, " +
-                "fixed timing off, VRR off, newest only on, queue take-back off, vsync ",
+                "VRR off, vsync ",
                 "| dropped catch_up 2, replaced 1, other 3 |"}) {
             assertTrue(part + " in " + section, section.contains(part));
         }

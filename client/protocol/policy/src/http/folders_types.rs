@@ -1,68 +1,14 @@
 //! Shared folder wire types and pure path/name helpers.
 
 use super::Error;
-use serde::Deserialize;
+pub use super::native_api::folders::{
+    EntryKind, FolderAccess, FolderEntries, FolderEntry, SharedFolder,
+};
+
 /// The suffix of a transfer in progress, on the host and here.
 pub const PART_SUFFIX: &str = ".part";
 /// The most names a folder path has (the host's limit).
 pub const MAX_FOLDER_DEPTH: usize = 64;
-
-/// What a grant allows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FolderAccess {
-    Read,
-    /// Read and write.
-    Write,
-    /// A value from a newer host: treat it as `Read`.
-    #[serde(other)]
-    Unknown,
-}
-
-/// A folder the PC shares with this device.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct SharedFolder {
-    /// The id the routes take; stable across renames.
-    pub id: String,
-    /// What the console calls the folder.
-    pub name: String,
-    pub access: FolderAccess,
-}
-
-impl SharedFolder {
-    /// Whether this device may upload into the folder.
-    pub fn writable(&self) -> bool {
-        self.access == FolderAccess::Write
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EntryKind {
-    File,
-    Dir,
-    /// A kind from a newer host: neither opened nor downloaded.
-    #[serde(other)]
-    Unknown,
-}
-
-/// One name in a listed directory.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct FolderEntry {
-    pub name: String,
-    pub kind: EntryKind,
-    /// Bytes; 0 for a directory.
-    pub size: u64,
-    pub modified_unix_ms: u64,
-}
-
-/// A directory of a shared folder: folders first, then files, each by name.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct FolderEntries {
-    /// The listed directory below the folder, `/`-separated; empty for the folder itself.
-    pub path: String,
-    pub entries: Vec<FolderEntry>,
-}
 
 /// `name` below the directory `dir` (empty for the folder itself).
 pub fn child_path(dir: &str, name: &str) -> String {
@@ -130,4 +76,3 @@ pub fn check_path(path: &str) -> Result<(), Error> {
     }
     Ok(())
 }
-

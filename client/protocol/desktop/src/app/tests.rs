@@ -5,11 +5,10 @@ use super::*;
 #[test]
 fn windows_only_uses_scrgb_swapchain_for_hdr_10bit_sdr_and_ai_on_hdr_display() {
     let default = config::Settings::default();
-    // PyroWave, 4:4:4, packed 4:4:4 and shader upscaling in 8-bit SDR stay on 8-bit BGRA.
+    // PyroWave, 4:4:4 and shader upscaling in 8-bit SDR stay on 8-bit BGRA.
     let sdr_shaders = config::Settings {
         codec: config::CodecPreference::PyroWave,
         prefer_yuv444: true,
-        experimental_packed_444: true,
         ..default.clone()
     };
     let ai = config::Settings { upscaling: config::Upscaling::Ai, ..default.clone() };
@@ -27,16 +26,14 @@ fn windows_only_uses_scrgb_swapchain_for_hdr_10bit_sdr_and_ai_on_hdr_display() {
 }
 
 #[test]
-fn stream_sleep_avoids_busy_spin_except_for_beam_race() {
-    // Normal sub-1.5 ms pacing tail uses kernel timer SDL_DelayNS, never SDL_DelayPrecise.
-    assert_eq!(stream_sleep(Duration::from_micros(800), false, None), StreamSleep::DelayNs(800_000));
-    assert_eq!(stream_sleep(Duration::from_nanos(200), false, None), StreamSleep::DelayNs(1_000), "positive sub-us clamped to 1 us");
-    // Beam Race keeps microsecond spin precision.
-    assert_eq!(stream_sleep(Duration::from_micros(800), true, None), StreamSleep::DelayPreciseNs(800_000));
+fn stream_sleep_avoids_busy_spin() {
+    // Sub-1.5 ms pacing tail uses kernel timer SDL_DelayNS, never SDL_DelayPrecise.
+    assert_eq!(stream_sleep(Duration::from_micros(800), None), StreamSleep::DelayNs(800_000));
+    assert_eq!(stream_sleep(Duration::from_nanos(200), None), StreamSleep::DelayNs(1_000), "positive sub-us clamped to 1 us");
     // Longer waits use SDL_WaitEventTimeout, waking 1 ms early for frames or at exact pad cadence.
-    assert_eq!(stream_sleep(Duration::from_millis(8), false, None), StreamSleep::EventTimeoutMs(7));
-    assert_eq!(stream_sleep(Duration::from_millis(8), false, Some(Duration::from_millis(2))), StreamSleep::EventTimeoutMs(2));
-    assert_eq!(stream_sleep(Duration::from_millis(8), false, Some(Duration::from_millis(16))), StreamSleep::EventTimeoutMs(7));
+    assert_eq!(stream_sleep(Duration::from_millis(8), None), StreamSleep::EventTimeoutMs(7));
+    assert_eq!(stream_sleep(Duration::from_millis(8), Some(Duration::from_millis(2))), StreamSleep::EventTimeoutMs(2));
+    assert_eq!(stream_sleep(Duration::from_millis(8), Some(Duration::from_millis(16))), StreamSleep::EventTimeoutMs(7));
 }
 
 #[test]
@@ -85,11 +82,11 @@ fn ceil_ms_and_stream_sleep_never_truncate_sub_ms_pad_wait_to_zero() {
         5
     );
     assert_eq!(
-        stream_sleep(Duration::from_millis(8), false, Some(Duration::from_micros(200))),
+        stream_sleep(Duration::from_millis(8), Some(Duration::from_micros(200))),
         StreamSleep::EventTimeoutMs(1)
     );
     assert_eq!(
-        stream_sleep(Duration::from_millis(8), false, Some(Duration::from_micros(1_500))),
+        stream_sleep(Duration::from_millis(8), Some(Duration::from_micros(1_500))),
         StreamSleep::EventTimeoutMs(2)
     );
 }

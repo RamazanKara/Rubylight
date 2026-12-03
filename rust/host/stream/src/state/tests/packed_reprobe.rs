@@ -31,16 +31,13 @@ fn save(f: &Fixture, key: &str, value: &str, probe: crate::state::PackedProbe) {
 fn offered(f: &Fixture) -> u8 {
     f.host.packed_modes.load(Ordering::Acquire)
 }
-/// A host with full chroma saved off: it is on by default, and these
-/// tests turn it on with a save.
+/// A host with HEVC and AV1 saved off so tests can turn them on with a save.
 fn off() -> Fixture {
     let f = Fixture::new();
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("packed_444".into(), "false".into());
+    let mut cfg = f.host.config.write().unwrap();
+    cfg.values.insert("hevc_mode".into(), "1".into());
+    cfg.values.insert("av1_mode".into(), "1".into());
+    drop(cfg);
     f
 }
 
@@ -65,7 +62,8 @@ fn a_stream_that_starts_stops_the_probe_and_it_runs_again_after() {
     }
     let f = off();
     f.host.codecs.store(CODECS, Ordering::Release);
-    save(&f, "packed_444", "true", probe);
+    let hevc = mode_bit(1, false) | mode_bit(1, true);
+    save(&f, "hevc_mode", "0", probe);
     until("the probe started", || PROBING.load(Ordering::Acquire));
     f.host
         .sessions
@@ -74,8 +72,7 @@ fn a_stream_that_starts_stops_the_probe_and_it_runs_again_after() {
         .teardown
         .insert("stream".into(), Instant::now());
     until("the probe stopped", || {
-        f.host.packed_probe_pending.load(Ordering::Acquire)
-            == rubylight_protocol::packed444::ALL_MODES
+        f.host.packed_probe_pending.load(Ordering::Acquire) == hevc
     });
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(
@@ -86,7 +83,7 @@ fn a_stream_that_starts_stops_the_probe_and_it_runs_again_after() {
     assert_eq!(offered(&f), 0);
     f.host.sessions.lock().unwrap().teardown.clear();
     until("the modes are probed after the stream", || {
-        offered(&f) == rubylight_protocol::packed444::ALL_MODES
+        offered(&f) == hevc
     });
 }
 
@@ -109,19 +106,13 @@ fn saves_during_the_probe_narrow_its_result_or_probe_again() {
     }
     let f = off();
     f.host.codecs.store(CODECS, Ordering::Release);
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("hevc_mode".into(), "1".into());
-    save(&f, "packed_444", "true", probe);
+    save(&f, "av1_mode", "0", probe);
     until("the probe started", || PROBING.load(Ordering::Acquire));
-    // AV1 SDR only: the running probe skips 10-bit AV1.
-    save(&f, "av1_mode", "2", probe);
+    // Turning AV1 off stops its probe; enabling HEVC probes HEVC in the follow-up.
+    save(&f, "av1_mode", "1", probe);
     save(&f, "hevc_mode", "0", probe);
     RELEASE.store(true, Ordering::Release);
-    let expected = mode_bit(1, false) | mode_bit(1, true) | mode_bit(2, false);
+    let expected = mode_bit(1, false) | mode_bit(1, true);
     until("the narrowed and follow-up results are offered", || {
         offered(&f) == expected
     });
@@ -145,7 +136,8 @@ fn packed_modes_of_a_codec_not_offered_stay_off() {
     let f = off();
     // The startup probe found no AV1.
     f.host.codecs.store(0x1 | 0x100 | 0x200, Ordering::Release);
-    save(&f, "packed_444", "true", probe);
+    save(&f, "hevc_mode", "0", probe);
+    save(&f, "av1_mode", "0", probe);
     until("the HEVC modes are probed", || {
         offered(&f) == mode_bit(1, false) | mode_bit(1, true)
     });
@@ -174,7 +166,7 @@ fn a_save_that_allows_only_modes_of_a_missing_codec_probes_nothing() {
     fn probe(_: &Config, _: &Negotiated, _: &dyn Fn() -> bool) -> anyhow::Result<()> {
         panic!("nothing to probe")
     }
-    let f = off();
+    let f = Fixture::new();
     // HEVC was off at startup: only AV1 was found and offered.
     f.host
         .codecs
@@ -182,7 +174,6 @@ fn a_save_that_allows_only_modes_of_a_missing_codec_probes_nothing() {
     let av1 = mode_bit(2, false) | mode_bit(2, true);
     {
         let mut config = f.host.config.write().unwrap();
-        config.values.insert("packed_444".into(), "true".into());
         config.values.insert("hevc_mode".into(), "1".into());
     }
     f.host.packed_modes.store(av1, Ordering::Release);
@@ -214,7 +205,7 @@ fn a_save_before_any_codec_is_found_leaves_the_modes_to_the_next_pass() {
     let f = off();
     f.host.codecs.store(0, Ordering::Release);
     let path = f.host.directory.join("no-codec.log");
-    let log = logged(&path, || save(&f, "packed_444", "true", probe));
+    let log = logged(&path, || save(&f, "hevc_mode", "0", probe));
     assert!(log.is_empty(), "{log}");
     assert!(!f.host.packed_reprobing.load(Ordering::Acquire));
     assert_eq!(f.host.packed_probe_pending.load(Ordering::Acquire), 0);
@@ -247,17 +238,16 @@ fn a_save_probes_only_the_modes_it_newly_allows() {
         }
         Ok(())
     }
-    let f = off();
+    let f = Fixture::new();
     f.host.codecs.store(CODECS, Ordering::Release);
     {
         let mut config = f.host.config.write().unwrap();
-        config.values.insert("packed_444".into(), "true".into());
-        config.values.insert("hevc_mode".into(), "2".into());
+        config.values.insert("hevc_mode".into(), "1".into());
     }
-    let offered_before = mode_bit(1, false) | mode_bit(2, false) | mode_bit(2, true);
+    let offered_before = mode_bit(2, false) | mode_bit(2, true);
     f.host.packed_modes.store(offered_before, Ordering::Release);
     save(&f, "hevc_mode", "0", probe);
-    until("HEVC 10-bit is probed", || {
+    until("HEVC modes are probed", || {
         offered(&f) == rubylight_protocol::packed444::ALL_MODES
     });
     until("the probe finished", || {
@@ -267,10 +257,10 @@ fn a_save_probes_only_the_modes_it_newly_allows() {
     assert_eq!(offered(&f), rubylight_protocol::packed444::ALL_MODES);
 }
 
-/// Turning full chroma off while its probe runs stops the probe at
+/// Turning a codec off while its packed probe runs stops the probe at
 /// once and probes nothing after.
 #[test]
-fn turning_full_chroma_off_stops_its_running_probe() {
+fn turning_codec_off_stops_its_running_probe() {
     static CALLS: AtomicU32 = AtomicU32::new(0);
     static PROBING: AtomicBool = AtomicBool::new(false);
     static STOPPED: AtomicBool = AtomicBool::new(false);
@@ -287,9 +277,9 @@ fn turning_full_chroma_off_stops_its_running_probe() {
     }
     let f = off();
     f.host.codecs.store(CODECS, Ordering::Release);
-    save(&f, "packed_444", "true", probe);
+    save(&f, "hevc_mode", "0", probe);
     until("the probe started", || PROBING.load(Ordering::Acquire));
-    save(&f, "packed_444", "false", probe);
+    save(&f, "hevc_mode", "1", probe);
     until("the probe finished", || {
         !f.host.packed_reprobing.load(Ordering::Acquire)
     });
@@ -301,7 +291,8 @@ fn turning_full_chroma_off_stops_its_running_probe() {
 
 fn packed_on(f: &Fixture) -> Config {
     let mut config = f.host.config.write().unwrap();
-    config.values.insert("packed_444".into(), "true".into());
+    config.values.remove("hevc_mode");
+    config.values.remove("av1_mode");
     config.clone()
 }
 

@@ -63,7 +63,6 @@ use nightjar_core::session;
 use nightjar_core::timing_record::{self as record, PendingRow, Record};
 use rubylight_protocol::control::{HostTiming, HostTimingExtra};
 
-use crate::stream::pyrowave::RaceReport;
 use crate::stream::race_probe::ScanReport;
 
 /// The receiver's own columns, in `FrameLatencyStats.CSV_HEADER` order; the nine host columns
@@ -86,11 +85,10 @@ pub const SCHEDULER_COLUMNS: [&str; 7] = [
 ];
 
 /// The desktop's own columns after those.
-pub const EXTRA_COLUMNS: [&str; 23] = [
+pub const EXTRA_COLUMNS: [&str; 16] = [
     "early", "first_block_ns", "due_ns", "present_begin_ns", "present_count", "stat_present_count", "stat_present_refresh",
-    "stat_sync_refresh", "stat_sync_ns", "slices_decoded", "first_slice_ready_ns", "last_slice_ready_ns", "row_ordered",
-    "scan_line_at_present", "in_vblank_at_present", "race_reason",
-    "scan_start_ns", "present_ns", "mid_row_age_ns", "late_slices",
+    "stat_sync_refresh", "stat_sync_ns",
+    "scan_line_at_present", "in_vblank_at_present", "race_reason", "present_ns",
     "glass_frame", "present_to_glass_ms", "presentation_flags",
 ];
 
@@ -129,12 +127,8 @@ pub struct Row {
     /// When the pacer meant to present the picture, and when the presenter began on it (µs).
     pub due_us: u64,
     pub begin_us: u64,
-    /// How the beam race went for the frame (empty columns when it is off).
-    pub race: RaceReport,
-    /// The display's beam at the present and whether racing it can work (empty when the race is off).
+    /// The display's beam at the present and the VRR display check verdict.
     pub scan: ScanReport,
-    /// How the frame went to the screen (empty when the race is off).
-    pub presented: Presented,
     /// The swap chain's counters and vblank time just after the present call (0 when unknown).
     pub flip: Flip,
     /// The last picture the compositor reported on the glass since the row before (Wayland).
@@ -152,33 +146,6 @@ pub struct Glass {
     pub flags: Option<u32>,
 }
 
-/// Presents of one frame a row keeps; a raced frame has its slices and the rest (at most four
-/// slices, the last rows, a whole picture after a late slice).
-pub const PRESENTS: usize = 8;
-
-/// When and how a frame was put on the screen, for the beam race columns.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Presented {
-    /// When the first picture row was expected on the screen (us), 0 when the scan is not known.
-    pub scan_start_us: u64,
-    /// The issue times of the frame's presents (us); the first `count` are set.
-    pub presents_us: [u64; PRESENTS],
-    pub count: u8,
-    /// The age of the picture at the middle row when the beam reaches it (ns).
-    pub mid_row_age_ns: Option<i64>,
-    /// Slices that came after the beam had passed their rows; None when the frame was not under the racer.
-    pub late_slices: Option<u32>,
-}
-
-impl Presented {
-    /// The issue times of the presents, as many as a row keeps.
-    pub fn set_presents(&mut self, times_us: &[u64]) {
-        let kept = times_us.len().min(PRESENTS);
-        self.presents_us[..kept].copy_from_slice(&times_us[..kept]);
-        self.count = kept as u8;
-    }
-}
-
 /// `IDXGISwapChain::GetFrameStatistics` and the chain's present count, read after a present.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Flip {
@@ -190,7 +157,7 @@ pub struct Flip {
     pub stat_sync_us: u64,
     /// How long fractional V-Sync held the picture before its present (`sched_hold_ms`).
     pub held_wait_us: Option<u64>,
-    /// When the present call was issued (`present_ns` of a frame the beam race did not present).
+    /// When the present call was issued (`present_ns`).
     pub issued_us: u64,
 }
 
@@ -418,22 +385,14 @@ pub fn scheduler_fields(row: &Row) -> String {
 pub fn extra_fields(row: &Row) -> String {
     let count = |n: u32| if n == 0 { String::new() } else { n.to_string() };
     let flip = &row.flip;
-    let race = &row.race;
     format!(
-        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
         row.early, timestamp(row.first_block_us), timestamp(row.due_us), timestamp(row.begin_us), count(flip.present_count),
         count(flip.stat_present_count), count(flip.stat_present_refresh), count(flip.stat_sync_refresh), timestamp(flip.stat_sync_us),
-        count(u32::from(race.slices)), timestamp(race.first_ready_us), timestamp(race.last_ready_us),
-        match race.ordered { RaceReport::ORDERED => "1", RaceReport::UNORDERED => "0", _ => "" },
         row.scan.line.map_or_else(String::new, |line| line.to_string()),
         row.scan.vblank.map_or("", |vblank| if vblank { "1" } else { "0" }),
         row.scan.reason,
-        timestamp(row.presented.scan_start_us),
-        if row.presented.count == 0 { timestamp(flip.issued_us) } else {
-            row.presented.presents_us[..usize::from(row.presented.count)].iter().map(|&us| timestamp(us)).collect::<Vec<_>>().join("|")
-        },
-        row.presented.mid_row_age_ns.map_or_else(String::new, |ns| ns.to_string()),
-        row.presented.late_slices.map_or_else(String::new, |n| n.to_string()),
+        timestamp(flip.issued_us),
         row.glass.frame.map_or_else(String::new, |n| n.to_string()),
         row.glass.to_glass_us.map_or_else(String::new, |us| milliseconds(us * 1000)),
         row.glass.flags.map_or_else(String::new, crate::stream::wl_presentation::flag_names),

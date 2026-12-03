@@ -392,7 +392,7 @@ fn vbv_ceiling_recomputes_from_tuning_without_ratcheting_across_bitrate_dips() -
     let mut wide = session_with(
         &Negotiated::default(),
         ApiVersion(13, 0),
-        "nvenc_vbv_increase = 400\n",
+        "stream_preset = reference\n",
     )?;
     let wide_ceiling = wide.vbv_ceiling;
     wide.bitrate(200)?;

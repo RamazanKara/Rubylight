@@ -312,7 +312,47 @@ impl Store {
     }
 
     pub fn settings(&self) -> Settings {
-        let mut settings: Settings = self.read_or_keep_readable("settings.json", keep_readable_settings);
+        let path = self.dir.join("settings.json");
+        let mut settings = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(mut value) => {
+                    if let Some(map) = value.as_object_mut() {
+                        super::migrate::migrate_raw_settings(map);
+                    }
+                    match serde_json::from_value::<Settings>(value.clone()) {
+                        Ok(s) => s,
+                        Err(error) => {
+                            eprintln!("nightjar: {} can't be read whole: {error}", path.display());
+                            if !self.read_only
+                                && let Err(e) = back_up(&path, "bad")
+                            {
+                                eprintln!("nightjar: could not keep a copy of {}: {e}", path.display());
+                            }
+                            keep_readable_settings(&mut value);
+                            serde_json::from_value(value).unwrap_or_else(|e| {
+                                eprintln!("nightjar: ignoring {}: {e}", path.display());
+                                Settings::default()
+                            })
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("nightjar: {} can't be read whole: {error}", path.display());
+                    if !self.read_only
+                        && let Err(e) = back_up(&path, "bad")
+                    {
+                        eprintln!("nightjar: could not keep a copy of {}: {e}", path.display());
+                    }
+                    Settings::default()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
+            Err(e) => {
+                eprintln!("nightjar: cannot read {} ({e}); it is left as it is", path.display());
+                self.leave_as_it_is(&path);
+                Settings::default()
+            }
+        };
         settings.migrate();
         notify_internet_enabled(settings.internet_play);
         settings

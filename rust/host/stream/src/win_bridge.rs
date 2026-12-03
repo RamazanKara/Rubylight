@@ -6,10 +6,7 @@ use butterpollo_session::session::Warnings;
 use butterpollo_win_display::{
     display::{
         self, RenderAdapter,
-        rubylight_vdd::{
-            self, EncodeCtlRequest, MonitorStatus, SetEncodeReply, SetEncodeRequest,
-            SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
-        },
+        rubylight_vdd::{self, MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest},
     },
     display_recovery::{self, RecoveryHooks},
 };
@@ -111,9 +108,6 @@ impl VddControl for HostVddControl {
     fn query(&self, session_id: u64) -> Result<MonitorStatus> {
         self.0.query(session_id)
     }
-    fn set_frame_ring(&self, request: &SetFrameRingRequest) -> Result<()> {
-        self.0.set_frame_ring(request)
-    }
     fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()> {
         self.0.set_fence_ring(request)
     }
@@ -128,12 +122,6 @@ impl VddControl for HostVddControl {
     }
     fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()> {
         self.0.clear_hardware_cursor(session_id, generation)
-    }
-    fn set_encode(&self, request: &SetEncodeRequest) -> Result<SetEncodeReply> {
-        self.0.set_encode(request)
-    }
-    fn encode_ctl(&self, request: &EncodeCtlRequest) -> Result<()> {
-        self.0.encode_ctl(request)
     }
 }
 
@@ -278,7 +266,8 @@ pub(crate) fn new_encoder_gpu(
     image: &GpuImage,
     config: &Config,
     warnings: &Arc<Warnings>,
+    allow_compute: bool,
 ) -> Result<Encoder> {
     let sink: Arc<dyn WarningSink> = warnings.clone();
-    Encoder::new_gpu_reported(stream, image, config, &sink)
+    Encoder::new_gpu_reported_with_compute(stream, image, config, &sink, allow_compute)
 }

@@ -190,11 +190,15 @@ impl LinkControl {
             return self.busy;
         }
         self.sample = Some((now, frames, bytes));
-        let seconds = elapsed.as_secs_f64();
         self.busy = elapsed <= Duration::from_secs(2)
-            && frames.saturating_sub(before_frames) as f64 >= seconds / period.as_secs_f64() * 0.6
-            && bytes.saturating_sub(before_bytes) as f64 * 8.
-                >= f64::from(kbps) * 1000. * seconds * byte_share;
+            && crate::network_pacing::traffic_busy(
+                elapsed,
+                frames.saturating_sub(before_frames),
+                bytes.saturating_sub(before_bytes),
+                period,
+                kbps,
+                byte_share,
+            );
         self.busy
     }
 

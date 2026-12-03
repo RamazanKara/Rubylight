@@ -369,9 +369,6 @@ pub fn pairing_qr(
 ) -> anyhow::Result<Value> {
     use sha2::Digest;
     let config = h.config.read().unwrap().clone();
-    if !config.qr_pairing() {
-        anyhow::bail!("pairing with a QR code is off: turn on Pair with a QR code in Settings");
-    }
     if !address.is_empty() {
         let at = addresses
             .iter()

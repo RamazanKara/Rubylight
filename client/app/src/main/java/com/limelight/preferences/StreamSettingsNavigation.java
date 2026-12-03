@@ -365,7 +365,6 @@ final class StreamSettingsNavigation {
             sectionDefaulted = true;
         }
         activity.searchResultKey = key;
-        if (StreamSettings.LOW_LATENCY_CUSTOMIZED.contains(key)) activity.customizeOpen = true;
         if (SettingRules.WHEN_ROWS.contains(key)) activity.revealed.add(key);
         unfoldFor(targetSection, key);
         // A result that is a row of the overview itself (the presets) shows there.
@@ -508,14 +507,13 @@ final class StreamSettingsNavigation {
         stateSaved = true;
     }
 
-    void saveInstanceState(Bundle outState, String stateSection, String stateCustomize, String stateMoreOpen) {
+    void saveInstanceState(Bundle outState, String stateSection, String stateMoreOpen) {
         outState.putString(stateSection, savedSection());
         outState.putString("search", activity.searchQuery);
         outState.putString("return_search", activity.returnSearchQuery);
         outState.putString("return_section", returnSearchSection);
         outState.putString("last_search", lastSearchQuery);
         outState.putString("search_result", activity.searchResultKey);
-        outState.putBoolean(stateCustomize, activity.customizeOpen);
         outState.putStringArrayList(stateMoreOpen, new ArrayList<>(activity.moreOpen));
         outState.putStringArrayList("revealed", new ArrayList<>(activity.revealed));
     }

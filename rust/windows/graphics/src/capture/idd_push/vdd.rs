@@ -1,9 +1,8 @@
 //! Decoupled Rubylight virtual display driver bridge and WUDFHost handle duplicator.
 use anyhow::{Context, Result};
 use rubylight_vdisplay_proto::control::{
-    MonitorStatus, SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
+    MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest,
 };
-use rubylight_vdisplay_proto::encode::{EncodeCtlRequest, SetEncodeReply, SetEncodeRequest};
 use windows::Win32::Foundation::{
     CloseHandle, DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
     WAIT_OBJECT_0,
@@ -26,14 +25,11 @@ pub struct VddOwned {
 pub trait VddControl: Send + Sync {
     fn caps(&self) -> u32;
     fn query(&self, session_id: u64) -> Result<MonitorStatus>;
-    fn set_frame_ring(&self, request: &SetFrameRingRequest) -> Result<()>;
     fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()>;
     fn clear_frame_ring(&self, session_id: u64) -> Result<()>;
     fn clear_frame_ring_generation(&self, session_id: u64, generation: u32) -> Result<()>;
     fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()>;
     fn clear_hardware_cursor(&self, session_id: u64, generation: u32) -> Result<()>;
-    fn set_encode(&self, request: &SetEncodeRequest) -> Result<SetEncodeReply>;
-    fn encode_ctl(&self, request: &EncodeCtlRequest) -> Result<()>;
 }
 
 /// Lookup and driver control bridge supplied by `rust/host` (backed by `butterpollo-win-display`).
@@ -87,22 +83,6 @@ impl Remote {
                 0,
                 false,
                 DUPLICATE_SAME_ACCESS,
-            )?;
-        }
-        Ok(remote.0 as usize as u64)
-    }
-    pub(crate) fn duplicate_with_access(&self, handle: HANDLE, desired_access: u32) -> Result<u64> {
-        let mut remote = HANDLE::default();
-        // SAFETY: `handle` is live in this process; `self.process` grants PROCESS_DUP_HANDLE.
-        unsafe {
-            DuplicateHandle(
-                GetCurrentProcess(),
-                handle,
-                self.process,
-                &mut remote,
-                desired_access,
-                false,
-                windows::Win32::Foundation::DUPLICATE_HANDLE_OPTIONS(0),
             )?;
         }
         Ok(remote.0 as usize as u64)

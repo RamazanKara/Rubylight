@@ -38,7 +38,7 @@ final class PreferenceReader {
     }
 
     static int layeredFramePacing(Context context, PreferenceConfiguration config, String layerPacing) {
-        if (config.vrr || config.hostFrameTimes) return FRAME_PACING_MIN_LATENCY;
+        if (config.vrr) return FRAME_PACING_MIN_LATENCY;
         return layerPacing != null ? PreferenceResolution.framePacingValue(layerPacing)
                 : PreferenceResolution.getFramePacingValue(context);
     }
@@ -67,7 +67,6 @@ final class PreferenceReader {
             boolean followedScreen = config.resolutionFollowsScreen;
             profile.applyTo(config);
             config.vrr &= com.limelight.binding.video.DisplayFrameRatePolicy.vrrOffered(context);
-            config.resolveHostFrameTimes();
             StreamLayers.Source resolution = layers.source(HostStreamProfile.Field.RESOLUTION);
             config.fromPcProfile = resolution == StreamLayers.Source.PC || resolution == StreamLayers.Source.GAME;
             if (config.resolutionFollowsScreen && !followedScreen) {
@@ -89,15 +88,11 @@ final class PreferenceReader {
             config.framePacing = layeredFramePacing(context, config, profile.pacing);
             config.reduceRefreshRate = !config.vrr && prefs.getBoolean(REDUCE_REFRESH_RATE_PREF_STRING, DEFAULT_REDUCE_REFRESH_RATE);
             config.enableHdr &= !PreferenceConfiguration.isShieldAtvFirmwareWithBrokenHdr();
-            config.useTextureView = prefs.getBoolean(TEXTURE_VIEW_PREF_STRING, false) && !config.enableHdr && !config.enableSdr10Bit &&
-                    config.videoFormat != PreferenceConfiguration.FormatOption.FORCE_PYROWAVE;
         }
         if (config.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE
                 && !caps.mayHave(HostCapabilities.Feature.PYROWAVE)) {
             config.pyroWaveUnavailable = true;
             config.videoFormat = PreferenceConfiguration.codecWithoutPyroWave(allPcsFormat);
-            config.useTextureView = PreferenceManager.getDefaultSharedPreferences(context)
-                    .getBoolean(TEXTURE_VIEW_PREF_STRING, false) && !config.enableHdr && !config.enableSdr10Bit;
             if (config.automaticBitrate) {
                 int automatic = config.automaticBitrateKbps();
                 boolean limited = input.network == StreamLayers.Network.MOBILE && input.mobileLimitKbps > 0 &&
@@ -109,7 +104,7 @@ final class PreferenceReader {
         config.contentRateFrameRate = com.limelight.binding.video.DisplayFrameRatePolicy.tracksContentRate(
                 PreferenceManager.getDefaultSharedPreferences(context)
                         .getBoolean(CONTENT_RATE_FRAME_RATE_PREF_STRING, false), config.reduceRefreshRate,
-                config.vrr, config.useTextureView);
+                config.vrr, false);
         return config;
     }
 
@@ -118,12 +113,6 @@ final class PreferenceReader {
         PreferenceMigrations.migrateToNativeDefaults(context);
         if (PreferenceMigrations.migrateAutoReconnectDefault(prefs)) {
             com.limelight.LimeLog.info("Stream recovery switched to its new default: on");
-        }
-        if (PreferenceMigrations.migrateReceiveDecodePriorityDefault(prefs)) {
-            com.limelight.LimeLog.info("Decoder priority for receiving switched to its new default: on");
-        }
-        if (PreferenceMigrations.migrateSubmitHintDefault(prefs)) {
-            com.limelight.LimeLog.info("Speed up frame hand-off switched to its new default: on");
         }
         FoldedChoice.migrate(prefs);
         PreferenceConfiguration config = new PreferenceConfiguration();
@@ -134,10 +123,7 @@ final class PreferenceReader {
             com.limelight.LimeLog.info("\"Render through OpenGL\" was on; it is now \"Render through Vulkan\"");
         }
         PreferenceMigrations.retireOscStyle(context, prefs);
-        PreferenceMigrations.retireEngineChoice(prefs);
-        if (PreferenceMigrations.migrateCodecLowLatencyCorruption(prefs)) {
-            com.limelight.LimeLog.info("Low latency: Android's mode switched off once, this TV's decoder can corrupt the picture with it");
-        }
+        PreferenceMigrations.migratePacked444ToYuv444(prefs);
         if (prefs.contains(LEGACY_ENABLE_51_SURROUND_PREF_STRING)) {
             if (prefs.getBoolean(LEGACY_ENABLE_51_SURROUND_PREF_STRING, false)) {
                 prefs.edit()
@@ -184,6 +170,7 @@ final class PreferenceReader {
 
         readStreamAndControlPrefs(context, prefs, config);
         readAdvancedAndDisplayPrefs(context, prefs, config);
+        PreferenceMigrations.retireUnusedPrefs(prefs);
         return config;
     }
 
@@ -245,7 +232,6 @@ final class PreferenceReader {
 
     private static void readStreamAndControlPrefs(Context context, SharedPreferences prefs, PreferenceConfiguration config) {
         config.disableWarnings = prefs.getBoolean(DISABLE_TOASTS_PREF_STRING, DEFAULT_DISABLE_TOASTS);
-        config.enableSops = prefs.getBoolean(SOPS_PREF_STRING, DEFAULT_SOPS);
         config.setVideoScaling(VideoScaling.resolve(prefs.getString(VideoScaling.PREF, null),
                 prefs.getBoolean(STRETCH_PREF_STRING, DEFAULT_STRETCH)));
         config.videoAlignment = VideoScaling.alignment(prefs.getString(VideoScaling.ALIGNMENT_PREF, null));
@@ -286,10 +272,7 @@ final class PreferenceReader {
         config.autoReconnect = prefs.getBoolean(AUTO_RECONNECT_PREF_STRING, DEFAULT_AUTO_RECONNECT);
         config.networkGraceSeconds = com.limelight.utils.NetworkGrace.parseSeconds(
                 prefs.getString(NETWORK_GRACE_PREF_STRING, "0"));
-        config.tellHostWireless = config.tellHostLinkSpeed = prefs.getBoolean(TELL_HOST_WIRELESS_PREF_STRING, true)
-                && prefs.getBoolean(TELL_HOST_LINK_SPEED_PREF_STRING, true);
         config.fecChoice = FecChoice.fromPreference(prefs.getString(FEC_CHOICE_PREF_STRING, FecChoice.HOST.wireValue));
-        PreferenceMigrations.retireMeasuredWorseDebugPrefs(prefs);
         config.quickResume = prefs.getBoolean(QUICK_RESUME_PREF_STRING, false);
         config.adaptiveQualityMode = com.limelight.nvstream.AdaptiveQualityController.Mode.parse(
                 prefs.getString("adaptive_quality_mode", "off"));
@@ -360,12 +343,9 @@ final class PreferenceReader {
     }
 
     private static void readAdvancedAndDisplayPrefs(Context context, SharedPreferences prefs, PreferenceConfiguration config) {
-        config.enableLatencyToast = prefs.getBoolean(LATENCY_TOAST_PREF_STRING, DEFAULT_LATENCY_TOAST);
-        config.experimentalPacked444 = PreferenceConfiguration.sharpColor(prefs);
+        config.enableYuv444 = PreferenceConfiguration.sharpColor(prefs);
+        config.packed444 = config.enableYuv444;
         config.frameWarp = prefs.getBoolean(FRAME_WARP_PREF_STRING, false);
-        PreferenceMigrations.retireChipsetTuning(prefs);
-        config.tvDisplayCompatibility = prefs.getBoolean(TV_DISPLAY_COMPATIBILITY_PREF_STRING,
-                context.getResources().getBoolean(com.limelight.R.bool.default_tv_display_compatibility));
         config.absoluteMouseMode = prefs.getBoolean(ABSOLUTE_MOUSE_MODE_PREF_STRING, DEFAULT_ABSOLUTE_MOUSE_MODE);
         config.enableAudioFx = prefs.getBoolean(ENABLE_AUDIO_FX_PREF_STRING, DEFAULT_ENABLE_AUDIO_FX);
         config.audioPassthrough = prefs.getBoolean(AUDIO_PASSTHROUGH_PREF_STRING, false);
@@ -378,41 +358,17 @@ final class PreferenceReader {
         config.gamepadMotionSensors = prefs.getBoolean(GAMEPAD_MOTION_SENSORS_PREF_STRING, DEFAULT_GAMEPAD_MOTION_SENSORS);
         config.gamepadMotionSensorsFallbackToDevice = prefs.getBoolean(GAMEPAD_MOTION_FALLBACK_PREF_STRING, DEFAULT_GAMEPAD_MOTION_FALLBACK);
         config.reportDeviceBattery = prefs.getBoolean(REPORT_DEVICE_BATTERY_PREF_STRING, DEFAULT_REPORT_DEVICE_BATTERY);
-        config.codecLowLatency = prefs.getBoolean(CODEC_LOW_LATENCY_PREF_STRING, true);
-        config.vendorLowLatency = prefs.getBoolean(VENDOR_LOW_LATENCY_PREF_STRING, true);
-        config.hevcLowLatencyMode = PreferenceConfiguration.readHevcLowLatencyMode(prefs);
-        config.disableHevcLowLatency = config.hevcLowLatencyMode == HEVC_LOW_LATENCY_OFF;
-        config.codecPerformance = prefs.getBoolean(CODEC_PERFORMANCE_PREF_STRING, true);
         config.phonePerformanceHints = prefs.getBoolean(PHONE_PERFORMANCE_HINTS_PREF_STRING, true);
-        config.gpuMaxClocks = prefs.getBoolean(GPU_MAX_CLOCKS_PREF_STRING, DEFAULT_GPU_MAX_CLOCKS);
-        if (prefs.contains("checkbox_pyrowave_front_buffer")) {
-            prefs.edit().remove("checkbox_pyrowave_front_buffer").apply();
-        }
-        config.dropLateFrames = prefs.getBoolean(DROP_LATE_FRAMES_PREF_STRING, true);
-        config.displayQueueRecovery = prefs.getBoolean(DISPLAY_QUEUE_RECOVERY_PREF_STRING, true);
         config.fractionalVsync = prefs.getBoolean(FRACTIONAL_VSYNC_PREF_STRING, DEFAULT_FRACTIONAL_VSYNC);
-        config.useTextureView = prefs.getBoolean(TEXTURE_VIEW_PREF_STRING, false) && !config.enableHdr && !config.enableSdr10Bit &&
-                config.videoFormat != PreferenceConfiguration.FormatOption.FORCE_PYROWAVE;
-        config.unbatchedInput = prefs.getBoolean(UNBATCHED_INPUT_PREF_STRING, true);
-        config.networkPriority = prefs.getBoolean(NETWORK_PRIORITY_PREF_STRING, true);
-        config.submitHint = prefs.getBoolean(SUBMIT_HINT_PREF_STRING, true);
-        config.coveringDecoderSize = prefs.getBoolean(COVERING_DECODER_SIZE_PREF_STRING, false);
-        config.receiveDecodePriority = prefs.getBoolean(RECEIVE_DECODE_PRIORITY_PREF_STRING, true);
-        config.codecDirect = prefs.getBoolean(CODEC_DIRECT_PREF_STRING,
-                context.getResources().getBoolean(com.limelight.R.bool.default_codec_direct));
         config.clientRoaming = prefs.getBoolean(CLIENT_ROAMING_PREF_STRING, true);
         config.roamingMetered = prefs.getBoolean(ROAMING_METERED_PREF_STRING, false);
-        config.receiveCoalescing = prefs.getBoolean(RECEIVE_COALESCING_PREF_STRING, true);
         config.jumboFrames = prefs.getBoolean(JUMBO_FRAMES_PREF_STRING, false);
-        config.decodeQueueFrames = PreferenceResolution.decodeQueueFrames(
-                prefs.getString(DECODE_QUEUE_FRAMES_PREF_STRING, String.valueOf(DEFAULT_DECODE_QUEUE_FRAMES)));
         config.internetPlay = prefs.getBoolean(INTERNET_PLAY_PREF_STRING, true);
         config.virtualDisplay = prefs.getBoolean(VIRTUAL_DISPLAY_PREF_STRING, false);
         config.virtualDisplayScale = Math.max(50, Math.min(200, prefs.getInt(VIRTUAL_DISPLAY_SCALE_PREF_STRING, 100)));
         config.virtualDisplayDpi = PreferenceResolution.virtualDisplayDpi(prefs.getString(VIRTUAL_DISPLAY_DPI_PREF_STRING, "0"));
         config.rtxHdr = parseEnhancementChoice(prefs.getString(RTX_HDR_PREF_STRING, "host"));
         config.rtxVideo = parseEnhancementChoice(prefs.getString(RTX_VIDEO_PREF_STRING, "host"));
-        config.enableYuv444 = config.experimentalPacked444;
         config.vrr = prefs.getBoolean(VRR_PREF_STRING, false)
                 && com.limelight.binding.video.DisplayFrameRatePolicy.vrrOffered(context);
         config.upscalingMode = UpscalingPolicy.Mode.fromPreference(prefs.getString(UPSCALING_PREF_STRING, "off"));
@@ -423,16 +379,9 @@ final class PreferenceReader {
             config.framePacing = FRAME_PACING_MIN_LATENCY;
             config.reduceRefreshRate = false;
         }
-        config.realVrr = prefs.getBoolean(REAL_VRR_PREF_STRING, true);
-        config.gridHostFrameTimes = prefs.getBoolean(HOST_FRAME_TIMES_PREF_STRING, false);
-        config.arrFixedTiming = prefs.getBoolean(ARR_FIXED_TIMING_PREF_STRING, false);
-        config.resolveHostFrameTimes();
         config.contentRateFrameRate = com.limelight.binding.video.DisplayFrameRatePolicy.tracksContentRate(
                 prefs.getBoolean(CONTENT_RATE_FRAME_RATE_PREF_STRING, false), config.reduceRefreshRate,
-                config.vrr, config.useTextureView);
-        if (config.hostFrameTimes) {
-            config.framePacing = FRAME_PACING_MIN_LATENCY;
-        }
+                config.vrr, false);
     }
 
     /** Parses a global RTX enhancement preference ("on", "off", or "host"/null). */

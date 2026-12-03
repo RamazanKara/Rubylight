@@ -452,23 +452,13 @@ fn the_steam_deck_controller_setting_falls_back_to_auto() {
     assert_eq!(policy.steam_deck, DeckPad::Auto);
 }
 #[test]
-fn the_dualsense_gain_defaults_to_the_games_own_strength() {
-    let gain = |value: &str| {
-        let config = Config::parse(&format!("dualsense_haptics_gain={value}\n")).unwrap();
-        Policy::resolve(&config).unwrap().dualsense_haptics_gain
-    };
-    // Today's behaviour: what the game sent, unscaled.
+fn the_dualsense_gain_stays_at_the_games_own_strength() {
     assert_eq!(
         Policy::resolve(&Config::default())
             .unwrap()
             .dualsense_haptics_gain,
         100
     );
-    assert_eq!(gain("0"), 0);
-    assert_eq!(gain("1.5"), 150);
-    assert_eq!(gain("4"), 400);
-    // A value the console would refuse keeps the game's own strength.
-    assert_eq!(gain("9"), 100);
 }
 #[test]
 fn key_repeat_delay_follows_vibepollo() {
@@ -486,21 +476,13 @@ fn key_repeat_delay_follows_vibepollo() {
     );
 }
 #[test]
-fn the_absolute_left_release_delay_defaults_to_sunshines_and_zero_turns_it_off() {
-    let delay = |value: &str| {
-        let config = Config::parse(&format!("absolute_left_release_delay={value}\n")).unwrap();
-        Policy::resolve(&config).unwrap().left_release_delay
-    };
+fn the_absolute_left_release_delay_is_fixed_at_ten_milliseconds() {
     assert_eq!(
         Policy::resolve(&Config::default())
             .unwrap()
             .left_release_delay,
         Duration::from_millis(10)
     );
-    assert_eq!(delay("0"), Duration::ZERO);
-    assert_eq!(delay("-1"), Duration::from_millis(10));
-    assert_eq!(delay("40"), Duration::from_millis(40));
-    assert_eq!(delay("999999"), Duration::from_millis(1000));
 }
 #[test]
 fn key_repeat_frequency_cannot_overflow_the_repeat_timer() {

@@ -16,11 +16,9 @@ mod early;
 mod run;
 pub use early::env_flag;
 pub(super) use early::{
-    BEAM_RACE_NO_GPU, BEAM_RACE_NOT_WIRED, BeamRace, EARLY_NO_RECORDS, EarlyState, beam_race,
-    early_decode, early_state, flag_value, race_request, race_runs, takes_rfi, video_capabilities,
+    EARLY_NO_RECORDS, EarlyState, early_decode, early_state, flag_value, takes_rfi,
+    video_capabilities,
 };
-#[cfg(test)]
-pub(super) use early::{MAX_RACE_SLICES, RaceRequest, beam_race_for, beam_slices, slices_override};
 mod worker;
 use worker::ConnectError;
 #[cfg(test)]
@@ -304,10 +302,6 @@ pub(super) fn hint_env(name: &str) -> Option<u32> {
     parsed
 }
 
-pub(super) fn hint_override(name: &str, value: u32) -> u32 {
-    hint_env(name).unwrap_or(value)
-}
-
 pub(super) use core_preflight::LinkHints;
 
 pub(super) fn link_hints(
@@ -393,11 +387,11 @@ pub(super) fn session_config(
         network_grace: Duration::from_millis(u64::from(settings.network_grace_ms)),
         input_only: role == AppRole::InputOnly,
         remote_monitor: role == AppRole::RemoteMonitor,
-        unbatched_input: settings.unbatched_input,
-        network_priority: settings.network_priority,
+        unbatched_input: true,
+        network_priority: true,
         receive_decode_priority: true,
-        receive_coalescing: settings.receive_coalescing,
-        decode_queue_bound: settings.decode_queue_frames as usize,
+        receive_coalescing: true,
+        decode_queue_bound: nightjar_policy::settings_catalog_gen::DECODE_QUEUE_FRAMES_DEFAULT as usize,
         roaming: roaming_config(settings, watching),
         frame_warp: None,
         // Set by the caller from the host's CursorShapeVersion once serverinfo is known.

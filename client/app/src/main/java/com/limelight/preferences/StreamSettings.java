@@ -54,7 +54,6 @@ public class StreamSettings extends NightjarActivity {
 
     static final int EXPORT_LATENCY_REQUEST = 1;
     private static final String STATE_SECTION = "section";
-    private static final String STATE_CUSTOMIZE = "customize_open";
     private static final String STATE_MORE_OPEN = "more_open";
     /** Opens this section of {@link #SECTIONS} instead of the list; an unknown name opens the list. */
     public static final String EXTRA_SECTION = "com.limelight.preferences.SECTION";
@@ -62,7 +61,7 @@ public class StreamSettings extends NightjarActivity {
     public static final String EXTRA_FOCUS_KEY = "com.limelight.preferences.FOCUS_KEY";
     /** The Streaming row that leads to a saved PC's connection test and frame pace calibration. */
     static final String NETWORK_TESTS_KEY = "network_tests";
-    /** Sharper colored text: Off or Automatic, written into checkbox_yuv444 and experimental_packed_444. */
+    /** Sharper colored text: Off or Automatic, written into checkbox_yuv444. */
     static final String SHARP_COLOR_KEY = "sharp_color";
     /** Controllers: Off, One player or A player each (ControllersChoice). */
     static final String CONTROLLERS_KEY = "controllers";
@@ -72,15 +71,8 @@ public class StreamSettings extends NightjarActivity {
     static final String HOST_DISPLAY_KEY = "host_display_location";
     /** A saved PC's PyroWave frame pace, opened from Debug › Diagnostics. */
     static final String PACE_CALIBRATION_KEY = "pace_calibration";
-    static final String LOW_LATENCY_DECODING_KEY = "low_latency_decoding";
     /** The Automatic bitrate switch: stores nothing itself, it shows and sets whether the bitrate is the user's. */
     static final String AUTOMATIC_BITRATE_KEY = "automatic_bitrate";
-    /** The row that shows and hides the individual decoding switches under the Low-latency decoding master. */
-    static final String LOW_LATENCY_CUSTOMIZE_KEY = "low_latency_customize";
-    /** The individual decoding switches, behind Customize. Search still finds them. */
-    static final List<String> LOW_LATENCY_CUSTOMIZED = Arrays.asList(
-            "checkbox_codec_low_latency", "checkbox_vendor_low_latency",
-            "checkbox_codec_performance", PreferenceConfiguration.HEVC_LOW_LATENCY_MODE_PREF_STRING);
     // Top-level screen keys (preferences_root.xml) and the preference categories each one shows. The last one
     // of each holds only its More row (MORE_PREFIX).
     static final Map<String, String[]> SECTIONS = new LinkedHashMap<>();
@@ -107,7 +99,7 @@ public class StreamSettings extends NightjarActivity {
                 "category_advanced_compatibility", "category_game_info"});
         // Settings whose default is right for nearly everyone, kept for troubleshooting.
         SECTIONS.put("debug", new String[] {"category_debug", "category_more_debug",
-                "category_debug_decoder", "category_debug_diagnostics"});
+                "category_debug_diagnostics"});
     }
     /**
      * The row ending each section, "more_" and the section: it shows and hides the rows settings_tiers.xml does not
@@ -136,8 +128,6 @@ public class StreamSettings extends NightjarActivity {
     final StreamSettingsNavigation nav = new StreamSettingsNavigation(this);
     boolean fromShell;
     String section;
-    /** Customize under Low-latency decoding is open: the individual switches show. */
-    boolean customizeOpen;
     /** The sections whose More row is open: all their rows show. */
     final Set<String> moreOpen = new HashSet<>();
     /**
@@ -201,10 +191,10 @@ public class StreamSettings extends NightjarActivity {
         return Arrays.asList(context.getResources().getStringArray(tier));
     }
 
-    /** Whether this row of the section sits behind its More row: not main, not the More row, not behind Customize. */
+    /** Whether this row of the section sits behind its More row: not main and not the More row. */
     static boolean foldsInSection(Context context, String section, String key) {
         return section != null && key != null && !key.equals(MORE_PREFIX + section) &&
-                !LOW_LATENCY_CUSTOMIZED.contains(key) && !mainKeys(context, section).contains(key);
+                !mainKeys(context, section).contains(key);
     }
 
     /** Settings at the stream's size, for a start that failed. */
@@ -406,7 +396,6 @@ public class StreamSettings extends NightjarActivity {
             nav.returnSearchSection = normalizeSection(savedInstanceState.getString("return_section"));
             nav.lastSearchQuery = savedInstanceState.getString("last_search", "");
             searchResultKey = savedInstanceState.getString("search_result");
-            customizeOpen = savedInstanceState.getBoolean(STATE_CUSTOMIZE, false);
             ArrayList<String> open = savedInstanceState.getStringArrayList(STATE_MORE_OPEN);
             if (open != null) moreOpen.addAll(open);
             ArrayList<String> shownRows = savedInstanceState.getStringArrayList("revealed");
@@ -422,7 +411,6 @@ public class StreamSettings extends NightjarActivity {
             else if (named != null && normalizeSection(named) == null) LimeLog.warning("Settings link to an unknown section: " + named);
             // A deep link names the setting to land on; it only makes sense inside a section.
             if (section != null) searchResultKey = focusKey;
-            if (LOW_LATENCY_CUSTOMIZED.contains(focusKey)) customizeOpen = true;
             if (SettingRules.WHEN_ROWS.contains(focusKey)) revealed.add(focusKey);
             nav.unfoldFor(keySection, focusKey);
             nav.enterPane = focusRow = searchResultKey != null;
@@ -464,7 +452,7 @@ public class StreamSettings extends NightjarActivity {
     protected void onSaveInstanceState(Bundle outState) {
         nav.flushPendingSearchBeforeSave();
         super.onSaveInstanceState(outState);
-        nav.saveInstanceState(outState, STATE_SECTION, STATE_CUSTOMIZE, STATE_MORE_OPEN);
+        nav.saveInstanceState(outState, STATE_SECTION, STATE_MORE_OPEN);
     }
 
     @Override

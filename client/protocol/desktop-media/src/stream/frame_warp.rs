@@ -377,7 +377,6 @@ impl Repeat {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Held {
     number: u32,
-    race_seq: u64,
     ready_us: u64,
 }
 
@@ -389,11 +388,7 @@ pub const MAX_DESKTOP_SCANOUT_LEAD: Duration = Duration::from_millis(8);
 pub struct Presenter {
     warp: Arc<FrameWarp>,
     held: Option<Held>,
-    /// The raced frame whose slices are on the screen and the shift they were drawn with,
-    /// computed at its first slice.
-    raced: Option<(u64, Shift)>,
-    /// The shift the next present of the held picture uses (a repeat's check, or the raced
-    /// frame's slices), instead of a new one.
+    /// The shift the next present of the held picture uses (a repeat's check), instead of a new one.
     pending: Option<Shift>,
     /// The shift of the last draw, for `presented`.
     drawn: Shift,
@@ -403,8 +398,8 @@ pub struct Presenter {
     mask_known: Option<u16>,
     repeat: Repeat,
     locked: bool,
-    /// Consistent forward prediction lead toward mid-scanout applied across normal draws,
-    /// repeat checks, and raced-slice draws so none of them jump backwards relative to another.
+    /// Consistent forward prediction lead toward mid-scanout applied across normal draws and
+    /// repeat checks so none of them jump backwards relative to another.
     scanout_lead: Duration,
 }
 
@@ -420,7 +415,6 @@ impl Presenter {
         Self {
             warp,
             held: None,
-            raced: None,
             pending: None,
             drawn: Shift::default(),
             presented_seq: 0,
@@ -439,7 +433,7 @@ impl Presenter {
     }
 
     /// Configures the consistent scanout prediction lead (clamped to `MAX_SCANOUT_LEAD`) used by
-    /// [`Self::draw`], [`Self::repeat_now`], and raced-slice draws.
+    /// [`Self::draw`] and [`Self::repeat_now`].
     pub fn set_scanout_lead(&mut self, lead: Duration) {
         self.scanout_lead = lead.min(nightjar_core::frame_warp::MAX_SCANOUT_LEAD);
     }
@@ -463,30 +457,10 @@ impl Presenter {
         }
     }
 
-    /// The decoder's picture `number` goes on the screen; `race_seq` is its raced frame (0 for
-    /// none) and `ready_us` when it was decoded. A raced frame keeps its slices' shift.
-    pub fn picture(&mut self, number: u32, race_seq: u64, ready_us: u64) {
-        self.held = Some(Held {
-            number,
-            race_seq,
-            ready_us,
-        });
-        self.pending = match self.raced {
-            Some((seq, shift)) if race_seq != 0 && seq == race_seq => Some(shift),
-            _ => None,
-        };
-    }
-
-    /// The frame a slice of raced frame `seq` belongs to: as many frames after the held one as
-    /// its raced frame is after the held one's.
-    fn slice_frame(&self, seq: u64) -> u32 {
-        match self.held {
-            Some(held) if held.race_seq != 0 && seq > held.race_seq => held
-                .number
-                .wrapping_add((seq - held.race_seq).min(u64::from(u32::MAX)) as u32),
-            Some(held) => held.number.wrapping_add(1),
-            None => 0,
-        }
+    /// The decoder's picture `number` goes on the screen; `ready_us` is when it was decoded.
+    pub fn picture(&mut self, number: u32, ready_us: u64) {
+        self.held = Some(Held { number, ready_us });
+        self.pending = None;
     }
 
     /// Takes a new HUD mask, if one came.
@@ -497,39 +471,25 @@ impl Presenter {
         }
     }
 
-    /// The draw of this present: of a slice of raced frame `slice`, or of the held picture,
-    /// predicted forward by [`Self::scanout_lead`].
-    pub fn draw(&mut self, slice: Option<u64>) -> WarpDraw {
-        self.draw_at(slice, Instant::now() + self.scanout_lead)
+    /// The draw of this present of the held picture, predicted forward by [`Self::scanout_lead`].
+    pub fn draw(&mut self) -> WarpDraw {
+        self.draw_at(Instant::now() + self.scanout_lead)
     }
 
     /// As [`Self::draw`], predicting forward by `lead` (clamped to `MAX_SCANOUT_LEAD`) toward
     /// the target display scanout instant so stick/gyro turns reflect scanout time.
-    pub fn draw_with_lead(&mut self, slice: Option<u64>, lead: Duration) -> WarpDraw {
-        self.draw_at(
-            slice,
-            Instant::now() + lead.min(nightjar_core::frame_warp::MAX_SCANOUT_LEAD),
-        )
+    pub fn draw_with_lead(&mut self, lead: Duration) -> WarpDraw {
+        self.draw_at(Instant::now() + lead.min(nightjar_core::frame_warp::MAX_SCANOUT_LEAD))
     }
 
-    pub fn draw_at(&mut self, slice: Option<u64>, now: Instant) -> WarpDraw {
+    pub fn draw_at(&mut self, now: Instant) -> WarpDraw {
         self.poll_mask();
-        let shift = match slice {
-            Some(seq) => match self.raced {
-                Some((raced, shift)) if raced == seq => shift,
-                _ => {
-                    let shift = self.shift(self.slice_frame(seq), now);
-                    self.raced = Some((seq, shift));
-                    shift
-                }
-            },
-            None => match (self.pending.take(), self.held) {
-                (Some(shift), _) => shift,
-                (None, Some(held)) => self.shift(held.number, now),
-                (None, None) => Shift {
-                    warp: Warp::default(),
-                    input_seq: self.warp.input_seq(),
-                },
+        let shift = match (self.pending.take(), self.held) {
+            (Some(shift), _) => shift,
+            (None, Some(held)) => self.shift(held.number, now),
+            (None, None) => Shift {
+                warp: Warp::default(),
+                input_seq: self.warp.input_seq(),
             },
         };
         self.drawn = shift;
@@ -542,13 +502,13 @@ impl Presenter {
         self.presented_seq = self.drawn.input_seq;
     }
 
-    /// When the held picture may go out again, for the loop's wait: None while nothing is held
-    /// or slices race, and unless the last present was shifted, or the model is locked and input
+    /// When the held picture may go out again, for the loop's wait: None while nothing is held,
+    /// and unless the last present was shifted, or the model is locked and input
     /// that can move the shift was sent since that present's shift (`FrameWarp::input_seq`) or
     /// the stick is held out of its dead zone. Otherwise the shift stays where it was drawn, so
     /// an idle stream does not wake every refresh to find that out.
-    pub fn repeat_due_us(&self, refresh_us: u64, racing: bool) -> Option<u64> {
-        if racing || self.held.is_none() {
+    pub fn repeat_due_us(&self, refresh_us: u64) -> Option<u64> {
+        if self.held.is_none() {
             return None;
         }
         let moved = self.repeat.last_pixels() != [0.0, 0.0];
@@ -570,7 +530,7 @@ impl Presenter {
     fn repeat_at(&mut self, now_us: u64, now: Instant, timing: Timing, frame_us: u64) -> bool {
         let Some(held) = self.held else { return false };
         if self
-            .repeat_due_us(timing.refresh_us, false)
+            .repeat_due_us(timing.refresh_us)
             .is_none_or(|due| now_us < due)
         {
             return false;

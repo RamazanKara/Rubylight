@@ -369,15 +369,16 @@ pub(super) const APP_POLICY: &str = "default-src 'self'; script-src 'self'; styl
 /// The guest page loads nothing but its own files and talks to nothing but this host.
 pub const GUEST_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-/// The console: the web app when it is installed, else the server-rendered
-/// pages.
-pub(super) async fn site(
-    state: State<Shared>,
-    connection: Extension<Connection>,
-    method: Method,
-    uri: axum::http::Uri,
-    headers: HeaderMap,
-) -> Response {
+/// The app icon shared by the web console and guest portal.
+pub(super) async fn favicon() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml")],
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\"><rect width=\"32\" height=\"32\" rx=\"8\" fill=\"#c41242\"/><text x=\"16\" y=\"24\" font-family=\"sans-serif\" font-size=\"24\" font-weight=\"700\" text-anchor=\"middle\" fill=\"#ffffff\">R</text></svg>",
+    )
+}
+
+/// The console web app; returns a diagnostic 503 page only when web assets are missing on disk.
+pub(super) async fn site(state: State<Shared>, method: Method, uri: axum::http::Uri) -> Response {
     let root = state.0.assets.clone();
     let check_method = method.clone();
     let check_path = uri.path().to_owned();
@@ -392,7 +393,19 @@ pub(super) async fn site(
     if let Some(response) = served {
         return response;
     }
-    crate::console::page(state, connection, method, uri, headers).await
+    if !matches!(method, Method::GET | Method::HEAD) {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'"),
+        ],
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Rubylight</title></head><body><h1>Rubylight web assets not found</h1><p>Build <code>rust/web</code> or pass <code>--assets &lt;dir&gt;</code> containing <code>index.html</code>.</p></body></html>",
+    )
+        .into_response()
 }
 
 /// A file of the web app; the app's own page paths get index.html, with `policy` as its CSP.

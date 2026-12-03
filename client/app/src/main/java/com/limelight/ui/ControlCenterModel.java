@@ -109,15 +109,12 @@ public final class ControlCenterModel {
         public final List<String> footer;
         /** The tile id each controller button runs now. */
         public final Map<String, String> buttons;
-        // What the dock was asked with: a step and a button's place are answers about the same offers.
-        private final JSONObject request;
         private List<String> cachedTabs;
 
-        Dock(List<Page> pages, List<String> footer, Map<String, String> buttons, JSONObject request) {
+        Dock(List<Page> pages, List<String> footer, Map<String, String> buttons) {
             this.pages = Collections.unmodifiableList(pages);
             this.footer = Collections.unmodifiableList(footer);
             this.buttons = Collections.unmodifiableMap(buttons);
-            this.request = request;
         }
 
         /** The page of a module or merged 4-tab drawer tab, or null when nothing is shown for it. */
@@ -196,27 +193,40 @@ public final class ControlCenterModel {
 
         /**
          * The module a trigger or a rail arrow lands on from {@code from}: the next one shown, stopping at both ends, and
-         * the first for a module the rail does not show.
+         * the first for a module the rail does not show. Computed locally over {@link #pages} (matching
+         * {@code control_center::Dock::step}) without re-serializing the dock across JNI.
          */
         public String step(String from, boolean forward) throws StreamMenuModel.Refused {
-            try {
-                JSONObject ask = new JSONObject(request.toString()).put("op", "step").put("from", from).put("forward", forward);
-                return (String) ControlCenterModel.ask(ask);
-            } catch (JSONException | ClassCastException e) {
-                throw new StreamMenuModel.Refused("invalid", "unreadable step: " + e.getMessage());
+            if (pages.isEmpty()) return QUICK;
+            int at = -1;
+            for (int i = 0; i < pages.size(); i++) {
+                if (pages.get(i).module.equals(from)) {
+                    at = i;
+                    break;
+                }
             }
+            if (at < 0) return pages.get(0).module;
+            int to = forward ? Math.min(at + 1, pages.size() - 1) : Math.max(0, at - 1);
+            return pages.get(to).module;
         }
 
-        /** Where the card of a controller button ({@code "y"}, {@code "x"}, {@code "lb"}, {@code "rb"}) is, or null. */
+        /**
+         * Where the card of a controller button ({@code "y"}, {@code "x"}, {@code "lb"}, {@code "rb"}) is, or null.
+         * Computed locally over {@link #buttons} and {@link #pages} (matching {@code control_center::Dock::hotkey})
+         * without re-serializing the dock across JNI.
+         */
         public Place hotkey(String key) throws StreamMenuModel.Refused {
-            try {
-                Object answer = ControlCenterModel.ask(new JSONObject(request.toString()).put("op", "hotkey").put("key", key));
-                if (answer == null || answer == JSONObject.NULL) return null;
-                JSONArray place = (JSONArray) answer;
-                return new Place(place.getString(0), place.getInt(1));
-            } catch (JSONException | ClassCastException e) {
-                throw new StreamMenuModel.Refused("invalid", "unreadable hotkey: " + e.getMessage());
+            String id = key == null ? null : buttons.get(key);
+            if (id == null) return null;
+            for (Page page : pages) {
+                for (int i = 0; i < page.cards.size(); i++) {
+                    StreamMenuModel.Cell cell = page.cards.get(i);
+                    if (cell.kind == StreamMenuModel.Cell.Kind.TILE && id.equals(cell.id)) {
+                        return new Place(page.module, i);
+                    }
+                }
             }
+            return null;
         }
     }
 
@@ -286,7 +296,7 @@ public final class ControlCenterModel {
                 String key = keys.next();
                 running.put(key, chosen.getString(key));
             }
-            return new Dock(pages, footer, running, request);
+            return new Dock(pages, footer, running);
         } catch (JSONException | ClassCastException | NullPointerException e) {
             throw new StreamMenuModel.Refused("invalid", "unreadable dock: " + e.getMessage());
         }

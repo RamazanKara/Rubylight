@@ -193,13 +193,10 @@ fn configured_files_that_are_missing_fall_back_to_the_defaults() {
         "credentials_file",
         "cert",
         "pkey",
+        "vibeshine_file_state",
     ] {
         assert!(!config.values.contains_key(key), "{key}");
     }
-    assert_eq!(
-        config.get("vibeshine_file_state", ""),
-        "vibeshine_state.json"
-    );
     let apps = state::load_json(&next.join("apps.json"), serde_json::json!({})).unwrap();
     assert_eq!(apps["apps"][0]["name"], "Kept");
     // Without its key the certificate is useless; the host makes a new pair.

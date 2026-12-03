@@ -348,16 +348,11 @@ pub mod shade {
     use super::Shade;
 
     pub const COLOR_CANVAS: Shade = Shade::with_oled(ob::NIGHT_CANVAS, ob::DAY_CANVAS, ob::OLED_CANVAS);
-    pub const COLOR_ON_SELECTED: Shade = Shade::new(ob::RUBY_TEXT, ob::DAY_RUBY_FILL_STRONG);
-    pub const COLOR_MOON_INK: Shade = Shade::new(ob::RUBY_TEXT, ob::DAY_RUBY_TEXT);
     pub const COLOR_OK: Shade = Shade::new(ob::NIGHT_OK, ob::DAY_OK);
-    pub const COLOR_WARN: Shade = Shade::new(ob::NIGHT_WARN, ob::DAY_WARN);
-    pub const COLOR_ERROR: Shade = Shade::new(ob::NIGHT_ERROR, ob::DAY_ERROR);
     pub const COLOR_OFFLINE: Shade = Shade::new(ob::NIGHT_OFFLINE, ob::DAY_OFFLINE);
     pub const COLOR_DANGER_FILL: Shade = Shade::new(ob::NIGHT_DANGER_SOFT, ob::DAY_DANGER_SOFT);
     pub const COLOR_DANGER_LINE: Shade = Shade::new(ob::NIGHT_DANGER_LINE, ob::DAY_DANGER_LINE);
     pub const COLOR_ON_DANGER_FILL: Shade = Shade::new(ob::NIGHT_ERROR, ob::DAY_ERROR);
-    pub const COLOR_PAGE_DIM: Shade = Shade::new(ob::NIGHT_PAGE_DIM, ob::DAY_PAGE_DIM);
     /// The rows' ground, Android's `surface_container_low`: black on OLED.
     pub const COLOR_SURFACE_LOW: Shade = Shade::with_oled(ob::NIGHT_SURFACE_LOW, ob::DAY_SURFACE_LOW, ob::OLED_CANVAS);
     pub const SKY_TOP: Shade = Shade::with_oled(ob::NIGHT_SKY_TOP, ob::DAY_SKY_TOP, ob::OLED_SKY_TOP);
@@ -369,7 +364,6 @@ pub mod shade {
     pub const FOCUS_RING_COLOR_ON_MOON: Shade = Shade::new(ob::NIGHT_FOCUS_RING_ON_PLAY, ob::DAY_FOCUS_RING_ON_PLAY);
     pub const FOCUS_GAP_COLOR: Shade = Shade::new(ob::NIGHT_FOCUS_GAP, ob::DAY_FOCUS_GAP);
     pub const FOCUS_HALO_COLOR: Shade = Shade::new(ob::NIGHT_FOCUS_HALO, ob::DAY_FOCUS_HALO);
-    pub const FOCUS_FILL_LIFT: Shade = Shade::new(ob::NIGHT_FOCUS_LIFT, ob::DAY_FOCUS_LIFT);
     pub const HOVER_FILL_LIFT: Shade = Shade::new(ob::NIGHT_HOVER_LIFT, ob::DAY_HOVER_LIFT);
     pub const PRESS_FILL_LIFT: Shade = Shade::new(ob::NIGHT_PRESS_LIFT, ob::DAY_PRESS_LIFT);
     pub const TINT_GROUP_FILL: Shade = Shade::with_oled(ob::NIGHT_TINT_GROUP_FILL, ob::DAY_TINT_GROUP_FILL, ob::OLED_TINT_GROUP_FILL);
@@ -461,15 +455,8 @@ pub fn system_reduces_motion() -> bool {
     ANSWER.load(Ordering::Relaxed)
 }
 
-static REDUCES_MOTION_HOOK: OnceLock<fn() -> bool> = OnceLock::new();
-
-/// Registers the OS reduced-motion preference reader from `nightjar-desktop::font_loader`.
-pub fn register_reduces_motion_hook(hook: fn() -> bool) {
-    let _ = REDUCES_MOTION_HOOK.set(hook);
-}
-
 fn os_reduces_motion() -> bool {
-    REDUCES_MOTION_HOOK.get().is_some_and(|f| f())
+    (crate::platform_hooks::hooks().reduces_motion)()
 }
 
 
@@ -585,7 +572,7 @@ pub use controls::{
 };
 pub use fonts::{
     apply, definitions, fallback_ahead, fonts_for, fonts_for_scripts, fonts_key,
-    needs_fallback, register_font_loader, regular, scripts_for_text, semibold, FontLoaderFn,
+    needs_fallback, regular, scripts_for_text, semibold, FontLoaderFn,
     FontValidateFn, Loading, ScriptSet, SystemFonts, LOADED, LOADING,
 };
 

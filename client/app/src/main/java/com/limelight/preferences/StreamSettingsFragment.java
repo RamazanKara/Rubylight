@@ -78,7 +78,6 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
                 // Only the VRR keys change what the capability scan reads; a simple choice
                 // clears the cache itself (SimpleProfile.apply).
                 if (PreferenceConfiguration.VRR_PREF_STRING.equals(key)
-                        || PreferenceConfiguration.REAL_VRR_PREF_STRING.equals(key)
                         || SimpleProfile.VRR_OPT_IN.equals(key) || SimpleProfile.VRR_LAST.equals(key)) {
                     SimpleProfile.forgetCapabilities();
                 }
@@ -172,8 +171,6 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         setShown("checkbox_enable_sdr_10bit", SettingRules.sdr10Applies(prefs));
         setShown(SettingRules.FRAME_PACING, SettingRules.framePacingApplies(context, prefs));
         setShown("checkbox_reduce_refresh_rate", SettingRules.reduceRefreshRateApplies(context, prefs));
-        setShown(PreferenceConfiguration.ARR_FIXED_TIMING_PREF_STRING, SettingRules.arrFixedTimingShown(context, prefs));
-        setShown("checkbox_display_queue_recovery", SettingRules.displayQueueRecoveryApplies(context, prefs));
         setShown(PreferenceConfiguration.UPSCALING_PREF_STRING, SettingRules.upscalingApplies(prefs));
         setShown("video_alignment", SettingRules.videoAlignmentApplies(prefs));
         setShown("seekbar_virtual_display_scale", SettingRules.virtualDisplayScaleApplies(prefs));
@@ -205,7 +202,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     }
 
     /**
-     * Puts every row in or out of its group: out while it does not apply, or while Customize or its section's More
+     * Puts every row in or out of its group: out while it does not apply, or while its section's More
      * row is closed. Rows come back in XML order, so a setting is attached before the ones that depend on it. Then
      * the More row counts what it holds, and only groups with a row show.
      */
@@ -222,10 +219,9 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
             for (Preference pref : entry.getValue()) {
                 String key = pref.getKey();
                 boolean behindMore = rowSection != null && !key.equals(StreamSettings.MORE_PREFIX + rowSection) &&
-                        !StreamSettings.LOW_LATENCY_CUSTOMIZED.contains(key) && !mainKeys.get(rowSection).contains(key);
+                        !mainKeys.get(rowSection).contains(key);
                 if (behindMore && !hidden.contains(key) && !idle.contains(key)) foldedCount.merge(rowSection, 1, Integer::sum);
-                if (StreamSettings.LOW_LATENCY_CUSTOMIZED.contains(key) ? !activity.customizeOpen :
-                        behindMore && !activity.moreOpen.contains(rowSection)) {
+                if (behindMore && !activity.moreOpen.contains(rowSection)) {
                     folded.add(key);
                 }
             }
@@ -402,10 +398,6 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
                 return;
             }
         }
-    }
-
-    boolean customizeOpen() {
-        return getActivity() != null && ((StreamSettings) getActivity()).customizeOpen;
     }
 
     /**

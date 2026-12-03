@@ -26,28 +26,8 @@ path = "src/video_packet_performance.rs"
 test = false
 
 [[bin]]
-name = "afmf_capture"
-path = "src/afmf_capture.rs"
-test = true
-
-[[bin]]
-name = "afmf_scene"
-path = "src/afmf_scene.rs"
-test = false
-
-[[bin]]
 name = "amf_quality"
 path = "src/amf_quality.rs"
-test = false
-
-[[bin]]
-name = "amf_unit_probe"
-path = "src/amf_unit_probe.rs"
-test = false
-
-[[bin]]
-name = "app_route_probe"
-path = "src/app_route_probe.rs"
 test = false
 
 [[bin]]
@@ -56,73 +36,8 @@ path = "src/audio_probe.rs"
 test = false
 
 [[bin]]
-name = "capture_phase_probe"
-path = "src/capture_phase_probe.rs"
-test = false
-
-[[bin]]
-name = "copy_probe"
-path = "src/copy_probe.rs"
-test = false
-
-[[bin]]
-name = "d3d12_probe"
-path = "src/d3d12_probe.rs"
-test = false
-
-[[bin]]
-name = "ddx_arrival_probe"
-path = "src/ddx_arrival_probe.rs"
-test = false
-
-[[bin]]
-name = "ddx_startup_probe"
-path = "src/ddx_startup_probe.rs"
-test = false
-
-[[bin]]
-name = "ddx_sync_probe"
-path = "src/ddx_sync_probe.rs"
-test = false
-
-[[bin]]
-name = "ddx_wait_probe"
-path = "src/ddx_wait_probe.rs"
-test = false
-
-[[bin]]
-name = "display_color_info"
-path = "src/display_color_info.rs"
-test = false
-
-[[bin]]
-name = "display_cost"
-path = "src/display_cost.rs"
-test = false
-
-[[bin]]
-name = "display_poke"
-path = "src/display_poke.rs"
-test = false
-
-[[bin]]
-name = "fullscreen_probe"
-path = "src/fullscreen_probe.rs"
-test = false
-
-[[bin]]
 name = "gpu_load"
 path = "src/gpu_load.rs"
-test = false
-
-[[bin]]
-name = "hdr_scope"
-path = "src/hdr_scope.rs"
-test = false
-
-[[bin]]
-name = "hdr_snapshot"
-path = "src/hdr_snapshot.rs"
 test = false
 
 [[bin]]
@@ -131,49 +46,14 @@ path = "src/input_latency_probe.rs"
 test = true
 
 [[bin]]
-name = "input_path_probe"
-path = "src/input_path_probe.rs"
-test = false
-
-[[bin]]
 name = "look_probe"
 path = "src/look_probe.rs"
 test = true
 
 [[bin]]
-name = "mic_probe"
-path = "src/mic_probe.rs"
-test = false
-
-[[bin]]
-name = "mic_quality"
-path = "src/mic_quality.rs"
-test = false
-
-[[bin]]
 name = "motion_probe"
 path = "src/motion_probe.rs"
 test = true
-
-[[bin]]
-name = "multi_ddx_probe"
-path = "src/multi_ddx_probe.rs"
-test = false
-
-[[bin]]
-name = "pace_probe"
-path = "src/pace_probe.rs"
-test = false
-
-[[bin]]
-name = "pacing_link_probe"
-path = "src/pacing_link_probe.rs"
-test = false
-
-[[bin]]
-name = "pad_feedback_probe"
-path = "src/pad_feedback_probe.rs"
-test = false
 
 [[bin]]
 name = "pyrowave_compatibility"
@@ -186,49 +66,9 @@ path = "src/radeon_probe.rs"
 test = false
 
 [[bin]]
-name = "radeon_set"
-path = "src/radeon_set.rs"
-test = false
-
-[[bin]]
-name = "restore_probe"
-path = "src/restore_probe.rs"
-test = false
-
-[[bin]]
-name = "rtss_probe"
-path = "src/rtss_probe.rs"
-test = false
-
-[[bin]]
-name = "service_shutdown"
-path = "src/service_shutdown.rs"
-test = false
-
-[[bin]]
-name = "session_command"
-path = "src/session_command.rs"
-test = false
-
-[[bin]]
-name = "session_command_long"
-path = "src/session_command_long.rs"
-test = false
-
-[[bin]]
-name = "steam_deck_probe"
-path = "src/steam_deck_probe.rs"
-test = false
-
-[[bin]]
 name = "system_launch"
 path = "src/system_launch.rs"
 test = true
-
-[[bin]]
-name = "timer_probe"
-path = "src/timer_probe.rs"
-test = false
 
 [[bin]]
 name = "udp_pacing_probe"
@@ -241,28 +81,8 @@ path = "src/udp_shaper.rs"
 test = true
 
 [[bin]]
-name = "wait_performance"
-path = "src/wait_performance.rs"
-test = false
-
-[[bin]]
 name = "webrtc_tone"
 path = "src/webrtc_tone.rs"
-test = false
-
-[[bin]]
-name = "wgc_arrival_probe"
-path = "src/wgc_arrival_probe.rs"
-test = false
-
-[[bin]]
-name = "wgc_cadence_probe"
-path = "src/wgc_cadence_probe.rs"
-test = false
-
-[[bin]]
-name = "wgc_stamp_probe"
-path = "src/wgc_stamp_probe.rs"
 test = false
 
 [dependencies]

@@ -26,7 +26,7 @@ mod webrtc_routes;
 
 #[cfg(test)]
 use auth::{BASIC_CACHE, BasicCache, SignIns};
-pub(crate) use auth::{access, authenticated, cookie, refresh_browser};
+pub(crate) use auth::{access, authenticated, cookie};
 use auth::{basic_auth_cross_site, origin_allowed, token_authenticated};
 use axum::{
     Extension, Json, Router,
@@ -111,8 +111,8 @@ pub fn guest_router_with(h: Shared, webrtc: Option<Arc<dyn WebRtcWebService>>) -
         .route("/play/{*path}", get(play_page))
         .route("/guest/signal", get(guest_signal))
         // The app icon, as the console's: the guest page's tab shows it.
-        .route("/guest/favicon.svg", get(crate::console::favicon))
-        .route("/favicon.ico", get(crate::console::favicon))
+        .route("/guest/favicon.svg", get(webrtc_routes::favicon))
+        .route("/favicon.ico", get(webrtc_routes::favicon))
         .route("/guest", get(guest_page))
         .route("/guest/", get(guest_page))
         .route("/guest/{*path}", get(guest_page))
@@ -136,12 +136,7 @@ pub fn router_with(h: Shared, webrtc: Option<Arc<dyn WebRtcWebService>>) -> Rout
             "/api/{*path}",
             get(api).post(api).patch(api).put(api).delete(api),
         )
-        .route(
-            "/console/action",
-            axum::routing::post(crate::console::action),
-        )
-        .route("/console.css", get(crate::console::stylesheet))
-        .route("/favicon.svg", get(crate::console::favicon))
+        .route("/favicon.svg", get(webrtc_routes::favicon))
         .fallback(site)
         // Uploaded cover images are the largest requests.
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
@@ -150,7 +145,7 @@ pub fn router_with(h: Shared, webrtc: Option<Arc<dyn WebRtcWebService>>) -> Rout
         .with_state(h)
 }
 
-async fn guard(State(h): State<Shared>, mut request: Request, next: Next) -> Response {
+async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Response {
     // origin_web_ui_allowed: pc, lan (default) or wan, as in Vibepollo.
     if let Some(connection) = request.extensions().get::<Connection>()
         && butterpollo_stream::network::peer_reach(connection.peer)
@@ -159,42 +154,8 @@ async fn guard(State(h): State<Shared>, mut request: Request, next: Next) -> Res
         tracing::info!(peer = %connection.peer, "web interface request from outside the allowed network refused");
         return error(StatusCode::FORBIDDEN, "Forbidden");
     }
-    let console_form = request.uri().path() == "/console/action";
-    let (method, path) = if console_form {
-        if request.method() != Method::POST {
-            return error(StatusCode::METHOD_NOT_ALLOWED, "POST required");
-        }
-        if !request
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.split(';').next() == Some("application/x-www-form-urlencoded"))
-        {
-            return error(StatusCode::BAD_REQUEST, "form content type required");
-        }
-        let (mut parts, body) = request.into_parts();
-        let bytes = match axum::body::to_bytes(body, 1024 * 1024).await {
-            Ok(bytes) => bytes,
-            Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, "form exceeds the limit"),
-        };
-        let fields: crate::console::Fields =
-            url::form_urlencoded::parse(&bytes).into_owned().collect();
-        let route = match crate::console::route(&fields) {
-            Ok(route) => route,
-            Err(message) => return error(StatusCode::BAD_REQUEST, &message),
-        };
-        let Some(csrf) = fields
-            .get("_csrf")
-            .and_then(|v| v.parse::<axum::http::HeaderValue>().ok())
-        else {
-            return error(StatusCode::BAD_REQUEST, "CSRF token required");
-        };
-        parts.headers.insert("X-CSRF-Token", csrf);
-        request = Request::from_parts(parts, axum::body::Body::from(bytes));
-        route
-    } else {
-        (request.method().clone(), request.uri().path().to_owned())
-    };
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
     let path = path.as_str();
     let public = matches!(
         path,
@@ -250,7 +211,6 @@ async fn guard(State(h): State<Shared>, mut request: Request, next: Next) -> Res
         }
         if !request.headers().contains_key(header::ORIGIN)
             && !public
-            && !console_form
             && !api_token
             && access(request.headers()).is_none()
             && basic_auth_cross_site(request.headers())
@@ -260,19 +220,14 @@ async fn guard(State(h): State<Shared>, mut request: Request, next: Next) -> Res
                 "a browser form or cross-site request can't use Basic credentials; send JSON",
             );
         }
-        if path == "/api/auth/login"
-            || fresh_password
-            || (console_form && access(request.headers()).is_none())
-        {
+        if path == "/api/auth/login" || fresh_password {
             let expected = cookie(request.headers(), "__Host-apollo_anon_csrf");
             let got = request
                 .headers()
                 .get("X-CSRF-Token")
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
-            if (console_form && expected.is_none())
-                || expected
-                    .is_some_and(|expected| !crypto::equal(expected.as_bytes(), got.as_bytes()))
+            if expected.is_some_and(|expected| !crypto::equal(expected.as_bytes(), got.as_bytes()))
             {
                 return error(StatusCode::BAD_REQUEST, "CSRF token required");
             }

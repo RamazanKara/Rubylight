@@ -1,22 +1,6 @@
 use super::*;
 
 #[test]
-fn a_query_is_skipped_only_well_before_the_fastest_encode_can_finish() {
-    let accepted = Instant::now();
-    assert_eq!(predicted_output(accepted, None), None);
-    assert!(!skips_query(accepted, None), "nothing measured yet");
-    let predicted = predicted_output(accepted, Some(Duration::from_millis(4)));
-    assert_eq!(predicted, Some(accepted + Duration::from_millis(4)));
-    assert!(skips_query(accepted, predicted));
-    let late = accepted + Duration::from_millis(4) - PREDICTION_SKIP_FROM;
-    assert!(!skips_query(late, predicted), "within the skip margin");
-    assert!(!skips_query(accepted + Duration::from_millis(5), predicted));
-    let due = query_due(predicted.unwrap());
-    assert_eq!(due, accepted + Duration::from_millis(4) - PREDICTION_LEAD);
-    // The due query is no longer skipped.
-    assert!(!skips_query(due, predicted));
-}
-#[test]
 fn a_blocking_query_is_skipped_within_its_timeout_of_the_claim() {
     let now = Instant::now();
     assert!(query_fits(now, now + QUERY_TIMEOUT));

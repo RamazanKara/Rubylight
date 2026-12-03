@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">Netzwerktyp an PC melden</string>
-    <string name="summary_tell_host_network">Teilt Wi-Fi-Status und Ethernet-Tempo dem PC mit, damit das Paket-Pacing sofort stimmt. Nur zur Fehlersuche ausschalten.</string>
-</resources>

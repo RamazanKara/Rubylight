@@ -137,19 +137,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_sdr10Ov
     )
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_sdr10AssumeHdr(
-    _: JNIEnv,
-    _: JClass,
-    ten_bit: jboolean,
-    sdr10: jboolean,
-) -> jboolean {
-    jbool(hdr::sdr10_assume_hdr(
-        ten_bit != JNI_FALSE,
-        sdr10 != JNI_FALSE,
-    ))
-}
-
 // --- HdrPolicy ---
 
 #[unsafe(no_mangle)]
@@ -253,32 +240,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hdrDraw
         return status_ordinal;
     };
     hdr::hdr_drawn_status(status, tone_mapped != JNI_FALSE) as jint
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hdrHandsBackFromVulkan(
-    _: JNIEnv,
-    _: JClass,
-    hdr_reported: jboolean,
-    tone_mapped: jboolean,
-) -> jboolean {
-    jbool(hdr::hdr_hands_back_from_vulkan(
-        hdr_reported != JNI_FALSE,
-        tone_mapped != JNI_FALSE,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hdrHandOverAfterVulkanStop(
-    _: JNIEnv,
-    _: JClass,
-    had_renderer: jboolean,
-    stop_finished: jboolean,
-) -> jboolean {
-    jbool(hdr::hdr_hand_over_after_vulkan_stop(
-        had_renderer != JNI_FALSE,
-        stop_finished != JNI_FALSE,
-    ))
 }
 
 #[unsafe(no_mangle)]

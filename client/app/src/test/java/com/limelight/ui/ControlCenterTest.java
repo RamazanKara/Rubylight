@@ -744,12 +744,11 @@ public class ControlCenterTest {
                 ControlCenterModel.PC,
                 Collections.emptyList(),
                 Collections.singletonList("reconnect"));
-        // Null JSONObject request proves stepTab never touches request/JNI.
+        // Dock constructed directly proves stepTab, step, and hotkey never touch JNI.
         ControlCenterModel.Dock dock = new ControlCenterModel.Dock(
                 Arrays.asList(quick, audio, pc),
                 Collections.singletonList("disconnect"),
-                Collections.emptyMap(),
-                null);
+                Collections.singletonMap("y", "mute"));
 
         List<String> shown = dock.tabs();
         assertEquals(Arrays.asList(ControlCenterModel.QUICK, ControlCenterModel.AUDIO, ControlCenterModel.CONTROLS_PC), shown);
@@ -762,5 +761,16 @@ public class ControlCenterTest {
         assertEquals(ControlCenterModel.AUDIO, dock.stepTab(ControlCenterModel.CONTROLS_PC, false));
         assertEquals(ControlCenterModel.AUDIO, dock.stepTab(ControlCenterModel.PC, false));
         assertEquals(ControlCenterModel.QUICK, dock.stepTab(ControlCenterModel.PICTURE, true));
+
+        assertEquals(ControlCenterModel.AUDIO, dock.step(ControlCenterModel.QUICK, true));
+        assertEquals(ControlCenterModel.QUICK, dock.step(ControlCenterModel.QUICK, false));
+        assertEquals(ControlCenterModel.PC, dock.step(ControlCenterModel.PC, true));
+        assertEquals(ControlCenterModel.QUICK, dock.step(ControlCenterModel.PICTURE, true));
+
+        ControlCenterModel.Place place = dock.hotkey("y");
+        assertNotNull(place);
+        assertEquals(ControlCenterModel.AUDIO, place.module);
+        assertEquals(0, place.card);
+        assertNull(dock.hotkey("x"));
     }
 }

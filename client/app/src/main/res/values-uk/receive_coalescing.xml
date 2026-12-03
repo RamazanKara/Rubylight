@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">Пакетне читання відео</string>
-    <string name="summary_receive_coalescing">Зчитує відеопакети групами, знижуючи навантаження на CPU за високого бітрейту. Вимкніть, якщо зображення розсипається або стає чорним.</string>
-</resources>

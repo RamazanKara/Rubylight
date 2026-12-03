@@ -9,42 +9,6 @@ pub(super) fn output_is_idr(picture_type: Option<i64>, requested_idr: bool) -> b
     // frames ahead, or continue an earlier encoder's frame numbering.
     picture_type.map_or(requested_idr, |kind| kind == 0)
 }
-/// `amd_output_prediction`: when the oldest frame in flight can first be
-/// done, from the fastest encode seen, and the queries skipped before then.
-pub(super) struct Prediction {
-    enabled: bool,
-    /// The fastest acceptance-to-output time of any frame.
-    fastest: Option<Duration>,
-    /// Queries skipped, for the stall snapshot.
-    pub(super) skipped: u64,
-}
-impl Prediction {
-    pub(super) fn new(enabled: bool) -> Self {
-        Self {
-            enabled,
-            fastest: None,
-            skipped: 0,
-        }
-    }
-    /// A frame came out `took` after AMF accepted it.
-    pub(super) fn observe(&mut self, took: Duration) {
-        self.fastest = Some(self.fastest.map_or(took, |fastest| fastest.min(took)));
-    }
-    /// The oldest frame's earliest finish, when on and it applies (whole
-    /// frames queried on the stream thread).
-    pub(super) fn predicted(&self, oldest: Option<Instant>, applies: bool) -> Option<Instant> {
-        if !self.enabled || !applies {
-            return None;
-        }
-        encoder_backlog::predicted_output(oldest?, self.fastest)
-    }
-    /// Whether a query now is skipped, counting it.
-    pub(super) fn skips(&mut self, now: Instant, predicted: Option<Instant>) -> bool {
-        let skips = encoder_backlog::skips_query(now, predicted);
-        self.skipped += u64::from(skips);
-        skips
-    }
-}
 /// Gate for dropping output units after a `RepairHeaders` rewrite fails until
 /// a *subsequent* requested keyframe begins at its first unit. Recording the
 /// last dropped PTS ensures remaining slices of a failed multi-slice IDR
@@ -95,12 +59,10 @@ fn retire_unreturned_state(
     warnings: &dyn WarningSink,
     probe: bool,
     recover: &mut bool,
-    release_vpe_kept: impl FnOnce(i64),
 ) {
     if units.forget(stale_pts) {
         *frame_bytes = 0;
     }
-    release_vpe_kept(stale_pts);
     references.disable();
     match unreturned_notice(probe, Some(stale_pts)) {
         Unreturned::Warning(message) => warnings.event(
@@ -169,50 +131,23 @@ impl Encoder {
                     self.warnings.as_ref(),
                     self.probe,
                     &mut self.recover,
-                    |pts| {
-                        if self.vpe_kept.as_ref().is_some_and(|(kept, _)| *kept == pts) {
-                            self.vpe_kept = None;
-                        }
-                    },
                 );
             }
         }
     }
-    /// Finished output. With `amd_output_prediction` a query the oldest frame
-    /// cannot answer yet is skipped: it would only block for its timeout.
+    /// Finished output.
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
-        let predicted = self.predicted_output();
-        if self.prediction.skips(Instant::now(), predicted) {
-            if let Some(input) = &mut self.compute {
-                input.converter.release_completed();
-            }
-            return Ok(vec![]);
-        }
         self.poll_now()
     }
-    /// When the oldest frame in flight can first be done, with
-    /// `amd_output_prediction` on and whole frames returned.
-    fn predicted_output(&self) -> Option<Instant> {
-        let whole = self.slice_blocks == 0 && self.unit_log.is_none();
-        self.prediction.predicted(
-            self.in_flight.front().map(|oldest| oldest.accepted),
-            whole && self.output_thread.is_none(),
-        )
-    }
-    /// When a poll is next worth making, with `amd_output_prediction`: the
-    /// caller's output poll waits until then.
-    pub fn output_due(&self) -> Option<Instant> {
-        self.predicted_output().map(encoder_backlog::query_due)
-    }
-    /// With `amd_output_thread`, an event set while its output is queued, to
-    /// end the caller's wait for output; `None` while nothing is in flight.
+    /// An event set while the output thread has output queued, to end the
+    /// caller's wait for output; `None` while nothing is in flight.
     pub fn output_event(&self) -> Option<&crate::timing::Signal> {
         self.output_thread
             .as_ref()
             .filter(|_| !self.in_flight.is_empty())
             .map(|thread| thread.event())
     }
-    /// QueryOutput blocks on the stream thread, without the output thread.
+    /// QueryOutput blocks on the stream thread only without an output thread.
     pub fn poll_blocks(&self) -> bool {
         self.output_thread.is_none()
     }
@@ -360,15 +295,6 @@ impl Encoder {
                         self.warnings.as_ref(),
                         self.probe,
                         &mut self.recover,
-                        |stale_pts| {
-                            if self
-                                .vpe_kept
-                                .as_ref()
-                                .is_some_and(|(kept, _)| *kept == stale_pts)
-                            {
-                                self.vpe_kept = None;
-                            }
-                        },
                     );
                 },
             );
@@ -431,9 +357,6 @@ impl Encoder {
                         self.warnings.event("encoder_reencode", &format!("AMF could not encode an oversize scene cut again as a keyframe ({error:#}); the frame goes without full FEC and may freeze the picture briefly. Report this with the host log."), butterpollo_media_policy::EVENT_PERIOD);
                     }
                 }
-            }
-            if finished.is_some() {
-                self.release_vpe_kept(pts);
             }
             let Some(sent) = self.repaired(
                 pts,
@@ -640,8 +563,6 @@ impl Encoder {
         if let Some((accepted, preparation)) = timing.filter(|_| produced) {
             let previous = self.backlog.limit();
             let now = Instant::now();
-            self.prediction
-                .observe(now.saturating_duration_since(accepted));
             self.backlog
                 .completed(now, now.duration_since(accepted), preparation);
             if self.backlog.limit() != previous {
@@ -789,54 +710,8 @@ pub(super) fn unreturned_notice(probe: bool, pts: Option<i64>) -> Unreturned {
 }
 
 #[cfg(test)]
-mod prediction_tests {
+mod output_tests {
     use super::*;
-
-    /// `Encoder::poll`'s choice around a fake query: true when it queried.
-    fn poll(prediction: &mut Prediction, now: Instant, oldest: Instant, applies: bool) -> bool {
-        let predicted = prediction.predicted(Some(oldest), applies);
-        !prediction.skips(now, predicted)
-    }
-
-    #[test]
-    fn a_query_the_oldest_frame_cannot_answer_is_skipped_only_when_on() {
-        let accepted = Instant::now();
-        let mut off = Prediction::new(false);
-        off.observe(Duration::from_millis(4));
-        assert!(poll(&mut off, accepted, accepted, true));
-        let mut on = Prediction::new(true);
-        assert!(
-            poll(&mut on, accepted, accepted, true),
-            "nothing measured yet"
-        );
-        on.observe(Duration::from_millis(5));
-        on.observe(Duration::from_millis(4));
-        assert!(!poll(&mut on, accepted, accepted, true));
-        assert!(!poll(
-            &mut on,
-            accepted + Duration::from_millis(2),
-            accepted,
-            true
-        ));
-        assert_eq!(on.skipped, 2);
-        // Within the margin of the fastest finish, and past it, it queries.
-        assert!(poll(
-            &mut on,
-            accepted + Duration::from_millis(3),
-            accepted,
-            true
-        ));
-        assert!(poll(
-            &mut on,
-            accepted + Duration::from_millis(9),
-            accepted,
-            true
-        ));
-        // Slice output, the unit probe and the output thread always query.
-        assert!(poll(&mut on, accepted, accepted, false));
-        assert_eq!(on.predicted(None, true), None, "nothing in flight");
-        assert_eq!(on.skipped, 2);
-    }
 
     #[test]
     fn repair_drop_keeps_dropping_remaining_slices_of_a_failed_idr() {
@@ -913,7 +788,6 @@ mod prediction_tests {
         assert!(references.enabled());
         let warnings = butterpollo_media_policy::RecordedWarnings::default();
         let mut recover = false;
-        let mut released_vpe = Vec::new();
         let mut retired_pts = Vec::new();
 
         // AMF skips pts 10 and 11 and returns whole frame pts 12 (position = 2).
@@ -927,12 +801,10 @@ mod prediction_tests {
                 &warnings,
                 false,
                 &mut recover,
-                |pts| released_vpe.push(pts),
             );
         });
 
         assert_eq!(retired_pts, vec![10, 11]);
-        assert_eq!(released_vpe, vec![10, 11]);
         assert_eq!(frame_bytes, 0, "forgetting open pts 10 resets frame_bytes");
         assert!(units.open_pts().is_none());
         assert!(

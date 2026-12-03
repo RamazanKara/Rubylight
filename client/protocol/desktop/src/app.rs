@@ -504,8 +504,7 @@ impl PadPoll {
 }
 
 /// How `stream_frame` waits out a short duration: `SDL_WaitEventTimeout` above 1.5 ms,
-/// `SDL_DelayNS` (kernel high-resolution timer, no CPU busy-spin) for normal sub-1.5 ms tails,
-/// and `SDL_DelayPrecise` only for Beam Race slices (`precise`).
+/// and `SDL_DelayNS` (kernel high-resolution timer, no CPU busy-spin) for sub-1.5 ms tails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StreamSleep {
     /// Wait for SDL events up to this many milliseconds.
@@ -513,11 +512,9 @@ pub(crate) enum StreamSleep {
     /// Kernel timer sleep for this many nanoseconds (clamped >= 1 us so Windows' waitable timer
     /// never rounds a positive sub-microsecond wait to zero).
     DelayNs(u64),
-    /// High-precision spin-sleep for this many nanoseconds (Beam Race only).
-    DelayPreciseNs(u64),
 }
 
-pub(crate) fn stream_sleep(duration: Duration, precise: bool, pad_wait: Option<Duration>) -> StreamSleep {
+pub(crate) fn stream_sleep(duration: Duration, pad_wait: Option<Duration>) -> StreamSleep {
     if duration > Duration::from_micros(1500) {
         let frame_ms = (duration.as_micros() / 1000).saturating_sub(1).max(1).min(i32::MAX as u128) as i32;
         let ms = match pad_wait {
@@ -525,8 +522,6 @@ pub(crate) fn stream_sleep(duration: Duration, precise: bool, pad_wait: Option<D
             None => frame_ms,
         };
         StreamSleep::EventTimeoutMs(ms)
-    } else if precise {
-        StreamSleep::DelayPreciseNs(duration.as_nanos() as u64)
     } else {
         StreamSleep::DelayNs((duration.as_nanos() as u64).max(1_000))
     }
@@ -694,8 +689,7 @@ impl App {
             }
             match wait {
                 stream::Wait::Now => {}
-                stream::Wait::For(duration) | stream::Wait::Precise(duration) => {
-                    let precise = matches!(wait, stream::Wait::Precise(_));
+                stream::Wait::For(duration) => {
                     // A held direction in the stream menu wakes the loop for its next step.
                     let duration = self.nav_repeat.next(now).map_or(duration, |next| duration.min(next + Duration::from_millis(1)));
                     // An animating menu wakes it for egui's next frame, at most once per refresh.
@@ -724,7 +718,7 @@ impl App {
                         }
                         let pad_wait = (pads_open && pad_active)
                             .then(|| self.pad_poll.next_in(now, pads_open, true, pad_active, true));
-                        match stream_sleep(remaining, precise, pad_wait) {
+                        match stream_sleep(remaining, pad_wait) {
                             StreamSleep::EventTimeoutMs(ms) => {
                                 if SDL_WaitEventTimeout(&mut event, ms) {
                                     woke |= self.poll_stream_event(&event);
@@ -738,10 +732,6 @@ impl App {
                             }
                             StreamSleep::DelayNs(ns) => {
                                 SDL_DelayNS(ns);
-                                break;
-                            }
-                            StreamSleep::DelayPreciseNs(ns) => {
-                                SDL_DelayPrecise(ns);
                                 break;
                             }
                         }

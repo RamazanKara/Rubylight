@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct FakeOutput {
     pending: bool,
-    due: Option<Instant>,
     event: Option<Arc<Signal>>,
     event_calls: AtomicUsize,
 }
@@ -14,7 +13,6 @@ impl FakeOutput {
     fn polling() -> Self {
         Self {
             pending: true,
-            due: None,
             event: None,
             event_calls: AtomicUsize::new(0),
         }
@@ -22,7 +20,6 @@ impl FakeOutput {
     fn with_event(event: Arc<Signal>) -> Self {
         Self {
             pending: true,
-            due: None,
             event: Some(event),
             event_calls: AtomicUsize::new(0),
         }
@@ -43,9 +40,6 @@ impl EncoderOutput for FakeOutput {
         1
     }
     fn log_stall(&self) {}
-    fn output_due(&self) -> Option<Instant> {
-        self.due
-    }
     fn output_event(&self) -> Option<&Signal> {
         self.event_calls.fetch_add(1, Ordering::Relaxed);
         self.event.as_deref()
@@ -67,14 +61,9 @@ fn output_wait_skips_100us_poll_clamp_when_event_is_active_and_calls_event_once(
     assert!(event.is_some());
     assert_eq!(event_encoder.event_calls.load(Ordering::Relaxed), 1);
 
-    let mut polling = FakeOutput::polling();
+    let polling = FakeOutput::polling();
     let (until, event) = output_wait(Some(&polling), now, deadline);
     assert_eq!(until, now + OUTPUT_POLL, "polling-only keeps 100 us poll");
-    assert!(event.is_none());
-
-    polling.due = Some(now + Duration::from_millis(4));
-    let (until, event) = output_wait(Some(&polling), now, deadline);
-    assert_eq!(until, now + Duration::from_millis(4));
     assert!(event.is_none());
 
     let short = now + Duration::from_micros(40);

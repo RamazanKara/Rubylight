@@ -312,7 +312,7 @@ impl Session {
         // The D3D12 interface has no weighted prediction (`nvEncodeAPI.h`).
         if tuning.weighted_prediction && self.d3d12.is_some() {
             tracing::warn!(
-                "nvenc_weighted_prediction is on, but NVENC on the D3D12 conversion cannot use it; encoding without it. Set gpu_compute_conversion = false to keep it"
+                "nvenc_weighted_prediction is on, but NVENC on the D3D12 conversion cannot use it; encoding without it"
             );
         }
         if self.d3d12.is_some() {

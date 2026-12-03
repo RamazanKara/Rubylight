@@ -87,59 +87,6 @@ public class StreamMenuModelContractTest {
             String name = fixture.getString("name");
             JSONObject response = fixture.getJSONObject("response");
             switch (name) {
-                case "layout": {
-                    StreamMenuModel.Layout layout = StreamMenuModel.layout(Arrays.asList(new StreamMenuModel.Offer("keyboard", null),
-                            new StreamMenuModel.Offer("overlay", false), new StreamMenuModel.Offer("reconnect", null),
-                            new StreamMenuModel.Offer("disconnect", null), new StreamMenuModel.Offer("quit_game", null)), 1);
-                    assertEquals(5, layout.grid.size());
-                    assertEquals(StreamMenuModel.Cell.Kind.TILE, layout.grid.get(0).kind);
-                    assertEquals("keyboard", layout.grid.get(0).id);
-                    assertNull(layout.grid.get(0).on);
-                    assertEquals(0, layout.hotkey("y"));
-                    assertEquals("overlay", layout.grid.get(1).id);
-                    assertEquals(Boolean.FALSE, layout.grid.get(1).on);
-                    assertEquals(1, layout.hotkey("rb"));
-                    assertEquals(StreamMenuModel.MORE, layout.grid.get(2).id);
-                    assertNull(layout.grid.get(2).hotkey);
-                    assertEquals(StreamMenuModel.Cell.Kind.SHORTCUT, layout.grid.get(3).kind);
-                    assertEquals(0, layout.grid.get(3).shortcut);
-                    assertEquals(StreamMenuModel.Cell.Kind.ADD, layout.grid.get(4).kind);
-                    assertEquals(Collections.singletonList("reconnect"), layout.more);
-                    assertEquals(Arrays.asList(StreamMenuModel.CLOSE, "disconnect", "quit_game"), layout.footer);
-                    break;
-                }
-                case "layout_with_buttons": {
-                    java.util.Map<String, String> buttons = new java.util.HashMap<>();
-                    buttons.put("y", "overlay");
-                    buttons.put("x", "disconnect");
-                    buttons.put("rb", "none");
-                    StreamMenuModel.Layout layout = StreamMenuModel.layout(Arrays.asList(new StreamMenuModel.Offer("keyboard", null),
-                            new StreamMenuModel.Offer("overlay", false), new StreamMenuModel.Offer("disconnect", null)), null, buttons);
-                    assertEquals(1, layout.hotkey("y"));
-                    assertEquals("y", layout.grid.get(1).hotkey);
-                    assertNull(layout.grid.get(0).hotkey);
-                    assertEquals(-1, layout.hotkey("x"));
-                    assertEquals("disconnect", layout.buttons.get("x"));
-                    assertEquals(-1, layout.hotkey("rb"));
-                    assertNull(layout.buttons.get("rb"));
-                    break;
-                }
-                case "layout_without_shortcuts": {
-                    StreamMenuModel.Layout layout = StreamMenuModel.layout(Arrays.asList(new StreamMenuModel.Offer("overlay_page", null),
-                            new StreamMenuModel.Offer("disconnect", null)), null);
-                    assertEquals(1, layout.grid.size());
-                    assertEquals("overlay_page", layout.grid.get(0).id);
-                    assertTrue(layout.more.isEmpty());
-                    assertEquals(Arrays.asList(StreamMenuModel.CLOSE, "disconnect"), layout.footer);
-                    break;
-                }
-                case "layout_unknown_tile": {
-                    StreamMenuModel.Refused e = refused(() -> StreamMenuModel.layout(
-                            Collections.singletonList(new StreamMenuModel.Offer("teleport", null)), null));
-                    assertEquals("invalid", e.code);
-                    assertEquals("unknown tile teleport", e.detail);
-                    break;
-                }
                 case "built_ins": {
                     List<StreamMenuModel.BuiltIn> builtIns = StreamMenuModel.builtIns(Arrays.asList(new String[] {"ALT", "TAB"},
                             new String[] {"CTRL", "SHIFT", "ESC", "MEDIA_PLAY_PAUSE"}));

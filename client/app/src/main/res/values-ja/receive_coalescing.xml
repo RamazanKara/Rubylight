@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">受信映像パケットの一括処理</string>
-    <string name="summary_receive_coalescing">高ビットレート時の CPU 負荷を抑えるため映像パケットをまとめて読み込みます。ブロックノイズや黒画面が出る場合はオフにしてください。</string>
-</resources>

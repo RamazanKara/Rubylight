@@ -196,19 +196,14 @@
             android:entries="@array/stream_orientation_names"
             android:entryValues="@array/stream_orientation_values"
             android:defaultValue="auto" />
-        <!-- Adaptive refresh replaces frame pacing and the lower refresh rate; host frame times replace only frame pacing (StreamSettings, SettingRules).
-             Off, On or Fastest: writes checkbox_vrr and checkbox_real_vrr (Real VRR) and stores nothing else (VrrChoice). -->
-        <com.limelight.preferences.VrrPreference
+        <!-- Adaptive refresh replaces frame pacing and the lower refresh rate (StreamSettings, SettingRules). -->
+        <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_vrr"
             android:title="@string/title_vrr"
             android:dialogMessage="@string/summary_vrr"
-            android:entries="@array/vrr_choice_names"
-            android:entryValues="@array/vrr_choice_values"
-            android:defaultValue="off" />
-        <!-- One choice over frame_pacing, checkbox_drop_late_frames (Balanced or Balanced, keep every frame) and
-             checkbox_host_frame_times (PC's frame times); frame_pacing keeps its four values (FramePacingChoice).
-             Hidden while Variable refresh rate replaces it. -->
-        <com.limelight.preferences.FramePacingPreference
+            android:defaultValue="false" />
+        <!-- Hidden while Variable refresh rate replaces it. -->
+        <com.limelight.preferences.MaterialListPreference
             android:key="frame_pacing"
             android:title="@string/title_frame_pacing"
             android:dialogMessage="@string/summary_frame_pacing"
@@ -236,13 +231,6 @@
             android:entries="@array/lower_refresh_choice_names"
             android:entryValues="@array/lower_refresh_choice_values"
             android:defaultValue="off" />
-        <!-- Shown only on an ARR screen with Variable refresh rate off (SettingRules.arrFixedTimingShown);
-             DisplayFrameRatePolicy.adaptiveInUse. -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_arr_fixed_timing"
-            android:title="@string/title_arr_fixed_timing"
-            android:dialogMessage="@string/summary_arr_fixed_timing"
-            android:defaultValue="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_upscaling" android:title="@string/settings_category_image">
         <com.limelight.preferences.MaterialListPreference
@@ -899,11 +887,6 @@
             android:entries="@array/network_grace_names"
             android:entryValues="@array/network_grace_values"
             android:defaultValue="0" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_receive_coalescing"
-            android:title="@string/title_receive_coalescing"
-            android:dialogMessage="@string/summary_receive_coalescing"
-            android:defaultValue="true" />
         <!-- Only where a saved PC offers more than stock 1400-byte packets (StreamSettings hides it). -->
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="jumbo_frames"
@@ -944,12 +927,6 @@
             android:key="checkbox_enable_pip"
             android:title="@string/title_checkbox_enable_pip"
             android:dialogMessage="@string/summary_checkbox_enable_pip"
-            android:defaultValue="false" />
-        <!-- Foldables: a decoder sized for the other screen up front (MediaCodecDecoderRenderer covering size). -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_covering_decoder_size"
-            android:title="@string/title_covering_decoder_size"
-            android:dialogMessage="@string/summary_covering_decoder_size"
             android:defaultValue="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_input_only_any_host"
@@ -1042,40 +1019,6 @@
 
     <!-- Advanced -->
     <PreferenceCategory android:key="category_advanced_settings">
-        <!-- Sets the Android and chipset low-latency decoder switches below together (StreamSettings). -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="low_latency_decoding"
-            android:title="@string/title_low_latency_decoding"
-            android:dialogMessage="@string/summary_low_latency_decoding"
-            android:persistent="false" />
-        <!-- Shows and hides the decoder low-latency switches below (StreamSettings). -->
-        <Preference android:key="low_latency_customize"
-            android:title="@string/title_low_latency_customize" android:persistent="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_codec_low_latency"
-            android:title="@string/title_codec_low_latency"
-            android:dialogMessage="@string/summary_codec_low_latency"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_vendor_low_latency"
-            android:title="@string/title_vendor_low_latency"
-            android:dialogMessage="@string/summary_vendor_low_latency"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_codec_performance"
-            android:title="@string/title_codec_performance"
-            android:dialogMessage="@string/summary_codec_performance"
-            android:defaultValue="true" />
-        <!-- Off is still stored in checkbox_disable_hevc_low_latency; this key tells Auto from On
-             (HevcLowLatencyPreference). -->
-        <com.limelight.preferences.HevcLowLatencyPreference
-            android:key="list_hevc_low_latency_mode"
-            android:title="@string/title_disable_hevc_low_latency"
-            android:dialogMessage="@string/summary_disable_hevc_low_latency"
-            android:entries="@array/hevc_low_latency_mode_names"
-            android:entryValues="@array/hevc_low_latency_mode_values"
-            android:defaultValue="auto" />
-        <!-- Independent of low_latency_decoding so low-latency decoder flags can be disabled without losing CPU performance hints (#243). -->
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_phone_performance_hints"
             android:title="@string/title_phone_performance_hints"
@@ -1088,49 +1031,11 @@
         <Preference android:key="more_advanced" android:title="@string/settings_more" android:persistent="false" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_advanced_compatibility" android:title="@string/settings_category_compatibility">
-        <!-- Opt-in: holding the GPU at full speed costs battery. Shown on Adreno devices only. -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_gpu_max_clocks"
-            android:title="@string/title_gpu_max_clocks"
-            android:summary="@string/summary_gpu_max_clocks"
-            android:defaultValue="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_texture_view"
-            android:title="@string/title_texture_view"
-            android:dialogMessage="@string/summary_texture_view"
-            android:defaultValue="false" />
         <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_vulkan_render"
             android:title="@string/title_vulkan_render"
             android:dialogMessage="@string/summary_vulkan_render"
             android:defaultValue="false" />
-        <!-- Lowest latency and Balanced on a fixed refresh (DisplayQueueWatch): hidden with the other pacings and
-             Variable refresh rate; where it does nothing, its line says why (SettingRules.displayQueueRecoveryUnused). -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_display_queue_recovery"
-            android:title="@string/title_display_queue_recovery"
-            android:dialogMessage="@string/summary_display_queue_recovery"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_enable_sops"
-            android:title="@string/title_checkbox_enable_sops"
-            android:summary="@string/summary_sops_short"
-            android:dialogMessage="@string/summary_checkbox_enable_sops"
-            android:defaultValue="true" />
-        <!-- On by default on a TV (values-television); listed there, elsewhere with Show debug settings or while it is on (SettingRules.TV_DISPLAY_COMPATIBILITY); read on any device (GameVideoOutput.updateCompositorHeartbeat). -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_tv_display_compatibility"
-            android:title="@string/title_tv_display_compatibility"
-            android:dialogMessage="@string/summary_tv_display_compatibility"
-            android:defaultValue="@bool/default_tv_display_compatibility" />
-        <!-- Both engines; a decoder that takes frames directly has no queue (MoonBridge.setDecodeQueueBound). -->
-        <com.limelight.preferences.MaterialListPreference
-            android:key="list_decode_queue_frames"
-            android:title="@string/title_decode_queue_frames"
-            android:dialogMessage="@string/summary_decode_queue_frames"
-            android:entries="@array/decode_queue_frames_names"
-            android:entryValues="@array/decode_queue_frames_values"
-            android:defaultValue="15" />
     </PreferenceCategory>
 
     <!-- Debug: settings whose default is right for nearly everyone, kept for troubleshooting. -->
@@ -1152,43 +1057,9 @@
             android:entries="@array/fec_choice_names"
             android:entryValues="@array/fec_choice_values"
             android:defaultValue="host" />
-        <!-- One switch for both: writes checkbox_tell_host_wireless and checkbox_tell_host_link_speed alike (StreamSettings). -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_tell_host_wireless"
-            android:title="@string/title_tell_host_network"
-            android:dialogMessage="@string/summary_tell_host_network"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_network_priority"
-            android:title="@string/title_network_priority"
-            android:dialogMessage="@string/summary_network_priority"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_unbatched_input"
-            android:title="@string/title_unbatched_input"
-            android:dialogMessage="@string/summary_unbatched_input"
-            android:defaultValue="true" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_more_debug">
         <Preference android:key="more_debug" android:title="@string/settings_more" android:persistent="false" />
-    </PreferenceCategory>
-    <PreferenceCategory android:key="category_debug_decoder" android:title="@string/settings_category_decoder">
-        <!-- Decoder optimisations, off by default except checkbox_codec_direct and checkbox_receive_decode_priority (client/docs/settings.md); a set debug.nightjar.* property overrides each. -->
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_submit_hint"
-            android:title="@string/title_submit_hint"
-            android:dialogMessage="@string/summary_submit_hint"
-            android:defaultValue="true" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_codec_direct"
-            android:title="@string/title_codec_direct"
-            android:dialogMessage="@string/summary_codec_direct"
-            android:defaultValue="@bool/default_codec_direct" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_receive_decode_priority"
-            android:title="@string/title_receive_decode_priority"
-            android:dialogMessage="@string/summary_receive_decode_priority"
-            android:defaultValue="true" />
     </PreferenceCategory>
     <PreferenceCategory android:key="category_debug_diagnostics" android:title="@string/settings_category_diagnostics">
         <com.limelight.preferences.MaterialSwitchPreference
@@ -1199,11 +1070,6 @@
         <!-- A PC's PyroWave frame pace (its own settings page), shown where a paired PC can measure it or has one saved. -->
         <Preference android:key="pace_calibration" android:title="@string/pace_calibration_title"
             android:summary="@string/summary_pace_calibration_row" android:persistent="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_enable_post_stream_toast"
-            android:title="@string/title_enable_post_stream_toast"
-            android:dialogMessage="@string/summary_enable_post_stream_toast"
-            android:defaultValue="false"/>
         <Preference android:key="latency_benchmark" android:title="@string/latency_benchmark_title"
             android:summary="@string/settings_latency_benchmark_summary" />
         <Preference

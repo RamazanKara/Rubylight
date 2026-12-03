@@ -53,25 +53,6 @@ fn hardware_metrics_saves_validate_interval_and_selection() {
 }
 
 #[test]
-fn a_saved_ltr_zero_from_before_2_0_0_gives_way_to_the_new_default_once() {
-    let mut config = super::Config::parse("amd_ltr_frames = 0\nport = 47989\n").unwrap();
-    assert!(config.upgrade_ltr_default(false));
-    assert!(!config.values.contains_key("amd_ltr_frames"));
-    assert_eq!(config.integer("port", 0), 47989);
-    // Chosen after the upgrade, 0 stays off.
-    let mut config = super::Config::parse("amd_ltr_frames = 0\n").unwrap();
-    assert!(!config.upgrade_ltr_default(true));
-    assert_eq!(config.integer("amd_ltr_frames", 4), 0);
-    // Other values are the user's own.
-    for text in ["", "amd_ltr_frames = 1\n", "amd_ltr_frames = 4\n"] {
-        let mut config = super::Config::parse(text).unwrap();
-        let before = config.values.clone();
-        assert!(!config.upgrade_ltr_default(false), "{text}");
-        assert_eq!(config.values, before);
-    }
-}
-
-#[test]
 fn overrides_allow_stream_input_display_and_encoder_keys_but_not_host_settings() {
     for key in [
         "max_bitrate",
@@ -79,13 +60,10 @@ fn overrides_allow_stream_input_display_and_encoder_keys_but_not_host_settings()
         "keyboard",
         "gamepad",
         "dd_hdr_option",
-        "dd_mode_remapping",
         "encoder",
         "amd_quality",
         "encoder_focus",
         "hdr_dynamic_metadata",
-        "hdr_dolby_vision",
-        "hdr_hlg",
         "frame_limiter_fps_limit",
         "packet_pacing",
     ] {
@@ -252,8 +230,7 @@ fn nvenc_settings_are_kept_and_overridable() {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         })
         .collect();
-    assert!(keys.len() >= 17, "{keys:?}");
-    assert!(keys.contains("nvenc_realtime_hags"), "{keys:?}");
+    assert!(keys.contains("nvenc_preset"), "{keys:?}");
     for key in keys {
         assert!(super::override_allowed(key), "{key}");
         assert!(!super::removed(key), "{key}");

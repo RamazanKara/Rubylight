@@ -153,29 +153,18 @@
         <item>50000</item>
     </string-array>
 
-    <!-- Variable refresh rate: Off, On or Fastest (VrrChoice.VALUES), stored in checkbox_vrr and checkbox_real_vrr. -->
-    <string-array name="vrr_choice_values" translatable="false">
-        <item>off</item>
-        <item>on</item>
-        <item>fastest</item>
-    </string-array>
-    <!-- Frame pacing's row: FramePacingChoice.VALUES, stored in frame_pacing, checkbox_drop_late_frames and
-         checkbox_host_frame_times. -->
+    <!-- Frame pacing's row: stored in frame_pacing. -->
     <string-array name="frame_pacing_choice_names">
         <item>@string/pacing_latency</item>
         <item>@string/pacing_balanced</item>
-        <item>@string/pacing_balanced_every</item>
         <item>@string/pacing_balanced_alt</item>
         <item>@string/pacing_smoothness</item>
-        <item>@string/pacing_host_times</item>
     </string-array>
     <string-array name="frame_pacing_choice_values" translatable="false">
         <item>latency</item>
         <item>balanced</item>
-        <item>balanced-every</item>
         <item>cap-fps</item>
         <item>smoothness</item>
-        <item>host</item>
     </string-array>
     <!-- Lower refresh rate: LowerRefreshChoice.VALUES, stored in checkbox_reduce_refresh_rate and
          checkbox_content_rate_frame_rate. -->
@@ -206,15 +195,5 @@
         <item>bilinear</item>
         <item>fsr1</item>
         <item>sgsr1</item>
-    </string-array>
-    <string-array name="hevc_low_latency_mode_names">
-        <item>@string/hevc_low_latency_auto</item>
-        <item>@string/hevc_low_latency_on</item>
-        <item>@string/hevc_low_latency_off</item>
-    </string-array>
-    <string-array name="hevc_low_latency_mode_values" translatable="false">
-        <item>auto</item>
-        <item>on</item>
-        <item>off</item>
     </string-array>
 </resources>

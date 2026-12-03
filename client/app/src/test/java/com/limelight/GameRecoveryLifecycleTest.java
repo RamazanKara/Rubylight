@@ -112,7 +112,7 @@ public class GameRecoveryLifecycleTest {
             }
             // 40 s connected in all by the second trip: as without the trips, the blip's budget is
             // done and a failure now has a full one.
-            assertTrue(SystemClock.elapsedRealtime() - blip > NightjarPolicyJni.recoveryWindowMs());
+            assertTrue(SystemClock.elapsedRealtime() - blip > NightjarPolicyJni.RECOVERY_WINDOW_MS);
             assertEquals(0, stream.recoveryAttempts);
             org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(5));
             long failedAt = SystemClock.elapsedRealtime();
@@ -219,7 +219,7 @@ public class GameRecoveryLifecycleTest {
             }
             // Failures at 0, 16, 33 and 52 s: the fourth attempt would end past the minute.
             assertEquals(3, recoveries);
-            assertTrue(SystemClock.elapsedRealtime() - firstFailure < NightjarPolicyJni.recoveryWindowMs());
+            assertTrue(SystemClock.elapsedRealtime() - firstFailure < NightjarPolicyJni.RECOVERY_WINDOW_MS);
             assertFalse(stream.isFinishing());
             android.app.Dialog dialog = ReflectionHelpers.getField(stream, "streamMenu");
             assertNotNull(dialog);

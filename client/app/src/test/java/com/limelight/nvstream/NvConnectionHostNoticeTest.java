@@ -539,8 +539,7 @@ public class NvConnectionHostNoticeTest {
     }
 
     private static Object frameWarpField(String name) {
-        // MoonBridgeForwarders, which MoonBridge extends, keeps the next stream's Frame Warp request
-        return ReflectionHelpers.getStaticField(MoonBridge.class.getSuperclass(), name);
+        return ReflectionHelpers.getStaticField(MoonBridge.class, name);
     }
 
     // A PC whose streaming app has an older Frame Warp than this Nightjar's (FrameWarpVersion without

@@ -42,7 +42,7 @@ fn only_an_automatic_stream_moves_to_duplication_for_an_exclusive_fullscreen_app
     ));
     // An explicit method is the user's choice, including for the one-reconnect
     // Windows Graphics Capture against Desktop Duplication comparison.
-    for explicit in ["wgc", "wgcc", "ddx", "dxgi", "idd-push", "amd"] {
+    for explicit in ["wgc", "ddx", "dxgi", "idd-push", "amd"] {
         assert!(
             !switches(explicit, "wgc", true, stalled, InFront::Covering, true),
             "{explicit}"
@@ -51,7 +51,7 @@ fn only_an_automatic_stream_moves_to_duplication_for_an_exclusive_fullscreen_app
     for automatic in ["", "auto", " AUTO ", "Auto", "other", "WGCX"] {
         assert!(automatic_capture(automatic), "{automatic}");
     }
-    for explicit in ["wgc", "wgcc", "ddx", "dxgi", "idd-push", "amd"] {
+    for explicit in ["wgc", "ddx", "dxgi", "idd-push", "amd"] {
         assert!(!automatic_capture(explicit), "{explicit}");
     }
     // An unrecognised value is Automatic to the frame limiter, which opens the
@@ -247,138 +247,6 @@ fn learned(interval: u64) -> Freshness {
     cadence
 }
 #[test]
-fn constant_rate_fills_each_slot_once_and_never_holds_a_new_composition() {
-    // 180 fps.
-    let period = Duration::from_micros(5_555);
-    let start = Instant::now();
-    let mut rate = ConstantRate::default();
-    // Nothing has been captured: no picture to publish again, no slot yet.
-    assert_eq!(rate.due(period), None);
-    assert_eq!(rate.decide(start, period, false), None);
-    // A new composition goes out at once, before its slot.
-    assert_eq!(rate.decide(start, period, true), Some(Publish::Fresh));
-    rate.published(start);
-    // Only from the slot on is the last picture published again.
-    assert_eq!(rate.due(period), Some(start + period));
-    assert_eq!(
-        rate.decide(start + period / 2, period, false),
-        Some(Publish::Wait(start + period))
-    );
-    assert_eq!(
-        rate.decide(start + period, period, false),
-        Some(Publish::Repeat)
-    );
-    // A repeat starts the next period where it happened: a publisher back
-    // from a stall publishes one picture, not the slots it missed.
-    let late = start + period * 3;
-    rate.published(late);
-    assert_eq!(
-        rate.decide(late + period / 4, period, false),
-        Some(Publish::Wait(late + period))
-    );
-    // The slot follows a new stream rate.
-    assert_eq!(
-        rate.decide(start + period * 4, period / 2, false),
-        Some(Publish::Repeat)
-    );
-}
-#[test]
-fn late_wakeups_do_not_slow_repeats_below_the_configured_rate() {
-    // 180 fps; every slot is noticed 0.3 ms late.
-    let period = Duration::from_micros(5_555);
-    let late = Duration::from_micros(300);
-    let start = Instant::now();
-    let mut rate = ConstantRate::default();
-    rate.published(start);
-    let mut last = start;
-    for _ in 0..1000 {
-        let due = rate.due(period).unwrap();
-        let now = due + late;
-        assert_eq!(rate.decide(now, period, false), Some(Publish::Repeat));
-        rate.repeated(now, period);
-        last = now;
-    }
-    let average = (last - start - late).as_secs_f64() / 1000.0;
-    assert!((average / period.as_secs_f64() - 1.0).abs() < 0.001);
-    assert_eq!(rate.due(period), Some(start + period * 1001));
-}
-#[test]
-fn a_stall_gives_one_repeat_and_a_new_frame_reanchors() {
-    let period = Duration::from_micros(5_555);
-    let start = Instant::now();
-    let mut rate = ConstantRate::default();
-    rate.published(start);
-    // Back from a stall of many periods: one picture, the grid restarts.
-    let now = start + period * 10;
-    assert_eq!(rate.decide(now, period, false), Some(Publish::Repeat));
-    rate.repeated(now, period);
-    assert_eq!(
-        rate.decide(now + period / 2, period, false),
-        Some(Publish::Wait(now + period))
-    );
-    // Exactly one period late is a stall, not a grid slot.
-    let at = now + period * 2;
-    rate.repeated(at, period);
-    assert_eq!(rate.due(period), Some(at + period));
-    // A new frame re-anchors at its arrival.
-    let fresh = at + period / 3;
-    rate.published(fresh);
-    assert_eq!(rate.due(period), Some(fresh + period));
-}
-#[test]
-fn grid_next_stays_on_the_grid_only_for_a_fill_less_than_a_period_late() {
-    let period = Duration::from_millis(5);
-    let due = Instant::now();
-    assert_eq!(grid_next(due, due, period), due);
-    assert_eq!(grid_next(due, due + period / 2, period), due);
-    assert_eq!(grid_next(due, due + period, period), due + period);
-    // Filled before it was due (nothing waited): counts from now.
-    assert_eq!(grid_next(due + period, due, period), due);
-    // The resend loop's 0.3 ms latency per slot keeps the average period.
-    let mut at = due;
-    for _ in 0..1000 {
-        at = grid_next(
-            at + period,
-            at + period + Duration::from_micros(300),
-            period,
-        );
-    }
-    assert_eq!(at, due + period * 1000);
-}
-#[test]
-fn a_constant_rate_repeat_is_a_picture_of_its_own() {
-    let ms = 1_000_000;
-    let mut cadence = Freshness::default();
-    // A 90 fps game on a 180 fps stream: every second picture is a repeat.
-    cadence.observe_focus(0, ms, Some(true));
-    for at in 1..=4u64 {
-        cadence.observe_repeat(at * 5_555_000, ms);
-    }
-    assert_eq!(cadence.picture_interval(), Some(5_555_000));
-    assert!(!cadence.extends_picture());
-    // Even beside an animating focus window a repeat is a publication of its
-    // own, not that window extending the game's picture.
-    cadence.observe_focus(30 * ms, ms, Some(true));
-    cadence.observe_focus(35 * ms, ms, Some(true));
-    cadence.observe_repeat(40 * ms, ms);
-    assert_eq!(cadence.picture_start(), Some(40 * ms));
-    assert!(!cadence.extends_picture());
-}
-#[test]
-fn a_real_frame_right_after_a_repeat_is_a_picture_of_its_own() {
-    let ms = 1_000_000;
-    let mut cadence = Freshness::default();
-    cadence.observe_focus(0, ms, None);
-    cadence.observe_repeat(5 * ms, ms);
-    // The game's next frame 1 ms after the repeat: captures less than 2 ms
-    // apart are one picture otherwise, and the capture cannot tell either.
-    cadence.observe_focus(6 * ms, ms, None);
-    assert_eq!(cadence.picture_start(), Some(6 * ms));
-    // Without a repeat the 2 ms rule still merges these.
-    cadence.observe_focus(7 * ms, ms, None);
-    assert_eq!(cadence.picture_start(), Some(6 * ms));
-}
-#[test]
 fn cached_statistics_match_the_original_policy_across_cadence_changes_and_resets() {
     fn reference(cadence: &Freshness, age: u64, normal: u64) -> u64 {
         if cadence.count < 8 {
@@ -543,14 +411,12 @@ fn high_refresh_captures_count_source_pictures_without_chaining_below_two_ms() {
     }
     assert_eq!(counted, 60);
 
-    // Identical timestamps never double-count; repeats never count; a real
-    // capture 1 ms after a repeat counts, and its duplicate 1 ms later does not.
+    // Identical timestamps never double-count; a capture within 2 ms of the
+    // previous one belongs to the same picture.
     let mut edge = Freshness::default();
     edge.observe(10 * ms, 100_000);
     assert!(edge.new_source_picture());
     edge.observe(10 * ms, 100_000);
-    assert!(!edge.new_source_picture());
-    edge.observe_repeat(15 * ms, 100_000);
     assert!(!edge.new_source_picture());
     edge.observe(16 * ms, 100_000);
     assert!(edge.new_source_picture());

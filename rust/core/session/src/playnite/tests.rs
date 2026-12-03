@@ -420,18 +420,13 @@ fn focus_defaults_match_vibepollo_and_zero_turns_it_off() {
     assert!(Focus::arm(&focus_settings(0, 15), now).is_none());
     assert!(Focus::arm(&focus_settings(3, 0), now).is_none());
 }
-/// Issue #83: the wait after a game closes is a setting; unset, it stays 15 s.
+/// Issue #83: the wait after a game closes stays fixed at 15 s.
 #[test]
-fn the_wait_after_a_game_closes_is_fifteen_seconds_unless_set() {
-    let wait = |config: &str| Settings::from_config(&Config::parse(config).unwrap()).exit_wait;
-    assert_eq!(wait(""), Duration::from_secs(15));
-    assert_eq!(
-        wait("playnite_exit_wait_secs = 5\n"),
-        Duration::from_secs(5)
-    );
-    assert_eq!(wait("playnite_exit_wait_secs = 0\n"), Duration::ZERO);
-    assert_eq!(wait("playnite_exit_wait_secs = -3\n"), Duration::ZERO);
-    assert_eq!(wait("playnite_exit_wait_secs = 900\n"), EXIT_WAIT_MAX);
+fn the_wait_after_a_game_closes_is_fifteen_seconds() {
+    let settings = Settings::from_config(&Config::default());
+    assert_eq!(settings.exit_wait, Duration::from_secs(15));
+    assert_eq!(settings.focus_attempts, 3);
+    assert_eq!(settings.focus_timeout_secs, 15);
 }
 #[test]
 fn focus_retries_once_a_second_until_confirmed_the_set_number_of_times() {

@@ -276,7 +276,7 @@ impl Encoder {
     /// rate control and pre-analysis have set the driver's defaults. The
     /// value after Init is in the settings line; even that does not prove a
     /// frame is split, which the driver decides.
-    pub(super) fn request_split_frame(&mut self, options: &butterpollo_config::config::Config) {
+    pub(super) fn request_split_frame(&mut self) {
         let Some((cap, name)) =
             butterpollo_media_policy::encoder_policy::amf_multi_instance(self.codec)
         else {
@@ -284,28 +284,16 @@ impl Encoder {
         };
         let instances = self.cap(cap).unwrap_or(0);
         let driver = self.read(name).map(|value| value != 0);
-        let setting = options.get("amd_split_frame", "auto");
-        if instances <= 1
-            && butterpollo_media_policy::encoder_policy::tristate(options, "amd_split_frame", None)
-                == Some(true)
-        {
-            tracing::warn!(
-                instances,
-                "AMF split-frame encoding was requested but multiple encode instances are unavailable. Encoding remains on one engine; select Automatic or check the AMD GPU and driver capabilities"
-            );
-        }
         match butterpollo_media_policy::encoder_policy::amf_split_frame(
-            options, self.codec, instances, driver,
+            self.codec, instances, driver,
         ) {
             None => tracing::info!(
-                setting,
                 instances,
                 driver_value = ?driver,
                 "AMF split-frame encoding left to the driver"
             ),
             Some(property) => match self.apply(&property) {
                 Ok(()) => tracing::info!(
-                    setting,
                     instances,
                     driver_value = ?driver,
                     requested = property.value
@@ -314,9 +302,8 @@ impl Encoder {
                 ),
                 Err(error) => tracing::warn!(
                     error = %format!("{error:#}"),
-                    setting,
                     instances,
-                    "AMF split-frame request not accepted; the driver decides and encoding may take longer. Update the AMD driver or leave split-frame encoding on Automatic"
+                    "AMF split-frame request not accepted; the driver decides and encoding may take longer"
                 ),
             },
         }

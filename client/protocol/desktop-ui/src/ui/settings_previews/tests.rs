@@ -19,13 +19,13 @@ fn room() -> Rect {
 }
 
 /// When each frame is shown, and whether it is.
-fn paced(choice: FramePacingChoice) -> ([f32; pacing::FRAMES], [bool; pacing::FRAMES]) {
+fn paced(choice: FramePacing) -> ([f32; pacing::FRAMES], [bool; pacing::FRAMES]) {
     let pose = pacing::pose(choice);
     (std::array::from_fn(|frame| pose[frame]), std::array::from_fn(|frame| pose[pacing::FRAMES + frame] > 0.5))
 }
 
 /// The times of the frames shown, in order.
-fn shown(choice: FramePacingChoice) -> Vec<f32> {
+fn shown(choice: FramePacing) -> Vec<f32> {
     let (times, kept) = paced(choice);
     times.into_iter().zip(kept).filter(|(_, kept)| *kept).map(|(time, _)| time).collect()
 }
@@ -36,7 +36,7 @@ fn on_a_refresh(time: f32) -> bool {
 
 #[test]
 fn every_pacing_shows_a_frame_after_it_arrives_and_in_order() {
-    for choice in FramePacingChoice::ALL {
+    for choice in FramePacing::ALL {
         let (times, kept) = paced(choice);
         for frame in 0..pacing::FRAMES {
             assert!(!kept[frame] || times[frame] >= pacing::ARRIVES[frame], "{choice:?} shows frame {frame} before it arrives");
@@ -47,12 +47,10 @@ fn every_pacing_shows_a_frame_after_it_arrives_and_in_order() {
 
 #[test]
 fn the_smooth_pacings_show_frames_evenly_and_lowest_latency_as_they_arrive() {
-    for choice in [FramePacingChoice::Smoothness, FramePacingChoice::HostTimes] {
-        let times = shown(choice);
-        assert_eq!(times.len(), pacing::FRAMES, "{choice:?} shows every frame");
-        assert!(times.windows(2).all(|pair| (pair[1] - pair[0] - 2.0).abs() < 1e-4), "{choice:?} is uneven: {times:?}");
-    }
-    let (times, kept) = paced(FramePacingChoice::Latency);
+    let times = shown(FramePacing::Smoothness);
+    assert_eq!(times.len(), pacing::FRAMES, "Smoothness shows every frame");
+    assert!(times.windows(2).all(|pair| (pair[1] - pair[0] - 2.0).abs() < 1e-4), "Smoothness is uneven: {times:?}");
+    let (times, kept) = paced(FramePacing::Latency);
     assert!(kept.iter().all(|kept| *kept));
     assert!(times.iter().zip(pacing::ARRIVES).all(|(shown, arrives)| shown - arrives < 0.2), "{times:?}");
     assert!(!times.iter().all(|time| on_a_refresh(*time)), "it does not wait for the screen");
@@ -62,12 +60,10 @@ fn the_smooth_pacings_show_frames_evenly_and_lowest_latency_as_they_arrive() {
 
 #[test]
 fn balanced_waits_for_a_refresh_and_only_the_newest_frame_takes_it() {
-    let (times, kept) = paced(FramePacingChoice::Balanced);
+    let (times, kept) = paced(FramePacing::Balanced);
     assert!(times.iter().all(|time| on_a_refresh(*time)), "{times:?}");
     assert_eq!(kept.iter().filter(|kept| !**kept).count(), 1, "the late frame is passed over for the one behind it: {kept:?}");
-    let (times, kept) = paced(FramePacingChoice::BalancedEvery);
-    assert!(times.iter().all(|time| on_a_refresh(*time)) && kept.iter().all(|kept| *kept), "every frame, each on a refresh of its own: {times:?}");
-    let capped = shown(FramePacingChoice::CapFps);
+    let capped = shown(FramePacing::CapFps);
     assert_eq!(capped.len(), pacing::FRAMES);
     assert!(capped.windows(2).all(|pair| pair[1] - pair[0] >= 2.0), "the cap keeps a frame on screen for its whole turn: {capped:?}");
     assert!(capped.windows(2).any(|pair| pair[1] - pair[0] > 2.0), "and does not make up for a late one: {capped:?}");
@@ -80,7 +76,7 @@ fn no_two_values_of_a_setting_draw_the_same_picture() {
             assert!(!poses[..at].contains(pose), "{what}: value {at} draws what an earlier one does");
         }
     };
-    differ(FramePacingChoice::ALL.map(|choice| Picture::Pacing(choice).pose()).to_vec(), "Frame pacing");
+    differ(FramePacing::ALL.map(|choice| Picture::Pacing(choice).pose()).to_vec(), "Frame pacing");
     differ([false, true].map(|hdr| Picture::Tone { hdr }.pose()).to_vec(), "HDR");
     differ([VideoScaling::Fit, VideoScaling::Fill, VideoScaling::Stretch, VideoScaling::Native].map(|scaling| Picture::Screen { scaling, top: false }.pose()).to_vec(), "Video size");
     differ(
@@ -93,7 +89,7 @@ fn no_two_values_of_a_setting_draw_the_same_picture() {
 #[test]
 fn every_number_a_picture_reads_has_a_spring() {
     let pictures = [
-        Picture::Pacing(FramePacingChoice::Balanced),
+        Picture::Pacing(FramePacing::Balanced),
         Picture::Tone { hdr: true },
         Picture::Edge { upscaling: Upscaling::Fsr1, sharpness: 1.0 },
         Picture::Screen { scaling: VideoScaling::Fit, top: true },
@@ -160,7 +156,7 @@ fn each(shapes: &[Shape], visit: &mut dyn FnMut(&Shape)) {
 }
 
 fn pictures() -> Vec<Picture> {
-    let mut all: Vec<Picture> = FramePacingChoice::ALL.map(Picture::Pacing).to_vec();
+    let mut all: Vec<Picture> = FramePacing::ALL.map(Picture::Pacing).to_vec();
     all.extend([false, true].map(|hdr| Picture::Tone { hdr }));
     all.extend([(Upscaling::Bilinear, 0.5), (Upscaling::Fsr1, 0.2), (Upscaling::Sgsr1, 1.0)].map(|(upscaling, sharpness)| Picture::Edge { upscaling, sharpness }));
     all.extend([VideoScaling::Fit, VideoScaling::Fill, VideoScaling::Stretch, VideoScaling::Native].map(|scaling| Picture::Screen { scaling, top: false }));

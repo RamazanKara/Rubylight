@@ -384,7 +384,8 @@ public class MediaCodecDolbyVisionTest {
             assertFalse("base-layer recovery leaves Dolby Vision inactive", renderer.dolbyVisionActive);
             assertNull(name(ReflectionHelpers.callInstanceMethod(renderer, "dolbyVisionDecoderForStream")));
 
-            // Once on the base layer, a subsequent hang after reset does give up normally (no infinite loop).
+            // Once on the base layer without remaining vendor-key retries, a subsequent hang gives up normally.
+            renderer.lowLatencyKeysVendor = java.util.Collections.emptyList();
             renderer.framesOutAtHangReset = 0;
             assertFalse(renderer.recovery.resetHungDecoder(2000));
             renderer.stopping = true;

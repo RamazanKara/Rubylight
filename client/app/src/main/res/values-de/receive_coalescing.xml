@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">Eingehende Videopakete bündeln</string>
-    <string name="summary_receive_coalescing">Liest Videopakete gebündelt, um die CPU-Last bei hohen Bitraten zu senken. Ausschalten, falls das Bild blockig oder schwarz wirkt.</string>
-</resources>

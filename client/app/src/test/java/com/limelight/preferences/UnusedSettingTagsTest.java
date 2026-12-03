@@ -34,33 +34,16 @@ public class UnusedSettingTagsTest {
     }
 
     @Test
-    public void compatibilityVideoViewNamesWhatKeepsTheStreamsOwnSurface() {
-        assertNull(reason("checkbox_texture_view"));
-        prefs.edit().putBoolean("checkbox_enable_hdr", true).commit();
-        assertEquals("Not used with HDR", reason("checkbox_texture_view"));
-        assertFalse(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).useTextureView);
-        prefs.edit().putBoolean("checkbox_enable_hdr", false).putBoolean("checkbox_enable_sdr_10bit", true).commit();
-        assertTrue(reason("checkbox_texture_view").startsWith("Not used with "));
-        prefs.edit().putBoolean("checkbox_enable_sdr_10bit", false).putString("video_format", "forcepyrowave").commit();
-        assertEquals("Not used with PyroWave", reason("checkbox_texture_view"));
-    }
-
-    @Test
-    public void thermalProtectionNamesTheThreeItActsThrough() {
-        assertEquals("Not used without Adaptive bitrate, Adaptive quality or Boost GPU performance for PyroWave",
+    public void thermalProtectionNamesTheTwoItActsThrough() {
+        assertEquals("Not used without Adaptive bitrate or Adaptive quality",
                 reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
         // Lower it sooner acts on heat (both over 0x553C rate changes and over the busy-network controller);
-        // Never: keep my bitrate leaves Thermal protection unused without Automatic quality or PyroWave boost.
+        // Never: keep my bitrate leaves Thermal protection unused without Automatic quality.
         prefs.edit().putString(AutoBitrateChoice.SETTINGS_KEY, AutoBitrateChoice.SOONER).commit();
         assertNull(reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
         prefs.edit().putString(AutoBitrateChoice.SETTINGS_KEY, AutoBitrateChoice.KEEP).commit();
         assertNotNull(reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
         prefs.edit().clear().putString("adaptive_quality_mode", "motion").commit();
-        assertNull(reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
-        // The boost acts only on PyroWave.
-        prefs.edit().clear().putBoolean(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING, true).commit();
-        assertNotNull(reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
-        prefs.edit().putString("video_format", "forcepyrowave").commit();
         assertNull(reason(PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING));
     }
 
@@ -119,14 +102,10 @@ public class UnusedSettingTagsTest {
         // cadence already, and sends no phase report there.
         prefs.edit().putString("frame_pacing", "balanced").commit();
         assertTrue(reason(key).startsWith("Not used with Balanced"));
-        prefs.edit().putBoolean("checkbox_drop_late_frames", false).commit();
-        assertTrue("Balanced, keep every frame", reason(key).startsWith("Not used with Balanced"));
         prefs.edit().putString("frame_pacing", "smoothness").commit();
         assertEquals("Not used with Smoothest video", reason(key));
         prefs.edit().putString("frame_pacing", "cap-fps").commit();
         assertEquals("Not used with Balanced with FPS limit", reason(key));
-        prefs.edit().putString("frame_pacing", "latency").putBoolean("checkbox_host_frame_times", true).commit();
-        assertEquals("Not used with PC’s frame times", reason(key));
         prefs.edit().clear().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
         if (SettingRules.vrrOn(RuntimeEnvironment.getApplication(), prefs)) {
             assertEquals("Not used with Variable refresh rate", reason(key));
@@ -197,24 +176,23 @@ public class UnusedSettingTagsTest {
 
     @Test
     public void fractionalVsyncRowStaysAndSaysWhy() {
-        // The PC's frame times: a first start's defaults rewrite the pacing itself (NATIVE_DEFAULTS_VERSION).
-        prefs.edit().putBoolean("checkbox_host_frame_times", true).commit();
+        prefs.edit().putInt(PreferenceConfiguration.PREFS_VERSION_PREF_STRING, PreferenceConfiguration.PROFILE_NATIVE_VERSION)
+                .putString("frame_pacing", "smoothness").commit();
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
             Preference row = SettingsStructureTest.open(screen, "display").findPreference(SettingRules.FRACTIONAL_VSYNC);
             assertNotNull("shown, not hidden (a hidden row is detached)", row);
-            assertEquals("Not used with PC’s frame times", String.valueOf(row.getSummary()));
+            assertEquals("Not used with Smoothest video", String.valueOf(row.getSummary()));
         }
     }
 
     @Test
     public void theRowShowsItsReason() {
-        prefs.edit().putBoolean("checkbox_enable_hdr", true).commit();
+        prefs.edit().putString("adaptive_quality_mode", "motion").putString("video_format", "forcepyrowave").commit();
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
-            screen.moreOpen.add("advanced");
-            Preference view = SettingsStructureTest.open(screen, "advanced").findPreference("checkbox_texture_view");
-            assertEquals("Not used with HDR", String.valueOf(view.getSummary()));
+            Preference row = SettingsStructureTest.open(screen, "video").findPreference("adaptive_quality_mode");
+            assertTrue(String.valueOf(row.getSummary()), String.valueOf(row.getSummary()).endsWith("Not used with PyroWave"));
         }
     }
 }

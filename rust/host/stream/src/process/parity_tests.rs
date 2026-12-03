@@ -306,14 +306,6 @@ fn app_environment_expands_apollo_variables_and_preserves_fractional_rates_and_s
     }
     assert_eq!(running.owner, "phone-id");
     assert_eq!(serde_json::to_value(&app).unwrap(), original);
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("envvar_compatibility_mode".into(), "true".into());
-    let running = launch_with_environment(&f.host, &app, &args, Ok(BTreeMap::new())).unwrap();
-    assert_eq!(running.environment["APOLLO_CLIENT_FPS"], "60");
 }
 
 #[test]

@@ -100,7 +100,7 @@ final class ControlCenterSurface {
         String wanted = decide();
         if (ControlCenterModel.BLURRED.equals(wanted)) {
             try {
-                blur = MenuBlurWindow.open(owner, Math.round(GlassSpec.menuWindow(owner).blur), glass.radii());
+                blur = MenuBlurWindow.open(owner, GlassSpec.menuWindowBlurPx(owner), glass.radii());
             } catch (RuntimeException e) {
                 // A stream whose window is going takes no new window: the baked panel needs none.
                 blur = null;

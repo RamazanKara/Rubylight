@@ -38,6 +38,9 @@ pub use store::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Schema migration marker for `settings.json` (1 = one-time `auto_reconnect` and `ui_zoom`
+    /// default migrations applied).
+    pub settings_version: u32,
     /// 0x0 is the display's native resolution.
     pub width: u32,
     pub height: u32,
@@ -53,17 +56,6 @@ pub struct Settings {
     /// a PC that takes them) or Never: keep my bitrate (a PC that takes rate changes is told once to
     /// hold the stream's own bitrate).
     pub lower_bitrate: nightjar_policy::choices::LowerBitrate,
-    /// The three switches Lower bitrate was saved as before 2026-11-20; [`Settings::migrate`] folds
-    /// them into `lower_bitrate` once and they are never written again.
-    #[serde(rename = "adaptive_bitrate", skip_serializing)]
-    #[doc(hidden)]
-    pub retired_busy_bitrate: Option<bool>,
-    #[serde(rename = "client_hint_bitrate", skip_serializing)]
-    #[doc(hidden)]
-    pub retired_lost_bitrate: Option<bool>,
-    #[serde(rename = "keep_bitrate", skip_serializing)]
-    #[doc(hidden)]
-    pub retired_keep_bitrate: Option<bool>,
     pub adaptive_quality: QualityMode,
     pub quality_min_short_edge: u32,
     pub quality_min_fps: u32,
@@ -76,12 +68,8 @@ pub struct Settings {
     pub hdr_desktop_brightness: bool,
     /// "HDR format" (Android's `list_hdr_format`): what an HDR stream may ask for.
     pub hdr_format: nightjar_policy::video_codec::hdr::HdrFormatChoice,
-    /// "Sharper colored text" (`nightjar_core::sharp_color`) is one choice kept in two keys that
-    /// older versions read: Off is both off, Automatic both on. Every load sets both to "either
-    /// was on" ([`Settings::migrate`], [`Overrides`]).
-    pub experimental_packed_444: bool,
-    /// See `experimental_packed_444`. Older versions read it as "offer the 8-bit 4:4:4 formats, and
-    /// with `sdr_10bit` HEVC 4:4:4 10-bit" (`color::offer`).
+    /// "Sharper colored text" (`nightjar_core::sharp_color`): offers native 4:4:4 (and packed
+    /// 4:4:4 fallback where both ends support it).
     pub prefer_yuv444: bool,
     /// "10-bit color (SDR)" (Experimental): offers Main10 without asking for HDR.
     pub sdr_10bit: bool,
@@ -100,34 +88,13 @@ pub struct Settings {
     pub windowed_launcher: bool,
     pub video_scaling: VideoScaling,
     pub align_video_top: bool,
-    /// The display has variable refresh (G-Sync, FreeSync, HDMI VRR).
+    /// The display has variable refresh (G-Sync, FreeSync, HDMI VRR); enables Real VRR and
+    /// tear-free pacing automatically.
     pub vrr: bool,
-    /// Real VRR: with VRR, show each frame at the PC's frame time plus a steady delay. On by
-    /// default: on screen it put 97% of frames within 1 ms of the game's cadence (81 to 90% shown
-    /// when decoded) for 1.3 to 1.5 ms, and over Wi-Fi halved the frames off it for 2.6 to 4.2 ms
-    /// (docs/pyrowave-decode.md, "Real VRR").
-    pub present_at_host_times: bool,
-    /// Tear-free VRR (Windows, with `vrr`): a frame that arrives while the display is still drawing
-    /// the last one waits for it to finish, at most one refresh, and is shown whole
-    /// (`present::VrrSync::Scan`). On by default; off shows every frame at once, with tearing.
-    pub vrr_tear_free: bool,
-    /// How Tear-free VRR waits (`VrrWait`, Windows): Automatic by default.
-    pub vrr_wait: VrrWait,
     /// Without VRR: wait for the display's refresh (no tearing).
     pub vsync: bool,
     /// Without VRR: how pictures wait for the display (Android's `frame_pacing`).
     pub frame_pacing: FramePacing,
-    /// Balanced's "keep only the newest frame" (Android's `checkbox_drop_late_frames`), one of the
-    /// Frame pacing row's choices: the newest picture at each refresh. Off ("Balanced, keep every
-    /// frame"): each picture in turn, one a refresh, as Smoothest video waits
-    /// (`stream::present::Pacer::take_due`). On by default.
-    pub drop_late_frames: bool,
-    /// "PC's frame times" without VRR (Android's `checkbox_host_frame_times`), a choice of the Frame
-    /// pacing row that takes over from the pacing: each picture waits for its time on the PC's
-    /// clock plus a delay learnt from recent frames, and goes out for the refresh that time falls
-    /// on, with V-Sync (`stream::present::Pacer::accept`). Off by default; a file without it reads
-    /// as off.
-    pub host_frame_times: bool,
     /// Fractional V-Sync (Android's `checkbox_fractional_vsync`): with V-Sync pacing on a display
     /// that refreshes at 2 to 4 times the stream's rate, each picture stays for exactly that many
     /// refreshes (`nightjar_policy::vsync::refreshes_per_frame`). The client holds each picture until
@@ -196,22 +163,6 @@ pub struct Settings {
     /// Keep sending controller input while the window is in the background.
     pub background_controllers: bool,
     pub decoder: DecoderPreference,
-    /// PyroWave: decode the records of a frame while the rest of it is still on the wire,
-    /// instead of when the frame is complete. Off by default until measured on the wired
-    /// client (docs/early-decode.md). `NIGHTJAR_EARLY_DECODE=1` or `0` overrides it.
-    pub early_decode: bool,
-    /// EXPERIMENTAL. PyroWave on a wired link: ask the host to send the picture's records in row
-    /// order and present the picture in slices ahead of the display's beam (docs/beam-racing.md).
-    /// Implies early decode. Off by default, and off costs nothing: no row order is requested, no
-    /// scan line probe runs, frames decode whole. It missed its default-on gate on loopback (it
-    /// helps the median picture age at a low pace, not the p95, and `receive_to_present` is worse
-    /// at a high pace; docs/pyrowave-decode.md). When it cannot run it says why in the log and the
-    /// stats overlay. `NIGHTJAR_BEAM_RACE=1` or `0` overrides it.
-    pub beam_race: bool,
-    /// How far ahead of the display's beam a slice must be presented when the beam race is on, in
-    /// ms; 0 works it out from how the presents vary (docs/beam-racing.md). `NIGHTJAR_BEAM_RACE_MARGIN_MS`
-    /// overrides it.
-    pub beam_race_margin_ms: u32,
     /// PyroWave: reconstruct on the GPU with the PyroWave library (the default, where it measured
     /// better on every leg, docs/pyrowave-decode.md) or on the CPU.
     pub pyrowave_decoder: PyroWaveDecoder,
@@ -221,13 +172,6 @@ pub struct Settings {
     pub graphics_card: GraphicsCard,
     /// Where Nightjar shows itself on Linux ([`DisplayOutput`]); for the whole app, read at start.
     pub display_output: DisplayOutput,
-    /// Drawing straight to the display, a stream's decoded pictures go on a display plane
-    /// (`stream::kms_scanout`) instead of being drawn into the window; for the whole app.
-    pub video_planes: bool,
-    /// "High-performance GPU power while streaming" (Linux): each AMD GPU that drives a connected
-    /// display is held at its peak power state for the stream (`stream::gpu_hold`). Off by default;
-    /// for the whole app.
-    pub high_performance_gpu_power: bool,
     pub microphone: bool,
     /// Echo cancellation on the microphone (`stream::microphone`), automatic by default.
     pub mic_echo_cancel: MicEcho,
@@ -255,10 +199,6 @@ pub struct Settings {
     pub client_roaming: bool,
     /// Let client roaming move the stream onto a metered network. Off by default.
     pub roaming_metered: bool,
-    /// "Group incoming video packets" (Android's `checkbox_receive_coalescing`): the network
-    /// stack may hand over several video packets in one read, receive coalescing on Windows and
-    /// UDP_GRO on Linux (`SessionConfig::receive_coalescing`). On by default.
-    pub receive_coalescing: bool,
     /// Jumbo video packets (Android's `jumbo_frames`): on a PC that offers more than 1400-byte
     /// packets and a stream whose pre-flight probe passes at the larger size, video packets carry
     /// up to the offer (8192 at most). Fewer, larger packets save CPU and interrupts at high
@@ -294,46 +234,8 @@ pub struct Settings {
     /// own size.
     pub second_screen_width: u32,
     pub second_screen_height: u32,
-    /// Tell a Rubylight PC when the route to it is Wi-Fi or cellular, so it paces for a wireless
-    /// link from the first frame (`x-rl-video[0].clientWireless`). On by default.
-    pub tell_host_wireless: bool,
-    /// Tell the PC this device's wired port speed toward it, so it can limit its sending rate
-    /// (`x-ss-video[0].pyrowaveLinkMbps`, any codec, any host). On by default. The calibrated pace
-    /// is looked up with the real link speed either way.
-    pub tell_host_link_speed: bool,
-    /// Send mouse and pen motion at once instead of batching it for 1 ms (Android's "Instant
-    /// mouse and pen input"). On by default, as on Android.
-    pub unbatched_input: bool,
-    /// "Prioritize stream traffic": socket and thread priority for the stream, on Linux and
-    /// Windows (`priority.rs`). On by default, as on Android.
-    pub network_priority: bool,
-    /// Debug, Linux: the GPU renderer tries Vulkan video before VAAPI. Off by default: VAAPI's
-    /// mapping into Vulkan is zero-copy too and keeps reference frame invalidation
-    /// (`NIGHTJAR_VULKAN_VIDEO_GPU_FIRST` overrides it).
-    pub vulkan_video_first: bool,
-    /// Debug, Linux: Vulkan video recovers lost frames with reference frame invalidation. Off by
-    /// default, unmeasured (`NIGHTJAR_VULKAN_RFI` overrides it).
-    pub vulkan_rfi: bool,
-    /// Debug, macOS: VideoToolbox recovers lost frames with reference frame invalidation. Off by
-    /// default, unmeasured on a Mac (`NIGHTJAR_VIDEOTOOLBOX_RFI` overrides it).
-    pub videotoolbox_rfi: bool,
     /// "Recover interrupted streams". On by default, as on Android.
     pub auto_reconnect: bool,
-    /// The once-only switch of `auto_reconnect` to on has run (Android's
-    /// `auto_reconnect_default_on`). Missing from files written before it, so those are switched
-    /// once; a choice made after that is kept.
-    #[serde(default)]
-    pub auto_reconnect_default_on: bool,
-    /// The once-only switch of Real VRR (`present_at_host_times`) to on has run (Android's
-    /// `checkbox_real_vrr` is a new key instead). Missing from files written before it, so those
-    /// are switched once; a choice made after that is kept.
-    #[serde(default)]
-    pub real_vrr_default_on: bool,
-    /// The once-only look at the PCs' and games' own settings has run: before 4.1.1, pressing A
-    /// on an inherited row pinned its value for the whole PC, and a pin can't be told apart from
-    /// a choice (`Launcher::show_kept_settings_once`). Missing from files written before it.
-    #[serde(default)]
-    pub kept_settings_checked: bool,
     pub virtual_display: bool,
     /// "PC render resolution": the percent of the stream resolution the PC renders its virtual
     /// display at (`scaleFactor`), as on Android. Kept in `RENDER_SCALE` when read: older versions
@@ -354,14 +256,6 @@ pub struct Settings {
     pub rtx_hdr: Option<bool>,
     /// RTX Video enhancement for this PC's streams (`rlRtxVideo`), as `rtx_hdr`.
     pub rtx_video: Option<bool>,
-    /// "Game optimization hint": the launch lets the PC adjust the game's settings for the stream
-    /// (`sops`). On by default, as the launch always asked before it was a setting.
-    pub sops: bool,
-    /// "Frames waiting for the decoder" (Android's `list_decode_queue_frames`): complete frames
-    /// that may wait for the decoder before they are dropped and a key frame is requested
-    /// (`SessionConfig::decode_queue_bound`). 15 by default, the engine's bound before it was a
-    /// setting; the engine reads 0 or more than 15 as 15.
-    pub decode_queue_frames: u32,
     pub full_range: bool,
     pub upscaling: Upscaling,
     pub upscale_sharpness: u32,
@@ -410,11 +304,6 @@ pub struct Settings {
     /// for Auto, which follows `ui_zoom`. Does not scale the stream or launcher. Not a per-PC or
     /// per-game override.
     pub control_center_scale: u32,
-    /// The once-only move of the old default 100 % to Auto has run ([`Settings::migrate`]).
-    /// Present from new installs; missing from files written before Auto, so those move their old
-    /// default 100 % once, and a 100 % chosen after that is kept.
-    #[serde(default)]
-    pub ui_zoom_auto_migrated: bool,
     /// Brighter text, black surfaces and thicker outlines and focus rings.
     pub high_contrast: bool,
     /// "Show debug settings" (Android's `checkbox_show_debug_settings`): the settings list shows the
@@ -429,9 +318,6 @@ pub struct Settings {
     pub language: Language,
     /// Windows and AppImage: look for a newer stable release once per launch (update_check.rs).
     pub check_updates: bool,
-    /// "Show decode time after streaming" (Android's `checkbox_enable_post_stream_toast`): when a
-    /// stream ends, a notice gives its average decode time and codec. Off by default.
-    pub post_stream_decode_time: bool,
     /// Desktop-only: act as a wake relay on this local network so paired devices away from home
     /// can wake PCs on this LAN. Off by default; paused while streaming.
     pub wake_relay: bool,
@@ -489,7 +375,6 @@ impl Settings {
     /// last, so "HDR" means nothing else does.
     pub fn gpu_need(&self) -> Option<&'static str> {
         [
-            (self.experimental_packed_444, "packed full chroma"),
             (self.codec.is_pyrowave(), en("PyroWave")),
             (self.upscaling.is_shader() || self.upscaling == Upscaling::Ai, "upscaling"),
             (self.prefer_yuv444, "4:4:4"),
@@ -541,8 +426,6 @@ pub(super) mod labels {
     pub const STANDARD: &str = en("Standard");
     pub const STRONG: &str = en("Strong");
     pub const SUBTLE: &str = en("Subtle");
-    pub const NIGHTJARS_WAIT: &str = en("Nightjar’s wait");
-    pub const WINDOWS_VSYNC: &str = en("Windows V-Sync");
     pub const LOWEST_LATENCY: &str = en("Lowest latency");
     pub const BALANCED: &str = en("Balanced");
     pub const BALANCED_FPS_LIMIT: &str = en("Balanced with FPS limit");

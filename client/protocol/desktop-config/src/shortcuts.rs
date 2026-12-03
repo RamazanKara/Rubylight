@@ -20,6 +20,7 @@ type LayoutCharHook = fn(u16) -> Option<char>;
 /// and returns the character printed by that physical key in the active keyboard layout).
 static LAYOUT_CHAR_HOOK: OnceLock<LayoutCharHook> = OnceLock::new();
 
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Per-test-thread layout character resolver override (`use_layout` in runtime/help tests).
     static TEST_LAYOUT_CHAR: std::cell::Cell<Option<LayoutCharHook>> = const { std::cell::Cell::new(None) };
@@ -34,11 +35,13 @@ pub fn register_layout_char_hook(hook: LayoutCharHook) {
 }
 
 /// Overrides the keyboard-layout character resolver on the current thread (used by tests).
+#[cfg(any(test, feature = "test-support"))]
 pub fn set_test_layout_char_hook(hook: Option<LayoutCharHook>) {
     TEST_LAYOUT_CHAR.with(|cell| cell.set(hook));
 }
 
 fn layout_char(code: u16) -> Option<char> {
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(hook) = TEST_LAYOUT_CHAR.with(|cell| cell.get()) {
         return hook(code);
     }
@@ -412,6 +415,7 @@ static HOTKEYS: std::sync::LazyLock<std::sync::RwLock<HotkeyState>> =
     std::sync::LazyLock::new(|| std::sync::RwLock::new(HotkeyState::new(HotkeyBindings::new())));
 
 /// Enables isolated per-thread hotkey state on the current test thread.
+#[cfg(any(test, feature = "test-support"))]
 pub fn isolate_thread_hotkeys_for_test() {
     THREAD_HOTKEYS.with(|cell| {
         *cell.borrow_mut() = Some(HotkeyState::new(HotkeyBindings::new()));
@@ -424,23 +428,37 @@ pub fn hotkey_table() -> Vec<((u8, u16), Action)> {
 }
 
 pub fn read_hotkeys<R>(f: impl FnOnce(&HotkeyState) -> R) -> R {
-    THREAD_HOTKEYS.with(|cell| {
-        if let Some(state) = cell.borrow().as_ref() {
-            return f(state);
-        }
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        THREAD_HOTKEYS.with(|cell| {
+            if let Some(state) = cell.borrow().as_ref() {
+                return f(state);
+            }
+            f(&HOTKEYS.read().unwrap_or_else(|e| e.into_inner()))
+        })
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
         f(&HOTKEYS.read().unwrap_or_else(|e| e.into_inner()))
-    })
+    }
 }
 
 fn store_hotkeys(state: HotkeyState) {
-    let mut leftover = Some(state);
-    THREAD_HOTKEYS.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if let Some(existing) = slot.as_mut() {
-            *existing = leftover.take().unwrap();
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        let mut leftover = Some(state);
+        THREAD_HOTKEYS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some(existing) = slot.as_mut() {
+                *existing = leftover.take().unwrap();
+            }
+        });
+        if let Some(state) = leftover {
+            *HOTKEYS.write().unwrap_or_else(|e| e.into_inner()) = state;
         }
-    });
-    if let Some(state) = leftover {
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
         *HOTKEYS.write().unwrap_or_else(|e| e.into_inner()) = state;
     }
 }

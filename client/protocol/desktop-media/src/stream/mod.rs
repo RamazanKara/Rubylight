@@ -102,14 +102,11 @@ mod amf_scaler;
 pub(crate) mod direct;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub mod win_directflip;
-#[cfg_attr(not(windows), allow(dead_code))]
-pub mod win_d3d12_decode;
 // The latency benchmark reads the launcher's vblanks with `phase::timing` too.
 pub mod phase;
 mod text_field;
 mod clipboard_sync;
 pub mod scanline;
-pub mod race;
 pub mod race_probe;
 pub mod lfc;
 pub mod scan_sync;
@@ -119,14 +116,6 @@ pub mod drm_vrr;
 pub mod kms_overlay;
 #[cfg(target_os = "linux")]
 pub mod kms_scanout;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod kms_atomic_fast;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod linux_syncobj;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod linux_dmabuf_direct;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub mod v4l2_m2m;
 // The timing CSV names its flags everywhere; the feedback itself is Wayland's.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod wl_presentation;
@@ -141,10 +130,6 @@ pub(crate) mod stage_times;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod gpu_clocks;
-// The GPU hold asks amdgpu for a stable pstate on Linux's render nodes; its sysfs reading is tested everywhere.
-#[cfg(any(target_os = "linux", test))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) mod gpu_hold;
 #[cfg(windows)]
 mod d3d11;
 #[cfg(windows)]
@@ -229,8 +214,6 @@ use state::*;
 use types::*;
 
 // Kept in `stream/mod.rs` so `desktop-config`'s `strings::tests` scans every marked stream literal.
-const MSG_AVG_DECODE_TIME: &str = en("Average decode time:");
-const MSG_MS_UNIT: &str = en("{} ms");
 const MSG_IMAGE_TOO_LARGE: &str = en("The image is too large for the PC’s clipboard: {}");
 const MSG_LOCAL_NOT_PNG: &str = en("The image on this device’s clipboard is no valid PNG: {}");
 const MSG_HOST_NOT_PNG: &str = en("The PC sent no valid PNG image: {}");
@@ -384,27 +367,10 @@ pub struct Streaming {
     keeper_repeats: bool,
     /// The flip history of `VrrSync::Blank`: its last present and how each present was latched.
     flip_guard: present::FlipGuard,
-    /// The picture on the display's beam, while racing it is possible (see `sync_race`).
-    race_scan: Option<race::Scan>,
-    /// The frame in flight under the raced presenter, and what it plans from.
-    racer: race::Racer<gpu_planes::Pin>,
-    predictor: Option<race::Predictor>,
-    latency: race::Latency,
-    /// The user's margin ahead of the beam in ms, 0 for the automatic one.
-    race_margin_ms: u32,
-    /// False under `NIGHTJAR_BEAM_RACE_PRESENT=0`: the display is probed and the picture's age at the
-    /// middle row is recorded, but whole pictures are presented (the A side of an A/B run).
-    race_present: bool,
-    /// The stream's setup as the last frame showed it, which slice draws need before a frame has.
-    race_setup: Option<session::VideoSetup>,
     pub overlay_visible: bool,
     /// The pictures on a display plane when Nightjar draws straight to the display.
     #[cfg(target_os = "linux")]
     pub kms: Option<kms_scanout::Scanout>,
-    /// The AMD GPUs held at their peak power state for this stream (`high_performance_gpu_power`);
-    /// dropped with the stream, which releases them.
-    #[cfg(target_os = "linux")]
-    _gpu_hold: Option<gpu_hold::GpuHold>,
     pub overlay_mode: OverlayMode,
     pub overlay_corner: OverlayCorner,
     /// The overlay as last kept in the settings; see `take_overlay_change`.
@@ -518,10 +484,9 @@ pub struct Streaming {
     stream_sizes: render::StreamSizes,
     display_change: Option<Instant>,
     last_arrival: Option<(u32, u64)>,
-    /// Emptied buffers `pump` swaps with the decoder's queues, so taking a frame allocates nothing
+    /// Emptied buffer `pump` swaps with the decoder's queue, so taking a frame allocates nothing
     /// and holds the decoder's lock only for the swap.
     taken_frames: VecDeque<pipeline::Decoded>,
-    taken_slices: VecDeque<pyrowave::SliceReady>,
     jitter_ms: f64,
     focused: bool,
     pub microphone_muted: bool,
@@ -850,7 +815,5 @@ impl Streaming {
 mod tests;
 #[cfg(test)]
 mod macos_vt_tests;
-#[cfg(test)]
-mod linux_perf_tests;
 #[cfg(test)]
 mod win_perf_tests;

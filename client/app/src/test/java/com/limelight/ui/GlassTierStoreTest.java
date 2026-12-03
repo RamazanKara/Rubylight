@@ -30,7 +30,7 @@ public class GlassTierStoreTest {
 
         ShadowBuild.setFingerprint("vendor/device:14/two");
         assertFalse("the driver may have changed", GlassTier.probed(context));
-        assertEquals("nothing holds the new build back until its probe", GlassTier.LENS, GlassTier.land(context));
+        assertEquals("nothing holds the new build back until its probe", GlassTier.LIVE, GlassTier.land(context));
     }
 
     @Test
@@ -49,7 +49,7 @@ public class GlassTierStoreTest {
         ShadowBuild.setFingerprint("vendor/device:14/two");
         context.getSharedPreferences("glass_tier", Context.MODE_PRIVATE).edit()
                 .putBoolean(GlassTier.GUARD_IN_FLIGHT, true).putString(GlassTier.GUARD_FINGERPRINT, "v1-vendor/device:13/one").commit();
-        assertEquals(GlassTier.LENS, GlassTier.land(context));
+        assertEquals(GlassTier.LIVE, GlassTier.land(context));
         assertFalse(GlassTier.probed(context));
     }
 
@@ -58,7 +58,7 @@ public class GlassTierStoreTest {
         ShadowBuild.setFingerprint("vendor/device:13/one");
         GlassTier.armGuard(context);
         assertTrue(context.getSharedPreferences("glass_tier", Context.MODE_PRIVATE).getBoolean(GlassTier.GUARD_IN_FLIGHT, false));
-        assertEquals("this process's own probe is no crash", GlassTier.LENS, GlassTier.land(context));
+        assertEquals("this process's own probe is no crash", GlassTier.LIVE, GlassTier.land(context));
         GlassTier.remember(context, GlassTier.LIVE);
         assertTrue("a verdict keeps the guard until the probe clears it",
                 context.getSharedPreferences("glass_tier", Context.MODE_PRIVATE).contains(GlassTier.GUARD_IN_FLIGHT));

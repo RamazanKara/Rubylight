@@ -110,9 +110,6 @@ unsafe fn direct_matches_reconstruction(window: *mut SDL_Window, renderer: *mut 
                 host_latency: 0,
                 early: 0,
                 first_block_us: 0,
-                race: Default::default(),
-                bands: Vec::new(),
-                race_seq: 0,
                 visible: None,
             };
             let ten_bit = format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0;
@@ -133,7 +130,7 @@ unsafe fn direct_matches_reconstruction(window: *mut SDL_Window, renderer: *mut 
                     parameters[6] = matrix as u32;
                     assert!(reference.draw(renderer, target, decoded.picture.frame().unwrap(), &parameters));
                     if !hdr {
-                        assert!(video.upload(renderer, &decoded, None));
+                        assert!(video.upload(renderer, &decoded));
                         assert!(video.texture.is_null(), "direct presentation allocated an intermediate RGB texture");
                     }
                     for (width, height) in [(128, 64), (240, 160), (99, 59)] {
@@ -213,7 +210,7 @@ unsafe fn direct_matches_reconstruction(window: *mut SDL_Window, renderer: *mut 
                             max_content_light_level: peak,
                             ..Default::default()
                         }));
-                        assert!(video.upload(renderer, &decoded, None));
+                        assert!(video.upload(renderer, &decoded));
                         assert_eq!(video.texture.is_null(), direct && peak == 320 && available == 16.0);
                         assert!(video.draw(renderer, &viewport((128, 64), (99, 59), crate::config::VideoScaling::Fit, false)));
                         assert!(SDL_RenderPresent(renderer));

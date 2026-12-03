@@ -21,12 +21,6 @@ public final class NightjarInputJni {
     public static native void applyStickDeadzoneRange(
             float x, float y, float innerRadius, float outerDeadzone, float[] out);
 
-    public static native float applyTriggerDeadzone(float value, float deadzone);
-
-    public static native byte maxByMagnitudeByte(byte a, byte b);
-
-    public static native short maxByMagnitudeShort(short a, short b);
-
     public static native void normalizeAxisSet(
             float lsX, float lsY, float rsX, float rsY,
             float lt, float rt, float hatX, float hatY,
@@ -54,8 +48,6 @@ public final class NightjarInputJni {
     public static final int QUIRK_BACK_IS_START = 1 << 8;
     public static final int QUIRK_MODE_IS_SELECT = 1 << 9;
     public static final int QUIRK_SEARCH_IS_MODE = 1 << 10;
-
-    public static native int[] androidButtonKeycodes();
 
     public static native int remapKeyEvent(
             boolean backAsGuide, int keyCode, int scanCode, int flags, boolean hasNoModifiers,
@@ -225,8 +217,6 @@ public final class NightjarInputJni {
 
     // --- 5. State Machines (Combos, GuideHold, Mouse Mode, Steer/Capture) ---
 
-    public static native int[] capturedButtonFlags();
-
     public static native long usbInputStateCreate();
 
     public static native void usbInputStateDestroy(long handle);
@@ -284,9 +274,6 @@ public final class NightjarInputJni {
 
     public static native int fixedStepDelta(double component, int step);
 
-    public static native boolean mouseSilenced(
-            boolean sendControllers, boolean isDefaultContext);
-
     public static native int pickMenuMouseTarget(
             boolean[] eligible, short[] numbers, boolean[] active, int count);
 
@@ -305,8 +292,6 @@ public final class NightjarInputJni {
             int scrollStickMode, int fixedStep, int sensitivityPercent, float[] out);
 
     // --- 6. Rumble, Sensors, Gyro & Battery ---
-
-    public static native boolean rumbleAllows(boolean rumbleDisabled);
 
     public static native int rumbleFeelFromKey(String key);
 

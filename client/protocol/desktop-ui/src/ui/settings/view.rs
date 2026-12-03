@@ -184,10 +184,10 @@ pub(crate) fn simple_current(s: &Settings, display: &Display, _caps: &simple::Ca
         fps,
         pacing,
         vrr: s.vrr && vrr_offered,
-        latency_switches: s.unbatched_input && s.network_priority,
-        drop_late_frames: s.drop_late_frames,
-        host_frame_times: s.host_frame_times,
-        real_vrr: s.present_at_host_times,
+        latency_switches: true,
+        drop_late_frames: true,
+        host_frame_times: false,
+        real_vrr: s.vrr,
         reduce_refresh: false,
         content_rate: false,
         bitrate_milli,
@@ -231,20 +231,7 @@ pub(crate) fn simple_apply_row(
                 simple::Pacing::Balanced => FramePacing::Balanced,
                 simple::Pacing::Smoothest => FramePacing::Smoothness,
             };
-            s.drop_late_frames = values.drop_late_frames;
-            s.host_frame_times = values.host_frame_times;
-            if values.vrr {
-                set_vrr_choice(s, VrrChoice::On);
-            } else {
-                s.vrr = false;
-            }
-            if let Some(real_vrr) = values.real_vrr {
-                s.present_at_host_times = real_vrr;
-            }
-            if values.latency_switches {
-                s.unbatched_input = true;
-                s.network_priority = true;
-            }
+            s.vrr = values.vrr;
         }
         SimpleRow::Picture => {
             s.simple_picture = choices.picture;
@@ -292,22 +279,7 @@ pub(crate) fn simple_apply(s: &mut Settings, display: &Display, caps: &simple::C
         simple::Pacing::Balanced => FramePacing::Balanced,
         simple::Pacing::Smoothest => FramePacing::Smoothness,
     };
-    s.drop_late_frames = values.drop_late_frames;
-    s.host_frame_times = values.host_frame_times;
-    // The Variable refresh rate row reads its three keys together: writing only vrr and the host's
-    // timing after "Fastest" would leave that row at Custom while these rows say Auto or Balanced.
-    if values.vrr {
-        set_vrr_choice(s, VrrChoice::On);
-    } else {
-        s.vrr = false;
-    }
-    if let Some(real_vrr) = values.real_vrr {
-        s.present_at_host_times = real_vrr;
-    }
-    if values.latency_switches {
-        s.unbatched_input = true;
-        s.network_priority = true;
-    }
+    s.vrr = values.vrr;
     // Set the codec first: PyroWave's own bitrate is not the conventional codec's, and "Best" would
     // otherwise store hundreds of Mbps before switching to Auto.
     s.codec = match values.codec {

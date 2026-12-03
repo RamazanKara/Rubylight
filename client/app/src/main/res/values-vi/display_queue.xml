@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Khôi phục hàng đợi hiển thị</string>
-    <string name="summary_display_queue_recovery">Bỏ một khung hình khi màn hình tích thêm một nhịp làm tươi trễ để giữ phản hồi nhanh nhạy. Tắt nếu thỉnh thoảng bỏ khung làm bạn khó chịu.</string>
-</resources>

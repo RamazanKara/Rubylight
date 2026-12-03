@@ -1,22 +1,12 @@
 //! The couch menu's pass on D3D11 (docs/couch-menu-design.md 6.3): while an
-//! overlay is set, each plane's closed draw is followed by its `menu_*`
-//! pixel shader, which discards outside the panel, or the closed dispatch by
-//! its `*_menu_cs` entry over the panel's blocks. Closed, nothing here runs.
+//! overlay is set, each closed compute dispatch is followed by its `*_menu_cs`
+//! entry over the panel's blocks. Closed, nothing here runs.
 use super::*;
 use crate::overlay::Overlay;
-
-/// The pixel shaders assembled for a set of menu entries, with that set.
-type AssembledShaders = (Vec<&'static [u8]>, std::sync::Arc<[ID3D11PixelShader]>);
 
 #[derive(Default)]
 pub(super) struct Menu {
     overlay: Option<Overlay>,
-    /// Made on the first open, by entry.
-    pixel: Vec<(&'static [u8], ID3D11PixelShader)>,
-    /// The pixel shaders of the last conversion, kept assembled while the
-    /// menu is open: each conversion asks for the same entries, and only a
-    /// change of them rebuilds the set.
-    assembled: Option<AssembledShaders>,
     compute: Vec<(&'static [u8], ID3D11ComputeShader)>,
     /// `cbuffer Menu` and the values it holds.
     constants: Option<(ID3D11Buffer, [u32; 12])>,
@@ -35,9 +25,7 @@ pub(super) struct Pass {
     write_constants: Option<[u32; 12]>,
     /// A new panel image and its row pitch.
     write_image: Option<(Arc<[u8]>, u32)>,
-    /// The pixel shaders of the asked-for entries, one per plane's draw.
-    pub(super) pixel: Arc<[ID3D11PixelShader]>,
-    compute: Option<ID3D11ComputeShader>,
+    compute: ID3D11ComputeShader,
     groups: [u32; 2],
 }
 impl Menu {
@@ -46,17 +34,15 @@ impl Menu {
             self.overlay = overlay.cloned();
         }
     }
-    /// The next conversion's pass with the `pixel` shaders, or the
-    /// `compute` entry whose threads cover `block`-sized target blocks;
-    /// `None` while closed. Everything fallible happens here, outside the
-    /// context lock.
+    /// The next conversion's pass with the `compute` entry whose threads cover
+    /// `block`-sized target blocks; `None` while closed. Everything fallible
+    /// happens here, outside the context lock.
     pub(super) fn prepare(
         &mut self,
         gpu: &Device,
         values: &[u32; 20],
         block: [u32; 2],
-        pixel: &[&'static [u8]],
-        compute: Option<&'static [u8]>,
+        compute_entry: &'static [u8],
     ) -> Result<Option<Pass>> {
         let Some(overlay) = &self.overlay else {
             return Ok(None);
@@ -67,56 +53,20 @@ impl Menu {
         // SAFETY: `gpu.device` is a live D3D11 device, `compile` gets NUL-terminated names, and
         // every descriptor outlives the call that reads it.
         unsafe {
-            // The assembled set is kept: while the menu is open each
-            // conversion asks for the same entries, and only a change of
-            // them rebuilds it.
-            let cached = self
-                .assembled
-                .as_ref()
-                .filter(|(entries, _)| entries.as_slice() == pixel)
-                .map(|(_, shaders)| shaders.clone());
-            let shaders = match cached {
-                Some(shaders) => shaders,
+            let compute = match self.compute.iter().find(|(e, _)| *e == compute_entry) {
+                Some((_, shader)) => shader.clone(),
                 None => {
-                    let mut shaders = Vec::with_capacity(pixel.len());
-                    for &entry in pixel {
-                        if let Some((_, shader)) = self.pixel.iter().find(|(e, _)| *e == entry) {
-                            shaders.push(shader.clone());
-                            continue;
-                        }
-                        let mut shader = None;
-                        gpu.device.CreatePixelShader(
-                            &compile(entry, b"ps_5_0\0")?,
-                            None,
-                            Some(&mut shader),
-                        )?;
-                        let shader = shader.context("no couch menu pixel shader")?;
-                        self.pixel.push((entry, shader.clone()));
-                        shaders.push(shader);
-                        made = true;
-                    }
-                    let shaders: Arc<[ID3D11PixelShader]> = shaders.into();
-                    self.assembled = Some((pixel.to_vec(), shaders.clone()));
-                    shaders
+                    let mut shader = None;
+                    gpu.device.CreateComputeShader(
+                        &compile(compute_entry, b"cs_5_0\0")?,
+                        None,
+                        Some(&mut shader),
+                    )?;
+                    let shader = shader.context("no couch menu compute shader")?;
+                    self.compute.push((compute_entry, shader.clone()));
+                    made = true;
+                    shader
                 }
-            };
-            let compute = match compute {
-                Some(entry) => Some(match self.compute.iter().find(|(e, _)| *e == entry) {
-                    Some((_, shader)) => shader.clone(),
-                    None => {
-                        let mut shader = None;
-                        gpu.device.CreateComputeShader(
-                            &compile(entry, b"cs_5_0\0")?,
-                            None,
-                            Some(&mut shader),
-                        )?;
-                        let shader = shader.context("no couch menu compute shader")?;
-                        self.compute.push((entry, shader.clone()));
-                        made = true;
-                        shader
-                    }
-                }),
-                None => None,
             };
             let values = overlay.constants(block);
             let write_constants =
@@ -185,7 +135,6 @@ impl Menu {
                 texture: texture.clone(),
                 write_constants,
                 write_image,
-                pixel: shaders,
                 compute,
                 groups: [values[6].div_ceil(8), values[7].div_ceil(8)],
             }))
@@ -209,26 +158,6 @@ impl Pass {
             }
         }
     }
-    /// Bind `cbuffer Menu` (b2) and the panel image (t2) for the pixel
-    /// shaders.
-    ///
-    /// # Safety
-    ///
-    /// The context is this device's and locked.
-    pub(super) unsafe fn bind(&self, context: &ID3D11DeviceContext) {
-        // SAFETY: As the caller guarantees.
-        unsafe {
-            context.PSSetConstantBuffers(2, Some(&[Some(self.constants.clone())]));
-            context.PSSetShaderResources(2, Some(&[Some(self.view.clone())]));
-        }
-    }
-    /// # Safety
-    ///
-    /// The context is this device's and locked.
-    pub(super) unsafe fn unbind(context: &ID3D11DeviceContext) {
-        // SAFETY: As the caller guarantees.
-        unsafe { context.PSSetShaderResources(2, Some(&[None])) };
-    }
     /// After the closed dispatch, with its `Config` and unordered views
     /// still bound: the panel's blocks again.
     ///
@@ -236,12 +165,9 @@ impl Pass {
     ///
     /// The context is this device's and locked.
     pub(super) unsafe fn dispatch(&self, context: &ID3D11DeviceContext) {
-        let Some(shader) = &self.compute else {
-            return;
-        };
         // SAFETY: As the caller guarantees.
         unsafe {
-            context.CSSetShader(shader, None);
+            context.CSSetShader(&self.compute, None);
             context.CSSetConstantBuffers(2, Some(&[Some(self.constants.clone())]));
             context.CSSetShaderResources(2, Some(&[Some(self.view.clone())]));
             context.Dispatch(self.groups[0], self.groups[1], 1);

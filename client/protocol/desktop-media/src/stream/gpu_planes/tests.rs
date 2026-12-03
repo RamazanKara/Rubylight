@@ -23,42 +23,6 @@ fn a_set_waits_for_the_largest_value_it_was_released_with() {
     assert_eq!(pool.acquire(), Some((0, 5)), "an unshown picture or an older value never lowers the wait");
 }
 
-#[test]
-fn a_pinned_set_is_not_reused_until_its_readers_let_go() {
-    let mut pool = Pool::new(1);
-    let (set, _) = pool.acquire().unwrap();
-    pool.pin(set);
-    pool.pin(set);
-    pool.release(set, Some(4));
-    assert_eq!(pool.acquire(), None, "released while read: not free yet");
-    pool.unpin(set);
-    assert_eq!(pool.acquire(), None, "one reader left");
-    pool.unpin(set);
-    assert_eq!(pool.acquire(), Some((0, 4)), "free when the last reader lets go, with the wait it was released with");
-}
-
-#[test]
-fn a_reader_that_lets_go_of_a_held_set_does_not_free_it() {
-    let mut pool = Pool::new(1);
-    let (set, _) = pool.acquire().unwrap();
-    pool.pin(set);
-    pool.unpin(set);
-    assert_eq!(pool.acquire(), None, "the lease still holds it");
-    pool.release(set, None);
-    assert_eq!(pool.acquire(), Some((0, 0)));
-}
-
-#[test]
-fn a_slice_draw_raises_the_wait_of_the_next_decode_into_the_set() {
-    let mut pool = Pool::new(1);
-    let (set, _) = pool.acquire().unwrap();
-    pool.read_until(set, 3);
-    pool.read_until(set, 2);
-    assert_eq!(pool.after(set), 3, "never lowered");
-    pool.release(set, Some(1));
-    assert_eq!(pool.acquire(), Some((0, 3)));
-}
-
 #[cfg(unix)]
 #[test]
 fn a_lease_holds_its_buffers_until_it_is_dropped_or_released() {

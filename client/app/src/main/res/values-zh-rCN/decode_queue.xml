@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">解码器队列上限</string>
-    <string name="summary_decode_queue_frames">解码跟不上时丢帧前最多缓冲的帧数。调低可防止慢速设备延迟越积越高；直通硬件解码器会忽略此项。</string>
-    <string name="decode_queue_frames_3">3 帧</string>
-    <string name="decode_queue_frames_5">5 帧</string>
-    <string name="decode_queue_frames_8">8 帧</string>
-    <string name="decode_queue_frames_15">15 帧</string>
-</resources>

@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 
 use crate::media;
-use super::gpu_planes::{Lease, Pin, Planes};
+use super::gpu_planes::{Lease, Planes};
 use super::pyrowave_sdk::fence_ready_within;
 
 mod filter;
@@ -19,7 +19,7 @@ mod surface_cache;
 pub use filter::Filter;
 pub use packed::Packed;
 pub use resources::BackBuffer;
-pub(crate) use resources::{after_slice_draw, hand_back, surface_parameters, surface_view};
+pub(crate) use resources::{hand_back, surface_parameters, surface_view};
 
 /// One pass in [`Filter::draw_batch`]: `(binding, parameters, area)`.
 pub type FilterStep = (usize, [u32; 8], Option<(u32, u32)>);
@@ -65,8 +65,6 @@ pub struct PlanesPass {
     fragment: ID3D11PixelShader,
     constants: [Option<ID3D11Buffer>; 1],
     sampler: [Option<ID3D11SamplerState>; 1],
-    /// Draws only inside the scissor rectangle, so a slice writes its rows alone.
-    raster: ID3D11RasterizerState,
     size: (u32, u32),
     /// Shader resource views of the plane sets seen so far, for the `Planes` they belong to.
     views: std::collections::HashMap<usize, [Option<ID3D11ShaderResourceView>; 3]>,
@@ -137,12 +135,9 @@ impl PlanesPass {
             device.CreateSamplerState(&D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
                 AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
                 AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, MaxLOD: f32::MAX, ..Default::default() }, Some(&mut sampler))?;
-            let mut raster = None;
-            device.CreateRasterizerState(&D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE,
-                DepthClipEnable: true.into(), ScissorEnable: true.into(), ..Default::default() }, Some(&mut raster))?;
             Ok(Self { context, context1, queue, deferred: deferred.unwrap(), device, target: [target_view],
                 vertex: vertex.unwrap(), fragment: fragment.unwrap(), constants: [constants], sampler: [sampler],
-                raster: raster.unwrap(), size: (desc.Width, desc.Height), views: Default::default(), owner: None, frame: None,
+                size: (desc.Width, desc.Height), views: Default::default(), owner: None, frame: None,
                 surface: None, surface_fragment: None, direct: None, back_buffer: BackBuffer::default(), bound: None,
                 surface_cache: SurfaceCache::default(), surface_generation: super::pipeline::decoder_generation(),
                 surface_bridge_id: None, #[cfg(test)] surface_queries: 0,
@@ -257,7 +252,7 @@ impl PlanesPass {
     fn draw_copied_surface(&mut self, parameters: &[u32; 8]) -> Result<(), String> {
         let fragment = self.surface_fragment()?;
         let view = self.surface.as_ref().ok_or("no 4:4:4 picture was copied")?.view.clone();
-        self.record_pass(&fragment, 4, &view, parameters, None).map_err(|e| format!("cannot record the 4:4:4 picture pass: {e}"))
+        self.record_pass(&fragment, 4, &view, parameters).map_err(|e| format!("cannot record the 4:4:4 picture pass: {e}"))
     }
 
     /// Checks slice `slice` of `source` (its `size` top-left pixels are the picture) against what
@@ -349,7 +344,7 @@ impl PlanesPass {
             None => self.draw_copied_surface(&parameters),
             Some(view) => {
                 let fragment = self.direct_shaders()?.surface_array_target.clone();
-                self.record_pass_locked(&fragment, 5, &[Some(view)], &parameters, None, lock).map_err(|e| format!("cannot record the 4:4:4 picture pass: {e}"))
+                self.record_pass_locked(&fragment, 5, &[Some(view)], &parameters, lock).map_err(|e| format!("cannot record the 4:4:4 picture pass: {e}"))
             }
         }
     }
@@ -392,30 +387,17 @@ impl PlanesPass {
         Ok(views)
     }
 
-    /// Draws the picture in `lease` into the target once the decode has finished (all rows, or
-    /// `rows` of them), then signals the reuse fence behind the draw and hands the plane set
-    /// back. `deadline` bounds the wait for the decode fence before the (unbounded) GPU `Wait`
-    /// is queued; an error is the loud failure, and the stream ends with it.
-    pub fn draw(&mut self, lease: &Lease, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration, rows: Option<(u32, u32)>) -> Result<(), String> {
+    /// Draws the picture in `lease` into the target once the decode has finished, then signals
+    /// the reuse fence behind the draw and hands the plane set back. `deadline` bounds the wait
+    /// for the decode fence before the (unbounded) GPU `Wait` is queued; an error is the loud
+    /// failure, and the stream ends with it.
+    pub fn draw(&mut self, lease: &Lease, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration) -> Result<(), String> {
         let value = lease.planes().next_reuse_value();
         let planes = lease.planes().clone();
-        self.record(&planes, lease.set(), fence_value, parameters, deadline, rows)?;
+        self.record(&planes, lease.set(), fence_value, parameters, deadline)?;
         // The next decode into this set waits for the draw that read it. The signal is flushed
         // now: a decode that waits on a signal still in the queue would wait for ever.
         hand_back(lease, value, || self.signal(&planes, value))
-    }
-
-    /// Draws `rows` of a slice that is exact in the plane set once `fence_value` is signalled.
-    /// The set stays with its frame; the next decode into it waits for this draw.
-    pub fn draw_slice(&mut self, pin: &Pin, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration, rows: (u32, u32)) -> Result<(), String> {
-        let value = pin.planes().next_reuse_value();
-        // Noted before the draw is queued, so a decode that starts while it is recorded waits for it.
-        pin.read_until(value);
-        let planes = pin.planes().clone();
-        let recorded = self.record(&planes, pin.set(), fence_value, parameters, deadline, Some(rows));
-        // Signalled also when the draw was not recorded: the value is noted, and a decode into the
-        // set waits for it.
-        after_slice_draw(recorded, || self.signal(&planes, value))
     }
 
     fn signal(&self, planes: &Planes, value: u64) -> Result<(), String> {
@@ -427,7 +409,7 @@ impl PlanesPass {
         Ok(())
     }
 
-    fn record(&mut self, planes: &std::sync::Arc<Planes>, set: usize, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration, rows: Option<(u32, u32)>) -> Result<(), String> {
+    fn record(&mut self, planes: &std::sync::Arc<Planes>, set: usize, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration) -> Result<(), String> {
         self.retarget(planes);
         fence_ready_within(planes.decode_fence(), fence_value, deadline)?;
         let views = self.views(planes, set).map_err(|e| format!("cannot read the PyroWave planes: {e}"))?;
@@ -436,7 +418,7 @@ impl PlanesPass {
         unsafe {
             self.queue.Wait(planes.decode_fence(), fence_value).map_err(|e| format!("cannot order the picture after the PyroWave decode: {e}"))?;
         }
-        self.record_views(&views, parameters, rows).map_err(|e| format!("cannot record the PyroWave plane pass: {e}"))
+        self.record_views(&views, parameters).map_err(|e| format!("cannot record the PyroWave plane pass: {e}"))
     }
 
     /// Draws a software-decoded planar picture (FFmpeg's yuv444p, yuv420p10 or yuv444p10) into
@@ -451,24 +433,24 @@ impl PlanesPass {
             unsafe { self.context.UpdateSubresource(texture, 0, None, info.data[plane].cast_const().cast(), info.linesize[plane] as u32, 0) };
         }
         let views = frame.views.clone();
-        self.record_views(&views, parameters, None).map_err(|e| format!("cannot record the picture's plane pass: {e}"))
+        self.record_views(&views, parameters).map_err(|e| format!("cannot record the picture's plane pass: {e}"))
     }
 
     /// Records and runs the plane pass over `views` (bound at t1 to t3), after anything already
     /// recorded in the deferred context.
-    fn record_views(&self, views: &[Option<ID3D11ShaderResourceView>; 3], parameters: &[u32; 8], rows: Option<(u32, u32)>) -> windows::core::Result<()> {
-        self.record_pass(&self.fragment, 1, views, parameters, rows)
+    fn record_views(&self, views: &[Option<ID3D11ShaderResourceView>; 3], parameters: &[u32; 8]) -> windows::core::Result<()> {
+        self.record_pass(&self.fragment, 1, views, parameters)
     }
 
     /// Records and runs `fragment` over `views` (bound from t`slot` on): the plane entry, or the
     /// surface entry over one 4:4:4 picture (t4).
-    fn record_pass(&self, fragment: &ID3D11PixelShader, slot: u32, views: &[Option<ID3D11ShaderResourceView>], parameters: &[u32; 8], rows: Option<(u32, u32)>) -> windows::core::Result<()> {
-        self.record_pass_locked(fragment, slot, views, parameters, rows, &mut |submit| submit())
+    fn record_pass(&self, fragment: &ID3D11PixelShader, slot: u32, views: &[Option<ID3D11ShaderResourceView>], parameters: &[u32; 8]) -> windows::core::Result<()> {
+        self.record_pass_locked(fragment, slot, views, parameters, &mut |submit| submit())
     }
 
     /// `record_pass`, the submission run by `lock` (under the decoder's lock for a decoder
     /// texture read in place).
-    fn record_pass_locked(&self, fragment: &ID3D11PixelShader, slot: u32, views: &[Option<ID3D11ShaderResourceView>], parameters: &[u32; 8], rows: Option<(u32, u32)>,
+    fn record_pass_locked(&self, fragment: &ID3D11PixelShader, slot: u32, views: &[Option<ID3D11ShaderResourceView>], parameters: &[u32; 8],
         lock: &mut dyn FnMut(&mut dyn FnMut())) -> windows::core::Result<()> {
         // SAFETY: The immediate context belongs to this (the presenting) thread; the deferred
         // context records the draw so SDL's cached immediate-context state is restored.
@@ -481,13 +463,6 @@ impl PlanesPass {
                 c.ClearState();
                 write_cb(c, self.constants[0].as_ref().unwrap(), parameters)?;
                 c.OMSetRenderTargets(Some(&self.target), None);
-                // A whole picture draws with the default state `ClearState` left (no scissor); only a
-                // slice scissors to its rows.
-                if let Some((first, end)) = rows {
-                    let (top, bottom) = (first.min(self.size.1), end.min(self.size.1));
-                    c.RSSetState(&self.raster);
-                    c.RSSetScissorRects(Some(&[windows::Win32::Foundation::RECT { left: 0, top: top as i32, right: self.size.0 as i32, bottom: bottom as i32 }]));
-                }
                 c.RSSetViewports(Some(&[D3D11_VIEWPORT { Width: self.size.0 as f32, Height: self.size.1 as f32,
                     MinDepth: 0.0, MaxDepth: 1.0, ..Default::default() }]));
                 c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -584,7 +559,7 @@ impl PlanesPass {
     /// the set with its lease (`give_back`).
     pub fn draw_held(&mut self, lease: &Lease, fence_value: u64, parameters: &[u32; 8], deadline: std::time::Duration) -> Result<(), String> {
         let planes = lease.planes().clone();
-        self.record(&planes, lease.set(), fence_value, parameters, deadline, None)
+        self.record(&planes, lease.set(), fence_value, parameters, deadline)
     }
 
     /// Gives a plane set a presenter held back to the decoder, behind every draw of it queued so far.
@@ -611,7 +586,7 @@ impl PlanesPass {
     /// Draws the planes `upload_frame` put in last into the target texture.
     pub fn draw_uploaded_frame(&mut self, parameters: &[u32; 8]) -> Result<(), String> {
         let views = self.frame.as_ref().ok_or("no planar picture was uploaded")?.views.clone();
-        self.record_views(&views, parameters, None).map_err(|e| format!("cannot record the picture's plane pass: {e}"))
+        self.record_views(&views, parameters).map_err(|e| format!("cannot record the picture's plane pass: {e}"))
     }
 
     /// The textures for pictures of `info`'s shape, after checking that its planes are there.

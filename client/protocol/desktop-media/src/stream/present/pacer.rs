@@ -12,9 +12,6 @@ pub use skipped_picture::*;
 pub enum PacingMode {
     HostTimes,
     Immediate,
-    /// Immediate, with the slices of a frame presented ahead of the beam (B10 step 4). Never
-    /// chosen by `pacing`: the stream switches to it when the display's probe allows.
-    BeamRace,
     Vsync,
 }
 
@@ -23,18 +20,23 @@ impl PacingMode {
         match self {
             PacingMode::HostTimes => "VRR, PC frame times",
             PacingMode::Immediate => "Immediate",
-            PacingMode::BeamRace => "Beam race",
             PacingMode::Vsync => "V-Sync",
         }
     }
 }
 
 pub fn pacing(settings: &crate::config::Settings, tearing_supported: bool) -> (PacingMode, bool) {
+    pacing_for(settings, tearing_supported, false)
+}
+
+pub fn pacing_for(
+    settings: &crate::config::Settings,
+    tearing_supported: bool,
+    packed_444: bool,
+) -> (PacingMode, bool) {
     let vrr = settings.vrr && tearing_supported;
     let mode = if vrr {
-        // `experimental_packed_444` is the stream's pick here: the launch's settings hold "Sharper
-        // colored text" as `full_chroma::decide` resolved it, packed full chroma or not.
-        if settings.present_at_host_times && !(cfg!(windows) && settings.experimental_packed_444) {
+        if !(cfg!(windows) && packed_444) {
             PacingMode::HostTimes
         } else {
             PacingMode::Immediate
@@ -46,10 +48,9 @@ pub fn pacing(settings: &crate::config::Settings, tearing_supported: bool) -> (P
 }
 
 /// The pacing without VRR: V-Sync, or immediate when the settings turn V-Sync off and the frame
-/// pacing is the lowest latency (every other frame pacing waits for the refresh, and so do the
-/// PC's frame times, whose pictures go out for a refresh).
+/// pacing is the lowest latency (every other frame pacing waits for the refresh).
 pub fn without_vrr(settings: &crate::config::Settings) -> PacingMode {
-    if settings.vsync || settings.frame_pacing.forces_vsync() || settings.host_frame_times {
+    if settings.vsync || settings.frame_pacing.forces_vsync() {
         PacingMode::Vsync
     } else {
         PacingMode::Immediate
@@ -672,14 +673,6 @@ impl Pacer {
             hold_us,
             late,
         )
-    }
-
-    /// The raced frame number of the next picture and when it is due, if one is waiting.
-    #[cfg(any(windows, test))]
-    pub fn front_race(&self) -> Option<(u64, u64)> {
-        super::super::pipeline::lock(&self.pending)
-            .front()
-            .map(|p| (p.decoded.race_seq, p.present_us))
     }
 
     /// When the next picture is due, if one is waiting.

@@ -19,7 +19,7 @@ for mode in plain sanitized; do
         "$out/$test-$mode"
         echo "$test ($mode): passed"
     done
-    for test in aaudio_queue dualsense_usb_audio evdev_ipc evdev_rejected; do
+    for test in aaudio_queue dualsense_usb_audio; do
         cc "${flags[@]}" "${extra[@]}" -fno-builtin "$tests/${test}_test.c" -o "$out/$test-$mode"
         "$out/$test-$mode"
         echo "$test ($mode): passed"

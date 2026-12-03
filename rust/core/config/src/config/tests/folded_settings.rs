@@ -467,114 +467,30 @@ fn the_update_switches_fold_into_updates() {
 /// renamed; a file without one cannot be told from this release's own, whose
 /// minimum QPs apply on their own.
 #[test]
-fn the_minimum_quantizer_switch_folds_into_the_minimum_qps() {
+fn retired_min_qp_keys_are_dropped_everywhere() {
     use super::Config;
-    let qp = |config: &Config, key: &str| config.integer(key, 0);
-    for (text, h264, hevc, av1) in [
-        ("", 0, 0, 0),
-        ("nvenc_enable_min_qp=false", 0, 0, 0),
-        (
-            "nvenc_enable_min_qp=false\nnvenc_min_qp_h264=30\nnvenc_min_qp_av1=40",
-            0,
-            0,
-            0,
-        ),
-        ("nvenc_enable_min_qp=true", 19, 23, 23),
-        ("nvenc_enable_min_qp=true\nnvenc_min_qp_hevc=30", 19, 30, 23),
-        (
-            "nvenc_enable_min_qp=true\nnvenc_min_qp_h264=0\nnvenc_min_qp_av1=51",
-            0,
-            23,
-            51,
-        ),
-        // This release's own file: a QP applies without a switch.
-        ("nvenc_min_qp_h264=25", 25, 0, 0),
-        // An earlier file with no switch saved had it off.
-        ("link_rate_adaptation=true\nnvenc_min_qp_h264=25", 0, 0, 0),
-        (
-            "auto_update=false\nnvenc_min_qp_hevc=30\nnvenc_min_qp_av1=40",
-            0,
-            0,
-            0,
-        ),
-        // With the switch saved, it decides whatever else the file holds.
-        (
-            "link_rate_adaptation=true\nnvenc_enable_min_qp=true\nnvenc_min_qp_h264=25",
-            25,
-            23,
-            23,
-        ),
-    ] {
-        let config = Config::parse(text).unwrap();
-        assert_eq!(
-            [
-                qp(&config, "nvenc_min_qp_h264"),
-                qp(&config, "nvenc_min_qp_hevc"),
-                qp(&config, "nvenc_min_qp_av1")
-            ],
-            [h264, hevc, av1],
-            "{text}"
-        );
-        assert!(!config.text().contains("nvenc_enable_min_qp"), "{text}");
-    }
-    // A save sent with the switch.
-    let mut config = Config::parse("nvenc_min_qp_hevc=30").unwrap();
-    let sent = serde_json::json!({"nvenc_enable_min_qp": false});
-    config.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(qp(&config, "nvenc_min_qp_hevc"), 0);
-    let sent = serde_json::json!({"nvenc_enable_min_qp": true});
-    config.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(qp(&config, "nvenc_min_qp_hevc"), 23);
-    // An app's or device's overrides.
-    for (layer, expected) in [
-        // Off is 0 for each codec, not nothing: it overrides a host that has
-        // the QPs on.
-        (
-            serde_json::json!({"nvenc_enable_min_qp": false, "nvenc_min_qp_h264": 30}),
-            serde_json::json!({"nvenc_min_qp_h264": 0, "nvenc_min_qp_hevc": 0, "nvenc_min_qp_av1": 0}),
-        ),
-        (
-            serde_json::json!({"nvenc_enable_min_qp": "false"}),
-            serde_json::json!({"nvenc_min_qp_h264": 0, "nvenc_min_qp_hevc": 0, "nvenc_min_qp_av1": 0}),
-        ),
-        (
-            serde_json::json!({"nvenc_enable_min_qp": "true", "nvenc_min_qp_h264": 30}),
-            serde_json::json!({"nvenc_min_qp_h264": 30, "nvenc_min_qp_hevc": 23, "nvenc_min_qp_av1": 23}),
-        ),
-        (
-            serde_json::json!({"nvenc_min_qp_hevc": 30}),
-            serde_json::json!({"nvenc_min_qp_hevc": 30}),
-        ),
-    ] {
-        let mut layer = layer.as_object().unwrap().clone();
-        super::migrate_overrides(&mut layer);
-        assert_eq!(serde_json::Value::Object(layer), expected);
-    }
-    assert!(super::retired_name("nvenc_enable_min_qp"));
-    // A device with the switch off under a host with it on applies 0.
-    let host = Config::parse(
-        "nvenc_enable_min_qp=true
-nvenc_min_qp_h264=21",
+    let config = Config::parse(
+        "nvenc_enable_min_qp=true\nnvenc_min_qp_h264=25\nnvenc_min_qp_hevc=30\nnvenc_min_qp_av1=40\n",
     )
     .unwrap();
-    assert_eq!(qp(&host, "nvenc_min_qp_h264"), 21);
-    let mut layer = serde_json::json!({"nvenc_enable_min_qp": false})
+    for key in [
+        "nvenc_enable_min_qp",
+        "nvenc_min_qp_h264",
+        "nvenc_min_qp_hevc",
+        "nvenc_min_qp_av1",
+    ] {
+        assert!(!config.values.contains_key(key), "{key}");
+        assert!(super::removed(key), "{key}");
+    }
+    let mut layer = serde_json::json!({"nvenc_enable_min_qp": true, "nvenc_min_qp_hevc": 30, "max_bitrate": 50000})
         .as_object()
         .unwrap()
         .clone();
     super::migrate_overrides(&mut layer);
-    let mut stream = host.clone();
-    stream.update(&layer).unwrap();
     assert_eq!(
-        [
-            qp(&stream, "nvenc_min_qp_h264"),
-            qp(&stream, "nvenc_min_qp_hevc"),
-            qp(&stream, "nvenc_min_qp_av1")
-        ],
-        [0, 0, 0]
+        serde_json::Value::Object(layer),
+        serde_json::json!({"max_bitrate": 50000})
     );
-    // The host's own are untouched.
-    assert_eq!(qp(&host, "nvenc_min_qp_hevc"), 23);
 }
 
 #[test]
@@ -597,16 +513,14 @@ fn per_source_library_sync_override_passes_check_saved_when_shared_sync_is_off()
 }
 
 #[test]
-fn v7_0_config_with_playnite_focus_exit_on_first_preserves_min_qp_and_library_sync() {
+fn v7_0_config_with_playnite_focus_exit_on_first_preserves_library_sync() {
     use super::Config;
     for exit_on_first in ["false", "true"] {
         let text = format!(
             "playnite_focus_exit_on_first = {exit_on_first}\n\
-             nvenc_min_qp_hevc = 22\n\
              library_auto_sync = false\n"
         );
         let config = Config::parse(&text).unwrap();
-        assert_eq!(config.integer("nvenc_min_qp_hevc", 0), 22, "{text}");
         assert!(!config.boolean("library_auto_sync", true), "{text}");
         assert!(
             !config.boolean("steam_auto_sync", config.boolean("library_auto_sync", true)),
@@ -625,36 +539,5 @@ fn v7_0_config_with_playnite_focus_exit_on_first_preserves_min_qp_and_library_sy
             !config.values.contains_key("playnite_focus_exit_on_first"),
             "{text}"
         );
-        assert_eq!(
-            config.integer("playnite_focus_attempts", 4),
-            if exit_on_first == "true" { 1 } else { 4 },
-            "{text}"
-        );
     }
-}
-
-#[test]
-fn partial_update_with_playnite_focus_exit_on_first_respects_disabled_attempts() {
-    use super::Config;
-    let mut config = Config::parse("playnite_focus_attempts = 0\n").unwrap();
-    let sent = serde_json::json!({"playnite_focus_exit_on_first": true});
-    config.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(config.integer("playnite_focus_attempts", 4), 0);
-    assert!(!config.values.contains_key("playnite_focus_exit_on_first"));
-
-    // Explicitly supplying attempts > 0 or resetting to null in the same update still folds to 1.
-    let sent = serde_json::json!({
-        "playnite_focus_attempts": 4,
-        "playnite_focus_exit_on_first": true,
-    });
-    config.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(config.integer("playnite_focus_attempts", 4), 1);
-
-    let mut disabled = Config::parse("playnite_focus_attempts = 0\n").unwrap();
-    let sent = serde_json::json!({
-        "playnite_focus_attempts": serde_json::Value::Null,
-        "playnite_focus_exit_on_first": true,
-    });
-    disabled.update(sent.as_object().unwrap()).unwrap();
-    assert_eq!(disabled.integer("playnite_focus_attempts", 4), 1);
 }

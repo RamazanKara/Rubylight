@@ -3,11 +3,7 @@
     <string name="fps_show_supported">Mostrar só as taxas de quadros compatíveis</string>
     <string name="title_adaptive_quality_setting">Qualidade adaptativa</string>
     <string name="summary_adaptive_quality_setting">Reduz automaticamente a resolução ou os FPS se a rede ou o dispositivo não der conta e restaura quando estabilizar. Requer suporte do PC.</string>
-    <string name="title_low_latency_customize">Personalizar</string>
-    <string name="low_latency_customize_closed">Escolha quais partes da baixa latência ficam ativas</string>
-    <string name="low_latency_customize_open">Ocultar as chaves individuais</string>
     <string name="settings_category_compatibility">Compatibilidade</string>
-    <string name="summary_sops_short">Permitir que o PC ajuste configurações do jogo</string>
     <string name="theme_high_contrast_note">Alto contraste mantém o app preto</string>
     <string name="title_performance_overlay">Sobreposição de desempenho</string>
     <string name="overlay_off">Desativada</string>

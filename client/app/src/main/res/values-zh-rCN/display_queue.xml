@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">显示队列恢复</string>
-    <string name="summary_display_queue_recovery">当显示队列多积压一帧刷新延迟时丢弃一帧以保持响应跟手。若介意偶尔跳帧可关闭。</string>
-</resources>

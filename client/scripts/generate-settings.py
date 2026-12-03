@@ -244,7 +244,7 @@ def render_desktop_defaults_rs(cat):
         "    ErrorCorrection, FramePacing, GamepadMenuCombo, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout,",
         "    HomeOrder, HomeSort, HostDisplay, Language, MicEcho, MouseMode, OpenOnStart, OverlayCorner,",
         "    OverlayMode, PyroWaveDecoder, QualityMode, ReduceMotion, Renderer, Settings, Theme, Upscaling,",
-        "    VideoScaling, VrrWait, WindowMode,",
+        "    VideoScaling, WindowMode,",
         "};",
         "",
         "pub use nightjar_policy::settings_catalog_gen::{",
@@ -325,9 +325,6 @@ def render_android_java(cat):
         "    static final int[] QUALITY_MIN_FPS = {"
         + ", ".join(str(v) for v in c["quality_min_fps"])
         + "};",
-        "    static final String[] LOW_LATENCY_DECODING_KEYS = {",
-        "            " + ", ".join(java_str(k) for k in c["low_latency_decoding_android_keys"]) + ",",
-        "    };",
         "    static final String[][] RENAMED_PREFS = {",
     ])
     for r in android_renamed:
@@ -453,11 +450,6 @@ def generate_settings_md_body(cat, root=ROOT):
         if not m or [int(x.strip()) for x in m.group(1).split(",")] != expected:
             raise ValueError(f"settings.toml constants out of sync with nightjar-policy {sym}")
 
-    merged_titles = [
-        resolve(nodes[key].get(ANDROID + "title"))
-        for key in cat["constants"]["low_latency_decoding_android_keys"]
-    ]
-
     def display_value(key, value):
         node = nodes[key]
         if value in ("true", "false"):
@@ -514,8 +506,6 @@ def generate_settings_md_body(cat, root=ROOT):
         elif key == "video_scaling":
             default = array("@array/video_scaling_modes")[0]
             choices = "; ".join(array("@array/video_scaling_modes"))
-        elif key == "low_latency_decoding":
-            default = "On (not stored: on while " + ", ".join(merged_titles) + " are all on)"
         elif key == "theme":
             default = array("@array/theme_choice_names")[0]
             choices = "; ".join(array("@array/theme_choice_names"))
@@ -534,7 +524,7 @@ def generate_settings_md_body(cat, root=ROOT):
             names = {"simple_smoothness": "simple_smoothness_names", "simple_picture": "simple_picture_names"}[key]
             default = array("@array/" + names)[0]
             choices = "; ".join(array("@array/" + names))
-        elif key == "low_latency_customize" or key.startswith("more_"):
+        elif key.startswith("more_"):
             default = "Closed"
         else:
             default = display_value(key, default) if default is not None else "No stored default"
@@ -591,14 +581,11 @@ def generate_settings_md_body(cat, root=ROOT):
         raise ValueError("Review the changed presets")
     block = source.split("LATENCY_SWITCHES = {", 1)[1].split("};", 1)[0]
     switches = re.findall(r'^\s+(?:"([a-z_]+)"|PreferenceConfiguration\.([A-Z_]+)),$', block, re.M)
-    no_row = {"checkbox_drop_late_frames": "Keep only the newest frame (" + resolve("@string/pacing_balanced") + " in Frame pacing)"}
     resolved_switches = [literal or const_map[constant] for literal, constant in switches]
     switch_titles = [
-        no_row[key] if key in no_row else resolve(nodes[key].get(ANDROID + "title"))
+        resolve(nodes[key].get(ANDROID + "title"))
         for key in resolved_switches
     ]
-    if const_map["GPU_MAX_CLOCKS_PREF_STRING"] in resolved_switches:
-        raise ValueError("Review the presets table: Native now changes the GPU performance boost")
     lines += [
         "## Presets",
         "",
@@ -613,10 +600,8 @@ def generate_settings_md_body(cat, root=ROOT):
         "| Upscaling | Off | Off | Off | Off |",
         "| Frame pacing | Lowest latency | Smoothest video | Balanced | Balanced with FPS limit |",
         f"| {resolve('@string/title_lower_refresh')} | Off | Off | Off | On, or On, matched to the game, where that was chosen |",
-        "| Decoder performance hints | On | On | On | Off |",
-        f"| {resolve('@string/title_gpu_max_clocks')} | Unchanged | Unchanged | Unchanged | Off |",
         "",
-        "Native also turns these back on; the other presets leave them as they are: " + ", ".join(switch_titles) + ".",
+        "Native also turns this back on; the other presets leave it as it is: " + ", ".join(switch_titles) + ".",
         "",
         "## Profiles",
         "",

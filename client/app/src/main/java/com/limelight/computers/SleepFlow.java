@@ -19,7 +19,7 @@ import java.util.function.LongSupplier;
  */
 final class SleepFlow {
     /** A token this old when the person confirms is fetched again: it could expire on the way. */
-    static final long TOKEN_REFRESH_MS = NightjarPolicyJni.hostSleepTokenRefreshMs();
+    static final long TOKEN_REFRESH_MS = 25_000L;
 
     interface Client {
         /** The paired host's native API client; throws when it can't be reached that way. */

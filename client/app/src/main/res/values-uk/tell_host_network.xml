@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">Повідомляти ПК тип мережі</string>
-    <string name="summary_tell_host_network">Передавати ПК стан Wi-Fi і швидкість LAN, щоб темп пакетів підлаштовувався одразу. Вимикайте лише для діагностики.</string>
-</resources>

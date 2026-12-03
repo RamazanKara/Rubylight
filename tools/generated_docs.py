@@ -16,7 +16,7 @@ generated block (or the whole file for whole-file generated modules), takes this
 and reports success; run this tool afterwards to regenerate from the merged sources. A conflict
 in hand-written text around a generated block stays a normal conflict.
 """
-import argparse, json, pathlib, re, shutil, subprocess, sys, tomllib
+import argparse, importlib.util, json, pathlib, re, shutil, subprocess, sys, tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DRIVER = 'rubylight-generated'
@@ -28,13 +28,14 @@ SETTINGS_MARKERS = ('<!-- BEGIN GENERATED SETTINGS -->', '<!-- END GENERATED SET
 
 
 class Doc:
-    def __init__(self, path, command=None, cwd=None, markers=None, inputs=(), render=None):
+    def __init__(self, path, command=None, cwd=None, markers=None, inputs=(), render=None, check_command=None):
         self.path = path
         self.command = command
         self.cwd = cwd
         self.markers = markers
         self.inputs = inputs
         self.render = render
+        self.check_command = check_command
 
 
 # ---------- Host settings catalog loader & helpers ----------
@@ -135,9 +136,6 @@ def compile_pred_fn(rule, used_rules):
 def compile_caution_fn(rule, used_rules):
     if 'ref' in rule:
         used_rules.add(rule['ref'])
-        if rule['ref'] == 'amfUsageCaution':
-            used_rules.add('read')
-            return "(values) => amfUsageCaution(read(values, 'amd_usage', 'ultralowlatency'))"
         return rule['ref']
     collect_refs(rule['when'], used_rules)
     return f'(values) => ({compile_pred(rule["when"])} ? {ts_str(rule["message"])} : undefined)'
@@ -475,14 +473,6 @@ def render_rust_retired(cat, _existing):
     lines.extend([
         '];',
         '',
-        '/// Minimum QP keys and their old defaults when the retired switch was on.',
-        'pub const MIN_QP: &[(&str, i64)] = &[',
-    ])
-    for item in ret['min_qp']:
-        lines.append(f'    ({rs_str(item["key"])}, {item["default"]}),')
-    lines.extend([
-        '];',
-        '',
         '/// App record keys Rubylight no longer reads.',
         'pub const REMOVED_APP_KEYS: &[&str] = &['
         + ', '.join(rs_str(k) for k in ret['removed_app_keys']) + '];',
@@ -498,140 +488,6 @@ def render_rust_retired(cat, _existing):
         for p in app_pairs:
             lines.append(f'    {p},')
         lines.append('];')
-    return '\n'.join(lines) + '\n'
-
-
-def _format_console_ctrl(entry):
-    ctrl = entry['control']
-    if ctrl == 'bool':
-        return 'Bool'
-    if ctrl == 'text':
-        return 'Text'
-    if ctrl == 'number':
-        return 'Number'
-    if ctrl == 'json':
-        return 'Json'
-    if ctrl == 'grips':
-        return 'Choice(GRIPS)'
-    if ctrl == 'choice':
-        return 'Choice(&[' + ', '.join(rs_str(c) for c in entry['choices']) + '])'
-    raise ValueError(f'Unknown console control: {ctrl}')
-
-
-def _emit_console_macro_entries(lines, rows):
-    cur_group = None
-    for row in rows:
-        grp = row['group']
-        if grp != cur_group:
-            if cur_group is not None:
-                lines.append('    ]')
-            lines.append(f'    {rs_str(grp)} => [')
-            cur_group = grp
-        lines.append(f'        {rs_str(row["key"])}, {rs_str(row["label"])}, {_format_console_ctrl(row)};')
-    if cur_group is not None:
-        lines.append('    ]')
-
-
-def render_rust_console_global(cat, _existing):
-    by_key = cat['_by_key']
-    con = cat['console']
-    lines = [
-        '//! Generated fallback-console global setting catalog (`Control`, `Setting`, `GRIPS`, `GLOBAL`).',
-        '//! Generated from `rust/core/config/settings.toml` by `tools/generated_docs.py`; do not edit by hand.',
-        '',
-        '#[derive(Clone, Copy)]',
-        'pub enum Control {',
-        '    Bool,',
-        '    Choice(&\'static [&\'static str]),',
-        '    Text,',
-        '    Number,',
-        '    Json,',
-        '}',
-        '',
-        'pub struct Setting {',
-        '    pub key: &\'static str,',
-        '    pub label: &\'static str,',
-        '    pub group: &\'static str,',
-        '    pub control: Control,',
-        '}',
-        '',
-        'macro_rules! console_settings {',
-        '    ($($group:literal => [$($key:literal, $label:literal, $control:expr;)*])*) => {',
-        '        &[$($(Setting { key: $key, label: $label, group: $group, control: $control },)*)*]',
-        '    };',
-        '}',
-        '',
-        'use Control::*;',
-        'pub(super) use console_settings;',
-        '',
-        '/// What a back grip can press (`back_grip_*`).',
-        'pub const GRIPS: &[&str] = &[',
-    ]
-    for g in con['grips']:
-        lines.append(f'    {rs_str(g)},')
-    lines.extend([
-        '];',
-        '',
-        'pub const GLOBAL: &[Setting] = console_settings! {',
-    ])
-    global_rows = []
-    for key in con['global_order']:
-        c = by_key[key]['console']
-        global_rows.append({'key': key, **c})
-    _emit_console_macro_entries(lines, global_rows)
-    lines.append('};')
-    return '\n'.join(lines) + '\n'
-
-
-def render_rust_console_layers(cat, _existing):
-    con = cat['console']
-    lines = [
-        '//! Generated fallback-console app/device setting catalogs and choice labels (`APP`, `CLIENT`, `choice_label`).',
-        '//! Generated from `rust/core/config/settings.toml` by `tools/generated_docs.py`; do not edit by hand.',
-        '',
-        'use super::console_global_gen::{Control::*, Setting, console_settings};',
-        '',
-        'pub const APP: &[Setting] = console_settings! {',
-    ]
-    _emit_console_macro_entries(lines, con['app'])
-    lines.extend([
-        '};',
-        '',
-        'pub const CLIENT: &[Setting] = console_settings! {',
-    ])
-    _emit_console_macro_entries(lines, con['client'])
-    lines.extend([
-        '};',
-        '',
-        '/// Human-readable label for a fallback console select choice, if catalogued.',
-        'pub fn choice_label(key: &str, choice: &str) -> Option<&\'static str> {',
-        '    match (key, choice) {',
-    ])
-    for item in con['key_choice_labels']:
-        arm = f'        ({rs_str(item["key"])}, {rs_str(item["choice"])}) => Some({rs_str(item["label"])}),'
-        if len(arm) <= 100:
-            lines.append(arm)
-        else:
-            lines.extend([
-                f'        ({rs_str(item["key"])}, {rs_str(item["choice"])}) => {{',
-                f'            Some({rs_str(item["label"])})',
-                '        }',
-            ])
-    for item in con['choice_labels']:
-        arm = f'        (_, {rs_str(item["choice"])}) => Some({rs_str(item["label"])}),'
-        if len(arm) <= 100:
-            lines.append(arm)
-        else:
-            lines.extend([
-                f'        (_, {rs_str(item["choice"])}) => {{',
-                f'            Some({rs_str(item["label"])})',
-                '        }',
-            ])
-    lines.extend([
-        '        _ => None,',
-        '    }',
-        '}',
-    ])
     return '\n'.join(lines) + '\n'
 
 
@@ -708,31 +564,8 @@ def render_web_rules(cat, _existing):
         'export const virtualDisplayOs = (values: Values): boolean => values[VIRTUAL_DISPLAY_OS] !== false;',
         "export const VIRTUAL_DISPLAY_OS_GATE = (): string => 'Needs Windows 11 23H2 or later';",
         '',
-        'export function rtss(values: Values): boolean {',
-        "  const name = read(values, 'frame_limiter_provider', 'auto').toLowerCase().replace(/[^a-z0-9]/g, '');",
-        "  return !['none', 'disabled'].includes(name);",
-        '}',
-        '',
         'export function pyrowaveCustomFec(values: Values): boolean {',
-        "  return on(values, 'pyrowave', true) && values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);",
-        '}',
-        '',
-        'export function keyframeLossPacing(values: Values): boolean {',
-        "  const pacing = read(values, 'packet_pacing', 'auto');",
-        "  return pacing !== 'always' && !(pacing !== 'off' && Number(pacing) > 0);",
-        '}',
-        '',
-        'export function amfUsageCaution(usage: string): string | undefined {',
-        '  switch (usage) {',
-        "    case 'lowlatency_high_quality':",
-        "      return 'Slower than Ultra low latency: about 0.4 ms more per HEVC frame and 0.9 ms per AV1 frame at 1440p120 (RX 7900 XT).';",
-        "    case 'auto':",
-        '      return "Adds delay: the driver\'s default is its transcoding profile, which leaves the low-latency modes off and queues frames at 4K.";',
-        "    case 'transcoding': case 'lowlatency': case 'high_quality':",
-        "      return 'Adds delay: this profile queues frames at 4K. Ultra low latency is the fastest.';",
-        '    default:',
-        '      return undefined;',
-        '  }',
+        '  return values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);',
         '}',
         '',
         'export function rtssReflexCaution(values: Values): string | undefined {',
@@ -1027,7 +860,8 @@ DOCS = [
         (NIGHTJAR_SETTINGS_TOML, 'client/scripts/generate-settings.py', 'client/app/src/main/res/', 'client/app/src/main/java/')),
     Doc('client/docs/devices.md', ['node', 'scripts/device-docs.mjs'], 'client',
         ('<!-- device-results:start -->', '<!-- device-results:end -->'),
-        ('client/scripts/device-docs.mjs', 'client/site/data/device-results.json')),
+        ('client/scripts/device-docs.mjs', 'client/site/data/device-results.json'),
+        check_command=['node', 'scripts/device-docs.mjs', '--check']),
     # Nightjar settings generated from client/protocol/policy/settings.toml (standalone client/scripts/generate-settings.py)
     Doc('client/protocol/policy/src/settings_catalog_gen.rs',
         [sys.executable, 'scripts/generate-settings.py', '--target', 'protocol/policy/src/settings_catalog_gen.rs'], 'client',
@@ -1041,8 +875,6 @@ DOCS = [
     # Host settings generated from rust/core/config/settings.toml
     Doc('rust/core/config/src/config/catalog_gen.rs', inputs=HOST_SETTINGS_INPUTS, render=render_rust_catalog),
     Doc('rust/core/config/src/config/retired_gen.rs', inputs=HOST_SETTINGS_INPUTS, render=render_rust_retired),
-    Doc('rust/core/config/src/config/console_global_gen.rs', inputs=HOST_SETTINGS_INPUTS, render=render_rust_console_global),
-    Doc('rust/core/config/src/config/console_layers_gen.rs', inputs=HOST_SETTINGS_INPUTS, render=render_rust_console_layers),
     Doc('rust/web/src/lib/schema/rules.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_rules),
     Doc('rust/web/src/lib/schema/tiers.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_tiers),
     Doc('rust/web/src/lib/schema/overrides.gen.ts', inputs=HOST_SETTINGS_INPUTS, render=render_web_overrides),
@@ -1084,10 +916,50 @@ def regenerate(doc, root=ROOT, catalog=None):
         raise RuntimeError(f'{" ".join(doc.command)} failed for {doc.path}: {(out.stderr or out.stdout).strip()}')
 
 
+_NIGHTJAR_GEN_CACHE = {}
+
+
+def _load_nightjar_gen(root):
+    script = (root / 'client/scripts/generate-settings.py').resolve()
+    cached = _NIGHTJAR_GEN_CACHE.get(script)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location('nightjar_generate_settings', script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f'Unable to load {script}')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _NIGHTJAR_GEN_CACHE[script] = mod
+    return mod
+
+
+def _is_nightjar_settings_doc(doc):
+    return doc.render is None and NIGHTJAR_SETTINGS_TOML in doc.inputs
+
+
+def _run_check_command(doc, root):
+    program = shutil.which(doc.check_command[0])
+    if not program:
+        raise RuntimeError(f'{doc.check_command[0]} is not on PATH (needed for {doc.path})')
+    out = subprocess.run([program, *doc.check_command[1:]], cwd=root / doc.cwd, capture_output=True, text=True)
+    if out.returncode == 0:
+        return False
+    combined = (out.stderr or '') + '\n' + (out.stdout or '')
+    if 'out of date' in combined.lower() or 'stale' in combined.lower():
+        return True
+    raise RuntimeError(f'{" ".join(doc.check_command)} failed for {doc.path}: {combined.strip()}')
+
+
 def run_all(check, docs=None, root=ROOT):
     stale = []
-    targets = docs or DOCS
+    targets = list(docs or DOCS)
     catalog = load_catalog(root) if any(d.render is not None for d in targets) else None
+    nightjar_docs = [d for d in targets if _is_nightjar_settings_doc(d)]
+    nightjar_stale = None
+    if nightjar_docs:
+        gen = _load_nightjar_gen(root)
+        rel_targets = [d.path.removeprefix('client/') for d in nightjar_docs]
+        nightjar_stale = {f'client/{p}' for p in gen.run(targets=rel_targets, check=check, root=root / 'client')}
     for doc in targets:
         path = root / doc.path
         if doc.render is not None:
@@ -1099,6 +971,14 @@ def run_all(check, docs=None, root=ROOT):
                 if not check:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(rendered)
+            continue
+        if _is_nightjar_settings_doc(doc):
+            if doc.path in nightjar_stale:
+                stale.append(doc.path)
+            continue
+        if check and doc.check_command is not None:
+            if _run_check_command(doc, root):
+                stale.append(doc.path)
             continue
         before = path.read_bytes() if path.exists() else None
         try:

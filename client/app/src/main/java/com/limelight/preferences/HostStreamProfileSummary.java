@@ -60,8 +60,8 @@ final class HostStreamProfileSummary {
         HostFeatureGate webUi = gate(screen, HostCapabilities.Feature.WEB_UI);
         if (webUi.isVisible()) {
             Preference web = fragment.row(host, "web_ui", R.string.host_administration_menu, screen::showHostAdministration);
-            okhttp3.HttpUrl url = ServerHelper.getHostSettingsUrl(pc);
-            web.setSummary(url != null ? url.toString() : needsOnline);
+            String url = ServerHelper.getHostSettingsUrl(pc);
+            web.setSummary(url != null ? url : needsOnline);
             web.setEnabled(url != null);
             applyGate(screen, web, HostCapabilities.Feature.WEB_UI);
         }
@@ -319,8 +319,7 @@ final class HostStreamProfileSummary {
     }
 
     static String vrrText(HostStreamSettings activity, PreferenceConfiguration config) {
-        return activity.getResources().getStringArray(R.array.vrr_choice_names)[
-                VrrChoice.of(config.vrr && DisplayFrameRatePolicy.vrrOffered(activity), config.realVrr)];
+        return onOff(activity, config.vrr && DisplayFrameRatePolicy.vrrOffered(activity));
     }
 
     static String enhancementText(HostStreamSettings activity, Boolean choice) {

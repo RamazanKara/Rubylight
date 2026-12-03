@@ -4,42 +4,14 @@
 
 use crate::control::wire::{channel, Delivery};
 
-pub mod magic {
-    pub const ENABLE_HAPTICS: u32 = 0x0000_000D;
-    pub const KEY_DOWN: u32 = 0x0000_0003;
-    pub const KEY_UP: u32 = 0x0000_0004;
-    pub const UTF8_TEXT: u32 = 0x0000_0017;
-    pub const MOUSE_MOVE_REL: u32 = 0x0000_0007;
-    pub const MOUSE_MOVE_ABS: u32 = 0x0000_0005;
-    pub const MOUSE_BUTTON_DOWN: u32 = 0x0000_0008;
-    pub const MOUSE_BUTTON_UP: u32 = 0x0000_0009;
-    pub const MULTI_CONTROLLER: u32 = 0x0000_000C;
-    pub const SCROLL: u32 = 0x0000_000A;
-    pub const HSCROLL: u32 = 0x5500_0001;
-    pub const TOUCH: u32 = 0x5500_0002;
-    pub const PEN: u32 = 0x5500_0003;
-    /// The pen packet with the barrel roll after it (`rubylight_protocol::pen`).
-    pub const PEN_BARREL_ROLL: u32 = rubylight_protocol::pen::PEN_BARREL_ROLL_MAGIC;
-    pub const CONTROLLER_ARRIVAL: u32 = 0x5500_0004;
-    pub const CONTROLLER_TOUCH: u32 = 0x5500_0005;
-    pub const CONTROLLER_MOTION: u32 = 0x5500_0006;
-    pub const CONTROLLER_BATTERY: u32 = 0x5500_0007;
-    /// Physical Steam Controller (2026) firmware attributes (`rubylight_protocol::steam_controller`).
-    pub const STEAM_ATTRIBUTES: u32 = rubylight_protocol::steam_controller::STEAM_ATTRIBUTES_MAGIC;
-    /// Foundation Sunshine's laptop touchpad packets (Moonlight V+'s moonlight-common-c).
-    pub const TOUCHPAD: u32 = 0x5500_0009;
-    pub const TOUCHPAD_FRAME: u32 = 0x5500_000A;
-    /// Which controller a client has (`rubylight_protocol::controller_identity`).
-    pub const CONTROLLER_IDENTITY: u32 =
-        rubylight_protocol::controller_identity::CONTROLLER_IDENTITY_MAGIC;
-}
+pub use rubylight_wire::input::magic;
 
 /// Laptop touchpad packets (`SS_TOUCHPAD_*`): x and y are on the touchpad's own surface, 0-1.
 pub mod touchpad {
     /// `LI_TOUCHPAD_BUTTON_PRIMARY`: the touchpad's click is down.
     pub const BUTTON_PRIMARY: u8 = 0x01;
     /// Contacts in one frame packet.
-    pub const MAX_FRAME_CONTACTS: usize = 5;
+    pub const MAX_FRAME_CONTACTS: usize = rubylight_wire::input::MAX_CONTACTS;
     /// `LI_ROT_UNKNOWN`.
     pub const ROTATION_UNKNOWN: u16 = 0xFFFF;
 }

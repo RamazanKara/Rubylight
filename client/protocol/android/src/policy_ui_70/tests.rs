@@ -4,7 +4,6 @@ use super::*;
 
 fn device() -> Device {
     Device {
-        lens: true,
         live: true,
         ..Device::default()
     }
@@ -12,16 +11,16 @@ fn device() -> Device {
 
 #[test]
 fn tiers_land_and_step_by_key() {
-    assert_eq!(tier_land(device(), None), "lens");
+    assert_eq!(tier_land(device(), None), "live");
     assert_eq!(
         tier_land(
             Device {
-                lens: false,
+                live: false,
                 ..device()
             },
             None
         ),
-        "live"
+        "baked"
     );
     assert_eq!(
         tier_land(device(), Some("LIVE")),
@@ -29,8 +28,13 @@ fn tiers_land_and_step_by_key() {
         "Android's stored enum name reads"
     );
     assert_eq!(
+        tier_land(device(), Some("LENS")),
+        "live",
+        "legacy stored lens tier maps to live"
+    );
+    assert_eq!(
         tier_land(device(), Some("glass")),
-        "lens",
+        "live",
         "an unknown stored name is no verdict"
     );
     assert_eq!(
@@ -53,7 +57,7 @@ fn tiers_land_and_step_by_key() {
         ),
         "solid"
     );
-    assert_eq!(tier_step_down("lens"), "live");
+    assert_eq!(tier_step_down("lens"), "baked");
     assert_eq!(tier_step_down("LIVE"), "baked");
     assert_eq!(tier_step_down("solid"), "solid");
     assert_eq!(tier_step_down(""), "baked");
@@ -61,8 +65,6 @@ fn tiers_land_and_step_by_key() {
 
 #[test]
 fn the_probe_answers_with_the_policys_numbers() {
-    assert_eq!(probe_constants(), [60, 2000, 8_333_333]);
-    assert_eq!(probe_fractions(), [0.70, 0.25, 120.0]);
     // 120 Hz: 6.5 ms of work is over its share, slow only when it also lands late.
     assert!(!probe_slow(120.0, 6_500_000, 8_400_000));
     assert!(probe_slow(120.0, 6_500_000, 11_000_000));
@@ -75,15 +77,6 @@ fn the_probe_answers_with_the_policys_numbers() {
         "no landing time: the work decides"
     );
     assert!(!probe_slow(60.0, -5, 50_000_000));
-}
-
-#[test]
-fn the_guard_commits_and_trips_for_its_own_build() {
-    assert!(guard_in_flight(true, "v1"));
-    assert!(!guard_in_flight(false, "v1"));
-    assert!(guard_tripped(true, "v1", "v1"));
-    assert!(!guard_tripped(true, "v1", "v2"));
-    assert!(!guard_tripped(false, "v1", "v1"));
 }
 
 #[test]
@@ -117,9 +110,6 @@ fn resolution_steps_flatten_largest_first() {
             100, 1920, 1080, 85, 1632, 918, 75, 1440, 810, 67, 1280, 720, 50, 960, 540
         ]
     );
-    assert_eq!(resolution_scaled(3840, 2160, 67), [2560, 1440]);
-    assert_eq!(resolution_step_of(1920, 1080, 1280, 720), 67);
-    assert_eq!(resolution_step_of(1920, 1080, 1600, 900), 0);
 }
 
 #[test]
@@ -139,7 +129,6 @@ fn hints_name_each_devices_keys() {
     assert_eq!(glyph("touch", 0, "go", false), None);
     assert_eq!(glyph("mouse", 0, "go", false), None);
     assert_eq!(glyph("pad", 0, "jump", false), None);
-    assert_eq!(style_key(Style::of_vendor(0x057E)), "nintendo");
 }
 
 #[test]

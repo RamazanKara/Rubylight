@@ -310,7 +310,7 @@ pub fn surface(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, material
     let shade = Color32::from_gray((recipe.brightness * 255.0).round() as u8);
     match tier {
         Tier::Solid => {}
-        Tier::Lens | Tier::Live => image(out, ctx, rect, r, LIVE_BACKDROP, uv_in(screen, rect), shade),
+        Tier::Live => image(out, ctx, rect, r, LIVE_BACKDROP, uv_in(screen, rect), shade),
         Tier::Baked => {
             let behind = backdrop(ctx);
             // Under the layers, so a cross-fade from nothing has the canvas behind it.
@@ -338,43 +338,6 @@ pub fn surface(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, material
     finish(out, ctx, rect, r, &recipe);
 }
 
-/// The stream menu's glass over a stream's video: shadow, fill, sheen and rim of the baked recipe,
-/// solid in high contrast. No backdrop of any kind, whichever tier the launcher runs on: nothing
-/// reads the video, and it is only painted while the menu is open.
-pub fn menu_surface(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32) {
-    without_backdrop(out, ctx, rect, r, Material::Menu);
-}
-
-/// What stays up over a stream while it plays (the statistics, a notice): see-through with a lit
-/// rim, no shadow and nothing read behind it, so the video is never composed again for it; the
-/// menu's solid in high contrast.
-pub fn hud_surface(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32) {
-    let recipe = if tier(ctx) == Tier::Solid {
-        recipe(Material::Menu, Tier::Solid)
-    } else {
-        hud_recipe()
-    };
-    finish(out, ctx, rect, r, &recipe);
-}
-
-/// The HUD's recipe: Smoked Obsidian fill, 1 px hairline, zero sheen and zero shadow.
-pub fn hud_recipe() -> Recipe {
-    Recipe {
-        brightness: 1.0,
-        fill: ob::SURFACE_HUD_FILL,
-        sheen_top: Color32::TRANSPARENT,
-        sheen_end: 0.0,
-        rim_top: ob::SURFACE_HUD_RIM,
-        rim_mid: ob::SURFACE_HUD_RIM,
-        rim_bottom: ob::SURFACE_HUD_RIM,
-        rim_width: 1.0,
-        shadow: Color32::TRANSPARENT,
-        shadow_y: 0.0,
-        shadow_blur: 0.0,
-        hairline: Color32::TRANSPARENT,
-    }
-}
-
 /// The baked recipe of `material`, reading nothing behind it: for what floats over anything on any
 /// tier, and has no blur region of its own.
 pub fn without_backdrop(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, material: Material) {
@@ -384,18 +347,9 @@ pub fn without_backdrop(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32,
     finish(out, ctx, rect, r, &recipe);
 }
 
-/// What every glass surface has over its backdrop: fill, sheen, rim.
+/// What every glass surface has over its backdrop: fill and rim.
 fn finish(out: &mut Vec<Shape>, ctx: &Context, rect: Rect, r: f32, recipe: &Recipe) {
     solid(out, ctx, rect, r, recipe.fill);
-    if recipe.sheen_top.a() > 0 && recipe.sheen_end > 0.0 {
-        let end = recipe.sheen_end;
-        let sheen = gradient(
-            rect,
-            180.0,
-            &[(0.0, recipe.sheen_top), (end, Color32::TRANSPARENT)],
-        );
-        shaded(out, ctx, rect, r, &[end], &sheen);
-    }
     let rim_color = gradient(
         rect,
         168.0,

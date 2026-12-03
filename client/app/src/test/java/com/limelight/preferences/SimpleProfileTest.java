@@ -475,10 +475,9 @@ public class SimpleProfileTest {
                         .build())
                 .build();
         ShadowMediaCodecList.addCodec(codec);
-        Method key = DecoderBenchmark.class.getDeclaredMethod("key", int.class);
+        Method key = DecoderBenchmark.class.getDeclaredMethod("key");
         key.setAccessible(true);
-        String benchmarkKey = (String) key.invoke(null,
-                PreferenceConfiguration.readHevcLowLatencyMode(prefs));
+        String benchmarkKey = (String) key.invoke(null);
         context.getSharedPreferences("decoder_benchmark", Context.MODE_PRIVATE).edit().clear()
                 .putString("key", benchmarkKey)
                 .putLong(codec.getName() + "|video/hevc", 200_000)

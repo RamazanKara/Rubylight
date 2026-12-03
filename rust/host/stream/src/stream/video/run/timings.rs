@@ -79,7 +79,7 @@ impl TimingsWindow {
         stream_period: Duration,
         backend: &str,
         encoder: &Option<Encoder>,
-        focus: &crate::stream_focus::Focus,
+        focus: Option<&crate::stream_focus::Focus>,
         checks: &mut crate::video_send::link_watch::CheckTimes,
         link_watch: &crate::video_send::link_watch::LinkWatch,
         webrtc_sender: &Option<Box<dyn crate::webrtc_bridge::WebRtcVideoSink>>,
@@ -232,7 +232,8 @@ impl TimingsWindow {
                 webrtc_sender,
             );
         }
-        if focus.on()
+        if let Some(focus) = focus
+            && focus.on()
             && let Some(Ok(stats)) = encoder.as_ref().map(|encoder| encoder.focus_stats())
         {
             tracing::info!(
@@ -449,14 +450,8 @@ impl TimingsWindow {
         }
     }
 
-    pub(super) fn record_claim_age(
-        &mut self,
-        fresh: bool,
-        repeat: bool,
-        image: &GpuImage,
-        begin: Instant,
-    ) {
-        if self.timings_logged && fresh && !repeat && self.claim_ages.len() < 4096 {
+    pub(super) fn record_claim_age(&mut self, fresh: bool, image: &GpuImage, begin: Instant) {
+        if self.timings_logged && fresh && self.claim_ages.len() < 4096 {
             let micros = |d: Duration| d.as_micros().min(u128::from(u64::MAX)) as u64;
             self.claim_ages.push((
                 micros(image.acquired.saturating_duration_since(image.captured)),
@@ -561,10 +556,7 @@ pub(super) fn emit_claim_trace(
         source_id = latest.trace_source_id(),
         stream_id = %s.launch.id,
         fresh,
-        repeat = raw_image.repeat,
-        choice = if raw_image.repeat {
-            "capture_repeat"
-        } else if fresh {
+        choice = if fresh {
             "fresh"
         } else if recovering {
             "recovery_repeat"

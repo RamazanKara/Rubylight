@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">Giới hạn hàng đợi bộ giải mã</string>
-    <string name="summary_decode_queue_frames">Số khung hình đệm tối đa trước khi bỏ khung khi giải mã chậm nhịp. Giá trị thấp ngăn trễ tăng dần trên máy yếu; bị bỏ qua bởi bộ giải mã phần cứng trực tiếp.</string>
-    <string name="decode_queue_frames_3">3 khung hình</string>
-    <string name="decode_queue_frames_5">5 khung hình</string>
-    <string name="decode_queue_frames_8">8 khung hình</string>
-    <string name="decode_queue_frames_15">15 khung hình</string>
-</resources>

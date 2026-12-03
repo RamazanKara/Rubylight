@@ -62,7 +62,6 @@ fn balanced_sets_nothing_so_it_is_todays_defaults() {
     let nothing = Config::default();
     assert!(encoder_policy::amf_frame_cap_automatic(&nothing));
     assert_eq!(nothing.get("amd_quality", "speed"), "speed");
-    assert!(!nothing.boolean("amd_preanalysis", false));
     let nvenc = crate::nvenc::Tuning::new(&nothing, &stream(1)).unwrap();
     assert_eq!((nvenc.vbv_increase, nvenc.preset), (0, 1));
     assert!(!nvenc.temporal_aq);
@@ -70,13 +69,8 @@ fn balanced_sets_nothing_so_it_is_todays_defaults() {
     assert!(!nvenc.split_driver_decides);
     for covered in &table().covered {
         let default = match covered.key.as_str() {
-            "amd_max_frame_size" => "auto",
             "amd_quality" => "speed",
-            "amd_preanalysis" => "false",
-            "nvenc_vbv_increase" => "0",
             "nvenc_preset" => "1",
-            "nvenc_temporal_aq" => "false",
-            "nvenc_split_encode" => "auto",
             other => panic!("{other} is covered but this test does not know its default"),
         };
         assert_eq!(covered.default, default);
@@ -92,10 +86,7 @@ fn unset_or_unreadable_names_mean_balanced() {
         "stream_preset = fastest",
     ] {
         assert_eq!(selected(&config(text)).id, "balanced", "{text:?}");
-        assert!(
-            !filled(text).values.contains_key("amd_max_frame_size"),
-            "{text:?}"
-        );
+        assert!(!filled(text).values.contains_key("amd_quality"), "{text:?}");
     }
     for (text, id) in [
         ("stream_preset = reference", "reference"),
@@ -110,39 +101,19 @@ fn unset_or_unreadable_names_mean_balanced() {
 #[test]
 fn each_preset_fills_the_settings_nobody_set() {
     let latency = filled("stream_preset = lowest_latency");
-    assert_eq!(latency.get("amd_max_frame_size", ""), "1");
     assert_eq!(latency.get("amd_quality", ""), "speed");
-    assert!(latency.values.contains_key("amd_preanalysis"));
-    assert!(!latency.boolean("amd_preanalysis", true));
-    assert_eq!(latency.get("nvenc_split_encode", ""), "enabled");
+    assert_eq!(latency.get("nvenc_preset", ""), "1");
     let reference = filled("stream_preset = reference");
-    assert_eq!(reference.get("amd_max_frame_size", ""), "0");
     assert!(!reference.values.contains_key("amd_quality"));
-    // No preset sets the rate control: the measurements give no reason to change it.
-    for preset in &table().presets {
-        assert!(!preset.settings.contains_key("amd_rc"), "{}", preset.id);
-    }
-    assert!(
-        !table()
-            .covered
-            .iter()
-            .any(|covered| covered.key == "amd_rc")
-    );
-    assert!(!reference.values.contains_key("amd_rc"));
     // The preset name itself stays in the configuration.
     assert_eq!(reference.get(SETTING, ""), "reference");
 }
 
 #[test]
 fn a_value_set_in_the_configuration_beats_the_preset() {
-    let reference = filled("stream_preset = reference\namd_rc = hqvbr\namd_max_frame_size = 2");
-    assert_eq!(reference.get("amd_rc", ""), "hqvbr");
-    assert_eq!(reference.get("amd_max_frame_size", ""), "2");
-    let latency =
-        filled("stream_preset = lowest_latency\namd_max_frame_size = auto\namd_preanalysis = true");
-    assert_eq!(latency.get("amd_max_frame_size", ""), "auto");
-    assert!(latency.boolean("amd_preanalysis", false));
-    assert_eq!(latency.get("amd_quality", ""), "speed");
+    let latency = filled("stream_preset = lowest_latency\namd_quality = quality\nnvenc_preset = 4");
+    assert_eq!(latency.get("amd_quality", ""), "quality");
+    assert_eq!(latency.get("nvenc_preset", ""), "4");
 }
 
 #[test]
@@ -261,36 +232,25 @@ fn the_presets_reach_the_amf_properties() {
         let (reference_rate, reference) = amf("stream_preset = reference");
         assert_eq!(property(&reference_rate, size), None, "codec {codec}");
         assert_eq!(property(&reference, rc), default_rc, "codec {codec}");
-        // An explicit value still wins.
-        let (explicit_rate, explicit) =
-            amf("stream_preset = reference\namd_rc = vbr_peak\namd_max_frame_size = 4");
+        // An explicit quality setting still wins.
+        let (_, explicit) = amf("stream_preset = lowest_latency\namd_quality = quality");
+        let quality_prop =
+            ["QualityPreset", "HevcQualityPreset", "Av1QualityPreset"][codec as usize];
         assert_eq!(
-            property(&explicit_rate, size),
-            Some(frames(4.)),
+            property(&explicit, quality_prop),
+            Some([2, 0, 30][codec as usize]),
             "codec {codec}"
         );
-        assert_eq!(property(&explicit, rc), Some(2), "codec {codec}");
     }
 }
 
 #[test]
 fn every_amf_setting_a_preset_fills_has_its_nvenc_counterpart() {
     // AMF setting and value -> NVENC setting and value, as docs/configuration.md lists them.
-    let counterparts = [
-        ("amd_max_frame_size", "1", "nvenc_vbv_increase", "0"),
-        ("amd_max_frame_size", "0", "nvenc_vbv_increase", "400"),
-        ("amd_quality", "speed", "nvenc_preset", "1"),
-        ("amd_preanalysis", "false", "nvenc_temporal_aq", "false"),
-    ];
+    let counterparts = [("amd_quality", "speed", "nvenc_preset", "1")];
     for preset in &table().presets {
         let amd = preset.settings.keys().filter(|k| k.starts_with("amd_"));
-        // NVENC-only settings have no AMF counterpart: AMF's split-frame
-        // encoding is always on, so a preset cannot set it.
-        let nvenc_only = ["nvenc_split_encode"];
-        let nvenc = preset
-            .settings
-            .keys()
-            .filter(|k| k.starts_with("nvenc_") && !nvenc_only.contains(&k.as_str()));
+        let nvenc = preset.settings.keys().filter(|k| k.starts_with("nvenc_"));
         assert_eq!(amd.count(), nvenc.count(), "{}", preset.id);
         for (key, value) in &preset.settings {
             if !key.starts_with("amd_") {
@@ -334,10 +294,9 @@ fn the_presets_reach_the_nvenc_tuning() {
         assert_eq!(reference.preset, 1);
         assert_eq!(reference.split, 0);
         assert_eq!(reference.rate_control, tuning("").rate_control);
-        // An explicit value still wins.
-        let explicit =
-            tuning("stream_preset = reference\nnvenc_vbv_increase = 100\nnvenc_preset = 4");
-        assert_eq!(explicit.vbv(stream.bitrate_kbps, 60_000), 1_333_333);
+        // An explicit preset still wins.
+        let explicit = tuning("stream_preset = reference\nnvenc_preset = 4");
+        assert_eq!(explicit.vbv(stream.bitrate_kbps, 60_000), one_frame * 5 + 3);
         assert_eq!(explicit.preset, 4);
     }
 }

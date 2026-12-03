@@ -274,20 +274,6 @@ impl GraphicsCard {
 }
 
 /// How Tear-free VRR (`vrr_tear_free`, Windows) waits for a scan under way, "Whole frames under
-/// VRR" in Display & image: Automatic is the wait for the beam (`present::VrrSync::Scan`) that turns
-/// to sync interval 1 on a display whose presents start no scan (`scan_sync::UNTRUSTED_MISSES`,
-/// kept across starts); Scan keeps that wait and does not take that switch, VSync presents with
-/// sync interval 1 from the start (`VrrSync::Present1`). Both waits present with sync interval 1
-/// when waiting for the scan would cost the next picture its turn (`scan_sync::scan_wait`), shown
-/// whole at the next refresh. `NIGHTJAR_VRR_SYNC` overrides it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum VrrWait {
-    #[default]
-    Automatic,
-    Scan,
-    VSync,
-}
-
 /// The name of a rumble feel in the settings.
 pub fn rumble_feel_label(feel: nightjar_policy::rumble::RumbleFeel) -> &'static str {
     use nightjar_policy::rumble::RumbleFeel;
@@ -295,19 +281,6 @@ pub fn rumble_feel_label(feel: nightjar_policy::rumble::RumbleFeel) -> &'static 
         RumbleFeel::Standard => labels::STANDARD,
         RumbleFeel::Strong => labels::STRONG,
         RumbleFeel::Subtle => labels::SUBTLE,
-    }
-}
-
-impl VrrWait {
-    #[cfg_attr(not(windows), allow(dead_code))] // the menu is drawn only on Windows
-    pub const ALL: [Self; 3] = [Self::Automatic, Self::Scan, Self::VSync];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Automatic => labels::AUTOMATIC,
-            Self::Scan => labels::NIGHTJARS_WAIT,
-            Self::VSync => labels::WINDOWS_VSYNC,
-        }
     }
 }
 

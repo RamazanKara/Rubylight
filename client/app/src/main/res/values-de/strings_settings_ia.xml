@@ -14,19 +14,15 @@
     <string name="settings_category_pc_display">PC-Display</string>
     <string name="settings_category_usb">USB</string>
     <string name="settings_category_keyboard">Tastatur</string>
-    <string name="settings_category_decoder">Decoder</string>
     <string name="settings_category_diagnostics">Diagnose</string>
 
     <!-- Short lines under a row -->
     <string name="settings_needs_host_support">Braucht Unterstützung durch den PC</string>
     <string name="settings_help_summary">Einrichtungsanleitung, Kopplungshinweise und häufige Lösungen.</string>
     <string name="settings_latency_benchmark_summary">Misst die lokale Videodecodier- und Anzeigelatenz dieses Geräts ohne Verbindung zu einem PC.</string>
-    <string name="settings_low_latency_partial">Teilweise aus</string>
     <string name="upscaling_hdr_short">Nicht mit HDR</string>
     <string name="upscaling_pyrowave_short">PyroWave nutzt SGSR</string>
 
-    <string name="title_low_latency_decoding">Latenzarmes Dekodieren</string>
-    <string name="summary_low_latency_decoding">Aktiviert Android- und Chipsatz-Modi für Niedriglatenz-Decodierung. Nur bei der Diagnose von Videoproblemen ausschalten.</string>
 
     <string name="settings_touch_mode_help">Trackpad: Ziehen zum Bewegen des Mauszeigers, tippen zum Klicken.\nTrackpad (Touchpad-Gesten): ergänzt Tippen-Ziehen, Scrollen mit zwei Fingern und Wischschwung.\nDirekte Maussteuerung: klickt dort, wo du tippst.\nMultitouch: sendet native Touch-Eingaben (fällt bei fehlender Unterstützung auf Direkte Maussteuerung zurück).\nLokaler Mauszeiger: zeichnet einen lokalen Zeiger, der deinem Finger folgt; tippen zum Klicken.\nTouch aus: ignoriert Touch-Eingaben beim Spielen mit einem Controller.</string>
 

@@ -14,22 +14,15 @@ use crate::state::{Launch, Shared};
 /// configuration. Its AC3 and E-AC3 bits are FFmpeg's stereo probes as last
 /// run: [`probe_serverinfo_audio`] runs them first.
 pub fn offered(h: &Shared, config: &Config) -> Offered {
-    let dolby = config
-        .audio_passthrough()
-        .then(|| {
-            let exe = std::env::current_exe().ok()?;
-            crate::stream::audio_encoder::dolby_codecs_probed(exe.parent()?, 2)
-        })
-        .flatten();
+    let dolby = std::env::current_exe()
+        .ok()
+        .and_then(|exe| crate::stream::audio_encoder::dolby_codecs_probed(exe.parent()?, 2));
     offer(h, config, dolby.unwrap_or_default())
 }
 
 /// Runs the FFmpeg probes serverinfo's [`offered`] reads, off the async task,
 /// when none is kept or a failure's retry is due.
-pub async fn probe_serverinfo_audio(config: &Config) -> anyhow::Result<()> {
-    if !config.audio_passthrough() {
-        return Ok(());
-    }
+pub async fn probe_serverinfo_audio(_config: &Config) -> anyhow::Result<()> {
     let directory = crate::stream::audio_encoder::ffmpeg_directory()?;
     if crate::stream::audio_encoder::dolby_codecs_probed(&directory, 2).is_none() {
         tokio::task::spawn_blocking(move || {
@@ -183,11 +176,11 @@ const ENCODER_WRITES_HLG: bool = true;
 /// PyroWave probe's bits too, so PyroWave Main10 adds HLG with the offer flag
 /// `hdr::PYROWAVE_HLG`; its conversion takes the same HLG curve from
 /// `gpu_color::constants`.
-fn hdr_formats(h: &Shared, config: &Config) -> u8 {
+fn hdr_formats(h: &Shared, _config: &Config) -> u8 {
     butterpollo_media_policy::extensions::hdr_offer(
         h.codecs.load(std::sync::atomic::Ordering::Acquire),
-        ENCODER_WRITES_HLG && config.hdr_hlg(),
-        config.hdr_dolby_vision(),
+        ENCODER_WRITES_HLG,
+        true,
     )
 }
 
@@ -199,9 +192,9 @@ fn client_fec(_h: &Shared, _config: &Config) -> bool {
     true
 }
 
-/// Network (B): `GET /bandwidth-probe`, while `bandwidth_probe` is on.
-pub fn bandwidth_probe(_h: &Shared, config: &Config) -> bool {
-    config.bandwidth_probe()
+/// Network (B): `GET /bandwidth-probe` is always offered.
+pub fn bandwidth_probe(_h: &Shared, _config: &Config) -> bool {
+    true
 }
 
 /// USB forwarding (C): the 0x553A channel, while `usb_forwarding` is on and the USB/IP driver
@@ -210,20 +203,17 @@ fn usb(h: &Shared, config: &Config) -> bool {
     config.usb_forwarding() && h.usb.ready()
 }
 
-/// Audio (E): `audio_ext::CODEC_*` bits besides Opus, while `audio_passthrough` is on: PCM,
+/// Audio (E): `audio_ext::CODEC_*` bits besides Opus: PCM,
 /// and the AC3 and E-AC3 bits `dolby` whose FFmpeg encoder opens.
-fn audio_codecs(_h: &Shared, config: &Config, dolby: u8) -> u8 {
+fn audio_codecs(_h: &Shared, _config: &Config, dolby: u8) -> u8 {
     use rubylight_protocol::audio_ext::{CODEC_AC3, CODEC_EAC3, CODEC_PCM};
-    if !config.audio_passthrough() {
-        return 0;
-    }
     CODEC_PCM | dolby & (CODEC_AC3 | CODEC_EAC3)
 }
 
-/// Audio (E): 7.1.4 Opus, while `audio_surround_714` is on. The capture
+/// Audio (E): 7.1.4 Opus is always offered. The capture
 /// takes a 7.1.4 endpoint's heights, and leaves them silent on any other.
-fn surround_714(_h: &Shared, config: &Config) -> bool {
-    config.audio_surround_714()
+fn surround_714(_h: &Shared, _config: &Config) -> bool {
+    true
 }
 
 /// Input (F): the device's keyboard follows the host's text fields, while the
@@ -371,12 +361,12 @@ fn cursor_shape_with(
     }
 }
 
-/// Video: Frame Warp 2 (0x5543-0x5546 and the meta 0x5549), while `frame_warp`
-/// is on. The host does nothing for it until a client asks, and then only for
+/// Video: Frame Warp 2 (0x5543-0x5546 and the meta 0x5549) is always offered.
+/// The host does nothing for it until a client asks, and then only for
 /// that stream; every capture and encoder takes it, since the GPU passes read
 /// the captured image. An older Nightjar's Frame Warp 1 is not offered.
-fn frame_warp(config: &Config) -> bool {
-    config.frame_warp()
+fn frame_warp(_config: &Config) -> bool {
+    true
 }
 
 /// Network: per-packet arrival feedback (0x5547), while congestion control runs
@@ -677,15 +667,9 @@ mod tests {
     /// Frame Warp is offered while its setting is on, with any capture.
     #[test]
     fn frame_warp_follows_its_setting() {
-        for (text, offered) in [
-            ("", true),
-            ("capture = wgc\n", true),
-            ("capture = ddx\n", true),
-            ("frame_warp = true\n", true),
-            ("frame_warp = false\n", false),
-        ] {
+        for text in ["", "capture = wgc\n", "capture = ddx\n"] {
             let config = Config::parse(text).unwrap();
-            assert_eq!(frame_warp(&config), offered, "{text}");
+            assert!(frame_warp(&config), "{text}");
         }
     }
 

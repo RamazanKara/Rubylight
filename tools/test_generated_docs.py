@@ -26,8 +26,6 @@ class HostSettingsCodegen(unittest.TestCase):
             self.assertTrue(by_key[key].get('restart'), key)
         for key in cat['rust']['settings_30_order']:
             self.assertTrue(by_key[key].get('settings_30'), key)
-        for key in cat['console']['global_order']:
-            self.assertIn('console', by_key[key], key)
         for sec in cat['docs']['sections']:
             for key in sec['keys']:
                 self.assertIn(key, by_key, key)
@@ -84,7 +82,6 @@ class HostSettingsCodegen(unittest.TestCase):
         parsed = tomllib.loads(raw)
         self.assertIn('setting', parsed)
         self.assertIn('retired', parsed)
-        self.assertIn('console', parsed)
         self.assertIn('web', parsed)
         self.assertIn('docs', parsed)
 

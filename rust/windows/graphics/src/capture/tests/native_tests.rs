@@ -124,11 +124,9 @@ fn an_inherited_picture_keeps_the_repeat_and_origin_of_its_source() -> Result<()
         )
     };
     let mut source = upload(32)?;
-    source.repeat = true;
     source.origin = 7;
     let mut converted = upload(128)?;
     converted.inherit(&source);
-    assert!(converted.repeat);
     assert_eq!(converted.origin, 7);
     Ok(())
 }

@@ -745,13 +745,26 @@ fn above_120_fps_each_frame_is_its_own_group() {
     let mut fixed = InterArrival::default();
     assert_eq!(frame_deltas(&mut fixed, at(240_000)), 3);
     let mut scaled = InterArrival::default();
-    scaled.set_burst_us(crate::pacing_high_hz::group_burst_us(at(240_000)));
+    scaled.set_burst_us(group_burst_us(at(240_000)));
     assert_eq!(frame_deltas(&mut scaled, at(240_000)), 8);
     // 120 Hz keeps the 5 ms window, which already holds one frame.
     let mut at_120 = InterArrival::default();
-    at_120.set_burst_us(crate::pacing_high_hz::group_burst_us(at(120_000)));
+    at_120.set_burst_us(group_burst_us(at(120_000)));
     assert_eq!(at_120.burst_us(), BURST_US);
     assert_eq!(frame_deltas(&mut at_120, at(120_000)), 8);
+    // Consecutive frames never share a group above 120 fps.
+    assert_eq!(group_burst_us(at(144_000)), 3_472);
+    assert_eq!(group_burst_us(at(240_000)), 2_083);
+    assert_eq!(group_burst_us(at(480_000)), 1_041);
+    assert_eq!(group_burst_us(at(1_000_000)), 500);
+    for millihz in [
+        120_001, 144_000, 165_000, 240_000, 360_000, 480_000, 1_000_000,
+    ] {
+        let p = at(millihz);
+        let burst = group_burst_us(p);
+        assert!(burst < p.as_micros() as u64, "{millihz}");
+        assert!(burst <= BURST_US);
+    }
 }
 
 #[test]

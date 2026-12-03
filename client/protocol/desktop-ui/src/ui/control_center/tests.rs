@@ -286,7 +286,7 @@ impl Demo {
                                     menu_style::action(ui, glyphs::Icon::More, tr("Session and graphics"), None);
                                 }
                                 "guests" => {
-                                    menu_style::action(ui, glyphs::Icon::More, tr("Guests"), None);
+                                    menu_style::action(ui, glyphs::Icon::More, "Guests", None);
                                 }
                                 "reconnect" => {
                                     menu_style::action(ui, glyphs::Icon::More, tr("Reconnect"), None);

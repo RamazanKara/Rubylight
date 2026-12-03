@@ -13,8 +13,6 @@
     <string name="frame_warp_reason_full_chroma">увімкнено повну кольоровість</string>
     <string name="frame_warp_reason_renderer">не вдалося запустити виведення через GPU</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp виводить зображення без масштабування.</string>
-    <string name="title_tv_display_compatibility">Сумісність композитора ТВ</string>
-    <string name="summary_tv_display_compatibility">Залиште вимкненим на більшості ТВ; Nightjar увімкне це сам при збої ритму кадрів. Увімкніть, щоб примусово застосувати на ТВ із ривками або блиманням.</string>
     <string name="scut_deleted_pc">ПК видалено</string>
     <string name="scut_not_paired">ПК не сполучено</string>
     <string name="help_loading_title">Довідка</string>
@@ -67,9 +65,6 @@
     <string name="conn_establishing_title">Підключення</string>
     <string name="conn_establishing_msg">Встановлення з’єднання</string>
     <string name="conn_metered">За дані в цій мережі може стягуватися плата, а трансляція використовує їх багато.</string>
-    <string name="conn_client_latency">Середній час декодування:</string>
-    <string name="conn_client_latency_hw">Час апаратного декодування:</string>
-    <string name="conn_hardware_latency">Середній час апаратного декодування:</string>
     <string name="conn_starting">Запуск</string>
     <string name="conn_error_title">Помилка з’єднання</string>
     <string name="conn_terminated_title">З’єднання розірвано</string>
@@ -208,8 +203,6 @@
     <string name="summary_checkbox_small_icon_mode">Показувати менші обкладинки, щоб на екрані вміщалося більше ігор.</string>
     <string name="title_quick_resume">Швидке продовження</string>
     <string name="summary_quick_resume">Одразу повертатися до запущеної гри при виборі ПК, минаючи список ігор. За потреби відкрийте бібліотеку з меню ПК.</string>
-    <string name="title_checkbox_enable_sops">Оптимізувати налаштування ігор (SOPS)</string>
-    <string name="summary_checkbox_enable_sops">Дозволити ПК підлаштовувати налаштування в грі для трансляції. Вимкніть, якщо хочете зберегти власні налаштування графіки.</string>
     <string name="title_checkbox_host_audio">Залишати звук на ПК</string>
     <string name="title_unlock_fps">Показувати всі частоти кадрів</string>
     <string name="title_checkbox_disable_warnings">Сховати попередження про з’єднання</string>
@@ -237,8 +230,6 @@
     <string name="summary_enable_hdr">Вмикає HDR для яскравіших світлих ділянок і ширшого охоплення кольорів. Потрібен екран HDR та увімкнений HDR на ПК.</string>
     <string name="title_full_range">Повний діапазон кольорів</string>
     <string name="summary_full_range">Запитує повний діапазон кольорів 0-255. Залиште вимкненим, якщо ПК або екран не використовують повний діапазон — інакше чорний і світлий можуть обрізатися.</string>
-    <string name="title_enable_post_stream_toast">Підсумок декодування після потоку</string>
-    <string name="summary_enable_post_stream_toast">Показувати середній час декодування відео на цьому пристрої після завершення потоку (лише декодування, не загальна затримка).</string>
     <string name="toast_controller_type_changed">Керування рухом може змінити тип контролера.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
@@ -263,8 +254,6 @@
     <string name="pacing_balanced">Збалансовано</string>
     <string name="pacing_balanced_alt">Збалансовано з обмеженням FPS</string>
     <string name="pacing_smoothness">Найплавніше відео (більша затримка)</string>
-    <string name="pacing_balanced_every">Збалансовано, зберігати кожен кадр</string>
-    <string name="pacing_host_times">Ритм ПК</string>
     <string name="title_analog_scrolling">Стік прокручування в режимі миші</string>
     <string name="summary_analog_scrolling">Виберіть стік для прокручування в режимі миші контролера, поки інший рухає курсор.</string>
     <string name="analogscroll_none">Обидва стіки рухають мишу</string>
@@ -282,12 +271,7 @@
     <string name="yuv444_fallback_hdr">Повний колір 4:4:4 недоступний з HDR. HDR має пріоритет.</string>
     <string name="title_virtual_display">Віртуальний дисплей</string>
     <string name="title_vrr">Змінна частота оновлення</string>
-    <string name="summary_vrr">Синхронізує екрани з адаптивним оновленням із вхідними кадрами (замінює Рівномірність кадрів). Увімкнено усуває розриви з рівним рухом; Найшвидше показує кадри одразу для найменшої затримки.</string>
-    <string-array name="vrr_choice_names">
-        <item>Вимкнено</item>
-        <item>Увімкнено</item>
-        <item>Найшвидше</item>
-    </string-array>
+    <string name="summary_vrr">Синхронізує екрани з адаптивним оновленням із вхідними кадрами (замінює Рівномірність кадрів).</string>
     <string name="title_virtual_display_scale">Роздільність рендерингу на ПК</string>
     <string name="summary_virtual_display_scale" formatted="false">Роздільність рендера на ПК у відсотках від роздільності потоку. Понад 100% дає чіткішу деталізацію (суперсемплінг); нижче 100% зменшує навантаження на GPU.</string>
     <string name="title_virtual_display_dpi">Масштаб екрана ПК</string>
@@ -301,24 +285,10 @@
     <string name="latency_csv_saved">CSV затримки збережено.</string>
     <string name="latency_csv_failed">Не вдалося зберегти CSV затримки.</string>
     <string name="latency_csv_lost">Рядків CSV втрачено через чергу: %1$d</string>
-    <string name="title_codec_low_latency">Режим низької затримки Android</string>
-    <string name="summary_codec_low_latency">Запитувати стандартний режим низької затримки декодера Android. Вимикайте, лише якщо відео зависає або спотворюється.</string>
-    <string name="title_vendor_low_latency">Режим низької затримки чипсета</string>
-    <string name="summary_vendor_low_latency">Увімкнути декодування з низькою затримкою для конкретного чипсета. Вимикайте, лише якщо відео стає нестабільним на цьому пристрої.</string>
-    <string name="title_codec_performance">Підказки продуктивності декодера</string>
-    <string name="summary_codec_performance">Запитувати максимальну частоту та пріоритет декодера для нижчої затримки. Споживає трохи більше батареї.</string>
     <string name="title_phone_performance_hints">Підказки продуктивності телефона</string>
     <string name="summary_phone_performance_hints">Передавати час декодування в Android для підсилення частот CPU при відставанні декодера. Вимикайте лише при порівнянні продуктивності.</string>
-    <string name="title_gpu_max_clocks">Підвищити продуктивність GPU для PyroWave</string>
-    <string name="summary_gpu_max_clocks">Тримати вищі частоти GPU для швидшого декодування PyroWave ціною більшого нагріву та витрати батареї.</string>
     <string name="title_fractional_vsync">Дробова V-Sync</string>
     <string name="summary_fractional_vsync">На екранах із частотою у 2x-4x вищою за FPS потоку (наприклад, 60 FPS на 120 Гц) рівномірно утримує кожен кадр, зменшуючи ривки з невеликою додатковою затримкою.</string>
-    <string name="title_texture_view">Сумісний відеовивід</string>
-    <string name="summary_texture_view">Діагностика: альтернативний рендер відео для чорного чи мерехтливого екрана. Збільшує навантаження й вимикає HDR, 10-бітний SDR та PyroWave.</string>
-    <string name="title_unbatched_input">Негруповане введення миші й пера</string>
-    <string name="summary_unbatched_input">Надсилати події миші й пера одразу замість групування для нижчої затримки. Миші з високою частотою опитування витрачають трохи більше CPU і каналу.</string>
-    <string name="title_network_priority">Пріоритет трафіку трансляції</string>
-    <string name="summary_network_priority">Надавати потокам трансляції та мережевому трафіку вищий пріоритет ОС. Вимикайте лише для діагностики.</string>
     <string name="stream_menu">Трансляція</string>
     <string name="stream_disconnect">Відключитися</string>
     <string name="stream_clipboard_send">Надіслати буфер обміну на ПК</string>
@@ -443,11 +413,6 @@
     <string name="keyboard_shortcuts_replace_button">Замінити</string>
     <string name="keyboard_shortcuts_exported">Комбінації експортовано.</string>
     <string name="keyboard_shortcuts_file_error">Не вдалося прочитати або записати файл комбінацій. Перевірте доступ до файлів і використайте коректний експорт, що містить не більше 32 комбінацій.</string>
-    <string name="title_disable_hevc_low_latency">Прапорці низької затримки HEVC</string>
-    <string name="summary_disable_hevc_low_latency">Керує прапорцями низької затримки для декодерів HEVC. Авто пропускає відомі проблемні декодери; виберіть Вимкнено, якщо HEVC гальмує або зависає.</string>
-    <string name="hevc_low_latency_auto">Авто</string>
-    <string name="hevc_low_latency_on">Увімк.</string>
-    <string name="hevc_low_latency_off">Вимк.</string>
     <string name="title_oled_black">Чорний OLED</string>
     <string name="continue_here_playing_on">%1$s запущено на %2$s</string>
     <string name="continue_here_action">Продовжити тут</string>
@@ -477,13 +442,10 @@
         <item>Увімкнено</item>
         <item>Увімкнено, за грою</item>
     </string-array>
-    <string name="title_arr_fixed_timing">Фіксований такт на адаптивних екранах</string>
-    <string name="summary_arr_fixed_timing">Трактує екран з адаптивним оновленням як фіксовані Гц при вимкненому VRR, щоб рівномірність кадрів не збивалася. Залиште вимкненим, якщо без VRR рух не смикається.</string>
     <string name="tag_unused_adaptive_screen">Не використовується: цей екран сам задає оновлення</string>
     <string name="tag_unused_refresh">Не використовується при %1$d Гц цього екрана: це не в 2–4 рази більше за частоту кадрів</string>
     <string name="tag_unused_refresh_switched">Не використовується при %1$d Гц, на які трансляції перемикають цей екран: це не в 2–4 рази більше за частоту кадрів</string>
     <string name="tag_unused_with">Не використовується з %1$s</string>
-    <string name="tag_every_frame_with">Збереження кожного кадру не використовується з %1$s</string>
     <string name="scut_outdated_title">Ярлик застарів</string>
     <string name="scut_pc_gone">ПК цього ярлика більше немає серед ваших ПК. Додайте його знову зі списку ПК.</string>
     <string name="scut_pc_unpaired">Цей пристрій більше не сполучено з ПК цього ярлика. Сполучіть його знову зі списку ПК.</string>
@@ -607,7 +569,7 @@
     <string name="controller_studio_touchpad">Тачпад</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Курок %2$d%%</string>
     <string name="controller_studio_a11y_summary">Студія геймпада: розкладка %1$s, мертва зона стіка %2$d%%, мертва зона курків %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Прапорці низької затримки HEVC автоматично вимкнено для цього декодера, щоб запобігти зависанням. Змініть у Налаштування → Додатково.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Прапорці низької затримки HEVC автоматично вимкнено для цього декодера, щоб запобігти зависанням.</string>
     <string name="hub_sync_sheet_title">Синхронізовані профілі та перевизначення ПК</string>
     <string name="hub_sync_sheet_summary">Профілі, розкладки контролера та перевизначення, синхронізовані з цим ПК</string>
     <string name="hub_sync_revision">Синхронізовано з ПК (версія %1$d)</string>

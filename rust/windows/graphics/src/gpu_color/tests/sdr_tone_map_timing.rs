@@ -118,25 +118,15 @@ fn gpu_sdr_tone_map_timing() -> Result<()> {
                 arm[0] += time_compute(&queue, || {
                     compute.convert(&opened, crate::compute::format(image.pixel), None, &source)
                 })? / 2.;
-                for (index, pixel_passes) in [(1, false), (2, true)] {
-                    let mut graphics = Converter::new(&gpu, &config, shape)?;
-                    if pixel_passes {
-                        graphics.compute = None;
-                    } else {
-                        assert!(graphics.compute.is_some());
-                    }
-                    graphics.set_luminance([white, 1.]);
-                    let stats = time_conversion(&gpu, || {
-                        graphics.convert(&source)?;
-                        Ok(())
-                    })?;
-                    arm[index] += stats["gpu"]["p50_ms"].as_f64().context("no median")? / 2.;
-                }
+                let mut graphics = Converter::new(&gpu, &config, shape)?;
+                graphics.set_luminance([white, 1.]);
+                let stats = time_conversion(&gpu, || {
+                    graphics.convert(&source)?;
+                    Ok(())
+                })?;
+                arm[1] += stats["gpu"]["p50_ms"].as_f64().context("no median")? / 2.;
             }
-            for (index, path) in ["D3D12 compute", "D3D11 compute", "D3D11 pixel"]
-                .into_iter()
-                .enumerate()
-            {
+            for (index, path) in ["D3D12 compute", "D3D11 compute"].into_iter().enumerate() {
                 let [off, on] = [times[0][index], times[1][index]];
                 println!(
                     "| {content} | {width}x{height} | {} | {path} | {off:.3} | {on:.3} | {:+.3} |",

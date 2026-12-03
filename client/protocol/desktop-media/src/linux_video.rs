@@ -248,45 +248,6 @@ pub fn order_line(labels: &[&str], why: &str) -> String {
     format!("decoder order: {order} ({why})")
 }
 
-/// The `v4l2-m2m:` capability log line summarizing discovered V4L2 M2M hardware decode nodes.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-pub fn v4l2_m2m_line(devices: &[crate::stream::v4l2_m2m::V4l2M2mDevice]) -> String {
-    if devices.is_empty() {
-        return "v4l2-m2m: no hardware M2M decode nodes".to_owned();
-    }
-    let summary: Vec<String> = devices
-        .iter()
-        .map(|d| {
-            let hdr = d
-                .select_capture_format(true)
-                .map(|fmt| format!(" {}", fmt.label()))
-                .unwrap_or_default();
-            format!("{} ({}{hdr})", d.path, d.driver)
-        })
-        .collect();
-    format!("v4l2-m2m: {}", summary.join(", "))
-}
-
-/// The `wayland-direct:` diagnostic line describing whether child-subsurface DMA-BUF scanout is
-/// active or why the stream stays on Vulkan composition.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
-pub fn wayland_direct_line(
-    route: crate::stream::linux_dmabuf_direct::DirectRoute,
-    reason: Option<&str>,
-) -> String {
-    match (route, reason) {
-        (crate::stream::linux_dmabuf_direct::DirectRoute::WaylandSubsurface, _) => {
-            "wayland-direct: active on dedicated child wl_subsurface with explicit syncobj".to_owned()
-        }
-        (crate::stream::linux_dmabuf_direct::DirectRoute::VulkanComposited, Some(why)) => {
-            format!("wayland-direct: off ({why}); using Vulkan composited swapchain")
-        }
-        (crate::stream::linux_dmabuf_direct::DirectRoute::VulkanComposited, None) => {
-            "wayland-direct: off; using Vulkan composited swapchain".to_owned()
-        }
-    }
-}
-
 /// Logs `line` the first time it is said.
 #[cfg(target_os = "linux")]
 pub fn note(line: &str) {

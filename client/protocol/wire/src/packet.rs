@@ -2,7 +2,7 @@
 use crate::crypto;
 use anyhow::{Result, bail};
 
-const REPLAY_WINDOW: u32 = 4096;
+pub const REPLAY_WINDOW: u32 = 4096;
 /// Authenticate a message before recording its sequence. Moonlight numbers
 /// control messages with one counter across ENet channels, which are only
 /// ordered within themselves: a resent keyframe request can arrive after
@@ -47,7 +47,7 @@ impl ReplayWindow {
             } else {
                 // These slots held sequences one window older.
                 for skipped in 1..=distance {
-                    let (word, bit) = Self::slot(newest.wrapping_add(skipped));
+                    let (word, bit) = Self::slot(newest + skipped);
                     self.seen[word] &= !bit;
                 }
             }
@@ -65,6 +65,15 @@ impl ReplayWindow {
     }
 }
 
+/// Size of the encrypted control envelope header: type `0x0001`, length, sequence.
+pub const ENCRYPTED_HEADER_BYTES: usize = 8;
+/// Envelope type of an encrypted control message.
+pub const ENCRYPTED_HEADER_TYPE: u16 = 0x0001;
+/// Plaintext V2 header inside the encrypted control envelope: type and payload length.
+pub const INNER_HEADER_BYTES: usize = 4;
+/// Largest payload the 16-bit encrypted control envelope length can carry.
+pub const MAX_ENCRYPTED_PAYLOAD: usize = u16::MAX as usize - 4 - 16 - INNER_HEADER_BYTES;
+
 pub fn control_header(b: &[u8]) -> Result<(u16, &[u8])> {
     if b.len() < 2 {
         bail!("short control packet");
@@ -75,7 +84,7 @@ pub fn control_header(b: &[u8]) -> Result<(u16, &[u8])> {
 /// The control stream's AES-GCM IV and its length. Version 2 marks the
 /// direction (`H` from the host, `C` from the client) and carries the whole
 /// sequence; version 1 only its low byte, as in moonlight-common-c.
-fn control_iv(seq: u32, v2: bool, direction: u8) -> ([u8; 16], usize) {
+pub fn control_iv(seq: u32, v2: bool, direction: u8) -> ([u8; 16], usize) {
     let mut iv = [0; 16];
     if v2 {
         iv[..4].copy_from_slice(&seq.to_le_bytes());

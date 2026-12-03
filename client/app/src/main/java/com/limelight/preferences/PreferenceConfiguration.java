@@ -58,7 +58,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public int triggerDeadzonePercentage = DEFAULT_TRIGGER_DEADZONE;
     public int oscOpacity;
     // stretchVideo mirrors videoScaling == STRETCH for the renderers; change both with setVideoScaling.
-    public boolean stretchVideo, enableSops, playHostAudio, disableWarnings;
+    public boolean stretchVideo, playHostAudio, disableWarnings;
     public int videoScaling = VideoScaling.FIT, videoAlignment = VideoScaling.CENTER;
     public int streamOrientation = StreamOrientation.AUTO;
     public boolean enableMic;
@@ -92,9 +92,6 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean autoReconnect;
     /** Seconds a stream waits for a silent network; 0 is off (see NetworkGrace). */
     public int networkGraceSeconds;
-    /** Tell a Rubylight PC when the route to it is Wi-Fi or cellular. On unless switched off. */
-    public boolean tellHostWireless = true;
-    public boolean tellHostLinkSpeed = true;
     /** The video FEC asked for at launch from a PC that lets the client choose it; the PC's own by default. */
     public FecChoice fecChoice = FecChoice.HOST;
     /** "HDR format": what an HDR stream may ask for (list_hdr_format). */
@@ -105,7 +102,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public com.limelight.nvstream.AdaptiveQualityController.Mode adaptiveQualityMode =
             com.limelight.nvstream.AdaptiveQualityController.Mode.OFF;
     public int qualityMinShortEdge = 720, qualityMinFps = 30;
-    /** Whether device heat lowers the bitrate and resolution and drops PyroWave's forced clocks. */
+    /** Whether device heat lowers the bitrate and resolution. */
     public boolean thermalProtection;
     /** Lower bitrate's Lower it sooner, as the busy controller for a PC that takes no rate changes. */
     public boolean autoBitrate;
@@ -125,12 +122,10 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public volatile String overlayPosition = "top_left";
     /** Append this device's battery percentage and local clock time to the compact performance overlay. */
     public volatile boolean compactOverlayDeviceInfo;
-    public boolean enableLatencyToast;
-    public boolean experimentalPacked444;
+    /** Runtime flag: whether packed 4:4:4 fallback may be tried for this stream (mirrors enableYuv444 unless disabled on retry/negotiation). */
+    public boolean packed444;
     /** Shifts each picture by the camera turn the host has not drawn yet (docs/frame-warp.md). */
     public boolean frameWarp;
-    /** A tiny dot over the video changes colour every 100 ms (GameVideoOutput.updateCompositorHeartbeat). */
-    public boolean tvDisplayCompatibility;
     public boolean bindAllUsb;
     public boolean mouseEmulation;
     public boolean mouseEmulationFixedStep;
@@ -202,28 +197,15 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean gamepadTouchpadAsMouse;
     public boolean gamepadMotionSensorsFallbackToDevice;
     public boolean reportDeviceBattery;
-    public boolean codecLowLatency, vendorLowLatency, codecPerformance;
-    /** The HEVC low-latency mode is Off; reference-frame invalidation for HEVC goes with it. */
-    public boolean disableHevcLowLatency;
-    /** Auto or On while {@link #disableHevcLowLatency} is false; use {@link #hevcLowLatency()}. */
-    public int hevcLowLatencyMode;
     public boolean phonePerformanceHints;
-    public boolean gpuMaxClocks;
-    public boolean dropLateFrames, useTextureView, unbatchedInput, networkPriority;
-    public boolean displayQueueRecovery;
     public boolean fractionalVsync;
-    public boolean submitHint, coveringDecoderSize, codecDirect, receiveDecodePriority;
-    public boolean clientRoaming, roamingMetered, receiveCoalescing;
+    public boolean clientRoaming, roamingMetered;
     /** Jumbo video packets (Rubylight's MaxVideoPacket and x-rl-max-packet-size). Off by default. */
     public boolean jumboFrames;
-    public int decodeQueueFrames;
     /** Play over the internet: a punched path to a PC that offers it, after every direct path. */
     public boolean internetPlay;
     public boolean virtualDisplay, enableYuv444, vrr;
-    public boolean realVrr, gridHostFrameTimes;
-    public boolean hostFrameTimes;
     public boolean contentRateFrameRate;
-    public boolean arrFixedTiming;
     public int virtualDisplayScale;
     public int virtualDisplayDpi;
     /** RTX HDR and RTX Video enhancement for this PC's streams (rlRtxHdr, rlRtxVideo). */
@@ -320,10 +302,6 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
         return PreferenceResolution.pyroWaveBelowMinimumWarning(context, config);
     }
 
-    static int decodeQueueFrames(String stored) {
-        return PreferenceResolution.decodeQueueFrames(stored);
-    }
-
     static int mobileBitrateLimit(String stored) {
         return PreferenceResolution.mobileBitrateLimit(stored);
     }
@@ -338,11 +316,6 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
 
     static int layeredFramePacing(Context context, PreferenceConfiguration config, String layerPacing) {
         return PreferenceReader.layeredFramePacing(context, config, layerPacing);
-    }
-
-    /** Real VRR with adaptive refresh, else the switch for a fixed refresh; again after a layer sets VRR. */
-    void resolveHostFrameTimes() {
-        hostFrameTimes = vrr ? realVrr : gridHostFrameTimes;
     }
 
     /** The bitrate for this configuration's size, frame rate, and codec when nobody chose one. */
@@ -391,12 +364,12 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     }
 
     static boolean sharpColor(SharedPreferences prefs) {
-        return prefs.getBoolean(YUV444_PREF_STRING, false) || prefs.getBoolean(PACKED_444_PREF_STRING, false);
+        return prefs.getBoolean(YUV444_PREF_STRING, false);
     }
 
-    /** Writes Sharper colored text: On sets both switches, Off clears both. */
+    /** Writes Sharper colored text into {@code checkbox_yuv444}. */
     static void saveSharpColor(SharedPreferences.Editor editor, boolean automatic) {
-        editor.putBoolean(YUV444_PREF_STRING, automatic).putBoolean(PACKED_444_PREF_STRING, automatic);
+        editor.putBoolean(YUV444_PREF_STRING, automatic);
     }
 
     public static PreferenceConfiguration readPreferences(Context context, String hostUuid) {
@@ -511,64 +484,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
         PreferenceMigrations.migrateToNativeDefaults(context);
     }
 
-    // Auto, On or Off for the HEVC low-latency flags, as Moonlight V+'s "HEVC low-latency decoding"
-    // (qiin2333/moonlight-vplus, GPL-3.0). Off stays stored in the switch's key above, so saved
-    // values, profiles and the benchmark key keep their meaning; this key tells Auto from On.
-    /** The HEVC low-latency mode. */
-    public static int readHevcLowLatencyMode(SharedPreferences prefs) {
-        if (prefs.getBoolean(DISABLE_HEVC_LOW_LATENCY_PREF_STRING, false)) return HEVC_LOW_LATENCY_OFF;
-        return "on".equals(prefs.getString(HEVC_LOW_LATENCY_MODE_PREF_STRING, "auto")) ?
-                HEVC_LOW_LATENCY_ON : HEVC_LOW_LATENCY_AUTO;
-    }
-
-    /** The HEVC low-latency mode the decoder uses: Off whenever {@link #disableHevcLowLatency} says so. */
-    public int hevcLowLatency() {
-        return disableHevcLowLatency ? HEVC_LOW_LATENCY_OFF : hevcLowLatencyMode;
-    }
-
-    static void writeHevcLowLatencyMode(SharedPreferences.Editor editor, int mode) {
-        editor.putBoolean(DISABLE_HEVC_LOW_LATENCY_PREF_STRING, mode == HEVC_LOW_LATENCY_OFF)
-                .putString(HEVC_LOW_LATENCY_MODE_PREF_STRING, hevcLowLatencyModeValue(mode));
-    }
-
-    static String hevcLowLatencyModeValue(int mode) {
-        return mode == HEVC_LOW_LATENCY_ON ? "on" : mode == HEVC_LOW_LATENCY_OFF ? "off" : "auto";
-    }
-
-    static int lowLatencyDecodingCount(SharedPreferences prefs) {
-        int on = 0;
-        for (String key : LOW_LATENCY_DECODING_KEYS) {
-            if (prefs.getBoolean(key, true)) on++;
-        }
-        return on;
-    }
-
-    static void setLowLatencyDecoding(SharedPreferences prefs, boolean enabled) {
-        SharedPreferences.Editor editor = prefs.edit();
-        for (String key : LOW_LATENCY_DECODING_KEYS) {
-            editor.putBoolean(key, enabled);
-        }
-        editor.apply();
-    }
-
     static boolean migrateAutoReconnectDefault(SharedPreferences prefs) {
         return PreferenceMigrations.migrateAutoReconnectDefault(prefs);
-    }
-
-    static boolean migrateReceiveDecodePriorityDefault(SharedPreferences prefs) {
-        return PreferenceMigrations.migrateReceiveDecodePriorityDefault(prefs);
-    }
-
-    static boolean migrateSubmitHintDefault(SharedPreferences prefs) {
-        return PreferenceMigrations.migrateSubmitHintDefault(prefs);
-    }
-
-    static void retireEngineChoice(SharedPreferences prefs) {
-        PreferenceMigrations.retireEngineChoice(prefs);
-    }
-
-    static boolean migrateCodecLowLatencyCorruption(SharedPreferences prefs) {
-        return PreferenceMigrations.migrateCodecLowLatencyCorruption(prefs);
     }
 
     public String resolutionSource() {

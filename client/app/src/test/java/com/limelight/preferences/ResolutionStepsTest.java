@@ -54,9 +54,6 @@ public class ResolutionStepsTest {
 
     @Test
     public void aSavedSizeStillReadsAsItsStep() {
-        // A step is stored as WxH and named back by the policy; any other size is a plain fixed or custom one.
-        assertEquals(67, NightjarUiPolicyJni.resolutionStepOf(1920, 1080, 1280, 720));
-        assertEquals(0, NightjarUiPolicyJni.resolutionStepOf(1920, 1080, 1600, 900));
         assertEquals(1440, PreferenceConfiguration.getWidthFromResolutionString("1440x810"));
         assertEquals(810, PreferenceConfiguration.getHeightFromResolutionString("1440x810"));
     }

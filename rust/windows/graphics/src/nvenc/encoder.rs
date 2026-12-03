@@ -220,19 +220,15 @@ impl Encoder {
             rtx_pool: format_444_rtx::RtxPoolTransition::default(),
             output_event: OutputEvent::Off,
         };
-        if options.nvenc_output_event() {
-            if encoder.session.d3d12.is_some() {
-                match crate::timing::Signal::new() {
-                    Ok(event) => encoder.output_event = OutputEvent::D3d12(event),
-                    Err(error) => {
-                        tracing::warn!(
-                            "NVENC output event unavailable ({error:#}); polling for output"
-                        )
-                    }
+        if encoder.session.d3d12.is_some() {
+            match crate::timing::Signal::new() {
+                Ok(event) => encoder.output_event = OutputEvent::D3d12(event),
+                Err(error) => {
+                    tracing::warn!("NVENC output event unavailable ({error:#}); polling for output")
                 }
-            } else if encoder.session.initialize.enableEncodeAsync != 0 {
-                encoder.output_event = OutputEvent::Async;
             }
+        } else if encoder.session.initialize.enableEncodeAsync != 0 {
+            encoder.output_event = OutputEvent::Async;
         }
         if let Some(warning) = api_warning {
             // The older API drops HDR10 metadata or split encoding; say so

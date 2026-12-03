@@ -214,7 +214,9 @@ float4 pixel(float4 position : SV_Position) : SV_Target {
                         let c = &gpu.context;
                         c.UpdateSubresource(&constants, 0, None, values.as_ptr().cast(), 0, 0);
                         c.IASetInputLayout(None);
-                        c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                        c.IASetPrimitiveTopology(
+                            windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+                        );
                         c.VSSetShader(&vertex, None);
                         c.PSSetShader(&pixel, None);
                         c.PSSetConstantBuffers(0, Some(&[Some(constants.clone())]));

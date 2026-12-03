@@ -359,7 +359,7 @@ async fn nightjar_chooses_the_video_fec() -> Result<()> {
     let (launch, session, stream, _) = stream_with(&h, &client, None).await?;
     assert!(!launch.options.contains_key("rlFecPercentage"));
     assert!(session.client_fec.lock().unwrap().is_none());
-    assert_eq!(session.adaptive_fec.lock().unwrap().ceiling(), 20);
+    assert_eq!(session.fec_ceiling(), 20);
     stream.stop();
     until("sessions released", LOADED, || {
         h.h.sessions.lock().unwrap().idle()

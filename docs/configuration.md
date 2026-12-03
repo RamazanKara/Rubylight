@@ -1197,7 +1197,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Streamed display: Virtual display scaling | `dd_virtual_display_scale` | `0` (Keep) | Windows text and app scaling for virtual displays. Client display scaling requests take priority (set Nightjar to "PC's own" to use this). |
 | Streamed display: Physical monitor action | `dd_configuration_option` | `verify_only` (Verify monitor is on) | Controls how Rubylight adjusts physical monitors when streaming one directly. Changes revert when the stream ends. |
 | Streamed display: Force virtual display | `dd_activate_virtual_display` | `false` | Always create a virtual display even if Virtual display is turned off globally, per device, or per app. |
-| Streamed display: In-driver virtual display encoding | `vdd_in_driver_encode` | `true` | Encode virtual display streams directly inside the display driver for lower latency and higher refresh rates. |
 | Streamed display: Display rotation | `dd_rotation_option` | `disabled` (Keep current) | Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming. |
 | Streamed display: Fixed rotation angle | `dd_manual_rotation` | `0` (0°) | Clockwise rotation angle applied to the streamed display when Display rotation is set to Choose below. |
 | **Resolution and refresh rate: Display resolution** | `dd_resolution_option` | `auto` (Match device) | Match device switches the streamed display to the client's requested resolution and restores it afterward. |
@@ -1226,7 +1225,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Bitrate and network: Packet pacing | `packet_pacing` | `auto` | Controls how evenly video packets are spaced on the network. Set a fixed Kbps limit only for networks that drop traffic bursts. |
 | Bitrate and network: Adaptive bitrate | `bitrate_adaptation` | `on` | Automatically lowers bitrate on congestion and restores it when stable: `off`, `on` (packet loss), or `delay` (packet loss + rising latency). See [Adaptive bitrate](#adaptive-bitrate). |
 | Frame limiter: Limit FPS on physical monitors | `frame_limiter_enable` | `false` | Also cap game FPS to the stream rate when streaming physical monitors for smoother pacing. Virtual displays are already capped automatically. |
-| Frame limiter: Frame limiter | `frame_limiter_provider` | `auto` (Automatic (RTSS)) | Caps game FPS using RivaTuner Statistics Server (RTSS) for smooth pacing. Choose None to disable all automatic frame limiting. |
 | Frame limiter: Custom FPS cap | `frame_limiter_fps_limit` | `0` fps | Fixed FPS limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94). |
 | Frame limiter: Virtual display refresh rate | `virtual_display_refresh` | `legacy` (2× stream rate) | Refresh rate for virtual displays (default 2x stream rate; 480 Hz or 1000 Hz smooths capped games). Off disables automatic FPS capping. |
 | Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF or NVIDIA NVENC). |
@@ -1240,64 +1238,28 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Capture: Capture target | `capture_window` | `display` (Entire display) | Stream the whole display, only the launched app's window, or the window while focused and the display in the background (`window_focus`). See [The app's window in place of a display](#the-apps-window-in-place-of-a-display). |
 | Capture: Window capture area | `capture_window_frame` | `full` (Full window) | Capture the full window including borders, or only the inner client content. |
 | Capture: When app window closes | `capture_window_closed` | `display` (Show display) | Action when a captured app window closes for more than 5 seconds. The stream always ends when the process exits. |
-| Capture: Capture method | `capture` | `auto` (Automatic) | Automatic uses direct driver push on virtual displays and WGC on physical monitors (falling back to Desktop Duplication on stalled exclusive fullscreen). Constant rate (`wgcc`) encodes on every stream tick. AMD Direct Capture (`amd`) reads Radeon output directly. |
+| Capture: Capture method | `capture` | `auto` (Automatic) | Automatic uses direct driver push on virtual displays and WGC on physical monitors (falling back to Desktop Duplication on stalled exclusive fullscreen). AMD Direct Capture (`amd`) reads Radeon output directly. |
 | Capture: Target executable | `capture_window_exe` | empty | Restrict window capture to a specific executable name (such as game.exe). Leave empty to match any window launched by the app. |
 | Capture: Window title filter | `capture_window_title` | empty | Restrict window capture to windows whose title contains this text (case-insensitive). Leave empty to match any title. |
 | After a stream: On device disconnect | `dd_disconnect_behavior` | `restore` | Restore displays after the delay (`restore`) or keep the stream display active while paused (`keep_while_paused`). |
 | After a stream: Paused display timeout | `dd_paused_virtual_display_timeout_secs` | `7200` s | Seconds to keep a disconnected virtual display active while paused (0 keeps until app exits). |
 | After a stream: Keep monitors off while paused | `dd_hold_layout_while_paused` | `false` | With Exclusive layout, keep physical monitors off while a device is disconnected until reconnect or timeout. |
 | After a stream: Display restore delay | `dd_config_revert_delay` | `3000` ms | Wait time after disconnect before restoring your monitors, allowing quick reconnects without screen flicker. |
-| After a stream: Always restore saved layout | `dd_always_restore_from_golden` | `false` | Always restore the monitor layout saved under **Advanced → Troubleshoot** after each stream. |
 | After a stream: Excluded displays | `dd_snapshot_exclude_devices` | none | JSON list of display device IDs skipped when restoring the saved layout. |
 | After a stream: Emergency restore hotkey | `dd_snapshot_restore_hotkey` | empty | Key (F1-F24, letter, or digit) that ends all streams and restores your monitors if displays ever get stuck. |
 | After a stream: Restore hotkey modifiers | `dd_snapshot_restore_hotkey_modifiers` | `ctrl+alt+shift` | Modifier keys held with the emergency restore hotkey (ctrl, alt, shift, win joined with +). Set to none for a single-key trigger. |
 | Remote monitors: Mute remote monitors | `remote_monitor_mute_audio` | `false` | Send video and input without audio when a device connects as an extra remote monitor. |
 | Remote monitors: Remove remote monitor | `remove_remote_monitor` | `never` | Choose when to remove a remote monitor from Windows: never, when the stream ends, or immediately on disconnect. |
-| Codecs: HEVC (H.265) codec | `hevc_mode` | `0` (Automatic) | Control whether clients can stream with HEVC and HDR over HEVC. Automatic advertises what your GPU supports. |
-| Codecs: AV1 codec | `av1_mode` | `0` (Automatic) | Control whether clients can stream with AV1 and HDR over AV1. Automatic advertises what your GPU supports. |
+| Codecs: HEVC (H.265) codec | `hevc_mode` | `0` (Enabled) | Allow clients to stream with HEVC (H.265) and HDR over HEVC when your GPU supports them. |
+| Codecs: AV1 codec | `av1_mode` | `0` (Enabled) | Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them. |
 | Frame pacing: Frame pacing | `frame_pacing` | `arrival` (On arrival (lowest latency)) | On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay. |
 | Frame pacing: Display phase lock | `phase_lock` | `true` | Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable. |
 | Frame pacing: Static screen refresh rate | `minimum_fps_target` | `20` fps | How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops. |
 | Frame pacing: Lock to launch frame rate | `limit_framerate` | `false` | Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work. |
-| AMD AMF: Encoding profile | `amd_usage` | `ultralowlatency` (Ultra low latency) | Base AMD AMF profile. Ultra low latency is recommended; other profiles queue frames at 4K and add noticeable delay. |
 | AMD AMF: Quality preset | `amd_quality` | `speed` (Speed) | Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1. |
-| AMD AMF: Rate control | `amd_rc` | `vbr_latency` (Latency-constrained VBR) | How AMF enforces the bitrate. Latency-constrained VBR is recommended; unsupported modes fail the stream and quality modes add delay. |
-| AMD AMF: Peak bitrate multiplier | `amd_peak_bitrate_ratio` | `0` (Driver default) | Maximum bitrate bursts allowed as a multiple of the target bitrate. Does not cap single recovery keyframes. |
-| AMD AMF: Rate-control buffer (VBV) | `amd_vbv_buffer_frames` | `0` (Driver default) | Encoder buffer size in frames. Smaller buffers reduce traffic bursts at the cost of picture quality. |
-| AMD AMF: Max frame size | `amd_max_frame_size` | `auto` (Automatic (follow network)) | Caps single-frame size (including recovery keyframes) to fit error correction. Tight caps reduce quality; Driver default allows huge spikes. |
-| AMD AMF: Quality VBR target | `amd_qvbr_quality_level` | `0` | Target quality level for Quality VBR from 1 (lowest) to 51 (highest). Set to 0 for driver default. |
-| AMD AMF: Pre-analysis | `amd_preanalysis` | `false` | Inspects frames before encoding to improve bitrate allocation. Adds ~20 ms of latency on 4K SDR streams and is disabled in HDR. |
-| AMD AMF: Adaptive quantization (VBAQ) | `amd_vbaq` | empty (Default (HEVC/AV1 on, H.264 off)) | Gives smooth areas more bits to reduce blocking. Default enables it for HEVC/AV1 and disables it for H.264. |
-| AMD AMF: Strict buffer limits (HRD) | `amd_enforce_hrd` | `false` | Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs. |
-| AMD AMF: H.264 entropy coding | `amd_coder` | `auto` (Driver default) | H.264 only. CABAC gives better quality; CAVLC is easier for very old devices to decode. |
-| AMD AMF: Long-term reference frames | `amd_ltr_frames` | `4` frames | Number of reference frames kept so packet loss recovers with a small frame instead of a full keyframe. Set to 0 only if a decoder freezes. |
-| AMD AMF: High-motion quality boost | `amd_high_motion_quality_boost` | `auto` (Driver default) | Asks the AMD driver to improve detail during fast motion where supported. |
-| AMD AMF: SmartAccess Video | `amd_smart_access_video` | `auto` (Driver default) | Share encoding across AMD integrated and discrete GPUs where supported. Set to Off if troubleshooting driver freezes. |
-| AMD AMF: Split-frame encoding | `amd_split_frame` | `auto` (Automatic) | Split HEVC and AV1 frames across dual encoder engines on supported AMD GPUs. |
-| AMD AMF: Hardware color conversion (VPE) | `amd_vpe` | `false` (Off) | Use AMD AMF's hardware video converter instead of shaders for YUV 4:2:0 color conversion and scaling. |
-| AMD AMF: AV1 latency mode | `amd_av1_latency_mode` | `auto` (Driver default) | Balances AV1 encode speed against GPU power use. Driver default already selects lowest latency with the default profile. |
-| AMD AMF: AV1 screen content tools | `amd_av1_screen_content` | `auto` (Driver default) | AV1 only. Enables coding tools designed to sharpen desktop text and UI elements. |
-| AMD AMF: AV1 tiles | `amd_av1_tiles` | `0` (Automatic) | Number of parallel tiles per AV1 frame. Automatic follows the client's request up to 4; forcing an unsupported count fails the stream. |
 | NVIDIA NVENC: Quality preset | `nvenc_preset` | `1` (P1 (fastest)) | Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest. |
-| NVIDIA NVENC: Rate control | `nvenc_rate_control` | `cbr` (Constant bitrate) | Constant bitrate (CBR) keeps network traffic steady. Variable bitrate (VBR) lets complex scenes burst higher, which can drop packets on weak links. |
-| NVIDIA NVENC: VBR target quality | `nvenc_target_quality` | `0` | Target quality for Variable bitrate (lower is sharper and uses more bandwidth). Set to 0 for automatic. |
-| NVIDIA NVENC: Peak bitrate multiplier | `nvenc_peak_bitrate_ratio` | `1.5` (1.5× stream bitrate) | Maximum bitrate burst allowed in Variable bitrate mode. Higher values improve busy scenes but create larger network bursts. |
-| NVIDIA NVENC: Multi-pass encoding | `nvenc_twopass` | `quarter_res` (Quarter resolution) | Runs a quick analysis pass to smooth bitrate and prevent spikes. Quarter resolution is recommended; Off can cause packet loss. |
-| NVIDIA NVENC: Spatial adaptive quantization | `nvenc_spatial_aq` | `true` | Gives flat areas more bits to reduce visible blocking with no latency penalty. Recommended for game streaming. |
-| NVIDIA NVENC: Temporal adaptive quantization | `nvenc_temporal_aq` | `false` | Allocates extra bits to parts of the picture that stay static across frames. Unsupported GPUs ignore it with a warning. |
-| NVIDIA NVENC: Split-frame encoding | `nvenc_split_encode` | `auto` (Automatic) | Splits HEVC and AV1 frames across multiple NVENC engines for higher speed. Turn off or use Driver decides if seams appear at low bitrates. |
-| NVIDIA NVENC: Frame size headroom (%) | `nvenc_vbv_increase` | `0` % | Allows single frames to exceed the average bitrate budget by this percentage. Improves busy scenes but can cause packet loss on weaker networks. |
-| NVIDIA NVENC: Weighted prediction | `nvenc_weighted_prediction` | `false` | Improves quality during fades and lighting transitions. Disables HEVC split-frame encoding and requires GPU compute color conversion off. |
-| NVIDIA NVENC: Use CAVLC for H.264 | `nvenc_h264_cavlc` | `false` | Use simpler CAVLC entropy coding instead of CABAC for H.264 (requires ~10% more bitrate for equal quality). |
-| NVIDIA NVENC: Insert filler data | `nvenc_insert_filler_data` | `false` | Pads simple frames with dummy data to maintain a strict constant bitrate. Wastes bandwidth; leave off unless required by your network. |
-| NVIDIA NVENC: H.264 minimum QP | `nvenc_min_qp_h264` | `0` (off) | Minimum quantization parameter for H.264 (0-51; 0 disables). |
-| NVIDIA NVENC: HEVC minimum QP | `nvenc_min_qp_hevc` | `0` (off) | Minimum quantization parameter for HEVC (0-51; 0 disables). |
-| NVIDIA NVENC: AV1 minimum QP | `nvenc_min_qp_av1` | `0` (off) | Minimum quantization parameter for AV1 (0-255; 0 disables). |
-| NVIDIA NVENC: Maximum GPU clocks while streaming | `nvenc_latency_over_power` | `true` | Sets NVIDIA power management to Prefer maximum performance for Rubylight so encoding stays fast even in light games or desktop use. |
-| Mode substitutions: Mode substitutions (JSON) | `dd_mode_remapping` | `{"mixed": [], "resolution_only": [], "refresh_rate_only": []}` | Remap requested resolution and FPS to custom display modes before applying. |
 | RTSS: RTSS install folder | `rtss_install_path` | empty | Folder where RivaTuner Statistics Server (RTSS) is installed. Leave empty to auto-detect in Program Files. |
-| RTSS: RTSS sync mode | `rtss_frame_limit_type` | `async` (Asynchronous) | RTSS frame-limiting timing mode (virtual displays choose their own unless overridden). |
-| RTSS: Apply RTSS mode to virtual displays | `rtss_allow_virtual_display_override` | `false` | Use your chosen RTSS sync mode on virtual displays instead of the automatic mode. |
+| RTSS: RTSS sync mode | `rtss_frame_limit_type` | `async` (Asynchronous) | RTSS frame-limiting timing mode (virtual displays choose their own automatically). |
 
 ### Sound & controls
 
@@ -1343,10 +1305,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Controllers: Use DualSense for touchpads | `touchpad_as_ds4` | `true` | With Automatic controller type, emulate a DualSense when a touchpad is present so games can read it. Turn off for Xbox-only games. |
 | Controllers: Motion server port | `dsu_server_port` | `26760` | UDP port for the DSU motion server (1024-65535). Requires a restart. |
 | Controllers: Allow LAN access to motion server | `dsu_server_lan` | `false` | Warning: unauthenticated. Allows emulators on other PCs on your local network to read controller input over DSU. |
-| Controllers: Audio haptics curve | `audio_haptics_curve` | `linear` (Linear) | Linear matches volume directly, Soft boosts quiet bass, and Punchy emphasizes strong impacts. |
-| Controllers: Audio haptics noise gate | `audio_haptics_gate` | `-50` dBFS | Minimum bass level (dBFS) needed to trigger haptics. Raise this if background music causes constant humming. |
-| Controllers: DualSense haptics gain | `dualsense_haptics_gain` | `1`× | Strength multiplier (0-4) for native DualSense waveform haptics over USB/IP. Standard rumble and adaptive triggers are unchanged. |
-| Controllers: Hold Back for Guide | `back_button_timeout` | `-1` ms | Hold the Back/Select button for this long to trigger the Guide/Home button. Set to -1 to disable. |
 | Couch menu: Couch menu | `couch_menu` | `true` | On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game. |
 | Couch menu: Couch menu triggers | `couch_menu_open_with` | `controller,keyboard,touch` | Enabled input methods for opening the couch menu (controller, keyboard, touch). |
 | Couch menu: Controller shortcut | `couch_menu_controller_chord` | `l3+r3` | Controller buttons held together to open the couch menu, joined with `+` (default `l3+r3`). |
@@ -1389,7 +1347,6 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Playnite: Excluded categories | `playnite_exclude_categories` | none | JSON list of Playnite category names to exclude from sync. |
 | Playnite: Excluded library plugins | `playnite_exclude_plugins` | none | JSON list of Playnite library plugin IDs to exclude from sync. |
 | Playnite: Replace older recent games | `playnite_autosync_require_replacement` | `true` | Keep the recent-games list at a fixed size by removing older synced games when new ones are added. |
-| Playnite: Post-exit wait | `playnite_exit_wait_secs` | `15` s | Seconds to keep streaming the desktop after a Playnite game closes before ending the stream. Raise if games restart through a launcher. |
 | Game folders: Game folders | `library_local_folders` | none | Folders containing one game per subfolder (such as D:\Games) for games not managed by a launcher. |
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
@@ -1398,12 +1355,9 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Play together: Guest join behavior | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
 | Play together: Default guest permissions | `guest_permission` | `controller` (Controller only) | Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows. |
 | Lossless Scaling: Lossless Scaling path | `lossless_scaling_path` | empty | Path to LosslessScaling.exe or its install folder. Leave empty to auto-detect in Steam and standard locations. |
-| Lossless Scaling: Use Lossless Scaling auto-scale | `lossless_scaling_legacy_auto_detect` | `false` | Let Lossless Scaling trigger automatically instead of Rubylight sending its shortcut key. Try this if scaling fails to activate. |
 | Commands around every app: Global prep commands | `global_prep_cmd` | none | Commands run before any app starts (do) and after it exits (undo). If a do command fails, the app will not launch. |
 | Commands around every app: Global pause/resume commands | `global_state_cmd` | none | Commands run whenever any stream resumes (do) or pauses (undo), before the app's own state commands. |
 | Commands from devices: Quick PC commands | `server_cmd` | none | Custom commands devices with PC commands permission can run from their stream menu ([stream menu commands](#stream-menu-commands)). |
-| Playnite launch focus: Focus confirmation checks | `playnite_focus_attempts` | `3` | Number of 1-second checks to keep bringing a launched Playnite game to the foreground over launchers. Set to 0 to disable. |
-| Playnite launch focus: Focus check timeout | `playnite_focus_timeout_secs` | `15` s | Maximum seconds to keep refocusing a launching Playnite game. Raise for slow-starting games; set to 0 to disable. |
 
 Earlier releases kept these five options once for each launcher, under `<launcher>_auto_sync`, `<launcher>_autosync_remove_uninstalled`, `<launcher>_sync_all_installed`, `<launcher>_recent_games` and `<launcher>_recent_max_age_days` (`steam`, `epic`, `battlenet`, `microsoft`, `ea`, `ubisoft`, `gog`, `library_local` and `playnite`). Rubylight folds them into the shared settings when it loads a configuration: the shared value is the one every launcher agreed on, and a launcher whose value differed keeps its own key, which the sync still reads in place of the shared value. Saving a different value for a shared setting applies it to every launcher again.
 
@@ -1467,37 +1421,6 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Console: Remembered sign-in duration | `remember_me_refresh_token_ttl_seconds` | `604800` s | How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs. |
 | Logging: Log level | `min_log_level` | `info` (Information) | Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues. |
 | Logging: Log file path | `log_path` | `logs/butterpollo.log` | File path for the Rubylight log. Relative paths are stored inside the configuration folder. |
-| Compatibility: Legacy app ordering | `legacy_ordering` | `false` | Adds invisible characters to app names so older Moonlight clients keep custom ordering. Can break scripts that match app names. |
-| Compatibility: Integer FPS for commands | `envvar_compatibility_mode` | `false` | Pass SUNSHINE_CLIENT_FPS as a whole number (such as 60 instead of 59.940) for scripts that do not accept decimals. |
-
-#### Debug switches
-
-On for everyone, or for troubleshooting only. Turning one off is rarely needed.
-
-| Setting | Key | Default | What it does |
-| --- | --- | --- | --- |
-| Picture › HDR: Dolby Vision | `hdr_dolby_vision` | `true` | Offer Dolby Vision to compatible clients: profile 8.1 (8.4 with HLG) on HEVC HDR and profile 10.1 on AV1 HDR streams. |
-| Picture › HDR: HLG HDR | `hdr_hlg` | `true` | Offer Hybrid Log-Gamma (HLG) HDR to compatible clients on HEVC, AV1, and PyroWave streams. Other clients use HDR10. |
-| Picture › Codecs: 4:4:4 full color | `packed_444` | `true` | Allow Nightjar clients to request 4:4:4 full-resolution color over HEVC or AV1 for sharper colored text. Only activates when the client asks. |
-| Picture › Codecs: PyroWave codec | `pyrowave` | `true` | Allow compatible clients to request PyroWave, an ultra-low-latency GPU codec that requires high bandwidth and fast wired Ethernet. |
-| Picture › Bitrate and network: Pace packets after loss | `keyframe_loss_pacing` | `true` | Automatically space packets more evenly for the rest of the stream after a lost keyframe or repeated packet loss, without lowering bitrate. |
-| Picture › Frame pacing: Steady grid timing | `wgc_pacing_smoothing` | `true` | Keep Fixed grid pacing on a consistent clock so one late frame does not delay subsequent frames. |
-| Picture › Frame pacing: Dynamic resolution and FPS | `stream_reconfigure` | `true` | Allow compatible clients to change stream resolution or frame rate mid-stream without reconnecting (such as unfolding a phone). |
-| Picture › Frame pacing: Frame Warp | `frame_warp` | `true` | Allow Nightjar clients to use Frame Warp for instant camera-turn response. See [Frame Warp](frame-warp.md). |
-| Picture › Capture troubleshooting: GPU fence transport | `idd_push_fence_ring` | `true` | Troubleshooting: synchronization method for Rubylight's virtual display driver. Turn off only when diagnosing virtual display glitches. |
-| Picture › Capture troubleshooting: Zero-copy GPU encoding | `wgc_direct_encoder_input` | `true` | Troubleshooting: hand captured frames directly to the encoder in GPU memory. Turning off copies frames through RAM, adding latency and CPU load. |
-| Picture › Capture troubleshooting: GPU compute color conversion | `gpu_compute_conversion` | `true` | Troubleshooting: run frame copy and color conversion on the GPU compute queue so encoding does not stall behind games. |
-| Picture › NVIDIA NVENC: Frame time guard | `nvenc_frame_budget_guard` | `true` | Automatically drops to a faster NVENC preset if the selected preset cannot keep up with the stream resolution and FPS. |
-| Picture › NVIDIA NVENC: Realtime GPU priority (HAGS) | `nvenc_realtime_hags` | `true` | Run encoding at realtime GPU priority when Hardware-Accelerated GPU Scheduling is enabled so heavy games do not starve NVENC. |
-| Sound & controls › Sound: Audio passthrough (PCM / Dolby) | `audio_passthrough` | `true` | Allow clients to request uncompressed PCM, Dolby Digital, or Dolby Digital Plus instead of Opus for TVs and AV receivers. |
-| Sound & controls › Sound: 7.1.4 surround audio | `audio_surround_714` | `true` | Allow clients to request 7.1.4 surround audio with height channels. Height channels stay silent unless your playback device supports them. |
-| Network › Streams: Seamless network roaming | `client_roaming` | `true` | Keep a stream alive when a client switches networks (for example, Wi-Fi to mobile data) without reconnecting. |
-| Network › Streams: Bandwidth test | `bandwidth_probe` | `true` | Allow paired devices to run a brief download test to estimate network speed before choosing a bitrate. |
-| Network › Pairing: QR code pairing | `qr_pairing` | `true` | Always on (listed under Debug switches). Displays a 3-minute one-time QR code on Home and Devices for Nightjar pairing. |
-| Picture › Capture troubleshooting: Capture poll interval | `capture_poll_interval_us` | `500` µs | Troubleshooting: wait time in microseconds between capture checks when idle. Lower values use more CPU; default is 500 µs. |
-| Picture › Capture troubleshooting: Predictive capture polling | `capture_predictive_poll` | `false` | Troubleshooting for Desktop Duplication: polls more frequently just before the next frame is due. Leave off unless testing. |
-| Picture › Capture troubleshooting: Sync capture to encode | `wgc_slot_aligned_publish` | `false` | With Windows Graphics Capture, waits until right before encoding to grab the newest frame. Helpful when monitor Hz is much higher than stream FPS. |
-| Picture › Bitrate and network: Packet burst limit | `video_max_batch_size_kb` | `64` (64 KiB) | Troubleshooting: maximum video packet burst sent at once. Smaller bursts can help sensitive Wi-Fi routers at higher CPU cost. |
 <!-- END GENERATED SETTINGS -->
 
 ## Further reference

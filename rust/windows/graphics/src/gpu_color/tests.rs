@@ -410,7 +410,6 @@ fn compute_conversion_matches_the_graphics_converter() -> Result<()> {
                     ..Default::default()
                 };
                 let mut graphics = Converter::new(&gpu, &config, (96, 40, image.pixel))?;
-                graphics.compute = None;
                 graphics.set_luminance([100., 1.]);
                 let expected = readback(&gpu, graphics.convert(image)?.as_ref())?;
                 let mut converter =

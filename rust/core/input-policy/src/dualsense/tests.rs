@@ -209,12 +209,10 @@ fn the_haptics_gain_accepts_zero_to_four_and_reports_others() {
         assert_eq!(parse_haptics_gain(refused), None, "{refused}");
         assert!(check_haptics_gain(refused).is_err(), "{refused}");
     }
-    // A hand-edited value the console would refuse leaves the game's strength.
-    let config = butterpollo_config::config::Config::parse("dualsense_haptics_gain = 9\n").unwrap();
-    assert_eq!(haptics_gain(&config), HAPTICS_GAIN_DEFAULT);
+    // Retired setting is dropped from Config so haptics_gain stays at the default.
     let config =
         butterpollo_config::config::Config::parse("dualsense_haptics_gain = 2.5\n").unwrap();
-    assert_eq!(haptics_gain(&config), 250);
+    assert_eq!(haptics_gain(&config), HAPTICS_GAIN_DEFAULT);
 }
 
 #[test]

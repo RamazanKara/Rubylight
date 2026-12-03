@@ -73,17 +73,6 @@ pub(super) fn early_summary(early_frames: u64, fallbacks: u64, chunk_us: u64, ch
         {chunks_dropped} chunks dropped, {:.1} ms of decoding done while frames arrived", chunk_us as f64 / 1000.0)
 }
 
-/// The beam race in one line (overlay and session end): frames decoded in slices as they arrived,
-/// the slice decodes made, and the frames that were not in row order and decoded whole. A host
-/// that never sends row order says so instead of showing zeros.
-pub(super) fn race_line(frames: u64, slices: u64, unordered: u64) -> String {
-    let mut line = format!("{frames} frames in {slices} slices, {unordered} not in row order");
-    if frames == 0 && unordered > 0 {
-        line.push_str(" (the host is not sending the row order)");
-    }
-    line
-}
-
 /// Whether a stream runs the display check for VRR: every VRR stream (`vrr`: the setting is on and
 /// the swap chain tears) that presents with tearing and would pace otherwise without VRR
 /// (`fallback`), unless `NIGHTJAR_VRR_CHECK` (`forced`) says off. The VRR setting is on by default,
@@ -100,12 +89,10 @@ pub(super) fn checks_display_for_present_mode(vrr: bool, pacing: PacingMode, pac
 }
 
 /// Whether the stream reads the scan line around its presents, and the topic of its log lines:
-/// for the beam race, for the VRR display check, for `NIGHTJAR_VRR_SYNC=scan`, which waits on
-/// the beam, and for the repeats of a VRR stream (`lfc`). None for every other stream.
-pub(super) fn display_probe(beam_race: bool, vrr: &present::VrrPacing) -> Option<&'static str> {
-    if beam_race {
-        Some("beam race")
-    } else if vrr.check || vrr.present_check || matches!(vrr.sync, present::VrrSync::Scan | present::VrrSync::Blank) || vrr.lfc {
+/// for the VRR display check, for `NIGHTJAR_VRR_SYNC=scan`, which waits on the beam, and for the
+/// repeats of a VRR stream (`lfc`). None for every other stream.
+pub(super) fn display_probe(vrr: &present::VrrPacing) -> Option<&'static str> {
+    if vrr.check || vrr.present_check || matches!(vrr.sync, present::VrrSync::Scan | present::VrrSync::Blank) || vrr.lfc {
         Some("display check")
     } else {
         None
@@ -162,21 +149,6 @@ pub(super) fn hardware_answer(result: &Result<HardwareMetrics, HostApiError>) ->
 }
 
 impl Streaming {
-    /// The overlay's value for the raced presenter: what it did, and why it did not when it did not.
-    pub(super) fn raced_line(&self) -> String {
-        let totals = self.racer.totals;
-        match self.pacer.mode {
-            PacingMode::BeamRace => {
-                let mut line = format!("{} raced, {} whole, {} late slices in {} frames", totals.raced, totals.whole, totals.late_slices, totals.late_frames);
-                if totals.abandoned > 0 { line.push_str(&format!(", {} never finished", totals.abandoned)); }
-                if let Some(skip) = totals.last_skip { line.push_str(&format!("; last whole: {}", skip.label())); }
-                line
-            }
-            _ if self.race_probe.as_ref().is_some_and(|probe| probe.racing().is_some()) => format!("off, pacing is {}", self.pacer.mode.label()),
-            _ => "off until the display check passes".into(),
-        }
-    }
-
     /// Recomputes the overlay text once a second. Returns whether it changed.
     pub fn update_overlay(&mut self) -> bool {
         let started = *self.window.started.get_or_insert_with(Instant::now);
@@ -289,19 +261,6 @@ impl Streaming {
             let early = (c.early_frames.load(Ordering::Relaxed), c.early_fallbacks.load(Ordering::Relaxed));
             let last_early = std::mem::replace(&mut self.last_early, early);
             lines.push(("Early decode".into(), early_line(early, last_early, secs)));
-        }
-        if let Some(reason) = self.facts.beam_race_off {
-            lines.push(("Beam race".into(), reason.into()));
-        }
-        if let (true, Some(probe)) = (self.facts.beam_race, &self.race_probe) {
-            lines.push(("Beam race".into(), probe.line()));
-        }
-        if self.facts.beam_race {
-            lines.push(("Race slices".into(), race_line(c.race_frames.load(Ordering::Relaxed), c.race_slices.load(Ordering::Relaxed),
-                c.race_unordered.load(Ordering::Relaxed))));
-        }
-        if self.facts.beam_race {
-            lines.push(("Raced presenter".into(), self.raced_line()));
         }
         lines.push((
             "Render".into(),

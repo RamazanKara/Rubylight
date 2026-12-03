@@ -235,8 +235,6 @@ impl SwapChainProcessor {
         let mut rings = RingState::default();
         let mut pacer = BurstPacer::default();
         let mut logged_frame = false;
-        let mut last_direct_pub: Option<Instant> = None;
-        let mut last_direct_retained: Option<Instant> = None;
         loop {
             // Checked every pass: during a continuous burst the success branch never reaches
             // a wait, and an unassigned worker would otherwise pin its device.
@@ -255,13 +253,6 @@ impl SwapChainProcessor {
             };
             if rings.refresh(&owner, device, worker_id) {
                 pacer.on_idle();
-            }
-            // Keep the active in-driver encode session's drain heartbeat ticking.
-            if let Some(enc) = owner.encode() {
-                enc.section.store_u64(
-                    rubylight_vdisplay_proto::encode::au::H_DRAIN_HEARTBEAT_QPC,
-                    qpc_now(),
-                );
             }
             // Hand the strong count back before anything blocks.
             drop(owner);
@@ -325,8 +316,6 @@ impl SwapChainProcessor {
                     logged_frame = true;
                 }
                 let mut lost = false;
-                let mut hold_direct = None;
-                let mut encode_rate_mhz: Option<u32> = None;
                 let raw = buffer.MetaData.pSurface as *mut core::ffi::c_void;
                 if !raw.is_null() {
                     // SAFETY: `raw` is the live surface IddCx just handed over, carrying the
@@ -335,95 +324,17 @@ impl SwapChainProcessor {
                     if let Ok(tex) = res.cast::<ID3D11Texture2D>()
                         && let Some(owner) = monitor.upgrade()
                     {
-                        if !rings.is_open()
-                            && let Some(enc) = owner.encode()
-                            && let Some(pool) = owner.get_or_create_encode_pool(device)
-                        {
-                            encode_rate_mhz = Some(enc.request.fps_millihz);
-                            let mut desc = D3D11_TEXTURE2D_DESC::default();
-                            // SAFETY: `tex` is a live D3D11 texture.
-                            unsafe { tex.GetDesc(&mut desc) };
-                            let size = u64::from(desc.Width) | (u64::from(desc.Height) << 32);
-                            owner.stats.surface_size.store(size, Ordering::Relaxed);
-                            owner
-                                .stats
-                                .surface_format
-                                .store(desc.Format.0 as u32, Ordering::Relaxed);
-                            owner.stats.acquired.fetch_add(1, Ordering::Relaxed);
-                            let (hold, seq, dropped_delta) = pool.offer(&tex, frame.present_qpc);
-                            enc.section
-                                .store_u64(rubylight_vdisplay_proto::encode::au::H_SOURCE_SEQ, seq);
-                            if dropped_delta > 0 {
-                                enc.section.add_u64(
-                                    rubylight_vdisplay_proto::encode::au::H_DROPPED_TOTAL,
-                                    dropped_delta,
-                                );
-                            }
-                            owner.stats.pushed.fetch_add(1, Ordering::Relaxed);
-                            if hold {
-                                hold_direct = Some((pool, enc, tex, desc, seq));
-                            }
-                        } else {
-                            lost = rings.push(&owner, device, &tex, frame, acquire_at);
-                        }
+                        lost = rings.push(&owner, device, &tex, frame, acquire_at);
                     }
                 }
                 // SAFETY: the swap chain is live.
                 let hr = unsafe { wdk_iddcx::IddCxSwapChainFinishedProcessingFrame(swap_chain) };
                 if !hr_success(hr) || lost {
-                    if let Some((pool, ..)) = hold_direct {
-                        pool.reclaim(0);
-                    }
                     break;
                 }
-                if let Some((pool, enc, tex, desc, seq)) = hold_direct {
-                    // Wait (bounded by BYPASS_HOLD_MS) for the in-driver encoder to finish
-                    // reading the acquired surface before our next ReleaseAndAcquireBuffer2.
-                    if pool.wait_release() {
-                        // Surface is still ours until the next ReleaseAndAcquireBuffer2:
-                        // snapshot it periodically / on sparse idle updates into a free pool
-                        // slot so IDR requests on a static desktop always have a live picture.
-                        let now = Instant::now();
-                        if RetainedSnapshotPolicy::should_snapshot(
-                            true,
-                            false,
-                            now,
-                            last_direct_pub,
-                            last_direct_retained,
-                        ) && pool.retain_surface(&tex, &desc, seq)
-                        {
-                            last_direct_retained = Some(now);
-                        }
-                        last_direct_pub = Some(now);
-                    } else {
-                        // Do NOT silently hand a VCN-referenced surface back to DWM: disable
-                        // bypass, request a flush and wait one more window; if still held,
-                        // wedge the session and drain D3D11 before returning the surface.
-                        dbglog!(
-                            "[rlvd] bypass hold timed out (target={target_id}); flushing encoder and disabling bypass"
-                        );
-                        pool.disable_bypass();
-                        enc.push_ctl(crate::encode::Ctl::Flush);
-                        pool.wake();
-                        if !pool.wait_release() {
-                            enc.section.store_u32(
-                                rubylight_vdisplay_proto::encode::au::H_DRIVER_STATUS,
-                                rubylight_vdisplay_proto::encode::driver_status::WEDGED,
-                            );
-                            enc.section.store_encoder_state(
-                                rubylight_vdisplay_proto::encode::au::ENCODER_WEDGED,
-                            );
-                            enc.section.signal_ready();
-                            pool.abort_hold();
-                            device.drain_gpu(&mut rings.drain_query);
-                        }
-                    }
-                    drop(tex);
-                } else if burst_pace && !terminate.load(Ordering::Relaxed) {
+                if burst_pace && !terminate.load(Ordering::Relaxed) {
                     let (active_consumer, rate_mhz) = if rings.is_open() {
                         (true, rings.stream_rate_mhz())
-                    } else if let Some(rate) = encode_rate_mhz {
-                        (true, rate)
                     } else {
                         (false, 0)
                     };

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">디코더 대기열 제한</string>
-    <string name="summary_decode_queue_frames">디코딩이 지연될 때 드롭하기 전 버퍼에 쌓을 최대 프레임 수입니다. 낮추면 느린 기기에서 지연 누적을 막으며, 직접 하드웨어 디코더에서는 무시됩니다.</string>
-    <string name="decode_queue_frames_3">3 프레임</string>
-    <string name="decode_queue_frames_5">5 프레임</string>
-    <string name="decode_queue_frames_8">8 프레임</string>
-    <string name="decode_queue_frames_15">15 프레임</string>
-</resources>

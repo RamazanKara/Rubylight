@@ -101,14 +101,14 @@ impl Settings {
             sync_plugins: list("playnite_sync_plugins", false),
             exclude_plugins: list("playnite_exclude_plugins", false),
             exclude_games: list("playnite_exclude_games", false),
-            focus_attempts: count("playnite_focus_attempts", 3),
-            focus_timeout_secs: count("playnite_focus_timeout_secs", 15),
+            focus_attempts: if crate::background::enabled(config) {
+                0
+            } else {
+                3
+            },
+            focus_timeout_secs: 15,
             fullscreen_entry: config.boolean("playnite_fullscreen_entry_enabled", false),
-            exit_wait: Duration::from_secs(count(
-                "playnite_exit_wait_secs",
-                EXIT_WAIT.as_secs() as i64,
-            ) as u64)
-            .min(EXIT_WAIT_MAX),
+            exit_wait: EXIT_WAIT,
         }
     }
 }

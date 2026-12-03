@@ -18,6 +18,7 @@ pub struct Neural {
     pub app: String,
     /// The one-time notice was accepted on this host. Until it is, a write
     /// that turns a switch on carries `accept_notice`.
+    #[serde(default)]
     pub accepted: bool,
     /// The GPU the switches run on, when the PC has one: the one the host
     /// streams with, else another of the PC's, used when the game renders
@@ -28,6 +29,7 @@ pub struct Neural {
     /// generation runs only when the game renders on it, in the host's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu_note: Option<String>,
+    #[serde(default)]
     pub switches: Vec<Switch>,
     /// Rubylight 3.0's neural upscaling is still in the game's folder:
     /// turning a switch on removes it first.
@@ -43,6 +45,20 @@ pub struct Neural {
     /// The release in the game's folder, once it is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<String>,
+}
+
+impl Neural {
+    /// The frame generation switch, when the host offers it for the game.
+    pub fn frame_generation(&self) -> Option<&Switch> {
+        self.switches.iter().find(|s| s.id == FRAME_GENERATION)
+    }
+
+    /// The host is downloading, installing or removing: read again in a moment.
+    pub fn working(&self) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|job| matches!(job.phase, Phase::Download | Phase::Place | Phase::Remove))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +110,7 @@ pub struct Switch {
     /// game); `needs_external_setup` (choose the game's program in the
     /// console). `reason` says which in words.
     pub state: ControlState,
+    #[serde(default)]
     pub on: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

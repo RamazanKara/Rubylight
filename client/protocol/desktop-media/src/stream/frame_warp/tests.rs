@@ -800,56 +800,25 @@ fn moving() -> Arc<FrameWarp> {
 }
 
 #[test]
-fn a_raced_frame_keeps_the_shift_of_its_first_slice_to_its_own_present() {
-    let mut presenter = Presenter::new(moving());
-    presenter.picture(4, 10, 0);
-    let start = Instant::now();
-    // The fade starts at the first slice: no shift yet.
-    assert!(presenter.draw_at(Some(11), start).is_identity());
-    let later = start + std::time::Duration::from_secs(1);
-    assert!(
-        presenter.draw_at(Some(11), later).is_identity(),
-        "the frame's later slices draw as its first did"
-    );
-    presenter.picture(5, 11, 0);
-    assert!(
-        presenter.draw_at(None, later).is_identity(),
-        "its own present too"
-    );
-    let redraw = presenter.draw_at(None, later);
-    assert!(
-        (redraw.shift[0] + 0.02).abs() < 1e-6 && redraw.shift[1] == 0.0,
-        "a redraw takes the shift now: {redraw:?}"
-    );
-    let next = presenter.draw_at(Some(12), later);
-    assert!(!next.is_identity(), "the next raced frame takes its own");
-}
-
-#[test]
 fn a_repeat_draws_the_shift_it_checked_and_records_it() {
     let warp = moving();
     let mut presenter = Presenter::new(warp.clone());
     presenter.model(&locked_mouse());
-    presenter.picture(5, 0, 1_000);
+    presenter.picture(5, 1_000);
     let start = Instant::now();
     // The fade starts: drawn unshifted.
-    presenter.draw_at(None, start);
+    presenter.draw_at(start);
     presenter.presented(1_000);
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         None,
         "no shift drawn and no input since: no wake"
     );
     warp.note_mouse(2, 0);
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         Some(11_000),
         "locked, with input since: it looks a refresh later"
-    );
-    assert_eq!(
-        presenter.repeat_due_us(10_000, true),
-        None,
-        "never while slices race"
     );
     // A second on, the fade is in.
     let later = start + std::time::Duration::from_secs(1);
@@ -857,7 +826,7 @@ fn a_repeat_draws_the_shift_it_checked_and_records_it() {
         presenter.repeat_at(11_000, later, TIMING, 100_000),
         "the shift moved 21 px"
     );
-    let drawn = presenter.draw_at(None, later + std::time::Duration::from_secs(1));
+    let drawn = presenter.draw_at(later + std::time::Duration::from_secs(1));
     assert!(
         (drawn.shift[0] + 0.021).abs() < 1e-6,
         "the checked shift: {drawn:?}"
@@ -908,45 +877,45 @@ fn an_idle_locked_stream_wakes_only_for_input_a_held_stick_or_a_drawn_shift() {
     });
     let mut presenter = Presenter::new(warp.clone());
     presenter.model(&warp.status().model.unwrap());
-    presenter.picture(5, 0, 1_000);
+    presenter.picture(5, 1_000);
     let start = Instant::now();
-    presenter.draw_at(None, start);
+    presenter.draw_at(start);
     presenter.presented(1_000);
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         None,
         "idle: the loop sleeps"
     );
     warp.note_controller(0, (2000, 0));
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         Some(11_000),
         "a packet since the present"
     );
-    presenter.draw_at(None, start);
+    presenter.draw_at(start);
     presenter.presented(2_000);
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         None,
         "drawn with it, and the stick rests in its dead zone"
     );
     warp.note_controller(0, (20000, 0));
-    presenter.draw_at(None, start);
+    presenter.draw_at(start);
     presenter.presented(3_000);
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         Some(13_000),
         "a held stick turns on every refresh"
     );
     presenter.model(&Model::default());
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         None,
         "unlocked, with nothing drawn shifted"
     );
     presenter.repeat.presented(3_000, [4.0, 0.0]);
     assert_eq!(
-        presenter.repeat_due_us(10_000, false),
+        presenter.repeat_due_us(10_000),
         Some(13_000),
         "a drawn shift fades out"
     );
@@ -1127,10 +1096,10 @@ fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices
     presenter.model(&stick_model);
     presenter.set_refresh_hz(60.0);
     assert_eq!(presenter.scanout_lead(), Duration::from_millis(8));
-    presenter.picture(5, 0, 1_000);
+    presenter.picture(5, 1_000);
 
     // Normal draw predicts forward by 8 ms (~ -8 px => uv.x <= -0.007).
-    let drawn = presenter.draw(None);
+    let drawn = presenter.draw();
     assert!(
         drawn.shift[0] <= -0.007,
         "normal draw must include 8 ms scanout lead: {drawn:?}"
@@ -1139,17 +1108,10 @@ fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices
 
     // Repeat immediately at the next refresh: uses the same 8 ms lead so it never jumps back toward 0.
     if presenter.repeat_now(20_000, TIMING, 100_000) {
-        let repeated = presenter.draw(None);
+        let repeated = presenter.draw();
         assert!(
             repeated.shift[0] <= drawn.shift[0] + 1e-4,
             "repeat must not jump backwards relative to draw: {repeated:?} vs {drawn:?}"
         );
     }
-
-    // Raced slice for frame 6 uses the same 8 ms scanout lead as draw(None).
-    let sliced = presenter.draw(Some(1));
-    assert!(
-        sliced.shift[0] <= -0.007 && sliced.shift[0] <= drawn.shift[0] + 1e-4,
-        "raced slice must include 8 ms scanout lead and not jump backwards: {sliced:?} vs {drawn:?}"
-    );
 }

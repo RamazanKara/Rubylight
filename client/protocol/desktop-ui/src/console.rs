@@ -536,6 +536,7 @@ pub fn home_rows<'a>(
     )
 }
 
+#[cfg(test)]
 pub fn library_rows<'a>(
     entries: &'a [Entry],
     sort: Sort,

@@ -117,7 +117,6 @@ public class PyroWaveDeviceRefusalTest {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             PreferenceConfiguration prefs = new PreferenceConfiguration();
             prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_PYROWAVE;
-            prefs.useTextureView = false;
             MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(),
                     prefs, null, 0, false, false, "", null);
             MediaCodecCodecSelector selector = ReflectionHelpers.getField(renderer, "codecSelector");
@@ -131,10 +130,7 @@ public class PyroWaveDeviceRefusalTest {
             assertTrue(renderer.isPyroWaveSupported());
             assertTrue(renderer.isPyroWaveSupported());
 
-            // Switching to TextureView bypasses PyroWave immediately; clearing cache key re-probes.
-            prefs.useTextureView = true;
-            assertFalse(renderer.isPyroWaveSupported());
-            prefs.useTextureView = false;
+            // Changing cached format invalidates and re-probes.
             ReflectionHelpers.setField(selector, "cachedPyroWaveFormat", PreferenceConfiguration.FormatOption.AUTO);
             assertFalse(renderer.isPyroWaveSupported());
             assertEquals(Boolean.FALSE, ReflectionHelpers.getField(selector, "cachedPyroWaveSupported"));

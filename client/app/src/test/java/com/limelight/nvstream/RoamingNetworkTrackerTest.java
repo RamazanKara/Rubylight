@@ -209,7 +209,7 @@ public class RoamingNetworkTrackerTest {
             tracker.capabilities(OTHER_WIFI, false);
             tracker.addresses(OTHER_WIFI, "fe80::1");
             assertEquals(java.util.Arrays.asList("changed metered"), events.seen);
-            now[0] += NightjarPolicyJni.recoveryPeerTimeoutMs() + 1;
+            now[0] += NightjarPolicyJni.RECOVERY_PEER_TIMEOUT_MS + 1;
             events.answer = MoonBridge.NETWORK_CANNOT_CONTINUE;
             tracker.addresses(OTHER_WIFI, "fe80::1 192.168.1.21");
             assertEquals(java.util.Arrays.asList("changed metered"), events.seen);

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Восстановление очереди дисплея</string>
-    <string name="summary_display_queue_recovery">Пропускать один кадр, когда экран накапливает лишнее обновление задержки, чтобы отклик оставался резким. Выключите, если мешают редкие пропуски.</string>
-</resources>

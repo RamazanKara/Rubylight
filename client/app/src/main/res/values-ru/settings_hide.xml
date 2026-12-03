@@ -8,6 +8,5 @@
     <string name="tag_unused_no_mouse_or_touchpad">Не используется: мышь и тачпад не подключены</string>
     <string name="tag_unused_no_keyboard">Не используется: клавиатура не подключена</string>
     <string name="tag_unused_no_fold">Не используется: это устройство не складывается, а «Ориентация» не «Поворачивать с устройством»</string>
-    <string name="tag_tv_only">Для телевизоров: это устройство не телевизор</string>
     <string name="tag_unused_no_touchscreen">Не используется: у этого устройства нет сенсорного экрана</string>
 </resources>

@@ -35,5 +35,4 @@ pub(crate) mod text;
 pub mod timing;
 pub mod truehdr;
 pub mod user_helper;
-pub mod vdd_encode;
 pub mod vulkan;

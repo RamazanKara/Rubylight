@@ -49,18 +49,17 @@ public class SettingsKeysTest {
             "list_stream_menu_button_y", "list_stream_menu_button_x", "list_stream_menu_button_lb", "list_stream_menu_button_rb",
             "checkbox_show_guide_button", "seekbar_osc_opacity", "reset_osc", "checkbox_enable_perf_overlay",
             "performance_overlay_mode", "list_audio_config", "checkbox_host_audio", "checkbox_enable_mic",
-            "checkbox_enable_audiofx", "checkbox_enable_post_stream_toast", "checkbox_auto_reconnect",
+            "checkbox_enable_audiofx", "checkbox_auto_reconnect",
             "checkbox_enable_pip", "list_languages", "checkbox_small_icon_mode", "help", "latency_benchmark",
-            "report_problem", "about_app", "reset_all", "frame_pacing", "checkbox_codec_low_latency",
-            "checkbox_vendor_low_latency", "checkbox_codec_performance", "checkbox_phone_performance_hints",
-            "checkbox_gpu_max_clocks", "checkbox_drop_late_frames", "checkbox_fractional_vsync", "checkbox_unbatched_input",
-            "checkbox_network_priority", "checkbox_texture_view", "checkbox_unlock_fps",
+            "report_problem", "about_app", "reset_all", "frame_pacing",
+            "checkbox_phone_performance_hints",
+            "checkbox_fractional_vsync", "checkbox_unlock_fps",
             "checkbox_reduce_refresh_rate", "checkbox_full_range", "checkbox_usb_driver", "checkbox_usb_dualsense",
-            "checkbox_usb_dualsense_haptics", "checkbox_usb_bind_all", "checkbox_enable_sops",
+            "checkbox_usb_dualsense_haptics", "checkbox_usb_bind_all",
             "checkbox_disable_warnings", "export_latency_csv", "checkbox_quick_resume",
             com.limelight.console.HomeSettings.PREF_KEY,
             "list_virtual_display_dpi", "checkbox_mute_audio", "checkbox_dual_screen", "list_resolution_screen2",
-            "automatic_bitrate", "checkbox_system_keys_fullscreen_only", "checkbox_display_queue_recovery",
+            "automatic_bitrate", "checkbox_system_keys_fullscreen_only",
     };
     // Rows that open a screen or a dialog and store nothing under their key.
     private static final Set<String> ACTIONS = new HashSet<>(Arrays.asList(
@@ -71,7 +70,6 @@ public class SettingsKeysTest {
             "network_tests",
             StreamSettings.PACE_CALIBRATION_KEY,
             StreamSettings.SHARP_COLOR_KEY, StreamSettings.CONTROLLERS_KEY,
-            StreamSettings.LOW_LATENCY_DECODING_KEY, StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY,
             "simple_screen", "simple_back_to_recommended",
             StreamSettings.AUTOMATIC_BITRATE_KEY,
             "back_button",
@@ -82,14 +80,11 @@ public class SettingsKeysTest {
             "checkbox_unlock_fps",
             "performance_overlay_mode",
             "checkbox_touchscreen_trackpad", "checkbox_stretch_video",
-            "checkbox_yuv444", "experimental_packed_444",
+            "checkbox_yuv444",
             "checkbox_multi_controller", "checkbox_send_controllers",
-            "checkbox_real_vrr",
-            "checkbox_host_frame_times", "checkbox_drop_late_frames",
             "checkbox_virtual_display",
             "checkbox_content_rate_frame_rate",
             "checkbox_back_opens_menu", "checkbox_back_as_guide",
-            "checkbox_tell_host_link_speed",
             "checkbox_system_keys_fullscreen_only", "checkbox_roaming_metered",
             com.limelight.console.HomeSettings.PREF_KEY));
     // Stored settings that are read outside PreferenceConfiguration.
@@ -123,7 +118,36 @@ public class SettingsKeysTest {
             "list_osc_style",
             "checkbox_rust_engine", "rust_engine_default_on",
             "checkbox_experimental_chipset_tuning",
-            "checkbox_pyrowave_preacquire", "checkbox_link_probe"));
+            "checkbox_pyrowave_preacquire", "checkbox_link_probe",
+            "experimental_packed_444",
+            "checkbox_receive_coalescing",
+            "checkbox_tell_host_wireless",
+            "checkbox_tell_host_link_speed",
+            "checkbox_unbatched_input",
+            "checkbox_network_priority",
+            "list_decode_queue_frames",
+            "checkbox_enable_sops",
+            "checkbox_enable_post_stream_toast",
+            "checkbox_drop_late_frames",
+            "checkbox_host_frame_times",
+            "checkbox_real_vrr",
+            "checkbox_codec_low_latency",
+            "checkbox_vendor_low_latency",
+            "checkbox_codec_performance",
+            "list_hevc_low_latency_mode",
+            "checkbox_disable_hevc_low_latency",
+            "checkbox_submit_hint",
+            "checkbox_codec_direct",
+            "checkbox_receive_decode_priority",
+            "checkbox_display_queue_recovery",
+            "checkbox_covering_decoder_size",
+            "checkbox_arr_fixed_timing",
+            "checkbox_texture_view",
+            "checkbox_gpu_max_clocks",
+            "checkbox_tv_display_compatibility",
+            "receive_decode_priority_default_on",
+            "submit_hint_default_on",
+            "codec_low_latency_corruption_off"));
 
     static SharedPreferences prefs() {
         return PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
@@ -169,18 +193,6 @@ public class SettingsKeysTest {
         }
         prefs().edit().putString("performance_overlay_position", "middle").commit();
         assertEquals("top_left", PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).overlayPosition);
-    }
-
-    @Test public void videoDataStraightToTheDecoderIsOnUntilTurnedOff() {
-        assertTrue(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).codecDirect);
-        prefs().edit().putBoolean("checkbox_codec_direct", false).commit();
-        assertFalse(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).codecDirect);
-    }
-
-    @Test public void decoderPriorityForReceivingIsOnUntilTurnedOff() {
-        assertTrue(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).receiveDecodePriority);
-        prefs().edit().putBoolean("checkbox_receive_decode_priority", false).commit();
-        assertFalse(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).receiveDecodePriority);
     }
 
     @Test public void tapGestureActionsPersistIndependentlyAndMatchThePickerValues() {
@@ -267,9 +279,6 @@ public class SettingsKeysTest {
         reads.put("checkbox_enable_hdr", new Read(false, true, c -> c.enableHdr));
         reads.put("checkbox_enable_sdr_10bit", new Read(false, true, c -> c.enableSdr10Bit));
         reads.put("checkbox_vrr", new Read(false, true, c -> c.vrr));
-        reads.put("checkbox_host_frame_times", new Read(false, true, c -> c.hostFrameTimes));
-        reads.put("checkbox_arr_fixed_timing", new Read(false, true, c -> c.arrFixedTiming));
-        reads.put("checkbox_real_vrr", new Read(true, false, c -> c.realVrr));
         reads.put("checkbox_content_rate_frame_rate", new Read(false, true, c -> c.contentRateFrameRate));
         reads.put("frame_pacing", new Read("latency", "balanced", c -> c.framePacing));
         reads.put("checkbox_reduce_refresh_rate", new Read(false, true, c -> c.reduceRefreshRate));
@@ -375,43 +384,21 @@ public class SettingsKeysTest {
         reads.put("checkbox_enable_pip", new Read(false, true, c -> c.enablePip));
         reads.put("checkbox_auto_reconnect", new Read(false, true, c -> c.autoReconnect));
         reads.put("list_network_grace", new Read("0", "30", c -> c.networkGraceSeconds));
-        reads.put("checkbox_tell_host_wireless", new Read(true, false, c -> c.tellHostWireless));
-        reads.put("checkbox_tell_host_link_speed", new Read(true, false, c -> c.tellHostLinkSpeed));
         reads.put("list_hdr_format", new Read("auto", "hdr10", c -> c.hdrFormat));
         reads.put("list_fec_choice", new Read("host", "20", c -> c.fecChoice));
         reads.put("checkbox_disable_warnings", new Read(false, true, c -> c.disableWarnings));
         reads.put("list_languages", new Read("default", "de", c -> c.language));
         reads.put("checkbox_small_icon_mode", new Read(false, true, c -> c.smallIconMode));
         reads.put("checkbox_quick_resume", new Read(false, true, c -> c.quickResume));
-        reads.put("checkbox_enable_sops", new Read(true, false, c -> c.enableSops));
-        reads.put("checkbox_codec_low_latency", new Read(true, false, c -> c.codecLowLatency));
-        reads.put("checkbox_vendor_low_latency", new Read(true, false, c -> c.vendorLowLatency));
-        reads.put("list_hevc_low_latency_mode", new Read("auto", "on", c -> c.hevcLowLatencyMode));
         reads.put("checkbox_phone_performance_hints", new Read(true, false, c -> c.phonePerformanceHints));
-        reads.put("checkbox_codec_performance", new Read(true, false, c -> c.codecPerformance));
-        reads.put("checkbox_gpu_max_clocks", new Read(false, true, c -> c.gpuMaxClocks));
-        reads.put("checkbox_drop_late_frames", new Read(true, false, c -> c.dropLateFrames));
         reads.put("checkbox_fractional_vsync", new Read(false, true, c -> c.fractionalVsync));
-        reads.put("checkbox_display_queue_recovery", new Read(true, false, c -> c.displayQueueRecovery));
-        reads.put("checkbox_texture_view", new Read(false, true, c -> c.useTextureView));
         reads.put("checkbox_vulkan_render", new Read(false, true, c -> c.vulkanRender));
         reads.put("checkbox_unlock_fps", new Read(false, true, c -> c.unlockFps));
-        reads.put("checkbox_unbatched_input", new Read(true, false, c -> c.unbatchedInput));
-        reads.put("checkbox_network_priority", new Read(true, false, c -> c.networkPriority));
-        reads.put("checkbox_submit_hint", new Read(false, true, c -> c.submitHint));
-        reads.put("checkbox_covering_decoder_size", new Read(false, true, c -> c.coveringDecoderSize));
-        reads.put("checkbox_codec_direct", new Read(false, true, c -> c.codecDirect));
-        reads.put("checkbox_receive_decode_priority", new Read(false, true, c -> c.receiveDecodePriority));
         reads.put("checkbox_client_roaming", new Read(true, false, c -> c.clientRoaming));
         reads.put("checkbox_roaming_metered", new Read(false, true, c -> c.roamingMetered));
-        reads.put("checkbox_receive_coalescing", new Read(true, false, c -> c.receiveCoalescing));
         reads.put("jumbo_frames", new Read(false, true, c -> c.jumboFrames));
-        reads.put("list_decode_queue_frames", new Read("15", "5", c -> c.decodeQueueFrames));
         reads.put("checkbox_internet_play", new Read(true, false, c -> c.internetPlay));
-        reads.put("checkbox_enable_post_stream_toast", new Read(false, true, c -> c.enableLatencyToast));
-        reads.put("experimental_packed_444", new Read(false, true, c -> c.experimentalPacked444));
         reads.put("checkbox_frame_warp", new Read(false, true, c -> c.frameWarp));
-        reads.put("checkbox_tv_display_compatibility", new Read(false, true, c -> c.tvDisplayCompatibility));
         return reads;
     }
 
@@ -492,15 +479,6 @@ public class SettingsKeysTest {
                 prefs().edit().putBoolean(key, true).commit();
             }
         }
-    }
-
-    @Test
-    public void framesWaitingForTheDecoderDefaultToFifteenAndAnUnknownValueReadsAsIt() {
-        assertEquals(15, PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).decodeQueueFrames);
-        assertEquals(3, PreferenceConfiguration.decodeQueueFrames("3"));
-        assertEquals(15, PreferenceConfiguration.decodeQueueFrames("0"));
-        assertEquals(15, PreferenceConfiguration.decodeQueueFrames("40"));
-        assertEquals(15, PreferenceConfiguration.decodeQueueFrames("many"));
     }
 
     @Test

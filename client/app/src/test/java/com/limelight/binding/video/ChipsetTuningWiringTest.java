@@ -55,9 +55,6 @@ public class ChipsetTuningWiringTest {
     /** The configure try's format for this decoder under vendorLowLatency on or off. */
     private static MediaFormat configureTry(String decoderName, String mime, int tryNumber, boolean vendorLowLatency) {
         PreferenceConfiguration prefs = new PreferenceConfiguration();
-        prefs.codecLowLatency = true;
-        prefs.vendorLowLatency = vendorLowLatency;
-        prefs.codecPerformance = true;
         MediaFormat format = MediaFormat.createVideoFormat(mime, 1920, 1080);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
         MediaCodecDecoderRenderer.lowLatencyOptions(format, decoder(decoderName, mime), tryNumber, prefs, vendorLowLatency);

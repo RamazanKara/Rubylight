@@ -161,11 +161,13 @@ public class PinStoreTest {
         }
     }
 
+    private static final long MAX_LOCK_MS = 30L * 60_000L;
+
     @Test
     public void aRebootRenewsTheLockAtItsStep() {
         for (int i = 0; i < 6; i++) {
             store.tryPin(WRONG);
-            clock.now += PinThrottle.MAX_MS + 1;
+            clock.now += MAX_LOCK_MS + 1;
         }
         store.tryPin(WRONG);
         assertEquals(7, readDiskFails(dir));
@@ -179,7 +181,7 @@ public class PinStoreTest {
     private void failSevenTimesThenReboot() {
         for (int i = 0; i < 6; i++) {
             store.tryPin(WRONG);
-            clock.now += PinThrottle.MAX_MS + 1;
+            clock.now += MAX_LOCK_MS + 1;
         }
         store.tryPin(WRONG);
         clock.boot = 2;

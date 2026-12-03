@@ -81,7 +81,6 @@ impl Gfx {
                 }
             };
             let max_texture_side = painter.max_texture_side().clamp(1024, 4096);
-            register_webos_fonts();
             let egui = egui::Context::default();
             theme::apply(&egui);
             egui.set_request_repaint_callback(|_| sdl::wake());
@@ -199,13 +198,7 @@ impl Gfx {
     }
 }
 
-/// Registers webOS system font discovery (scanning `/usr/share/fonts/`) and outline-table
-/// validation into `nightjar_desktop_ui::theme` so CJK and Cyrillic languages render cleanly.
-pub fn register_webos_fonts() {
-    theme::register_font_loader(webos_system_fonts, is_usable_outline_face);
-}
-
-fn webos_system_fonts(lang: Lang) -> SystemFonts {
+pub(crate) fn webos_system_fonts(lang: Lang) -> SystemFonts {
     static FONT_FILES: OnceLock<Vec<PathBuf>> = OnceLock::new();
     let files = FONT_FILES.get_or_init(|| scan_font_dirs(&[Path::new("/usr/share/fonts")]));
     select_system_fonts(files, lang)

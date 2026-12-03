@@ -193,52 +193,6 @@ fn automatic_encodes_with_the_gpus_own_encoder_and_a_mismatch_is_refused() {
         .to_string();
     assert!(intel.contains("neither an AMD nor an NVIDIA"), "{intel}");
 }
-
-#[test]
-fn amf_preanalysis_and_quality_rc_require_eight_bit_sdr() {
-    for codec in 0..=2 {
-        for (hdr, sdr_10bit) in [(false, false), (true, false), (false, true)] {
-            for (rc, value) in [("vbr_peak", 2), ("qvbr", 4), ("hqvbr", 5), ("hqcbr", 6)] {
-                for pa in [false, true] {
-                    let config =
-                        Config::parse(&format!("amd_rc={rc}\namd_preanalysis={pa}")).unwrap();
-                    let stream = Negotiated {
-                        codec,
-                        hdr,
-                        sdr_10bit,
-                        ..Default::default()
-                    };
-                    let properties = amf(&config, &stream).unwrap();
-                    let expected_pa = !stream.ten_bit() && (pa || value >= 4);
-                    let expected_rc = if stream.ten_bit() && value >= 4 {
-                        2
-                    } else {
-                        value
-                    };
-                    assert!(
-                        properties
-                            .iter()
-                            .any(|p| p.name.ends_with("RateControlMethod")
-                                && p.value == Value::Integer(expected_rc))
-                    );
-                    assert!(
-                        properties
-                            .iter()
-                            .any(|p| p.name.ends_with("EnablePreAnalysis")
-                                && p.value == Value::Boolean(expected_pa)
-                                && p.required == expected_pa)
-                    );
-                    assert_eq!(
-                        properties
-                            .iter()
-                            .any(|p| p.name == "PALookAheadBufferDepth"),
-                        expected_pa
-                    );
-                }
-            }
-        }
-    }
-}
 #[test]
 fn amf_default_policy_bytes_are_unchanged_for_sdr_hdr_and_ten_bit_sdr() {
     // Full ordered policy before the eligibility fix, including requiredness.
@@ -297,7 +251,7 @@ fn amf_disables_b_frames_only_for_codecs_with_a_b_picture_pattern() {
     }
 }
 #[test]
-fn amf_rate_limits_default_to_two_frames_preserve_opt_out_and_use_codec_bits() {
+fn amf_rate_limits_follow_stream_preset_and_use_codec_bits() {
     for (codec, prefix, cap) in [
         (0, "", "MaxAUSize"),
         (1, "Hevc", "MaxAUSize"),
@@ -310,134 +264,68 @@ fn amf_rate_limits_default_to_two_frames_preserve_opt_out_and_use_codec_bits() {
             rate_millihz: 59_940,
             ..Default::default()
         };
-        for text in [
-            "",
-            "amd_max_frame_size=   ",
-            "amd_max_frame_size=auto",
-            "amd_max_frame_size=\"AUTO\"",
-            "amd_max_frame_size=2",
-        ] {
+        for text in ["", "stream_preset=balanced"] {
             let properties = amf_rate_control(&Config::parse(text).unwrap(), &stream).unwrap();
             assert_eq!(properties.len(), 1);
             assert_eq!(properties[0].name, format!("{prefix}{cap}"));
             assert_eq!(properties[0].value, Value::Integer(1_334_668));
             assert!(!properties[0].required);
         }
-        for text in [
-            "amd_max_frame_size=0",
-            "amd_peak_bitrate_ratio=0\namd_vbv_buffer_frames=0\namd_max_frame_size=0",
-        ] {
-            assert!(
-                amf_rate_control(&Config::parse(text).unwrap(), &stream)
-                    .unwrap()
-                    .is_empty()
-            );
-        }
-        for (peak, vbv, cap_frames, expected) in [
-            (1., 0.5, 1., [40_000_000, 333_667, 667_334]),
-            (1.5, 1., 2., [60_000_000, 667_334, 1_334_668]),
-            (2., 2., 4., [80_000_000, 1_334_668, 2_669_336]),
-        ] {
-            let config = Config::parse(&format!(
-                    "amd_peak_bitrate_ratio={peak}\namd_vbv_buffer_frames={vbv}\namd_max_frame_size={cap_frames}"
-                )).unwrap();
-            let properties = amf_rate_control(&config, &stream).unwrap();
-            for ((property, suffix), expected) in properties
-                .iter()
-                .zip(["PeakBitrate", "VBVBufferSize", cap])
-                .zip(expected)
-            {
-                assert_eq!(property.name, format!("{prefix}{suffix}"));
-                assert_eq!(property.value, Value::Integer(expected));
-                assert_eq!(property.required, suffix != cap);
-            }
-        }
+        let latency = amf_rate_control(
+            &Config::parse("stream_preset=lowest_latency").unwrap(),
+            &stream,
+        )
+        .unwrap();
+        assert_eq!(latency.len(), 1);
+        assert_eq!(latency[0].name, format!("{prefix}{cap}"));
+        assert_eq!(latency[0].value, Value::Integer(667_334));
+        assert!(!latency[0].required);
+        assert!(
+            amf_rate_control(&Config::parse("stream_preset=reference").unwrap(), &stream)
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 
 #[test]
-fn automatic_frame_caps_do_not_override_explicit_profiles() {
-    for text in [
-        "",
-        "amd_max_frame_size=",
-        "amd_max_frame_size=auto",
-        "amd_max_frame_size=\"AUTO\"",
-    ] {
+fn automatic_frame_caps_apply_only_to_the_balanced_preset() {
+    for text in ["", "stream_preset=balanced"] {
         assert!(amf_frame_cap_automatic(&Config::parse(text).unwrap()));
     }
-    for value in ["0", "1", "2", "4", "8"] {
+    for preset in ["lowest_latency", "reference"] {
         assert!(!amf_frame_cap_automatic(
-            &Config::parse(&format!("amd_max_frame_size={value}")).unwrap()
+            &Config::parse(&format!("stream_preset={preset}")).unwrap()
         ));
     }
 }
 
 #[test]
-fn amf_rate_limits_reject_invalid_settings() {
-    for (key, invalid) in [
-        ("amd_peak_bitrate_ratio", "0.9"),
-        ("amd_peak_bitrate_ratio", "2.1"),
-        ("amd_vbv_buffer_frames", "0.4"),
-        ("amd_vbv_buffer_frames", "2.1"),
-        ("amd_max_frame_size", "0.5"),
-        ("amd_max_frame_size", "8.1"),
-    ] {
-        for value in [invalid, "-1", "NaN", "inf", "invalid"] {
-            let config = Config::parse(&format!("{key}={value}")).unwrap();
-            assert!(amf_rate_control(&config, &Negotiated::default()).is_err());
-        }
-    }
-}
-
-#[test]
-fn amf_split_frame_hint_follows_the_setting_and_the_engine_count() {
-    let request = |text: &str, codec, instances, current| {
-        amf_split_frame(&Config::parse(text).unwrap(), codec, instances, current).map(|property| {
+fn amf_split_frame_hint_follows_the_engine_count() {
+    let request = |codec, instances, current| {
+        amf_split_frame(codec, instances, current).map(|property| {
             assert!(!property.required);
             (property.name, property.value)
         })
     };
     let on = |name: &str| Some((name.to_owned(), Value::Boolean(true)));
-    let off = |name: &str| Some((name.to_owned(), Value::Boolean(false)));
     for (codec, name) in [
         (1, "HevcMultiHwInstanceEncode"),
         (2, "Av1MultiHwInstanceEncode"),
     ] {
-        // Auto asks only where the driver left it off or cannot say.
-        for text in ["", "amd_split_frame=auto\n"] {
-            assert_eq!(request(text, codec, 2, Some(true)), None);
-            assert_eq!(request(text, codec, 2, Some(false)), on(name));
-            assert_eq!(request(text, codec, 2, None), on(name));
-        }
+        // Asks only where the driver left it off or cannot say.
+        assert_eq!(request(codec, 2, Some(true)), None);
+        assert_eq!(request(codec, 2, Some(false)), on(name));
+        assert_eq!(request(codec, 2, None), on(name));
         for current in [Some(true), Some(false), None] {
-            assert_eq!(
-                request("amd_split_frame=enabled\n", codec, 2, current),
-                on(name)
-            );
-            assert_eq!(
-                request("amd_split_frame=disabled\n", codec, 2, current),
-                off(name)
-            );
             // One engine, as the RX 9070 XT's HEVC, or no readable cap.
             for instances in [-1, 0, 1] {
-                for text in [
-                    "",
-                    "amd_split_frame=enabled\n",
-                    "amd_split_frame=disabled\n",
-                ] {
-                    assert_eq!(request(text, codec, instances, current), None);
-                }
+                assert_eq!(request(codec, instances, current), None);
             }
         }
     }
     // H.264 has no multi-instance property.
-    for text in [
-        "",
-        "amd_split_frame=enabled\n",
-        "amd_split_frame=disabled\n",
-    ] {
-        assert_eq!(request(text, 0, 2, None), None);
-    }
+    assert_eq!(request(0, 2, None), None);
     assert_eq!(amf_multi_instance(0), None);
     assert_eq!(
         amf_multi_instance(1),
@@ -453,9 +341,8 @@ fn amf_split_frame_hint_follows_the_setting_and_the_engine_count() {
             codec,
             ..Default::default()
         };
-        let config = Config::parse("amd_split_frame=enabled\n").unwrap();
         assert!(
-            !amf(&config, &stream)
+            !amf(&Config::default(), &stream)
                 .unwrap()
                 .iter()
                 .any(|property| property.name.contains("MultiHwInstance"))
@@ -495,27 +382,35 @@ fn imported_amd_and_nvidia_encoder_names_select_their_encoder_and_others_automat
     }
 }
 #[test]
-fn legacy_codec_specific_settings_and_auto_are_preserved() {
-    let config = Config::parse("amd_usage=lowlatency\namd_quality=balanced\namd_rc=qvbr\namd_qvbr_quality_level=20\namd_vbaq=disabled\namd_av1_latency_mode=lowest\n").unwrap();
+fn amf_quality_and_optimal_defaults_apply_per_codec() {
+    let config = Config::parse("amd_quality=balanced\n").unwrap();
     let mut stream = Negotiated::default();
     let h264 = amf(&config, &stream).unwrap();
     assert!(
         h264.iter()
-            .any(|p| p.name == "Usage" && p.value == Value::Integer(2))
+            .any(|p| p.name == "Usage" && p.value == Value::Integer(1))
     );
     assert!(
         h264.iter()
-            .any(|p| p.name == "EnablePreAnalysis" && p.value == Value::Boolean(true))
+            .any(|p| p.name == "QualityPreset" && p.value == Value::Integer(0))
+    );
+    assert!(
+        h264.iter()
+            .any(|p| p.name == "EnablePreAnalysis" && p.value == Value::Boolean(false))
     );
     stream.codec = 2;
     let av1 = amf(&config, &stream).unwrap();
     assert!(
         av1.iter()
-            .any(|p| p.name == "Av1Usage" && p.value == Value::Integer(1))
+            .any(|p| p.name == "Av1Usage" && p.value == Value::Integer(2))
     );
     assert!(
         av1.iter()
-            .any(|p| p.name == "Av1AQMode" && p.value == Value::Integer(0))
+            .any(|p| p.name == "Av1QualityPreset" && p.value == Value::Integer(70))
+    );
+    assert!(
+        av1.iter()
+            .any(|p| p.name == "Av1AQMode" && p.value == Value::Integer(1))
     );
     assert!(
         av1.iter()
@@ -538,51 +433,8 @@ fn legacy_codec_specific_settings_and_auto_are_preserved() {
             .iter()
             .any(|p| p.name == "Av1AQMode" && p.value == Value::Integer(1))
     );
-    // AV1 entropy-context update stays the driver's unless set.
-    assert!(
-        !amf(&Config::default(), &stream)
-            .unwrap()
-            .iter()
-            .any(|p| p.name.starts_with("Av1Cdf"))
-    );
-    let cdf = amf(
-        &Config::parse("amd_av1_cdf_update=disabled\namd_av1_cdf_frame_end=1\n").unwrap(),
-        &stream,
-    )
-    .unwrap();
-    assert!(
-        cdf.iter()
-            .any(|p| p.name == "Av1CdfUpdate" && p.value == Value::Boolean(false))
-    );
-    assert!(
-        cdf.iter()
-            .any(|p| p.name == "Av1CdfFrameEndUpdateMode" && p.value == Value::Integer(1))
-    );
-    let auto = amf(
-        &Config::parse("amd_quality=auto\namd_vbaq=auto\n").unwrap(),
-        &stream,
-    )
-    .unwrap();
-    assert!(
-        !auto
-            .iter()
-            .any(|p| p.name.ends_with("QualityPreset") || p.name == "Av1AQMode")
-    );
-    for codec in 0..=2 {
-        stream.codec = codec;
-        for (mode, expected) in [("high_quality", 4), ("lowlatency_high_quality", 5)] {
-            let properties = amf(
-                &Config::parse(&format!("amd_usage={mode}\n")).unwrap(),
-                &stream,
-            )
-            .unwrap();
-            assert!(
-                properties
-                    .iter()
-                    .any(|p| p.name.ends_with("Usage") && p.value == Value::Integer(expected))
-            );
-        }
-    }
+    let auto = amf(&Config::parse("amd_quality=auto\n").unwrap(), &stream).unwrap();
+    assert!(!auto.iter().any(|p| p.name.ends_with("QualityPreset")));
 }
 #[test]
 fn amf_rate_control_never_skips_a_frame_for_any_codec() {
@@ -594,26 +446,20 @@ fn amf_rate_control_never_skips_a_frame_for_any_codec() {
         (1, "HevcRateControlSkipFrameEnable"),
         (2, "Av1RateControlSkipFrameEnable"),
     ] {
-        for text in [
-            "",
-            "amd_rc=cbr\n",
-            "amd_rc=vbr_peak\namd_usage=lowlatency\n",
-        ] {
-            let stream = Negotiated {
-                codec,
-                ..Default::default()
-            };
-            let skip: Vec<_> = amf(&Config::parse(text).unwrap(), &stream)
-                .unwrap()
-                .into_iter()
-                .filter(|p| p.name.contains("RateControlSkipFrame"))
-                .map(|p| (p.name, p.value, p.required))
-                .collect();
-            assert_eq!(
-                skip,
-                [(name.to_owned(), Value::Boolean(false), false)],
-                "codec {codec}, config {text:?}"
-            );
-        }
+        let stream = Negotiated {
+            codec,
+            ..Default::default()
+        };
+        let skip: Vec<_> = amf(&Config::default(), &stream)
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.name.contains("RateControlSkipFrame"))
+            .map(|p| (p.name, p.value, p.required))
+            .collect();
+        assert_eq!(
+            skip,
+            [(name.to_owned(), Value::Boolean(false), false)],
+            "codec {codec}"
+        );
     }
 }

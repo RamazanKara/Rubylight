@@ -114,7 +114,6 @@ public class SettingsTiersTest {
                 continue;
             }
             List<String> first = new ArrayList<>(rows.subList(0, rows.indexOf(StreamSettings.MORE_PREFIX + section)));
-            first.removeAll(StreamSettings.LOW_LATENCY_CUSTOMIZED);
             assertEquals(section + " opens on its main rows, then More", main, first);
         }
     }
@@ -296,12 +295,12 @@ public class SettingsTiersTest {
 
     @Test
     public void aLinkToAFoldedRowOpensItsSectionUnfolded() {
-        android.content.Intent link = StreamSettings.intent(context(), null, "checkbox_enable_post_stream_toast");
+        android.content.Intent link = StreamSettings.intent(context(), null, "checkbox_show_gyro_diagnostics");
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class, link).setup()) {
             StreamSettings screen = controller.get();
             settle(screen);
             StreamSettings.SettingsFragment section = (StreamSettings.SettingsFragment) shown(screen);
-            assertTrue(visible(section).contains("checkbox_enable_post_stream_toast"));
+            assertTrue(visible(section).contains("checkbox_show_gyro_diagnostics"));
             assertTrue(screen.moreOpen.contains("debug"));
         }
     }
@@ -320,13 +319,11 @@ public class SettingsTiersTest {
     }
 
     @Test
-    public void tellThePcAndDiagnosticsSitInDebug() {
+    public void diagnosticsSitInDebug() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
-            // One switch tells the PC about the network; checkbox_tell_host_link_speed folded into this row.
-            assertEquals("debug", StreamSettings.sectionOfKey(screen, "checkbox_tell_host_wireless"));
             for (String key : new String[] {"checkbox_show_gyro_diagnostics",
-                    "checkbox_enable_post_stream_toast", "latency_benchmark", "export_latency_csv"}) {
+                    "latency_benchmark", "export_latency_csv"}) {
                 assertEquals(key, "debug", StreamSettings.sectionOfKey(screen, key));
             }
             screen.moreOpen.add("debug");

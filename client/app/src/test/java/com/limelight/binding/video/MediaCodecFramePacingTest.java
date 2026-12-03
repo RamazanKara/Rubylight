@@ -193,7 +193,6 @@ public class MediaCodecFramePacingTest {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(2));
             MediaCodecDecoderRenderer renderer = renderer(activity.get(), FRAME_PACING_MAX_SMOOTHNESS);
             renderer.prefs.vrr = vrr;
-            renderer.prefs.arrFixedTiming = false;
             renderer.setStreamFrameRateMilliHz(60_000);
             synchronized (renderer.vsyncMonitor) {
                 renderer.vsyncIntervalNs = 6_944_444L; // 144 Hz (mismatched with 60 fps)
@@ -247,7 +246,6 @@ public class MediaCodecFramePacingTest {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             ShadowSystemClock.advanceBy(Duration.ofSeconds(2));
             MediaCodecDecoderRenderer renderer = renderer(activity.get(), FRAME_PACING_BALANCED);
-            renderer.prefs.dropLateFrames = false;
             renderer.setStreamFrameRateMilliHz(60_000);
             synchronized (renderer.vsyncMonitor) {
                 ReflectionHelpers.setField(renderer, "outputVsyncAvailable", true);

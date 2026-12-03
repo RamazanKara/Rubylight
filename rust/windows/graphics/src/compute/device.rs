@@ -2,11 +2,6 @@
 
 use super::*;
 
-/// Whether captures and the AMF and NVENC encoders use the compute queue
-/// (`gpu_compute_conversion`, on unless turned off).
-pub fn enabled(config: &butterpollo_config::config::Config) -> bool {
-    config.boolean("gpu_compute_conversion", true)
-}
 /// Whether the compute queue can open `texture` (an NT-handle shared one).
 pub fn shareable(texture: &ID3D11Texture2D) -> bool {
     let mut desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default();

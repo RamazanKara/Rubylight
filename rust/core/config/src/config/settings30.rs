@@ -34,7 +34,6 @@ mod tests {
 
     /// The keys a device or an app may override.
     const PER_DEVICE: &[&str] = &[
-        "audio_surround_714",
         "touch_mode",
         "touch_sensitivity",
         "touch_gestures",
@@ -52,13 +51,7 @@ mod tests {
         format!(
             "{:?}",
             (
-                (
-                    c.hdr_dynamic_metadata(),
-                    c.hdr_dolby_vision(),
-                    c.hdr_hlg(),
-                    c.audio_surround_714(),
-                    c.pen_barrel_roll(),
-                ),
+                (c.hdr_dynamic_metadata(), c.pen_barrel_roll(),),
                 (
                     c.touch_mode(),
                     c.touch_sensitivity(),
@@ -68,34 +61,28 @@ mod tests {
                     c.clipboard_image_max_bytes(),
                     c.shared_folders(),
                 ),
-                (
-                    c.qr_pairing(),
-                    c.dd_rotation_option(),
-                    c.dd_manual_rotation(),
-                ),
+                (c.dd_rotation_option(), c.dd_manual_rotation(),),
                 (c.nucleus_path(), c.nucleus_coop_players()),
             )
         )
     }
 
     #[test]
-    fn there_are_12_unique_settings() {
+    fn there_are_10_unique_settings() {
         let keys: std::collections::BTreeSet<_> = SETTINGS_30.iter().map(|(k, _)| k).collect();
-        assert_eq!((SETTINGS_30.len(), keys.len()), (12, 12));
+        assert_eq!((SETTINGS_30.len(), keys.len()), (10, 10));
     }
 
     #[test]
     fn the_defaults_are_the_documented_values() {
         let c = Config::default();
-        assert!(c.hdr_dynamic_metadata() && c.hdr_dolby_vision() && c.hdr_hlg());
-        assert!(c.audio_surround_714());
+        assert!(c.hdr_dynamic_metadata());
         assert!(c.pen_barrel_roll());
         assert_eq!(c.touch_mode(), TouchMode::Client);
         assert_eq!(c.touch_sensitivity(), 100);
         assert!(c.touch_gestures() && c.client_cursor() && c.clipboard_image());
         assert_eq!(c.clipboard_image_max_bytes(), 16 * 1024 * 1024);
         assert!(c.shared_folders().is_empty());
-        assert!(c.qr_pairing());
         assert_eq!(c.dd_rotation_option(), DisplayAdjust::Disabled);
         assert_eq!(c.dd_manual_rotation(), 0);
         assert_eq!(c.nucleus_path(), None);
@@ -123,7 +110,6 @@ mod tests {
     fn values_the_host_cannot_use_fall_back_to_the_default() {
         let unset = answers(&Config::default());
         for text in [
-            "hdr_hlg = maybe",
             "touch_mode = pen",
             "touch_sensitivity = 24",
             "touch_sensitivity = 401",
@@ -190,12 +176,11 @@ mod tests {
                 "{key}"
             );
         }
-        assert_eq!(PER_DEVICE.len(), 7);
+        assert_eq!(PER_DEVICE.len(), 6);
     }
 
     /// The settings whose features have shipped, so the console shows them.
     const LIVE: &[&str] = &[
-        "audio_surround_714",
         "dd_rotation_option",
         "dd_manual_rotation",
         // Input: pen barrel roll, the device-drawn cursor and touch profiles.

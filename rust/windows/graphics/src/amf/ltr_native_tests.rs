@@ -245,7 +245,6 @@ fn native_ltr_recovery_after_lost_frames() -> Result<()> {
                 rate_millihz: 120_000,
                 bitrate_kbps: 50_000,
                 codec,
-                ltr_recovery: asked,
                 ..Default::default()
             };
             let mut encoder = Encoder::new_gpu(

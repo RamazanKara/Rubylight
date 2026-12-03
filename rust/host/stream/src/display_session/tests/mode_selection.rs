@@ -216,7 +216,6 @@ fn a_faster_stream_request_keeps_only_a_display_that_can_follow_it() {
         _profile: None,
         _retained: None,
         _vulkan: None,
-        _golden: None,
         mode: stream_mode(&launched),
         client_display: None,
         virtual_layout: None,

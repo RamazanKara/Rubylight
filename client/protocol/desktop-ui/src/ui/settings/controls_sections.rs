@@ -253,12 +253,6 @@ pub(super) fn draw_controls_sections(
             }
         }).response
     });
-    // Receive coalescing on Windows, UDP_GRO on Linux; macOS's engine does neither.
-    if cfg!(any(target_os = "linux", windows)) {
-        setting_row(ui, s, rows, &["receive_coalescing"], "Batch incoming video packets", "Reads video packets in batches to reduce CPU overhead at high bitrates. Turn off if video looks blocky or black.", |ui, s| {
-            toggle(ui, &mut s.receive_coalescing)
-        });
-    }
     // Only a PC that offers more than stock packets can use jumbo frames; on the main
     // settings, one saved PC that does is enough to show the row.
     rows.when(jumbo_offered);

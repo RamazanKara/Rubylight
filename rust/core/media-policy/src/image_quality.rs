@@ -18,7 +18,25 @@
 //!   centred (chroma_sample_loc_type 0, which decoders assume), filtered
 //!   [1 2 1] across and [1 1] down: in display light for PQ and HLG, whose
 //!   codes averaged tint ClearType text magenta (#130), on the codes for SDR.
-use crate::amf_vpe::{Source, Transfer};
+/// The captured picture's format, as `capture::Pixel` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// 8-bit sRGB (`DXGI_FORMAT_B8G8R8A8_UNORM`).
+    Bgra8,
+    /// Windows' scRGB: linear Rec.709 primaries, 1.0 = 80 nits
+    /// (`DXGI_FORMAT_R16G16B16A16_FLOAT`).
+    ScRgbF16,
+    /// PQ-coded BT.2020 (`DXGI_FORMAT_R10G10B10A2_UNORM`).
+    Pq10,
+}
+
+/// The stream's transfer function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Sdr,
+    Pq,
+    Hlg,
+}
 
 /// The stream a reference is made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

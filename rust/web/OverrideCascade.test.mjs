@@ -33,7 +33,7 @@ const layers = ({ pair, app, device, host = {} } = {}) => [
 
 test('every card is a setting the catalog lets a layer override, and the #140 keys are all there', () => {
   const catalog = read('../core/config/settings.toml');
-  assert.ok(allowed.length > 100);
+  assert.ok(allowed.length > 90);
   for (const key of lib.CASCADE_KEYS) {
     assert.ok(allowed.includes(key), `${key} is override_allowed`);
     assert.ok(lib.cascadeSetting(key), `${key} has a catalog entry`);
@@ -42,8 +42,8 @@ test('every card is a setting the catalog lets a layer override, and the #140 ke
   assert.equal(new Set(lib.CASCADE_KEYS).size, lib.CASCADE_KEYS.length);
   assert.deepEqual(lib.CASCADE_GROUPS.map(group => group.title), ['Display', 'Stream and codec', 'Sound', 'Input']);
   for (const key of ['dd_resolution_option', 'dd_refresh_rate_option', 'dd_hdr_option', 'virtual_display_refresh', 'dd_activate_virtual_display',
-    'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'packed_444', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_provider', 'frame_limiter_fps_limit',
-    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'audio_surround_714', 'mouse_mode', 'controller']) {
+    'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_fps_limit',
+    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller']) {
     assert.ok(lib.CASCADE_KEYS.includes(key), key);
   }
   // A host-wide key gets no card, whatever a page asks for.
@@ -73,21 +73,22 @@ test('the deciding layer is the first that sets a value: game on device, game, d
 
 test('values read in words, and a control stores what the host reads', () => {
   const hdr = lib.cascadeSetting('dd_hdr_option');
-  const chroma = lib.cascadeSetting('packed_444');
+  const lock = lib.cascadeSetting('phase_lock');
   const bitrate = lib.cascadeSetting('max_bitrate');
   const fec = lib.cascadeSetting('fec_percentage');
   assert.equal(lib.shown(hdr, 'force_off'), 'Always off');
-  assert.equal(lib.shown(chroma, true), 'On');
-  assert.equal(lib.shown(chroma, 'false'), 'Off');
+  assert.equal(lib.shown(lock, true), 'On');
+  assert.equal(lib.shown(lock, 'false'), 'Off');
   assert.equal(lib.shown(bitrate, 40000), '40000 Kbps');
   assert.equal(lib.shown(fec, 10), '10%');
-  assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 2), 'SDR only');
+  assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 1), 'Off');
+  assert.equal(lib.shown(lib.cascadeSetting('hevc_mode'), 2), 'Enabled');
   assert.equal(lib.shown(lib.cascadeSetting('dd_manual_resolution'), ''), 'Not set');
-  assert.equal(lib.controlText(chroma, false), 'off');
-  assert.equal(lib.controlText(chroma, undefined), '');
+  assert.equal(lib.controlText(lock, false), 'off');
+  assert.equal(lib.controlText(lock, undefined), '');
   assert.equal(lib.controlText(bitrate, 40000), '40000');
-  assert.equal(lib.storedValue(chroma, 'on'), true);
-  assert.equal(lib.storedValue(chroma, 'off'), false);
+  assert.equal(lib.storedValue(lock, 'on'), true);
+  assert.equal(lib.storedValue(lock, 'off'), false);
   assert.equal(lib.storedValue(bitrate, ' 40000 '), 40000);
   assert.equal(lib.storedValue(hdr, 'force_on'), 'force_on');
   assert.equal(lib.storedValue(hdr, ''), undefined, 'empty clears the layer');
@@ -110,7 +111,7 @@ test('a card names who decides, shows every layer, and offers Reset to inherited
   const out = render(Cards, { props: {
     id: 'c',
     layers: layers({ pair: { max_bitrate: 80000 }, app: { fec_percentage: 10 }, device: { max_bitrate: 40000, dd_hdr_option: 'force_off' }, host: { fec_percentage: 20 } }),
-    groups: [{ id: 'stream', title: 'Stream and codec', keys: ['max_bitrate', 'fec_percentage', 'dd_hdr_option', 'packed_444'] }],
+    groups: [{ id: 'stream', title: 'Stream and codec', keys: ['max_bitrate', 'fec_percentage', 'dd_hdr_option', 'phase_lock'] }],
     onset: () => {},
   } }).body;
   assert.equal((out.match(/<article class="card[^"]*"/g) ?? []).length, 4);

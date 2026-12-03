@@ -222,7 +222,7 @@ public class GameRecoveryHandoffTest {
             config.networkGraceSeconds = 30;
             assertEquals("a drop tolerance decides", plain, noticeAfterLoss(game, overlay));
             config.networkGraceSeconds = 0;
-            setBudget(game, NightjarPolicyJni.recoveryMaxAttempts(), SystemClock.elapsedRealtime());
+            setBudget(game, NightjarPolicyJni.RECOVERY_MAX_ATTEMPTS, SystemClock.elapsedRealtime());
             assertEquals("the retry budget is used up", plain, noticeAfterLoss(game, overlay));
             setBudget(game, 0, 0);
             assertEquals(game.getString(R.string.stream_network_lost_reconnecting), noticeAfterLoss(game, overlay));

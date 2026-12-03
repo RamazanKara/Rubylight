@@ -10,8 +10,6 @@
 /// A surface tier, from the most real to the plainest. The order is the step-down order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tier {
-    /// Live blur plus the refracted edge band.
-    Lens,
     /// Live blur of what is really behind the surface.
     Live,
     /// The static ambient sampled in screen space under the fill: a finished look at no GPU cost.
@@ -21,27 +19,28 @@ pub enum Tier {
 }
 
 impl Tier {
-    pub const ALL: [Tier; 4] = [Tier::Lens, Tier::Live, Tier::Baked, Tier::Solid];
+    pub const ALL: [Tier; 3] = [Tier::Live, Tier::Baked, Tier::Solid];
 
     /// The name both apps store and log.
     pub fn key(self) -> &'static str {
         match self {
-            Tier::Lens => "lens",
             Tier::Live => "live",
             Tier::Baked => "baked",
             Tier::Solid => "solid",
         }
     }
 
-    /// The tier of a stored name; Android's older upper-case names read too.
+    /// The tier of a stored name; Android's older upper-case names and retired `"lens"` read too.
     pub fn parse(key: &str) -> Option<Tier> {
+        if key.eq_ignore_ascii_case("lens") {
+            return Some(Tier::Live);
+        }
         Tier::ALL.into_iter().find(|tier| tier.key().eq_ignore_ascii_case(key))
     }
 
     /// One tier down, as a failed probe steps. Baked and solid cost nothing and stay.
     pub fn step_down(self) -> Tier {
         match self {
-            Tier::Lens => Tier::Live,
             Tier::Live | Tier::Baked => Tier::Baked,
             Tier::Solid => Tier::Solid,
         }
@@ -49,15 +48,13 @@ impl Tier {
 
     /// Whether this tier does GPU work a probe has to watch.
     pub fn probed(self) -> bool {
-        matches!(self, Tier::Lens | Tier::Live)
+        matches!(self, Tier::Live)
     }
 }
 
 /// What the device can do right now. Battery saver and heat are read each time and never stored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Device {
-    /// The lens band can be drawn (Android 13's runtime shaders; the desktop's render targets).
-    pub lens: bool,
     /// Live blur can be drawn (Android 12's render effects; the desktop's render targets).
     pub live: bool,
     pub low_ram: bool,
@@ -70,7 +67,7 @@ pub struct Device {
 }
 
 /// Where a device lands: high contrast is always solid, a device that cannot or should not blur
-/// is baked, and anything else takes its best tier unless a probe already stepped it down.
+/// is baked, and anything else takes live unless a probe already stepped it down.
 pub fn land(device: &Device, stored: Option<Tier>) -> Tier {
     if device.high_contrast {
         return Tier::Solid;
@@ -78,7 +75,7 @@ pub fn land(device: &Device, stored: Option<Tier>) -> Tier {
     if !device.live || device.low_ram || device.power_save || device.thermal_severe || device.crash_guard_tripped {
         return Tier::Baked;
     }
-    let top = if device.lens { Tier::Lens } else { Tier::Live };
+    let top = Tier::Live;
     match stored {
         // A stored solid is a high-contrast leftover: the probe never writes it.
         Some(stored) if stored > top && stored != Tier::Solid => stored,
@@ -235,14 +232,13 @@ mod tests {
     use super::*;
 
     const fn able() -> Device {
-        Device { lens: true, live: true, low_ram: false, power_save: false, thermal_severe: false, high_contrast: false, crash_guard_tripped: false }
+        Device { live: true, low_ram: false, power_save: false, thermal_severe: false, high_contrast: false, crash_guard_tripped: false }
     }
 
     #[test]
     fn a_device_lands_by_what_it_can_do() {
-        assert_eq!(land(&able(), None), Tier::Lens);
-        assert_eq!(land(&Device { lens: false, ..able() }, None), Tier::Live);
-        assert_eq!(land(&Device { live: false, lens: false, ..able() }, None), Tier::Baked);
+        assert_eq!(land(&able(), None), Tier::Live);
+        assert_eq!(land(&Device { live: false, ..able() }, None), Tier::Baked);
         for device in [
             Device { low_ram: true, ..able() },
             Device { power_save: true, ..able() },
@@ -250,14 +246,14 @@ mod tests {
             Device { crash_guard_tripped: true, ..able() },
         ] {
             assert_eq!(land(&device, None), Tier::Baked, "{device:?}");
-            assert_eq!(land(&device, Some(Tier::Lens)), Tier::Baked, "a stored tier never outranks the moment");
+            assert_eq!(land(&device, Some(Tier::Live)), Tier::Baked, "a stored tier never outranks the moment");
         }
     }
 
     #[test]
     fn high_contrast_is_solid_whatever_else_holds() {
         let device = Device { high_contrast: true, power_save: true, ..able() };
-        assert_eq!(land(&device, Some(Tier::Lens)), Tier::Solid);
+        assert_eq!(land(&device, Some(Tier::Live)), Tier::Solid);
         assert_eq!(land(&Device { high_contrast: true, live: false, ..able() }, None), Tier::Solid);
     }
 
@@ -265,13 +261,11 @@ mod tests {
     fn a_stored_verdict_only_ever_lowers_the_tier() {
         assert_eq!(land(&able(), Some(Tier::Live)), Tier::Live);
         assert_eq!(land(&able(), Some(Tier::Baked)), Tier::Baked);
-        assert_eq!(land(&Device { lens: false, ..able() }, Some(Tier::Lens)), Tier::Live, "a stored lens on a device that lost it");
-        assert_eq!(land(&able(), Some(Tier::Solid)), Tier::Lens, "leaving high contrast restores the device's tier");
+        assert_eq!(land(&able(), Some(Tier::Solid)), Tier::Live, "leaving high contrast restores the device's tier");
     }
 
     #[test]
-    fn tiers_step_down_one_at_a_time_and_stop_at_baked() {
-        assert_eq!(Tier::Lens.step_down(), Tier::Live);
+    fn tiers_step_down_to_baked_and_parse_legacy_lens_as_live() {
         assert_eq!(Tier::Live.step_down(), Tier::Baked);
         assert_eq!(Tier::Baked.step_down(), Tier::Baked);
         assert_eq!(Tier::Solid.step_down(), Tier::Solid);
@@ -279,6 +273,8 @@ mod tests {
             assert_eq!(Tier::parse(tier.key()), Some(tier));
             assert_eq!(Tier::parse(&tier.key().to_uppercase()), Some(tier), "Android stored the enum's name");
         }
+        assert_eq!(Tier::parse("lens"), Some(Tier::Live));
+        assert_eq!(Tier::parse("LENS"), Some(Tier::Live));
         assert_eq!(Tier::parse("glass"), None);
     }
 
@@ -302,7 +298,7 @@ mod tests {
 
     #[test]
     fn frames_before_the_screen_settled_count_nothing() {
-        let mut probe = Probe::new(Tier::Lens, 60.0).unwrap();
+        let mut probe = Probe::new(Tier::Live, 60.0).unwrap();
         for _ in 0..200 {
             assert_eq!(probe.frame(SETTLE_MS - 1, 50_000_000, Some(50_000_000)), None);
         }
@@ -322,14 +318,14 @@ mod tests {
 
     #[test]
     fn a_slow_tier_steps_down_as_soon_as_the_p90_is_decided() {
-        let mut probe = Probe::new(Tier::Lens, 60.0).unwrap();
+        let mut probe = Probe::new(Tier::Live, 60.0).unwrap();
         let mut verdict = None;
         let mut frames = 0;
         while verdict.is_none() {
             verdict = probe.frame(SETTLE_MS, 14_000_000, Some(33_000_000));
             frames += 1;
         }
-        assert_eq!(verdict, Some(Verdict::StepDown(Tier::Live)));
+        assert_eq!(verdict, Some(Verdict::StepDown(Tier::Baked)));
         assert_eq!(frames, 7);
         assert_eq!(probe.frame(SETTLE_MS, 1, Some(1)), None, "a decided probe counts no more");
     }
@@ -354,7 +350,7 @@ mod tests {
     fn only_live_tiers_are_probed() {
         assert!(Probe::new(Tier::Baked, 60.0).is_none());
         assert!(Probe::new(Tier::Solid, 60.0).is_none());
-        assert_eq!(Probe::new(Tier::Lens, 60.0).unwrap().tier(), Tier::Lens);
+        assert_eq!(Probe::new(Tier::Live, 60.0).unwrap().tier(), Tier::Live);
     }
 
     #[test]

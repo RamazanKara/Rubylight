@@ -667,7 +667,6 @@ fn idle_reports_fast_path_skips_mutexes_and_audio_input_wakes_outside_poll_inter
         Default::default(),
         Polling {
             every: Duration::from_secs(5),
-            fast: false,
             backoff: BACKOFF,
             reopen: REOPEN,
         },

@@ -301,7 +301,6 @@ fn at_150_percent_in_german_every_settings_page_fits_the_width() {
         Dialog::Shortcut { id: None, name: String::new(), chord: String::new(), error: Some("Use between 1 and 8 keys in each chord.".into()) },
         Dialog::DeleteProfile { id: 1, name: "Travel".into() },
         Dialog::DeleteShortcut { id: "a".into(), name: "Task manager".into() },
-        Dialog::KeptSettings { pcs: vec![KeptPc { name: "Gaming PC".into(), own: true, games: 12 }] },
     ] {
         let name = format!("{:?}", std::mem::discriminant(&dialog));
         f.l.dialog = dialog;

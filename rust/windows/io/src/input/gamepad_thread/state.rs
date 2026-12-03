@@ -160,22 +160,14 @@ pub(super) fn enqueue(events: &mut VecDeque<Event>, event: Event) -> bool {
 #[derive(Clone, Copy)]
 pub(super) struct Polling {
     pub(super) every: Duration,
-    /// `gamepad_feedback_fast_poll`: every FAST_POLL for FAST_SPAN after a
-    /// driver had feedback.
-    pub(super) fast: bool,
     /// Graduated retry backoff steps (`2s -> 5s -> 15s -> 60s` in production).
     pub(super) backoff: [Duration; 4],
     /// Fast poll interval while bounded PnP recovery is actively restarting the driver.
     pub(super) reopen: Duration,
 }
 impl Polling {
-    pub(super) fn next(&self, now: Instant, fast_until: Option<Instant>) -> Instant {
-        let fast = self.fast && fast_until.is_some_and(|until| now < until);
-        now + if fast {
-            FAST_POLL.min(self.every)
-        } else {
-            self.every
-        }
+    pub(super) fn next(&self, now: Instant) -> Instant {
+        now + self.every
     }
     pub(super) fn backoff_for(&self, step: usize) -> Duration {
         self.backoff[step.min(self.backoff.len() - 1)]

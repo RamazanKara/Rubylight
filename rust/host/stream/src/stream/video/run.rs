@@ -7,7 +7,6 @@ mod encode;
 mod inline_send;
 mod rebuild;
 mod timings;
-mod vdd_direct;
 
 use super::setup::{Captured, Configured, Started, StreamDisplay};
 use super::*;
@@ -16,28 +15,13 @@ use encode::{EncodeStep, encode_frame, sync_stream_output};
 use inline_send::{InlineSender, SendContext};
 use rebuild::{RebuildOutcome, apply_pending_reconfigure, rebuild_encoder_now};
 use timings::TimingsWindow;
-pub(super) use vdd_direct::{FallbackState, RunMedia, VddDirectExit};
-
-/// Hysteresis before promoting a live host-fallback stream back to in-driver VDD encoding
-/// once temporary blockers (such as the Couch Menu overlay) clear.
-const VDD_RETURN_HYSTERESIS: Duration = Duration::from_millis(1500);
-
-/// Outcome of the host capture + encode session loop.
-pub(super) enum RunExit {
-    /// Stream stopped normally.
-    Stopped,
-    /// Temporary fallback conditions cleared; hand the live [`InlineSender`] back to
-    /// `spawn_session` to close `idd-push` and re-open in-driver VDD encoding seamlessly.
-    PromoteToVddDirect(Box<FallbackState>),
-}
 
 // The moved code still borrows `m`, `h`, `s` and the other values it now receives by
 // reference, as it did when it owned them.
 #[allow(clippy::needless_borrow)]
 impl SessionThread<'_> {
-    /// Streams until the session stops, fails, or promotes back to in-driver VDD encoding.
+    /// Streams until the session stops or fails.
     /// They are bound in the order the phases created them, so they drop in reverse.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn run(
         &self,
         encoder: &mut Option<Encoder>,
@@ -45,10 +29,8 @@ impl SessionThread<'_> {
         config: Configured,
         display: StreamDisplay,
         capture: Captured<'_>,
-        media: RunMedia,
-        vdd_return_eligible: bool,
-        mut vdd_adapter_vendor: Option<u32>,
-    ) -> Result<RunExit> {
+        started: Started,
+    ) -> Result<()> {
         let SessionThread { m, h, s } = *self;
         let Workers {
             pyrowave_sender,
@@ -72,59 +54,27 @@ impl SessionThread<'_> {
             focus_verify,
             gpu_adapter,
         } = capture;
-        let mut staging = None;
         let trace_send = tracing::enabled!(target: "pacing", tracing::Level::TRACE);
-        let (start, claims, mut inline_sender) = match media {
-            RunMedia::Fresh(started) => {
-                let Started {
-                    automatic_pacing,
-                    packetizer,
-                    next_wire_frame,
-                    claims,
-                    start,
-                    present_stamper,
-                } = *started;
-                let inline_sender = InlineSender::new(
-                    &s,
-                    &c,
-                    encoder,
-                    workers,
-                    automatic_pacing,
-                    packetizer,
-                    next_wire_frame,
-                    start,
-                    present_stamper,
-                    trace_send,
-                );
-                (start, claims, inline_sender)
-            }
-            RunMedia::Continued {
-                start,
-                claims,
-                inline_sender,
-            } => {
-                let mut inline_sender = *inline_sender;
-                if let Some(active) = encoder.as_mut() {
-                    let next_frame = match inline_sender.video_sender.get() {
-                        Some(sender) => sender.next_wire_frame()?,
-                        None => inline_sender.next_wire_frame.get(),
-                    };
-                    active.set_next_frame(next_frame);
-                    let enc_slices = usize::from(active.slice_delivery());
-                    if inline_sender.video_sender.get().is_some() {
-                        // Match the already-spawned `video_send` thread's slice configuration.
-                        if inline_sender.delivery.blocks() == 0 && enc_slices > 0 {
-                            active.join_slices();
-                        }
-                    } else {
-                        inline_sender.update_slice_blocks(enc_slices);
-                    }
-                } else {
-                    inline_sender.update_slice_blocks(0);
-                }
-                (start, claims, inline_sender)
-            }
-        };
+        let Started {
+            automatic_pacing,
+            packetizer,
+            next_wire_frame,
+            claims,
+            start,
+            present_stamper,
+        } = started;
+        let mut inline_sender = InlineSender::new(
+            &s,
+            &c,
+            encoder,
+            workers,
+            automatic_pacing,
+            packetizer,
+            next_wire_frame,
+            start,
+            present_stamper,
+            trace_send,
+        );
         let mut recovery_packetizer = inline_sender.packetizer.clone();
         // The stream's size and rate. A client whose display changes can ask
         // for others mid-stream (0x5532); the encoder is rebuilt from this copy.
@@ -135,9 +85,6 @@ impl SessionThread<'_> {
             &stream,
             config::minimum_fps_target(&c),
         );
-        // A constant-rate capture publishes for its fastest stream: this one's
-        // stream rate, shared with any other stream on the same capture.
-        capture_wake.set_period(rates.period);
         latest.update_claim_grid(&capture_wake, rates.period, Instant::now());
         // The rate pacing follows, and the period the send path reads.
         let mut paced_rate = stream.fps_millihz();
@@ -147,7 +94,7 @@ impl SessionThread<'_> {
         let mut cadence = butterpollo_media_policy::stream_policy::Cadence::new(
             Instant::now(),
             rates.period,
-            config::wgc_pacing_smoothing(&c),
+            true,
         );
         // VRR claims each frame as it arrives, but no faster than the
         // stream rate. The encoder budgets every frame from that rate,
@@ -165,8 +112,6 @@ impl SessionThread<'_> {
             || butterpollo_media_policy::stream_policy::Pacing::from_config(&c)
                 == butterpollo_media_policy::stream_policy::Pacing::Arrival;
         let source_phase_eligible = vrr || config::frame_pacing_predictive(&c);
-        // Read once: the setting is the session's, and a lookup a frame costs.
-        let direct_encoder_input = config::wgc_direct_encoder_input(&c);
         let new_pacer = |rates: &butterpollo_media_policy::reconfigure::Rates, cfg: &Config| {
             let predictive = config::frame_pacing_predictive(cfg);
             butterpollo_media_policy::stream_policy::Pacer::new(Instant::now(), rates.period)
@@ -230,9 +175,6 @@ impl SessionThread<'_> {
         let mut nvenc_on_compute = encoder
             .as_ref()
             .is_some_and(|encoder| encoder.converts_on_compute() && encoder.backend() == "nvenc");
-        // AMF's video converter refused a long run of frames for a lasting reason: the rest of
-        // the session encodes without it, converting on the compute queue.
-        let mut vpe_gave_way = false;
         let mut base_config = c.clone();
         let mut runtime_config = c.clone();
         s.phase_sync
@@ -310,8 +252,6 @@ impl SessionThread<'_> {
         // packet size and FEC choice it was found at.
         let mut fec_whole = ((usize::MAX, 0, false), 0);
         let mut fec_whole_due = Instant::now();
-        let mut vdd_eligible_since: Option<Instant> = None;
-        let mut promote_to_vdd = false;
 
         macro_rules! send_ctx {
             ($stream_period:expr, $cfg:expr) => {
@@ -352,11 +292,6 @@ impl SessionThread<'_> {
                     || calibration_due.is_some_and(|due| Instant::now() >= due)
                 {
                     base_config = effective_config(&h, &s.launch)?;
-                    if s.config.vrr_low_latency {
-                        base_config
-                            .values
-                            .insert("wgc_slot_aligned_publish".into(), "false".into());
-                    }
                     config_version = version;
                     runtime_config = base_config.clone();
                     s.phase_sync
@@ -369,16 +304,7 @@ impl SessionThread<'_> {
                         *due = Instant::now() + Duration::from_secs(30);
                     }
                 }
-                let prev_output = output.clone();
                 sync_stream_output(s, &prepared, latest, &mut output);
-                if vdd_return_eligible && output != prev_output {
-                    vdd_adapter_vendor =
-                        butterpollo_win_graphics::vdd_encode::VddEncoderSession::probe_adapter_info(
-                            &output,
-                            &crate::win_bridge::HostVddBridge,
-                        )
-                        .0;
-                }
                 timings.live_tick(
                     h,
                     s,
@@ -388,36 +314,11 @@ impl SessionThread<'_> {
                     stream_period,
                     backend,
                     encoder,
-                    &focus,
+                    Some(&focus),
                     &mut checks,
                     &inline_sender.link_watch,
                     webrtc_sender,
                 );
-                let vdd_check_start = Instant::now();
-                let can_promote = vdd_return_eligible
-                    && switching.is_none()
-                    && backend == "idd-push"
-                    && vdd_direct::can_promote_to_vdd_direct(
-                        s,
-                        &runtime_config,
-                        &prepared,
-                        &output,
-                        &stream,
-                        vdd_adapter_vendor,
-                    );
-                if vdd_return_eligible {
-                    checks.record(vdd_check_start.elapsed());
-                }
-                if can_promote {
-                    let now = Instant::now();
-                    let since = *vdd_eligible_since.get_or_insert(now);
-                    if now.saturating_duration_since(since) >= VDD_RETURN_HYSTERESIS {
-                        promote_to_vdd = true;
-                        break;
-                    }
-                } else {
-                    vdd_eligible_since = None;
-                }
             }
             // The client's display changed and it asked for another size or
             // rate (0x5532). Its latest request is applied here, between
@@ -444,13 +345,12 @@ impl SessionThread<'_> {
                     &stream,
                     config::minimum_fps_target(&runtime_config),
                 );
-                capture_wake.set_period(rates.period);
                 stream_period = rates.period;
                 progress.set_period(rates.period);
                 cadence = butterpollo_media_policy::stream_policy::Cadence::new(
                     Instant::now(),
                     rates.period,
-                    config::wgc_pacing_smoothing(&runtime_config),
+                    true,
                 );
                 pacer = new_pacer(&rates, &runtime_config);
                 phase_locked = false;
@@ -464,7 +364,6 @@ impl SessionThread<'_> {
                 release_capture_resources(
                     encoder,
                     &mut last_image,
-                    &mut staging,
                     &mut enhancer,
                     &mut frame_warp,
                     &mut pacer,
@@ -544,7 +443,6 @@ impl SessionThread<'_> {
                 release_capture_resources(
                     encoder,
                     &mut last_image,
-                    &mut staging,
                     &mut enhancer,
                     &mut frame_warp,
                     &mut pacer,
@@ -587,18 +485,6 @@ impl SessionThread<'_> {
             rebuild_encoder |= encoder
                 .as_ref()
                 .is_none_or(|encoder| !encoder.matches_capture_device(&raw_image));
-            if !vpe_gave_way
-                && encoder
-                    .as_ref()
-                    .is_some_and(|encoder| encoder.converter_gave_way())
-            {
-                vpe_gave_way = true;
-                rebuild_encoder = true;
-                tracing::info!(
-                    client = %s.launch.client.name,
-                    "amd_vpe: the converter refused every frame for a lasting reason; rebuilding the encoder without it for the rest of the session"
-                );
-            }
             if compute_demotion.demoted() && compute_demotion.retry_due(Instant::now()) {
                 rebuild_encoder = true;
                 s.launch.warnings.clear("encoder_compute_recovery");
@@ -733,7 +619,6 @@ impl SessionThread<'_> {
                     &mut compute_demotion,
                     &mut converting_on_compute,
                     &mut nvenc_on_compute,
-                    vpe_gave_way,
                     &inline_sender,
                     &mut focus,
                     &mut enhancer,
@@ -748,7 +633,6 @@ impl SessionThread<'_> {
                         raw_image = fresh_raw;
                         image = fresh_img;
                         metadata_due = Instant::now();
-                        staging = None;
                         rebuild_encoder = false;
                     }
                     RebuildOutcome::Continue => continue,
@@ -766,7 +650,6 @@ impl SessionThread<'_> {
                     &progress,
                     latest,
                     active,
-                    |img| img.readback(&mut staging),
                     &mut stream,
                     resolution_cap,
                     &mut switching,
@@ -806,7 +689,6 @@ impl SessionThread<'_> {
                     rebuilt,
                     peer,
                     period,
-                    direct_encoder_input,
                 )? {
                     EncodeStep::Encoded {
                         output,
@@ -832,10 +714,8 @@ impl SessionThread<'_> {
             let (slot, pictures, captures) = latest.frame_counts();
             let (pictures, captures) = pipeline_follow.advance(slot, pictures, captures);
             s.stats.pipeline.captured(pictures, captures);
-            // A constant-rate repeat has no new content, so the pipeline
-            // reads it as the repeat it is (`capture = wgcc`).
-            s.stats.pipeline.submitted(!fresh || raw_image.repeat);
-            if fresh && !raw_image.repeat {
+            s.stats.pipeline.submitted(!fresh);
+            if fresh {
                 claims
                     .borrow_mut()
                     .push(butterpollo_media_policy::performance::Claim {
@@ -881,53 +761,18 @@ impl SessionThread<'_> {
                 capture_tick,
             )?;
             // After the frame went out, off its path: Frame Warp's passes.
-            // A constant-rate repeat carries no new content to warp.
-            frame_warp.frame(
-                h,
-                s,
-                &image,
-                fresh && !raw_image.repeat,
-                (stream.width, stream.height),
-            );
+            frame_warp.frame(h, s, &image, fresh, (stream.width, stream.height));
         }
-        if promote_to_vdd && !s.stopping() && !h.stop.load(Ordering::Acquire) {
-            tracing::info!(
-                client = %s.launch.client.name,
-                %output,
-                "host fallback conditions cleared; promoting back to in-driver virtual display encode"
-            );
-            // Release host encoder and GPU resources before `spawn_session` drops `idd-push`.
-            *encoder = None;
-            drop(last_image);
-            drop(staging);
-            drop(enhancer);
-            drop(frame_warp);
-            return Ok(RunExit::PromoteToVddDirect(Box::new(FallbackState {
-                config: Configured {
-                    config_version,
-                    c: base_config,
-                    timer,
-                },
-                display: StreamDisplay { prepared, output },
-                media: RunMedia::Continued {
-                    start,
-                    claims,
-                    inline_sender: Box::new(inline_sender),
-                },
-                permanent: false,
-            })));
-        }
-        Ok(RunExit::Stopped)
+        Ok(())
     }
 }
 
 /// Releases the encoder, held GPU frames/passes, and capture generation so Windows can recreate
 /// the capture device cleanly even while waiting on a video peer.
 #[allow(clippy::too_many_arguments)]
-fn release_capture_resources<S>(
+fn release_capture_resources(
     encoder: &mut Option<Encoder>,
     last_image: &mut Option<std::sync::Weak<GpuImage>>,
-    staging: &mut Option<S>,
     enhancer: &mut crate::nvidia_enhance::Enhancer,
     frame_warp: &mut crate::stream::frame_warp::VideoFrameWarp,
     pacer: &mut butterpollo_media_policy::stream_policy::Pacer,
@@ -945,7 +790,6 @@ fn release_capture_resources<S>(
         drop(released);
     }
     *last_image = None;
-    *staging = None;
     enhancer.reset();
     frame_warp.reset();
     pacer.reset_source_phase();

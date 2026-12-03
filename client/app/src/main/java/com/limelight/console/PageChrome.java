@@ -47,7 +47,7 @@ public final class PageChrome {
 
     private void stepDown(GlassTier lower) {
         host.setTier(lower);
-        probe = GlassProbe.continueAt(activity, lower, this::stepDown);
+        probe = null;
     }
 
     public GlassForm form() {

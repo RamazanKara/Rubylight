@@ -56,7 +56,6 @@ pub(super) fn encode_frame(
     progress: &crate::stall_watch::Progress,
     latest: &Source,
     active: &mut Encoder,
-    mut readback: impl FnMut(&GpuImage) -> Result<butterpollo_win_graphics::capture::Image>,
     stream: &mut butterpollo_media_policy::rtsp::Negotiated,
     resolution_cap: Option<(u32, u32)>,
     switching: &mut Option<(butterpollo_media_policy::reconfigure::Mode, Instant)>,
@@ -96,7 +95,6 @@ pub(super) fn encode_frame(
     rebuilt: bool,
     peer: SocketAddr,
     period: Duration,
-    direct_encoder_input: bool,
 ) -> Result<EncodeStep> {
     let SessionThread { m, s, .. } = *thread;
     // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
@@ -153,7 +151,7 @@ pub(super) fn encode_frame(
             rebuilt,
         );
     }
-    timings.record_claim_age(fresh, raw_image.repeat, image, begin);
+    timings.record_claim_age(fresh, image, begin);
     if rebuilt || Instant::now() >= *metadata_due {
         let checks_started = Instant::now();
         let mut display_metadata = image.gpu.hdr_metadata();
@@ -271,7 +269,6 @@ pub(super) fn encode_frame(
     // left out of the video is identical to the previous encoded picture.
     active.set_repeat(is_repeat_picture(
         fresh,
-        raw_image.repeat,
         raw_image.desktop_updated,
         leave_pointer_out,
         pointer_toggled,
@@ -309,11 +306,7 @@ pub(super) fn encode_frame(
         crate::soak_fault::check("encoder failure")?;
         #[cfg(debug_assertions)]
         crate::soak_fault::check("DXGI_ERROR_DEVICE_REMOVED")?;
-        Ok(if direct_encoder_input {
-            active.encode_gpu(presented_image, keyframe, bitrate)?
-        } else {
-            active.encode(&readback(presented_image)?, keyframe, bitrate)?
-        })
+        active.encode_gpu(presented_image, keyframe, bitrate)
     })();
     if let Some(at) = encode_trace_started {
         tracing::trace!(
@@ -398,14 +391,13 @@ fn can_leave_pointer_out(backend: &str, cursor_separated: bool) -> bool {
 /// the encoder's repeat cache can skip GPU colour conversion.
 const fn is_repeat_picture(
     fresh: bool,
-    image_repeat: bool,
     desktop_updated: bool,
     leave_pointer_out: bool,
     pointer_toggled: bool,
     menu_dirty: bool,
 ) -> bool {
     let unchanged_cursor_only = !desktop_updated && leave_pointer_out;
-    (!fresh || image_repeat || unchanged_cursor_only) && !menu_dirty && !pointer_toggled
+    (!fresh || unchanged_cursor_only) && !menu_dirty && !pointer_toggled
 }
 
 #[cfg(test)]
@@ -428,13 +420,13 @@ mod tests {
     #[test]
     fn static_desktop_cursor_update_is_repeat_only_when_pointer_is_left_out() {
         // Cursor-only update with client-drawn cursor active: video pixels did not change.
-        assert!(is_repeat_picture(true, false, false, true, false, false));
+        assert!(is_repeat_picture(true, false, true, false, false));
         // Cursor-only update with host-drawn cursor: cursor moved in video, must re-convert.
-        assert!(!is_repeat_picture(true, false, false, false, false, false));
+        assert!(!is_repeat_picture(true, false, false, false, false));
         // Real desktop update: must re-convert even when pointer is left out.
-        assert!(!is_repeat_picture(true, false, true, true, false, false));
+        assert!(!is_repeat_picture(true, true, true, false, false));
         // Toggling client cursor or updating Couch Menu always forces a fresh picture.
-        assert!(!is_repeat_picture(true, false, false, true, true, false));
-        assert!(!is_repeat_picture(true, false, false, true, false, true));
+        assert!(!is_repeat_picture(true, false, true, true, false));
+        assert!(!is_repeat_picture(true, false, true, false, true));
     }
 }

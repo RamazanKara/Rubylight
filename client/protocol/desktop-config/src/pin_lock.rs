@@ -15,7 +15,7 @@ pub use nightjar_policy::pin::{
 
 /// Lightweight in-memory [`PinStoreBackend`] for `nightjar-desktop-ui` tests and fallback demos.
 /// Production `nightjar-desktop` registers `nightjar_core::pin_lock::PinStore` via
-/// `nightjar_desktop_ui::pin_ui::register_backend`.
+/// `nightjar_desktop_ui::platform_hooks::PlatformHooks::pin_store`.
 #[cfg(any(test, feature = "demo-library", feature = "test-support"))]
 pub struct StubPinStore {
     path: PathBuf,

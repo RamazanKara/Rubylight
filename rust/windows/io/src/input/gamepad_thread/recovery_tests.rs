@@ -94,7 +94,6 @@ fn fresh_session_retries_automatically_while_pnp_recovery_is_in_progress() {
     let warnings = Arc::new(butterpollo_session::session::Warnings::default());
     let poll = Polling {
         every: Duration::from_millis(5),
-        fast: false,
         backoff: BACKOFF,
         reopen: Duration::from_millis(15),
     };
@@ -150,7 +149,6 @@ fn fresh_session_stops_fast_polling_once_recovery_is_no_longer_active() {
     let warnings = Arc::new(butterpollo_session::session::Warnings::default());
     let poll = Polling {
         every: Duration::from_millis(5),
-        fast: false,
         backoff: BACKOFF,
         reopen: Duration::from_millis(10),
     };
@@ -194,7 +192,6 @@ fn forget_lost_drops_refused_handle_before_requesting_pnp_recovery() {
     let warnings = Arc::new(butterpollo_session::session::Warnings::default());
     let poll = Polling {
         every: Duration::from_millis(5),
-        fast: false,
         backoff: BACKOFF,
         reopen: Duration::from_secs(1),
     };
@@ -286,7 +283,6 @@ fn create_controller_0x80070103_reopens_handle_and_recovers_controller() {
     let warnings = Arc::new(butterpollo_session::session::Warnings::default());
     let poll = Polling {
         every: Duration::from_millis(5),
-        fast: false,
         backoff: [
             Duration::from_millis(25),
             Duration::from_millis(50),

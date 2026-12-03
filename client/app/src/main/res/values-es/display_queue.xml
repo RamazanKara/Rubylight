@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Recuperación de cola de pantalla</string>
-    <string name="summary_display_queue_recovery">Descarta un fotograma cuando la pantalla acumula un refresco extra de latencia para mantener la respuesta ágil. Desactívalo si te molestan saltos puntuales.</string>
-</resources>

@@ -113,7 +113,6 @@ pub(super) fn run<P: Pads>(
     let mut handles = Vec::new();
     let mut stats = Stats::default();
     let mut queued = None;
-    let mut fast_until = None;
     // What pads opened anew need to plug each controller as the type it was,
     // and the driver's recent refusals of the pads' handle (#138).
     let mut setup = Vec::new();
@@ -466,10 +465,7 @@ pub(super) fn run<P: Pads>(
             // stalled driver call (e.g. WUDFHost under CPU load) cannot leave `poll_at`
             // already expired and trigger back-to-back blocking polls with no cooldown.
             let polled_at = Instant::now();
-            if !feedback.is_empty() || drained > 0 {
-                fast_until = Some(polled_at + FAST_SPAN);
-            }
-            poll_at = poll.next(polled_at, fast_until);
+            poll_at = poll.next(polled_at);
             for (id, kind, data) in feedback {
                 report(PadReport::Feedback { id, kind, data });
             }

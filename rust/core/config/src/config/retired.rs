@@ -5,23 +5,21 @@ mod fold;
 #[cfg(test)]
 pub use super::retired_gen::LIBRARY_PREFIXES;
 pub use super::retired_gen::{
-    FOLDED_KEYS, LIBRARY_SYNC_OPTIONS, MIN_QP, REMOVED_APP_KEYS, REMOVED_KEYS, REMOVED_PREFIXES,
+    FOLDED_KEYS, LIBRARY_SYNC_OPTIONS, REMOVED_APP_KEYS, REMOVED_KEYS, REMOVED_PREFIXES,
     RENAMED_APP_SWITCHES, RENAMED_KEYS, RETIRED_VALUES,
 };
 use super::unquote;
 pub use fold::{
     AUTO_UPDATE, BITRATE_ADAPTATION, CONGESTION, DD_DISCONNECT_BEHAVIOR, DD_REVERT_ON_DISCONNECT,
-    HDR_OPTION, HDR_REQUEST, HOST_PACING, LINK_RATE, MIN_QP_SWITCH, PACING_RATE, PACKET_PACING,
-    PLAYNITE_FOCUS_ATTEMPTS, PLAYNITE_FOCUS_EXIT_ON_FIRST, PYROWAVE_FEC, REMOTE_CLIENT_DISCONNECT,
-    REMOTE_STREAM_END, REMOVE_REMOTE_MONITOR, UPDATE_CHECK_INTERVAL, UPDATES, WIRELESS_PACING,
-    fold_bitrate_adaptation, fold_bitrate_adaptation_decided, fold_disconnect_behavior,
-    fold_library_sync, fold_min_qp, fold_min_qp_values, fold_packet_pacing,
-    fold_packet_pacing_decided, fold_playnite_focus, fold_pyrowave_fec, fold_remove_remote_monitor,
-    fold_remove_remote_monitor_decided, fold_updates, folded_bitrate_adaptation,
-    folded_bitrate_adaptation_below, folded_disconnect_behavior, folded_hdr, folded_in_layer,
-    folded_packet_pacing, folded_packet_pacing_below, folded_playnite_focus,
-    folded_remove_remote_monitor, folded_remove_remote_monitor_below, folded_updates,
-    holds_retired_settings, min_qp_switch_on, predates_7_0_migrations, pyrowave_fec_is_default,
+    HDR_OPTION, HDR_REQUEST, HOST_PACING, LINK_RATE, PACING_RATE, PACKET_PACING, PYROWAVE_FEC,
+    REMOTE_CLIENT_DISCONNECT, REMOTE_STREAM_END, REMOVE_REMOTE_MONITOR, UPDATE_CHECK_INTERVAL,
+    UPDATES, WIRELESS_PACING, fold_bitrate_adaptation, fold_bitrate_adaptation_decided,
+    fold_disconnect_behavior, fold_library_sync, fold_packet_pacing, fold_packet_pacing_decided,
+    fold_pyrowave_fec, fold_remove_remote_monitor, fold_remove_remote_monitor_decided,
+    fold_updates, folded_bitrate_adaptation, folded_bitrate_adaptation_below,
+    folded_disconnect_behavior, folded_hdr, folded_in_layer, folded_packet_pacing,
+    folded_packet_pacing_below, folded_remove_remote_monitor, folded_remove_remote_monitor_below,
+    folded_updates, holds_retired_settings, predates_7_0_migrations, pyrowave_fec_is_default,
 };
 
 /// Settings whose values select features Rubylight removed. A value of
@@ -70,14 +68,6 @@ fn normalize_limiter_value(value: &str) -> String {
         .collect()
 }
 
-/// A `frame_limiter_provider` naming the removed NVIDIA driver limiter.
-pub fn retired_frame_limiter_provider(value: &str) -> bool {
-    matches!(
-        normalize_limiter_value(value).as_str(),
-        "nvidia" | "nvidiacontrolpanel" | "nvcp"
-    )
-}
-
 /// An app's frame generation naming the NVIDIA driver's Smooth Motion.
 pub fn retired_frame_generation(value: &str) -> bool {
     matches!(
@@ -101,22 +91,16 @@ pub const RETIRED_SETTINGS: &[RetiredSetting] = &[
         reason: "this host encodes H.264, HEVC and AV1 with AMF or NVENC only",
     },
     RetiredSetting {
-        key: "frame_limiter_provider",
-        retired: retired_frame_limiter_provider,
-        current: "auto",
-        reason: "RTSS is the only frame limiter",
-    },
-    RetiredSetting {
         key: "frame-generation-mode",
         retired: retired_frame_generation,
         current: "none",
-        reason: "driver frame generation needs an NVIDIA GPU",
+        reason: "driver frame generation is not supported by this host",
     },
     RetiredSetting {
         key: "frame-generation-provider",
         retired: retired_frame_generation,
         current: "none",
-        reason: "driver frame generation needs an NVIDIA GPU",
+        reason: "driver frame generation is not supported by this host",
     },
     RetiredSetting {
         key: BACKGROUND_MODE_KEY,
@@ -193,8 +177,6 @@ pub fn migrate_overrides(overrides: &mut serde_json::Map<String, serde_json::Val
     changed |= fold_pyrowave_fec(overrides);
     changed |= fold_remove_remote_monitor_decided(overrides);
     changed |= fold_disconnect_behavior(overrides);
-    changed |= fold_min_qp(overrides, |_| false, false);
-    changed |= fold_playnite_focus(overrides, None);
     let before = overrides.len();
     overrides.retain(|key, _| !removed(key));
     changed |= overrides.len() != before;

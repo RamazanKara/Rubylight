@@ -107,7 +107,7 @@ final class PresentScheduler implements AutoCloseable {
 
     /** Whether a late frame is replaced by the newer output already decoded. Never twice in a row. */
     static boolean dropLate(boolean late, boolean newerAvailable, boolean previousDropped) {
-        return NightjarPolicyJni.presentSchedulerDropLate(late, newerAvailable, previousDropped);
+        return late && newerAvailable && !previousDropped;
     }
 
     void onLateDropped() { NightjarPolicyJni.presentSchedulerOp(2, handle, false); }

@@ -36,9 +36,9 @@ const WHITE = [255, 255, 255]; const BLACK = [0, 0, 0];
 const night = [hex(t['color.label']), hex(t['color.labelSecondary'])];
 const day = [hex(t['day.color.label']), hex(t['day.color.labelSecondary'])];
 for (const m of ['chrome', 'panel', 'menu', 'chip']) {
-  for (const tier of ['lens', 'live', 'baked']) glass('', m, tier, WHITE, ...night);
+  for (const tier of ['live', 'baked']) glass('', m, tier, WHITE, ...night);
   glass('', m, 'solid', WHITE, hex(t['hc.color.label']), hex(t['hc.color.labelSecondary']));
-  for (const tier of ['lens', 'live', 'baked']) glass('day.', m, tier, BLACK, ...day);
+  for (const tier of ['live', 'baked']) glass('day.', m, tier, BLACK, ...day);
 }
 glass('', 'menu', 'window', WHITE, ...night);
 line('stats on a white frame, label', [contrast(night[0], over(hex(t['stats.fill']), WHITE))]);
@@ -90,7 +90,7 @@ line('danger fill', [contrast(hex(t['color.onDangerFill']), hex(t['color.dangerF
 line('danger soft outlined', [contrast(hex(t['color.dangerText']), hex(t['color.dangerSoftFill'])), contrast(hex(t['day.color.dangerText']), hex(t['day.color.dangerSoftFill']))]);
 line('ruby text on dark surfaces', [contrast(hex(t['color.moonInk']), hex(t['color.night'])), contrast(hex(t['color.moonInk']), hex(t['color.surface'])), contrast(hex(t['color.moonInk']), hex(t['color.surfaceHigh'])), contrast(hex(t['color.moonInk']), hex(t['color.surfaceHighest']))]);
 line('zero stream-time blur', [t['surface.hud.blur'] === 0 && t['surface.controlCenter.blur'] === 0 && t['glass.menu.window.blur'] === 0 ? 10 : 0], 1);
-line('zero lens refraction', [t['glass.chrome.lens.lensWidth'] === 0 && t['glass.panel.lens.lensWidth'] === 0 && t['day.glass.chrome.lens.lensWidth'] === 0 && t['day.glass.panel.lens.lensWidth'] === 0 ? 10 : 0], 1);
+line('no retired lens tokens', [Object.keys(t).some((k) => k.includes('.lens.') || /lens(Width|Blur|Saturate|Brightness)$/.test(k)) ? 0 : 10], 1);
 
 // Focus: a ring has to stand off its gap, 3:1 for non-text.
 line('focus ring on gap, night', [contrast(hex(t['focus.ringColor']), over(hex(t['focus.gapColor']), BLACK))], 3);

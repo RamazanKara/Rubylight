@@ -74,13 +74,24 @@ impl Group {
     }
 }
 
+/// The congestion control's inter-arrival group window, µs: [`BURST_US`], and above 120 fps
+/// no more than half the frame period, so consecutive frames never share a group.
+pub fn group_burst_us(period: std::time::Duration) -> u64 {
+    if crate::network_pacing::above_120_fps(period) {
+        let half = (period.as_micros() / 2).min(u128::from(BURST_US)) as u64;
+        half.max(1)
+    } else {
+        BURST_US
+    }
+}
+
 /// Groups packets by send time and yields the deltas between consecutive groups.
 #[derive(Clone, Debug)]
 pub(super) struct InterArrival {
     current: Option<Group>,
     previous: Option<Group>,
     /// Packets sent within this of a group's first belong to it: [`BURST_US`], or less above
-    /// 120 fps ([`crate::pacing_high_hz::group_burst_us`]).
+    /// 120 fps ([`group_burst_us`]).
     burst_us: u64,
 }
 

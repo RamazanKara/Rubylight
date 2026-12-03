@@ -23,11 +23,9 @@ pub(crate) struct Focus {
     refused: bool,
 }
 
-/// AMF pre-analysis as `encoder_policy::amf` turns it on.
-pub(crate) fn preanalysis(config: &Config, ten_bit: bool) -> bool {
-    !ten_bit
-        && (config.boolean("amd_preanalysis", false)
-            || matches!(config.get("amd_rc", ""), "qvbr" | "hqvbr" | "hqcbr"))
+/// AMF pre-analysis is always off in low-latency streaming.
+pub(crate) fn preanalysis(_config: &Config, _ten_bit: bool) -> bool {
+    false
 }
 
 impl Focus {

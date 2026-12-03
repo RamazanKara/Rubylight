@@ -142,13 +142,6 @@ public final class NightjarPolicyJni {
                                                                    boolean githubDistribution);
 
     // Host polling & lifecycle flow policies (`nightjar_policy::hosts`)
-    public static native long hostSleepTokenRefreshMs();
-    public static native long hostPcPowerRefusalPollMs();
-    public static native int hostPcPowerRefusalReads();
-    public static native long hostUpdateWaitMs();
-    public static native long hostUpdateMaxWaitMs();
-    public static native long hostUpdatePollMs();
-
     public static native int sleepUnavailableReason(boolean sleepSupported, boolean sleepAllowed);
 
     public static native long pairingWatchCreate();
@@ -171,10 +164,16 @@ public final class NightjarPolicyJni {
     public static native boolean isTunnelAddress(String ip);
 
     // Recovery, Exit, ContinueHere, InputOnly, Roaming (`protocol/android/src/policy_recovery.rs`)
+    public static final int RECOVERY_MAX_ATTEMPTS = 5;
+    public static final long RECOVERY_WINDOW_MS = 60_000L;
+    public static final long RECOVERY_TRIP_RESUME_DELAY_MS = 1_000L;
+    public static final int RECOVERY_PEER_TIMEOUT_MS = 10_000;
     public static final int INPUT_ONLY_SMALL_WIDTH = 640;
     public static final int INPUT_ONLY_SMALL_HEIGHT = 360;
     public static final int INPUT_ONLY_SMALL_FPS = 30;
     public static final int INPUT_ONLY_SMALL_BITRATE_KBPS = 500;
+    public static final int INPUT_ONLY_ESTIMATED_KBPS = 696;
+    public static final int INPUT_ONLY_ESTIMATED_MB_PER_HOUR = 313;
     public static final int INPUT_ONLY_MODE_NATIVE = 0;
     public static final int INPUT_ONLY_MODE_SMALL_STREAM = 1;
     public static final int INPUT_ONLY_MODE_OFF = 2;
@@ -194,10 +193,6 @@ public final class NightjarPolicyJni {
     public static final int ROAMING_ADDR_ASK_NOT_METERED = 0;
     public static final int ROAMING_ADDR_ASK_METERED = 1;
 
-    public static native int recoveryMaxAttempts();
-    public static native long recoveryWindowMs();
-    public static native long recoveryTripResumeDelayMs();
-    public static native int recoveryPeerTimeoutMs();
     public static native long[] recoveryNextDelay(int attempts, long startedAtMs, long nowMs, long connectedAtMs);
     public static native long[] recoveryResetAfterStableConnection(int attempts, long startedAtMs, long nowMs, long connectedAtMs);
     public static native long[] recoveryAfterUserTrip(int attempts, long startedAtMs, long leftAtMs, long nowMs);
@@ -212,7 +207,6 @@ public final class NightjarPolicyJni {
     public static native String recoveryGaveUpText(String cause, String stopped);
     public static native int recoveryAutomaticBitrateStart(int encoderKbps, int resumeKbps);
     public static native int recoveryReconnectBitrateStart(boolean automatic, boolean automaticOwned, boolean manual, int kbps);
-    public static native boolean recoveryVideoStarted(boolean decoderReceivedVideo, boolean chainVideoShown);
     public static native boolean recoveryIsAttempt(int attempts, boolean tripResume);
     public static native boolean recoveryIsResumeOnly(int attempts, boolean tripResume, boolean outputResumeOnly);
     public static native boolean recoveryHandOffInPlace(boolean taskRoot, boolean multiWindow, boolean pictureInPicture);
@@ -241,9 +235,6 @@ public final class NightjarPolicyJni {
 
     public static native int inputOnlyMode(boolean anyHostEnabled, boolean remoteSessionTiles, boolean hostListsInputOnly);
     public static native int inputOnlySmallStreamBlocker(boolean paired, long permission);
-    public static native boolean inputOnlyKeepsRunningGame(boolean hostRunningGame, boolean thisGameRunning);
-    public static native int inputOnlyEstimatedKbps();
-    public static native int inputOnlyEstimatedMegabytesPerHour();
 
     public static native long roamingCreate(boolean hasStreamNetwork, long streamNetworkId);
     public static native void roamingDestroy(long handle);
@@ -312,7 +303,6 @@ public final class NightjarPolicyJni {
     public static native void queueSlabDestroy(int kind, long handle);
     public static native long recoveryBackoffCreate(long[] delaysMs);
 
-    public static native int decoderQueueDepth(int framesIn, int framesOut, int base);
     public static native int decoderOutputLimit(String decoderName, boolean advertisedLowLatency,
                                                 boolean dropLateFrames, boolean recovered);
     public static native boolean decoderWatchesDisplayQueue(String decoderName);
@@ -338,8 +328,6 @@ public final class NightjarPolicyJni {
 
     public static native boolean presentSchedulerIsLate(long handle, long hostUs, long readyNs,
                                                         long contentIntervalNs);
-    public static native boolean presentSchedulerDropLate(boolean late, boolean newerAvailable,
-                                                          boolean previousDropped);
     public static native long presentSchedulerOp(int op, long handle, boolean flag);
     public static native String presentSchedulerOverlayLine(long handle);
 
@@ -399,7 +387,6 @@ public final class NightjarPolicyJni {
     public static native int videoRendererChoose(
             boolean vulkanPreferred, boolean pyroWave, int sdkInt, boolean vulkanSupported,
             boolean packed444, boolean upscalingOn, boolean frameWarp, boolean hdrOrTenBit);
-    public static native boolean videoRendererFrameWarpAsked(boolean frameWarp, boolean frameWarpListed);
 
     public static native int sdr10Refusal(
             boolean mediaStream, boolean enabled, boolean hdrGranted, boolean hevcMain10,
@@ -413,7 +400,6 @@ public final class NightjarPolicyJni {
     public static native int sdr10Formats(int refusalOrdinal, boolean hevcMain10, boolean av1Main10);
     public static native int sdr10Status(boolean tenBit, int hostHdr);
     public static native String sdr10OverlayColor(boolean tenBit, boolean sdr10, int hostHdr);
-    public static native boolean sdr10AssumeHdr(boolean tenBit, boolean sdr10);
 
     public static native int hdrDisplayRefusal(
             int sdk, boolean enabled, int displayMask, int anyModeMask, int hostHdrFormats, int surfaceOrdinal);
@@ -424,8 +410,6 @@ public final class NightjarPolicyJni {
     public static native int hdrDecoderRefusal(boolean hevcMain10Hdr10, boolean av1Main10, boolean pyroWave);
     public static native int hdrMetadata(byte[] wire);
     public static native int hdrDrawnStatus(int statusOrdinal, boolean toneMapped);
-    public static native boolean hdrHandsBackFromVulkan(boolean hdrReported, boolean toneMapped);
-    public static native boolean hdrHandOverAfterVulkanStop(boolean hadRenderer, boolean stopFinished);
     public static native int hdrStatus(
             boolean asked, boolean tenBit, int hostHdr, int metadataOrdinal,
             int outputTransferCode, int streamTransferCode, boolean hlgOnlyScreen);
@@ -459,10 +443,8 @@ public final class NightjarPolicyJni {
     public static native int videoHdrChange(
             boolean previousMode, boolean enabled, byte[] previousMetadata, byte[] metadata, int sdkInt);
     public static native boolean videoRestartRecreates(String decoderName, String tuningKeysLines);
-    public static native boolean videoDecoderCarriesHdrMetadata(boolean vulkanPresents);
     public static native boolean videoCarriesHdrStaticInfo(byte[] carried, byte[] expected);
     public static native boolean videoYuv444FallbackIsHdr(int format, boolean sdr10);
-    public static native boolean videoPyroWaveFullChromaDrop(boolean packed444, boolean yuv444);
     public static native int videoPyroWaveDropReason(
             boolean chosen, boolean fullChroma, int deviceReason, int hostCodecs,
             int formats, int choice, int hdrFailure);

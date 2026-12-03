@@ -16,9 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * then poll GET /update up to {@link #WAIT_MS} active wait ({@link #MAX_WAIT_MS} overall).
  */
 final class HostUpdateFlow {
-    static final long WAIT_MS = NightjarPolicyJni.hostUpdateWaitMs();
-    static final long MAX_WAIT_MS = NightjarPolicyJni.hostUpdateMaxWaitMs();
-    static final long POLL_MS = NightjarPolicyJni.hostUpdatePollMs();
+    static final long WAIT_MS = 15L * 60_000L;
+    static final long MAX_WAIT_MS = 3L * 60L * 60_000L;
+    static final long POLL_MS = 5_000L;
 
     interface Sleeper {
         void sleep(long ms) throws InterruptedException;

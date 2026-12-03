@@ -69,16 +69,7 @@ impl ClientCommands {
             butterpollo_crypto::pairing::command_device_name(&s.launch.client.name),
         );
         environment.insert("SUNSHINE_CLIENT_UUID".into(), s.launch.client.uuid.clone());
-        let fps = if h
-            .config
-            .read()
-            .unwrap()
-            .boolean("envvar_compatibility_mode", false)
-        {
-            s.config.fps.to_string()
-        } else {
-            butterpollo_media_policy::framegen::Rate(s.config.fps_millihz()).to_string()
-        };
+        let fps = butterpollo_media_policy::framegen::Rate(s.config.fps_millihz()).to_string();
         environment.extend(client_stream_environment(&s.config, fps));
         for (key, value) in environment.clone() {
             if let Some(suffix) = key.strip_prefix("SUNSHINE_") {

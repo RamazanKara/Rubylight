@@ -17,6 +17,29 @@ pub struct Status {
     pub blocks: u8,
 }
 impl Status {
+    pub const BYTES: usize = 21;
+
+    pub fn encode(&self) -> [u8; Self::BYTES] {
+        let mut out = [0; Self::BYTES];
+        out[..4].copy_from_slice(&self.frame.to_be_bytes());
+        let words = [
+            self.highest_received,
+            self.next_contiguous,
+            self.missing_before_highest,
+            self.data,
+            self.parity,
+            self.received_data,
+            self.received_parity,
+        ];
+        for (i, word) in words.iter().enumerate() {
+            out[4 + i * 2..6 + i * 2].copy_from_slice(&word.to_be_bytes());
+        }
+        out[18] = self.percentage;
+        out[19] = self.block;
+        out[20] = self.blocks;
+        out
+    }
+
     pub fn parse(payload: &[u8]) -> Result<Self> {
         ensure!(payload.len() == 21, "invalid FEC status length");
         // Packed u32, seven u16s and three bytes; unlike the control header,

@@ -194,8 +194,7 @@ impl Host {
         use std::sync::atomic::Ordering;
         let _probe = self.optional_probe.lock().unwrap();
         let pending = self.packed_probe_pending.swap(0, Ordering::AcqRel);
-        let mut config = self.config.read().unwrap().clone();
-        config.values.remove("amd_ltr_frames");
+        let config = self.config.read().unwrap().clone();
         let busy = || !self.sessions.lock().unwrap().idle();
         let live = || packed_modes_allowed(&self.config.read().unwrap());
         let codecs = self.codecs.load(Ordering::Acquire);
@@ -273,27 +272,21 @@ impl Host {
         let offered = (self.packed_modes.load(Ordering::Acquire) & !probed | found & probed)
             & packed_modes_offerable(&config, self.codecs.load(Ordering::Acquire));
         self.packed_modes.store(offered, Ordering::Release);
-        if config.packed_444() {
-            tracing::info!(
-                modes = packed_mode_names(offered),
-                "packed 4:4:4 modes offered to clients"
-            );
-        }
+        tracing::info!(
+            modes = packed_mode_names(offered),
+            "packed 4:4:4 modes offered to clients"
+        );
         offered
     }
 }
 
-/// The packed 4:4:4 modes the settings let clients be offered: none while
-/// full chroma is off, and none for a codec or 10-bit mode turned off.
+/// The packed 4:4:4 modes the settings let clients be offered: none for a codec
+/// or 10-bit mode turned off.
 pub(super) fn packed_modes_allowed(config: &Config) -> u8 {
-    if !config.packed_444() {
-        return 0;
-    }
     PACKED_MODES
         .into_iter()
-        .filter(|&(codec, ten_bit)| {
-            let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
-            !(mode == 1 || (ten_bit && mode == 2))
+        .filter(|&(codec, _)| {
+            config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0) != 1
         })
         .fold(0, |modes, (codec, ten_bit)| {
             modes | rubylight_protocol::packed444::mode_bit(codec, ten_bit)

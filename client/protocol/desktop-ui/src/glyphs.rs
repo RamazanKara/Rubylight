@@ -179,7 +179,7 @@ impl Style {
 
     /// A press as a screen reader says it: "Start+Select", "Hold Start", "D-pad or Left stick".
     /// The Help page's tests read the page through it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn press_text(self, press: Press, quit: GamepadQuitCombo) -> String {
         spoken(&self.press(press, quit))
     }

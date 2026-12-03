@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">ネットワーク種別を PC に通知</string>
-    <string name="summary_tell_host_network">パケット間隔を即座に調整できるよう Wi-Fi 状態と有線速度を PC に共有します。トラブルシューティング時のみオフにしてください。</string>
-</resources>

@@ -312,36 +312,6 @@ async fn without_the_confirm_nothing_moves() -> Result<()> {
     h.finish().await
 }
 
-/// `client_roaming = false`: DESCRIBE does not offer roaming and a PROBE goes unanswered.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn roaming_turned_off_is_not_offered_and_ignores_probes() -> Result<()> {
-    let h = Harness::configured(10_000, 1, "client_roaming=false\n").await?;
-    let launch = h.launch(0, false).await?;
-    let describe = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
-    assert!(!describe.contains(SDP_ATTRIBUTE), "{describe}");
-    let (session, client) = h.play(&launch).await?;
-    let control = moved_udp()?;
-    let mut roamer = Roamer::new(h.ports, &launch);
-    let probe = Payload::Probe {
-        nonce_c: 7,
-        flags: 0,
-    };
-    assert_eq!(
-        roamer
-            .exchange(&control, probe, Duration::from_millis(500))
-            .await?,
-        None
-    );
-    assert_eq!(session.client_ip(), IpAddr::from([127, 0, 0, 1]));
-    let frames = client.frames.load(Ordering::Acquire);
-    until("the stream goes on", WAIT, || {
-        client.frames.load(Ordering::Acquire) > frames + 2
-    })
-    .await;
-    h.end(&session, client).await?;
-    h.finish().await
-}
-
 /// Roaming is on, but a client that never got the DESCRIBE offer does not speak it: its
 /// session's key answers no PROBE.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

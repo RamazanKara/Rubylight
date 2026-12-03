@@ -14,9 +14,7 @@ pub(super) struct MockEncoder {
     pub(super) fault_directory: Option<PathBuf>,
     pub(super) removed: Option<DeviceLost>,
     pub(super) poll_failure: bool,
-    /// What the encoder predicts or arms for its output, and its poll
-    /// returns at once.
-    pub(super) due: Option<Instant>,
+    /// What the encoder arms for its output, and whether its poll returns at once.
     pub(super) event: Option<butterpollo_win_graphics::timing::Signal>,
     pub(super) immediate: bool,
     pub(super) compute_fell_back: bool,
@@ -59,9 +57,6 @@ impl EncoderOutput for MockEncoder {
     fn log_stall(&self) {}
     fn device_removed(&self) -> Option<DeviceLost> {
         self.removed
-    }
-    fn output_due(&self) -> Option<Instant> {
-        self.due
     }
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         self.event.as_ref()

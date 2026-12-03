@@ -62,19 +62,52 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
             ControllerPacket.RS_CLK_FLAG | ControllerPacket.BACK_FLAG | ControllerPacket.PLAY_FLAG |
             ControllerPacket.SPECIAL_BUTTON_FLAG | ControllerPacket.TOUCHPAD_FLAG;
 
-    private static volatile int[] androidButtonKeycodes;
-    private static volatile int[] capturedButtonFlags;
+    private static final int[] ANDROID_BUTTON_KEYCODES = {
+            KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_BUTTON_B,
+            KeyEvent.KEYCODE_BUTTON_X,
+            KeyEvent.KEYCODE_BUTTON_Y,
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP_LEFT,
+            KeyEvent.KEYCODE_DPAD_UP_RIGHT,
+            KeyEvent.KEYCODE_DPAD_DOWN_LEFT,
+            KeyEvent.KEYCODE_DPAD_DOWN_RIGHT,
+            KeyEvent.KEYCODE_BUTTON_L1,
+            KeyEvent.KEYCODE_BUTTON_R1,
+            KeyEvent.KEYCODE_BUTTON_THUMBL,
+            KeyEvent.KEYCODE_BUTTON_THUMBR,
+            KeyEvent.KEYCODE_BUTTON_START,
+            KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_BUTTON_SELECT,
+            KeyEvent.KEYCODE_BACK,
+            KeyEvent.KEYCODE_BUTTON_MODE,
+            KeyEvent.KEYCODE_MEDIA_RECORD,
+            KeyEvent.KEYCODE_BUTTON_1,
+    };
+
+    private static final int[] CAPTURED_BUTTON_FLAGS = {
+            ControllerPacket.UP_FLAG,
+            ControllerPacket.DOWN_FLAG,
+            ControllerPacket.LEFT_FLAG,
+            ControllerPacket.RIGHT_FLAG,
+            ControllerPacket.A_FLAG,
+            ControllerPacket.B_FLAG,
+            ControllerPacket.X_FLAG,
+            ControllerPacket.Y_FLAG,
+            ControllerPacket.LB_FLAG,
+            ControllerPacket.RB_FLAG,
+            ControllerPacket.PLAY_FLAG,
+    };
 
     static int[] androidButtonKeycodes() {
-        int[] codes = androidButtonKeycodes;
-        if (codes == null) androidButtonKeycodes = codes = NightjarInputJni.androidButtonKeycodes();
-        return codes;
+        return ANDROID_BUTTON_KEYCODES;
     }
 
     static int[] capturedButtonFlags() {
-        int[] flags = capturedButtonFlags;
-        if (flags == null) capturedButtonFlags = flags = NightjarInputJni.capturedButtonFlags();
-        return flags;
+        return CAPTURED_BUTTON_FLAGS;
     }
 
     final Object fuseLock = new Object();
@@ -434,10 +467,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     @SuppressWarnings("unused") // Invoked via reflection by unit tests
-    private static byte maxByMagnitude(byte a, byte b) { return NightjarInputJni.maxByMagnitudeByte(a, b); }
+    private static byte maxByMagnitude(byte a, byte b) { return (byte) Math.max(a & 0xFF, b & 0xFF); }
 
     @SuppressWarnings("unused") // Invoked via reflection by unit tests
-    private static short maxByMagnitude(short a, short b) { return NightjarInputJni.maxByMagnitudeShort(a, b); }
+    private static short maxByMagnitude(short a, short b) { return Math.abs((int) a) > Math.abs((int) b) ? a : b; }
 
     static boolean looksLikeHandheldControls(String name, int vendorId, boolean onlyGamepad, boolean attachedUsb) { return NightjarInputJni.looksLikeHandheldControls(name, vendorId, onlyGamepad, attachedUsb); }
     static int onscreenPadButtons(boolean touchpadButton, boolean steamControls) { return NightjarInputJni.onscreenPadButtons(touchpadButton, steamControls); }
@@ -472,7 +505,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
                 context.pressedButtons.containsValue(KeyEvent.KEYCODE_BUTTON_L1));
     }
 
-    static float applyTriggerDeadzone(float value, float deadzone) { return NightjarInputJni.applyTriggerDeadzone(value, deadzone); }
+    static float applyTriggerDeadzone(float value, float deadzone) { return value <= deadzone ? 0f : value; }
 
     private static final ThreadLocal<float[]> STICK_DEADZONE_OUT = ThreadLocal.withInitial(() -> new float[2]);
 

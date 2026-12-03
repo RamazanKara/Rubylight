@@ -12,7 +12,7 @@ default = []
 # Forwarded from `nightjar-desktop` when building the demo-library driver binary/tests.
 demo-library = []
 # Test fixtures/helpers used by `nightjar-desktop` unit tests only (`[dev-dependencies]`).
-test-support = []
+test-support = ["nightjar-desktop-config/test-support"]
 
 [dependencies]
 nightjar-desktop-config = { path = "../desktop-config" }
@@ -53,7 +53,7 @@ bindgen = "0.72"
 pkg-config = "0.3"
 
 [dev-dependencies]
-nightjar-desktop-config = { path = "../desktop-config", features = ["test-lang"] }
+nightjar-desktop-config = { path = "../desktop-config", features = ["test-lang", "test-support"] }
 sha2 = "0.10"
 
 [lints]

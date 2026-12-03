@@ -69,7 +69,7 @@ fn a_five_frame_vbv_is_the_bound_until_the_host_caps_under_it() -> Result<()> {
     let mut encoder = session_with(
         &Negotiated::default(),
         ApiVersion(13, 0),
-        "nvenc_vbv_increase = 400\n",
+        "stream_preset = reference\n",
     )?;
     let ceiling = encoder.config.rcParams.vbvBufferSize;
     assert!(u64::from(ceiling).abs_diff(single * 5) <= 5, "{ceiling}");
@@ -324,7 +324,7 @@ fn keyframe_overshoots_tighten_vbv_down_to_two_frames_and_relax_back_to_target()
         bitrate_kbps: 219_500,
         ..Default::default()
     };
-    let mut encoder = session_with(&stream, ApiVersion(13, 0), "nvenc_vbv_increase = 400\n")?;
+    let mut encoder = session_with(&stream, ApiVersion(13, 0), "stream_preset = reference\n")?;
     assert!(!encoder.subframe);
     let slot = input(&mut encoder, 17)?;
     let target = 1_166_893_u64;
@@ -434,7 +434,7 @@ fn a_driver_that_ignores_lower_vbv_on_keyframes_restores_target_vbv_and_one_fram
         bitrate_kbps: 219_500,
         ..Default::default()
     };
-    let mut encoder = session_with(&stream, ApiVersion(13, 0), "nvenc_vbv_increase = 400\n")?;
+    let mut encoder = session_with(&stream, ApiVersion(13, 0), "stream_preset = reference\n")?;
     let slot = input(&mut encoder, 19)?;
     let target = 1_166_893_u64;
     let two_frames = 548_750_u64;
@@ -481,11 +481,7 @@ fn a_driver_that_ignores_lower_vbv_on_keyframes_restores_target_vbv_and_one_fram
     // Subframe slice delivery keeps `frame_cap` unscaled so slice block sizing stays fixed.
     reset();
     let h264_4k = Negotiated { codec: 0, ..stream };
-    let mut sliced = session_with(
-        &h264_4k,
-        ApiVersion(13, 0),
-        "nvenc_vbv_increase = 400\nvideo_slice_delivery = 4\n",
-    )?;
+    let mut sliced = session_with(&h264_4k, ApiVersion(13, 0), "stream_preset = reference\n")?;
     assert!(sliced.subframe);
     let slot = input(&mut sliced, 22)?;
     assert_eq!(
@@ -517,7 +513,7 @@ fn reencoded_scene_cut_overshoot_tightens_vbv_and_coalesces_with_apply_bitrate()
         bitrate_kbps: 219_500,
         ..Default::default()
     };
-    let mut encoder = session_with(&stream, ApiVersion(13, 0), "nvenc_vbv_increase = 400\n")?;
+    let mut encoder = session_with(&stream, ApiVersion(13, 0), "stream_preset = reference\n")?;
     assert!(!encoder.subframe);
     let slot = input(&mut encoder, 23)?;
     let target = 1_166_893_u64;

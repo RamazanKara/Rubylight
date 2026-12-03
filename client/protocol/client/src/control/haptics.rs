@@ -5,12 +5,12 @@
 //! Little-endian: version 1, format 1 (48 kHz S16LE stereo), controller, sequence, frame
 //! count, reserved 0, then interleaved left/right samples.
 
-pub const HEADER_BYTES: usize = 12;
-pub const MAX_FRAMES: usize = 240;
-pub const FRAME_BYTES: usize = 4;
-pub const MAX_PAYLOAD: usize = HEADER_BYTES + MAX_FRAMES * FRAME_BYTES;
+pub const HEADER_BYTES: usize = rubylight_wire::haptics::HEADER_BYTES;
+pub const MAX_FRAMES: usize = rubylight_wire::haptics::FRAMES;
+pub const FRAME_BYTES: usize = rubylight_wire::haptics::FRAME_BYTES;
+pub const MAX_PAYLOAD: usize = rubylight_wire::haptics::MAX_PAYLOAD;
 /// Controller capability flag (`LI_CCAP_HAPTICS_PCM`) of an arrival event.
-pub const CAPABILITY: u16 = 0x8000;
+pub const CAPABILITY: u16 = rubylight_wire::haptics::CAPABILITY;
 
 /// One PCM block.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,49 +27,23 @@ impl Pcm {
     }
 }
 
-fn u16_at(p: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([p[at], p[at + 1]])
-}
-
 /// `MlHapticsValidate`.
 pub fn validate(payload: &[u8]) -> bool {
-    if payload.len() < HEADER_BYTES
-        || payload[0] != 1
-        || payload[1] != 1
-        || u16_at(payload, 2) >= 16
-        || u16_at(payload, 10) != 0
-    {
-        return false;
-    }
-    let frames = usize::from(u16_at(payload, 8));
-    (1..=MAX_FRAMES).contains(&frames) && payload.len() == HEADER_BYTES + frames * FRAME_BYTES
+    rubylight_wire::haptics::validate_pcm(payload)
 }
 
 pub fn decode(payload: &[u8]) -> Option<Pcm> {
-    validate(payload).then(|| Pcm {
-        controller: u16_at(payload, 2),
-        sequence: u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]),
-        samples: payload[HEADER_BYTES..].to_vec(),
+    let (controller, sequence, samples) = rubylight_wire::haptics::parse_pcm(payload)?;
+    Some(Pcm {
+        controller,
+        sequence,
+        samples: samples.to_vec(),
     })
 }
 
 /// `None` for a controller over 15 or samples that are not 1 to 240 whole frames.
 pub fn encode(controller: u16, sequence: u32, samples: &[u8]) -> Option<Vec<u8>> {
-    let frames = samples.len() / FRAME_BYTES;
-    if controller >= 16
-        || !samples.len().is_multiple_of(FRAME_BYTES)
-        || !(1..=MAX_FRAMES).contains(&frames)
-    {
-        return None;
-    }
-    let mut out = Vec::with_capacity(HEADER_BYTES + samples.len());
-    out.extend_from_slice(&[1, 1]);
-    out.extend_from_slice(&controller.to_le_bytes());
-    out.extend_from_slice(&sequence.to_le_bytes());
-    out.extend_from_slice(&(frames as u16).to_le_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(samples);
-    Some(out)
+    rubylight_wire::haptics::encode_pcm(controller, sequence, samples)
 }
 
 #[cfg(test)]

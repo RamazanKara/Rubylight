@@ -6,7 +6,7 @@
 
 This page covers the Android app and the release workflow. The desktop client for Windows, Linux and macOS has its own [install](../protocol/desktop/README.md#installing) and [build](../protocol/desktop/README.md#building) steps, with the Mac's [build and verification](../protocol/desktop/README.md#macos) in the same guide.
 
-Get published APKs from [Nightjar releases](https://github.com/RamazanKara/nightjar/releases), or build one yourself as described below. Open the APK on Android 7.1 or newer and allow installation from the app opening it; no root is needed. With USB debugging enabled, `adb install -r app-nonRoot-debug.apk` also installs it.
+Get published APKs from [Nightjar releases](https://github.com/RamazanKara/nightjar/releases), or build one yourself as described below. Open the APK on Android 7.1 or newer and allow installation from the app opening it; no root is needed. With USB debugging enabled, `adb install -r app-debug.apk` also installs it.
 
 Updates require the same signing key. Debug APKs built on different machines use different keys; changing keys requires uninstalling the old app, which removes settings and pairing identity. The normal package ID remains `com.butterpollo.client`; debug builds use `com.butterpollo.client.debug` and a `(Debug)` label.
 
@@ -36,20 +36,20 @@ git submodule update --init --recursive --jobs 2
 From the repository root in PowerShell:
 
 ```powershell
-.\gradlew.bat --no-daemon --max-workers=2 :app:assembleNonRootDebug :app:lintNonRootDebug :app:testNonRootDebugUnitTest
+.\gradlew.bat --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 ```
 
 On Linux/macOS:
 
 ```sh
-bash gradlew --no-daemon --max-workers=2 :app:assembleNonRootDebug :app:lintNonRootDebug :app:testNonRootDebugUnitTest
+bash gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 ```
 
-`--no-daemon` avoids retaining a build daemon and `--max-workers=2` limits Gradle workers. Native make and unit-test forks are also capped at two in the app build (`-PunitTestForks=N` changes the forks; each takes up to 2 GB, and on CI's four cores four forks were slower than two). The root flavor adds only its evdev classes, so `testRootDebugUnitTest` runs only `src/testRoot`'s tests; the shared suite runs in `testNonRootDebugUnitTest`. Add `--offline` only when the wrapper distribution and dependencies are cached; it does not supply missing artifacts. For a smaller arm64-only APK, add `-PabiFilters=arm64-v8a`; comma-separated ABI values are also accepted.
+`--no-daemon` avoids retaining a build daemon and `--max-workers=2` limits Gradle workers. Native make and unit-test forks are also capped at two in the app build (`-PunitTestForks=N` changes the forks; each takes up to 2 GB, and on CI's four cores four forks were slower than two). Add `--offline` only when the wrapper distribution and dependencies are cached; it does not supply missing artifacts. For a smaller arm64-only APK, add `-PabiFilters=arm64-v8a`; comma-separated ABI values are also accepted.
 
 With the local build cache on (`org.gradle.caching=true` in `~/.gradle/gradle.properties`), another checkout or a clean build takes compiled classes and the Rust engine from the cache. A cold arm64 debug build and unit-test run in a second checkout dropped from 139 to 58 s.
 
-The JVM suite includes Robolectric tests. Reports go to `app/build/reports/tests/testNonRootDebugUnitTest/index.html` and `app/build/reports/lint-results-nonRootDebug.html`. A failed lint/test task is a failed check even when assembly succeeds.
+The JVM suite includes Robolectric tests. Reports go to `app/build/reports/tests/testDebugUnitTest/index.html` and `app/build/reports/lint-results-debug.html`. A failed lint/test task is a failed check even when assembly succeeds.
 
 CI rebuilds the Rust protocol libraries from source and runs all native regression tests on Linux, including ASan/UBSan and the production Rust parser:
 
@@ -57,7 +57,7 @@ CI rebuilds the Rust protocol libraries from source and runs all native regressi
 bash scripts/test-native.sh
 ```
 
-This requires a C/C++ compiler, OpenSSL development headers and Rust. Gradle and the native runner apply the checked-in native fixes before compiling and fail if the patches do not apply. [The Android workflow](../.github/workflows/android.yml) runs in parallel jobs: the documentation checks below; the desktop client's tests and Clippy on Linux; a build of the debug APK and both release flavors, uploading the non-root debug APK as the `nightjar-debug` artifact; lint of both flavors; both flavors' unit tests; and `scripts/test-native.sh`. Run by hand with a `prerelease_tag`, it also runs the emulator smoke test below and publishes a debug-signed arm64 APK as that prerelease. [The macOS workflow](../.github/workflows/macos.yml) builds, tests and packages the desktop client on Apple Silicon and Intel. The optional [emulator smoke script](../scripts/emulator-smoke.py) requires an already configured Android SDK, Python and its expected AVD.
+This requires a C/C++ compiler, OpenSSL development headers and Rust. Gradle and the native runner apply the checked-in native fixes before compiling and fail if the patches do not apply. [The Android workflow](../.github/workflows/android.yml) runs in parallel jobs: the documentation checks below; the desktop client's tests and Clippy on Linux; a build of the debug and release APKs, uploading the debug APK as the `nightjar-debug` artifact; lint of debug and release; unit tests; and `scripts/test-native.sh`. Run by hand with a `prerelease_tag`, it also runs the emulator smoke test below and publishes a debug-signed arm64 APK as that prerelease. [The macOS workflow](../.github/workflows/macos.yml) builds, tests and packages the desktop client on Apple Silicon and Intel. The optional [emulator smoke script](../scripts/emulator-smoke.py) requires an already configured Android SDK, Python and its expected AVD.
 
 ### UI smoke captures
 
@@ -65,7 +65,7 @@ This requires a C/C++ compiler, OpenSSL development headers and Rust. Gradle and
 
 | Option | Effect |
 | --- | --- |
-| `--apk PATH` | Install another APK (default: the non-root debug build). |
+| `--apk PATH` | Install another APK (default: the debug build). |
 | `--avd NAME` or `NIGHTJAR_AVD` | Use another rootable Google APIs AVD. |
 | `--port 5556` | Use another even console port from 5554 to 5682. The script refuses to replace an emulator already on its port and stops only its own. |
 | `NIGHTJAR_EMULATOR_GPU`, `NIGHTJAR_BOOT_TIMEOUT` | Emulator GPU mode (default `swiftshader`) and boot timeout in seconds (default 180). |
@@ -78,17 +78,13 @@ The viewport matrix covers 393 dp and 412 dp at the default font size, and 393 d
 
 Emulator runs verify layout and navigation. Decoder, custom GPU driver and latency behavior need a live stream on the target device.
 
-## Flavors and outputs
+## Variants and outputs
 
-| Flavor / task | Package / output |
+| Task | Package / output |
 | --- | --- |
-| `nonRoot` | `com.butterpollo.client`; normal Android build, no root required. |
-| `root` | `com.butterpollo.client.root`; older root mouse-capture path, with maximum SDK 25. |
-| `:app:assembleNonRootDebug` | `app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk` |
-| `:app:assembleNonRootRelease` | `app/build/outputs/apk/nonRoot/release/app-nonRoot-release.apk` |
-| `:app:assembleRootRelease` | `app/build/outputs/apk/root/release/app-root-release.apk` |
-| `:app:bundleNonRootRelease` | `app/build/outputs/bundle/nonRootRelease/app-nonRoot-release.aab` |
-| Root equivalents | Replace `NonRoot` with `Root` in task names and `nonRoot` with `root` in output paths. |
+| `:app:assembleDebug` | `app/build/outputs/apk/debug/app-debug.apk` (`com.butterpollo.client.debug`) |
+| `:app:assembleRelease` | `app/build/outputs/apk/release/app-release.apk` (`com.butterpollo.client`) |
+| `:app:bundleRelease` | `app/build/outputs/bundle/release/app-release.aab` (`com.butterpollo.client`) |
 | `protocol/build-webos.sh` | `protocol/target/webos/com.butterpollo.nightjar_<version>_arm.ipk`, the LG webOS app; needs rustup and zig ([Nightjar on LG webOS TVs](webos.md)). |
 
 For Google Play or another store that updates the app itself, add `-PgithubUpdates=false` to the release build: it hides the in-app updater and removes `REQUEST_INSTALL_PACKAGES` from the manifest (`app/src/store`). Every release build checks its merged manifest: the GitHub build must keep that permission, the store build must not have it.
@@ -130,16 +126,16 @@ See Android's [APK signing instructions](https://developer.android.com/tools/apk
 Build the release APK and bundle directly:
 
 ```powershell
-.\gradlew.bat --no-daemon --max-workers=2 :app:assembleNonRootRelease :app:assembleRootRelease :app:bundleNonRootRelease :app:lintNonRootRelease :app:lintRootRelease :app:testNonRootDebugUnitTest :app:testRootDebugUnitTest
+.\gradlew.bat --no-daemon --max-workers=2 :app:assembleRelease :app:bundleRelease :app:lintRelease :app:testDebugUnitTest
 ```
 
-Or use the artifact helper, which runs release lint and both flavors' unit tests before building:
+Or use the artifact helper, which runs release lint and unit tests before building:
 
 ```powershell
 .\scripts\build-release.ps1
 ```
 
-The Linux helper is `bash scripts/build-release.sh`. Both helpers lint and build the universal non-root APK, legacy root APK, and non-root bundle with all four default ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), then print SHA-256 hashes and byte sizes for all three artifacts. They stop on validation/build failure and do not publish. Single-ABI builds are for explicit device testing, not the default downloadable release. Preserve `app/build/outputs/mapping/nonRootRelease/mapping.txt` and native debug symbols for the matching release.
+The Linux helper is `bash scripts/build-release.sh`. Both helpers lint and build the universal APK and Play bundle with all four default ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), then print SHA-256 hashes and byte sizes for both artifacts. They stop on validation/build failure and do not publish. Single-ABI builds are for explicit device testing, not the default downloadable release. Preserve `app/build/outputs/mapping/release/mapping.txt` and native debug symbols for the matching release.
 
 Releases are built and signed by [`release.yml`](../.github/workflows/release.yml) when a `v*` tag is pushed (see below); publishing locally with `gh release create` and the release key also works. Test prereleases carry a debug-signed arm64 APK, `nightjar-arm64-debug.apk`, with the separate debug package ID and are never marked Latest.
 
@@ -153,16 +149,16 @@ Pushing a tag such as `v4.0.1` first checks that the tag equals `v` plus `versio
 
 - **`desktop-windows` and `desktop-linux`** build the desktop client with `protocol/desktop/package-windows.ps1` and `package-linux.sh`, including the PyroWave SDK (`scripts/build-pyrowave-sdk.*`, pinned by `protocol/desktop/pyrowave-sdk.pin`; patch 0002 and the Windows build script come from the public Rubylight repository at the `RUBYLIGHT_SHA` in `release.yml`), and check that each unpacked package loads it. The Windows job runs natively for x86_64 (`windows-latest`, MSYS2 UCRT64 and Rust's GNU toolchain) and ARM64 (`windows-11-arm`, MSYS2 CLANGARM64 and Rust's gnullvm toolchain); both packages and installers must pass. The Linux job runs for x86_64 and aarch64 and installs and starts the packages in clean distributions; a failed aarch64 leg leaves a warning and the release ships without it.
 - **`desktop-macos`** builds the release `Nightjar.app` with `protocol/desktop/package-macos.py --zip` on an Apple Silicon and an Intel runner, and checks and launches the unpacked zip on each. The app carries an ad-hoc signature and is not notarized. A failed Mac leg, like a failed Linux aarch64 leg, leaves a warning and the release ships without it.
-- **`android`**, beside the desktop jobs, builds the non-root APK, the root APK and the non-root bundle with the release key, and checks that all three are signed with the Nightjar certificate (SHA-256 `312ed322c7c29d1aec4fae4a3979ebcb557af44d821d7f4746c0968548eb630b`) and that the APKs' IDs are `com.butterpollo.client` and `com.butterpollo.client.root`. It hands them to `release` as an artifact kept for one day.
+- **`android`**, beside the desktop jobs, builds the APK and the Google Play bundle with the release key, and checks that both are signed with the Nightjar certificate (SHA-256 `312ed322c7c29d1aec4fae4a3979ebcb557af44d821d7f4746c0968548eb630b`) and that the APK's ID is `com.butterpollo.client`. It hands them to `release` as an artifact kept for one day.
 - **`release`** waits for the other four, so a failed build publishes nothing, and publishes their files.
 
 The release then receives these assets:
 
 | Asset | Contents |
 | --- | --- |
-| `nightjar.apk`, `nightjar-<version>.apk` | The non-root APK, also under a fixed name so `releases/latest/download/nightjar.apk` always serves the latest release |
-| `nightjar-<version>-root.apk`, `nightjar-<version>.aab` | The root APK and the non-root bundle for Google Play (built with `-PgithubUpdates=false`: no in-app updater, no install permission) |
-| `nightjar-<version>-mapping.txt`, `nightjar-<version>-play-mapping.txt`, `nightjar-<version>-native-debug-symbols.zip` | R8 mappings of the non-root APK and of the bundle, and their native symbols, for reading crash traces |
+| `nightjar.apk`, `nightjar-<version>.apk` | The universal Android APK, also under a fixed name so `releases/latest/download/nightjar.apk` always serves the latest release |
+| `nightjar-<version>.aab` | The Android bundle for Google Play (built with `-PgithubUpdates=false`: no in-app updater, no install permission) |
+| `nightjar-<version>-mapping.txt`, `nightjar-<version>-play-mapping.txt`, `nightjar-<version>-native-debug-symbols.zip` | R8 mappings of the APK and of the bundle, and their native symbols, for reading crash traces |
 | `nightjar-desktop-<version>-windows-<x86_64 or arm64>-setup.exe`, `…-windows-<x86_64 or arm64>.zip` | The Windows installer and portable archive, for x64 and ARM64 PCs |
 | `nightjar-desktop-<version>-linux-<x86_64 or aarch64>.deb`, `.rpm`, `.tar.gz`, `nightjar-desktop-<version>-<x86_64 or aarch64>.AppImage`, `.flatpak` | The Linux packages |
 | `nightjar-desktop-<version>-macos-arm64.zip`, `…-macos-x86_64.zip` | `Nightjar.app` for Apple Silicon and Intel Macs |

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">Limite coda del decoder</string>
-    <string name="summary_decode_queue_frames">Numero massimo di fotogrammi in buffer prima di scartarli se la decodifica resta indietro. Valori bassi evitano ritardi crescenti su dispositivi lenti; ignorato dai decoder hardware diretti.</string>
-    <string name="decode_queue_frames_3">3 fotogrammi</string>
-    <string name="decode_queue_frames_5">5 fotogrammi</string>
-    <string name="decode_queue_frames_8">8 fotogrammi</string>
-    <string name="decode_queue_frames_15">15 fotogrammi</string>
-</resources>

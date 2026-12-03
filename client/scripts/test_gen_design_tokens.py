@@ -28,8 +28,8 @@ class ColourTest(unittest.TestCase):
 class KindTest(unittest.TestCase):
     def test_the_name_decides_the_unit(self):
         self.assertEqual(gen.kind("radius.panel", 28), "dp")
-        self.assertEqual(gen.kind("glass.chrome.lens.blur", 26), "dp")
-        self.assertEqual(gen.kind("glass.chrome.lens.saturate", 1.9), "float")
+        self.assertEqual(gen.kind("glass.chrome.live.blur", 26), "dp")
+        self.assertEqual(gen.kind("glass.chrome.live.saturate", 1.9), "float")
         self.assertEqual(gen.kind("type.body.size", 16), "sp")
         self.assertEqual(gen.kind("type.body.track", 0), "float")
         self.assertEqual(gen.kind("type.body.weight", 400), "int")
@@ -46,7 +46,7 @@ class KindTest(unittest.TestCase):
         self.assertEqual(gen.kind("reduced.spring", "none"), "string")
 
     def test_names(self):
-        self.assertEqual(gen.snake("glass.chrome.lens.rimTop"), "glass_chrome_lens_rim_top")
+        self.assertEqual(gen.snake("glass.chrome.live.rimTop"), "glass_chrome_live_rim_top")
         self.assertEqual(gen.snake("color.moon"), "color_moon")
 
 
@@ -59,7 +59,8 @@ class OutputTest(unittest.TestCase):
         for key in self.tokens:
             name = gen.snake(key)
             self.assertIn(f'name="nj_{name}"', gen.android(self.tokens))
-            self.assertEqual(rust.count(f"pub const {name.upper()}:"), 1, name)
+            expected_rust = 0 if key.startswith(gen.RUST_SKIP_PREFIXES) else 1
+            self.assertEqual(rust.count(f"pub const {name.upper()}:"), expected_rust, name)
             self.assertIn(f"--nj-{name.replace('_', '-')}:", gen.css(self.tokens))
 
     def test_no_rust_file_passes_the_size_limit(self):

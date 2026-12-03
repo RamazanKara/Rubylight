@@ -19,10 +19,8 @@ use super::design_tokens as tokens;
 use super::{feedback_hook, glass};
 use crate::glyphs::{self, Piece};
 use crate::input_source::InputSource;
-use crate::strings::tr;
+use crate::strings::{en, tr};
 use crate::theme::{obsidian_ruby as ob, regular, semibold, text};
-
-pub mod video_glass;
 
 /// The round of the dock's corners that face the video.
 pub const RADIUS: f32 = 24.0;
@@ -39,88 +37,20 @@ const TAB_GAP: f32 = 3.0;
 const TAB_RADIUS: u8 = 10;
 const TAB_BAR_RADIUS: u8 = 12;
 
-/// The four focused tabs of the Obsidian Ruby Control Center drawer, grouping the policy's
-/// modules cleanly inside the Desktop UI layer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum DrawerTab {
-    /// Quick controls, Clips / Instant Replay, and live Bitrate slider.
-    #[default]
-    Quick,
-    /// Picture settings, Bitrate & Rate controls, Stream Doctor, video size, encoder load.
-    Picture,
-    /// Microphone, host audio switches, DualSense USB audio.
-    Audio,
-    /// Controller, PC commands & clipboard, USB devices, Guests, and Power / Reconnect.
-    ControlsPc,
-}
+/// The four focused tabs of the Obsidian Ruby Control Center drawer, shared with Android via
+/// `nightjar_policy::control_center::DrawerTab`.
+pub use nightjar_policy::control_center::DrawerTab;
 
-impl DrawerTab {
-    pub const ALL: [DrawerTab; 4] = [
-        DrawerTab::Quick,
-        DrawerTab::Picture,
-        DrawerTab::Audio,
-        DrawerTab::ControlsPc,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            DrawerTab::Quick => "quick",
-            DrawerTab::Picture => "picture",
-            DrawerTab::Audio => "audio",
-            DrawerTab::ControlsPc => "controls_pc",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            DrawerTab::Quick => tr("Quick"),
-            DrawerTab::Picture => tr("Picture"),
-            DrawerTab::Audio => tr("Audio"),
-            DrawerTab::ControlsPc => tr("Controls & PC"),
-        }
-    }
-
-    /// The policy modules grouped into this drawer tab, in presentation order.
-    pub fn modules(self) -> &'static [Module] {
-        match self {
-            DrawerTab::Quick => &[Module::Quick, Module::Clips],
-            DrawerTab::Picture => &[Module::Picture],
-            DrawerTab::Audio => &[Module::Audio],
-            DrawerTab::ControlsPc => &[Module::Controller, Module::Pc, Module::Guests, Module::Power],
-        }
-    }
-
-    /// Which drawer tab owns `module`.
-    pub fn of(module: Module) -> Self {
-        match module {
-            Module::Quick | Module::Clips => DrawerTab::Quick,
-            Module::Picture => DrawerTab::Picture,
-            Module::Audio => DrawerTab::Audio,
-            Module::Controller | Module::Pc | Module::Guests | Module::Power => DrawerTab::ControlsPc,
-        }
-    }
-
-    /// Tabs that have at least one non-empty module in `dock`.
-    pub fn available(dock: &Dock) -> Vec<DrawerTab> {
-        Self::ALL
-            .into_iter()
-            .filter(|tab| tab.modules().iter().any(|m| dock.page(*m).is_some()))
-            .collect()
-    }
-
-    /// Steps to the next (`forward`) or previous available tab, stopping at the ends.
-    pub fn step(self, dock: &Dock, forward: bool) -> DrawerTab {
-        let tabs = Self::available(dock);
-        let Some(pos) = tabs.iter().position(|t| *t == self) else {
-            return tabs.first().copied().unwrap_or(DrawerTab::Quick);
-        };
-        let next = if forward {
-            (pos + 1).min(tabs.len().saturating_sub(1))
-        } else {
-            pos.saturating_sub(1)
-        };
-        tabs[next]
-    }
+/// Localized tab title for `tab`.
+pub fn tab_label(tab: DrawerTab) -> &'static str {
+    let key = match tab {
+        DrawerTab::Quick => en("Quick"),
+        DrawerTab::Picture => en("Picture"),
+        DrawerTab::Audio => en("Audio"),
+        DrawerTab::ControlsPc => en("Controls & PC"),
+    };
+    debug_assert_eq!(key, tab.label().en);
+    tr(key)
 }
 
 /// What the Control Center keeps while a stream runs, so opening it again lands where it was left.
@@ -166,7 +96,7 @@ impl State {
 
     /// Shows the drawer tab that owns `module` (used by hotkeys and guest join notifications).
     pub fn select(&mut self, ctx: &Context, module: Module) {
-        self.select_tab(ctx, DrawerTab::of(module));
+        self.select_tab(ctx, DrawerTab::from_module(module));
     }
 
     /// Shows `tab` and clears stale focus from the tab left behind.
@@ -432,7 +362,7 @@ fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>
     let avail = (inner.width() - total_gaps).max(40.0);
     let measured: Vec<f32> = tabs
         .iter()
-        .map(|tab| ui.painter().layout_no_wrap(tab.label().to_owned(), semibold(text::CAPTION), ink).size().x + 16.0)
+        .map(|tab| ui.painter().layout_no_wrap(tab_label(*tab).to_owned(), semibold(text::CAPTION), ink).size().x + 16.0)
         .collect();
     let widths = tab_widths(&measured, avail);
 
@@ -447,7 +377,7 @@ fn tab_bar(ui: &mut Ui, state: &mut State, tabs: &[DrawerTab], frame: &Frame<'_>
         x += w + TAB_GAP;
 
         let selected = tab == state.tab;
-        let label = tab.label();
+        let label = tab_label(tab);
         let sense = if !frame.sub_page && allow_focus { Sense::click() } else { Sense::hover() };
         let mut response = ui.interact(pill, tab_id(tab), sense);
         if response.clicked() && !selected {
@@ -510,7 +440,7 @@ pub fn show(
             ctx.memory_mut(|m| m.request_focus(id));
         }
     }
-    let available = DrawerTab::available(dock);
+    let available = dock.tabs();
     if !available.contains(&state.tab) {
         state.tab = available.first().copied().unwrap_or(DrawerTab::Quick);
     }
@@ -524,7 +454,7 @@ pub fn show(
             }
         });
         if let Some(forward) = step {
-            let next = state.tab.step(dock, forward);
+            let next = dock.step_tab(state.tab, forward);
             if next != state.tab {
                 state.tab = next;
                 surrender(ctx);

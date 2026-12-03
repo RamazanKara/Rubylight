@@ -7,7 +7,11 @@ license.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 bindgen = "0.72"
+sha2 = "0.10"
 windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D_Fxc"] }
+
+[dev-dependencies]
+sha2 = "0.10"
 
 [lints]
 workspace = true

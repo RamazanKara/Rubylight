@@ -13,7 +13,7 @@ final class DecoderQueuePolicy {
      * (base is the difference at that moment). Never negative.
      */
     static int depth(int framesIn, int framesOut, int base) {
-        return NightjarPolicyJni.decoderQueueDepth(framesIn, framesOut, base);
+        return Math.max(0, framesIn - framesOut - base);
     }
 
     static int outputLimit(String decoderName, boolean advertisedLowLatency, boolean dropLateFrames,

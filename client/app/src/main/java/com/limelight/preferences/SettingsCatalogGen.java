@@ -21,7 +21,6 @@ public class SettingsCatalogGen {
     static final String RESOLUTION_FOLLOWS_SCREEN_PREF_STRING = "resolution_follows_screen";
     static final String BITRATE_PREF_OLD_STRING = "seekbar_bitrate";
     static final String STRETCH_PREF_STRING = "checkbox_stretch_video";
-    static final String SOPS_PREF_STRING = "checkbox_enable_sops";
     static final String DISABLE_TOASTS_PREF_STRING = "checkbox_disable_warnings";
     static final String HOST_AUDIO_PREF_STRING = "checkbox_host_audio";
     public static final String ENABLE_MIC_PREF_STRING = "checkbox_enable_mic";
@@ -72,8 +71,6 @@ public class SettingsCatalogGen {
     static final String ENABLE_PIP_PREF_STRING = "checkbox_enable_pip";
     static final String AUTO_RECONNECT_PREF_STRING = "checkbox_auto_reconnect";
     static final String NETWORK_GRACE_PREF_STRING = "list_network_grace";
-    static final String TELL_HOST_WIRELESS_PREF_STRING = "checkbox_tell_host_wireless";
-    static final String TELL_HOST_LINK_SPEED_PREF_STRING = "checkbox_tell_host_link_speed";
     static final String FEC_CHOICE_PREF_STRING = "list_fec_choice";
     static final String RETIRED_LINK_PROBE_PREF_STRING = "checkbox_link_probe";
     static final String QUICK_RESUME_PREF_STRING = "checkbox_quick_resume";
@@ -121,7 +118,6 @@ public class SettingsCatalogGen {
     static final String TRACKPAD_SWAP_AXIS_PREF_STRING = "checkbox_trackpad_swap_axis";
     static final String TRACKPAD_SCROLL_SPEED_PREF_STRING = "seekbar_trackpad_scroll_speed";
     static final String NATIVE_TOUCHPAD_PREF_STRING = "checkbox_native_touchpad";
-    static final String LATENCY_TOAST_PREF_STRING = "checkbox_enable_post_stream_toast";
     static final String RETIRED_RUST_ENGINE_PREF_STRING = "checkbox_rust_engine";
     static final String RETIRED_RUST_ENGINE_DEFAULT_ON_PREF_STRING = "rust_engine_default_on";
     static final String PACKED_444_PREF_STRING = "experimental_packed_444";
@@ -129,7 +125,6 @@ public class SettingsCatalogGen {
     static final String RTX_HDR_PREF_STRING = "list_rtx_hdr";
     static final String RTX_VIDEO_PREF_STRING = "list_rtx_video";
     static final String RETIRED_CHIPSET_TUNING_PREF_STRING = "checkbox_experimental_chipset_tuning";
-    static final String TV_DISPLAY_COMPATIBILITY_PREF_STRING = "checkbox_tv_display_compatibility";
     static final String FRAME_PACING_PREF_STRING = "frame_pacing";
     static final String ABSOLUTE_MOUSE_MODE_PREF_STRING = "checkbox_absolute_mouse_mode";
     static final String ENABLE_AUDIO_FX_PREF_STRING = "checkbox_enable_audiofx";
@@ -144,34 +139,16 @@ public class SettingsCatalogGen {
     static final String GAMEPAD_MOTION_SENSORS_PREF_STRING = "checkbox_gamepad_motion_sensors";
     static final String GAMEPAD_MOTION_FALLBACK_PREF_STRING = "checkbox_gamepad_motion_fallback";
     static final String REPORT_DEVICE_BATTERY_PREF_STRING = "checkbox_report_device_battery";
-    static final String CODEC_LOW_LATENCY_PREF_STRING = "checkbox_codec_low_latency";
-    static final String VENDOR_LOW_LATENCY_PREF_STRING = "checkbox_vendor_low_latency";
-    public static final String DISABLE_HEVC_LOW_LATENCY_PREF_STRING = "checkbox_disable_hevc_low_latency";
-    public static final String HEVC_LOW_LATENCY_MODE_PREF_STRING = "list_hevc_low_latency_mode";
     public static final int HEVC_LOW_LATENCY_AUTO = 0;
     public static final int HEVC_LOW_LATENCY_ON = 1;
     public static final int HEVC_LOW_LATENCY_OFF = 2;
-    static final String CODEC_PERFORMANCE_PREF_STRING = "checkbox_codec_performance";
     static final String PHONE_PERFORMANCE_HINTS_PREF_STRING = "checkbox_phone_performance_hints";
-    static final String GPU_MAX_CLOCKS_PREF_STRING = "checkbox_gpu_max_clocks";
-    static final boolean DEFAULT_GPU_MAX_CLOCKS = false;
-    static final String DROP_LATE_FRAMES_PREF_STRING = "checkbox_drop_late_frames";
     static final String FRACTIONAL_VSYNC_PREF_STRING = "checkbox_fractional_vsync";
     static final boolean DEFAULT_FRACTIONAL_VSYNC = false;
-    static final String DISPLAY_QUEUE_RECOVERY_PREF_STRING = "checkbox_display_queue_recovery";
-    static final String TEXTURE_VIEW_PREF_STRING = "checkbox_texture_view";
-    static final String UNBATCHED_INPUT_PREF_STRING = "checkbox_unbatched_input";
-    static final String NETWORK_PRIORITY_PREF_STRING = "checkbox_network_priority";
-    static final String SUBMIT_HINT_PREF_STRING = "checkbox_submit_hint";
-    static final String COVERING_DECODER_SIZE_PREF_STRING = "checkbox_covering_decoder_size";
     static final String RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING = "checkbox_pyrowave_preacquire";
-    static final String CODEC_DIRECT_PREF_STRING = "checkbox_codec_direct";
-    static final String RECEIVE_DECODE_PRIORITY_PREF_STRING = "checkbox_receive_decode_priority";
     static final String CLIENT_ROAMING_PREF_STRING = "checkbox_client_roaming";
     static final String ROAMING_METERED_PREF_STRING = "checkbox_roaming_metered";
-    static final String RECEIVE_COALESCING_PREF_STRING = "checkbox_receive_coalescing";
     static final String JUMBO_FRAMES_PREF_STRING = "jumbo_frames";
-    static final String DECODE_QUEUE_FRAMES_PREF_STRING = "list_decode_queue_frames";
     static final int DEFAULT_DECODE_QUEUE_FRAMES = 15;
     public static final String INTERNET_PLAY_PREF_STRING = "checkbox_internet_play";
     static final String VIRTUAL_DISPLAY_PREF_STRING = "checkbox_virtual_display";
@@ -179,10 +156,7 @@ public class SettingsCatalogGen {
     static final String VIRTUAL_DISPLAY_DPI_PREF_STRING = "list_virtual_display_dpi";
     static final String YUV444_PREF_STRING = "checkbox_yuv444";
     static final String VRR_PREF_STRING = "checkbox_vrr";
-    static final String HOST_FRAME_TIMES_PREF_STRING = "checkbox_host_frame_times";
-    static final String REAL_VRR_PREF_STRING = "checkbox_real_vrr";
     static final String CONTENT_RATE_FRAME_RATE_PREF_STRING = "checkbox_content_rate_frame_rate";
-    static final String ARR_FIXED_TIMING_PREF_STRING = "checkbox_arr_fixed_timing";
     static final String UPSCALING_PREF_STRING = "upscaling_mode";
     static final String UPSCALING_SHARPNESS_PREF_STRING = "upscaling_sharpness";
     static final String RETIRED_GL_RENDER_PREF_STRING = "checkbox_gl_render";
@@ -191,7 +165,6 @@ public class SettingsCatalogGen {
     static final String DEFAULT_RESOLUTION = "1280x720";
     static final String DEFAULT_FPS = "60";
     static final boolean DEFAULT_STRETCH = false;
-    static final boolean DEFAULT_SOPS = true;
     static final boolean DEFAULT_DISABLE_TOASTS = false;
     static final boolean DEFAULT_HOST_AUDIO = false;
     static final boolean DEFAULT_ENABLE_MIC = false;
@@ -231,7 +204,6 @@ public class SettingsCatalogGen {
     static final int DEFAULT_TRACKPAD_SENSITIVITY = 100;
     static final int DEFAULT_TRACKPAD_SCROLL_SPEED = 50;
     static final String DEFAULT_AUDIO_CONFIG = "2";
-    static final boolean DEFAULT_LATENCY_TOAST = false;
     static final String DEFAULT_FRAME_PACING = "latency";
     static final boolean DEFAULT_ABSOLUTE_MOUSE_MODE = false;
     static final boolean DEFAULT_ENABLE_AUDIO_FX = false;
@@ -254,9 +226,6 @@ public class SettingsCatalogGen {
     public static final String RES_NATIVE = "Native";
     static final String PC_PROFILES_OVERRIDES_PREF_STRING = "pc_profiles_overrides";
     static final String AUTO_RECONNECT_DEFAULT_ON_PREF_STRING = "auto_reconnect_default_on";
-    static final String RECEIVE_DECODE_PRIORITY_DEFAULT_ON_PREF_STRING = "receive_decode_priority_default_on";
-    static final String SUBMIT_HINT_DEFAULT_ON_PREF_STRING = "submit_hint_default_on";
-    static final String CODEC_LOW_LATENCY_CORRUPTION_OFF_PREF_STRING = "codec_low_latency_corruption_off";
     static final String OVERLAY_MODE_PREF_STRING = "performance_overlay_mode";
     static final String OVERLAY_POSITION_PREF_STRING = "performance_overlay_position";
     static final String COMPACT_OVERLAY_DEVICE_INFO_PREF_STRING = "checkbox_compact_overlay_device_info";
@@ -266,9 +235,6 @@ public class SettingsCatalogGen {
     static final int[] VIRTUAL_DISPLAY_DPI_VALUES = {0, 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500};
     static final int[] QUALITY_MIN_SHORT_EDGES = {360, 540, 720, 1080, 1440};
     static final int[] QUALITY_MIN_FPS = {30, 45, 60, 90, 120};
-    static final String[] LOW_LATENCY_DECODING_KEYS = {
-            "checkbox_codec_low_latency", "checkbox_vendor_low_latency",
-    };
     static final String[][] RENAMED_PREFS = {
             {"checkbox_auto_bitrate", "adaptive_bitrate"},
     };
@@ -290,5 +256,34 @@ public class SettingsCatalogGen {
             "checkbox_experimental_chipset_tuning",
             "checkbox_pyrowave_preacquire",
             "checkbox_link_probe",
+            "experimental_packed_444",
+            "checkbox_receive_coalescing",
+            "checkbox_tell_host_wireless",
+            "checkbox_tell_host_link_speed",
+            "checkbox_unbatched_input",
+            "checkbox_network_priority",
+            "list_decode_queue_frames",
+            "checkbox_enable_sops",
+            "checkbox_enable_post_stream_toast",
+            "checkbox_drop_late_frames",
+            "checkbox_host_frame_times",
+            "checkbox_real_vrr",
+            "checkbox_codec_low_latency",
+            "checkbox_vendor_low_latency",
+            "checkbox_codec_performance",
+            "list_hevc_low_latency_mode",
+            "checkbox_disable_hevc_low_latency",
+            "checkbox_submit_hint",
+            "checkbox_codec_direct",
+            "checkbox_receive_decode_priority",
+            "checkbox_display_queue_recovery",
+            "checkbox_covering_decoder_size",
+            "checkbox_arr_fixed_timing",
+            "checkbox_texture_view",
+            "checkbox_gpu_max_clocks",
+            "checkbox_tv_display_compatibility",
+            "receive_decode_priority_default_on",
+            "submit_hint_default_on",
+            "codec_low_latency_corruption_off",
     };
 }

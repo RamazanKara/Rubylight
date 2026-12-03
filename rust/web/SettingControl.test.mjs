@@ -86,7 +86,6 @@ test('values the fallback console saves select the option the host reads them as
   for (const [key, saved, option] of [
     ['virtual_display_refresh', 'fixed-1000hz', 'vrr'],
     ['rtss_frame_limit_type', 'front-edge-sync', 'front edge sync'],
-    ['amd_vbaq', 'true', 'enabled'],
     ['min_log_level', 3, 'warning'],
   ]) {
     const setting = schema.settings.find((setting) => setting.key === key);
@@ -174,7 +173,6 @@ test('hardware metrics are on by default with a bounded interval and an optional
 
 test('integer controls with larger increments accept any whole number and reject fractions', () => {
   for (const [key, whole, fractional] of [
-    ['capture_poll_interval_us', 501, 500.5],
     ['dd_config_revert_delay', 150, 150.5],
   ]) {
     const setting = schema.settings.find(setting => setting.key === key);
@@ -188,8 +186,8 @@ test('integer controls with larger increments accept any whole number and reject
 
 test('a settings row shows its caution under the control', async () => {
   const { default: SettingRow } = await server.ssrLoadModule('/src/components/settings/SettingRow.svelte');
-  const setting = schema.settings.find((item) => item.key === 'amd_usage');
-  const props = { setting, value: 'auto', stored: true, changed: false, resetting: false, differs: true,
+  const setting = schema.settings.find((item) => item.key === 'amd_quality');
+  const props = { setting, value: 'quality', stored: true, changed: false, resetting: false, differs: true,
     onchange() {}, onreset() {}, onundo() {}, oninvalid() {} };
   const shown = render(SettingRow, { props: { ...props, caution: 'Adds delay: test.' } }).body;
   assert.match(shown, /data-caution[^>]*>Adds delay: test\.<\/p>/);

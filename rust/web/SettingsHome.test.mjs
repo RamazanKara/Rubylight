@@ -137,35 +137,18 @@ test('every schema key is reachable from search, and opens its own category', ()
   assert.deepEqual(searchSettings(schema.settings, categoriesOf, '   '), []);
 });
 
-test('always-on keys appear only in Debug switches, described as for troubleshooting', () => {
-  assert.deepEqual([...ALWAYS_ON].sort(), [
-    'audio_passthrough', 'audio_surround_714', 'bandwidth_probe', 'client_roaming', 'frame_warp', 'gpu_compute_conversion',
-    'hdr_dolby_vision', 'hdr_hlg', 'idd_push_fence_ring', 'keyframe_loss_pacing',
-    'nvenc_frame_budget_guard', 'nvenc_realtime_hags', 'packed_444', 'pyrowave', 'qr_pairing',
-    'stream_reconfigure', 'wgc_direct_encoder_input', 'wgc_pacing_smoothing',
-  ]);
-  for (const key of ALWAYS_ON) {
-    const setting = settings.get(key);
-    assert.ok(setting, `${key} stays readable in All settings`);
-    assert.equal(setting.group, DEBUG_GROUP, key);
-    assert.equal(settingsGroup(setting.category), 'advanced', key);
-    assert.match(setting.description, /when troubleshooting/, key);
-    assert.equal(setting.default, true, key);
-    assert.equal(MAIN_KEYS.includes(key), false, key);
-    // Where it came from is kept, so a turned-off one shows in its topic tab too.
-    assert.ok(setting.origin?.category && setting.origin.category !== 'advanced', key);
-  }
+test('always-on and diagnostic lists are retired and Debug switches is empty', () => {
+  assert.deepEqual([...ALWAYS_ON], []);
+  assert.deepEqual([...DIAGNOSTICS], []);
   const debug = schema.settings.filter(setting => setting.group === DEBUG_GROUP).map(setting => setting.key);
-  assert.deepEqual(debug.sort(), [...ALWAYS_ON, ...DIAGNOSTICS].sort());
-  // The key itself is untouched in the part file.
-  assert.equal(extensions.find(setting => setting.key === 'qr_pairing').group, 'Pairing');
+  assert.deepEqual(debug, []);
 });
 
 test('the trailing groups start collapsed, and each one exists', () => {
-  assert.deepEqual([...TRAILING_GROUPS].sort(), ['AMD AMF', 'Capture troubleshooting', 'Console', DEBUG_GROUP, 'Key remapping', 'Mode substitutions', 'NVIDIA NVENC', 'Ports and addresses', 'RTSS'].sort());
+  assert.deepEqual([...TRAILING_GROUPS].sort(), ['AMD AMF', 'Console', 'Key remapping', 'NVIDIA NVENC', 'Ports and addresses', 'RTSS'].sort());
   // A group shows in a topic tab under the name its settings came from, once one of them is changed.
   const groups = new Set(schema.settings.map(setting => (setting.origin ? setting.origin.group : setting.group)));
-  for (const group of TRAILING_GROUPS) assert.ok(groups.has(group) || group === DEBUG_GROUP, group);
+  for (const group of TRAILING_GROUPS) assert.ok(groups.has(group), group);
 });
 
 test('All settings has no second Advanced fold; the home owns updates and wake, All settings the detail and sign-in', async () => {
@@ -203,7 +186,7 @@ test('a default says what it does, never just "Default"', () => {
   for (const setting of schema.settings) {
     assert.doesNotMatch(describeDefault(setting).text, /^Default/, setting.key);
   }
-  assert.equal(describeDefault(settings.get('amd_vbaq')).text, 'Off for H.264, on for HEVC and AV1');
+  assert.equal(describeDefault(settings.get('amd_quality')).text, 'Speed');
 });
 
 test('the wake status never spins silently: a slow first check says why, and the request has a deadline', async () => {
@@ -216,10 +199,7 @@ test('the wake status never spins silently: a slow first check says why, and the
   assert.match(await source('lib/api.ts'), /status: \(refresh = false\) => get<PowerStatus>\(`[^`]*`, ACTION_TIMEOUT_MS\)/);
 });
 
-test('full chroma applies when saved: no restart tag, text or notice', async () => {
-  const packed = settings.get('packed_444');
-  assert.notEqual(packed.restart, true);
-  assert.doesNotMatch(`${packed.label} ${packed.description}`, /restart/i);
+test('restart notice follows the host answer and stays latched across later live-only saves', async () => {
   // The restart notice follows the host's answer and stays latched across later live-only saves.
   for (const name of ['pages/Settings.svelte', 'pages/SettingsHome.svelte']) {
     assert.match(
@@ -259,17 +239,5 @@ test('the home offers the monitors choice only where streams can use a virtual d
 test('pages call the library by its navigation name, Games', async () => {
   for (const name of ['pages/Stream.svelte', 'pages/Overview.svelte', 'pages/Library.svelte', 'App.svelte']) {
     assert.doesNotMatch(await source(name), /Games &(amp;)? apps/, name);
-  }
-});
-
-test('capture timing and send batch diagnostics sit in Debug switches with their own text, and stay off the home', () => {
-  assert.deepEqual([...DIAGNOSTICS].sort(), ['capture_poll_interval_us', 'capture_predictive_poll', 'video_max_batch_size_kb', 'wgc_slot_aligned_publish']);
-  for (const key of DIAGNOSTICS) {
-    const setting = settings.get(key);
-    assert.equal(setting.group, DEBUG_GROUP, key);
-    assert.equal(settingsGroup(setting.category), 'advanced', key);
-    // Not an always-on switch: the description stays the setting's own.
-    assert.doesNotMatch(setting.description, /On for everyone/, key);
-    assert.equal(MAIN_KEYS.includes(key), false, key);
   }
 });

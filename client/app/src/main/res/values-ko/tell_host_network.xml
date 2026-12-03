@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">PC에 네트워크 유형 알림</string>
-    <string name="summary_tell_host_network">패킷 페이싱을 즉시 최적화할 수 있도록 Wi-Fi 상태와 이더넷 속도를 PC에 공유합니다. 문제 해결 시에만 끄세요.</string>
-</resources>

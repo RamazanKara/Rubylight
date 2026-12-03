@@ -341,17 +341,15 @@ async fn pin_endpoint_and_fallback_devices_ignore_expired_pairing_requests() {
         );
     }
 
-    // Fallback console /devices omits the expired PIN and shows only the fresh one.
+    // Missing web assets returns a plain diagnostic 503 rather than an unreachable fallback UI.
     let page = console_request(&f, "GET", "/devices", &[("Cookie", cookie.as_str())], None).await;
-    let html = String::from_utf8(
-        axum::body::to_bytes(page.into_body(), 1024 * 1024)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(!html.contains("Stale TV"), "expired PIN leaked to /devices");
-    assert!(html.contains("Fresh TV"), "fresh PIN missing from /devices");
+    assert_eq!(page.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        page.headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
 
     // Submitting PIN without uniqueid succeeds for the lone fresh request despite stale entry.
     let res = console_request(

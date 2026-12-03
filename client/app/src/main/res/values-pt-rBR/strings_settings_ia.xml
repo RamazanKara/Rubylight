@@ -11,16 +11,12 @@
     <string name="settings_category_pc_display">Tela do PC</string>
     <string name="settings_category_usb">USB</string>
     <string name="settings_category_keyboard">Teclado</string>
-    <string name="settings_category_decoder">Decodificador</string>
     <string name="settings_category_diagnostics">Diagnósticos</string>
     <string name="settings_needs_host_support">Requer suporte do PC</string>
     <string name="settings_help_summary">Guia de configuração, instruções de pareamento e soluções comuns.</string>
     <string name="settings_latency_benchmark_summary">Testa a latência local de decodificação e exibição de vídeo deste dispositivo sem conectar a um PC.</string>
-    <string name="settings_low_latency_partial">Parcialmente desativada</string>
     <string name="upscaling_hdr_short">Não usado com HDR</string>
     <string name="upscaling_pyrowave_short">PyroWave usa SGSR</string>
-    <string name="title_low_latency_decoding">Decodificação de baixa latência</string>
-    <string name="summary_low_latency_decoding">Ativa modos de decodificação de baixa latência do Android e do chipset para reduzir o atraso. Desative apenas ao diagnosticar problemas de vídeo.</string>
     <string name="settings_touch_mode_help">Trackpad: arraste para mover o cursor, toque para clicar.\nTrackpad (gestos de touchpad): adiciona tocar e arrastar, rolagem com dois dedos e inércia.\nMouse direto: clica onde você toca.\nMultitoque: envia entrada de toque nativa (volta para Mouse direto se não suportado).\nCursor local: desenha um ponteiro local que segue seu dedo; toque para clicar.\nToque desativado: ignora entrada de toque ao jogar com um controle.</string>
     <string name="resolution_screen">Tamanho da tela (%1$s)</string>
     <string name="resolution_screen_cutout">Tamanho da tela, evitando o recorte da câmera (%1$s)</string>

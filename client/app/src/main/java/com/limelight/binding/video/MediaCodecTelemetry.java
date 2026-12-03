@@ -466,9 +466,7 @@ final class MediaCodecTelemetry {
         if ((r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0) {
             decoderDiagnostics = r.context.getString(R.string.perf_overlay_decoder,
                     "PyroWave (Vulkan, " + r.pyroWaveRenderer.getPresentMode() + ")") + '\n' +
-                    r.context.getString(R.string.perf_overlay_gpu_driver, r.pyroWaveRenderer.getDriver()) +
-                    (r.pyroWaveRenderer.hasMaxClocks() ? '\n' + r.context.getString(R.string.title_gpu_max_clocks) + ": " +
-                            r.context.getString(R.string.stream_enabled) : "");
+                    r.context.getString(R.string.perf_overlay_gpu_driver, r.pyroWaveRenderer.getDriver());
         } else {
             android.media.MediaCodec decoder = r.videoDecoder;
             MediaFormat format = r.configuredFormat;

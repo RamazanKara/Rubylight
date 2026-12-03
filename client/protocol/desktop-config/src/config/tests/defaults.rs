@@ -163,44 +163,42 @@ fn zoom_steps_stay_inside_the_range_and_odd_values_snap() {
 
 #[test]
 fn the_old_default_zoom_moves_to_auto_once() {
-    let mut old: Settings = serde_json::from_str("{\"ui_zoom\":100}").unwrap();
-    assert!(!old.ui_zoom_auto_migrated, "a file from before Auto has no marker");
-    old.migrate();
+    let dir = std::env::temp_dir().join(format!("nightjar-zoom-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::at(dir.clone()).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"ui_zoom":100}"#).unwrap();
+    let mut old = store.settings();
     assert_eq!(old.ui_zoom, 0, "the old default 100 % becomes Auto");
-    assert!(old.ui_zoom_auto_migrated);
+    assert_eq!(old.settings_version, 1);
     old.ui_zoom = 100;
-    old.migrate();
-    assert_eq!(old.ui_zoom, 100, "a 100 % chosen after the migration is kept");
-    let mut other: Settings = serde_json::from_str("{\"ui_zoom\":150}").unwrap();
-    other.migrate();
-    assert_eq!(other.ui_zoom, 150, "other stored sizes stay");
-    assert_eq!(Settings::default().ui_zoom, 0, "new installs start on Auto");
-    assert!(Settings::default().ui_zoom_auto_migrated, "and do not migrate their choice later");
-}
+    store.save_settings(&old).unwrap();
+    assert_eq!(store.settings().ui_zoom, 100, "a 100 % chosen after the migration is kept");
 
-#[test]
-fn early_decode_is_off_unless_the_file_says_otherwise() {
-    assert!(!Settings::default().early_decode);
-    let old: Settings = serde_json::from_str("{\"fps\": 90}").unwrap();
-    assert!(!old.early_decode, "a settings file from before early decode keeps it off");
-    let on: Settings = serde_json::from_str("{\"early_decode\": true}").unwrap();
-    assert!(on.early_decode);
+    std::fs::write(dir.join("settings.json"), r#"{"ui_zoom":150}"#).unwrap();
+    assert_eq!(store.settings().ui_zoom, 150, "other stored sizes stay");
+
+    std::fs::write(dir.join("settings.json"), r#"{"ui_zoom":100,"ui_zoom_auto_migrated":true}"#).unwrap();
+    assert_eq!(store.settings().ui_zoom, 100, "a previously migrated 100 % choice stays");
+
+    assert_eq!(Settings::default().ui_zoom, 0, "new installs start on Auto");
+    assert_eq!(Settings::default().settings_version, 1, "and do not migrate their choice later");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn retired_debug_keys_are_ignored_in_settings_and_dropped_from_overrides() {
     let parsed: Settings = serde_json::from_str(
-        r#"{"software_slices": true, "pyrowave_async_compute": true, "link_probe": true, "fps": 120}"#,
+        r#"{"software_slices": true, "pyrowave_async_compute": true, "link_probe": true, "early_decode": true, "sops": false, "decode_queue_frames": 5, "tell_host_wireless": false, "fps": 120}"#,
     )
     .unwrap();
     assert_eq!(parsed.fps, 120);
     let saved = serde_json::to_value(&parsed).unwrap();
-    assert!(saved.get("software_slices").is_none());
-    assert!(saved.get("pyrowave_async_compute").is_none());
-    assert!(saved.get("link_probe").is_none());
+    for key in ["software_slices", "pyrowave_async_compute", "link_probe", "early_decode", "sops", "decode_queue_frames", "tell_host_wireless"] {
+        assert!(saved.get(key).is_none(), "{key} must not be serialized");
+    }
 
     let overrides: Overrides = serde_json::from_str(
-        r#"{"software_slices": true, "pyrowave_async_compute": true, "link_probe": true, "fps": 90}"#,
+        r#"{"software_slices": true, "pyrowave_async_compute": true, "link_probe": true, "early_decode": true, "sops": false, "fps": 90}"#,
     )
     .unwrap();
     assert!(!overrides.has(&["software_slices", "pyrowave_async_compute", "link_probe"]));
@@ -208,15 +206,20 @@ fn retired_debug_keys_are_ignored_in_settings_and_dropped_from_overrides() {
 }
 
 #[test]
-fn beam_race_is_off_unless_the_file_says_otherwise() {
-    assert!(!Settings::default().beam_race);
-    let old: Settings = serde_json::from_str("{\"early_decode\": true}").unwrap();
-    assert!(!old.beam_race, "a settings file from before the beam race keeps it off");
-    let on: Settings = serde_json::from_str("{\"beam_race\": true}").unwrap();
-    assert!(on.beam_race);
-    assert_eq!(old.beam_race_margin_ms, 0, "the margin is automatic unless the file sets one");
-    let margin: Settings = serde_json::from_str("{\"beam_race_margin_ms\": 2}").unwrap();
-    assert_eq!(margin.beam_race_margin_ms, 2);
+fn retired_beam_race_fields_are_ignored_on_load_and_omitted_on_save() {
+    let settings: Settings =
+        serde_json::from_str(r#"{"beam_race": true, "beam_race_margin_ms": 2, "fps": 120}"#)
+            .unwrap();
+    assert_eq!(settings.fps, 120);
+    let saved = serde_json::to_value(&settings).unwrap();
+    assert!(saved.get("beam_race").is_none());
+    assert!(saved.get("beam_race_margin_ms").is_none());
+
+    let overrides: Overrides =
+        serde_json::from_str(r#"{"beam_race": true, "beam_race_margin_ms": 2, "fps": 90}"#)
+            .unwrap();
+    assert!(!overrides.has(&["beam_race", "beam_race_margin_ms"]));
+    assert_eq!(overrides.apply(&Settings::default()).fps, 90);
 }
 
 #[test]
@@ -371,7 +374,7 @@ fn files_round_trip() {
     // A settings file from an older version keeps the new fields' defaults.
     std::fs::write(dir.join("settings.json"), r#"{"fps": 90}"#).unwrap();
     assert_eq!(store.settings().fps, 90);
-    assert!(store.settings().present_at_host_times, "present_at_host_times (Variable refresh rate On) is switched on once");
+    assert_eq!(store.settings().settings_version, 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -407,11 +410,6 @@ fn a_pcs_own_settings_count_each_game_once_and_clear_to_the_layers_below() {
 
     let untouched: HostRecord = serde_json::from_str(r#"{"address":"pc.local","settings":{}}"#).unwrap();
     assert_eq!(untouched.own_settings(), (false, 0));
-    // Settings saved before the look at kept settings have it still to run; after, it stays done.
-    let old: Settings = serde_json::from_str(r#"{"fps":60}"#).unwrap();
-    assert!(!old.kept_settings_checked);
-    let done = Settings { kept_settings_checked: true, ..old };
-    assert!(serde_json::from_str::<Settings>(&serde_json::to_string(&done).unwrap()).unwrap().kept_settings_checked);
 }
 
 #[test]
@@ -504,16 +502,6 @@ fn network_choices_fall_back_and_deleted_rules_do_not_select_reused_ids() {
 }
 
 #[test]
-fn telling_the_host_about_wireless_is_on_by_default_and_in_old_files() {
-    assert!(Settings::default().tell_host_wireless);
-    // A settings file from before the field existed keeps it on.
-    let old: Settings = serde_json::from_str(r#"{"fps":60,"auto_reconnect":true}"#).unwrap();
-    assert!(old.tell_host_wireless && old.auto_reconnect);
-    let off: Settings = serde_json::from_str(r#"{"tell_host_wireless":false}"#).unwrap();
-    assert!(!off.tell_host_wireless);
-}
-
-#[test]
 fn client_roaming_is_on_and_mobile_data_off_by_default_and_in_old_files() {
     let defaults = Settings::default();
     assert!(defaults.client_roaming && !defaults.roaming_metered);
@@ -536,13 +524,4 @@ fn play_over_the_internet_is_on_by_default_and_in_old_files() {
     assert_eq!(saved.internet_play.as_deref(), Some("{\"version\":1}"));
     let old: HostRecord = serde_json::from_str(r#"{"address":"192.0.2.1"}"#).unwrap();
     assert!(old.internet_play.is_none());
-}
-
-#[test]
-fn frames_waiting_for_the_decoder_are_fifteen_by_default_and_in_old_files() {
-    assert_eq!(Settings::default().decode_queue_frames, 15);
-    let old: Settings = serde_json::from_str(r#"{"fps":60,"sops":false}"#).unwrap();
-    assert_eq!(old.decode_queue_frames, 15);
-    let set: Settings = serde_json::from_str(r#"{"decode_queue_frames":5}"#).unwrap();
-    assert_eq!(set.decode_queue_frames, 5);
 }

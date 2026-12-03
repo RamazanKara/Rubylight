@@ -520,7 +520,6 @@ fn capabilities_are_distinct_bits() {
         CAP_SCOPED_CLEAR,
         CAP_FENCE_RING,
         CAP_HARDWARE_CURSOR,
-        CAP_IN_DRIVER_ENCODE,
     ];
     for (i, a) in caps.iter().enumerate() {
         assert_eq!(a.count_ones(), 1);

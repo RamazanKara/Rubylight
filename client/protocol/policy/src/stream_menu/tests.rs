@@ -1,4 +1,5 @@
 use super::*;
+use crate::control_center::{self, Gates};
 
 /// Android's setting lists every choice, in the menu's order, under the tile's own name.
 #[test]
@@ -17,39 +18,6 @@ fn androids_button_setting_offers_every_assignable_tile() {
     assert_eq!(items("stream_menu_button_names"), names);
 }
 
-fn ids(layout: &Layout) -> Vec<String> {
-    layout.grid.iter().map(|cell| match cell {
-        Cell::Tile { id, .. } => id.to_string(),
-        Cell::Shortcut(i) => format!("#{i}"),
-        Cell::Add => "+".into(),
-    }).collect()
-}
-
-#[test]
-fn the_grid_keeps_the_model_order_whatever_order_the_client_offers_in() {
-    let offers = [Offer::action("quit_game"), Offer::action("reconnect"), Offer::action("shortcuts"),
-        Offer::switch("overlay", true), Offer::action("keyboard"), Offer::action("disconnect"), Offer::switch("controller_mouse", false)];
-    let layout = layout(&offers, Some(2)).unwrap();
-    assert_eq!(ids(&layout), ["keyboard", "controller_mouse", "overlay", "shortcuts", "more", "#0", "#1", "+"]);
-    assert_eq!(layout.more, ["reconnect"]);
-    assert_eq!(layout.footer, ["close", "disconnect", "quit_game"]);
-    assert_eq!(layout.grid[2], Cell::Tile { id: "overlay", on: Some(true), hotkey: Some(Hotkey::Rb) });
-}
-
-/// The bottom row has two ways out, Disconnect and Quit game; End session, which leaves the game
-/// running on the PC, is the last row under More.
-#[test]
-fn the_footer_offers_disconnect_and_quit_game_and_end_session_sits_under_more() {
-    let offers = [Offer::action("end_host_session"), Offer::action("close_game"), Offer::action("disconnect"), Offer::action("reconnect")];
-    let layout = layout(&offers, None).unwrap();
-    assert_eq!(layout.footer, ["close", "disconnect", "close_game"]);
-    assert_eq!(layout.more, ["reconnect", "end_host_session"]);
-    assert!(!assignable(tile("end_host_session").unwrap()), "a button runs what the first page shows");
-    let only_end = layout_with_buttons(&[Offer::action("end_host_session")], None, &Buttons::from([(Hotkey::Y, "end_host_session".to_owned())])).unwrap();
-    assert_eq!(only_end.footer, ["close"]);
-    assert_eq!(only_end.buttons.get(&Hotkey::Y), None, "an old choice of End session leaves Y on its default, which is not offered");
-}
-
 #[test]
 fn a_button_runs_the_tile_the_user_chose_for_it() {
     let offers = [Offer::action("keyboard"), Offer::switch("controller_mouse", false), Offer::switch("overlay", false),
@@ -59,18 +27,11 @@ fn a_button_runs_the_tile_the_user_chose_for_it() {
         (Hotkey::X, NO_TILE.to_string()),
         (Hotkey::Lb, "disconnect".to_string()),
     ]);
-    let menu = layout_with_buttons(&offers, Some(0), &buttons).unwrap();
-    // The tile shows its button; a way out under the grid has none to show, and still runs.
-    assert_eq!(menu.hotkey(Hotkey::Y).and_then(|i| menu.tile_id(i)), Some("bitrate"));
-    assert_eq!(menu.grid[4], Cell::Tile { id: "bitrate", on: None, hotkey: Some(Hotkey::Y) });
-    assert_eq!(menu.grid[0], Cell::Tile { id: "keyboard", on: None, hotkey: None });
-    assert_eq!(menu.grid[1], Cell::Tile { id: "controller_mouse", on: Some(false), hotkey: None });
-    assert_eq!(menu.hotkey(Hotkey::X), None);
-    assert_eq!(menu.buttons.get(&Hotkey::X), None);
-    assert_eq!(menu.hotkey(Hotkey::Lb), None);
-    assert_eq!(menu.buttons[&Hotkey::Lb], "disconnect");
-    // A button without a choice keeps its tile.
-    assert_eq!(menu.hotkey(Hotkey::Rb).and_then(|i| menu.tile_id(i)), Some("overlay"));
+    let dock = control_center::dock(&offers, Some(0), &buttons, &Gates::default()).unwrap();
+    assert_eq!(dock.buttons.get(&Hotkey::Y), Some(&"bitrate"));
+    assert_eq!(dock.buttons.get(&Hotkey::X), None);
+    assert_eq!(dock.buttons.get(&Hotkey::Lb), Some(&"disconnect"));
+    assert_eq!(dock.buttons.get(&Hotkey::Rb), Some(&"overlay"));
 }
 
 #[test]
@@ -78,16 +39,16 @@ fn a_button_cannot_be_given_what_the_menu_does_not_show_on_its_first_page() {
     let offers = [Offer::action("keyboard"), Offer::action("reconnect")];
     for id in ["reconnect", "more", "close", "rate_change", "from_a_later_version"] {
         let buttons = Buttons::from([(Hotkey::Y, id.to_string())]);
-        let menu = layout_with_buttons(&offers, None, &buttons).unwrap();
-        assert_eq!(menu.buttons[&Hotkey::Y], "keyboard", "{id}");
+        let resolved = resolve_buttons(&offers, &buttons).unwrap();
+        assert_eq!(resolved[&Hotkey::Y], "keyboard", "{id}");
     }
     // A tile this stream does not offer leaves the button doing nothing, not something else.
     let buttons = Buttons::from([(Hotkey::Y, "zoom".to_string())]);
-    assert_eq!(layout_with_buttons(&offers, None, &buttons).unwrap().buttons.get(&Hotkey::Y), None);
+    assert_eq!(resolve_buttons(&offers, &buttons).unwrap().get(&Hotkey::Y), None);
     // Quality is whichever tile this stream has for it.
     let offers = [Offer::action("rate_change")];
     let buttons = Buttons::from([(Hotkey::Rb, "bitrate".to_string())]);
-    assert_eq!(layout_with_buttons(&offers, None, &buttons).unwrap().buttons[&Hotkey::Rb], "rate_change");
+    assert_eq!(resolve_buttons(&offers, &buttons).unwrap()[&Hotkey::Rb], "rate_change");
 }
 
 /// The native Close game and the classic Quit both read Quit game, so a button's setting has one
@@ -101,39 +62,31 @@ fn quit_game_is_one_choice_and_runs_whichever_way_the_stream_offers() {
     for (offered, runs) in [("quit_game", "quit_game"), ("close_game", "close_game")] {
         let offers = [Offer::action("keyboard"), Offer::action("disconnect"), Offer::action(offered)];
         for chosen in ["quit_game", "close_game"] {
-            let menu = layout_with_buttons(&offers, None, &Buttons::from([(Hotkey::Lb, chosen.to_string())])).unwrap();
-            assert_eq!(menu.buttons.get(&Hotkey::Lb), Some(&runs), "{chosen} with {offered} offered");
+            let resolved = resolve_buttons(&offers, &Buttons::from([(Hotkey::Lb, chosen.to_string())])).unwrap();
+            assert_eq!(resolved.get(&Hotkey::Lb), Some(&runs), "{chosen} with {offered} offered");
         }
     }
     let offers = [Offer::action("keyboard")];
-    let menu = layout_with_buttons(&offers, None, &Buttons::from([(Hotkey::Lb, "quit_game".to_string())])).unwrap();
-    assert_eq!(menu.buttons.get(&Hotkey::Lb), None, "no way to quit offered: the button does nothing");
+    let resolved = resolve_buttons(&offers, &Buttons::from([(Hotkey::Lb, "quit_game".to_string())])).unwrap();
+    assert_eq!(resolved.get(&Hotkey::Lb), None, "no way to quit offered: the button does nothing");
 }
 
 #[test]
 fn two_buttons_on_one_tile_show_the_first_and_both_run_it() {
     let offers = [Offer::switch("overlay", false)];
-    let menu = layout_with_buttons(&offers, None, &Buttons::from([(Hotkey::Y, "overlay".to_string())])).unwrap();
-    assert_eq!(menu.grid[0], Cell::Tile { id: "overlay", on: Some(false), hotkey: Some(Hotkey::Y) });
-    assert_eq!(menu.hotkey(Hotkey::Y), Some(0));
-    assert_eq!(menu.hotkey(Hotkey::Rb), Some(0));
-}
-
-#[test]
-fn the_json_call_takes_the_users_buttons() {
-    let answer = json::call(r#"{"op":"layout","offers":[{"id":"zoom"},{"id":"keyboard"}],"buttons":{"y":"zoom"}}"#);
-    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
-    assert_eq!(answer["ok"]["buttons"]["y"], "zoom");
-    assert_eq!(answer["ok"]["grid"][1]["tile"]["hotkey"], "y");
+    let dock = control_center::dock(&offers, None, &Buttons::from([(Hotkey::Y, "overlay".to_string())]), &Gates::default()).unwrap();
+    assert_eq!(dock.page(control_center::Module::Quick).unwrap().cards[0], Cell::Tile { id: "overlay", on: Some(false), hotkey: Some(Hotkey::Y) });
+    assert_eq!(dock.hotkey(Hotkey::Y), Some((control_center::Module::Quick, 0)));
+    assert_eq!(dock.hotkey(Hotkey::Rb), Some((control_center::Module::Quick, 0)));
 }
 
 #[test]
 fn hotkeys_reach_only_offered_tiles() {
-    let layout = layout(&[Offer::switch("overlay", false), Offer::action("shortcuts")], Some(0)).unwrap();
-    assert_eq!(layout.hotkey(Hotkey::Rb), Some(0));
-    assert_eq!(layout.hotkey(Hotkey::Lb), Some(1));
-    assert_eq!(layout.hotkey(Hotkey::Y), None);
-    assert_eq!(layout.hotkey(Hotkey::X), None);
+    let dock = control_center::dock(&[Offer::switch("overlay", false), Offer::action("shortcuts")], Some(0), &Buttons::new(), &Gates::default()).unwrap();
+    assert_eq!(dock.hotkey(Hotkey::Rb), Some((control_center::Module::Quick, 0)));
+    assert_eq!(dock.hotkey(Hotkey::Lb), Some((control_center::Module::Quick, 1)));
+    assert_eq!(dock.hotkey(Hotkey::Y), None);
+    assert_eq!(dock.hotkey(Hotkey::X), None);
     // Each button belongs to one tile.
     for key in Hotkey::ALL {
         assert_eq!(TILES.iter().filter(|t| t.hotkey == Some(key)).count(), 1, "{key:?}");
@@ -142,38 +95,16 @@ fn hotkeys_reach_only_offered_tiles() {
 }
 
 #[test]
-fn no_more_tile_without_anything_behind_it_and_no_shortcuts_without_a_keyboard() {
-    let layout = layout(&[Offer::action("overlay_page"), Offer::action("disconnect")], None).unwrap();
-    assert_eq!(ids(&layout), ["overlay_page"]);
-    assert!(layout.more.is_empty());
-    let full = super::layout(&[], Some(shortcuts::MAX_SHORTCUTS)).unwrap();
-    assert_eq!(full.grid.len(), shortcuts::MAX_SHORTCUTS);
-    assert!(!full.grid.contains(&Cell::Add));
-    assert_eq!(super::layout(&[], Some(0)).unwrap().grid, [Cell::Add]);
-}
-
-#[test]
 fn unknown_or_reserved_offers_are_refused() {
-    assert_eq!(layout(&[Offer::action("teleport")], None), Err(UnknownTile("teleport".into())));
-    assert_eq!(layout(&[Offer::action(MORE)], None), Err(UnknownTile(MORE.into())));
-    assert_eq!(layout(&[Offer::action(CLOSE)], None), Err(UnknownTile(CLOSE.into())));
+    assert_eq!(resolve_buttons(&[Offer::action("teleport")], &Buttons::new()), Err(UnknownTile("teleport".into())));
+    assert_eq!(resolve_buttons(&[Offer::action("more")], &Buttons::new()), Err(UnknownTile("more".into())));
+    assert_eq!(resolve_buttons(&[Offer::action(CLOSE)], &Buttons::new()), Err(UnknownTile(CLOSE.into())));
     let mut seen = std::collections::HashSet::new();
     assert!(TILES.iter().all(|t| seen.insert(t.id)), "a tile listed twice");
 }
 
 #[test]
 fn json_calls_answer_or_name_the_error() {
-    let answer: serde_json::Value = serde_json::from_str(&json::call(
-        r#"{"op":"layout","offers":[{"id":"overlay","on":true},{"id":"reconnect"}],"shortcuts":1}"#)).unwrap();
-    assert_eq!(answer["ok"]["grid"][0], serde_json::json!({"tile": {"id": "overlay", "on": true, "hotkey": "rb"}}));
-    assert_eq!(answer["ok"]["grid"][1], serde_json::json!({"tile": {"id": "more"}}));
-    assert_eq!(answer["ok"]["grid"][2], serde_json::json!({"shortcut": 0}));
-    assert_eq!(answer["ok"]["grid"][3], serde_json::json!("add"));
-    assert_eq!(answer["ok"]["more"], serde_json::json!(["reconnect"]));
-    assert_eq!(answer["ok"]["footer"], serde_json::json!(["close"]));
-
-    let answer: serde_json::Value = serde_json::from_str(&json::call(r#"{"op":"layout","offers":[{"id":"warp"}]}"#)).unwrap();
-    assert_eq!(answer["error"], "invalid");
     let answer: serde_json::Value = serde_json::from_str(&json::call("not json")).unwrap();
     assert_eq!(answer["error"], "invalid");
 
@@ -213,7 +144,7 @@ fn every_tile_in_the_grid_or_under_it_has_one_short_label() {
             Place::Footer => {}
         }
     }
-    for id in ["disconnect", "close_game", "quit_game", MORE, CLOSE, ADD] {
+    for id in ["disconnect", "close_game", "quit_game", CLOSE, ADD] {
         assert!(label(id).is_some(), "{id}");
     }
     // The footer holds Disconnect and Quit game only; End session is a More row.
@@ -245,32 +176,21 @@ fn the_labels_call_names_each_tile_s_key() {
     assert_eq!(answer["ok"]["rate_change"], "quality");
     assert_eq!(answer["ok"]["close"], "return");
     assert_eq!(answer["ok"]["add"], "add_shortcut");
-    assert_eq!(answer["ok"]["more"], "more");
     assert_eq!(answer["ok"]["quit_game"], "quit_game");
     assert!(answer["ok"].get("reconnect").is_none());
-    assert!(answer["ok"].get("end_session").is_none());
 }
 
-/// nightjar#63: the header says the mode the way players do, "1440p · 144 FPS", with the codec
-/// and HDR after it only while the line stays short.
 #[test]
-fn the_header_line_names_the_mode_like_players_do() {
-    assert_eq!(mode_line(2560, 1440, 144, 0, false).as_deref(), Some("1440p · 144 FPS"));
-    assert_eq!(mode_line(2560, 1440, 144, 0x0100, false).as_deref(), Some("1440p · 144 FPS · HEVC"));
+fn mode_line_keeps_hdr_before_the_codec_when_the_line_is_long() {
     assert_eq!(mode_line(1920, 1080, 60, 0x0001, false).as_deref(), Some("1080p · 60 FPS · H.264"));
-    assert_eq!(mode_line(3840, 2160, 120, 0x2000, true).as_deref(), Some("4K · 120 FPS · AV1 HDR"));
-    assert_eq!(mode_line(2560, 1600, 120, 0x1000, false).as_deref(), Some("1600p · 120 FPS · AV1"), "16:10 is named by its height");
-    assert_eq!(mode_line(1080, 1920, 60, 0x0100, false).as_deref(), Some("1080p · 60 FPS · HEVC"), "portrait by its short side");
+    assert_eq!(mode_line(2560, 1440, 144, 0x0200, true).as_deref(), Some("1440p · 144 FPS · HEVC HDR"));
+    assert_eq!(mode_line(3840, 2160, 120, 0x1000, true).as_deref(), Some("4K · 120 FPS · AV1 HDR"));
+    assert_eq!(mode_line(3440, 1440, 120, 0x0001_0000, true).as_deref(), Some("3440×1440 · 120 FPS · HDR"));
+    assert_eq!(mode_line(3440, 1440, 120, 0x0200, true).as_deref(), Some("3440×1440 · 120 FPS · HDR"));
+    assert_eq!(mode_line(3440, 1440, 120, 0x0200, false).as_deref(), Some("3440×1440 · 120 FPS · HEVC"));
+    assert_eq!(mode_line(1440, 2560, 60, 0, false).as_deref(), Some("1440p · 60 FPS"));
     assert_eq!(mode_line(1366, 768, 60, 0, false).as_deref(), Some("768p · 60 FPS"));
-    assert_eq!(mode_line(1280, 720, 60, 0x01_0000, false).as_deref(), Some("720p · 60 FPS · PyroWave"));
-    // Wider than 16:9: the full size, and the codec gives way before HDR when the line runs long.
-    assert_eq!(mode_line(3440, 1440, 144, 0x1000, false).as_deref(), Some("3440×1440 · 144 FPS · AV1"));
-    assert_eq!(mode_line(3440, 1440, 100, 0x0200, true).as_deref(), Some("3440×1440 · 100 FPS · HDR"));
-    assert_eq!(mode_line(5120, 1440, 240, 0x01_0000, false).as_deref(), Some("5120×1440 · 240 FPS"));
-    for (w, h, fps) in [(0, 1080, 60), (1920, 0, 60), (1920, 1080, 0)] {
-        assert_eq!(mode_line(w, h, fps, 0x0100, true), None, "{w}x{h}@{fps} is not known yet");
-    }
-    for line in [mode_line(3440, 1440, 100, 0x0200, true), mode_line(3840, 2160, 120, 0x2000, true)] {
-        assert!(line.unwrap().chars().count() <= MODE_LINE_MAX);
-    }
+    assert_eq!(mode_line(7680, 4320, 60, 0x1000, false).as_deref(), Some("8K · 60 FPS · AV1"));
+    assert_eq!(mode_line(0, 1080, 60, 0x0200, false), None);
+    assert_eq!(mode_line(1920, 1080, 0, 0x0200, false), None);
 }

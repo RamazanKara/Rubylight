@@ -14,7 +14,7 @@ impl LinkRate {
             return;
         }
         self.last_sent = Some(match self.last_sent {
-            Some(last) if frame.wrapping_sub(last) >= 1 << 31 => last,
+            Some(last) if !crate::network_pacing::newer_frame(frame, last) => last,
             _ => frame,
         });
         self.ring[frame as usize % RING] = Sent {
@@ -333,7 +333,7 @@ impl LinkRate {
     /// A client control ping (`type 4`, 8 bytes), the proof that feedback is
     /// fresh.
     pub fn on_ping(&mut self, now: Instant, payload: &[u8]) {
-        if payload.len() == 8 && payload[..4] == 4u32.to_le_bytes() {
+        if crate::network_pacing::is_periodic_ping(payload) {
             self.last_ping = Some(now);
         }
     }

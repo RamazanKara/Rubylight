@@ -185,17 +185,17 @@ test('an incomplete number cannot silently reset a setting and undo restores its
 test('JSON errors remain recoverable when an advanced setting is no longer on screen', async t => {
   const { page, writes } = await fixture(t);
   await page.goto(base + '/settings/picture');
-  await search(page, 'dd_mode_remapping');
-  const input = setting(page, 'dd_mode_remapping').getByRole('textbox');
-  await input.fill('{broken');
+  await search(page, 'keybindings');
+  const input = setting(page, 'keybindings').getByRole('textbox');
+  await input.fill('[broken');
   await page.getByRole('link', { name: /^This PC/ }).click();
   await page.getByRole('button', { name: 'Review errors', exact: true }).click();
-  assert.equal(await input.inputValue(), '{broken');
+  assert.equal(await input.inputValue(), '[broken');
   assert.equal(await page.getByRole('button', { name: 'Save changes' }).isDisabled(), true);
-  await input.fill('{"mixed": []}');
+  await input.fill('[16, 160]');
   assert.equal(await input.evaluate(node => node === document.activeElement), true);
   await save(page);
-  assert.deepEqual(writes, [{ dd_mode_remapping: { mixed: [] } }]);
+  assert.deepEqual(writes, [{ keybindings: [16, 160] }]);
 });
 
 test('search finds menu choices and category context, and explains hidden dependencies', async t => {
@@ -233,7 +233,7 @@ test('rows show the default only when it differs, and config keys only on reques
   assert.equal(await page.locator('[data-setting] code').count(), 0);
   assert.equal(await page.getByText('Leave blank to use the default.').count(), 0);
   assert.equal(await fec.locator('[title="Config key: fec_percentage"]').count(), 1);
-  assert.match(await setting(page, 'pyrowave').innerText(), /Applies after a restart/);
+  assert.match(await setting(page, 'hevc_mode').innerText(), /Applies after a restart/);
   assert.doesNotMatch(await setting(page, 'frame_pacing').innerText(), /Applies after a restart/);
   // An empty number field uses the default, and says so.
   const input = fec.getByRole('spinbutton');
@@ -259,12 +259,12 @@ test('search shows the key it matched and finds facts behind the (i)', async t =
   await page.goto(base + '/settings/pc');
   await search(page, 'fec_percentage');
   await setting(page, 'fec_percentage').locator('code', { hasText: 'fec_percentage' }).waitFor();
-  await search(page, '1593 Mbps');
-  const pyrowave = setting(page, 'pyrowave');
-  await pyrowave.waitFor();
-  const fact = pyrowave.getByText(/1593 Mbps for 4K60/);
+  await search(page, 'PyroWave included');
+  const fecRow = setting(page, 'fec_percentage');
+  await fecRow.waitFor();
+  const fact = fecRow.getByText(/PyroWave included/);
   assert.equal(await fact.isVisible(), false);
-  await about(pyrowave).click();
+  await about(fecRow).click();
   assert.equal(await fact.isVisible(), true);
   await page.keyboard.press('Escape');
   assert.equal(await fact.isVisible(), false);
@@ -278,7 +278,7 @@ test('controls share a right-hand column on wide screens and stack under the tex
   const label = await box('capture', 'label');
   const select = await box('capture', 'select');
   const number = await box('fec_percentage', 'input');
-  const toggle = await box('pyrowave', '.switch');
+  const toggle = await box('phase_lock', '.switch');
   assert(select.x > label.x + 300, 'the select sits to the right of its label');
   assert(Math.abs(select.width - 320) <= 1 && Math.abs(number.width - 320) <= 1, 'selects and numbers share one width');
   assert(Math.abs(select.x - number.x) <= 1, 'selects and numbers line up');
@@ -287,8 +287,8 @@ test('controls share a right-hand column on wide screens and stack under the tex
   const narrowLabel = await box('capture', 'label');
   const narrowSelect = await box('capture', 'select');
   assert(narrowSelect.y > narrowLabel.y + narrowLabel.height, 'the select moves under its label');
-  const switchLabel = await box('pyrowave', 'label');
-  const narrowToggle = await box('pyrowave', '.switch');
+  const switchLabel = await box('phase_lock', 'label');
+  const narrowToggle = await box('phase_lock', '.switch');
   assert(narrowToggle.y < switchLabel.y + switchLabel.height, 'a switch stays beside its label');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 });
@@ -345,7 +345,7 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   const preset = setting(page, 'nvenc_preset');
   await preset.waitFor();
   assert.equal(await preset.locator('.dependency').count(), 0, 'NVENC settings are in effect, not conditional');
-  assert.equal(await setting(page, 'amd_usage').count(), 0);
+  assert.equal(await setting(page, 'amd_quality').count(), 0);
   assert.equal(await setting(page, 'qsv_preset').count(), 0);
   assert.equal(await setting(page, 'sw_preset').count(), 0);
   assert.deepEqual(await setting(page, 'encoder').getByRole('combobox').locator('option').allInnerTexts(),
@@ -353,23 +353,19 @@ test("with Automatic, the encoder settings of this PC's GPU are shown", async t 
   if (process.env.BUTTERPOLLO_TEST_ARTIFACTS) {
     await page.screenshot({ path: path.join(process.env.BUTTERPOLLO_TEST_ARTIFACTS, 'settings-encoders-nvenc-desktop.png'), fullPage: true });
   }
-  // Target quality follows variable bitrate.
-  assert.equal(await setting(page, 'nvenc_target_quality').count(), 0);
-  await setting(page, 'nvenc_rate_control').getByRole('combobox').selectOption('vbr');
-  await setting(page, 'nvenc_target_quality').waitFor();
   // Choosing AMF swaps the groups.
   await setting(page, 'encoder').getByRole('combobox').selectOption('amf');
   await fold(page, 'AMD AMF').locator(':scope > summary').click();
-  await setting(page, 'amd_usage').waitFor();
+  await setting(page, 'amd_quality').waitFor();
   assert.equal(await setting(page, 'nvenc_preset').count(), 0);
 });
 
 test('undoing a change in a folded group keeps the group open', async t => {
   const { page } = await fixture(t);
   await page.goto(base + '/settings/picture');
-  const advanced = fold(page, 'Capture troubleshooting');
+  const advanced = fold(page, 'Frame pacing');
   await advanced.locator(':scope > summary').click();
-  const row = setting(page, 'wgc_direct_encoder_input');
+  const row = setting(page, 'phase_lock');
   await row.getByRole('switch').press('Space');
   await row.getByRole('button', { name: /^Undo/ }).click();
   assert.equal(await page.getByRole('button', { name: 'Save changes' }).count(), 0);
@@ -403,7 +399,7 @@ test('editing a dependency does not hide unsaved child settings and review keeps
 
 
 test('six tabs show every setting, fold the long groups, and keep customized counts visible', async t => {
-  const { page, writes } = await fixture(t, { fec_percentage: 30, amd_usage: 'webcam', custom_setting: 'keep' });
+  const { page, writes } = await fixture(t, { fec_percentage: 30, amd_quality: 'quality', custom_setting: 'keep' });
   await page.goto(base + '/settings/video');
   await page.waitForURL(base + '/settings/picture');
   const groups = page.getByRole('navigation', { name: 'Settings tabs' });
@@ -412,7 +408,7 @@ test('six tabs show every setting, fold the long groups, and keep customized cou
   const amf = fold(page, 'AMD AMF');
   assert.equal(await amf.evaluate(node => node.open), true);
   assert.match(await amf.locator(':scope > summary').innerText(), /1 customized/);
-  assert.equal(await fold(page, 'Capture troubleshooting').evaluate(node => node.open), false);
+  assert.equal(await fold(page, 'Frame pacing').evaluate(node => node.open), false);
   // No second fold: every other setting is on the page.
   assert.equal(await page.locator('main details.advanced').count(), 0);
   assert.equal(await setting(page, 'max_bitrate').isVisible(), true);

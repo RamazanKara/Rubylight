@@ -72,7 +72,6 @@ public class DecoderGiveUpRfiTest {
     private MediaCodecDecoderRenderer stream(CrashListener listener) {
         PreferenceConfiguration prefs = new PreferenceConfiguration();
         prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
-        prefs.codecLowLatency = prefs.vendorLowLatency = true;
         return new MediaCodecDecoderRenderer(activity.get(), prefs, listener,
                 tombstone.getInt("CrashCount", 0), false, false, "", null);
     }

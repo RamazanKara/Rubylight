@@ -20,7 +20,7 @@ Yes. Nightjar has its own application ID and pairs separately, so it installs be
 
 ## Does it need root?
 
-No. The standard `nonRoot` build needs no root access. A separate root flavor exists for mouse capture on older Android versions; see [building](building.md#flavors-and-outputs).
+No. Nightjar needs no root access; see [building](building.md#variants-and-outputs).
 
 ## Why do filenames or package names contain a different identifier?
 

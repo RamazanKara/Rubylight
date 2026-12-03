@@ -165,10 +165,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
             ("dd-configuration-option", "dd_configuration_option"),
             ("prefer-10bit-sdr", "prefer_sdr_10bit"),
             ("phase-lock", "phase_lock"),
-            // How long a touch or pen tap holds its left-button release back
-            // (the host's `absolute_left_release_delay`), and whether native
-            // pen/touch injection is used for this app (`native_pen_touch`).
-            ("absolute-left-release-delay", "absolute_left_release_delay"),
+            // Whether native pen/touch injection is used for this app (`native_pen_touch`).
             ("native-pen-touch", "native_pen_touch"),
             // Host audio, night mode, headphone surround and the couch menu for
             // this app (the console's Sound and couch menu panel).
@@ -327,13 +324,6 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
         config
             .values
             .remove(butterpollo_session::background::SETTING);
-    }
-    // WebRTC takes whole access units: the browser's depacketizer wants a frame, not the
-    // slices a GameStream client would reassemble from the wire.
-    if launch.transport == butterpollo_session::session::Transport::WebRtc {
-        config
-            .values
-            .insert("video_slice_delivery".into(), "off".into());
     }
     Ok(config)
 }
@@ -497,10 +487,6 @@ pub(super) fn audio_capture_mode_is_game(config: &Config) -> bool {
     config.get("audio_capture_mode", "system") == "game"
 }
 
-pub(super) fn stream_reconfigure_enabled(config: &Config) -> bool {
-    config.boolean("stream_reconfigure", true)
-}
-
 pub(super) fn capture_setting(config: &Config) -> &str {
     config.get("capture", "")
 }
@@ -511,14 +497,6 @@ pub(super) fn adapter_name(config: &Config) -> &str {
 
 pub(super) fn adapter_pnp_id(config: &Config) -> &str {
     config.get("adapter_pnp_id", "")
-}
-
-pub(super) fn wgc_slot_aligned_publish(config: &Config) -> bool {
-    config.boolean("wgc_slot_aligned_publish", false)
-}
-
-pub(super) fn gpu_compute_conversion(config: &Config) -> bool {
-    config.boolean("gpu_compute_conversion", true)
 }
 
 pub(super) fn wgc_compute_copy(config: &Config) -> bool {
@@ -549,22 +527,8 @@ pub(super) fn idd_hardware_cursor(config: &Config) -> bool {
     butterpollo_media_policy::capture_policy::idd_hardware_cursor(config)
 }
 
-pub(super) fn capture_poll_interval_us(config: &Config) -> u64 {
-    config
-        .integer("capture_poll_interval_us", 500)
-        .clamp(100, 1000) as u64
-}
-
-pub(super) fn capture_predictive_poll(config: &Config) -> bool {
-    config.boolean("capture_predictive_poll", false)
-}
-
 pub(super) fn minimum_fps_target(config: &Config) -> &str {
     config.get("minimum_fps_target", "")
-}
-
-pub(super) fn wgc_pacing_smoothing(config: &Config) -> bool {
-    config.boolean("wgc_pacing_smoothing", true)
 }
 
 pub(super) fn phase_lock_enabled(config: &Config) -> bool {
@@ -575,47 +539,8 @@ pub(super) fn frame_pacing_predictive(config: &Config) -> bool {
     config.boolean("frame_pacing_predictive", true)
 }
 
-pub(super) fn wgc_direct_encoder_input(config: &Config) -> bool {
-    config.boolean("wgc_direct_encoder_input", true)
-}
-
 pub(super) fn video_send_thread(config: &Config) -> bool {
     config.boolean("video_send_thread", true)
-}
-
-pub(super) fn video_max_batch_size_kb(config: &Config) -> usize {
-    match config.integer("video_max_batch_size_kb", 64) {
-        16 => 16,
-        32 => 32,
-        _ => 64,
-    }
-}
-
-pub(super) fn vdd_in_driver_encode(config: &Config) -> bool {
-    config.vdd_in_driver_encode()
-}
-
-pub(super) fn encoder_setting(config: &Config) -> &str {
-    config.get("encoder", "")
-}
-
-pub(super) fn encoder_focus_enabled(config: &Config) -> bool {
-    !matches!(
-        config
-            .get("encoder_focus", "off")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
-        "" | "off" | "none" | "false" | "0"
-    )
-}
-
-pub(super) fn hdr_dynamic_metadata(config: &Config) -> bool {
-    config.hdr_dynamic_metadata()
-}
-
-pub(super) fn explicit_subframe_delivery(config: &Config) -> bool {
-    matches!(config.get("video_slice_delivery", "auto"), "2" | "4")
 }
 
 #[cfg(test)]
@@ -720,28 +645,23 @@ mod tests {
     }
 
     #[test]
-    fn a_device_can_override_stream_audio_passthrough_and_sink() {
+    fn a_device_can_override_stream_audio_and_sink() {
         let f = crate::state::test_support::Fixture::new();
-        *f.host.config.write().unwrap() = Config::parse(
-            "stream_audio = true\naudio_passthrough = false\naudio_sink = Host Speaker\n",
-        )
-        .unwrap();
+        *f.host.config.write().unwrap() =
+            Config::parse("stream_audio = true\naudio_sink = Host Speaker\n").unwrap();
         let mut client = f.client(u32::MAX);
         client.extra.insert(
             "config_overrides".into(),
             serde_json::json!({
                 "stream_audio": false,
-                "audio_passthrough": true,
                 "audio_sink": "HDMI AVR",
             }),
         );
         let dev = device_config(&f.host, &client).unwrap();
         assert!(!dev.boolean("stream_audio", true));
-        assert!(dev.audio_passthrough());
         assert_eq!(dev.get("audio_sink", ""), "HDMI AVR");
         let eff = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
         assert!(!eff.boolean("stream_audio", true));
-        assert!(eff.audio_passthrough());
         assert_eq!(eff.get("audio_sink", ""), "HDMI AVR");
     }
 

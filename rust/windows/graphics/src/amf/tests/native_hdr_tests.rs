@@ -75,10 +75,7 @@ fn hdr10_metadata_and_range_reach_the_bitstream() -> Result<()> {
                     let mut encoder = Encoder::new_gpu(&config, gpu.clone(), options, queue)?;
                     assert_eq!(
                         encoder.supports_invalidation(),
-                        // `references` sets the client's limit; whether LTR
-                        // recovery is enabled also depends on the options.
-                        butterpollo_media_policy::encoder_policy::amf_ltr_frames(options, &config)
-                            > 0
+                        butterpollo_media_policy::encoder_policy::amf_ltr_frames(&config) > 0
                     );
                     let changes = [
                         metadata,

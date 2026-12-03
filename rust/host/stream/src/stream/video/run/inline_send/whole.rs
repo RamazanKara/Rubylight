@@ -67,8 +67,7 @@ impl InlineSender {
         if first_link {
             crate::video_send::recovery::warn_if_client_link_below_stream(ctx.s, route);
         }
-        let bitrate = ctx.s.bitrate.load(Ordering::Relaxed);
-        let crate::video_send::recovery::Pace { bps, needed } =
+        let crate::video_send::recovery::Pace { bps, needed, safe } =
             crate::video_send::recovery::pace_with(
                 ctx.s,
                 self.pacing_config,
@@ -77,44 +76,27 @@ impl InlineSender {
                 peer,
                 route,
             );
-        let safe =
-            butterpollo_media_policy::network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
         let bps = ctx.s.keyframe_loss_bps(bps, safe, wire_frame, frame.idr);
         if Instant::now() >= self.pacing_report_due {
             self.pacing_report_due = Instant::now() + Duration::from_secs(2);
-            butterpollo_media_policy::network_pacing::report_rate(
-                &ctx.s.launch.warnings,
+            crate::video_send::recovery::report_selected_pacing(
+                ctx.s,
+                route,
                 bps,
                 needed,
                 configured_kbps,
+                &mut self.reported_pacing,
             );
-            if self.reported_pacing != Some(bps) {
-                tracing::info!(
-                    pacing_bps = bps,
-                    wire_budget_bps = needed,
-                    link_bps = route.bps,
-                    client_link_mbps = ctx.s.client_link_mbps(),
-                    client_wireless = ctx.s.config.client_wireless,
-                    configured_kbps,
-                    "network pacing selected"
-                );
-                self.reported_pacing = Some(bps);
-            }
         }
-        let bps = if frame.idr || frame.after_invalidation {
-            butterpollo_media_policy::network_pacing::recovery_pace_bps(
-                bps,
-                safe,
-                configured_kbps,
-                butterpollo_media_policy::network_pacing::route_is_wireless(
-                    route.wireless,
-                    ctx.s.config.client_wireless,
-                ),
-            )
-        } else {
-            bps
-        };
+        let bps = crate::video_send::recovery::apply_recovery_pace(
+            ctx.s,
+            route,
+            bps,
+            safe,
+            configured_kbps,
+            frame.idr || frame.after_invalidation,
+        );
         self.inline_paced |= butterpollo_media_policy::network_pacing::paced(bps, needed);
         // A frame beyond Moonlight's packet limit (very high
         // bitrates) costs that frame and a keyframe, not the
@@ -205,14 +187,15 @@ impl InlineSender {
                     ctx.timer.until_paced(self.network_pacer.due());
                     pacing_wait += now.elapsed();
                 }
-                let budget = butterpollo_media_policy::pacing_high_hz::startup_batch_payload_limit(
-                    wire_frame,
-                    bps,
-                    remaining[0].len(),
-                    peer.ip().to_canonical().is_ipv6(),
-                    self.batch_kb * 1024,
-                    ctx.stream_period,
-                );
+                let budget =
+                    butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
+                        wire_frame,
+                        bps,
+                        remaining[0].len(),
+                        peer.ip().to_canonical().is_ipv6(),
+                        self.batch_kb * 1024,
+                        ctx.stream_period,
+                    );
                 let count = butterpollo_win_io::net::Batch::count(remaining, budget);
                 let send_started = Instant::now();
                 let batch_before = self.batch.drops();

@@ -10,11 +10,6 @@ use std::time::Duration;
 
 pub use nightjar_desktop_ui::conn_test::Outcome;
 
-/// Registers the real TCP/UDP connectivity test worker with `nightjar-desktop-ui::conn_test`.
-pub fn register() {
-    nightjar_desktop_ui::conn_test::register_start_hook(start);
-}
-
 /// Moonlight's test server for desktop clients, and the port tried first to find an address of it
 /// that this network reaches at all.
 pub const SERVER: &str = "qt.conntest.moonlight-stream.org";

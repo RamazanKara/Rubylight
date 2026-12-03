@@ -47,13 +47,20 @@ public class HapticsFeedbackTest {
 
     @Test
     public void eachEventIsFeltAsThePolicySays() {
-        for (Haptics.Event event : Haptics.Event.values()) {
-            String pair = NightjarUiPolicyJni.feedback(event.key(), false, true, false);
-            assertEquals(event.toString(), pair, Haptics.hapticOf(event) + "|");
-            assertEquals("|", NightjarUiPolicyJni.feedback(event.key(), true, true, true));
-            Haptics.resetForTests();
-            assertEquals(Haptics.hapticOf(event), Haptics.haptic(event, false, 10_000));
-            assertNull("a stream on screen silences " + event, Haptics.haptic(event, true, 20_000));
+        long limiter = NightjarUiPolicyJni.feedbackLimiterCreate();
+        try {
+            long now = 10_000;
+            for (Haptics.Event event : Haptics.Event.values()) {
+                now += 1_000;
+                String pair = NightjarUiPolicyJni.feedbackLimited(limiter, event.key(), false, true, false, now);
+                assertEquals(event.toString(), pair, Haptics.hapticOf(event) + "|");
+                assertEquals("|", NightjarUiPolicyJni.feedbackLimited(limiter, event.key(), true, true, true, now + 500));
+                Haptics.resetForTests();
+                assertEquals(Haptics.hapticOf(event), Haptics.haptic(event, false, 10_000));
+                assertNull("a stream on screen silences " + event, Haptics.haptic(event, true, 20_000));
+            }
+        } finally {
+            NightjarUiPolicyJni.feedbackLimiterDestroy(limiter);
         }
     }
 

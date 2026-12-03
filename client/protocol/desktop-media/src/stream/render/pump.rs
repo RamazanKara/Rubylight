@@ -3,12 +3,6 @@
 use super::super::*;
 use super::unconfirmed_mode_toast;
 
-/// What the raced presenter guesses of a stream's slice times before it has seen a frame.
-pub(super) fn seeded_predictor(facts: &Facts) -> race::Predictor {
-    let frame_bytes = f64::from(facts.bitrate_kbps.max(1)) * 1000.0 / 8.0 / f64::from(facts.fps.max(1));
-    race::Predictor::seeded(facts.race_slices, facts.height.max(1) as u32, frame_bytes, facts.pace_mbps)
-}
-
 /// The picture size a decoded frame's setup gives where the frame itself does not tell it (PyroWave,
 /// packed 4:4:4): the logical size, which a packed frame's coded size is twice as wide as.
 pub(super) fn setup_size(setup: &session::VideoSetup) -> (i32, i32) {
@@ -204,14 +198,9 @@ impl Streaming {
                 }
             }
         }
-        // Frames first: the slices of every frame taken here were queued before the frame was.
         let mut frames = std::mem::take(&mut self.taken_frames);
         std::mem::swap(&mut *lock(&self.shared.frames), &mut frames);
-        // With the race off nothing queues a slice, and nothing here takes the lock.
-        let mut slices = std::mem::take(&mut self.taken_slices);
-        if self.facts.beam_race { std::mem::swap(&mut *lock(&self.shared.slices), &mut slices); }
         for mut decoded in frames.drain(..) {
-            if decoded.setup.format & VIDEO_FORMAT_MASK_PYROWAVE != 0 { self.race_setup = Some(decoded.setup); }
             let coded = decoded
                 .picture
                 .coded_size()
@@ -265,8 +254,6 @@ impl Streaming {
             self.pacer.accept(decoded);
         }
         self.taken_frames = frames;
-        self.observe_slices(&mut slices);
-        self.taken_slices = slices;
         if self.pending_mode.is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(5)) {
             // Kept for a picture of its size that arrives late: the PC may apply it after all.
             self.late_mode = self.pending_mode.take().map(|(mode, _)| mode);
@@ -306,18 +293,13 @@ impl Streaming {
         if needs_immediate_redraw(self.needs_redraw, self.skipped_picture.is_some(), self.skipped.due_us()) {
             return Wait::Now;
         }
-        let racing = if self.pacer.mode == PacingMode::BeamRace { self.racer.due_us() } else { None };
-        let due = match (self.pacer.next_due(), racing) {
-            (Some(picture), Some(slice)) => Some(picture.min(slice)),
-            (picture, slice) => picture.or(slice),
-        };
-        let due = match (due, self.skipped.due_us()) {
+        let due = match (self.pacer.next_due(), self.skipped.due_us()) {
             (Some(due), Some(skipped)) => Some(due.min(skipped)),
             (due, skipped) => due.or(skipped),
         };
         // Frame Warp's next look at whether the held picture goes out again with a new shift.
         let repeat = self.frame_warp.as_ref()
-            .and_then(|warp| warp.repeat_due_us(refresh_period_us(self.plan.display.refresh_hz), self.pacer.mode == PacingMode::BeamRace));
+            .and_then(|warp| warp.repeat_due_us(refresh_period_us(self.plan.display.refresh_hz)));
         let due = match (due, repeat) {
             (Some(due), Some(repeat)) => Some(due.min(repeat)),
             (due, repeat) => due.or(repeat),
@@ -328,14 +310,11 @@ impl Streaming {
             (Some(due), Some(keep)) => Some(due.min(keep)),
             (due, keep) => due.or(keep),
         };
-        let racing_due = racing.is_some() && due == racing;
         let wait = match due {
             Some(due) => {
                 let now = session::now_us();
                 if due <= now {
                     Wait::Now
-                } else if racing_due {
-                    Wait::Precise(Duration::from_micros(due - now))
                 } else {
                     Wait::For(Duration::from_micros(due - now))
                 }
@@ -352,7 +331,6 @@ impl Streaming {
         let wake = [self.cursor.hide_in(now), self.shortcut_release_in(now), self.curtain_wake_in(now), overlay_wake].into_iter().flatten().min();
         match (wait, wake) {
             (Wait::For(wait), Some(wake)) => Wait::For(wait.min(wake)),
-            (Wait::Precise(wait), Some(wake)) => Wait::Precise(wait.min(wake)),
             (wait, _) => wait,
         }
     }
@@ -392,34 +370,6 @@ impl Streaming {
     #[cfg(not(target_os = "linux"))]
     pub(super) fn scan_out(&mut self, _decoded: &pipeline::Decoded) -> bool {
         false
-    }
-
-    /// A frame is on the screen: closes it in the racer, teaches the predictor its slice times and
-    /// gives the timing CSV what the beam race columns need (empty with the race off).
-    pub(in crate::stream) fn finish_frame(&mut self, decoded: &pipeline::Decoded, raced: bool, issued_us: u64, returned_us: u64) -> crate::timing_csv::Presented {
-        let mut timeline = crate::timing_csv::Presented::default();
-        if !self.facts.beam_race { return timeline; }
-        if decoded.bands.len() >= 2 {
-            let facts = &self.facts;
-            self.predictor.get_or_insert_with(|| seeded_predictor(facts)).learn(&decoded.bands);
-        }
-        let mut presents = vec![issued_us];
-        // The picture's own present costs what a slice's does, whether or not the frame was raced.
-        self.latency.record_call(issued_us, returned_us, returned_us);
-        if let (true, Some(scan)) = (raced, self.race_scan) {
-            // Only the frame the racer follows: a picture of an older frame closes nothing.
-            if let Some(record) = self.racer.close(decoded.race_seq, issued_us, &scan) {
-                timeline.late_slices = Some(record.late);
-                presents = record.presents_us;
-            }
-        }
-        timeline.set_presents(&presents);
-        if let Some(scan) = self.race_scan {
-            let first = presents.first().copied().unwrap_or(issued_us);
-            timeline.scan_start_us = scan.reaches_us(first, 0);
-            timeline.mid_row_age_ns = race::mid_row_age_ns(&scan, first, &decoded.bands);
-        }
-        timeline
     }
 }
 

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">디스플레이 대기열 복구</string>
-    <string name="summary_display_queue_recovery">반응성을 유지하기 위해 디스플레이 대기열에 추가 주사 지연이 쌓이면 1프레임을 건너뜁니다. 가끔 생기는 프레임 스킵이 거슬리면 끄세요.</string>
-</resources>

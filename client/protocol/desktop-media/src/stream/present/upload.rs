@@ -323,32 +323,18 @@ impl VideoTexture {
         true
     }
 
-    /// Puts a decoded picture into the texture; `rows` are the only rows of a GPU-decoded picture
-    /// to draw when the rows above them are there already (the raced presenter). A decoded H.264,
+    /// Puts a decoded picture into the texture. A decoded H.264,
     /// HEVC or AV1 picture is shown without its alignment padding (`Decoded::visible`): the texture keeps
     /// the whole picture and what draws it samples only the stream's part, so nothing is copied.
-    pub fn upload(
-        &mut self,
-        renderer: *mut SDL_Renderer,
-        decoded: &Decoded,
-        rows: Option<(u32, u32)>,
-    ) -> bool {
+    pub fn upload(&mut self, renderer: *mut SDL_Renderer, decoded: &Decoded) -> bool {
         let (is_plain, visible, setup) = (plain(decoded), decoded.visible, decoded.setup);
         self.run_upload(visible, is_plain, |this| match &decoded.picture {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             media::Picture::GpuPlanes { lease, fence_value } => {
-                this.upload_planes(renderer, setup, lease, *fence_value, rows)
-            }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            media::Picture::GpuPlanes { lease, fence_value } => {
-                let _ = rows;
                 this.upload_planes(renderer, setup, lease, *fence_value)
             }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-            media::Picture::GpuPlanes { .. } => {
-                let _ = rows;
-                false
-            }
+            media::Picture::GpuPlanes { .. } => false,
             #[cfg(target_os = "macos")]
             media::Picture::VtPixelBuffer { buffer, meta } => {
                 this.upload_vt(renderer, buffer.clone_ref(), *meta)
@@ -361,28 +347,15 @@ impl VideoTexture {
     }
 
     /// Like `upload`, but moves hardware frames directly into `self.held` without `av_frame_clone`.
-    pub fn upload_take(
-        &mut self,
-        renderer: *mut SDL_Renderer,
-        decoded: &mut Decoded,
-        rows: Option<(u32, u32)>,
-    ) -> bool {
+    pub fn upload_take(&mut self, renderer: *mut SDL_Renderer, decoded: &mut Decoded) -> bool {
         let (is_plain, visible, setup) = (plain(decoded), decoded.visible, decoded.setup);
         self.run_upload(visible, is_plain, |this| match &decoded.picture {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             media::Picture::GpuPlanes { lease, fence_value } => {
-                this.upload_planes(renderer, setup, lease, *fence_value, rows)
-            }
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            media::Picture::GpuPlanes { lease, fence_value } => {
-                let _ = rows;
                 this.upload_planes(renderer, setup, lease, *fence_value)
             }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-            media::Picture::GpuPlanes { .. } => {
-                let _ = rows;
-                false
-            }
+            media::Picture::GpuPlanes { .. } => false,
             #[cfg(target_os = "macos")]
             media::Picture::VtPixelBuffer { .. } => decoded
                 .picture

@@ -299,27 +299,6 @@ impl Launcher {
                     });
                 });
             }
-            Dialog::KeptSettings { pcs } => {
-                modal(ctx, "kept-settings", |ui| {
-                    ui.set_width(440.0);
-                    ui.label(RichText::new(tr("Some PCs and games keep their own settings")).font(semibold(text::SECTION)));
-                    ui.label(RichText::new(tr("Older versions could keep a setting for a whole PC when it was only opened.")).color(ON_SURFACE_VARIANT));
-                    ui.add_space(space::S);
-                    for pc in pcs.iter() {
-                        ui.label(pc.line());
-                    }
-                    dialog_buttons(ui, |ui| {
-                        if danger_button(ui, "Reset all").clicked() {
-                            commands.push(Command::ResetKeptSettings);
-                            close = true;
-                        }
-                        // Keep has focus: some lines may be choices, which one A press must not drop.
-                        let keep = quiet_button(ui, "Keep");
-                        if focus_first { keep.request_focus(); focused = true; }
-                        if keep.clicked() { close = true; }
-                    });
-                });
-            }
             Dialog::ConfirmClose { host, name } => {
                 let (host, name) = (*host, name.clone());
                 modal(ctx, "confirm-close", |ui| {

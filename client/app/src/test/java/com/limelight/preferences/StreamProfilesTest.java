@@ -253,9 +253,6 @@ public class StreamProfilesTest {
         assertEquals(PreferenceConfiguration.FRAME_PACING_BALANCED, PreferenceConfiguration.layeredFramePacing(app, config, null));
         assertEquals(PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS,
                 PreferenceConfiguration.layeredFramePacing(app, config, "smoothness"));
-        config.hostFrameTimes = true;
-        assertEquals(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY,
-                PreferenceConfiguration.layeredFramePacing(app, config, "smoothness"));
     }
 
     @Test

@@ -115,19 +115,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_videoRe
     .pack()
 }
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_videoRendererFrameWarpAsked(
-    _: JNIEnv,
-    _: JClass,
-    frame_warp: jboolean,
-    frame_warp_listed: jboolean,
-) -> jboolean {
-    jbool(renderer::frame_warp_asked(
-        frame_warp != JNI_FALSE,
-        frame_warp_listed != JNI_FALSE,
-    ))
-}
-
 // --- MediaCodecDecoderRenderer pure codec, capability & stats math ---
 
 #[unsafe(no_mangle)]
@@ -189,17 +176,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_videoRe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_videoDecoderCarriesHdrMetadata(
-    _: JNIEnv,
-    _: JClass,
-    vulkan_presents: jboolean,
-) -> jboolean {
-    jbool(video_codec::decoder_carries_hdr_metadata(
-        vulkan_presents != JNI_FALSE,
-    ))
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_videoCarriesHdrStaticInfo(
     env: JNIEnv,
     _: JClass,
@@ -228,19 +204,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_videoYu
     jbool(video_codec::yuv444_fallback_is_hdr(
         format as u32,
         sdr10 != JNI_FALSE,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_videoPyroWaveFullChromaDrop(
-    _: JNIEnv,
-    _: JClass,
-    packed444: jboolean,
-    yuv444: jboolean,
-) -> jboolean {
-    jbool(video_codec::pyrowave_full_chroma_drop(
-        packed444 != JNI_FALSE,
-        yuv444 != JNI_FALSE,
     ))
 }
 

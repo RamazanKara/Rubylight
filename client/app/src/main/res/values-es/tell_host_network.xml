@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">Informar tipo de red al PC</string>
-    <string name="summary_tell_host_network">Comparte el estado de Wi-Fi y la velocidad Ethernet con el PC para ajustar el ritmo de paquetes al instante. Desactívalo solo para diagnosticar fallos.</string>
-</resources>

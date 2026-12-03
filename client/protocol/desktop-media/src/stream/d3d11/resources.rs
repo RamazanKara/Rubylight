@@ -168,10 +168,3 @@ pub(crate) fn hand_back(lease: &Lease, value: u64, signal: impl FnOnce() -> Resu
     lease.release_after(value);
     signalled
 }
-
-/// The end of a slice's draw: the reuse fence is signalled whether or not the draw was recorded,
-/// and the error of the draw, if any, is the one reported.
-pub(crate) fn after_slice_draw(recorded: Result<(), String>, signal: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
-    let signalled = signal();
-    recorded.and(signalled)
-}

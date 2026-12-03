@@ -5,17 +5,12 @@
 //! (`rubylight_vdisplay_proto::ring`). No WGC and no Desktop Duplication run: a frame is one
 //! GPU copy in the driver.
 //!
-//! The default fence ring uses `CAP_FENCE_RING`: its textures and fences
+//! Direct driver push uses the GPU fence ring (`CAP_FENCE_RING`): its textures and fences
 //! are created on the capture GPU's D3D12 compute device. The compute conversion reads
 //! the ring texture in place, waiting on the GPU for the driver's written fence, and the
 //! compute queue signals the released fence once the conversion is done; no D3D11 work runs
-//! for it. Without a compute queue (and with `idd_push_zero_copy = false`) the capture's D3D11 device waits
-//! for the written fence, copies the texture into the owned pool as every other capture's
-//! frames are, and signals the released fence after its copy.
-//!
-//! The keyed-mutex ring remains available with `idd_push_fence_ring = false`. It is also used,
-//! with a warning, when fence-ring initialization fails or the installed driver does not
-//! support the fence ring.
+//! for it. If the installed driver lacks `CAP_FENCE_RING` or fence setup fails, capture
+//! falls back to WGC.
 //!
 //! It runs for every automatic capture of a display this host created, and for
 //! `capture = idd-push`; physical displays, and `capture = wgc` or `ddx`, keep WGC or Desktop
@@ -25,9 +20,9 @@ use super::*;
 use butterpollo_media_policy::WarningSink;
 use butterpollo_media_policy::virtual_output::{PushedFrame, PushedFrames};
 #[cfg(test)]
-use rubylight_vdisplay_proto::control::{CAP_FENCE_RING, MonitorStatus};
+use rubylight_vdisplay_proto::control::MonitorStatus;
 use rubylight_vdisplay_proto::control::{
-    CAP_SCOPED_CLEAR, SetFenceRingRequest, SetFrameRingRequest,
+    CAP_FENCE_RING, CAP_SCOPED_CLEAR, SetFenceRingRequest, SetFrameRingRequest,
 };
 #[cfg(test)]
 use rubylight_vdisplay_proto::ring::Header;
@@ -44,7 +39,7 @@ pub(crate) use vdd::Remote;
 pub(super) use vdd::wanted_for;
 pub use vdd::{VddBridge, VddControl, VddOwned};
 
-mod cursor;
+pub(crate) mod cursor;
 mod fences;
 mod frame_ring;
 mod transport;
@@ -61,14 +56,10 @@ pub struct Session {
     remote: Arc<Remote>,
     adapter: (u32, i32),
     ring: Ring,
-    /// Where a fence ring's textures and fences live: the capture GPU's compute device.
-    /// `None` when the driver takes only keyed-mutex rings.
-    compute: Option<Arc<crate::compute::Compute>>,
+    /// Where the fence ring's textures and fences live: the capture GPU's compute device.
+    compute: Arc<crate::compute::Compute>,
     consumer: Consumer,
     pool: GpuPool,
-    /// Lends keyed-mutex ring textures to the compute conversion instead of copying them.
-    /// A fence ring lends without it.
-    lender: Option<Arc<Mutex<crate::compute::Returns>>>,
     /// Whether `pool.compute` (`Handoff`) should be lazily created if copying is needed.
     wants_handoff: bool,
     /// The compute conversion reads ring textures in place (`idd_push_zero_copy`).
@@ -158,35 +149,26 @@ impl Session {
         };
         // Defer `Handoff` (its command queue and shared fences) until a copy path
         // actually runs: default zero-copy rings never copy through `pool`.
-        let compute_device = if crate::compute::enabled(config) {
-            match crate::compute::Compute::for_device(&gpu.device) {
-                Ok(compute) => Some(compute),
-                Err(error) => {
-                    warnings.set("capture_compute", &format!("Compute capture copies unavailable ({error:#}); copying on the graphics queue. Lower game GPU load or update the graphics driver if capture stutters."));
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let wants_handoff = compute_device.is_some();
-        let zero_copy = wants_handoff && config.boolean("idd_push_zero_copy", true);
-        let requested = config.idd_push_fence_ring();
-        let scope = FenceScope::new(&monitor, adapter);
-        let rejected = {
-            let mut failures = FENCE_FAILURES.lock().unwrap();
-            if !requested {
-                failures.clear(monitor.session_id);
-            }
-            failures.excluded(scope)
-        };
-        let RingChoice { kind, warning } =
-            choose_ring(control.caps(), requested, rejected, zero_copy);
-        warnings.clear("capture_fence_ring");
-        if let Some(warning) = warning {
+        if control.caps() & CAP_FENCE_RING == 0 {
+            let warning = "The installed Rubylight display driver does not support the GPU fence transport. Update the display driver; capturing with WGC for now.";
             tracing::warn!(output = %name, "{warning}");
             warnings.set("capture_fence_ring", warning);
+            bail!("{warning}");
         }
+        let compute = match crate::compute::Compute::for_device(&gpu.device) {
+            Ok(compute) => compute,
+            Err(error) => {
+                let warning = format!(
+                    "Direct driver push requires D3D12 compute ({error:#}); capturing with WGC."
+                );
+                tracing::warn!(output = %name, "{warning}");
+                warnings.set("capture_fence_ring", &warning);
+                bail!("{warning}");
+            }
+        };
+        let wants_handoff = true;
+        let zero_copy = config.boolean("idd_push_zero_copy", true);
+        warnings.clear("capture_fence_ring");
         // Before the first frame the driver may not know the surface yet: guess from the
         // display's colour state, and rebuild once it reports the real one.
         let native_hdr = hdr
@@ -195,7 +177,7 @@ impl Session {
                 .is_some_and(|d| d.color_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
         let (width, height, format) = ring_shape(&status, native_hdr);
         let layout = Layout {
-            kind,
+            kind: Kind::Fence,
             slot_count: ring::DEFAULT_SLOTS as u32,
             width,
             height,
@@ -205,14 +187,11 @@ impl Session {
         let frame = Arc::new(crate::timing::Signal::new()?);
         let ring = Self::make_ring(
             &gpu,
-            compute_device,
+            compute.clone(),
             layout,
             zero_copy,
-            &warnings,
-            scope,
             Some(remote.clone()),
         )?;
-        let compute = ring.fences.as_ref().map(|fences| fences.compute.clone());
         let now = Instant::now();
         let mut session = Self {
             gpu,
@@ -224,7 +203,6 @@ impl Session {
             ring,
             compute,
             pool,
-            lender: None,
             wants_handoff,
             zero_copy,
             frame,
@@ -240,12 +218,7 @@ impl Session {
             last_stream_rate_mhz: 0,
             _exclusive: exclusive,
         };
-        if let Err(error) = session.deliver() {
-            if session.ring.fences.is_none() {
-                return Err(error);
-            }
-            session.use_keyed_ring(&format!("initialization failed: {error:#}"), true)?;
-        }
+        session.deliver()?;
         // Attach hardware cursor only after the frame ring is created and delivered so an
         // early `Session::new` failure never leaves the driver armed with an orphaned cursor.
         if cursor::wants_hardware_cursor(session.control.caps(), config) {
@@ -272,9 +245,7 @@ impl Session {
             format,
             ring = ?session.ring.layout.kind,
             target = session.monitor.target,
-            compute = session.pool.compute.is_some()
-                || session.compute.is_some()
-                || session.lender.is_some(),
+            compute = true,
             in_place = session.zero_copy,
             hardware_cursor = session.cursor.is_some(),
             gpu = %session.gpu.display.adapter,
@@ -500,61 +471,14 @@ impl Session {
         };
         Ok(Some((self.finish(&meta, taken), image)))
     }
-
-    /// The newest frame of the default keyed-mutex ring.
-    fn take_keyed(&mut self) -> Result<Option<(PushedFrame, GpuImage)>> {
-        // Leave the newest frame published while every snapshot is held: the driver keeps
-        // the texture updated, and it is taken once a snapshot frees. A lent texture needs
-        // no snapshot.
-        if self.lender.is_none() && !self.pool.has_capacity() {
-            return Ok(None);
-        }
-        let header = self.ring.section.header();
-        let Some(index) = self.consumer.wanted(header.latest()) else {
-            return Ok(None);
-        };
-        let slot = &self.ring.slots[index];
-        let mutex = slot.mutex.as_ref().context("a keyed-mutex ring's slot")?;
-        if !acquire(mutex, ring::KEY_HOST)? {
-            // The driver is refilling it with a newer frame; its publish wakes the next poll.
-            return Ok(None);
-        }
-        let taken = qpc_now().max(0) as u64;
-        let meta = header.slot(index);
-        let image = if !self.consumer.fresh(&meta) {
-            Ok(None)
-        } else if let Some(lender) = &self.lender {
-            match lend(&self.gpu, slot, mutex, index, lender.clone()) {
-                // The mutex goes back with the image's last clone.
-                Ok(image) => return Ok(Some((self.finish(&meta, taken), image))),
-                Err(error) => Err(error),
-            }
-        } else {
-            self.pool.copy(&self.gpu, &slot.texture, None)
-        };
-        // A copy is queued on this device (or ordered before it by the compute handoff), so
-        // releasing now cannot let the driver overwrite pixels still being read.
-        // SAFETY: this process took the mutex with KEY_HOST above; the context is this
-        // device's and multithread-protected.
-        unsafe {
-            mutex.ReleaseSync(ring::KEY_DRIVER)?;
-            self.gpu.context.Flush();
-        }
-        let Some(image) = image? else {
-            return Ok(None);
-        };
-        Ok(Some((self.finish(&meta, taken), image)))
-    }
 }
 
 impl PushedFrames for Session {
     type Image = GpuImage;
 
     fn take_newest(&mut self) -> Result<Option<(PushedFrame, GpuImage)>> {
-        match self.ring.fences.clone() {
-            Some(fences) => self.take_fenced(&fences),
-            None => self.take_keyed(),
-        }
+        let fences = self.ring.fences.clone();
+        self.take_fenced(&fences)
     }
 }
 
@@ -589,7 +513,6 @@ fn in_place_cached(
         ready: Some(ready),
         lease: Some(Arc::new(lease)),
         focus: None,
-        repeat: false,
         origin: 0,
         desktop_updated: true,
     }
@@ -631,28 +554,6 @@ fn lend_fenced(
     ))
 }
 
-/// An image of keyed-mutex ring texture `index`, read in place: this process holds its keyed
-/// mutex (taken with KEY_HOST) until the image's lease hands it back with KEY_DRIVER.
-fn lend(
-    gpu: &Device,
-    slot: &Slot,
-    mutex: &IDXGIKeyedMutex,
-    index: usize,
-    returns: Arc<Mutex<crate::compute::Returns>>,
-) -> Result<GpuImage> {
-    let (ready, compute_read) = returns.lock().unwrap().acquired()?;
-    Ok(in_place_cached(
-        gpu,
-        slot.texture.clone(),
-        slot.shape,
-        ready,
-        bridge::Lease::ring(
-            index,
-            crate::compute::KeyedLease::new(mutex.clone(), returns, compute_read, 0),
-        ),
-    ))
-}
-
 impl Session {
     /// Synchronously clear the active ring in the display driver (waiting for
     /// `rlvd-swapchain` to drain its D3D11 GPU work and drop its shared handles)
@@ -661,9 +562,7 @@ impl Session {
     pub(super) fn clear_ring(&self) {
         if self.remote.has_exited() {
             tracing::debug!("Rubylight display driver exited; skipping frame ring clear wait");
-            if let Some(fences) = &self.ring.fences {
-                let _ = fences.wait_written_within(Duration::ZERO);
-            }
+            let _ = self.ring.fences.wait_written_within(Duration::ZERO);
             return;
         }
         let started = Instant::now();
@@ -685,10 +584,8 @@ impl Session {
                 Duration::ZERO
             }
         };
-        if let Some(fences) = &self.ring.fences
-            && !fences.wait_written_within(wait_budget)
-        {
-            fences.mark_clear_timed_out();
+        if !self.ring.fences.wait_written_within(wait_budget) {
+            self.ring.fences.mark_clear_timed_out();
         }
     }
     /// Disarm hardware cursor separation in the driver before closing the shared section.
@@ -715,16 +612,6 @@ impl Drop for Session {
         // Drop any cached desktop snapshot before tearing down ring leases/fences (#148).
         self.last_desktop = None;
         self.clear_cursor();
-        // A direct reader error can close the capture before its next periodic check.
-        // Preserve the rejection so that reopening cannot immediately retry this ring.
-        if self.ring.fences.as_ref().is_some_and(|fences| {
-            fences.failed.load(Ordering::Acquire) || fences.compute.is_stuck()
-        }) {
-            FENCE_FAILURES
-                .lock()
-                .unwrap()
-                .failed(FenceScope::new(&self.monitor, self.adapter));
-        }
         // Wait for the driver to drain D3D11 and release its duplicates before
         // `self.ring` and `self.compute` drop. Only this ring generation is
         // cleared so one registered since (another process's, say) stays.

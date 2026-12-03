@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">顯示佇列復原</string>
-    <string name="summary_display_queue_recovery">當顯示佇列多堆積一次更新延遲時丟棄一個影格以維持靈敏反應。若介意偶爾跳格可關閉。</string>
-</resources>

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">Signaler le type de réseau au PC</string>
-    <string name="summary_tell_host_network">Partage l’état Wi-Fi et la vitesse Ethernet avec le PC pour ajuster aussitôt la cadence des paquets. Désactivez uniquement pour le dépannage.</string>
-</resources>

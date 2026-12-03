@@ -227,15 +227,14 @@ pub trait Stage {
     }
 }
 
-/// `NIGHTJAR_GLASS=baked|live|lens`: holds the tier for an A/B run. `live` and `lens` keep a chain
-/// over budget, and nothing is remembered.
+/// `NIGHTJAR_GLASS=baked|live`: holds the tier for an A/B run (`lens` aliases `live`). `live`
+/// keeps a chain over budget, and nothing is remembered.
 pub fn forced_by(value: Option<&str>) -> Option<Tier> {
     match value? {
         "baked" => Some(Tier::Baked),
-        "live" => Some(Tier::Live),
-        "lens" => Some(Tier::Lens),
+        "live" | "lens" => Some(Tier::Live),
         other => {
-            eprintln!("nightjar: NIGHTJAR_GLASS is {other:?}, not baked, live or lens: ignored");
+            eprintln!("nightjar: NIGHTJAR_GLASS is {other:?}, not baked or live: ignored");
             None
         }
     }
@@ -520,13 +519,8 @@ impl Glass {
                 self.landing = Some(next);
                 self.decided = None;
                 self.changed = true;
-                if next.probed() {
-                    // Lens to live keeps the chain and its output; live is probed in turn.
-                    self.memory.save(Stored { tier: Some(next), ..self.memory.stored().clone() });
-                } else {
-                    self.print = None;
-                    self.finish(Some(next));
-                }
+                self.print = None;
+                self.finish(Some(next));
             }
             Verdict::Keep(kept) => {
                 eprintln!("nightjar: {} glass holds, {measured}", kept.key());
@@ -572,9 +566,9 @@ impl Glass {
         self.armed = Some(fingerprint);
         match stage.targets_work() {
             Ok(()) => {
-                // Targets are all lens and live need on the desktop; high contrast is applied per
-                // frame (`tier`), so leaving it brings the landed tier back.
-                let device = Device { lens: true, live: true, ..Device::default() };
+                // Targets are all live needs on the desktop; high contrast is applied per frame
+                // (`tier`), so leaving it brings the landed tier back.
+                let device = Device { live: true, ..Device::default() };
                 self.landed_on(probe::land(&device, stored_tier));
             }
             Err(why) => self.step_down(&why),

@@ -1,7 +1,5 @@
 //! Unit tests for stream pipeline decoder lifecycle, notices, failure escalation and audio setup.
 
-use std::sync::atomic::AtomicU64;
-
 use nightjar_core::session::{AudioSetup, Listener};
 use super::ffmpeg::*;
 use super::*;
@@ -240,34 +238,6 @@ fn every_received_frame_with_a_header_value_counts_for_the_host_processing_avera
     assert_eq!(shared.counters.host_latency_total.load(Ordering::Relaxed), 15);
     assert_eq!(shared.counters.host_latency_frames.load(Ordering::Relaxed), 3);
     assert_eq!(shared.counters.decoded.load(Ordering::Relaxed), 0);
-}
-
-#[test]
-fn a_decoder_without_the_beam_race_hands_over_no_slices_and_wakes_nobody() {
-    let woken = Arc::new(AtomicU64::new(0));
-    let counter = woken.clone();
-    let shared = Shared::new(Arc::new(move || { counter.fetch_add(1, Ordering::Relaxed); }), 8);
-    let decoder = Decoder::new(shared.clone(), Hardware::None);
-    assert_eq!(decoder.slices, 0, "the race is off unless a stream asks for slices");
-    shared.push_slices(Vec::new());
-    assert!(lock(&shared.slices).is_empty());
-    assert_eq!(woken.load(Ordering::Relaxed), 0, "no slices, no wake-up");
-}
-
-#[test]
-fn chunks_through_a_decoder_with_the_beam_race_off_queue_no_slice_and_wake_nobody() {
-    let woken = Arc::new(AtomicU64::new(0));
-    let counter = woken.clone();
-    let shared = Shared::new(Arc::new(move || { counter.fetch_add(1, Ordering::Relaxed); }), 8);
-    let mut decoder = Decoder::new(shared.clone(), Hardware::None).with_early_decode(true);
-    decoder.pyrowave = Some(super::super::pyrowave::Pyrowave::cpu(256, 128, false).expect("the CPU decoder"));
-    let packet = [0u8; 64];
-    for n in 0..8 {
-        decoder.chunk(n == 0, 0, &packet);
-    }
-    assert!(lock(&shared.slices).is_empty(), "no slice is queued for the presenter");
-    assert_eq!(woken.load(Ordering::Relaxed), 0, "and the presenter is not woken for one");
-    assert!(decoder.pyrowave.as_mut().unwrap().take_slices().is_empty());
 }
 
 #[test]

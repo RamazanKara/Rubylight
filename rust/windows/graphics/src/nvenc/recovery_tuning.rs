@@ -114,17 +114,17 @@ pub(super) fn resolve_split_and_subframe(session: &Session, tuning: &Tuning) -> 
     if tuning.slice_blocks > 0 && session.stream.codec < 2 && session.d3d12.is_some() {
         tracing::info!(
             blocks = tuning.slice_blocks,
-            "video_slice_delivery is on, but NVENC on the D3D12 conversion returns whole frames; frames leave whole. Set gpu_compute_conversion = false to send slices instead"
+            "slice delivery is on, but NVENC on the D3D12 conversion returns whole frames; frames leave whole"
         );
     } else if readback && splits {
         tracing::info!(
             blocks = tuning.slice_blocks,
-            "video_slice_delivery is on, but HEVC split encoding uses this GPU's NVENC engines and cannot return slices as they finish; frames leave whole. Set nvenc_split_encode = disabled to send slices instead"
+            "slice delivery is on, but HEVC split encoding uses this GPU's NVENC engines and cannot return slices as they finish; frames leave whole"
         );
     } else if tuning.slice_blocks > 0 && !subframe {
         tracing::warn!(
             blocks = tuning.slice_blocks,
-            "video_slice_delivery is on, but this NVENC driver cannot return a frame's slices as they finish; frames leave whole. Update the NVIDIA driver"
+            "slice delivery is on, but this NVENC driver cannot return a frame's slices as they finish; frames leave whole. Update the NVIDIA driver"
         );
     }
 

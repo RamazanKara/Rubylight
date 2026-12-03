@@ -88,25 +88,6 @@ fn a_white_backdrop_stays_dark_enough_for_text_at_every_material() {
 }
 
 #[test]
-fn the_hud_lets_the_game_through_but_keeps_text_readable_and_casts_nothing() {
-    let r = hud_recipe();
-    assert!((0xB0..0xE0).contains(&r.fill.a()), "fill alpha {}", r.fill.a());
-    assert_eq!(r.shadow.a(), 0);
-    assert_eq!(r.shadow_blur, 0.0);
-    let through = r.brightness * (1.0 - f32::from(r.fill.a()) / 255.0)
-        + f32::from(r.fill.r()) / 255.0;
-    assert!(through < 0.36, "a white game shows {through}");
-    in_frame(|ctx| {
-        set_tier(ctx, Tier::Live);
-        let mut out = Vec::new();
-        hud_surface(&mut out, ctx, rect(), 12.0);
-        // Fill, sheen and rim only: no backdrop callback reads the stream.
-        assert!(!out.is_empty());
-        assert!(out.iter().all(|s| !matches!(s, Shape::Callback(_))));
-    });
-}
-
-#[test]
 fn a_shadow_bake_is_soft_and_a_nine_slice_stretches_only_its_middle() {
     let image = bake_soft(vec2(74.0, 74.0), 24.0, 36.0, false);
     let center = image.pixels[image.size[1] / 2 * image.size[0] + image.size[0] / 2].a();
@@ -279,15 +260,6 @@ fn day_glass_has_its_own_recipe_and_solid_stays_the_same_in_every_look() {
         // The menus take the panel's glass by day.
         assert_eq!(day[2], day[1], "{tier:?}");
     }
-    // Every Obsidian Ruby material stays sheen-free (restrained smoked obsidian / mineral).
-    for tier in [Tier::Lens, Tier::Live, Tier::Baked, Tier::Solid] {
-        for look in [Look::Night, Look::Day, Look::Oled] {
-            for r in all(look, tier) {
-                assert_eq!(r.sheen_top, Color32::TRANSPARENT, "{look:?} {tier:?}: zero sheen");
-                assert_eq!(r.sheen_end, 0.0, "{look:?} {tier:?}: zero sheen");
-            }
-        }
-    }
     assert_eq!(all(Look::Day, Tier::Solid), all(Look::Night, Tier::Solid), "solid glass is high contrast's");
     crate::theme::own_palette();
 }
@@ -340,7 +312,7 @@ fn the_stream_menus_glass_reads_nothing_behind_it() {
             let layer = Layer { texture: TextureId::User(77), alpha: 1.0, area: ui.ctx().content_rect() };
             set_backdrop(ui.ctx(), Backdrop { base: Some(layer), top: None });
             let mut out = Vec::new();
-            menu_surface(&mut out, ui.ctx(), rect(), 32.0);
+            without_backdrop(&mut out, ui.ctx(), rect(), 32.0, Material::Menu);
             for shape in &out {
                 if let Shape::Mesh(mesh) = shape {
                     seen.push(mesh.texture_id);

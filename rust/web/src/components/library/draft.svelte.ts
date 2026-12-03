@@ -66,7 +66,6 @@ export type TristateKey =
 /** Whole numbers and the range the host accepts. A missing key uses the host's value. */
 export const NUMBERS: Record<string, { min: number; max?: number }> = {
   'exit-timeout': { min: 0, max: 300 },
-  'absolute-left-release-delay': { min: 0, max: 1000 },
   'couch-menu-hold-ms': { min: 300, max: 3000 },
   'couch-menu-corner-hold-ms': { min: 500, max: 3000 },
   'scale-factor': { min: 1 },
@@ -81,7 +80,6 @@ export const NUMBERS: Record<string, { min: number; max?: number }> = {
 };
 export type NumberKey =
   | 'exit-timeout'
-  | 'absolute-left-release-delay'
   | 'couch-menu-hold-ms'
   | 'couch-menu-corner-hold-ms'
   | 'scale-factor'

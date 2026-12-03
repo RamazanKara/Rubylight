@@ -142,10 +142,6 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streami
     overlay.menu_hotkeys = dock.buttons.keys().copied().collect();
     let mut page = std::mem::take(&mut overlay.menu_page);
     let was_party_audio = page == stream_menu::Page::PartyAudio;
-    // More, Quality and Guests were pages of the 6.x menu: their rows live in the 4 tabs now.
-    if matches!(page, stream_menu::Page::More | stream_menu::Page::Quality | stream_menu::Page::Guests) {
-        page = stream_menu::Page::Grid;
-    }
     let on_module = page == stream_menu::Page::Grid;
     let question = matches!(
         page,

@@ -8,12 +8,10 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jstring};
 use nightjar_policy::hosts::{
-    InviteErrorKind, PC_POWER_REFUSAL_POLL_MS, PC_POWER_REFUSAL_READS, PairFailureKind,
-    PairFailureState, PairingWatchCommand, PairingWatchFinish, PairingWatchTracker,
-    SLEEP_TOKEN_REFRESH_MS, SleepUnavailableReason, UPDATE_MAX_WAIT_MS, UPDATE_POLL_MS,
-    UPDATE_WAIT_MS, already_paired, classify_invite_error, classify_pairing_failure,
-    classify_pairing_http_refusal, classify_sleep_unavailable, is_tunnel_address,
-    pairing_refused_status, strip_bidi_controls,
+    InviteErrorKind, PairFailureKind, PairFailureState, PairingWatchCommand, PairingWatchFinish,
+    PairingWatchTracker, SleepUnavailableReason, already_paired, classify_invite_error,
+    classify_pairing_failure, classify_pairing_http_refusal, classify_sleep_unavailable,
+    is_tunnel_address, pairing_refused_status, strip_bidi_controls,
 };
 
 use crate::http::new_jstring;
@@ -25,54 +23,6 @@ static PAIRING_WATCHES: MutexSlab<PairingWatchTracker> = MutexSlab::new();
 
 fn jb(val: bool) -> jboolean {
     if val { JNI_TRUE } else { JNI_FALSE }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hostSleepTokenRefreshMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jlong {
-    SLEEP_TOKEN_REFRESH_MS as jlong
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hostPcPowerRefusalPollMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jlong {
-    PC_POWER_REFUSAL_POLL_MS as jlong
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hostPcPowerRefusalReads(
-    _: JNIEnv,
-    _: JClass,
-) -> jint {
-    PC_POWER_REFUSAL_READS as jint
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hostUpdateWaitMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jlong {
-    UPDATE_WAIT_MS as jlong
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hostUpdateMaxWaitMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jlong {
-    UPDATE_MAX_WAIT_MS as jlong
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_hostUpdatePollMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jlong {
-    UPDATE_POLL_MS as jlong
 }
 
 #[unsafe(no_mangle)]

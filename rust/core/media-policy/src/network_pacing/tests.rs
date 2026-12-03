@@ -520,4 +520,5 @@ fn pyrowave_paces_a_slower_client_port_at_its_own_rate() {
     );
 }
 
+mod high_hz;
 mod link_and_burst;

@@ -147,7 +147,6 @@ public class SettingsPreviewShotsTest {
         float density = screen.getResources().getDisplayMetrics().density;
         int width = Math.round(screen.getResources().getConfiguration().screenWidthDp * density);
         String[] pacing = screen.getResources().getStringArray(R.array.frame_pacing_choice_names);
-        String[] upscaling = screen.getResources().getStringArray(R.array.upscaling_names);
         String[] sizes = screen.getResources().getStringArray(R.array.video_scaling_modes);
 
         // The overview, with the Presets row and its chips.
@@ -173,8 +172,6 @@ public class SettingsPreviewShotsTest {
         row(sheet, screen.getString(R.string.title_enable_hdr), null, SettingsPreviewCard.TONE, PreviewTone.SDR);
         row(sheet, screen.getString(R.string.title_enable_hdr), null, SettingsPreviewCard.TONE, PreviewTone.HDR);
         row(sheet, screen.getString(R.string.title_enable_hdr), "Tone mapped (desktop)", SettingsPreviewCard.TONE, PreviewTone.TONE_MAPPED);
-        row(sheet, "Upscaling", upscaling[1], SettingsPreviewCard.EDGE, PreviewEdge.softness("bilinear", 50));
-        row(sheet, "Upscaling", upscaling[2] + " 80%", SettingsPreviewCard.EDGE, PreviewEdge.softness("fsr1", 80));
         row(sheet, screen.getString(R.string.video_scaling_title), sizes[VideoScaling.FIT], SettingsPreviewCard.SCALING, VideoScaling.FIT);
         row(sheet, screen.getString(R.string.video_scaling_title), sizes[VideoScaling.FILL], SettingsPreviewCard.SCALING, VideoScaling.FILL);
         row(sheet, screen.getString(R.string.video_scaling_title), sizes[VideoScaling.STRETCH], SettingsPreviewCard.SCALING, VideoScaling.STRETCH);
@@ -185,9 +182,6 @@ public class SettingsPreviewShotsTest {
         float[] six = {0, 1, 2, 3, 4, 5};
         picker(SettingsPreviews.pick(screen, screen.getString(R.string.title_frame_pacing), SettingsPreviewCard.PACING,
                 pacing, six, 1, () -> { }, which -> { }), width, new File(directory, name + "-2-pick-pacing.png"));
-        picker(SettingsPreviews.pick(screen, "Upscaling", SettingsPreviewCard.EDGE, upscaling,
-                SettingsPreviews.states(SettingsPreviews.UPSCALING, new String[] {"off", "bilinear", "fsr1", "sgsr1"}, 4, null),
-                2, () -> { }, which -> { }), width, new File(directory, name + "-3-pick-upscaling.png"));
         picker(SettingsPreviews.pick(screen, screen.getString(R.string.video_scaling_title), SettingsPreviewCard.SCALING,
                 sizes, new float[] {0, 1, 2, 3, 4}, 0, null, which -> { }), width, new File(directory, name + "-4-pick-size.png"));
 

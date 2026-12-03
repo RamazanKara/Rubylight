@@ -4,21 +4,16 @@ use butterpollo_input_policy::couch_menu::chord;
 use butterpollo_session::native::{LAUNCH, VIEW};
 
 #[test]
-fn couch_menu_refuses_input_only_readback_and_tiny_streams() {
-    assert_eq!(refusal(Role::Stream, true, [1920, 1080]), None);
-    assert_eq!(refusal(Role::RemoteMonitor, true, [1280, 720]), None);
+fn couch_menu_refuses_input_only_and_tiny_streams() {
+    assert_eq!(refusal(Role::Stream, [1920, 1080]), None);
+    assert_eq!(refusal(Role::RemoteMonitor, [1280, 720]), None);
     assert!(
-        refusal(Role::InputOnly, true, [1920, 1080])
+        refusal(Role::InputOnly, [1920, 1080])
             .unwrap()
             .contains("input-only")
     );
-    assert!(
-        refusal(Role::Stream, false, [1920, 1080])
-            .unwrap()
-            .contains("wgc_direct_encoder_input")
-    );
     assert_eq!(
-        refusal(Role::Stream, true, [64, 64]).unwrap(),
+        refusal(Role::Stream, [64, 64]).unwrap(),
         "couch menu: stream too small (64x64)"
     );
 }
@@ -287,33 +282,32 @@ fn couch_menu_request_needs_an_own_session_that_can_show_it() {
 
 #[test]
 fn couch_menu_off_at_stream_start_stays_off_for_the_stream() {
-    for key in ["couch_menu", "wgc_direct_encoder_input"] {
-        let f = Fixture::new();
-        let client = f.client(VIEW | LAUNCH);
-        let set = |value: &str| {
-            f.host
-                .config
-                .write()
-                .unwrap()
-                .values
-                .insert(key.into(), value.into());
-        };
-        set("false");
-        let s = f.session(client.clone(), Role::Stream);
-        let mut peer = PeerMenu::default();
-        peer.follow(&s, || crate::stream::effective_config(&f.host, &s.launch));
-        // Turned on mid-stream: no filter, chord or worker would follow
-        // an open, or the encoder would not draw it.
-        set("true");
-        assert_eq!(
-            request(&f.host, &client, true).unwrap_err().code(),
-            ErrorCode::TemporarilyUnavailable,
-            "{key}"
-        );
-        assert!(!menu::Shared::is_open(s.couch_menu.load()), "{key}");
-        // Closing works with the menu off.
-        assert!(!request(&f.host, &client, false).unwrap());
-    }
+    let key = "couch_menu";
+    let f = Fixture::new();
+    let client = f.client(VIEW | LAUNCH);
+    let set = |value: &str| {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert(key.into(), value.into());
+    };
+    set("false");
+    let s = f.session(client.clone(), Role::Stream);
+    let mut peer = PeerMenu::default();
+    peer.follow(&s, || crate::stream::effective_config(&f.host, &s.launch));
+    // Turned on mid-stream: no filter, chord or worker would follow
+    // an open, or the encoder would not draw it.
+    set("true");
+    assert_eq!(
+        request(&f.host, &client, true).unwrap_err().code(),
+        ErrorCode::TemporarilyUnavailable,
+        "{key}"
+    );
+    assert!(!menu::Shared::is_open(s.couch_menu.load()), "{key}");
+    // Closing works with the menu off.
+    assert!(!request(&f.host, &client, false).unwrap());
 }
 
 #[test]

@@ -245,10 +245,7 @@ public final class SimpleProfile {
     private static boolean matchesSmoothness(SimpleProfileModel.Values wanted, SimpleProfileModel.Current cur) {
         if (cur.pacing == null || !wanted.pacing.equals(cur.pacing)) return false;
         if (wanted.vrr != cur.vrr) return false;
-        if (wanted.vrr && wanted.realVrr != null && wanted.realVrr != cur.realVrr) return false;
         return wanted.latencySwitches == cur.latencySwitches
-                && wanted.dropLateFrames == cur.dropLateFrames
-                && wanted.hostFrameTimes == cur.hostFrameTimes
                 && wanted.reduceRefresh == cur.reduceRefresh
                 && wanted.contentRate == cur.contentRate;
     }
@@ -345,14 +342,11 @@ public final class SimpleProfile {
             if (currentVrr != lastWritten) optIn = currentVrr;
             boolean writeVrr = values.vrr && DisplayFrameRatePolicy.vrrOffered(context);
             editor.putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, pacing)
-                    .putBoolean(SettingRules.DROP_LATE_FRAMES, values.dropLateFrames)
-                    .putBoolean(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, values.hostFrameTimes)
                     .putBoolean(PreferenceConfiguration.VRR_PREF_STRING, writeVrr)
                     .putBoolean(VRR_OPT_IN, optIn)
                     .putBoolean(VRR_LAST, writeVrr)
                     .putBoolean("checkbox_reduce_refresh_rate", values.reduceRefresh)
                     .putBoolean(PreferenceConfiguration.CONTENT_RATE_FRAME_RATE_PREF_STRING, values.contentRate);
-            if (values.realVrr != null) editor.putBoolean(PreferenceConfiguration.REAL_VRR_PREF_STRING, values.realVrr);
             if (values.latencySwitches) {
                 for (String switchKey : StreamPreset.LATENCY_SWITCHES) {
                     if (StreamPreset.setsLatencySwitch(switchKey)) editor.putBoolean(switchKey, true);
@@ -457,9 +451,7 @@ public final class SimpleProfile {
                 && !PreferenceConfiguration.isShieldAtvFirmwareWithBrokenHdr();
         return new SimpleProfileModel.Current(nativeSize, fps, pacing,
                 vrr, latencySwitches,
-                prefs.getBoolean(SettingRules.DROP_LATE_FRAMES, true),
-                prefs.getBoolean(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, false),
-                prefs.getBoolean(PreferenceConfiguration.REAL_VRR_PREF_STRING, true),
+                true, false, true,
                 prefs.getBoolean("checkbox_reduce_refresh_rate", false),
                 prefs.getBoolean(PreferenceConfiguration.CONTENT_RATE_FRAME_RATE_PREF_STRING, false),
                 bitrateMilli, codec, hdr,
@@ -470,8 +462,7 @@ public final class SimpleProfile {
     private static String pacing(String choice) {
         switch (choice) {
             case FramePacingChoice.LATENCY: return "latency";
-            case FramePacingChoice.BALANCED:
-            case FramePacingChoice.BALANCED_EVERY_FRAME: return "balanced";
+            case FramePacingChoice.BALANCED: return "balanced";
             case FramePacingChoice.SMOOTHNESS: return "smoothest";
             default: return null;
         }

@@ -77,38 +77,14 @@ pub struct Property {
     pub value: Value,
     pub required: bool,
 }
-pub fn tristate(config: &Config, key: &str, default: Option<bool>) -> Option<bool> {
-    match config
-        .values
-        .get(key)
-        .map(|s| s.trim().to_ascii_lowercase())
-    {
-        None => default,
-        Some(s) => match s.as_str() {
-            "1" | "true" | "yes" | "enable" | "enabled" | "on" => Some(true),
-            "0" | "false" | "no" | "disable" | "disabled" | "off" => Some(false),
-            _ => None,
-        },
+/// How many blocks an H.264 or HEVC P-frame is sent in, each as soon as its slices
+/// leave the encoder. 0 is off (always for AV1 or whole-frame transports such as WebRTC).
+pub fn slice_delivery(stream: &Negotiated) -> u8 {
+    if stream.whole_frames || stream.codec > 1 {
+        0
+    } else {
+        auto_slice_blocks(stream)
     }
-}
-/// `video_slice_delivery = auto | off | 2 | 4`: how many blocks an H.264 or
-/// HEVC P-frame is sent in, each as soon as its slices leave the encoder. 0 is
-/// off (always for AV1): frame output and the whole-frame send. `auto`, the
-/// default, decides from the stream the client asked for
-/// ([`auto_slice_blocks`]).
-pub fn slice_delivery(config: &Config, stream: &Negotiated) -> u8 {
-    const KEY: &str = "video_slice_delivery";
-    let blocks = match config.get(KEY, "auto") {
-        "auto" => auto_slice_blocks(stream),
-        "off" | "0" => 0,
-        "2" => 2,
-        "4" => 4,
-        other => {
-            butterpollo_config::config::fallback(KEY, other, "auto");
-            auto_slice_blocks(stream)
-        }
-    };
-    if stream.codec > 1 { 0 } else { blocks }
 }
 
 /// Pictures of at least this many pixels are sliced by `auto`: three
@@ -168,43 +144,35 @@ pub fn amf_hevc_intra_refresh(stream: &Negotiated) -> Option<AmfHevcIntraRefresh
     })
 }
 
-/// Long-term references AMF keeps for AV1 when `amd_ltr_frames` is unset.
+/// Long-term references AMF keeps for recovery without a keyframe.
 /// They let a client that lost frames recover with a small frame predicted
 /// from an older one instead of a keyframe: under 80 ms air outages at
 /// 1440p120 AV1 that frame was 15.5 KB against a 127 KB keyframe, and stalls
 /// about 7 ms shorter, with every frame decoded.
 pub const AMF_LTR_DEFAULT: i64 = 4;
-/// Whether AMF tells clients it recovers by reference invalidation. The offer
-/// comes before the client picks a codec, and every AMF codec keeps
-/// long-term references for it.
-pub fn amf_offers_invalidation(config: &Config) -> bool {
-    config.integer("amd_ltr_frames", AMF_LTR_DEFAULT) > 0
-}
-/// The long-term references `amd_ltr_frames` asks AMF to keep for reference
-/// invalidation, before the client's budget: H.264, HEVC and AV1, for every
-/// client. H.264 and HEVC need their headers rewritten for a client that
-/// dropped frames until the repair (`bitstream::RepairHeaders`): without it,
-/// on 2026-10-10 the test client's d3d11va decoder rejected every HEVC
-/// picture after an invalidation more than 8 frames on (AMF's four-bit POC),
-/// and FFmpeg's hardware H.264 decoders kept a damaged picture after any
-/// frame_num gap. With it, on 2026-10-28 every repair from 1 to 130 lost
-/// frames decoded identically on software and d3d11va, and the cost estimate
-/// (`ltr::References`) repaired only where the repair was the smaller frame.
-pub fn amf_ltr_requested(config: &Config, stream: &Negotiated) -> usize {
+/// The long-term references AMF keeps for reference invalidation, before the
+/// client's budget: H.264, HEVC and AV1, for every client. H.264 and HEVC
+/// need their headers rewritten for a client that dropped frames until the
+/// repair (`bitstream::RepairHeaders`): without it, on 2026-10-10 the test
+/// client's d3d11va decoder rejected every HEVC picture after an invalidation
+/// more than 8 frames on (AMF's four-bit POC), and FFmpeg's hardware H.264
+/// decoders kept a damaged picture after any frame_num gap. With it, on
+/// 2026-10-28 every repair from 1 to 130 lost frames decoded identically on
+/// software and d3d11va, and the cost estimate (`ltr::References`) repaired
+/// only where the repair was the smaller frame.
+pub fn amf_ltr_requested(stream: &Negotiated) -> usize {
     if stream.codec > 2 {
         return 0;
     }
-    config
-        .integer("amd_ltr_frames", AMF_LTR_DEFAULT)
-        .clamp(0, 4) as usize
+    AMF_LTR_DEFAULT as usize
 }
 /// AMF keeps LTR anchors alongside the rolling short-term reference. The
 /// decoder's negotiated budget includes both; zero means it imposed no limit.
-pub fn amf_ltr_frames(config: &Config, stream: &Negotiated) -> usize {
+pub fn amf_ltr_frames(stream: &Negotiated) -> usize {
     if amf_intra_refresh(stream) {
         return 0;
     }
-    let requested = amf_ltr_requested(config, stream);
+    let requested = amf_ltr_requested(stream);
     if stream.references == 0 {
         requested
     } else {
@@ -222,41 +190,27 @@ pub fn amf_multi_instance(codec: u8) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// What to write for split-frame encoding (`amd_split_frame`), given the
-/// engines the caps report and the value the driver has before Init. AMD
-/// documents the property as a hint: the driver still decides whether a frame
-/// is split. `auto` asks for it only where the driver left it off, as the
-/// original host did. A single engine gets nothing written in any mode, and a
+/// What to write for split-frame encoding, given the engines the caps report
+/// and the value the driver has before Init. AMD documents the property as a
+/// hint: the driver still decides whether a frame is split. Asks for it only
+/// where the driver left it off; a single engine gets nothing written, and a
 /// driver that rejects the property keeps the stream.
-pub fn amf_split_frame(
-    config: &Config,
-    codec: u8,
-    instances: i64,
-    current: Option<bool>,
-) -> Option<Property> {
+pub fn amf_split_frame(codec: u8, instances: i64, current: Option<bool>) -> Option<Property> {
     let (_, name) = amf_multi_instance(codec)?;
-    if instances <= 1 {
+    if instances <= 1 || current == Some(true) {
         return None;
     }
-    let on = match tristate(config, "amd_split_frame", None) {
-        Some(on) => on,
-        None if current == Some(true) => return None,
-        None => true,
-    };
     Some(Property {
         name: name.into(),
-        value: Value::Boolean(on),
+        value: Value::Boolean(true),
         required: false,
     })
 }
 
-/// Only absent/empty settings or `auto` allow the host's pace-based cap.
+/// Only the Balanced preset allows the host's pace-based cap (Lowest latency
+/// holds a one-frame cap; Reference disables the cap).
 pub fn amf_frame_cap_automatic(config: &Config) -> bool {
-    config
-        .get("amd_max_frame_size", "auto")
-        .trim()
-        .trim_matches('"')
-        .eq_ignore_ascii_case("auto")
+    crate::stream_preset::selected(config).id == "balanced"
 }
 
 /// How much under the pace-based frame cap the host writes to AMF or NVENC's
@@ -364,11 +318,11 @@ pub fn keyframe_cap_bytes(
     }
 }
 
-/// Apply after the frame rate and target bitrate. Start automatic AMF caps at
-/// two nominal budgets until the host supplies its current pace before input;
-/// an explicit value wins over pacing and zero keeps the driver's limit.
-/// Frame caps are best-effort so an older driver can keep streaming;
-/// explicitly requested peak and VBV limits stay strict.
+/// Apply after the frame rate and target bitrate. Balanced starts its
+/// pace-based cap at two nominal budgets until the host supplies its current
+/// pace before input; Lowest latency holds a one-frame cap; Reference leaves
+/// the frame size uncapped. Frame caps are best-effort so an older driver can
+/// keep streaming.
 pub fn amf_rate_control(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
     let prefix = match stream.codec {
         0 => "",
@@ -376,54 +330,23 @@ pub fn amf_rate_control(config: &Config, stream: &Negotiated) -> Result<Vec<Prop
         2 => "Av1",
         _ => bail!("invalid AMF codec"),
     };
+    let multiplier = match crate::stream_preset::selected(config).id.as_str() {
+        "lowest_latency" => 1.,
+        "reference" => return Ok(Vec::new()),
+        _ => 2.,
+    };
     let bitrate = f64::from(stream.bitrate_kbps) * 1000.;
     let frame_bits = bitrate * 1000. / f64::from(stream.fps_millihz());
-    let mut output = Vec::new();
-    for (key, suffix, minimum, maximum, scale) in [
-        ("amd_peak_bitrate_ratio", "PeakBitrate", 1., 2., bitrate),
-        (
-            "amd_vbv_buffer_frames",
-            "VBVBufferSize",
-            0.5,
-            2.,
-            frame_bits,
-        ),
-        (
-            "amd_max_frame_size",
-            if stream.codec == 2 {
-                "MaxCompressedFrameSize"
-            } else {
-                "MaxAUSize"
-            },
-            1.,
-            8.,
-            frame_bits,
-        ),
-    ] {
-        let value = if key == "amd_max_frame_size" && amf_frame_cap_automatic(config) {
-            Ok(2.)
-        } else {
-            config.get(key, "0").trim().trim_matches('"').parse::<f64>()
-        };
-        let value = match value {
-            Ok(0.) => continue,
-            Ok(value) if (minimum..=maximum).contains(&value) => value,
-            _ => bail!(
-                "{key} must be {}0 (driver default) or {minimum}–{maximum}",
-                if key == "amd_max_frame_size" {
-                    "auto, "
-                } else {
-                    ""
-                }
-            ),
-        };
-        output.push(Property {
-            name: format!("{prefix}{suffix}"),
-            value: Value::Integer((value * scale).round() as i64),
-            required: key != "amd_max_frame_size",
-        });
-    }
-    Ok(output)
+    let suffix = if stream.codec == 2 {
+        "MaxCompressedFrameSize"
+    } else {
+        "MaxAUSize"
+    };
+    Ok(vec![Property {
+        name: format!("{prefix}{suffix}"),
+        value: Value::Integer((multiplier * frame_bits).round() as i64),
+        required: false,
+    }])
 }
 
 pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
@@ -431,7 +354,7 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
     if codec > 2 {
         bail!("invalid AMF codec");
     }
-    let blocks = slice_delivery(config, stream);
+    let blocks = slice_delivery(stream);
     // Refresh stripes and slice output interact; slice delivery wins.
     let intra_refresh = amf_intra_refresh(stream) && blocks == 0;
     let prefix = match codec {
@@ -447,24 +370,14 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
             required,
         })
     };
-    let usage_raw = config.get("amd_usage", "ultralowlatency");
-    let (usage_key, usage) = match usage_raw {
-        "auto" => ("auto", None),
-        "transcoding" => ("transcoding", Some(0)),
-        "lowlatency" => ("lowlatency", Some(if codec == 2 { 1 } else { 2 })),
-        "webcam" => ("webcam", Some(3)),
-        "high_quality" => ("high_quality", Some(4)),
-        "lowlatency_high_quality" => ("lowlatency_high_quality", Some(5)),
-        other => {
-            butterpollo_config::config::fallback("amd_usage", other, "ultralowlatency");
-            ("ultralowlatency", Some(if codec == 2 { 2 } else { 1 }))
-        }
-    };
-    if let Some(value) = usage {
-        add(format!("{prefix}Usage"), Value::Integer(value), true);
-    }
+    add(
+        format!("{prefix}Usage"),
+        Value::Integer(if codec == 2 { 2 } else { 1 }),
+        true,
+    );
     let quality = match config.get("amd_quality", "speed") {
         "auto" => None,
+        "speed" => Some([1, 10, 100][codec as usize]),
         "balanced" => Some([0, 5, 70][codec as usize]),
         "quality" => Some([2, 0, 30][codec as usize]),
         other => {
@@ -479,75 +392,26 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
             true,
         );
     }
-    let requested_rc = match config.get("amd_rc", "vbr_latency") {
-        "auto" => None,
-        "cqp" => Some(0),
-        "cbr" => Some(if codec == 0 { 1 } else { 3 }),
-        "vbr_peak" => Some(2),
-        "qvbr" => Some(4),
-        "hqvbr" => Some(5),
-        "hqcbr" => Some(6),
-        other => {
-            butterpollo_config::config::fallback("amd_rc", other, "vbr_latency");
-            Some(if codec == 0 { 3 } else { 1 })
-        }
-    };
-    // AMF's PA accepts NV12, not the P010 used by HDR and ten-bit SDR.
-    let rc = if stream.ten_bit() && requested_rc.is_some_and(|r| r >= 4) {
-        tracing::warn!(
-            "AMF quality rate control requires 8-bit SDR pre-analysis; ten-bit input uses peak VBR instead. Select peak VBR or use 8-bit SDR for quality rate control"
-        );
-        Some(2)
-    } else {
-        requested_rc
-    };
-    if let Some(value) = rc {
-        add(
-            format!("{prefix}RateControlMethod"),
-            Value::Integer(value),
-            config.values.contains_key("amd_rc") || value >= 4,
-        );
-    }
-    if stream.ten_bit() && config.boolean("amd_preanalysis", false) {
-        tracing::warn!(
-            "AMF pre-analysis requires NV12 8-bit SDR input; disabled for ten-bit input. Use 8-bit SDR for pre-analysis, or leave pre-analysis disabled"
-        );
-    }
-    // Quality VBR modes require PA. Keep the original one-frame lookahead.
-    let preanalysis = !stream.ten_bit()
-        && (config.boolean("amd_preanalysis", false) || rc.is_some_and(|r| r >= 4));
+    add(
+        format!("{prefix}RateControlMethod"),
+        Value::Integer(if codec == 0 { 3 } else { 1 }),
+        false,
+    );
     add(
         format!("{prefix}EnablePreAnalysis"),
-        Value::Boolean(preanalysis),
-        preanalysis,
+        Value::Boolean(false),
+        false,
     );
-    if preanalysis {
-        add("PALookAheadBufferDepth".into(), Value::Integer(1), true);
-    }
-    if rc == Some(4) {
-        let q = config.integer("amd_qvbr_quality_level", 0);
-        if (1..=51).contains(&q) {
-            add(format!("{prefix}QvbrQualityLevel"), Value::Integer(q), true);
-        } else if q != 0 {
-            butterpollo_config::config::invalid("amd_qvbr_quality_level", &q.to_string());
-        }
-    }
     // On by default for HEVC and AV1. For H.264 it cost 1.0 and 9.4 VMAF at
     // 1440p120 and 20 Mbps on two game clips, at equal encode time, so it is
-    // off there unless asked for (PERFORMANCE_WORK.md, October 8).
-    if let Some(on) = tristate(config, "amd_vbaq", Some(codec != 0)) {
-        let on = on && rc != Some(0);
-        if codec == 2 {
-            add("Av1AQMode".into(), Value::Integer(i64::from(on)), true);
-        } else {
-            add(format!("{prefix}EnableVBAQ"), Value::Boolean(on), true);
-        }
+    // off there (PERFORMANCE_WORK.md, October 8).
+    let vbaq = codec != 0;
+    if codec == 2 {
+        add("Av1AQMode".into(), Value::Integer(i64::from(vbaq)), true);
+    } else {
+        add(format!("{prefix}EnableVBAQ"), Value::Boolean(vbaq), true);
     }
-    add(
-        format!("{prefix}EnforceHRD"),
-        Value::Boolean(config.boolean("amd_enforce_hrd", false)),
-        config.values.contains_key("amd_enforce_hrd"),
-    );
+    add(format!("{prefix}EnforceHRD"), Value::Boolean(false), false);
     // Rate control must not drop a frame to stay on budget: a VRR client
     // shows a dropped frame as a held picture. Vibepollo sets it off too.
     // AV1 has the same property (AMF_VIDEO_ENCODER_AV1_RATE_CONTROL_SKIP_FRAME);
@@ -557,92 +421,21 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
         Value::Boolean(false),
         false,
     );
-    if let Some(on) = tristate(config, "amd_smart_access_video", None) {
-        add(
-            format!("{prefix}EnableEncoderSmartAccessVideo"),
-            Value::Boolean(on),
-            on,
-        );
-    }
-    if let Some(on) = tristate(config, "amd_high_motion_quality_boost", None) {
-        add(
-            match codec {
-                0 => "HighMotionQualityBoostEnable",
-                1 => "HevcHighMotionQualityBoostEnable",
-                _ => "Av1HighMotionQualityBoost",
-            }
-            .into(),
-            Value::Boolean(on),
-            false,
-        );
-    }
     if codec == 0 || codec == 1 {
-        // Engage VCN's internal low-latency scheduling on low-latency usages, matching
-        // punktfunk's AMF setup; optional so older drivers without the property keep working.
-        if matches!(usage_key, "ultralowlatency" | "lowlatency") {
-            add("LowLatencyInternal".into(), Value::Boolean(true), false);
-        }
+        // Engage VCN's internal low-latency scheduling on ultra-low-latency usage,
+        // matching punktfunk's AMF setup; optional so older drivers keep working.
+        add("LowLatencyInternal".into(), Value::Boolean(true), false);
     }
     if codec == 0 {
         add("Profile".into(), Value::Integer(100), true);
-        match config.get("amd_coder", "auto") {
-            "cabac" | "ac" => add("CABACEnable".into(), Value::Integer(1), true),
-            "cavlc" | "vlc" => add("CABACEnable".into(), Value::Integer(2), true),
-            other => butterpollo_config::config::fallback("amd_coder", other, "auto"),
-        }
     }
     if codec == 2 {
-        if let Some(on) = tristate(config, "amd_av1_screen_content", None) {
-            add("Av1ScreenContentTools".into(), Value::Boolean(on), true);
-        }
-        let (mode, required) = match config.get("amd_av1_latency_mode", "auto") {
-            "auto" if matches!(usage_key, "ultralowlatency" | "lowlatency") => (Some(3), false),
-            "auto" => (None, false),
-            "none" => (Some(0), true),
-            "power_saving" => (Some(1), true),
-            "realtime" => (Some(2), true),
-            "lowest" => (Some(3), true),
-            other => {
-                butterpollo_config::config::fallback("amd_av1_latency_mode", other, "auto");
-                (None, false)
-            }
-        };
-        if let Some(mode) = mode {
-            add(
-                "Av1EncodingLatencyMode".into(),
-                Value::Integer(mode),
-                required,
-            );
-        }
-        // Experiment, not in the console: whether frames carry their adapted
-        // entropy contexts forward. The driver decides unless these are set;
-        // the effective values are in the "AMF encoder settings" line.
-        if let Some(on) = tristate(config, "amd_av1_cdf_update", None) {
-            add("Av1CdfUpdate".into(), Value::Boolean(on), true);
-        }
-        let cdf_mode = config.integer("amd_av1_cdf_frame_end", -1);
-        if cdf_mode >= 0 {
-            add(
-                "Av1CdfFrameEndUpdateMode".into(),
-                Value::Integer(cdf_mode),
-                true,
-            );
-        }
-        let tiles = config.integer("amd_av1_tiles", 0);
-        if !matches!(tiles, 0 | 1 | 2 | 4) {
-            bail!("amd_av1_tiles must be 0, 1, 2 or 4");
-        }
-        // Tiles derived from the client's slice request are best-effort, like
-        // slices below; a tile count the user set must apply.
-        if tiles > 0 || stream.slices > 1 {
+        add("Av1EncodingLatencyMode".into(), Value::Integer(3), false);
+        if stream.slices > 1 {
             add(
                 "Av1NumTilesPerFrame".into(),
-                Value::Integer(if tiles == 0 {
-                    stream.slices.min(4) as i64
-                } else {
-                    tiles
-                }),
-                tiles > 0,
+                Value::Integer(stream.slices.min(4) as i64),
+                false,
             );
         }
     } else if blocks > 0 {

@@ -16,8 +16,6 @@ import com.limelight.nvstream.jni.NightjarUiPolicyJni;
  * crash guard around it, are kept per app version and OS build in their own small file.
  */
 public enum GlassTier {
-    /** Live blur plus the refracted edge band (API 33+). */
-    LENS,
     /** Live blur (API 31+). */
     LIVE,
     /** The static ambient, sampled in screen space under the fill: a complete design at no GPU cost. */
@@ -51,11 +49,7 @@ public enum GlassTier {
 
     /** {@link #stepDown} in Java, pinned to the policy by GlassTierPolicyParityTest. */
     GlassTier stepDownMirror() {
-        switch (this) {
-            case LENS: return LIVE;
-            case SOLID: return SOLID;
-            default: return BAKED;
-        }
+        return this == SOLID ? SOLID : BAKED;
     }
 
     /** The policy's key for this tier. */
@@ -75,29 +69,27 @@ public enum GlassTier {
     /** {@link #decide}, with the crash guard: a probe that never finished on this build lands on baked. */
     static GlassTier decide(int api, boolean lowRam, boolean powerSave, boolean hot, boolean highContrast,
                             boolean guardTripped, GlassTier stored) {
-        boolean lens = api >= Build.VERSION_CODES.TIRAMISU;
         boolean live = api >= Build.VERSION_CODES.S;
         if (Policy.available()) {
             try {
-                GlassTier tier = parse(NightjarUiPolicyJni.tierLand(lens, live, lowRam, powerSave, hot, highContrast,
+                GlassTier tier = parse(NightjarUiPolicyJni.tierLand(live, lowRam, powerSave, hot, highContrast,
                         guardTripped, stored == null ? null : stored.key()));
                 if (tier != null) return tier;
             } catch (LinkageError ignored) {
                 // Falls back to the mirror below.
             }
         }
-        return decideMirror(lens, live, lowRam, powerSave, hot, highContrast, guardTripped, stored);
+        return decideMirror(live, lowRam, powerSave, hot, highContrast, guardTripped, stored);
     }
 
     /** glass_probe::land in Java, pinned to the policy by GlassTierPolicyParityTest. */
-    static GlassTier decideMirror(boolean lens, boolean live, boolean lowRam, boolean powerSave, boolean hot,
+    static GlassTier decideMirror(boolean live, boolean lowRam, boolean powerSave, boolean hot,
                                   boolean highContrast, boolean guardTripped, GlassTier stored) {
         if (highContrast) return SOLID;
         if (!live || lowRam || powerSave || hot || guardTripped) return BAKED;
-        GlassTier top = lens ? LENS : LIVE;
         // A stored solid is a high-contrast leftover: the probe never writes it.
-        if (stored == null || stored == SOLID) return top;
-        return stored.ordinal() > top.ordinal() ? stored : top;
+        if (stored == null || stored == SOLID) return LIVE;
+        return stored.ordinal() > LIVE.ordinal() ? stored : LIVE;
     }
 
     /** Where this device lands right now. Battery saver and heat are read each time and never stored. */
@@ -146,17 +138,9 @@ public enum GlassTier {
      */
     static void armGuard(Context context) {
         String fingerprint = versionKey();
-        boolean inFlight = true;
-        if (Policy.available()) {
-            try {
-                inFlight = NightjarUiPolicyJni.guardInFlight(true, fingerprint);
-            } catch (LinkageError ignored) {
-                // Arming is storing the flag.
-            }
-        }
         armedHere = true;
         context.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-                .putBoolean(GUARD_IN_FLIGHT, inFlight).putString(GUARD_FINGERPRINT, fingerprint).commit();
+                .putBoolean(GUARD_IN_FLIGHT, true).putString(GUARD_FINGERPRINT, fingerprint).commit();
     }
 
     /** Clears the guard once the probe has ended, with a verdict or stopped (glass_probe::Guard::clear). */
@@ -176,13 +160,6 @@ public enum GlassTier {
     }
 
     static boolean guardTripped(boolean inFlight, String stored, String fingerprint) {
-        if (Policy.available()) {
-            try {
-                return NightjarUiPolicyJni.guardTripped(inFlight, stored, fingerprint);
-            } catch (LinkageError ignored) {
-                // Falls back to the mirror below.
-            }
-        }
         return inFlight && stored.equals(fingerprint);
     }
 
@@ -198,6 +175,7 @@ public enum GlassTier {
     /** The tier of a stored name or a policy key; null for anything else. */
     static GlassTier parse(String name) {
         if (name == null) return null;
+        if ("lens".equalsIgnoreCase(name)) return LIVE;
         for (GlassTier tier : values()) if (tier.name().equalsIgnoreCase(name)) return tier;
         return null;
     }

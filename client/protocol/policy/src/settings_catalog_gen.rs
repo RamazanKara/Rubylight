@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 200;
+pub const ANDROID_SETTING_COUNT: usize = 178;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 152;
+pub const DESKTOP_SETTING_COUNT: usize = 124;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -51,9 +51,9 @@ pub const MIC_GAIN: RangeInclusive<u32> = 25..=400;
 /// The microphone gain slider step in percent.
 pub const MIC_GAIN_STEP: u32 = 5;
 /// The desktop keys holding Sharper colored text.
-pub const SHARP_COLOR_DESKTOP_KEYS: [&str; 2] = ["prefer_yuv444", "experimental_packed_444"];
+pub const SHARP_COLOR_DESKTOP_KEYS: [&str; 1] = ["prefer_yuv444"];
 /// The Android keys holding Sharper colored text.
-pub const SHARP_COLOR_ANDROID_KEYS: [&str; 2] = ["checkbox_yuv444", "experimental_packed_444"];
+pub const SHARP_COLOR_ANDROID_KEYS: [&str; 1] = ["checkbox_yuv444"];
 
 /// A retired preference/config key that must never be reused with another meaning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,35 @@ pub const ANDROID_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "list_auto_bitrate_max_kbps", replacement: "" },
     RetiredKey { key: "checkbox_pyrowave_preacquire", replacement: "" },
     RetiredKey { key: "checkbox_link_probe", replacement: "" },
+    RetiredKey { key: "experimental_packed_444", replacement: "checkbox_yuv444" },
+    RetiredKey { key: "checkbox_receive_coalescing", replacement: "" },
+    RetiredKey { key: "checkbox_tell_host_wireless", replacement: "" },
+    RetiredKey { key: "checkbox_tell_host_link_speed", replacement: "" },
+    RetiredKey { key: "checkbox_unbatched_input", replacement: "" },
+    RetiredKey { key: "checkbox_network_priority", replacement: "" },
+    RetiredKey { key: "list_decode_queue_frames", replacement: "" },
+    RetiredKey { key: "checkbox_enable_sops", replacement: "" },
+    RetiredKey { key: "checkbox_enable_post_stream_toast", replacement: "" },
+    RetiredKey { key: "checkbox_drop_late_frames", replacement: "" },
+    RetiredKey { key: "checkbox_host_frame_times", replacement: "" },
+    RetiredKey { key: "checkbox_real_vrr", replacement: "checkbox_vrr" },
+    RetiredKey { key: "checkbox_codec_low_latency", replacement: "" },
+    RetiredKey { key: "checkbox_vendor_low_latency", replacement: "" },
+    RetiredKey { key: "checkbox_codec_performance", replacement: "" },
+    RetiredKey { key: "list_hevc_low_latency_mode", replacement: "" },
+    RetiredKey { key: "checkbox_disable_hevc_low_latency", replacement: "" },
+    RetiredKey { key: "checkbox_submit_hint", replacement: "" },
+    RetiredKey { key: "checkbox_codec_direct", replacement: "" },
+    RetiredKey { key: "checkbox_receive_decode_priority", replacement: "" },
+    RetiredKey { key: "checkbox_display_queue_recovery", replacement: "" },
+    RetiredKey { key: "checkbox_covering_decoder_size", replacement: "" },
+    RetiredKey { key: "checkbox_arr_fixed_timing", replacement: "" },
+    RetiredKey { key: "checkbox_texture_view", replacement: "" },
+    RetiredKey { key: "checkbox_gpu_max_clocks", replacement: "" },
+    RetiredKey { key: "checkbox_tv_display_compatibility", replacement: "" },
+    RetiredKey { key: "receive_decode_priority_default_on", replacement: "" },
+    RetiredKey { key: "submit_hint_default_on", replacement: "" },
+    RetiredKey { key: "codec_low_latency_corruption_off", replacement: "" },
 ];
 
 /// Retired Desktop JSON setting keys.
@@ -103,6 +132,32 @@ pub const DESKTOP_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "software_slices", replacement: "" },
     RetiredKey { key: "pyrowave_async_compute", replacement: "" },
     RetiredKey { key: "link_probe", replacement: "" },
+    RetiredKey { key: "beam_race", replacement: "" },
+    RetiredKey { key: "beam_race_margin_ms", replacement: "" },
+    RetiredKey { key: "experimental_packed_444", replacement: "prefer_yuv444" },
+    RetiredKey { key: "receive_coalescing", replacement: "" },
+    RetiredKey { key: "tell_host_wireless", replacement: "" },
+    RetiredKey { key: "tell_host_link_speed", replacement: "" },
+    RetiredKey { key: "unbatched_input", replacement: "" },
+    RetiredKey { key: "network_priority", replacement: "" },
+    RetiredKey { key: "decode_queue_frames", replacement: "" },
+    RetiredKey { key: "sops", replacement: "" },
+    RetiredKey { key: "post_stream_decode_time", replacement: "" },
+    RetiredKey { key: "drop_late_frames", replacement: "" },
+    RetiredKey { key: "host_frame_times", replacement: "" },
+    RetiredKey { key: "present_at_host_times", replacement: "vrr" },
+    RetiredKey { key: "vrr_tear_free", replacement: "vrr" },
+    RetiredKey { key: "vrr_wait", replacement: "" },
+    RetiredKey { key: "early_decode", replacement: "" },
+    RetiredKey { key: "vulkan_video_first", replacement: "" },
+    RetiredKey { key: "vulkan_rfi", replacement: "" },
+    RetiredKey { key: "videotoolbox_rfi", replacement: "" },
+    RetiredKey { key: "video_planes", replacement: "" },
+    RetiredKey { key: "high_performance_gpu_power", replacement: "" },
+    RetiredKey { key: "auto_reconnect_default_on", replacement: "settings_version" },
+    RetiredKey { key: "real_vrr_default_on", replacement: "" },
+    RetiredKey { key: "kept_settings_checked", replacement: "" },
+    RetiredKey { key: "ui_zoom_auto_migrated", replacement: "settings_version" },
 ];
 
 /// Renamed Android preference keys `(old, new)`.
@@ -529,12 +584,6 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
-        android_key: "checkbox_receive_coalescing",
-        desktop_key: "receive_coalescing",
-        tier: "more",
-        scope: "global",
-    },
-    SharedSetting {
         android_key: "jumbo_frames",
         desktop_key: "jumbo_frames",
         tier: "more",
@@ -632,45 +681,9 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
-        android_key: "checkbox_enable_sops",
-        desktop_key: "sops",
-        tier: "more",
-        scope: "global",
-    },
-    SharedSetting {
-        android_key: "list_decode_queue_frames",
-        desktop_key: "decode_queue_frames",
-        tier: "more",
-        scope: "global",
-    },
-    SharedSetting {
         android_key: "list_fec_choice",
         desktop_key: "error_correction",
         tier: "main",
-        scope: "global",
-    },
-    SharedSetting {
-        android_key: "checkbox_tell_host_wireless",
-        desktop_key: "tell_host_wireless",
-        tier: "main",
-        scope: "global",
-    },
-    SharedSetting {
-        android_key: "checkbox_network_priority",
-        desktop_key: "network_priority",
-        tier: "main",
-        scope: "global",
-    },
-    SharedSetting {
-        android_key: "checkbox_unbatched_input",
-        desktop_key: "unbatched_input",
-        tier: "main",
-        scope: "global",
-    },
-    SharedSetting {
-        android_key: "checkbox_enable_post_stream_toast",
-        desktop_key: "post_stream_decode_time",
-        tier: "more",
         scope: "global",
     },
 ];

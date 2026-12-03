@@ -28,7 +28,7 @@ pub mod ids;
 pub mod invite_uri;
 pub mod keyboard_layout;
 pub mod launch_curtain;
-pub mod ltr_recovery;
+pub mod launch_warning;
 pub mod mic;
 pub mod nvidia_enhance;
 pub mod packed444;

@@ -353,7 +353,6 @@ fn legacy_migrations_keep_complete_profiles_and_own_configured_files_and_covers(
             let configured = [
                 ("file_state", "sunshine_state.json"),
                 ("file_apps", "apps.json"),
-                ("vibeshine_file_state", "vibeshine_state.json"),
                 ("credentials_file", "sunshine_credentials.json"),
                 ("cert", "credentials/cacert.pem"),
                 ("pkey", "credentials/cakey.pem"),

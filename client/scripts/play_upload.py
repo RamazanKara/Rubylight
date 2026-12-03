@@ -107,6 +107,9 @@ def store_images(metadata_dir):
                 uploads.append((lang, image_type, [path]))
         for image_type in SCREENSHOT_DIRS:
             slot_dir = images_dir / image_type
+            # Play's 7-inch and 10-inch tablet slots share the same 16:9 captures unless overridden.
+            if not slot_dir.is_dir() and image_type == 'tenInchScreenshots':
+                slot_dir = images_dir / 'sevenInchScreenshots'
             if not slot_dir.is_dir():
                 continue
             files = sorted(

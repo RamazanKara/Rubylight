@@ -280,7 +280,7 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
     let config = Config::default();
     assert!(!configure(&session, &config));
     assert!(session.automatic_pacing_enabled());
-    assert_eq!(session.configure_fec(true, 20), 20);
+    assert_eq!(session.configure_fec(20), 20);
 
     let start = Instant::now();
     assert_eq!(
@@ -289,15 +289,11 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
     );
     session.tick_automatic_pacing_step(start, Duration::from_millis(2));
 
-    // Clean link decays adaptive FEC below ceiling before the hotspot outage hits.
     session.stats.frames.store(60, Ordering::Relaxed);
     session.stats.packets.store(60 * 70, Ordering::Relaxed);
     session.stats.bytes.store(60 * 83_334, Ordering::Relaxed);
     session.stats.video_frame.store(61, Ordering::Release);
     session.record_fec_status(&test_fec_report(10, 10, 0));
-    session.tick_fec(start + Duration::from_secs(60));
-    let decayed = session.fec_percent();
-    assert!(decayed < 20, "decayed={decayed}");
     let before_bps = session.video_pacing_bps(800_000_000, 50_000_000);
 
     let mut send_loss = SendLossRecovery::default();
@@ -325,7 +321,7 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
     }
 
     // Delayed 0x5502 Unrecoverable reports for route-abandoned frames 30..=31 must not cut
-    // AdaptivePacing or reset AdaptiveFec back to its ceiling.
+    // AdaptivePacing.
     session.record_fec_status(&test_fec_report(30, 3, 1));
     session.record_fec_status(&test_fec_report(31, 3, 1));
     assert_eq!(
@@ -346,7 +342,7 @@ fn wireless_hotspot_route_outage_skips_adaptive_pacing_bitrate_and_fec() {
         before_bps
     );
     assert_eq!(session.bitrate.load(Ordering::Acquire), 40_000);
-    assert_eq!(session.fec_percent(), decayed);
+    assert_eq!(session.fec_percent(), 20);
 }
 
 #[test]

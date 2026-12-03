@@ -6,13 +6,7 @@ use egui::FontData;
 use std::time::Instant;
 
 use nightjar_desktop_config::strings::Lang;
-use nightjar_desktop_ui::theme::{self, fallback_ahead, SystemFonts};
-
-/// Registers the real OS font loader, face validator and reduced-motion reader in `theme`.
-pub fn register() {
-    theme::register_font_loader(system_fonts, is_usable_outline_face);
-    theme::register_reduces_motion_hook(os_reduces_motion);
-}
+use nightjar_desktop_ui::theme::{fallback_ahead, SystemFonts};
 
 #[cfg(windows)]
 pub fn os_reduces_motion() -> bool {
@@ -372,7 +366,7 @@ mod tests {
 
     #[test]
     fn every_text_of_every_language_has_its_glyphs() {
-        register();
+        crate::startup::register_hooks();
         let mut checked = 0;
         for lang in Lang::all() {
             let system = system_fonts(lang);
@@ -408,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_face_egui_cannot_read_is_dropped_instead_of_panicking() {
-        register();
+        crate::startup::register_hooks();
         let mut bad_index = FontData::from_static(FIGTREE);
         bad_index.index = 7;
         let system = SystemFonts {
@@ -435,7 +429,7 @@ mod tests {
 
     #[test]
     fn a_language_s_faces_load_off_the_ui_thread() {
-        register();
+        crate::startup::register_hooks();
         let ctx = egui::Context::default();
         apply(&ctx);
         let started = Instant::now();
@@ -479,7 +473,7 @@ mod tests {
 
     #[test]
     fn outline_face_validation_rejects_bitmap_only_faces_and_accepts_outlines() {
-        register();
+        crate::startup::register_hooks();
         assert!(is_usable_outline_face(&FontData::from_static(FIGTREE)));
         for bitmap_tag in [b"sbix", b"CBDT"] {
             let bitmap = sfnt_with_tables(&[*bitmap_tag]);
@@ -496,7 +490,7 @@ mod tests {
 
     #[test]
     fn emoji_fallback_loads_for_english_and_draws_brain_emoji() {
-        register();
+        crate::startup::register_hooks();
         let ctx = egui::Context::default();
         apply(&ctx);
         let started = Instant::now();

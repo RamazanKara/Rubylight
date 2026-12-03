@@ -33,9 +33,6 @@ enum Colour {
 enum Route {
     D3d12,
     D3d11Compute,
-    D3d11Graphics,
-    /// PyroWave 4:4:4 with one draw per plane instead of the MRT draw.
-    D3d11Separate,
 }
 impl Kind {
     fn pyro(self) -> bool {
@@ -71,11 +68,7 @@ fn cases() -> Vec<(Kind, Colour, Route)> {
             if colour == Colour::Hlg && kind != Kind::Yuv420 {
                 continue;
             }
-            let routes: &[Route] = match kind {
-                Kind::Pyro444 => &[Route::D3d12, Route::D3d11Graphics, Route::D3d11Separate],
-                _ => &[Route::D3d12, Route::D3d11Compute, Route::D3d11Graphics],
-            };
-            for &route in routes {
+            for route in [Route::D3d12, Route::D3d11Compute] {
                 cases.push((kind, colour, route));
             }
         }
@@ -213,16 +206,6 @@ impl Rig {
             }
             let mut converter = PlanarConverter::new(&self.gpu, &config, source)?;
             converter.set_overlay(overlay);
-            match route {
-                Route::D3d11Compute => {
-                    anyhow::ensure!(converter.compute.is_some(), "no D3D11 plane shader")
-                }
-                Route::D3d11Graphics => converter.compute = None,
-                _ => {
-                    converter.compute = None;
-                    converter.use_combined = false;
-                }
-            }
             converter.convert(image, [100., 1.])?;
             return planes(&converter.textures);
         }
@@ -245,16 +228,9 @@ impl Rig {
             return Ok(vec![compute_samples(&self.compute, &converted.texture)?.0]);
         }
         let mut converter = Converter::new(&self.gpu, &config, source)?;
-        if route != Route::D3d11Compute {
-            converter.compute = None;
-        }
         converter.set_overlay(overlay);
         converter.set_luminance([100., 1.]);
         let texture = converter.convert(image)?;
-        anyhow::ensure!(
-            (route == Route::D3d11Compute) == converter.compute.is_some(),
-            "{route:?} did not run"
-        );
         planes(std::slice::from_ref(&texture))
     }
 }
@@ -528,7 +504,6 @@ fn overlay_uploads_once_per_revision_and_again_for_a_new_converter() -> Result<(
     );
 
     let mut graphics = Converter::new(&rig.gpu, &config, source)?;
-    graphics.compute = None;
     graphics.convert(image)?;
     assert_eq!(graphics.menu_counts(), (0, 0));
     graphics.set_overlay(Some(&panel(1)));
@@ -541,7 +516,6 @@ fn overlay_uploads_once_per_revision_and_again_for_a_new_converter() -> Result<(
 
     let pyro = self::config(Kind::Pyro420, Colour::Sdr709);
     let mut planar = PlanarConverter::new(&rig.gpu, &pyro, source)?;
-    planar.compute = None;
     planar.convert(image, [100., 1.])?;
     assert_eq!(planar.menu_counts(), (0, 0), "closed draws no menu pass");
     planar.set_overlay(Some(&panel(1)));

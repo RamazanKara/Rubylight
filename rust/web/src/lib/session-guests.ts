@@ -41,9 +41,6 @@ export function endsIn(expires: number | null, now = Date.now() / 1000): string 
   return `Ends in ${Math.round(left / 86_400)} days`;
 }
 
-/** The permission a waiting device is let in with by default: the host's own default. */
-export const initialPermission = (status: SessionGuestsStatus): GuestPermission => status.default_permission;
-
 /** Whether `permission` lets a guest take the keyboard and mouse. */
 export const usesKeyboardMouse = (permission: GuestPermission) => permission === 'controller-keyboard-mouse';
 

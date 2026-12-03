@@ -13,7 +13,6 @@ fn fec(frame: u32, block: u8, data: u16, parity: u16, missing: u16) -> Vec<u8> {
 fn fec_reports_count_frames_once_and_failed_blocks_override_recovery() {
     let mut p = Performance::default();
     let now = Instant::now();
-    use crate::adaptive_fec::Block;
     let recovered = fec(7, 0, 9, 1, 1);
     assert_eq!(
         p.record_fec_status(&recovered, Some(9)),
@@ -110,11 +109,7 @@ struct RetainedFrames {
     missing: u64,
 }
 impl RetainedFrames {
-    fn record(
-        &mut self,
-        payload: &[u8],
-        last_sent: Option<u32>,
-    ) -> Option<crate::adaptive_fec::Block> {
+    fn record(&mut self, payload: &[u8], last_sent: Option<u32>) -> Option<Block> {
         let status = rubylight_wire::fec_status::Status::parse(payload)
             .ok()
             .zip(last_sent)
@@ -166,14 +161,14 @@ impl RetainedFrames {
             self.recovered += 1;
         }
         Some(if unrecoverable {
-            crate::adaptive_fec::Block::Unrecoverable
+            Block::Unrecoverable
         } else if status.received_data < status.data {
-            crate::adaptive_fec::Block::Recovered {
+            Block::Recovered {
                 lost: status.data - status.received_data,
                 data: status.data,
             }
         } else {
-            crate::adaptive_fec::Block::Clean
+            Block::Clean
         })
     }
 }

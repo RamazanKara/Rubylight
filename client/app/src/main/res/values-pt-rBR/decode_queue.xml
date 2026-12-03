@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">Limite da fila do decodificador</string>
-    <string name="summary_decode_queue_frames">Máximo de quadros em buffer antes de descartar quando a decodificação atrasa. Valores menores evitam atraso crescente em dispositivos lentos; ignorado por decodificadores de hardware diretos.</string>
-    <string name="decode_queue_frames_3">3 quadros</string>
-    <string name="decode_queue_frames_5">5 quadros</string>
-    <string name="decode_queue_frames_8">8 quadros</string>
-    <string name="decode_queue_frames_15">15 quadros</string>
-</resources>

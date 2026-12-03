@@ -40,7 +40,7 @@ impl App {
         // A VRR stream without Tear-free VRR accepts tearing (`wl_scanout::vrr_tearing`).
         #[cfg(target_os = "linux")]
         sdl::set_vrr_tearing(stream::wl_scanout::vrr_tearing(
-            settings.vrr_tear_free,
+            true,
             stream::wl_scanout::env_on(stream::wl_scanout::VRR_TEARING_ENV),
         ));
         // "HDR brightness follows the desktop": an installed description follows it in place.
@@ -282,7 +282,7 @@ impl App {
         {
             let wishes = stream::kms_scanout::Wishes {
                 tearing: pacing != stream::present::PacingMode::Vsync,
-                tear_free: settings.vrr_tear_free,
+                tear_free: true,
                 vrr: settings.vrr,
                 fps: streaming.facts.fps.max(1) as u32,
             };
@@ -516,10 +516,6 @@ impl App {
         if let Err(e) = streaming.keep_latency_csv(&csv) {
             eprintln!("nightjar: latency CSV {}: {e}", csv.display());
         }
-        // Show decode time after streaming, Android's post-stream toast; a reconnect isn't an end.
-        let decode_time = streaming
-            .decode_time_line()
-            .filter(|_| self.launcher.settings.post_stream_decode_time && reconnect.is_none());
         // A reconnect of the same stream starts on the decoder this one leaves when its
         // parameters still hold and the render device is still alive: never keep a decoder on a
         // lost device.
@@ -602,10 +598,6 @@ impl App {
                     }
                 }
             }
-        }
-        if let Some(line) = decode_time.filter(|_| self.running) {
-            eprintln!("nightjar: {line}");
-            self.launcher.toast(line);
         }
         // egui forgets held modifiers from before the stream.
         self.gui.push(egui::Event::WindowFocused(true));

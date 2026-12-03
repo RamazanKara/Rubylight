@@ -512,7 +512,7 @@ fn the_answers_are_polled_before_the_hold_and_the_present() {
 fn with_frame_warp_the_hold_comes_before_its_shift() {
     let render = include_str!("../render.rs");
     let present = function(render, "pub fn present(");
-    assert!(present.find("self.hold_for_turn_lending(").unwrap() < present.find("warp.draw(None)").unwrap());
+    assert!(present.find("self.hold_for_turn_lending(").unwrap() < present.find("warp.draw()").unwrap());
     // Held once: the presents themselves hold only without Frame Warp (KMS's commit lends the input with Frame Warp too, but holds only without it).
     for flip in ["fn render_flip(", "fn kms_flip(&mut self, window"] {
         let body = function(render, flip);

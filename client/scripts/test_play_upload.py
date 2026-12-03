@@ -84,6 +84,25 @@ class ReleaseNotesTest(unittest.TestCase):
             ],
         )
 
+    def test_ten_inch_screenshots_fall_back_to_seven_inch_unless_overridden(self):
+        self.write('en-US/images/sevenInchScreenshots/1_home.png')
+        self.write('en-US/images/sevenInchScreenshots/2_game.png')
+        self.assertEqual(
+            [(lang, kind, [p.name for p in paths]) for lang, kind, paths in play_upload.store_images(self.root)],
+            [
+                ('en-US', 'sevenInchScreenshots', ['1_home.png', '2_game.png']),
+                ('en-US', 'tenInchScreenshots', ['1_home.png', '2_game.png']),
+            ],
+        )
+        self.write('en-US/images/tenInchScreenshots/1_large.png')
+        self.assertEqual(
+            [(lang, kind, [p.name for p in paths]) for lang, kind, paths in play_upload.store_images(self.root)],
+            [
+                ('en-US', 'sevenInchScreenshots', ['1_home.png', '2_game.png']),
+                ('en-US', 'tenInchScreenshots', ['1_large.png']),
+            ],
+        )
+
     def test_repository_store_listings_and_images_valid(self):
         metadata = Path(__file__).resolve().parent.parent / 'fastlane' / 'metadata' / 'android'
         listings = play_upload.store_listings(metadata)

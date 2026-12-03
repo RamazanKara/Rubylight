@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">Agrupar pacotes de vídeo recebidos</string>
-    <string name="summary_receive_coalescing">Lê pacotes de vídeo em lotes para reduzir o uso de CPU em altas taxas de bits. Desative se a imagem ficar quadriculada ou preta.</string>
-</resources>

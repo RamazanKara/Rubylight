@@ -403,7 +403,7 @@ pub fn display_request_rate(
             "auto"
         }
     };
-    let mut resolution = match resolution_option {
+    let resolution = match resolution_option {
         "disabled" => None,
         "auto" => Some((width, height)),
         "manual" => {
@@ -415,7 +415,7 @@ pub fn display_request_rate(
         }
         _ => bail!("invalid display resolution policy"),
     };
-    let mut refresh = match refresh_option {
+    let refresh = match refresh_option {
         "disabled" => None,
         "auto" => Some(rate.0),
         "manual" => {
@@ -428,54 +428,6 @@ pub fn display_request_rate(
         "prefer_highest" => None,
         _ => bail!("invalid display refresh policy"),
     };
-    let remapping_type = match (resolution_option == "auto", refresh_option == "auto") {
-        (true, true) => Some("mixed"),
-        (true, false) => Some("resolution_only"),
-        (false, true) => Some("refresh_rate_only"),
-        _ => None,
-    };
-    if let Some(kind) = remapping_type
-        && let Some(value) = config.values.get("dd_mode_remapping")
-    {
-        let mappings: serde_json::Value =
-            serde_json::from_str(value).context("invalid display mode remapping")?;
-        if let Some(entries) = mappings.get(kind).and_then(serde_json::Value::as_array) {
-            for entry in entries {
-                let text = |key: &str| {
-                    entry
-                        .get(key)
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                };
-                let parse_remapped = |s: &str| -> Result<(u32, u32)> {
-                    let (w, h) = s
-                        .split_once('x')
-                        .context("remapping resolution must be WIDTHxHEIGHT")?;
-                    Ok((w.trim().parse()?, h.trim().parse()?))
-                };
-                if kind != "refresh_rate_only"
-                    && !text("requested_resolution").is_empty()
-                    && resolution != Some(parse_remapped(text("requested_resolution"))?)
-                {
-                    continue;
-                }
-                if kind != "resolution_only"
-                    && !text("requested_fps").is_empty()
-                    && refresh != Some(crate::framegen::Rate::parse(text("requested_fps"))?.0)
-                {
-                    continue;
-                }
-                if kind != "refresh_rate_only" && !text("final_resolution").is_empty() {
-                    resolution = Some(parse_remapped(text("final_resolution"))?);
-                }
-                if kind != "resolution_only" && !text("final_refresh_rate").is_empty() {
-                    refresh = Some(crate::framegen::Rate::parse(text("final_refresh_rate"))?.0);
-                }
-                break;
-            }
-        }
-    }
     if let Some((w, h)) =
         resolution.filter(|&(w, h)| !(320..=7680).contains(&w) || !(200..=4320).contains(&h))
     {

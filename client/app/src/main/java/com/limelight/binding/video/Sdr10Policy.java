@@ -108,6 +108,6 @@ public final class Sdr10Policy {
 
     /** Whether the decoder starts out configured for HDR before the PC has reported anything. */
     public static boolean assumeHdr(boolean tenBit, boolean sdr10) {
-        return NightjarPolicyJni.sdr10AssumeHdr(tenBit, sdr10);
+        return tenBit && !sdr10;
     }
 }

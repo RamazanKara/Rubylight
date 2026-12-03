@@ -82,11 +82,7 @@ fn a_stream_with_no_refreshes_to_spare_skips_instead_of_waiting() {
             "{pacing:?} keeps its pictures in order"
         );
     }
-    for mode in [
-        PacingMode::Immediate,
-        PacingMode::HostTimes,
-        PacingMode::BeamRace,
-    ] {
+    for mode in [PacingMode::Immediate, PacingMode::HostTimes] {
         assert!(
             !skips_instead_of_waiting(mode, FramePacing::Latency, frame_us(120), 120.0),
             "{mode:?} does not wait"

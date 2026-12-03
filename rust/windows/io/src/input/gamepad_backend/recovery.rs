@@ -3,8 +3,8 @@
 //! restarting a device: PnP must identify our exact stopped, failed devnode.
 
 use anyhow::{Result, bail};
+use butterpollo_win_pnp::{self as pnp, EnumScope, RestartOutcome};
 use std::{
-    mem::size_of,
     sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -351,78 +351,10 @@ pub(crate) fn diagnosis(
     }
 }
 
-struct DeviceSet(HDEVINFO);
-impl Drop for DeviceSet {
-    fn drop(&mut self) {
-        // SAFETY: this value owns the SetupAPI set and closes it once.
-        let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
-    }
-}
-
-fn strings(
-    set: HDEVINFO,
-    device: &SP_DEVINFO_DATA,
-    property: SETUP_DI_REGISTRY_PROPERTY,
-) -> Result<Vec<String>> {
-    let mut bytes = vec![0u8; 8192];
-    let mut size = 0;
-    // SAFETY: device belongs to the live set; the writable buffer has the passed size.
-    unsafe {
-        SetupDiGetDeviceRegistryPropertyW(
-            set,
-            device,
-            property,
-            None,
-            Some(&mut bytes),
-            Some(&mut size),
-        )?;
-    }
-    anyhow::ensure!(
-        size as usize <= bytes.len() && size.is_multiple_of(2),
-        "invalid device identity property"
-    );
-    let words: Vec<u16> = bytes[..size as usize]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .collect();
-    words
-        .split(|c| *c == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf16(s).map_err(Into::into))
-        .collect()
-}
-
-fn enumerate_root_candidates() -> Result<(DeviceSet, Vec<SP_DEVINFO_DATA>, bool)> {
+fn enumerate_root_candidates() -> Result<(pnp::DeviceSet, Vec<SP_DEVINFO_DATA>, bool)> {
     // ROOT-enumerated devices only: never enumerates physical buses (PCI/USB/HID)
     // and still finds our devnode even if its setup class changed on failure.
-    // SAFETY: static enumerator literal and read-only enumeration flags.
-    let set = DeviceSet(unsafe {
-        SetupDiGetClassDevsW(None, w!("ROOT"), None, DIGCF_ALLCLASSES | DIGCF_PRESENT)?
-    });
-    let mut candidates = Vec::new();
-    let mut complete = false;
-    for index in 0..4096 {
-        let mut device = SP_DEVINFO_DATA {
-            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: correctly sized output structure and a live device set.
-        match unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut device) } {
-            Ok(()) => {
-                if strings(set.0, &device, SPDRP_HARDWAREID).is_ok_and(|ids| is_our_device(&ids)) {
-                    candidates.push(device);
-                }
-            }
-            Err(error) if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() => {
-                complete = true;
-                break;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok((set, candidates, complete))
+    pnp::enumerate_present_candidates(EnumScope::Enumerator(w!("ROOT")), 4096, HARDWARE_ID)
 }
 
 /// Read-only inspection of `Root\RubylightVirtualGamepad` in Windows PnP.
@@ -441,25 +373,13 @@ pub(crate) fn inspect() -> DevnodeState {
         return DevnodeState::Unknown;
     }
     let device = &candidates[0];
-    let Ok(ids) = strings(set.0, device, SPDRP_HARDWAREID) else {
+    let Ok(ids) = pnp::registry_strings(set.raw(), device, SPDRP_HARDWAREID) else {
         return DevnodeState::Unknown;
     };
-    let mut status = CM_DEVNODE_STATUS_FLAGS::default();
-    let mut problem = CM_PROB::default();
-    // SAFETY: both outputs are live and DevInst came from this present device set.
-    let read = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, device.DevInst, 0) };
-    if read != CR_SUCCESS {
+    let Ok((status, problem)) = pnp::devnode_status(device.DevInst) else {
         return DevnodeState::Unknown;
-    }
-    let mut install = SP_DEVINSTALL_PARAMS_W {
-        cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
-        ..Default::default()
     };
-    // SAFETY: device and correctly sized output belong to the live set.
-    let flags = match unsafe { SetupDiGetDeviceInstallParamsW(set.0, Some(device), &mut install) } {
-        Ok(()) => install.Flags.0,
-        Err(_) => 0,
-    };
+    let flags = pnp::install_flags(set.raw(), device).unwrap_or(0);
     classify(&ids, status, problem, flags).unwrap_or(DevnodeState::Unknown)
 }
 
@@ -468,23 +388,20 @@ fn read_failed(
     device: &SP_DEVINFO_DATA,
     restart_required: &mut bool,
 ) -> Result<bool> {
-    let ids = strings(set, device, SPDRP_HARDWAREID)?;
+    let ids = pnp::registry_strings(set, device, SPDRP_HARDWAREID)?;
     if !is_our_device(&ids) {
         return Ok(false);
     }
-    let service = strings(set, device, SPDRP_SERVICE)?
+    let service = pnp::registry_strings(set, device, SPDRP_SERVICE)?
         .into_iter()
         .next()
         .unwrap_or_default();
-    let mut status = CM_DEVNODE_STATUS_FLAGS::default();
-    let mut problem = CM_PROB::default();
-    // SAFETY: both outputs are live and DevInst came from this present device set.
-    let result = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, device.DevInst, 0) };
-    anyhow::ensure!(
-        result == CR_SUCCESS,
-        "cannot inspect Rubylight virtual gamepad driver state ({})",
-        result.0
-    );
+    let (status, problem) = pnp::devnode_status(device.DevInst).map_err(|code| {
+        anyhow::anyhow!(
+            "cannot inspect Rubylight virtual gamepad driver state ({})",
+            code.0
+        )
+    })?;
     if status.contains(DN_HAS_PROBLEM) && problem == CM_PROB_NEED_RESTART {
         *restart_required = true;
         bail!("Rubylight virtual gamepad driver requires a Windows restart");
@@ -498,53 +415,22 @@ fn restart_failed_driver(attempted: &mut bool, restart_required: &mut bool) -> R
     if !complete || candidates.len() != 1 {
         return Ok(());
     }
-    let device = &candidates[0];
-    if !read_failed(set.0, device, restart_required)? {
-        return Ok(());
+    match pnp::restart_verified_devnode(
+        set.raw(),
+        &candidates[0],
+        |s, d| read_failed(s, d, restart_required),
+        attempted,
+    )? {
+        RestartOutcome::NotEligible | RestartOutcome::Restarted => Ok(()),
+        RestartOutcome::RequiresSetupOrReboot => {
+            *restart_required = true;
+            bail!("Rubylight virtual gamepad driver requires setup or a Windows restart")
+        }
+        RestartOutcome::DeferredUntilReboot => {
+            *restart_required = true;
+            bail!("Windows deferred virtual gamepad driver recovery until restart")
+        }
     }
-    let mut install = SP_DEVINSTALL_PARAMS_W {
-        cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: device and correctly sized output belong to the live set.
-    unsafe {
-        SetupDiGetDeviceInstallParamsW(set.0, Some(device), &mut install)?;
-    }
-    if install.Flags.0 & (DI_DONOTCALLCONFIGMG | DI_NEEDREBOOT | DI_NEEDRESTART).0 != 0 {
-        *restart_required = true;
-        bail!("Rubylight virtual gamepad driver requires setup or a Windows restart");
-    }
-    // Re-read immediately before the mutation: it may have recovered while enumerating.
-    if !read_failed(set.0, device, restart_required)? {
-        return Ok(());
-    }
-    let change = SP_PROPCHANGE_PARAMS {
-        ClassInstallHeader: SP_CLASSINSTALL_HEADER {
-            cbSize: size_of::<SP_CLASSINSTALL_HEADER>() as u32,
-            InstallFunction: DIF_PROPERTYCHANGE,
-        },
-        StateChange: DICS_PROPCHANGE,
-        Scope: DICS_FLAG_CONFIGSPECIFIC,
-        HwProfile: 0,
-    };
-    *attempted = true;
-    // SAFETY: parameters describe a restart of this one verified failed devnode. No
-    // disable/enable, device installation, physical hardware operation or reboot is requested.
-    unsafe {
-        SetupDiSetClassInstallParamsW(
-            set.0,
-            Some(device),
-            Some(&change.ClassInstallHeader),
-            size_of::<SP_PROPCHANGE_PARAMS>() as u32,
-        )?;
-        SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set.0, Some(device))?;
-        SetupDiGetDeviceInstallParamsW(set.0, Some(device), &mut install)?;
-    }
-    if install.Flags.0 & (DI_NEEDREBOOT | DI_NEEDRESTART).0 != 0 {
-        *restart_required = true;
-        bail!("Windows deferred virtual gamepad driver recovery until restart");
-    }
-    Ok(())
 }
 
 #[cfg(test)]

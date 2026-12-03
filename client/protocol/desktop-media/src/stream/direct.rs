@@ -59,13 +59,12 @@ fn binds(_vendor: u32, pass: bool, setting: Option<&str>) -> bool {
     setting.map(str::trim) == Some("1")
 }
 
-/// One-line startup label combining D3D12 video decode and DirectFlip waitable-swapchain state.
-pub fn win_perf_mode_label(d3d12_decode: bool, directflip_waitable: bool) -> &'static str {
-    match (d3d12_decode, directflip_waitable) {
-        (true, true) => "d3d12-video + directflip-waitable",
-        (true, false) => "d3d12-video + default-dxgi",
-        (false, true) => "d3d11-copy + directflip-waitable",
-        (false, false) => "d3d11-copy + default-dxgi",
+/// One-line startup label for the Windows D3D11 presentation path.
+pub fn win_perf_mode_label(directflip_waitable: bool) -> &'static str {
+    if directflip_waitable {
+        "d3d11-copy + directflip-waitable"
+    } else {
+        "d3d11-copy + default-dxgi"
     }
 }
 

@@ -376,19 +376,13 @@ https://github.com/vadimgrn/usbip-win2/tree/v.0.9.8.1
 Rubylight virtual display driver
 
 The Rubylight virtual display driver (rust/drivers/rubylight-vdisplay), its protocol
-crate (rust/drivers/rubylight-vdisplay-proto), the host's idd-push capture and the
-host's in-driver virtual display AU consumer (rust/windows/graphics/src/vdd_encode.rs
-and vdd_encode/au_reader.rs) are based on punktfunk's pf-vdisplay driver, pf-driver-proto
-and pf-host AU consumer by Enrico Bühler (unom), https://git.unom.io/unom/punktfunk
-(mirror https://github.com/unom/punktfunk), MIT OR Apache-2.0, Copyright (c) 2026 unom -
-Enrico Bühler: including the swap-chain drain state machine (drain.rs), the 3-slot +
-Place::Direct zero-copy bypass pool (encode/slots.rs, driver/src/encode/pool.rs), the
-shared AU ring layout and reader (encode/au.rs, driver/src/encode/section.rs,
-vdd_encode/au_reader.rs), and the in-driver AMF/NVENC encode thread (driver/src/encode/
-{amf,nvenc,thread}.rs). The driver vendors microsoft/windows-drivers-rs 0.5.1 (Copyright (c)
-Microsoft Corporation, MIT OR Apache-2.0). License texts are in
-rust/drivers/rubylight-vdisplay/LICENSE-MIT and LICENSE-APACHE and in
-rust/THIRD_PARTY.md.
+crate (rust/drivers/rubylight-vdisplay-proto), and the host's idd-push capture are
+based on punktfunk's pf-vdisplay driver and pf-driver-proto by Enrico Bühler (unom),
+https://git.unom.io/unom/punktfunk (mirror https://github.com/unom/punktfunk), MIT OR
+Apache-2.0, Copyright (c) 2026 unom - Enrico Bühler. The driver vendors
+microsoft/windows-drivers-rs 0.5.1 (Copyright (c) Microsoft Corporation, MIT OR
+Apache-2.0). License texts are in rust/drivers/rubylight-vdisplay/LICENSE-MIT and
+LICENSE-APACHE and in rust/THIRD_PARTY.md.
 
 rusty_enet and ENet
 
@@ -477,12 +471,8 @@ the smallest mode that holds the stream, the closest aspect ratio, then the clos
 refresh with the slower one on a tie (client/protocol/desktop-ui/src/ui/settings/choices.rs,
 closest_fullscreen_mode, which quotes SDL's notice). zlib License; full text in
 third-party/licenses/SDL-LICENSE.txt.
-Nightjar desktop's high-performance GPU power while streaming on Linux, which holds an AMD
-GPU that drives a connected display at its peak stable power state (client/protocol/desktop-media/
-src/stream/gpu_hold.rs), is ported from Nonary's moonlight-qt fork
-(https://github.com/Nonary/moonlight-qt, GPL-3.0): app/streaming/gpuperformancehold.{h,cpp}
-at commit 19758e5e6, with the same GPU selection, requests and release.
-From the same project and commit, on Windows: the measurement switch NIGHTJAR_VRR_SYNC=blank
+From Nonary's moonlight-qt fork (https://github.com/Nonary/moonlight-qt, GPL-3.0) at commit
+19758e5e6, on Windows: the measurement switch NIGHTJAR_VRR_SYNC=blank
 (client/protocol/desktop-media/src/stream/present/{pacer,vrr}.rs, `latch`, `planned_latch`,
 `present_adaptive`, `flip_statistics`; stream/render/pacing.rs, `blank_present`) is ported from its
 D3D11 flip protection (app/streaming/video/ffmpeg-renderers/d3d11presentpolicy.h,

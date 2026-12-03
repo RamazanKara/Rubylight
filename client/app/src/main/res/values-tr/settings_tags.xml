@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="tag_unused_without_any">%1$s, %2$s veya %3$s olmadan kullanılmıyor</string>
+    <string name="tag_unused_without_any">%1$s veya %2$s olmadan kullanılmıyor</string>
     <string name="tag_unused_without">%1$s olmadan kullanılmıyor</string>
 </resources>

@@ -5,6 +5,18 @@ use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
+
+/// What the client reported for one FEC block of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// Every data packet arrived.
+    Clean,
+    /// `lost` of the block's `data` packets were missing and parity rebuilt them.
+    Recovered { lost: u16, data: u16 },
+    /// Too few packets arrived to rebuild the block.
+    Unrecoverable,
+}
+
 #[derive(Clone, Copy)]
 struct Frame {
     at: Instant,
@@ -385,11 +397,7 @@ impl Performance {
     }
     /// Counts one block report and returns what it says, or `None` for an
     /// invalid, unsent, stale or duplicate report.
-    pub fn record_fec_status(
-        &mut self,
-        payload: &[u8],
-        last_sent: Option<u32>,
-    ) -> Option<crate::adaptive_fec::Block> {
+    pub fn record_fec_status(&mut self, payload: &[u8], last_sent: Option<u32>) -> Option<Block> {
         self.fec_reports = self.fec_reports.saturating_add(1);
         let status = rubylight_wire::fec_status::Status::parse(payload)
             .ok()
@@ -435,14 +443,14 @@ impl Performance {
             self.fec_recovered_frames = self.fec_recovered_frames.saturating_add(1);
         }
         Some(if unrecoverable {
-            crate::adaptive_fec::Block::Unrecoverable
+            Block::Unrecoverable
         } else if status.received_data < status.data {
-            crate::adaptive_fec::Block::Recovered {
+            Block::Recovered {
                 lost: status.data - status.received_data,
                 data: status.data,
             }
         } else {
-            crate::adaptive_fec::Block::Clean
+            Block::Clean
         })
     }
     pub fn record(&mut self, now: Instant, latency: u64, bytes: u64) {

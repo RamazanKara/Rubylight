@@ -1,7 +1,10 @@
 //! Wire-level AEAD and CBC primitives and constant-time comparison shared by host and client.
 use aes::{
     Aes128,
-    cipher::{BlockDecryptMut, BlockEncryptMut, InnerIvInit, block_padding::Pkcs7},
+    cipher::{
+        BlockDecryptMut, BlockEncryptMut, InnerIvInit, KeyIvInit,
+        block_padding::{NoPadding, Pkcs7},
+    },
 };
 use aes_gcm::{
     Aes128Gcm, AesGcm, Nonce,
@@ -9,6 +12,72 @@ use aes_gcm::{
 };
 use anyhow::{Result, bail};
 use subtle::ConstantTimeEq;
+
+pub const KEY_BYTES: usize = 16;
+pub const TAG_BYTES: usize = 16;
+pub const BLOCK_BYTES: usize = 16;
+
+/// The CBC IV of the audio and microphone streams: the big-endian 32-bit sum (wrapping) of
+/// the launch's `rikeyid` and the packet's sequence number, then 12 zero bytes.
+pub fn rikey_iv(key_id: u32, sequence: u32) -> [u8; 16] {
+    let mut iv = [0; 16];
+    iv[..4].copy_from_slice(&key_id.wrapping_add(sequence).to_be_bytes());
+    iv
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CbcPadding {
+    /// The input must be a whole number of blocks.
+    None,
+    /// PKCS#7: always appends 1 to 16 bytes.
+    Pkcs7,
+    /// moonlight-common-c's `CIPHER_FLAG_PAD_TO_BLOCK_SIZE` followed by OpenSSL's PKCS#7: the
+    /// input is first padded to a whole block with bytes holding the pad length (none when it
+    /// already is one), then a full PKCS#7 block follows. Microphone packets use it.
+    BlockThenPkcs7,
+}
+
+pub fn cbc_encrypt(
+    key: &[u8; 16],
+    iv: &[u8; 16],
+    data: &[u8],
+    padding: CbcPadding,
+) -> Result<Vec<u8>> {
+    let encryptor = cbc::Encryptor::<Aes128>::new(key.into(), iv.into());
+    match padding {
+        CbcPadding::None => {
+            if !data.len().is_multiple_of(BLOCK_BYTES) {
+                bail!("CBC input is not a multiple of 16 bytes");
+            }
+            Ok(encryptor.encrypt_padded_vec_mut::<NoPadding>(data))
+        }
+        CbcPadding::Pkcs7 => Ok(encryptor.encrypt_padded_vec_mut::<Pkcs7>(data)),
+        CbcPadding::BlockThenPkcs7 => {
+            let pad = (BLOCK_BYTES - data.len() % BLOCK_BYTES) % BLOCK_BYTES;
+            let mut padded = Vec::with_capacity(data.len() + pad);
+            padded.extend_from_slice(data);
+            padded.resize(data.len() + pad, pad as u8);
+            Ok(encryptor.encrypt_padded_vec_mut::<Pkcs7>(&padded))
+        }
+    }
+}
+
+/// Decrypts AES-128-CBC and, when `pkcs7` is set, removes and checks PKCS#7 padding.
+pub fn cbc_decrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8], pkcs7: bool) -> Result<Vec<u8>> {
+    if data.is_empty() || !data.len().is_multiple_of(BLOCK_BYTES) {
+        bail!("invalid CBC payload");
+    }
+    let decryptor = cbc::Decryptor::<Aes128>::new(key.into(), iv.into());
+    if pkcs7 {
+        decryptor
+            .decrypt_padded_vec_mut::<Pkcs7>(data)
+            .map_err(|_| anyhow::anyhow!("invalid CBC payload"))
+    } else {
+        decryptor
+            .decrypt_padded_vec_mut::<NoPadding>(data)
+            .map_err(|_| anyhow::anyhow!("invalid CBC payload"))
+    }
+}
 
 pub fn equal(a: &[u8], b: &[u8]) -> bool {
     bool::from(a.ct_eq(b))

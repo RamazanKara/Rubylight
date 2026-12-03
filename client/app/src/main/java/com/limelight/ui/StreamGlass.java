@@ -92,7 +92,7 @@ public final class StreamGlass {
         Activity owner = activityOf(dialog.getContext());
         MenuBlurWindow blur = null;
         if (glass != null && owner != null && !owner.isFinishing() && !owner.isDestroyed() && !dialog.isShowing()) {
-            int radius = Math.round(GlassSpec.menuWindow(dialog.getContext()).blur);
+            int radius = GlassSpec.menuWindowBlurPx(dialog.getContext());
             // Shown first, so it stands under the dialog: it blurs the stream, not the panel.
             blur = MenuBlurWindow.openIfAllowed(owner, radius, glass::setOverBlur);
             glass.setOverBlur(blur != null);

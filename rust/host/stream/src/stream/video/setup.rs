@@ -97,10 +97,7 @@ impl SessionThread<'_> {
     pub(super) fn configure(&self, workers: &mut Workers) -> Result<Option<Configured>> {
         let SessionThread { h, s, .. } = *self;
         let config_version = h.config_version.load(Ordering::Acquire);
-        let mut c = effective_config(&h, &s.launch)?;
-        if s.config.vrr_low_latency {
-            c.values.insert("wgc_slot_aligned_publish".into(), "false".into());
-        }
+        let c = effective_config(&h, &s.launch)?;
         let timer = butterpollo_win_graphics::timing::Timer::new()?;
         let output = s
             .launch
@@ -357,7 +354,7 @@ impl SessionThread<'_> {
                 ten_bit: s.config.ten_bit(),
                 pyrowave: s.config.codec == 3,
                 packed_444: s.config.chroma_packing != 0,
-                d3d12: butterpollo_win_graphics::compute::enabled(&c),
+                d3d12: true,
                 preanalysis: crate::stream_focus::preanalysis(&c, s.config.ten_bit()),
                 support: h.focus_support(s.config.codec, s.config.ten_bit()),
             },

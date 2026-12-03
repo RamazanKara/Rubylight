@@ -133,7 +133,6 @@ final class GameRecoveryTestSupport {
         Game game = recoveryGame();
         PreferenceConfiguration config = ReflectionHelpers.getField(game, "prefConfig");
         config.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
-        config.enableLatencyToast = false;
         ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
         ReflectionHelpers.setField(game, "decoderRenderer", new MediaCodecDecoderRenderer(game, config,
                 null, 0, false, false, "", null) {

@@ -53,7 +53,7 @@ final class MediaCodecOverlayReport {
                 " HDR " + onOff(Boolean.TRUE.equals(r.currentHdrMode)) +
                 (r.getPreferredColorRange() == MoonBridge.COLOR_RANGE_FULL ? " full range" : "") +
                 " | engine " + StreamEngine.label() +
-                " | low latency " + onOff(lowLatency) + ", vendor " + onOff(r.prefs.vendorLowLatency) +
+                " | low latency " + onOff(lowLatency) + ", vendor " + onOff(r.session.hungKeysOfConfigured() == null) +
                 ", hints " + onOff(r.prefs.phonePerformanceHints) + ", RFI " + onOff(rfi) +
                 ", keyframe net " + onOff(safetyNet != null) +
                 " | frames in " + r.numFramesIn + " out " + r.numFramesOut + " rendered " + total.totalFramesRendered +
@@ -109,9 +109,8 @@ final class MediaCodecOverlayReport {
                 (r.heldAnchorRefreshes > 1 ? ", each frame held " + r.heldAnchorRefreshes + " refreshes" : "") +
                 ", PC frame times " + onOff(r.hostFrameTimes) +
                 ", " + timedToScreen(r) +
-                ", ARR screen " + onOff(r.outputHasArrSupport) + ", fixed timing " + onOff(r.prefs.arrFixedTiming) +
-                ", VRR " + onOff(r.prefs.vrr) + ", newest only " + onOff(r.prefs.dropLateFrames) +
-                ", queue take-back " + onOff(r.prefs.displayQueueRecovery) +
+                ", ARR screen " + onOff(r.outputHasArrSupport) +
+                ", VRR " + onOff(r.prefs.vrr) +
                 ", vsync " + (refreshNs > 0 ? String.format(Locale.ROOT, "%.2f ms", refreshNs / 1e6) : "unknown");
     }
 

@@ -26,12 +26,6 @@ public final class NightjarPinJni {
     public static native int hasherScale(long probeNanos);
     public static native boolean hasherConstantTimeEquals(byte[] a, byte[] b);
 
-    // PinThrottle
-    public static native long throttleDelayAfter(int fails);
-    public static native long[] throttleOnBoot(int fails, long lockUntil, long lockBoot, long now, long boot);
-    public static native long throttleRemainingMs(long lockUntil, long now);
-    public static native long[] throttleFailed(int fails, long now, long boot);
-
     // PinGate pure + stateful
     public static native boolean gateAppNeeded(boolean pinSet, String mode, boolean unlocked);
     public static native boolean gateStreamNeeded(boolean pinSet, String mode, String pcsJson,

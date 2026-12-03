@@ -437,12 +437,7 @@ fn settings_apply_live_between_packets() {
 fn settings_come_from_the_config_and_bad_values_are_refused() {
     let mut config = Config::default();
     assert_eq!(Settings::from_config(&config).unwrap(), Settings::default());
-    for (key, value) in [
-        (ENABLED, "true"),
-        (STRENGTH, "150"),
-        (CURVE, "Punchy"),
-        (GATE, "-30"),
-    ] {
+    for (key, value) in [(ENABLED, "true"), (STRENGTH, "150")] {
         config.values.insert(key.into(), value.into());
     }
     assert_eq!(
@@ -450,18 +445,11 @@ fn settings_come_from_the_config_and_bad_values_are_refused() {
         Settings {
             enabled: true,
             strength: 150,
-            curve: Curve::Punchy,
-            gate_db: -30,
+            curve: Curve::Linear,
+            gate_db: -50,
         }
     );
-    for (key, value) in [
-        (ENABLED, "maybe"),
-        (STRENGTH, "201"),
-        (STRENGTH, "-1"),
-        (CURVE, "loud"),
-        (GATE, "-9"),
-        (GATE, "-81"),
-    ] {
+    for (key, value) in [(ENABLED, "maybe"), (STRENGTH, "201"), (STRENGTH, "-1")] {
         assert!(check(key, value).unwrap_err().to_string().contains(key));
         let mut bad = config.clone();
         bad.values.insert(key.into(), value.into());

@@ -55,8 +55,8 @@ public class PreviewGeometryTest {
     }
 
     @Test
-    public void theBalancedChoicesShowOneFramePerRefreshEachWaitingLonger() {
-        int[] waiting = {PreviewPacing.BALANCED, PreviewPacing.BALANCED_EVERY, PreviewPacing.SMOOTHNESS};
+    public void theBalancedAndSmoothestChoicesShowOneFramePerRefresh() {
+        int[] waiting = {PreviewPacing.BALANCED, PreviewPacing.SMOOTHNESS};
         for (int choice : waiting) {
             for (int frame = 0; frame < PreviewPacing.FRAMES; frame++) {
                 float shown = PreviewPacing.shown(choice, frame);
@@ -64,17 +64,13 @@ public class PreviewGeometryTest {
             }
             assertEquals(1f, gap(choice, 0), E);
         }
-        assertTrue(PreviewPacing.shown(PreviewPacing.BALANCED, 0) < PreviewPacing.shown(PreviewPacing.BALANCED_EVERY, 0));
-        assertTrue(PreviewPacing.shown(PreviewPacing.BALANCED_EVERY, 0) < PreviewPacing.shown(PreviewPacing.SMOOTHNESS, 0));
+        assertTrue(PreviewPacing.shown(PreviewPacing.BALANCED, 0) < PreviewPacing.shown(PreviewPacing.SMOOTHNESS, 0));
     }
 
     @Test
-    public void theFpsLimitSpacesFramesWiderThanTheRefreshAndThePcsTimesKeepItsPace() {
+    public void theFpsLimitSpacesFramesWiderThanTheRefresh() {
         assertEquals(PreviewPacing.CAP_INTERVAL, gap(PreviewPacing.CAP_FPS, 0), E);
         assertTrue(PreviewPacing.CAP_INTERVAL > 1f);
-        assertEquals(1f, gap(PreviewPacing.HOST, 0), E);
-        float first = PreviewPacing.shown(PreviewPacing.HOST, 0);
-        assertTrue("a moment later, before the next refresh", first > 0f && first < 1f);
     }
 
     @Test
@@ -108,48 +104,6 @@ public class PreviewGeometryTest {
         assertEquals(0f, PreviewTone.level(PreviewTone.HDR, 0f), E);
         assertTrue(PreviewTone.level(PreviewTone.HDR, 0.9f) > PreviewTone.level(PreviewTone.TONE_MAPPED, 0.9f));
         assertTrue(PreviewTone.level(PreviewTone.TONE_MAPPED, 0.9f) < PreviewTone.level(PreviewTone.SDR, 0.9f) + E);
-    }
-
-    @Test
-    public void theSharpModesAreCrisperThanOffAndSmoothAndFollowTheSlider() {
-        for (String sharp : new String[] {"fsr1", "sgsr1"}) {
-            assertEquals(0f, PreviewEdge.softness(sharp, 100), E);
-            assertEquals(PreviewEdge.SHARP_SOFTEST, PreviewEdge.softness(sharp, 0), E);
-            assertTrue(PreviewEdge.softness(sharp, 80) < PreviewEdge.softness(sharp, 20));
-            assertTrue(PreviewEdge.softness(sharp, 0) < PreviewEdge.softness("off", 0));
-            assertEquals("out of range clamps", 0f, PreviewEdge.softness(sharp, 400), E);
-        }
-        assertEquals("the slider is not used without a sharp mode", PreviewEdge.softness("bilinear", 0),
-                PreviewEdge.softness("bilinear", 100), E);
-        assertEquals(PreviewEdge.softness("off", 0), PreviewEdge.softness("off", 100), E);
-        assertTrue("Smooth is the softest", PreviewEdge.softness("bilinear", 50) > PreviewEdge.softness("off", 50));
-        assertEquals("an unknown mode draws as Off", PreviewEdge.softness("off", 50), PreviewEdge.softness(null, 50), E);
-    }
-
-    @Test
-    public void aCrispEdgeIsAllOrNothingAndASoftOneSpreadsOverItsNeighbours() {
-        assertEquals(1f, PreviewEdge.coverage(0.5f, 0f), E);
-        assertEquals(0f, PreviewEdge.coverage(-0.5f, 0f), E);
-        float soft = PreviewEdge.coverage(0.5f, 1f);
-        assertTrue(soft > 0.5f && soft < 1f);
-        assertEquals("the edge itself is half covered either way", PreviewEdge.coverage(0f, 0f), PreviewEdge.coverage(0f, 1f), E);
-        float before = -1f;
-        for (float distance = -2f; distance <= 2f; distance += 0.25f) {
-            float share = PreviewEdge.coverage(distance, 0.6f);
-            assertTrue(share >= before && share >= 0f && share <= 1f);
-            before = share;
-        }
-    }
-
-    @Test
-    public void theEdgeRunsFromTheGridsBottomLeftToItsTopRight() {
-        int columns = PreviewEdge.columns(240f, 60f);
-        assertTrue(columns >= PreviewEdge.ROWS && columns <= 16);
-        assertEquals("a box too narrow for square pixels still has a grid", PreviewEdge.ROWS, PreviewEdge.columns(20f, 60f));
-        assertTrue("the bottom right is the bright side", PreviewEdge.distance(columns - 1, PreviewEdge.ROWS - 1, columns) > 1f);
-        assertTrue(PreviewEdge.distance(0, 0, columns) < -1f);
-        assertEquals("the two ends of the diagonal mirror each other", -PreviewEdge.distance(0, PreviewEdge.ROWS - 1, columns),
-                PreviewEdge.distance(columns - 1, 0, columns), E);
     }
 
     @Test

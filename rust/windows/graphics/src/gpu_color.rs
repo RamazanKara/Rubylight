@@ -4,11 +4,7 @@ use crate::capture::{Device, GpuImage, Pixel};
 use anyhow::{Context, Result, bail};
 use std::{borrow::Cow, sync::Arc};
 use windows::{
-    Win32::Graphics::{
-        Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::*},
-        Direct3D11::*,
-        Dxgi::Common::*,
-    },
+    Win32::Graphics::{Direct3D::Fxc::*, Direct3D11::*, Dxgi::Common::*},
     core::PCSTR,
 };
 
@@ -69,15 +65,7 @@ unsafe fn compile(entry: &'static [u8], target: &'static [u8]) -> Result<Cow<'st
 
 struct Target {
     texture: Arc<ID3D11Texture2D>,
-    luma: ID3D11RenderTargetView,
-    chroma: Option<ID3D11RenderTargetView>,
-    unordered: Option<(ID3D11UnorderedAccessView, Option<ID3D11UnorderedAccessView>)>,
-}
-/// Graphics pixel-shader fallback, compiled lazily only when compute is off or unavailable.
-struct GraphicsShaders {
-    vertex: ID3D11VertexShader,
-    luma: ID3D11PixelShader,
-    chroma: Option<ID3D11PixelShader>,
+    unordered: (ID3D11UnorderedAccessView, Option<ID3D11UnorderedAccessView>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layout {
@@ -102,7 +90,7 @@ impl Layout {
         }
     }
     /// The target texture's format, and the formats of its luma (or only)
-    /// and chroma render views.
+    /// and chroma UAV views.
     // The 4:4:4 texture and view formats are ported from LizardByte Sunshine
     // src/platform/windows/display_vram.cpp and src/nvenc/nvenc_utils.cpp
     // (ec2676b60bb8220a1807fc761bc2157e5e6dba63), GPL-3.0.
@@ -135,8 +123,7 @@ pub(crate) struct Converter {
     gpu: Device,
     /// The context's multithread lock, held across each conversion.
     lock: ID3D11Multithread,
-    graphics: Option<GraphicsShaders>,
-    compute: Option<ID3D11ComputeShader>,
+    compute: ID3D11ComputeShader,
     constants: ID3D11Buffer,
     values: [u32; 20],
     dirty: bool,
@@ -350,20 +337,18 @@ impl Converter {
         // every descriptor and the 80-byte `values` outlive the calls that read them.
         unsafe {
             let layout = Layout::of(config);
-            let compute_entry: Option<&'static [u8]> = match (config.chroma_packing != 0, layout) {
-                (true, _) => Some(b"chroma_pack_cs\0"),
-                (false, Layout::Nv12 | Layout::P010) => Some(b"yuv420_cs\0"),
-                (false, Layout::Planes444) => Some(b"yuv444_planes_cs\0"),
-                (false, Layout::Ayuv) => None,
+            let compute_entry: &'static [u8] = match (config.chroma_packing != 0, layout) {
+                (true, _) => b"chroma_pack_cs\0",
+                (false, Layout::Nv12 | Layout::P010) => b"yuv420_cs\0",
+                (false, Layout::Ayuv) => b"yuv444_ayuv_cs\0",
+                (false, Layout::Planes444) => b"yuv444_planes_cs\0",
             };
             let mut compute = None;
-            if let Some(entry) = compute_entry {
-                let _ = gpu.device.CreateComputeShader(
-                    &compile(entry, b"cs_5_0\0")?,
-                    None,
-                    Some(&mut compute),
-                );
-            }
+            gpu.device.CreateComputeShader(
+                &compile(compute_entry, b"cs_5_0\0")?,
+                None,
+                Some(&mut compute),
+            )?;
             let values = constants(config, source, [100., 1.], None);
             let mut constants = None;
             gpu.device.CreateBuffer(
@@ -382,8 +367,7 @@ impl Converter {
             Ok(Self {
                 gpu: gpu.clone(),
                 lock: windows::core::Interface::cast(&gpu.context)?,
-                graphics: None,
-                compute,
+                compute: compute.context("no compute shader")?,
                 constants: constants.unwrap(),
                 values,
                 dirty: false,
@@ -395,58 +379,6 @@ impl Converter {
                 sources: Default::default(),
             })
         }
-    }
-    /// Lazily compile the graphics fallback shaders outside the context lock.
-    fn ensure_graphics(&mut self) -> Result<()> {
-        if self.graphics.is_some() {
-            return Ok(());
-        }
-        let packed = self.values[11] != 0;
-        // SAFETY: `self.gpu.device` is live and `compile` receives NUL-terminated names.
-        unsafe {
-            let mut vertex = None;
-            self.gpu.device.CreateVertexShader(
-                &compile(b"vertex\0", b"vs_5_0\0")?,
-                None,
-                Some(&mut vertex),
-            )?;
-            let first: &'static [u8] = match (packed, self.layout) {
-                (true, _) => b"chroma_pack_y\0",
-                (false, Layout::Ayuv) => b"yuv444_ayuv\0",
-                (false, Layout::Planes444) => b"yuv444_planes\0",
-                (false, _) => b"luma\0",
-            };
-            let mut luma = None;
-            self.gpu.device.CreatePixelShader(
-                &compile(first, b"ps_5_0\0")?,
-                None,
-                Some(&mut luma),
-            )?;
-            let chroma = if self.layout.formats().2.is_some() {
-                let mut shader = None;
-                self.gpu.device.CreatePixelShader(
-                    &compile(
-                        if packed {
-                            b"chroma_pack_uv\0"
-                        } else {
-                            b"chroma\0"
-                        },
-                        b"ps_5_0\0",
-                    )?,
-                    None,
-                    Some(&mut shader),
-                )?;
-                Some(shader.context("no chroma pixel shader")?)
-            } else {
-                None
-            };
-            self.graphics = Some(GraphicsShaders {
-                vertex: vertex.context("no vertex shader")?,
-                luma: luma.context("no luma pixel shader")?,
-                chroma,
-            });
-        }
-        Ok(())
     }
     pub fn set_luminance(&mut self, luminance: [f32; 2]) {
         set_luminance_values(&mut self.values, &mut self.dirty, luminance);
@@ -476,7 +408,7 @@ impl Converter {
         // new texture.
         unsafe {
             let mut texture = None;
-            let mut desc = D3D11_TEXTURE2D_DESC {
+            let desc = D3D11_TEXTURE2D_DESC {
                 Width: self.width,
                 Height: self.layout.rows(self.height),
                 MipLevels: 1,
@@ -489,99 +421,37 @@ impl Converter {
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: (D3D11_BIND_RENDER_TARGET.0
                     | D3D11_BIND_SHADER_RESOURCE.0
-                    | if self.compute.is_some() {
-                        D3D11_BIND_UNORDERED_ACCESS.0
-                    } else {
-                        0
-                    }) as u32,
+                    | D3D11_BIND_UNORDERED_ACCESS.0) as u32,
                 ..Default::default()
             };
-            if let Err(error) = self
-                .gpu
+            self.gpu
                 .device
                 .CreateTexture2D(&desc, None, Some(&mut texture))
-            {
-                if self.compute.is_none() {
-                    return Err(error).context("GPU YUV texture allocation");
-                }
-                self.compute = None;
-                desc.BindFlags &= !(D3D11_BIND_UNORDERED_ACCESS.0 as u32);
-                self.gpu
-                    .device
-                    .CreateTexture2D(&desc, None, Some(&mut texture))
-                    .context("GPU YUV texture allocation")?;
-            }
+                .context("GPU YUV texture allocation")?;
             let texture = texture.unwrap();
-            let view = |format| -> Result<ID3D11RenderTargetView> {
+            let make_uav = |format| -> Result<ID3D11UnorderedAccessView> {
                 let mut view = None;
-                self.gpu.device.CreateRenderTargetView(
+                self.gpu.device.CreateUnorderedAccessView(
                     &texture,
-                    Some(&D3D11_RENDER_TARGET_VIEW_DESC {
+                    Some(&D3D11_UNORDERED_ACCESS_VIEW_DESC {
                         Format: format,
-                        ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
-                        Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
-                            Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
+                        ViewDimension: D3D11_UAV_DIMENSION_TEXTURE2D,
+                        Anonymous: D3D11_UNORDERED_ACCESS_VIEW_DESC_0 {
+                            Texture2D: D3D11_TEX2D_UAV { MipSlice: 0 },
                         },
                     }),
                     Some(&mut view),
                 )?;
-                Ok(view.unwrap())
+                view.context("no GPU conversion UAV")
             };
-            let luma = view(luma_view)?;
-            let chroma = chroma_view.map(view).transpose()?;
-            let unordered = if self.compute.is_some() {
-                let make_uav = |format| -> Result<ID3D11UnorderedAccessView> {
-                    let mut view = None;
-                    self.gpu.device.CreateUnorderedAccessView(
-                        &texture,
-                        Some(&D3D11_UNORDERED_ACCESS_VIEW_DESC {
-                            Format: format,
-                            ViewDimension: D3D11_UAV_DIMENSION_TEXTURE2D,
-                            Anonymous: D3D11_UNORDERED_ACCESS_VIEW_DESC_0 {
-                                Texture2D: D3D11_TEX2D_UAV { MipSlice: 0 },
-                            },
-                        }),
-                        Some(&mut view),
-                    )?;
-                    Ok(view.unwrap())
-                };
-                match self.layout {
-                    Layout::Nv12 => match (
-                        make_uav(DXGI_FORMAT_R8_UNORM),
-                        make_uav(DXGI_FORMAT_R8G8_UNORM),
-                    ) {
-                        (Ok(y), Ok(uv)) => Some((y, Some(uv))),
-                        _ => {
-                            self.compute = None;
-                            None
-                        }
-                    },
-                    Layout::P010 => match (
-                        make_uav(DXGI_FORMAT_R16_UNORM),
-                        make_uav(DXGI_FORMAT_R16G16_UNORM),
-                    ) {
-                        (Ok(y), Ok(uv)) => Some((y, Some(uv))),
-                        _ => {
-                            self.compute = None;
-                            None
-                        }
-                    },
-                    Layout::Planes444 => match make_uav(DXGI_FORMAT_R16_UINT) {
-                        Ok(planes) => Some((planes, None)),
-                        Err(_) => {
-                            self.compute = None;
-                            None
-                        }
-                    },
-                    Layout::Ayuv => None,
-                }
-            } else {
-                None
-            };
+            let unordered = (
+                make_uav(luma_view).context("GPU YUV luma UAV")?,
+                chroma_view
+                    .map(|f| make_uav(f).context("GPU YUV chroma UAV"))
+                    .transpose()?,
+            );
             self.targets.push(Target {
                 texture: Arc::new(texture),
-                luma,
-                chroma,
                 unordered,
             });
             Ok(self.targets.len() - 1)
@@ -599,10 +469,6 @@ impl Converter {
     pub fn convert(&mut self, image: &GpuImage) -> Result<Arc<ID3D11Texture2D>> {
         let index = self.target()?;
         let source = self.source_views(image)?;
-        let computes = self.compute.is_some() && self.targets[index].unordered.is_some();
-        if !computes {
-            self.ensure_graphics()?;
-        }
         let packing = self.values[11];
         let menu = self.menu.prepare(
             &self.gpu,
@@ -612,18 +478,12 @@ impl Converter {
                 (_, 1) => [2, 1],
                 _ => [2, 2],
             },
-            match (computes, packing, self.layout) {
-                (true, _, _) => &[],
-                (false, 0, Layout::Ayuv) => &[b"menu_yuv444_ayuv\0"],
-                (false, 0, Layout::Planes444) => &[b"menu_yuv444_planes\0"],
-                (false, 0, _) => &[b"menu_luma\0", b"menu_chroma\0"],
-                (false, _, _) => &[b"menu_chroma_pack_y\0", b"menu_chroma_pack_uv\0"],
+            match (self.layout, packing) {
+                (Layout::Ayuv, _) => b"yuv444_ayuv_menu_cs\0",
+                (Layout::Planes444, _) => b"yuv444_planes_menu_cs\0",
+                (_, 0) => b"yuv420_menu_cs\0",
+                _ => b"chroma_pack_menu_cs\0",
             },
-            computes.then_some(match (self.layout, packing) {
-                (Layout::Planes444, _) => &b"yuv444_planes_menu_cs\0"[..],
-                (_, 0) => &b"yuv420_menu_cs\0"[..],
-                _ => &b"chroma_pack_menu_cs\0"[..],
-            }),
         )?;
         // SAFETY: The context is held from Enter to Leave with no early return between, all bound
         // objects are on this device, and `values` is the buffer's 80 bytes.
@@ -648,75 +508,27 @@ impl Converter {
                 menu.update(context);
             }
             let target = &self.targets[index];
-            if let (Some(shader), Some((u0, u1))) = (&self.compute, &target.unordered) {
-                context.CSSetShader(shader, None);
-                context.CSSetShaderResources(0, Some(&source));
-                context.CSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
-                let uavs = [Some(u0.clone()), u1.clone()];
-                let count = if u1.is_some() { 2 } else { 1 };
-                context.CSSetUnorderedAccessViews(0, count, Some(uavs.as_ptr()), None);
-                let groups_x = self.width.div_ceil(16);
-                let groups_y = if self.layout != Layout::Planes444 && packing == 2 {
+            let (u0, u1) = &target.unordered;
+            context.CSSetShader(&self.compute, None);
+            context.CSSetShaderResources(0, Some(&source));
+            context.CSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
+            let uavs = [Some(u0.clone()), u1.clone()];
+            let count = if u1.is_some() { 2 } else { 1 };
+            context.CSSetUnorderedAccessViews(0, count, Some(uavs.as_ptr()), None);
+            let groups_x = self.width.div_ceil(16);
+            let groups_y =
+                if !matches!(self.layout, Layout::Ayuv | Layout::Planes444) && packing == 2 {
                     (self.height / 2).div_ceil(16)
                 } else {
                     self.height.div_ceil(16)
                 };
-                context.Dispatch(groups_x, groups_y, 1);
-                if let Some(menu) = &menu {
-                    menu.dispatch(context);
-                }
-                context.CSSetUnorderedAccessViews(0, count, Some([None, None].as_ptr()), None);
-                context.CSSetShaderResources(0, Some(&[None, None]));
-                context.CSSetShader(None, None);
-            } else {
-                let graphics = self
-                    .graphics
-                    .as_ref()
-                    .expect("graphics shaders ensured above");
-                context.IASetInputLayout(None);
-                context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                context.VSSetShader(&graphics.vertex, None);
-                context.PSSetShaderResources(0, Some(&source));
-                context.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
-                context.RSSetState(None);
-                context.OMSetBlendState(None, None, u32::MAX);
-                if let Some(menu) = &menu {
-                    menu.bind(context);
-                }
-                for (plane, (view, shader, divisor)) in
-                    std::iter::once((&target.luma, &graphics.luma, 1))
-                        .chain(
-                            target
-                                .chroma
-                                .as_ref()
-                                .zip(graphics.chroma.as_ref())
-                                .map(|(view, shader)| (view, shader, 2)),
-                        )
-                        .enumerate()
-                {
-                    // The stacked 4:4:4 planes are one viewport three
-                    // pictures tall.
-                    context.RSSetViewports(Some(&[D3D11_VIEWPORT {
-                        Width: (self.width / divisor) as f32,
-                        Height: (self.layout.rows(self.height) / divisor) as f32,
-                        MinDepth: 0.,
-                        MaxDepth: 1.,
-                        ..Default::default()
-                    }]));
-                    context.OMSetRenderTargets(Some(&[Some(view.clone())]), None);
-                    context.PSSetShader(shader, None);
-                    context.Draw(3, 0);
-                    if let Some(menu) = &menu {
-                        context.PSSetShader(&menu.pixel[plane], None);
-                        context.Draw(3, 0);
-                    }
-                }
-                if menu.is_some() {
-                    menu::Pass::unbind(context);
-                }
-                context.PSSetShaderResources(0, Some(&[None, None]));
-                context.OMSetRenderTargets(None, None);
+            context.Dispatch(groups_x, groups_y, 1);
+            if let Some(menu) = &menu {
+                menu.dispatch(context);
             }
+            context.CSSetUnorderedAccessViews(0, count, Some([None, None].as_ptr()), None);
+            context.CSSetShaderResources(0, Some(&[None, None]));
+            context.CSSetShader(None, None);
             context.Flush();
             lock.Leave();
         }
@@ -724,7 +536,6 @@ impl Converter {
     }
 }
 mod hdr_stats;
-mod hlg_scene;
 mod menu;
 
 #[cfg(test)]
@@ -746,7 +557,6 @@ mod pointer_mode_tests {
 mod planar;
 mod view_cache;
 pub(crate) use hdr_stats::HdrStats;
-pub(crate) use hlg_scene::HlgScene;
 pub(crate) use planar::{PlanarConverter, planar_textures};
 #[cfg(test)]
 mod tests;

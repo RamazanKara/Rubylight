@@ -125,6 +125,15 @@ def is_client_test_file(rel_path):
     )
 
 
+def is_module_header_exempt(rel_path):
+    """Tests and Cargo build.rs scripts do not require library //! or /** module headers."""
+    if rel_path.endswith('.rs'):
+        return is_rust_test_file(rel_path) or rel_path == 'build.rs' or rel_path.endswith('/build.rs')
+    if rel_path.endswith(('.java', '.kt')):
+        return is_client_test_file(rel_path)
+    return False
+
+
 def has_rust_module_header(text):
     """Return True if leading lines (past blanks, #![...] attrs, // non-doc comments) contain non-empty //!."""
     in_attr = False
@@ -893,10 +902,10 @@ def compute_baselines(root):
     for rel in files:
         text = (root / rel).read_text(encoding='utf-8', errors='replace')
 
-        if rel.endswith('.rs'):
+        if rel.endswith('.rs') and not is_module_header_exempt(rel):
             if not has_rust_module_header(text):
                 missing_rust.append(rel)
-        elif rel.endswith(('.java', '.kt')):
+        elif rel.endswith(('.java', '.kt')) and not is_module_header_exempt(rel):
             suffix = pathlib.PurePosixPath(rel).suffix
             if not has_java_kt_module_header(text, suffix):
                 missing_java_kt.append(rel)
@@ -963,10 +972,10 @@ def check_repo(root):
         text = (root / rel).read_text(encoding='utf-8', errors='replace')
 
         # 1. Module headers
-        if rel.endswith('.rs'):
+        if rel.endswith('.rs') and not is_module_header_exempt(rel):
             if rel not in missing_rust_allow and not has_rust_module_header(text):
                 violations.append((rel, 1, 'missing-module-header', 'missing //! module header'))
-        elif rel.endswith(('.java', '.kt')):
+        elif rel.endswith(('.java', '.kt')) and not is_module_header_exempt(rel):
             suffix = pathlib.PurePosixPath(rel).suffix
             if rel not in missing_java_allow and not has_java_kt_module_header(text, suffix):
                 violations.append((rel, 1, 'missing-module-header', 'missing /** module Javadoc header'))

@@ -121,9 +121,11 @@ fn slice_delivery_reads_p_frames_slice_by_slice_in_subframe_mode() -> Result<()>
     });
     let hevc = Negotiated {
         codec: 1,
+        width: 5120,
+        height: 1440,
         ..Default::default()
     };
-    let mut encoder = session_with(&hevc, ApiVersion(13, 0), "video_slice_delivery = 2\n")?;
+    let mut encoder = session_with(&hevc, ApiVersion(13, 0), "")?;
     assert!(encoder.subframe);
     let (parameters, config) = initialized();
     // Subframe readback runs only synchronously, and HEVC never splits it.
@@ -133,8 +135,8 @@ fn slice_delivery_reads_p_frames_slice_by_slice_in_subframe_mode() -> Result<()>
     assert_eq!(parameters.splitEncodeMode(), SPLIT_DISABLED);
     // SAFETY: An HEVC session fills this union member.
     let codec = unsafe { config.encodeCodecConfig.hevcConfig };
-    assert_eq!((codec.sliceMode, codec.sliceModeData), (3, 2));
-    assert_eq!(encoder.slice_offsets.len(), 120 * 68);
+    assert_eq!((codec.sliceMode, codec.sliceModeData), (3, 4));
+    assert_eq!(encoder.slice_offsets.len(), 320 * 90);
     let slot = input(&mut encoder, 17)?;
     // A keyframe waits for all of its slices and leaves whole.
     state(|d| d.partial.push_back((1, 12)));
@@ -212,11 +214,12 @@ fn slice_delivery_reads_p_frames_slice_by_slice_in_subframe_mode() -> Result<()>
 fn slice_output_that_shrinks_fails_and_a_stuck_frame_times_out() -> Result<()> {
     reset();
     state(|d| d.picture = 24);
-    let mut encoder = session_with(
-        &Negotiated::default(),
-        ApiVersion(13, 0),
-        "video_slice_delivery = 4\n",
-    )?;
+    let uhd = Negotiated {
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    let mut encoder = session_with(&uhd, ApiVersion(13, 0), "")?;
     // SAFETY: An H.264 session fills this union member.
     let codec = unsafe { initialized().1.encodeCodecConfig.h264Config };
     assert_eq!((codec.sliceMode, codec.sliceModeData), (3, 4));
@@ -246,11 +249,12 @@ fn slice_output_that_shrinks_fails_and_a_stuck_frame_times_out() -> Result<()> {
 fn a_subframe_frame_ends_at_the_drivers_completion_and_bad_offsets_hold_it() -> Result<()> {
     reset();
     state(|d| d.picture = 24);
-    let mut encoder = session_with(
-        &Negotiated::default(),
-        ApiVersion(13, 0),
-        "video_slice_delivery = 4\n",
-    )?;
+    let uhd = Negotiated {
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    let mut encoder = session_with(&uhd, ApiVersion(13, 0), "")?;
     let slot = input(&mut encoder, 17)?;
     encoder.submit(slot, None, true, Instant::now())?;
     encoder.poll()?;
@@ -297,11 +301,16 @@ fn without_subframe_readback_slice_delivery_stays_off_and_events_stay() -> Resul
         d.asynchronous = true;
         d.no_subframe = true;
     });
+    // H.264 with 1 reference enables auto slice delivery at 4K (and intra refresh is off
+    // for 1-ref H.264 under auto slicing).
     let stream = Negotiated {
+        width: 3840,
+        height: 2160,
         intra_refresh: true,
+        references: 1,
         ..Default::default()
     };
-    let encoder = session_with(&stream, ApiVersion(13, 0), "video_slice_delivery = 2\n")?;
+    let encoder = session_with(&stream, ApiVersion(13, 0), "")?;
     assert!(!encoder.subframe);
     let (parameters, config) = initialized();
     assert_eq!(parameters.enableEncodeAsync, 1);
@@ -318,7 +327,7 @@ fn without_subframe_readback_slice_delivery_stays_off_and_events_stay() -> Resul
     // With subframe readback, slice delivery takes intra refresh's place, as
     // on AMF.
     reset();
-    let encoder = session_with(&stream, ApiVersion(13, 0), "video_slice_delivery = 2\n")?;
+    let encoder = session_with(&stream, ApiVersion(13, 0), "")?;
     assert!(encoder.subframe);
     // SAFETY: An H.264 session fills this union member.
     let codec = unsafe { initialized().1.encodeCodecConfig.h264Config };
@@ -328,58 +337,41 @@ fn without_subframe_readback_slice_delivery_stays_off_and_events_stay() -> Resul
     // cannot run beside subframe readback; H.264 never splits.
     let hevc = Negotiated {
         codec: 1,
+        width: 5120,
+        height: 1440,
         ..Default::default()
     };
     reset();
     state(|d| d.engines = 2);
-    let encoder = session_with(
-        &hevc,
-        ApiVersion(13, 0),
-        "video_slice_delivery = 2\nnvenc_split_encode = forced\n",
-    )?;
+    let encoder = session_with(&hevc, ApiVersion(13, 0), "stream_preset = lowest_latency\n")?;
     assert!(!encoder.subframe);
     assert_eq!(initialized().0.splitEncodeMode(), 1);
     drop(encoder);
     // `auto` below the implicit split height never splits: slices leave.
     reset();
     state(|d| d.engines = 2);
-    let encoder = session_with(&hevc, ApiVersion(13, 0), "video_slice_delivery = 2\n")?;
+    let encoder = session_with(&hevc, ApiVersion(13, 0), "")?;
     assert!(encoder.subframe);
     assert_eq!(initialized().0.splitEncodeMode(), SPLIT_DISABLED);
     drop(encoder);
-    reset();
-    state(|d| d.engines = 2);
-    let encoder = session_with(
-        &hevc,
-        ApiVersion(13, 0),
-        "video_slice_delivery = 2\nnvenc_split_encode = disabled\n",
-    )?;
-    assert!(encoder.subframe);
-    drop(encoder);
     // API 12.1 has no `splitEncodeMode` written by the session, so the
-    // driver's default applies: slices stay off for `auto` as before, and
-    // only disabled split encoding sends them.
-    for (setting, subframe) in [("", false), ("nvenc_split_encode = disabled\n", true)] {
-        reset();
-        state(|d| d.engines = 2);
-        let encoder = session_with(
-            &hevc,
-            ApiVersion(12, 1),
-            &format!("video_slice_delivery = 2\n{setting}"),
-        )?;
-        assert_eq!(encoder.subframe, subframe, "API 12.1 {setting:?}");
-        drop(encoder);
-    }
+    // driver's default applies: slices stay off on multi-engine GPUs.
     reset();
     state(|d| d.engines = 2);
-    let encoder = session_with(
-        &Negotiated::default(),
-        ApiVersion(13, 0),
-        "video_slice_delivery = 2\n",
-    )?;
+    let encoder = session_with(&hevc, ApiVersion(12, 1), "")?;
+    assert!(!encoder.subframe, "API 12.1 multi-engine");
+    drop(encoder);
+    reset();
+    state(|d| d.engines = 2);
+    let uhd_h264 = Negotiated {
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    let encoder = session_with(&uhd_h264, ApiVersion(13, 0), "")?;
     assert!(encoder.subframe);
     drop(encoder);
-    // Off by default at this size: nothing changes.
+    // Off by default at 1080p: nothing changes.
     reset();
     state(|d| d.asynchronous = true);
     let encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;

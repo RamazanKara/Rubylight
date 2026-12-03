@@ -11,14 +11,11 @@ use anyhow::{Context, Result, bail};
 use std::{ffi::c_void, ptr};
 use windows::{
     Win32::Graphics::{
-        Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::*},
-        Direct3D11::*,
-        Dxgi::Common::*,
+        Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Direct3D11::*, Dxgi::Common::*,
     },
-    core::{Interface, PCSTR},
+    core::Interface,
 };
 
-use butterpollo_win_abi::shaders::RTX_VIDEO_HLSL as SHADER;
 type Create = unsafe extern "C" fn(*mut c_void, *mut u32) -> *mut c_void;
 type Convert = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut u32) -> *mut c_void;
 type Destroy = unsafe extern "C" fn(*mut c_void);
@@ -354,17 +351,17 @@ impl HdrPasses {
             let mut prepare = None;
             let mut resolve = None;
             device.device.CreateVertexShader(
-                &compile(b"vertex\0", b"vs_5_0\0")?,
+                bytecode(b"vertex\0", b"vs_5_0\0")?,
                 None,
                 Some(&mut vertex),
             )?;
             device.device.CreatePixelShader(
-                &compile(b"prepare\0", b"ps_5_0\0")?,
+                bytecode(b"prepare\0", b"ps_5_0\0")?,
                 None,
                 Some(&mut prepare),
             )?;
             device.device.CreatePixelShader(
-                &compile(b"resolve\0", b"ps_5_0\0")?,
+                bytecode(b"resolve\0", b"ps_5_0\0")?,
                 None,
                 Some(&mut resolve),
             )?;
@@ -633,54 +630,15 @@ fn target(
     }
 }
 
-/// `entry` of `shaders/rtx_video.hlsl` for `target`, compiled when the
-/// enhancement first meets an HDR picture.
-///
-/// # Safety
-///
-/// `entry` and `target` must be NUL-terminated.
-unsafe fn compile(entry: &'static [u8], target: &'static [u8]) -> Result<Vec<u8>> {
-    // SAFETY: `SHADER` is passed with its exact length, `entry` and `target` are NUL-terminated,
-    // and each blob is read only within GetBufferSize bytes while it is alive.
-    unsafe {
-        let mut code = None;
-        let mut errors = None;
-        let result = D3DCompile(
-            SHADER.as_ptr().cast(),
-            SHADER.len(),
-            PCSTR::null(),
-            None,
-            None,
-            PCSTR(entry.as_ptr()),
-            PCSTR(target.as_ptr()),
-            D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0,
-            &mut code,
-            Some(&mut errors),
-        );
-        if let Err(error) = result {
-            let detail = errors
-                .map(|blob| {
-                    String::from_utf8_lossy(std::slice::from_raw_parts(
-                        blob.GetBufferPointer().cast(),
-                        blob.GetBufferSize(),
-                    ))
-                    .into_owned()
-                })
-                .unwrap_or_default();
-            bail!("RTX Video shader compilation: {error}: {detail}");
-        }
-        let code = code.context("shader compiler returned no bytecode")?;
-        Ok(
-            std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize())
-                .to_vec(),
-        )
-    }
+/// Precompiled DXBC bytecode for `entry` of `shaders/rtx_video.hlsl`.
+fn bytecode(entry: &'static [u8], target: &'static [u8]) -> Result<&'static [u8]> {
+    butterpollo_win_abi::shaders::rtx_video_shader_bytecode(entry, target)
+        .context("missing precompiled RTX Video shader bytecode")
 }
 
 #[cfg(test)]
 mod tests {
-    /// The HLSL compiles for every entry the passes use, without a GPU.
+    /// Every RTX Video HDR pass ships precompiled DXBC bytecode, without a GPU.
     #[test]
     fn hdr_passes_compile() {
         let entries: [(&'static [u8], &'static [u8]); 3] = [
@@ -689,9 +647,8 @@ mod tests {
             (b"resolve\0", b"ps_5_0\0"),
         ];
         for (entry, target) in entries {
-            // SAFETY: both names are NUL-terminated.
-            let code = unsafe { super::compile(entry, target) };
-            assert!(!code.unwrap().is_empty());
+            let code = super::bytecode(entry, target).unwrap();
+            assert!(code.starts_with(b"DXBC"));
         }
     }
 }

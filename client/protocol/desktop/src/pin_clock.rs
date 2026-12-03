@@ -1,14 +1,14 @@
 //! OS boot/monotonic clocks and `nightjar_core::pin_lock` registration for `nightjar-desktop`.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use nightjar_core::pin_lock::{Clock, PinStore, RingPinCrypto};
+use nightjar_desktop_config::pin_lock::PinStoreBackend;
 
-/// Registers the real `nightjar_core::pin_lock::PinStore` backend with `nightjar-desktop-ui::pin_ui`.
-pub fn register() {
-    nightjar_desktop_ui::pin_ui::register_backend(|dir| {
-        Arc::new(PinStore::new(dir, Arc::new(SystemClock), Arc::new(RingPinCrypto)))
-    });
+/// Opens the real `nightjar_core::pin_lock::PinStore` backend wired into `PlatformHooks`.
+pub fn open_store(dir: &Path) -> Arc<dyn PinStoreBackend> {
+    Arc::new(PinStore::new(dir, Arc::new(SystemClock), Arc::new(RingPinCrypto)))
 }
 
 /// How far two estimates of the boot time may lie apart and still be the same start (Windows,
@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn register_wires_pin_lock_open_to_real_pbkdf2_pin_store() {
-        register();
+        crate::startup::register_hooks();
         let dir = std::env::temp_dir().join(format!("nightjar-pin-clock-real-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         {

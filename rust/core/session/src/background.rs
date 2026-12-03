@@ -23,13 +23,11 @@ pub const APP_KEY: &str = "background-stream";
 pub const LAYOUT: &str = "extended_isolated";
 /// What a background stream fixes, whatever the host, device or app chose:
 /// the device's keyboard, mouse, touch and pen would type and click into the
-/// PC's focused window, system audio would carry everything the PC plays,
-/// and Playnite's launch focus would pull the game in front of the PC user.
-pub const FORCED: [(&str, &str); 4] = [
+/// PC's focused window, and system audio would carry everything the PC plays.
+pub const FORCED: [(&str, &str); 3] = [
     ("keyboard", "false"),
     ("mouse", "false"),
     ("audio_capture_mode", "game"),
-    ("playnite_focus_attempts", "0"),
 ];
 /// SDL (and so many ports and indie games) ignores controllers while its
 /// window is unfocused unless this hint is set; it reads hints from the
@@ -192,7 +190,10 @@ mod tests {
         assert!(!config.boolean("mouse", true));
         assert!(config.boolean("controller", true));
         assert_eq!(config.get("audio_capture_mode", "system"), "game");
-        assert_eq!(config.integer("playnite_focus_attempts", 3), 0);
+        assert_eq!(
+            crate::playnite::Settings::from_config(&config).focus_attempts,
+            0
+        );
         let policy = butterpollo_input_policy::input_policy::Policy::resolve(&config).unwrap();
         assert!(!policy.allows(&butterpollo_input_policy::input::Input::Text("a".into())));
         assert!(!policy.allows(&butterpollo_input_policy::input::Input::Relative { x: 1, y: 1 }));

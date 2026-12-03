@@ -45,18 +45,9 @@ use std::{
 const REFRESH: Duration = Duration::from_secs(1);
 
 /// Why `role`'s session cannot show the menu, or `None` when it can.
-/// `direct` is `wgc_direct_encoder_input`: the read-back encode path uploads
-/// the picture itself and composites no overlay.
-pub(crate) fn refusal(role: Role, direct: bool, size: [u32; 2]) -> Option<String> {
+pub(crate) fn refusal(role: Role, size: [u32; 2]) -> Option<String> {
     if role == Role::InputOnly {
         return Some("couch menu: an input-only session has no picture to draw it on".into());
-    }
-    if !direct {
-        return Some(
-            "couch menu: the read-back encode path does not draw it; turn \
-             wgc_direct_encoder_input back on"
-                .into(),
-        );
     }
     Layout::for_stream(size[0], size[1])
         .err()
@@ -70,7 +61,6 @@ pub struct PeerMenu {
     shared: Option<Arc<menu::Shared>>,
     /// `None` when the session cannot have the menu or it is off.
     filter: Option<Filter>,
-    direct: bool,
     size: [u32; 2],
 }
 
@@ -90,8 +80,7 @@ impl PeerMenu {
             {
                 self.size = size;
                 filter.resize(size[0], size[1]);
-                s.couch_menu
-                    .refuse(refusal(s.launch.role, self.direct, size));
+                s.couch_menu.refuse(refusal(s.launch.role, size));
             }
             return false;
         }
@@ -103,7 +92,7 @@ impl PeerMenu {
         // What the stream allows is read here once; `request` and the
         // filter follow the stored refusal, not later edits.
         let reason = if s.launch.role == Role::InputOnly {
-            refusal(s.launch.role, true, size)
+            refusal(s.launch.role, size)
         } else {
             match config() {
                 Err(error) => {
@@ -116,14 +105,13 @@ impl PeerMenu {
                         .into(),
                 ),
                 Ok(c) => {
-                    self.direct = c.boolean("wgc_direct_encoder_input", true);
                     self.filter = Some(Filter::new(
                         s.couch_menu.clone(),
                         OpenWith::from_config(&c),
                         size[0],
                         size[1],
                     ));
-                    refusal(s.launch.role, self.direct, size)
+                    refusal(s.launch.role, size)
                 }
             }
         };

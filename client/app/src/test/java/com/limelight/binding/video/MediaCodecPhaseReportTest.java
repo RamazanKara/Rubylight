@@ -71,12 +71,6 @@ public class MediaCodecPhaseReportTest {
             ReflectionHelpers.setField(renderer, "outputHasArrSupport", true);
             report(renderer, VSYNC_NS + 5_000_000L);
             assertTrue("adaptive refresh has no fixed latch", SlackBridge.slacks.isEmpty());
-            // Fixed timing on adaptive screens: with VRR off the ARR screen is timed as fixed and reports.
-            PreferenceConfiguration config = ReflectionHelpers.getField(renderer, "prefs");
-            config.arrFixedTiming = true;
-            report(renderer, VSYNC_NS + 5_000_000L);
-            assertEquals("fixed timing reports on an ARR screen", 1, SlackBridge.slacks.size());
-            config.arrFixedTiming = false;
             SlackBridge.slacks.clear();
             SlackBridge.intervals.clear();
             ReflectionHelpers.setField(renderer, "outputHasArrSupport", false);
@@ -158,15 +152,11 @@ public class MediaCodecPhaseReportTest {
             ReflectionHelpers.setField(renderer, "vsyncIntervalNs", 8_333_333L);
             ReflectionHelpers.setField(renderer, "outputHasArrSupport", false);
             assertEquals("VRR off: 60 fps on 120 Hz holds 2 refreshes", 2, heldRefreshes(renderer));
-            // VRR Fastest (Real VRR off) on a phone without ARR: the row is hidden, nothing holds.
             prefs.vrr = true;
-            prefs.realVrr = false;
-            assertEquals(1, heldRefreshes(renderer));
+            assertEquals("VRR on: nothing holds", 1, heldRefreshes(renderer));
             prefs.vrr = false;
             ReflectionHelpers.setField(renderer, "outputHasArrSupport", true);
             assertEquals("ARR refreshes when a frame comes", 1, heldRefreshes(renderer));
-            prefs.arrFixedTiming = true;
-            assertEquals("ARR timed as a fixed refresh", 2, heldRefreshes(renderer));
             prefs.vrr = true;
             assertEquals("and VRR chosen", 1, heldRefreshes(renderer));
         }
@@ -363,10 +353,9 @@ public class MediaCodecPhaseReportTest {
         prefs.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
         prefs.upscalingMode = UpscalingPolicy.Mode.OFF;
         prefs.framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
-        prefs.hostFrameTimes = hostFrameTimes;
         MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity, prefs, null, 0, false, false, "",
                 null, activity.getWindowManager().getDefaultDisplay());
-        // The stream setup copies the preference.
+        // The stream setup copies VRR into hostFrameTimes.
         ReflectionHelpers.setField(renderer, "hostFrameTimes", hostFrameTimes);
         // The stream setup reads whether the host takes the phase lock; reports are skipped without it.
         ReflectionHelpers.setField(renderer, "hostPhaseLock", true);

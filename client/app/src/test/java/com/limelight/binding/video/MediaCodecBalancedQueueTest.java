@@ -56,7 +56,6 @@ public class MediaCodecBalancedQueueTest {
         try (Fixture fixture = new Fixture(1, new IntRing())) {
             fixture.renderer.setStreamFrameRateMilliHz(120_000);
             ReflectionHelpers.setField(fixture.renderer, "hostPhaseLock", true);
-            fixture.dropLateFrames();
             fixture.state.allowDiscard.countDown();
             fixture.seed(OLD);
             fixture.start();
@@ -76,7 +75,6 @@ public class MediaCodecBalancedQueueTest {
         try (Fixture fixture = new Fixture(2, new IntRing())) {
             fixture.renderer.setStreamFrameRateMilliHz(120_000);
             ReflectionHelpers.setField(fixture.renderer, "hostPhaseLock", false);
-            fixture.dropLateFrames();
             fixture.state.allowDiscard.countDown();
             fixture.seed(OLD);
             fixture.start();
@@ -92,9 +90,8 @@ public class MediaCodecBalancedQueueTest {
 
     @Test public void fullQueueDecisionCannotBecomeStaleAfterTheConsumerRemovesAFrame() throws Exception {
         SizeBarrierQueue queue = new SizeBarrierQueue();
-        try (Fixture fixture = new Fixture(2, queue)) {
+        try (Fixture fixture = new Fixture(1, queue)) {
             fixture.seed(OLD);
-            fixture.seed(SECOND);
             fixture.start();
             assertTrue("Producer did not inspect the full queue", queue.sizeRead.await(5, TimeUnit.SECONDS));
             try {
@@ -104,32 +101,29 @@ public class MediaCodecBalancedQueueTest {
             }
             assertTrue(fixture.state.discardEntered.await(5, TimeUnit.SECONDS));
 
-            // The producer entered its atomic replacement first: it evicts OLD, then the
-            // consumer gets SECOND and NEW remains. A stale size check instead consumes OLD
-            // and needlessly evicts SECOND, even though the consumer already freed a slot.
+            // The producer entered its atomic replacement while holding the queue monitor: it evicts OLD
+            // and installs NEW, so the consumer gets NEW.
             assertEquals(Collections.singletonList(OLD), fixture.state.dropped);
-            assertEquals(Collections.singletonList(SECOND), fixture.state.rendered);
-            assertEquals(Collections.singletonList(NEW), fixture.queue.toList());
+            assertEquals(Collections.singletonList(NEW), fixture.state.rendered);
+            assertTrue(fixture.queue.isEmpty());
         } finally {
             queue.consumerFinished.countDown();
         }
     }
 
-    @Test public void consumerThatFreesASlotBeforeEnqueuePreservesBothRemainingFrames() throws Exception {
-        try (Fixture fixture = new Fixture(2, new IntRing())) {
+    @Test public void consumerThatFreesTheSlotBeforeEnqueuePreservesTheNextFrame() throws Exception {
+        try (Fixture fixture = new Fixture(1, new IntRing())) {
             fixture.seed(OLD);
-            fixture.seed(SECOND);
             fixture.frame(0);
             fixture.start();
             fixture.join();
             assertTrue(fixture.state.dropped.isEmpty());
-            assertEquals(Arrays.asList(SECOND, NEW), fixture.queue.toList());
+            assertEquals(Collections.singletonList(NEW), fixture.queue.toList());
 
             // The fake decoder stopped after its single output; resume just the frame callbacks.
             ReflectionHelpers.setField(fixture.renderer, "stopping", false);
             fixture.frame(1);
-            fixture.frame(2);
-            assertEquals(Arrays.asList(OLD, SECOND, NEW), fixture.state.rendered);
+            assertEquals(Arrays.asList(OLD, NEW), fixture.state.rendered);
             assertTrue(fixture.queue.isEmpty());
         }
     }
@@ -182,7 +176,6 @@ public class MediaCodecBalancedQueueTest {
             // An ARR screen with VRR off still plans refresh slots; it sends no phase reports,
             // which would need the native bridge here.
             ReflectionHelpers.setField(fixture.renderer, "outputHasArrSupport", true);
-            fixture.dropLateFrames();
             fixture.state.outputs = new int[] {20, 21};
             fixture.state.anchorVsyncOnFirstOutput = true;
             fixture.renderer.testClockNs = fixture.firstVsync;
@@ -215,7 +208,6 @@ public class MediaCodecBalancedQueueTest {
             // An ARR screen with VRR off still plans refresh slots; it sends no phase reports,
             // which would need the native bridge here.
             ReflectionHelpers.setField(fixture.renderer, "outputHasArrSupport", true);
-            fixture.dropLateFrames();
             fixture.state.outputs = new int[] {20, 21, 22};
             fixture.state.anchorVsyncOnFirstOutput = true;
             fixture.renderer.testClockNs = fixture.firstVsync;
@@ -286,7 +278,7 @@ public class MediaCodecBalancedQueueTest {
 
         @Override int size() {
             int size = super.size();
-            if (!observed && size == 2) {
+            if (!observed && size == 1) {
                 observed = true;
                 sizeRead.countDown();
                 if (!Thread.holdsLock(this)) await(consumerFinished);
@@ -337,12 +329,6 @@ public class MediaCodecBalancedQueueTest {
             QueuedCodec.state = state;
             codec = MediaCodec.createDecoderByType("video/hevc");
             ReflectionHelpers.setField(renderer, "videoDecoder", codec);
-        }
-
-        /** The setting's default; the fixture's queue tests run with it off for their capacity. */
-        void dropLateFrames() {
-            PreferenceConfiguration prefs = ReflectionHelpers.getField(renderer, "prefs");
-            prefs.dropLateFrames = true;
         }
 
         void seed(int index) {

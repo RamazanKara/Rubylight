@@ -498,14 +498,6 @@ final class GameTouchInput {
                 game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), game.recoveryAppUuid, game.recoveryAppId));
     }
 
-    void mouseMove(int deltaX, int deltaY) {
-        mouseInput.mouseMove(deltaX, deltaY);
-    }
-
-    void mouseButtonEvent(int buttonId, boolean down) {
-        mouseInput.mouseButtonEvent(buttonId, down);
-    }
-
     void sendCustomMouse(int button, boolean down) {
         mouseInput.sendCustomMouse(button, down);
     }

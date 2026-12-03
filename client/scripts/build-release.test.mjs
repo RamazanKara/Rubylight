@@ -14,13 +14,12 @@ function releaseBuild(environment = {}) {
     writeFileSync(join(directory, 'gradlew'), `#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$*" >> invocations
-if [[ "$*" == *lintNonRootRelease* ]]; then
+if [[ "$*" == *lintRelease* ]]; then
     exit "$VALIDATION_EXIT"
 fi
-mkdir -p app/build/outputs/apk/nonRoot/release app/build/outputs/apk/root/release app/build/outputs/bundle/nonRootRelease
-printf apk > app/build/outputs/apk/nonRoot/release/app-nonRoot-release.apk
-printf root-apk > app/build/outputs/apk/root/release/app-root-release.apk
-printf bundle > app/build/outputs/bundle/nonRootRelease/app-nonRoot-release.aab
+mkdir -p app/build/outputs/apk/release app/build/outputs/bundle/release
+printf apk > app/build/outputs/apk/release/app-release.apk
+printf bundle > app/build/outputs/bundle/release/app-release.aab
 `);
     const result = spawnSync('bash', [join(directory, 'scripts/build-release.sh')], {
       cwd: tmpdir(), encoding: 'utf8', env: { ...process.env, VALIDATION_EXIT: '0', ...environment },
@@ -35,13 +34,11 @@ test('release helper validates before building a universal APK and bundle', () =
   const result = releaseBuild();
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.invocations.length, 2);
-  assert.match(result.invocations[0], /:app:lintNonRootRelease/);
-  assert.match(result.invocations[0], /:app:lintRootRelease/);
-  assert.match(result.invocations[0], /:app:testNonRootDebugUnitTest/);
-  assert.match(result.invocations[0], /:app:testRootDebugUnitTest/);
-  assert.match(result.invocations[1], /:app:assembleNonRootRelease :app:assembleRootRelease :app:bundleNonRootRelease/);
+  assert.match(result.invocations[0], /:app:lintRelease/);
+  assert.match(result.invocations[0], /:app:testDebugUnitTest/);
+  assert.match(result.invocations[1], /:app:assembleRelease :app:bundleRelease/);
   assert.doesNotMatch(result.invocations.join('\n'), /abiFilters/);
-  assert.equal(result.stdout.match(/^[a-f0-9]{64} [ *]app\//gm)?.length, 3, result.stdout);
+  assert.equal(result.stdout.match(/^[a-f0-9]{64} [ *]app\//gm)?.length, 2, result.stdout);
 });
 
 test('release helper stops before packaging or printing hashes when validation fails', () => {
@@ -54,9 +51,9 @@ test('release helper stops before packaging or printing hashes when validation f
 test('PowerShell helper retains the same universal build and validation gates', () => {
   const script = readFileSync(new URL('./build-release.ps1', import.meta.url), 'utf8');
   assert.doesNotMatch(script, /abiFilters/);
-  assert.match(script, /:app:lintNonRootRelease :app:lintRootRelease :app:testNonRootDebugUnitTest :app:testRootDebugUnitTest/);
-  assert.match(script, /:app:assembleNonRootRelease :app:assembleRootRelease :app:bundleNonRootRelease/);
-  assert.ok(script.indexOf("throw 'Release validation failed'") < script.indexOf(':app:assembleNonRootRelease'));
+  assert.match(script, /:app:lintRelease :app:testDebugUnitTest/);
+  assert.match(script, /:app:assembleRelease :app:bundleRelease/);
+  assert.ok(script.indexOf("throw 'Release validation failed'") < script.indexOf(':app:assembleRelease'));
 });
 
 test('installer settings cleanup waits for deletion and still rejects wrong files', (t) => {

@@ -138,8 +138,7 @@ final class AppViewMenu {
      * PC, and never replaces a game that runs.
      */
     private void addSmallStreamInputOnlyAction(ActionSheet sheet, AppView.AppObject app) {
-        if (app.app.getControl() != NvApp.Control.NONE ||
-                !NightjarPolicyJni.inputOnlyKeepsRunningGame(view.hostRunningGame, app.isRunning)) {
+        if (app.app.getControl() != NvApp.Control.NONE || (view.hostRunningGame && !app.isRunning)) {
             return;
         }
         boolean hostListsInputOnly = false;
@@ -162,8 +161,8 @@ final class AppViewMenu {
         com.google.android.material.button.MaterialButton action = sheet.addAction(R.drawable.ic_input_only,
                 view.getString(R.string.input_only_start), blocker != 0 ? view.getString(blocker) :
                         view.getString(R.string.input_only_small_stream_note,
-                                NightjarPolicyJni.inputOnlyEstimatedKbps() / 1000f,
-                                NightjarPolicyJni.inputOnlyEstimatedMegabytesPerHour()));
+                                NightjarPolicyJni.INPUT_ONLY_ESTIMATED_KBPS / 1000f,
+                                NightjarPolicyJni.INPUT_ONLY_ESTIMATED_MB_PER_HOUR));
         action.setEnabled(blocker == 0);
         action.setOnClickListener(v -> {
             sheet.dismiss();

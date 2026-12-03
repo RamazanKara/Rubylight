@@ -82,15 +82,15 @@ final class LaunchTrace {
     }
 
     static boolean keepsRunningGame(boolean hostRunningGame, boolean thisGameRunning) {
-        return NightjarPolicyJni.inputOnlyKeepsRunningGame(hostRunningGame, thisGameRunning);
+        return !hostRunningGame || thisGameRunning;
     }
 
     static int estimatedKbps() {
-        return NightjarPolicyJni.inputOnlyEstimatedKbps();
+        return NightjarPolicyJni.INPUT_ONLY_ESTIMATED_KBPS;
     }
 
     static int estimatedMegabytesPerHour() {
-        return NightjarPolicyJni.inputOnlyEstimatedMegabytesPerHour();
+        return NightjarPolicyJni.INPUT_ONLY_ESTIMATED_MB_PER_HOUR;
     }
 
     private static NvApp.Role role(String role) {

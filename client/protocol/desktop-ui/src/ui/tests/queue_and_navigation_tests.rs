@@ -476,7 +476,7 @@ fn settings_show_a_sections_main_rows_then_a_counted_fold() {
     for screen in [Screen::Settings, Screen::HostSettings(id)] {
         f.l.go(screen);
         for section in SETTINGS_SECTIONS {
-            if screen != Screen::Settings && (section == "App" || section == "Recommended") { continue; }
+            if screen != Screen::Settings && (section == "App" || section == "Recommended" || section == "Advanced") { continue; }
             f.l.settings_view.section = section;
             f.l.settings_view.more = [false; crate::ui::settings::SECTION_COUNT];
             f.settle();

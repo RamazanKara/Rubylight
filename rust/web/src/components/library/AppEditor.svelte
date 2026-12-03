@@ -109,7 +109,6 @@
       video:
         (['prefer-10bit-sdr', 'native-pen-touch'] as const).filter((key) => draft.tristate(key) !== '').length +
         (['frame-generation-mode', 'gamepad'] as const).filter((key) => draft.text(key).trim() !== '').length +
-        (draft.number('absolute-left-release-delay') !== undefined ? 1 : 0) +
         (draft.flag('gen1-framegen-fix') ? 1 : 0) +
         extraOverrides,
       couch:

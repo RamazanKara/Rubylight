@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Recupero coda display</string>
-    <string name="summary_display_queue_recovery">Scarta un fotogramma quando il display accumula un refresh extra di latenza per mantenere risposta immediata. Disattiva se qualche salto ti disturba.</string>
-</resources>

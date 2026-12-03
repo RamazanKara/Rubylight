@@ -95,23 +95,56 @@ pub struct PinLock {
     notice: Option<&'static str>,
 }
 
-type StoreFactory = fn(&Path) -> Arc<dyn PinStoreBackend>;
+/// Read-only disabled PIN store used if an embedding does not register a crypto-backed store.
+#[cfg(not(any(test, feature = "demo-library", feature = "test-support")))]
+struct DisabledPinStore(std::path::PathBuf);
 
-static PIN_BACKEND: std::sync::OnceLock<StoreFactory> = std::sync::OnceLock::new();
-
-/// Registers the real `nightjar_core::pin_lock::PinStore` backend from `nightjar-desktop::pin_clock`.
-pub fn register_backend(factory: StoreFactory) {
-    let _ = PIN_BACKEND.set(factory);
+#[cfg(not(any(test, feature = "demo-library", feature = "test-support")))]
+impl PinStoreBackend for DisabledPinStore {
+    fn path(&self) -> &Path { &self.0 }
+    fn problem(&self) -> Option<Problem> { None }
+    fn has_pin(&self) -> bool { false }
+    fn view(&self) -> crate::pin_lock::View {
+        crate::pin_lock::View {
+            has_pin: false,
+            mode: Mode::Off,
+            pcs: Vec::new(),
+            grace_minutes: crate::pin_lock::DEFAULT_GRACE_MINUTES,
+        }
+    }
+    fn pin_length(&self) -> usize { 0 }
+    fn mode(&self) -> Mode { Mode::Off }
+    fn set_mode(&self, _mode: Mode) {}
+    fn set_pcs(&self, _pcs: Vec<String>) {}
+    fn grace_minutes(&self) -> u32 { crate::pin_lock::DEFAULT_GRACE_MINUTES }
+    fn set_grace_minutes(&self, _minutes: u32) {}
+    fn set_pin(&self, _pin: &[u8]) -> Result<(), String> {
+        Err("PIN lock backend is not available on this platform".into())
+    }
+    fn remove_pin(&self) {}
+    fn locked_for_ms(&self) -> i64 { 0 }
+    fn try_pin(&self, _pin: &[u8]) -> Outcome { Outcome::Unavailable }
+    fn set_active(&self, _elapsed: i64, _boot: i64) {}
+    fn active_at(&self) -> i64 { 0 }
+    fn active_boot(&self) -> i64 { 0 }
+    fn is_this_boot(&self, _stored: i64) -> bool { false }
+    fn hand_over(&self) -> Result<Option<String>, String> { Ok(None) }
+    fn end_hand_over(&self) {}
+    fn handed_over(&self, _token: &str) -> bool { false }
+    fn elapsed(&self) -> i64 { 0 }
+    fn boot(&self) -> i64 { 0 }
+    fn flush(&self) {}
 }
 
-/// Opens a PIN store via the registered backend, or falls back to an in-memory stub for UI tests.
+/// Opens a PIN store via [`crate::platform_hooks::PlatformHooks::pin_store`], falling back to
+/// `StubPinStore` in tests/demos or a non-panicking disabled store otherwise.
 pub fn open_store(dir: &Path) -> Arc<dyn PinStoreBackend> {
-    match PIN_BACKEND.get() {
+    match crate::platform_hooks::hooks().pin_store {
         Some(factory) => factory(dir),
         #[cfg(any(test, feature = "demo-library", feature = "test-support"))]
         None => Arc::new(crate::pin_lock::StubPinStore::new(dir)),
         #[cfg(not(any(test, feature = "demo-library", feature = "test-support")))]
-        None => panic!("PIN backend not registered; call nightjar_desktop_ui::pin_ui::register_backend first"),
+        None => Arc::new(DisabledPinStore(dir.join(crate::pin_lock::FILE))),
     }
 }
 

@@ -31,6 +31,13 @@ pub struct SharedFolder {
     pub access: FolderAccess,
 }
 
+impl SharedFolder {
+    /// Whether this device may upload into the folder.
+    pub fn writable(&self) -> bool {
+        self.access == FolderAccess::Write
+    }
+}
+
 /// What a grant allows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

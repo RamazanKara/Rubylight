@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">Decoder-Warteschlangenlimit</string>
-    <string name="summary_decode_queue_frames">Maximale gepufferte Bilder vor dem Verwerfen bei langsamem Decodieren. Niedrigere Werte verhindern wachsende Verzögerung auf langsamen Geräten; wird von direkten Hardware-Decodern ignoriert.</string>
-    <string name="decode_queue_frames_3">3 Frames</string>
-    <string name="decode_queue_frames_5">5 Frames</string>
-    <string name="decode_queue_frames_8">8 Frames</string>
-    <string name="decode_queue_frames_15">15 Frames</string>
-</resources>

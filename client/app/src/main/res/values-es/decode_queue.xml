@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">Límite de cola del decodificador</string>
-    <string name="summary_decode_queue_frames">Máximo de fotogramas en búfer antes de descartar si la decodificación se atrasa. Valores bajos evitan latencia acumulada en dispositivos lentos; los decodificadores por hardware directos lo ignoran.</string>
-    <string name="decode_queue_frames_3">3 fotogramas</string>
-    <string name="decode_queue_frames_5">5 fotogramas</string>
-    <string name="decode_queue_frames_8">8 fotogramas</string>
-    <string name="decode_queue_frames_15">15 fotogramas</string>
-</resources>

@@ -33,7 +33,7 @@ AVD set to `adb shell wm size 1920x1080` and `adb shell wm density 240` (reset b
 1. Create the Play developer account and the app entry (paid, no ads, no in-app purchases; trader status in the EU).
 2. Create the upload key once and keep it safe (see [release signing](../docs/building.md#release-signing)),
    then build with `keystore.properties` or the `BP_KEYSTORE*` variables. Enroll in Play App Signing.
-3. Upload `app-nonRoot-release.aab` with `mapping.txt` and native debug symbols from the same build.
+3. Upload `app-release.aab` with `mapping.txt` and native debug symbols from the same build.
 4. Fill in Data safety and the content rating questionnaire from the draft. The draft's open point
    is the two public network checks (external address lookup and the connection test after a failed
    connection); both send only the device's public IP address and protocol traffic.

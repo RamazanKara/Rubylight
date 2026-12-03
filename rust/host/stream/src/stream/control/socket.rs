@@ -31,7 +31,7 @@ impl ControlLoopConfig {
         Self {
             version,
             ping_timeout: crate::network::ping_timeout(&c),
-            client_roaming: c.client_roaming(),
+            client_roaming: true,
         }
     }
 
@@ -47,7 +47,7 @@ impl ControlLoopConfig {
         };
         self.version = version;
         self.ping_timeout = crate::network::ping_timeout(&c);
-        self.client_roaming = c.client_roaming();
+        self.client_roaming = true;
         true
     }
 
@@ -59,10 +59,8 @@ impl ControlLoopConfig {
         };
         self.version = h.config_version.load(Ordering::Acquire);
         let ping_timeout = crate::network::ping_timeout(&c);
-        let client_roaming = c.client_roaming();
-        let changed = ping_timeout != self.ping_timeout || client_roaming != self.client_roaming;
+        let changed = ping_timeout != self.ping_timeout;
         self.ping_timeout = ping_timeout;
-        self.client_roaming = client_roaming;
         changed
     }
 }

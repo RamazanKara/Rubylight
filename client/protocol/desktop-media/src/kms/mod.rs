@@ -156,9 +156,8 @@ pub fn without_gpu(settings: &mut crate::config::Settings, planes: impl Fn(&crat
         settings.upscaling = Upscaling::Bilinear;
         off.push("upscaling");
     }
-    if settings.prefer_yuv444 || settings.experimental_packed_444 {
+    if settings.prefer_yuv444 {
         settings.prefer_yuv444 = false;
-        settings.experimental_packed_444 = false;
         off.push("4:4:4");
     }
     if settings.sdr_10bit && !planes(settings) {

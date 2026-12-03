@@ -225,25 +225,6 @@ fn pyrowave_framing_presence_and_feature_bit_match_vrr_clients() {
     );
 }
 #[test]
-fn ltr_recovery_comes_from_the_launch_query_and_only_for_a_one() {
-    let launch = |value: Option<&str>| {
-        let mut n = Negotiated::from_sdp(b"a=x-nv-vqos[0].bitStreamFormat:1\n").unwrap();
-        let options = value
-            .map(|value| BTreeMap::from([("rlLtrRecovery".to_string(), value.to_string())]))
-            .unwrap_or_default();
-        n.apply_launch_options(&options);
-        n.ltr_recovery
-    };
-    assert!(!Negotiated::default().ltr_recovery);
-    assert!(launch(Some("1")));
-    for value in [None, Some("0"), Some("true"), Some("")] {
-        assert!(!launch(value), "{value:?}");
-    }
-    // An SDP line does not ask for it.
-    let sdp = Negotiated::from_sdp(b"a=rlLtrRecovery:1\na=x-rl-video[0].ltrRecovery:1\n");
-    assert!(!sdp.unwrap().ltr_recovery);
-}
-#[test]
 fn the_client_wireless_hint_is_on_only_for_a_one() {
     let wireless = |sdp: &[u8]| Negotiated::from_sdp(sdp).unwrap().client_wireless;
     assert!(!Negotiated::default().client_wireless);

@@ -160,11 +160,10 @@ class ScaffoldTests(unittest.TestCase):
             ('basics_core', 'bool', True, 'general'),
         )
         self.assertEqual(entry['control'], {'kind': 'toggle'})
-        self.assertEqual(entry['console']['control'], 'bool')
+        self.assertNotIn('console', entry)
         self.assertEqual(entry['rust_accessor']['kind'], 'bool')
-        self.assertIn('Insert "fast_resume" in [console] global_order next to', out)
         self.assertIn('[[docs.sections]] entry "### This PC"', out)
-        self.assertIn('catalog_parity.rs: settings (toml_keys), GLOBAL console rows\n', out)
+        self.assertIn('catalog_parity.rs: settings (toml_keys)\n', out)
         self.assertIn('python tools/generated_docs.py', out)
         self.assertIn('python tools/i18n.py apply <spec.json>', out)
         self.assertNotIn('[rust]', out)
@@ -182,7 +181,6 @@ class ScaffoldTests(unittest.TestCase):
         entry = parse_entry(out)
         self.assertEqual((entry['type'], entry['default']), ('enum', 'auto'))
         self.assertEqual([o['value'] for o in entry['control']['options']], ['auto', 'wgc', 'dd'])
-        self.assertEqual(entry['console']['choices'], ['auto', 'wgc', 'dd'])
         self.assertEqual(entry['category'], 'frame-limiting')
         note = self.root / 'rust/release/notes.d/capture_mode.md'
         self.assertTrue(note.is_file())
@@ -200,7 +198,6 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(entry['settings_30_default'], 'false')
         self.assertTrue(entry['settings_30'] and entry['override_allowed'] and entry['restart'])
         self.assertNotIn('console', entry)
-        self.assertNotIn('global_order', out)
         for order in ('settings_30_order', 'override_order', 'restart_order'):
             self.assertIn(f'Add "ext_flag" to [rust] {order}', out)
         self.assertIn('catalog_parity.rs: settings (toml_keys), overrides, restarts, SETTINGS_30\n', out)
@@ -211,25 +208,14 @@ class ScaffoldTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             run_cli(['setting', 'x', '--type', 'bool', '--default', 'true', '--label', 'X', '--description', 'Y'])
 
-        # Encoder console groups follow the vendor
-        for vendor, group in (('amd', 'AMD encoding'), ('nvidia', 'NVIDIA encoding')):
-            rendered, _ = scaffold.generate_setting_stub(
-                'x', 'bool', 'true', 'X', 'Y', group='G', category='encoders', vendor=vendor,
-            )
-            self.assertEqual(parse_entry(rendered)['console']['group'], group)
-            self.assertIn(f'other "{group}" keys', rendered)
-
         # Validation failures (including invalid CategoryId like schema filenames 'basics'/'extensions')
         with self.assertRaises(ValueError):
             scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', category='basics')
         with self.assertRaises(ValueError):
             scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', category='extensions')
-        # Every extensions row is a 3.0 setting, and a 3.0 setting has no console group to pick.
+        # Every extensions row is a 3.0 setting.
         with self.assertRaises(ValueError):
             scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', extension=True)
-        with self.assertRaises(ValueError):
-            scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', category='encoders',
-                                           vendor='amd', settings_30=True)
         rendered, _ = scaffold.generate_setting_stub('x', 'bool', 'true', 'X', 'Y', group='G', settings_30=True)
         self.assertIn('pending = true', rendered)
         self.assertIn('pending.length', rendered)
@@ -281,7 +267,6 @@ class ScaffoldTests(unittest.TestCase):
         parts = {s.get('part') for s in existing}
         types = {s['type'] for s in existing}
         accessors = {s['rust_accessor']['kind'] for s in existing if 'rust_accessor' in s}
-        controls = {s['console']['control'] for s in existing if 'console' in s}
         cases = (
             ('bool', 'true', {}),
             ('int', '5', {'min_val': 1, 'max_val': 10}),
@@ -297,7 +282,6 @@ class ScaffoldTests(unittest.TestCase):
                 )[0])
                 self.assertIn(entry['part'], parts)
                 self.assertIn(entry['type'], types)
-                self.assertIn(entry['console']['control'], controls)
                 accessor = entry.get('rust_accessor')
                 if accessor:
                     self.assertIn(accessor['kind'], accessors)
@@ -314,10 +298,6 @@ class ScaffoldTests(unittest.TestCase):
                 cat['_by_key']['demo_flag'] = entry
                 cat['rust']['override_order'].append('demo_flag')
                 cat['rust']['restart_order'].append('demo_flag')
-                order = cat['console']['global_order']
-                group = entry['console']['group']
-                last = max(i for i, k in enumerate(order) if cat['_by_key'][k]['console']['group'] == group)
-                order.insert(last + 1, 'demo_flag')
                 next(s for s in cat['docs']['sections'] if s['heading'] == '### Picture')['keys'].append('demo_flag')
                 rendered = {}
                 for doc in generated_docs.DOCS:
@@ -325,9 +305,10 @@ class ScaffoldTests(unittest.TestCase):
                         path = ROOT / doc.path
                         current = path.read_text(encoding='utf-8') if path.exists() else None
                         rendered[doc.path] = doc.render(cat, current)
-                for path in ('rust/core/config/src/config/catalog_gen.rs' if accessor else
-                             'rust/core/config/src/config/console_global_gen.rs',
-                             'rust/web/src/lib/schema/video_stream.gen.ts', 'docs/configuration.md'):
+                check_paths = ['rust/web/src/lib/schema/video_stream.gen.ts', 'docs/configuration.md']
+                if accessor:
+                    check_paths.insert(0, 'rust/core/config/src/config/catalog_gen.rs')
+                for path in check_paths:
                     self.assertIn('demo_flag', rendered[path], path)
         self.assertEqual(settings.read_bytes(), before)
 

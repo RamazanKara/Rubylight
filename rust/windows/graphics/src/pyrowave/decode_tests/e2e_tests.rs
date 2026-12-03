@@ -67,10 +67,12 @@ fn pyrowave_decoded_end_to_end() -> Result<()> {
                         let mut encoders = [false, true]
                             .into_iter()
                             .map(|compute| {
-                                Encoder::new_gpu_options(
+                                Encoder::new_gpu_reported_with_compute(
                                     &config,
                                     &pictures[0].0,
-                                    &Config::parse(&format!("gpu_compute_conversion = {compute}"))?,
+                                    &Config::default(),
+                                    &butterpollo_media_policy::recorded_warnings(),
+                                    compute,
                                 )
                             })
                             .collect::<Result<Vec<_>>>()?;
@@ -405,7 +407,7 @@ fn quality_sweep(width: u32, height: u32, critical_fec: usize) -> Result<()> {
         serde_json::json!({"adapter":gpu.display.adapter,"bitstream":pyrowave::BITSTREAM_ID})
     );
     let tuning = Config::parse(&format!(
-        "gpu_compute_conversion = true\npyrowave_critical_fec_percentage = {critical_fec}"
+        "pyrowave_critical_fec_percentage = {critical_fec}"
     ))?;
     for scene in [Scene::Desktop, Scene::Game, Scene::Dark] {
         for hdr in [false, true] {

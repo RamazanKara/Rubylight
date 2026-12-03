@@ -1,7 +1,6 @@
 <script lang="ts">
   import Field from '../Field.svelte';
   import Toggle from '../Toggle.svelte';
-  import NumberField from './NumberField.svelte';
   import ChoiceField, { type Choice } from './ChoiceField.svelte';
   import type { AppDraft } from './draft.svelte';
 
@@ -66,14 +65,6 @@
       label="Virtual controller type"
       hint="Controller model shown to games for this app. Automatic matches each client’s physical controller; choose Xbox Series or DualSense (USB/IP) if a game has phantom camera drift."
       options={GAMEPADS}
-    />
-    <NumberField
-      {draft}
-      key="absolute-left-release-delay"
-      label="Touch and pen click delay"
-      hint="Delay (0 to 1000 ms) before releasing a touch or pen tap. Raise if a game misses taps; leave empty to use the host setting."
-      placeholder="10"
-      unit="ms"
     />
     <Field
       label="Native pen and touch"

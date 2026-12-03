@@ -134,7 +134,6 @@ fn reference_frame_invalidation_is_asked_for_where_the_backend_recovers_with_it(
 
 #[test]
 fn vulkan_video_takes_rfi_only_when_switched_on() {
-    assert!(!crate::config::Settings::default().vulkan_rfi);
     let device = std::ptr::dangling_mut::<std::ffi::c_void>();
     assert!(!early::takes_rfi_when(
         Hardware::Vulkan(device),
@@ -160,7 +159,6 @@ fn vulkan_video_takes_rfi_only_when_switched_on() {
 
 #[test]
 fn videotoolbox_takes_rfi_only_when_switched_on() {
-    assert!(!crate::config::Settings::default().videotoolbox_rfi);
     #[cfg(target_os = "macos")]
     {
         assert!(!early::takes_rfi_when(Hardware::VideoToolbox, false, false));

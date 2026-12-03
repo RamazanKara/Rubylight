@@ -508,29 +508,9 @@ fn unpairing_every_device_gives_up_all_radeon_settings() {
 }
 
 #[test]
-fn the_pairing_qr_code_is_refused_while_turned_off() {
-    let f = Fixture::new();
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("qr_pairing".into(), "false".into());
-    let error = super::pairing_qr(&f.host, "", None, vec!["192.168.1.5".into()]).unwrap_err();
-    assert!(error.to_string().contains("off"), "{error}");
-    assert!(f.host.otp.lock().unwrap().qr.is_none());
-}
-
-#[test]
 fn the_pairing_qr_code_holds_a_one_time_pin_and_the_host_certificate() {
     use sha2::Digest;
     let f = Fixture::new();
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("qr_pairing".into(), "true".into());
     let addresses = vec!["192.168.1.5".to_owned(), "10.0.0.2".to_owned()];
     let answer = super::pairing_qr(&f.host, "10.0.0.2", None, addresses.clone()).unwrap();
     let codes = answer["codes"].as_array().unwrap();
@@ -590,12 +570,6 @@ fn qr_passphrase(f: &Fixture) -> String {
 #[test]
 fn a_second_tab_shows_the_live_qr_code_until_its_last_minute() {
     let f = Fixture::new();
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("qr_pairing".into(), "true".into());
     let addresses = vec!["192.168.1.5".to_owned()];
     let first = super::pairing_qr(&f.host, "", None, addresses.clone()).unwrap();
     let passphrase = qr_passphrase(&f);
@@ -626,12 +600,6 @@ fn a_second_tab_shows_the_live_qr_code_until_its_last_minute() {
 #[test]
 fn the_typed_one_time_pin_leaves_the_qr_code_alone() {
     let f = Fixture::new();
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("qr_pairing".into(), "true".into());
     super::pairing_qr(&f.host, "", None, vec!["192.168.1.5".into()]).unwrap();
     let passphrase = qr_passphrase(&f);
     let answer = handle(

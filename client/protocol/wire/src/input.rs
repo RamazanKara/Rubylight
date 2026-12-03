@@ -181,10 +181,42 @@ fn float(b: &[u8], n: usize) -> Result<f32> {
     }
     Ok(f)
 }
+/// Moonlight, Sunshine, and Rubylight input packet magic numbers (little-endian at offset 4).
+pub mod magic {
+    pub const KEY_DOWN: u32 = 0x0000_0003;
+    pub const KEY_UP: u32 = 0x0000_0004;
+    pub const MOUSE_MOVE_ABS: u32 = 0x0000_0005;
+    pub const MOUSE_MOVE_REL_LEGACY: u32 = 0x0000_0006;
+    pub const MOUSE_MOVE_REL: u32 = 0x0000_0007;
+    pub const MOUSE_BUTTON_DOWN: u32 = 0x0000_0008;
+    pub const MOUSE_BUTTON_UP: u32 = 0x0000_0009;
+    pub const SCROLL: u32 = 0x0000_000A;
+    pub const MULTI_CONTROLLER: u32 = 0x0000_000C;
+    pub const ENABLE_HAPTICS: u32 = 0x0000_000D;
+    pub const UTF8_TEXT: u32 = 0x0000_0017;
+    pub const HSCROLL: u32 = 0x5500_0001;
+    pub const TOUCH: u32 = 0x5500_0002;
+    pub const PEN: u32 = 0x5500_0003;
+    pub const CONTROLLER_ARRIVAL: u32 = 0x5500_0004;
+    pub const CONTROLLER_TOUCH: u32 = 0x5500_0005;
+    pub const CONTROLLER_MOTION: u32 = 0x5500_0006;
+    pub const CONTROLLER_BATTERY: u32 = 0x5500_0007;
+    /// Physical Steam Controller (2026) firmware attributes (`rubylight_protocol::steam_controller`).
+    pub const STEAM_ATTRIBUTES: u32 = rubylight_protocol::steam_controller::STEAM_ATTRIBUTES_MAGIC;
+    /// Foundation Sunshine's laptop touchpad packets (Moonlight V+'s moonlight-common-c).
+    pub const TOUCHPAD: u32 = 0x5500_0009;
+    pub const TOUCHPAD_FRAME: u32 = 0x5500_000A;
+    /// The pen packet with barrel roll after it (`rubylight_protocol::pen`).
+    pub const PEN_BARREL_ROLL: u32 = rubylight_protocol::pen::PEN_BARREL_ROLL_MAGIC;
+    /// Which controller a client has (`rubylight_protocol::controller_identity`).
+    pub const CONTROLLER_IDENTITY: u32 =
+        rubylight_protocol::controller_identity::CONTROLLER_IDENTITY_MAGIC;
+}
+
 /// Moonlight V+'s and Foundation Sunshine's one-finger touchpad packet.
-pub const TOUCHPAD_MAGIC: u32 = 0x5500_0009;
+pub const TOUCHPAD_MAGIC: u32 = magic::TOUCHPAD;
 /// Their touchpad frame packet: up to five fingers of one hardware frame.
-pub const TOUCHPAD_FRAME_MAGIC: u32 = 0x5500_000A;
+pub const TOUCHPAD_FRAME_MAGIC: u32 = magic::TOUCHPAD_FRAME;
 pub fn decode(b: &[u8]) -> Result<Input> {
     if b.len() < 8 {
         bail!("short input header");

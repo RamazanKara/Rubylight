@@ -72,15 +72,9 @@ public class InputOnlyPolicyTest {
         assertEquals(NightjarPolicyJni.INPUT_ONLY_BLOCKER_NONE, blocker(pc(PairingManager.PairState.PAIRED, -1)));
     }
 
-    @Test public void theSmallStreamNeverReplacesARunningGame() {
-        assertTrue(NightjarPolicyJni.inputOnlyKeepsRunningGame(false, false));
-        assertTrue(NightjarPolicyJni.inputOnlyKeepsRunningGame(true, true));
-        assertFalse(NightjarPolicyJni.inputOnlyKeepsRunningGame(true, false));
-    }
-
     @Test public void theEstimateCountsErrorCorrectionAndAudio() {
-        assertEquals(696, NightjarPolicyJni.inputOnlyEstimatedKbps());
-        assertEquals(313, NightjarPolicyJni.inputOnlyEstimatedMegabytesPerHour());
-        assertTrue(NightjarPolicyJni.inputOnlyEstimatedKbps() < 1000);
+        assertEquals(696, NightjarPolicyJni.INPUT_ONLY_ESTIMATED_KBPS);
+        assertEquals(313, NightjarPolicyJni.INPUT_ONLY_ESTIMATED_MB_PER_HOUR);
+        assertTrue(NightjarPolicyJni.INPUT_ONLY_ESTIMATED_KBPS < 1000);
     }
 }

@@ -304,7 +304,6 @@ fn glass_fixture_screenshots() {
     };
     std::fs::create_dir_all(&dir).expect("the folder for the screenshots");
     for (tier, name) in [
-        (Tier::Lens, "lens"),
         (Tier::Live, "live"),
         (Tier::Baked, "baked"),
         (Tier::Solid, "solid"),

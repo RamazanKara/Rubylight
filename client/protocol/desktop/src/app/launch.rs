@@ -395,7 +395,6 @@ impl App {
             self.launcher.profiles.profile(self.launcher.network.kind(&self.launcher.profiles.home_wifi)),
             host.record.settings.as_ref(), host.record.app_settings(&app.uuid, app.id),
             cli_options.is_some_and(|options| options.multi_controller.is_some()));
-        if settings.codec.is_pyrowave() { settings.experimental_packed_444 = false; }
         if mic_only || app.role(small) == nightjar_core::http::AppRole::InputOnly {
             input_only_settings(&mut settings);
         }
@@ -534,9 +533,6 @@ impl App {
                 }
             }
         }
-        // Before any decoder probe: the Vulkan video Debug settings change the backend order.
-        media::use_vulkan_video_settings(settings.vulkan_video_first, settings.vulkan_rfi);
-        media::use_videotoolbox_rfi_setting(settings.videotoolbox_rfi);
         // Before the launch: a stream that cannot have sharper colored text starts without it,
         // instead of launching the game and being refused in the handshake.
         let refused_now = self.full_chroma_off == Some(host_id);
@@ -625,7 +621,7 @@ impl App {
         let packed_modes = chroma.modes;
         // Packed full chroma checks its own formats (`stream::packed444::decode_all`, drawn and
         // read back on this thread) and offers the plain ones whatever the decoder check found.
-        let base_decodable = if settings.experimental_packed_444 && hardware != Hardware::None {
+        let base_decodable = if packed_modes != 0 && hardware != Hardware::None {
             stream::color_probe::Base { decodable: 0, reason: String::new(), backends: Vec::new() }
         } else {
             plain_decodable
@@ -641,7 +637,7 @@ impl App {
         self.launcher.display = display;
         // SAFETY: a live window.
         self.launcher.fullscreen_modes = fullscreen_modes(unsafe { SDL_GetDisplayForWindow(self.window) });
-        let (pacing, vrr) = pacing(&settings, self.launcher.tearing_supported);
+        let (pacing, vrr) = stream::present::pacing_for(&settings, self.launcher.tearing_supported, packed_modes != 0);
         let plan = LaunchPlan {
             host_id,
             record: host.connect_record(),

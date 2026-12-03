@@ -246,7 +246,7 @@ public final class UpdateFlow {
         new Thread(() -> {
             int[] lastPercent = {-1};
             try {
-                File apk = downloader.download(app, release, BuildConfig.ROOT_BUILD, (done, total) -> {
+                File apk = downloader.download(app, release, false, (done, total) -> {
                     int percent = total > 0 ? (int) Math.min(100, done * 100 / total) : -1;
                     if (percent == lastPercent[0]) {
                         return;

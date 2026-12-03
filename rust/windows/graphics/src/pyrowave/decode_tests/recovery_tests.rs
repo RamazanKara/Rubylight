@@ -104,11 +104,7 @@ fn lose_the_d3d12_device(loss: Loss) -> Result<std::time::Duration> {
     let (source, reference) = picture(&config, 0, Scene::Chart);
     let image = GpuImage::upload_settled(&gpu, &source)?;
     let mut decoder = Decoder::new(&gpu, &config)?;
-    let mut encoder = Encoder::new_gpu_options(
-        &config,
-        &image,
-        &Config::parse("gpu_compute_conversion = true")?,
-    )?;
+    let mut encoder = Encoder::new_gpu_options(&config, &image, &Config::default())?;
     encode_and_decode(
         &gpu,
         &mut decoder,
@@ -271,10 +267,12 @@ fn encoder_life(config: &Negotiated, stage: u32, compute: bool) -> Result<()> {
     if stage == 0 {
         return Ok(());
     }
-    let mut encoder = Encoder::new_gpu_options(
+    let mut encoder = Encoder::new_gpu_reported_with_compute(
         config,
         &image,
-        &Config::parse(&format!("gpu_compute_conversion = {compute}"))?,
+        &Config::default(),
+        &butterpollo_media_policy::recorded_warnings(),
+        compute,
     )?;
     if stage == 1 {
         return Ok(());

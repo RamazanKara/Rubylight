@@ -15,13 +15,10 @@ public class StreamPresetTest {
         Map<String, Object> values = new HashMap<>();
         for (String key : StreamPreset.LATENCY_SWITCHES) values.put(key, false);
         values.put("checkbox_vrr", true);
-        values.put("checkbox_real_vrr", false);
         values.put("upscaling_mode", "fsr1");
         values.put("frame_pacing", "balanced");
         int[] applies = {0};
         StreamPreset.NATIVE.apply(preferences(values, applies), PHONE, 120);
-        // Variable refresh rate Off: Real VRR (Fastest's off) stays for when VRR comes back.
-        assertEquals(false, values.get("checkbox_real_vrr"));
         assertEquals(1, applies[0]);
         assertEquals(PHONE, values.get("list_resolution"));
         assertEquals("120", values.get("list_fps"));
@@ -30,7 +27,6 @@ public class StreamPresetTest {
         assertEquals("off", values.get("upscaling_mode"));
         assertEquals("latency", values.get("frame_pacing"));
         assertEquals(false, values.get("checkbox_reduce_refresh_rate"));
-        assertEquals(true, values.get("checkbox_codec_performance"));
         for (String key : StreamPreset.LATENCY_SWITCHES) assertEquals(key, true, values.get(key));
     }
 
@@ -42,8 +38,6 @@ public class StreamPresetTest {
         assertEquals("30", values.get("list_fps"));
         assertEquals("cap-fps", values.get("frame_pacing"));
         assertEquals(true, values.get("checkbox_reduce_refresh_rate"));
-        assertEquals(false, values.get("checkbox_codec_performance"));
-        assertEquals(false, values.get(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING));
     }
 
     @Test
@@ -106,26 +100,6 @@ public class StreamPresetTest {
     }
 
     @Test
-    public void nativeLeavesTheOptInGpuClocksAloneAndBatterySaverTurnsThemOff() {
-        String gpu = PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING;
-        for (Boolean stored : new Boolean[] {null, true, false}) {
-            Map<String, Object> values = new HashMap<>();
-            if (stored != null) values.put(gpu, stored);
-            SharedPreferences preferences = preferences(values, new int[1]);
-            StreamPreset.NATIVE.apply(preferences, PHONE, 120);
-            assertEquals(stored, values.get(gpu));
-            assertTrue(StreamPreset.NATIVE.matches(preferences, PHONE, 120, true));
-
-            StreamPreset.BATTERY_SAVER.apply(preferences, PHONE, 120);
-            assertEquals(false, values.get(gpu));
-            assertTrue(StreamPreset.BATTERY_SAVER.matches(preferences, PHONE, 120, true));
-            values.put(gpu, true);
-            assertFalse(StreamPreset.BATTERY_SAVER.matches(preferences, PHONE, 120, true));
-        }
-        assertFalse(java.util.Arrays.asList(StreamPreset.LATENCY_SWITCHES).contains(gpu));
-    }
-
-    @Test
     public void freshDefaultsMatchNative() {
         // Values never written fall back to their defaults, which are Native's.
         Map<String, Object> values = new HashMap<>();
@@ -171,15 +145,13 @@ public class StreamPresetTest {
         assertEquals(true, values.get("checkbox_vrr"));
         assertEquals(PreferenceConfiguration.FOLLOW_SCREEN_VERSION, values.get("prefs_version"));
         assertEquals(true, values.get(PreferenceConfiguration.RESOLUTION_FOLLOWS_SCREEN_PREF_STRING));
-        // Max GPU clocks is opt-in: the migration does not turn it on.
-        assertFalse(values.containsKey(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING));
 
         // Later changes stick.
         values.put("list_resolution", "1920x1080");
-        values.put("checkbox_unbatched_input", false);
+        values.put("checkbox_phone_performance_hints", false);
         assertFalse(PreferenceConfiguration.migrateToNativeDefaults(preferences, PHONE, 120));
         assertEquals("1920x1080", values.get("list_resolution"));
-        assertEquals(false, values.get("checkbox_unbatched_input"));
+        assertEquals(false, values.get("checkbox_phone_performance_hints"));
     }
 
     @Test
@@ -188,12 +160,12 @@ public class StreamPresetTest {
         Map<String, Object> values = new HashMap<>();
         values.put("prefs_version", PreferenceConfiguration.NATIVE_DEFAULTS_VERSION);
         values.put("list_resolution", "1920x1080");
-        values.put("checkbox_unbatched_input", false);
+        values.put("checkbox_phone_performance_hints", false);
         SharedPreferences preferences = preferences(values, new int[1]);
         assertTrue(PreferenceConfiguration.migrateToNativeDefaults(preferences, PHONE, 120));
         assertEquals(PreferenceConfiguration.FOLLOW_SCREEN_VERSION, values.get("prefs_version"));
         // Only the resolution changes meaning; other choices made since stay.
-        assertEquals(false, values.get("checkbox_unbatched_input"));
+        assertEquals(false, values.get("checkbox_phone_performance_hints"));
         assertEquals("1920x1080", values.get("list_resolution"));
         assertEquals(PHONE, PreferenceConfiguration.effectiveResolution(preferences, "1920x1080", PHONE));
         // The inner screen of a foldable gets its own size at the next stream.
@@ -233,9 +205,7 @@ public class StreamPresetTest {
         Map<String, Object> values = new HashMap<>();
         for (String key : StreamPreset.LATENCY_SWITCHES) values.put(key, false);
         values.put("frame_pacing", "latency");
-        values.put(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, true);
         values.put("checkbox_reduce_refresh_rate", true);
-        values.put("checkbox_codec_performance", false);
         SharedPreferences preferences = preferences(values, new int[1]);
         StreamPreset.SMOOTH_TV.apply(preferences, PHONE, 120);
         assertEquals(PHONE, values.get("list_resolution"));
@@ -243,13 +213,10 @@ public class StreamPresetTest {
         assertEquals("120", values.get("list_fps"));
         assertEquals(PreferenceConfiguration.getDefaultBitrate(PHONE, "120"), values.get("seekbar_bitrate_kbps"));
         assertEquals("smoothness", values.get("frame_pacing"));
-        assertEquals(false, values.get(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING));
         assertEquals(false, values.get("checkbox_vrr"));
         assertEquals("off", values.get("upscaling_mode"));
-        // Power like Native; the latency switches and GPU clocks stay as they were.
+        // Power like Native; the latency switches stay as they were.
         assertEquals(false, values.get("checkbox_reduce_refresh_rate"));
-        assertEquals(true, values.get("checkbox_codec_performance"));
-        assertFalse(values.containsKey(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING));
         for (String key : StreamPreset.LATENCY_SWITCHES) assertEquals(key, false, values.get(key));
         assertTrue(StreamPreset.SMOOTH_TV.matches(preferences, PHONE, 120, true));
     }
@@ -265,11 +232,8 @@ public class StreamPresetTest {
         assertEquals("60", values.get("list_fps"));
         assertEquals(PreferenceConfiguration.getDefaultBitrate("1600x720", "60"), values.get("seekbar_bitrate_kbps"));
         assertEquals("balanced", values.get("frame_pacing"));
-        assertEquals(false, values.get(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING));
         assertEquals(false, values.get("checkbox_reduce_refresh_rate"));
-        assertEquals(true, values.get("checkbox_codec_performance"));
         for (String key : StreamPreset.LATENCY_SWITCHES) assertEquals(key, false, values.get(key));
-        // Balanced keeping every frame (the newest-frame switch off) still reads as Wi-Fi / Away.
         assertTrue(StreamPreset.WIFI_AWAY.matches(preferences, PHONE, 120, true));
         values.put(PreferenceConfiguration.RESOLUTION_FOLLOWS_SCREEN_PREF_STRING, true);
         assertFalse("the screen's own size is not two thirds", StreamPreset.WIFI_AWAY.matches(preferences, PHONE, 120, true));
@@ -305,9 +269,7 @@ public class StreamPresetTest {
         expectedNative.put("checkbox_vrr", false);
         expectedNative.put("upscaling_mode", "off");
         expectedNative.put("frame_pacing", "latency");
-        expectedNative.put(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, false);
         expectedNative.put("checkbox_reduce_refresh_rate", false);
-        expectedNative.put("checkbox_codec_performance", true);
         for (String key : StreamPreset.LATENCY_SWITCHES) {
             if (StreamPreset.setsLatencySwitch(key)) expectedNative.put(key, true);
         }
@@ -324,10 +286,7 @@ public class StreamPresetTest {
         expectedSaver.put("checkbox_vrr", false);
         expectedSaver.put("upscaling_mode", "off");
         expectedSaver.put("frame_pacing", "cap-fps");
-        expectedSaver.put(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, false);
         expectedSaver.put("checkbox_reduce_refresh_rate", true);
-        expectedSaver.put("checkbox_codec_performance", false);
-        expectedSaver.put(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING, false);
         assertEquals(expectedSaver, saverValues);
     }
 

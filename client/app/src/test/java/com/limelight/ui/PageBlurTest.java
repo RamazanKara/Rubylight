@@ -62,7 +62,7 @@ public class PageBlurTest {
     @Test
     public void theRuleNeedsAPageAndroid12LiveGlassAndTheSystemsSwitch() {
         for (GlassTier tier : GlassTier.values()) {
-            boolean live = tier == GlassTier.LENS || tier == GlassTier.LIVE;
+            boolean live = tier == GlassTier.LIVE;
             assertEquals(tier.name(), live, PageBlur.allowed(false, Build.VERSION_CODES.S, tier, true));
             assertFalse(tier + " over a stream", PageBlur.allowed(true, Build.VERSION_CODES.UPSIDE_DOWN_CAKE, tier, true));
             assertFalse(tier + " on Android 11", PageBlur.allowed(false, Build.VERSION_CODES.R, tier, true));
@@ -74,7 +74,7 @@ public class PageBlurTest {
     public void withoutTheSystemsBlurTheAppBlursItsOwnPageUnlessTheUserTurnedBlursOff() {
         int api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
         for (GlassTier tier : GlassTier.values()) {
-            boolean live = tier == GlassTier.LENS || tier == GlassTier.LIVE;
+            boolean live = tier == GlassTier.LIVE;
             assertEquals(tier.name(), live ? PageBlur.Kind.WINDOW : PageBlur.Kind.NONE, PageBlur.kind(false, api, tier, true, false));
             // A device that ships Android 12+ without cross-window blur (an iQOO 7 on Android 14, #61): the app blurs the page.
             assertEquals(tier.name(), live ? PageBlur.Kind.PAGE : PageBlur.Kind.NONE, PageBlur.kind(false, api, tier, false, false));

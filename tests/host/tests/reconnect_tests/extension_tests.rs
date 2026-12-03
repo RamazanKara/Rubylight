@@ -52,34 +52,21 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
     h.finish().await
 }
 
-/// With `frame_warp` off, DESCRIBE lists none of Frame Warp's messages and serverinfo has no
-/// `FrameWarpProtocol`; everything else stays as offered. With it on, serverinfo has
+/// Frame Warp is always offered: DESCRIBE lists its control messages and serverinfo has
 /// `FrameWarpProtocol` 2 and never Frame Warp 1's `FrameWarpVersion`, so an older Nightjar
-/// streams without Frame Warp.
+/// streams without Frame Warp. Legacy `frame_warp=false` in a saved config is ignored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn frame_warp_is_listed_only_while_its_setting_is_on() -> Result<()> {
+async fn frame_warp_protocol_v2_is_always_offered() -> Result<()> {
     let h = Harness::configured(10_000, 1, "frame_warp=false\n").await?;
     let launch = h.launch(0, false).await?;
     let describe = h.rtsp(&launch, 10, "DESCRIBE", "").await?;
-    assert!(
-        describe.contains("a=x-rl-control:0x5539,0x553b,0x553d,0x553e,0x554a\r\n"),
-        "{describe}"
-    );
     for id in ["0x5543", "0x5544", "0x5545", "0x5546", "0x5549"] {
-        assert!(!describe.contains(id), "{describe}");
+        assert!(describe.contains(id), "{id} missing from {describe}");
     }
     let config = h.h.config.read().unwrap().clone();
     let offered = butterpollo_stream::extensions::offered(&h.h, &config);
-    assert!(!offered.frame_warp);
-    assert!(
-        !offered
-            .serverinfo_fields()
-            .iter()
-            .any(|(field, _)| field.starts_with("FrameWarp"))
-    );
-    let on = butterpollo_stream::extensions::offered(&h.h, &Config::default());
-    assert!(on.frame_warp);
-    let fields = on.serverinfo_fields();
+    assert!(offered.frame_warp);
+    let fields = offered.serverinfo_fields();
     assert!(
         fields
             .iter()
@@ -141,8 +128,8 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
     h.finish().await
 }
 
-/// Full chroma saved while the host runs is offered in DESCRIBE once its probe has run,
-/// without a restart.
+/// Newly enabled codec modes probe packed 4:4:4 while the host runs and are
+/// offered in DESCRIBE once the probe finishes, without a restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn describe_offers_packed_444_saved_while_the_host_runs() -> Result<()> {
     fn probe(
@@ -156,18 +143,18 @@ async fn describe_offers_packed_444_saved_while_the_host_runs() -> Result<()> {
     h.h.probing_codecs.store(false, Ordering::Release);
     // The startup probe found HEVC and AV1.
     h.h.codecs.fetch_or(0x100 | 0x10000, Ordering::AcqRel);
-    // Full chroma starts off here, so the save below turns it on.
-    h.h.config
-        .write()
-        .unwrap()
-        .values
-        .insert("packed_444".into(), "false".into());
+    // Both codecs start disabled here, so the save below enables them.
+    {
+        let mut cfg = h.h.config.write().unwrap();
+        cfg.values.insert("hevc_mode".into(), "1".into());
+        cfg.values.insert("av1_mode".into(), "1".into());
+    }
     let before = h.h.config.read().unwrap().clone();
-    h.h.config
-        .write()
-        .unwrap()
-        .values
-        .insert("packed_444".into(), "true".into());
+    {
+        let mut cfg = h.h.config.write().unwrap();
+        cfg.values.insert("hevc_mode".into(), "0".into());
+        cfg.values.insert("av1_mode".into(), "0".into());
+    }
     h.h.packed_settings_saved_with(&before, probe);
     until("the saved packed modes are probed", WAIT, || {
         h.h.packed_modes.load(Ordering::Acquire) == rubylight_protocol::packed444::ALL_MODES
@@ -189,13 +176,9 @@ async fn describe_offers_packed_444_saved_while_the_host_runs() -> Result<()> {
 /// naming it, and the stock ANNOUNCE that follows streams as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn announce_refuses_3_0_choices_that_were_not_offered() -> Result<()> {
-    // HLG is offered by default; with it off, hdrFormat 2 was not.
-    let h = Harness::configured(
-        10_000,
-        1,
-        "audio_passthrough=false\naudio_surround_714=false\nhdr_hlg=false\n",
-    )
-    .await?;
+    // Default test host has HEVC Main10 (no AV1 Main10 => no DV 10.1 bit 16),
+    // no FFmpeg (no AC3 codec 4), and loopback peer (no jumbo video packets).
+    let h = Harness::new(10_000, 1).await?;
     let launch = h.launch(0, false).await?;
     let stock = "a=x-nv-video[0].clientViewportWd:640
 a=x-nv-video[0].clientViewportHt:480
@@ -205,23 +188,22 @@ a=x-nv-video[0].clientViewportHt:480
         (
             20,
             "a=x-nv-video[0].dynamicRangeMode:1
-a=x-nv-vqos[0].bitStreamFormat:1
-a=x-rl-video[0].hdrFormat:2
+a=x-nv-vqos[0].bitStreamFormat:2
+a=x-rl-video[0].hdrFormat:16
 ",
-            "x-rl-video[0].hdrFormat 2 was not offered",
+            "x-rl-video[0].hdrFormat 16 was not offered",
         ),
         (
             21,
-            "a=x-rl-audio.codec:2
+            "a=x-rl-audio.codec:4
 ",
-            "x-rl-audio.codec 2 was not offered",
+            "x-rl-audio.codec 4 was not offered",
         ),
         (
             22,
-            "a=x-nv-audio.surround.numChannels:12
-a=x-nv-audio.surround.channelMask:185919
+            "a=x-nv-video[0].packetSize:8192
 ",
-            "7.1.4",
+            "x-nv-video[0].packetSize 8192 was not offered",
         ),
     ] {
         let response = h
@@ -317,7 +299,7 @@ async fn a_default_host_streams_the_7_1_4_a_client_asks_for() -> Result<()> {
 
 /// A DESCRIBE or ANNOUNCE whose passthrough probe can't run, because FFmpeg's folder is unknown
 /// or the probe panicked, is answered with a 500 saying why instead of a dropped connection, and
-/// the launch streams once the probe runs again. Without passthrough no probe is needed.
+/// the launch streams once the probe runs again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_passthrough_probe_that_cannot_run_is_answered_with_an_error() -> Result<()> {
     let h = Harness::new(10_000, 1).await?;
@@ -352,15 +334,6 @@ async fn a_passthrough_probe_that_cannot_run_is_answered_with_an_error() -> Resu
         }
         flag.store(false, Ordering::Release);
     }
-    let (session, client) = h.play(&launch).await?;
-    h.end(&session, client).await?;
-    h.finish().await?;
-
-    let h = Harness::configured(10_000, 1, "audio_passthrough=false\n").await?;
-    h.fixture
-        .ffmpeg_directory_unknown
-        .store(true, Ordering::Release);
-    let launch = h.launch(0, false).await?;
     let (session, client) = h.play(&launch).await?;
     h.end(&session, client).await?;
     h.finish().await

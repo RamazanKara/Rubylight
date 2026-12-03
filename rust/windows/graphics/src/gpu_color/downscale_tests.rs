@@ -253,12 +253,9 @@ fn gpu_downscale_coverage_matches_independent_reference() -> Result<()> {
             };
             let pixel = if hdr { Pixel::RgbaF16 } else { Pixel::Bgra8 };
             let shape = (source_width, source_height, pixel);
-            let mut graphics = Converter::new(&gpu, &config, shape)?;
-            graphics.compute = None;
             let mut single = Converter::new(&gpu, &config, shape)?;
-            assert!(single.compute.is_some());
             let mut baseline = Converter::new(&gpu, &config, shape)?;
-            baseline.compute = Some(baseline_shader.clone());
+            baseline.compute = baseline_shader.clone();
             let mut d3d12 = crate::compute::Converter::new(compute.clone(), width, height, true)?;
             d3d12.values = constants(&config, shape, [100., 1.], None);
             for phase in 0..3 {
@@ -276,17 +273,13 @@ fn gpu_downscale_coverage_matches_independent_reference() -> Result<()> {
                 );
                 let old = readback(&gpu, baseline.convert(&source)?.as_ref())?;
                 let d3d11 = readback(&gpu, single.convert(&source)?.as_ref())?;
-                let pixel_pass = readback(&gpu, graphics.convert(&source)?.as_ref())?;
                 let opened = compute.open(&source.texture)?;
                 let converted =
                     d3d12.convert(&opened, crate::compute::format(pixel), None, &source)?;
                 converted.wait()?;
                 let compute_pass = readback_compute(&compute, &converted.texture)?;
-                for (name, actual) in [
-                    ("D3D11 compute", &d3d11),
-                    ("D3D11 pixel", &pixel_pass),
-                    ("D3D12 compute", &compute_pass),
-                ] {
+                for (name, actual) in [("D3D11 compute", &d3d11), ("D3D12 compute", &compute_pass)]
+                {
                     assert_eq!(actual.len(), expected.len());
                     for (index, (a, e)) in actual.iter().zip(&expected).enumerate() {
                         assert!(
@@ -345,9 +338,8 @@ fn gpu_downscale_timing() -> Result<()> {
             };
             let shape = (image.width, image.height, image.pixel);
             let mut candidate = Converter::new(&gpu, &config, shape)?;
-            assert!(candidate.compute.is_some());
             let mut baseline = Converter::new(&gpu, &config, shape)?;
-            baseline.compute = Some(baseline_shader.clone());
+            baseline.compute = baseline_shader.clone();
             let mut runs = Vec::new();
             for improved in [false, true, true, false] {
                 let converter = if improved {

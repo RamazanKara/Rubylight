@@ -501,11 +501,6 @@ impl Ready {
         self.framegen.lock().unwrap().capture.clone()
     }
 
-    pub fn capture_method(&self) -> (String, bool) {
-        let framegen = self.framegen.lock().unwrap();
-        (framegen.capture.clone(), framegen.constant_rate)
-    }
-
     pub fn follow_shape(&self, size: (u32, u32)) {
         *self.turned.lock().unwrap() = Some(size);
         if let Some(worker) = &self.worker {

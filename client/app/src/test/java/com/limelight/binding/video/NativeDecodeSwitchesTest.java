@@ -49,7 +49,7 @@ public class NativeDecodeSwitchesTest {
     @Test
     public void thePyroWavePreacquireSettingIsRetiredAndThePropertyStillOverridesIt() throws Exception {
         String renderer = read("src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java");
-        assertTrue(renderer.contains("prefs.upscalingMode, prefs.upscalingSharpness, context, prefs.gpuMaxClocks,\n" +
+        assertTrue(renderer.contains("prefs.upscalingMode, prefs.upscalingSharpness, context, false,\n" +
                 "                    false)"));
         String pyroWave = read("src/main/java/com/limelight/binding/video/PyroWaveDecoderRenderer.java");
         assertTrue(pyroWave.contains("Context context, boolean maxClocks, boolean preacquire) {"));

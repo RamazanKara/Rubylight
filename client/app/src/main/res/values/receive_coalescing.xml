@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">Batch incoming video packets</string>
-    <string name="summary_receive_coalescing">Reads video packets in batches to reduce CPU overhead at high bitrates. Turn off if video looks blocky or black.</string>
-</resources>

@@ -98,7 +98,7 @@ public class VrrOfferedTest {
             assertTrue("frame pacing applies again", shown.contains("frame_pacing"));
             assertTrue("so does the lower refresh rate", shown.contains("checkbox_reduce_refresh_rate"));
             // Another setting's change reruns the rules; the stored VRR choice still doesn't hide pacing.
-            prefs().edit().putBoolean(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, false).commit();
+            prefs().edit().putBoolean(PreferenceConfiguration.REDUCE_REFRESH_RATE_PREF_STRING, false).commit();
             assertTrue(SettingRules.framePacingApplies(controller.get(), prefs()));
         }
         assertTrue("opening Settings keeps the saved choice for when it is offered",
@@ -129,61 +129,34 @@ public class VrrOfferedTest {
     }
 
     @Test
-    public void realVrrIsOnWithVrrAndTheFixedRefreshSwitchKeepsItsOwnChoice() {
-        Application app = RuntimeEnvironment.getApplication();
-        ArrDisplay.supported = true;
-        assertFalse("without VRR the fixed refresh's switch decides, off by default",
-                PreferenceConfiguration.readPreferences(app).hostFrameTimes);
-        // The old switch's off, which first launches stored as its default, doesn't turn Real VRR off.
-        prefs().edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true)
-                .putBoolean(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, false).commit();
-        PreferenceConfiguration config = PreferenceConfiguration.readPreferences(app);
-        assertTrue("Real VRR is the default with VRR", config.hostFrameTimes);
-        assertEquals(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY, config.framePacing);
-        prefs().edit().putBoolean(PreferenceConfiguration.REAL_VRR_PREF_STRING, false).commit();
-        assertFalse(PreferenceConfiguration.readPreferences(app).hostFrameTimes);
-        prefs().edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, false)
-                .putBoolean(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, true).commit();
-        assertTrue(PreferenceConfiguration.readPreferences(app).hostFrameTimes);
-        // A saved VRR reads as off where it isn't offered, so the fixed refresh's switch decides there.
-        prefs().edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true)
-                .putBoolean(PreferenceConfiguration.REAL_VRR_PREF_STRING, true)
-                .putBoolean(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING, false).commit();
-        DisplayFrameRatePolicy.vrrOfferedOverride = false;
-        assertFalse(PreferenceConfiguration.readPreferences(app).hostFrameTimes);
-    }
-
-    @Test
-    public void aPcOrGameLayerThatTurnsVrrOnOrOffPicksTheMatchingSwitch() {
+    public void aPcOrGameLayerThatTurnsVrrOnOrOffUpdatesPacing() {
         Application app = RuntimeEnvironment.getApplication();
         ArrDisplay.supported = true;
         HostStreamProfile.deserialize("v2;vrr=true").save(app, "vrr-pc");
         HostStreamProfile.deserialize("v2;vrr=false").save(app, "flat-pc");
         PreferenceConfiguration config = stream("vrr-pc", "desktop");
-        assertTrue("a PC that turns VRR on gets Real VRR", config.vrr && config.hostFrameTimes);
+        assertTrue("a PC that turns VRR on gets VRR", config.vrr);
+        assertEquals(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY, config.framePacing);
         prefs().edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true)
                 .putString(PreferenceConfiguration.FRAME_PACING_PREF_STRING, "balanced").commit();
-        assertTrue(PreferenceConfiguration.readPreferences(app).hostFrameTimes);
         config = stream("flat-pc", "desktop");
-        assertFalse("a PC that turns VRR off gets the fixed refresh's switch", config.vrr || config.hostFrameTimes);
+        assertFalse("a PC that turns VRR off disables it", config.vrr);
         assertEquals("and its pacing back", PreferenceConfiguration.FRAME_PACING_BALANCED, config.framePacing);
     }
 
     @Test
-    public void vrrOnByDefaultIsRealVrrAndTheFixedRefreshSwitchShowsWithoutVrr() {
+    public void vrrIsASimpleSwitchThatHidesFramePacing() {
         ArrDisplay.supported = true;
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             // The screen holds only the rows shown; the fragment also finds the hidden ones.
             android.preference.PreferenceScreen display =
                     SettingsStructureTest.open(controller.get(), "display").getPreferenceScreen();
-            assertNull("Real VRR is the Variable refresh rate row's On", display.findPreference(PreferenceConfiguration.REAL_VRR_PREF_STRING));
-            // The fixed refresh's PC's frame times are a Frame pacing choice, shown without VRR.
-            assertNull(display.findPreference(PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING));
             assertTrue(display.findPreference(PreferenceConfiguration.FRAME_PACING_PREF_STRING) != null);
-            prefs().edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
+            android.preference.SwitchPreference vrr = (android.preference.SwitchPreference) display.findPreference(
+                    PreferenceConfiguration.VRR_PREF_STRING);
+            vrr.setChecked(true);
             assertNull(display.findPreference(PreferenceConfiguration.FRAME_PACING_PREF_STRING));
-            assertEquals("on by default", "on", ((android.preference.ListPreference) display.findPreference(
-                    PreferenceConfiguration.VRR_PREF_STRING)).getValue());
+            assertTrue(vrr.isChecked());
         }
     }
 
@@ -200,18 +173,16 @@ public class VrrOfferedTest {
     }
 
     @Test
-    public void whereNotOfferedTheRowsChoiceReadsAsOffAndTheSwitchesAreKept() {
+    public void whereNotOfferedTheStoredChoiceIsKeptAndReadsAsOff() {
         DisplayFrameRatePolicy.vrrOfferedOverride = false;
-        prefs().edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true)
-                .putBoolean(PreferenceConfiguration.REAL_VRR_PREF_STRING, false).commit();
-        assertEquals(VrrChoice.OFF, VrrChoice.shown(prefs(), DisplayFrameRatePolicy.vrrOffered(RuntimeEnvironment.getApplication())));
+        prefs().edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
+        assertFalse(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).vrr);
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             SettingsStructureTest.open(controller.get(), "display");
         }
         assertTrue(prefs().getBoolean(PreferenceConfiguration.VRR_PREF_STRING, false));
-        assertFalse(prefs().getBoolean(PreferenceConfiguration.REAL_VRR_PREF_STRING, true));
         DisplayFrameRatePolicy.vrrOfferedOverride = null;
-        assertEquals(VrrChoice.FASTEST, VrrChoice.shown(prefs(), DisplayFrameRatePolicy.vrrOffered(RuntimeEnvironment.getApplication())));
+        assertTrue(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).vrr);
     }
 
     @Test

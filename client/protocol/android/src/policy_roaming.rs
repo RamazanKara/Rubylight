@@ -10,7 +10,7 @@ use jni::objects::{JClass, JObject, JString, JValue};
 use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jstring};
 use nightjar_core::host_loss::{Goodbye, watch_goodbye};
 use nightjar_core::route::{RouteWaitOutcome, route_problem, wait_for_route};
-use nightjar_policy::recovery::{PEER_TIMEOUT_MS, reconnects_at_once};
+use nightjar_policy::recovery::reconnects_at_once;
 use nightjar_policy::roaming::{AddressesStep, CapabilitiesStep, RoamingTracker};
 
 use crate::native_api;
@@ -264,14 +264,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_routeWait(
 }
 
 // --- RouteWait (value-tuple JNI) ---
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryPeerTimeoutMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jint {
-    PEER_TIMEOUT_MS as jint
-}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryReconnectsAtOnce(

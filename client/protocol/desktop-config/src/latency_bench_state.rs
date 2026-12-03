@@ -184,6 +184,7 @@ impl Bench {
         self.running
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn start_stub(&mut self) {
         self.timing = true;
         self.running = true;

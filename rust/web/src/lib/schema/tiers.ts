@@ -16,9 +16,3 @@ export function tierOf(key: string): Tier {
   if (GAMES_PAGE_KEY_SET.has(key)) return 'games-page';
   return 'everyday';
 }
-
-/** Shown in its topic tab whatever its value (the other tiers only once changed, or a launcher group when asked for). */
-export const isEveryday = (key: string): boolean => {
-  const tier = tierOf(key);
-  return tier === 'home' || tier === 'everyday';
-};

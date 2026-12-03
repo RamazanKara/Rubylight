@@ -355,8 +355,8 @@ fn background_capture_never_recovers_onto_the_primary_display() {
     butterpollo_session::background::apply(&mut background);
     for capture in ["auto", "wgc", "ddx"] {
         assert_ne!(
-            CaptureKey::new(capture, "display", false, &plain, "", false),
-            CaptureKey::new(capture, "display", false, &background, "", false)
+            CaptureKey::new(capture, "display", false, &plain, ""),
+            CaptureKey::new(capture, "display", false, &background, "")
         );
     }
 }
@@ -372,7 +372,6 @@ fn an_explicit_capture_method_never_shares_an_automatic_streams_capture() {
             false,
             &Config::parse(setting).unwrap(),
             "",
-            false,
         )
     };
     assert_ne!(key("capture = auto"), key("capture = wgc"));
@@ -434,7 +433,6 @@ fn shared_capture_separates_explicit_wgc_intervals_without_splitting_ddx() {
             false,
             &capture_config(&Config::parse(setting).unwrap()),
             "",
-            false,
         )
     };
     for kind in ["wgc", "auto"] {
@@ -449,22 +447,12 @@ fn shared_capture_separates_explicit_wgc_intervals_without_splitting_ddx() {
         assert_eq!(key(kind, ""), key(kind, "wgc_drain_to_newest=true"));
         assert_eq!(key(kind, ""), key(kind, "wgc_helper_streaming_scope=true"));
     }
-    // Constant rate publishes between frames, so a stream with it never
-    // shares a capture opened for variable-rate WGC. Streams of the same
-    // method still share, and the capture publishes for the fastest of them
-    // (`Latest::repeat_period`).
-    let config = Config::default();
-    assert_ne!(
-        CaptureKey::new("wgc", "display", false, &config, "", false),
-        CaptureKey::new("wgc", "display", false, &config, "", true)
-    );
 }
 #[test]
 fn shared_capture_respects_compute_overrides_and_independent_frame_phases() {
     let config = Config::default();
-    let key = |config: &Config, phase: &str| {
-        CaptureKey::new("wgc", "display", false, config, phase, false)
-    };
+    let key =
+        |config: &Config, phase: &str| CaptureKey::new("wgc", "display", false, config, phase);
     let default = key(&config, "first");
     assert_eq!(default, key(&config, "second"));
     let mut helper = config.clone();
@@ -472,17 +460,6 @@ fn shared_capture_respects_compute_overrides_and_independent_frame_phases() {
         .values
         .insert("wgc_user_helper".into(), "true".into());
     assert_ne!(default, key(&helper, "first"));
-    // The fence ring is the default: only turning it off changes the capture's identity.
-    let mut explicit = config.clone();
-    explicit
-        .values
-        .insert("idd_push_fence_ring".into(), "true".into());
-    assert_eq!(default, key(&explicit, "first"));
-    let mut keyed = config.clone();
-    keyed
-        .values
-        .insert("idd_push_fence_ring".into(), "false".into());
-    assert_ne!(default, key(&keyed, "first"));
     let mut changed = config.clone();
     changed
         .values
@@ -492,14 +469,6 @@ fn shared_capture_respects_compute_overrides_and_independent_frame_phases() {
         .values
         .insert("wgc_compute_copy".into(), "true".into());
     assert_eq!(default, key(&changed, "first"));
-    changed
-        .values
-        .insert("gpu_compute_conversion".into(), "false".into());
-    assert_ne!(default, key(&changed, "first"));
-    changed
-        .values
-        .insert("wgc_slot_aligned_publish".into(), "true".into());
-    assert_ne!(key(&changed, "first"), key(&changed, "second"));
 }
 #[test]
 fn gamestream_hdr_falls_back_to_sdr_only_when_display_and_source_stay_sdr() {

@@ -33,9 +33,9 @@ import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
 /**
- * Settings › TV display compatibility in the stream: the dot runs in the window that holds the video while the
- * stream shows, read from the stored value (so a phone runs it too), and stops on pause, at the stream's end and
- * with the screen; picture-in-picture and the setting off have none.
+ * Automatic TV compositor keepalive in the stream: the dot runs in the window that holds the video while
+ * keepalive is active during a stream, and stops on pause, at the stream's end and with the screen;
+ * picture-in-picture and an inactive keepalive have none.
  */
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 29, application = Application.class,
@@ -47,10 +47,8 @@ public class GameTvDisplayCompatibilityTest {
         PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit().clear().commit();
     }
 
-    /** A stream screen whose stream is connecting, with the setting stored as given; the start is the caller's. */
-    private Game connecting(boolean on) {
-        PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                .putBoolean("checkbox_tv_display_compatibility", on).commit();
+    /** A stream screen whose stream is connecting; the start is the caller's. */
+    private Game connecting() {
         Game game = Robolectric.buildActivity(Game.class).get();
         game.setTheme(R.style.StreamTheme);
         game.setContentView(R.layout.activity_game);
@@ -89,10 +87,15 @@ public class GameTvDisplayCompatibilityTest {
         shadowOf(Looper.getMainLooper()).idle();
     }
 
-    private Game streaming(boolean on) {
-        Game game = connecting(on);
+    private Game streaming(boolean keepaliveOn) {
+        Game game = connecting();
         start(game);
         assertTrue(game.connected);
+        if (keepaliveOn) {
+            game.videoOutput.surfaceControlKeepaliveTried = true;
+            game.videoOutput.setAutoCompositorKeepalive(true);
+            shadowOf(Looper.getMainLooper()).idle();
+        }
         return game;
     }
 
@@ -117,11 +120,11 @@ public class GameTvDisplayCompatibilityTest {
         assertSame("in the window that holds the video", game.renderView.getParent(), dot.getParent());
         assertEquals(View.VISIBLE, dot.getVisibility());
         int first = color(dot);
-        assertEquals("manual Keep TV video smooth must use opaque VIEW_BLACK phase 1",
+        assertEquals("escalated keepalive must use opaque VIEW_BLACK phase 1",
                 CompositorHeartbeat.COLOR_PHASE_ONE, first);
         idle(CompositorHeartbeat.INTERVAL_MS);
         int second = color(dot);
-        assertEquals("manual Keep TV video smooth must alternate to opaque VIEW_BLACK phase 2",
+        assertEquals("escalated keepalive must alternate to opaque VIEW_BLACK phase 2",
                 CompositorHeartbeat.COLOR_PHASE_TWO, second);
         idle(CompositorHeartbeat.INTERVAL_MS);
         assertEquals(first, color(dot));
@@ -131,7 +134,7 @@ public class GameTvDisplayCompatibilityTest {
     }
 
     @Test
-    public void pauseStopsAndRemovesItAndResumeBringsItBack() {
+    public void pauseStopsAndRemovesItAndResumeKeepsUnlockedKeepaliveCleared() {
         Game game = streaming(true);
         View dot = dot(game);
         game.onPause();
@@ -143,16 +146,21 @@ public class GameTvDisplayCompatibilityTest {
         idle(300);
         assertEquals("no tick while paused", paused, color(dot));
         game.onResume();
-        assertNotNull("back with the stream", dot(game));
+        assertNull("unlocked keepalive stays off after pause until re-triggered", game.videoOutput.compositorHeartbeat);
+        game.videoOutput.setAutoCompositorKeepalive(true);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNotNull("back when auto keepalive re-engages", dot(game));
     }
 
     @Test
     public void inPictureInPictureThereIsNoDot() {
-        Game game = connecting(true);
+        Game game = connecting();
         game.enterPictureInPictureMode(new android.app.PictureInPictureParams.Builder().build());
         assertTrue(game.isInPictureInPictureMode());
         start(game);
         assertTrue(game.connected);
+        game.videoOutput.setAutoCompositorKeepalive(true);
+        shadowOf(Looper.getMainLooper()).idle();
         assertNull("not while the stream is in picture-in-picture", game.videoOutput.compositorHeartbeat);
         game.videoOutput.updateCompositorHeartbeat();
         assertNull(game.videoOutput.compositorHeartbeat);
@@ -162,7 +170,7 @@ public class GameTvDisplayCompatibilityTest {
     public void offOnATvThereIsNoDot() {
         shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                 .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, true);
-        Game game = connecting(false);
+        Game game = connecting();
         ViewGroup window = (ViewGroup) game.renderView.getParent();
         int children = window.getChildCount();
         start(game);
@@ -199,7 +207,7 @@ public class GameTvDisplayCompatibilityTest {
 
     @Test
     public void offThereIsNoDotAndNoTicking() {
-        Game game = connecting(false);
+        Game game = connecting();
         ViewGroup window = (ViewGroup) game.renderView.getParent();
         int children = window.getChildCount();
         start(game);
@@ -211,7 +219,7 @@ public class GameTvDisplayCompatibilityTest {
 
     @Test
     public void autoPulseShowsBrieflyAndAutoKeepaliveHoldsUntilStopped() {
-        Game game = connecting(false);
+        Game game = connecting();
         start(game);
         assertNull(game.videoOutput.compositorHeartbeat);
 
@@ -234,15 +242,17 @@ public class GameTvDisplayCompatibilityTest {
 
     @Test
     public void surfaceViewTargetWaitsForSurfaceCreatedAndStopsOnDestroy() {
-        Game game = connecting(true);
+        Game game = connecting();
         game.streamView.initializeSurface(false);
         assertFalse(game.surfaceCreated);
         start(game);
+        game.videoOutput.setAutoCompositorKeepalive(true);
+        shadowOf(Looper.getMainLooper()).idle();
         assertNull("must wait until SurfaceView surfaceCreated before attaching keepalive",
                 game.videoOutput.compositorHeartbeat);
 
         game.surfaceCreated = true;
-        game.videoOutput.updateCompositorHeartbeat();
+        game.videoOutput.setAutoCompositorKeepalive(true);
         shadowOf(Looper.getMainLooper()).idle();
         assertNotNull("keepalive starts once surfaceCreated is true", game.videoOutput.compositorHeartbeat);
         assertTrue(game.videoOutput.compositorHeartbeat.running());
@@ -255,14 +265,16 @@ public class GameTvDisplayCompatibilityTest {
 
     @Test
     public void textureViewWaitsForSurfaceCreatedAndPauseClearsUnlockedAutoKeepalive() {
-        Game game = connecting(true);
+        Game game = connecting();
         game.streamView.initializeSurface(true);
         start(game);
+        game.videoOutput.setAutoCompositorKeepalive(true);
+        shadowOf(Looper.getMainLooper()).idle();
         assertNull("TextureView must wait until surfaceCreated is true",
                 game.videoOutput.compositorHeartbeat);
 
         game.surfaceCreated = true;
-        game.videoOutput.updateCompositorHeartbeat();
+        game.videoOutput.setAutoCompositorKeepalive(true);
         shadowOf(Looper.getMainLooper()).idle();
         assertNotNull(game.videoOutput.compositorHeartbeat);
 
@@ -270,7 +282,6 @@ public class GameTvDisplayCompatibilityTest {
         game.videoOutput.updateCompositorHeartbeat();
         assertNull(game.videoOutput.compositorHeartbeat);
 
-        game.prefConfig.tvDisplayCompatibility = false;
         game.surfaceCreated = true;
         game.videoOutput.setAutoCompositorKeepalive(true);
         shadowOf(Looper.getMainLooper()).idle();
@@ -293,7 +304,7 @@ public class GameTvDisplayCompatibilityTest {
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     public void stopThenSecondKeepOnEscalatesFromSurfaceControlTo100MsViewBlack() throws Exception {
-        Game game = connecting(false);
+        Game game = connecting();
         game.streamView.initializeSurface(false);
         game.surfaceCreated = true;
         start(game);

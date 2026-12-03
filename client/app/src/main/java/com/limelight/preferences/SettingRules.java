@@ -17,10 +17,8 @@ import com.limelight.binding.video.VideoRendererChoice;
  * (adaptive refresh and host frame times both replace frame pacing); these only keep the screens honest.
  */
 final class SettingRules {
-    static final String DROP_LATE_FRAMES = "checkbox_drop_late_frames";
     static final String FRACTIONAL_VSYNC = PreferenceConfiguration.FRACTIONAL_VSYNC_PREF_STRING;
     static final String FRAME_PACING = PreferenceConfiguration.FRAME_PACING_PREF_STRING;
-    static final String HOST_FRAME_TIMES = PreferenceConfiguration.HOST_FRAME_TIMES_PREF_STRING;
     static final String ADAPTIVE_QUALITY = "adaptive_quality_mode";
     static final String ADAPTIVE_QUALITY_MIN_RESOLUTION = "adaptive_quality_min_resolution";
     static final String ADAPTIVE_QUALITY_MIN_FPS = "adaptive_quality_min_fps";
@@ -36,10 +34,7 @@ final class SettingRules {
                 DisplayFrameRatePolicy.vrrOffered(context);
     }
 
-    /**
-     * Frame pacing decides how frames are shown unless adaptive refresh takes over; the PC's frame times and
-     * Balanced's newest-frame choice are among its choices (FramePacingChoice).
-     */
+    /** Frame pacing decides how frames are shown unless adaptive refresh takes over. */
     static boolean framePacingApplies(Context context, SharedPreferences prefs) {
         return !vrrOn(context, prefs);
     }
@@ -57,18 +52,12 @@ final class SettingRules {
         return 0;
     }
 
-    /** FSR or SGSR enlarges the picture: not under Vulkan, HDR or PyroWave (UpscalingPolicy). */
-    private static boolean upscalerOn(SharedPreferences prefs) {
-        return vulkanPathTitle(prefs) == 0 && !"off".equals(prefs.getString(PreferenceConfiguration.UPSCALING_PREF_STRING, "off")) &&
-                !prefs.getBoolean("checkbox_enable_hdr", false) && !pyroWaveChosen(prefs);
-    }
-
     /** The codec's name in tags; it reads the same in every language. */
     private static final String PYROWAVE = "PyroWave";
 
     /** The switches whose summary says why they do nothing ({@link #unusedReason}); they have no other summary. */
     static final java.util.Set<String> TAGGED_SWITCHES = new java.util.HashSet<>(java.util.Arrays.asList(
-            "checkbox_texture_view", PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING,
+            PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING,
             "checkbox_onscreen_own_player", "checkbox_audio_passthrough", FRACTIONAL_VSYNC));
 
     /**
@@ -77,20 +66,14 @@ final class SettingRules {
      */
     static String unusedReason(Context context, String key, SharedPreferences prefs) {
         switch (key) {
-            case "checkbox_texture_view":
-                // PreferenceConfiguration.readPreferences keeps the stream's own surface under these.
-                if (prefs.getBoolean("checkbox_enable_hdr", false)) return unusedWith(context, R.string.title_enable_hdr);
-                if (prefs.getBoolean("checkbox_enable_sdr_10bit", false)) return unusedWith(context, R.string.title_enable_sdr10);
-                return pyroWaveChosen(prefs) ? context.getString(R.string.tag_unused_with, PYROWAVE) : null;
             case PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING: {
-                // Heat acts through a controller that follows it (GameAdaptation.heatEasesLoad) or eases PyroWave's
-                // GPU boost (MediaCodecDecoderRenderer). A PC's own choice in the stream menu can still turn one on.
+                // Heat acts through a controller that follows it (GameAdaptation.heatEasesLoad).
+                // A PC's own choice in the stream menu can still turn one on.
                 String lower = AutoBitrateChoice.read(prefs);
                 boolean quality = !"off".equals(prefs.getString("adaptive_quality_mode", "off"));
-                boolean boost = prefs.getBoolean(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING, false) && pyroWaveChosen(prefs);
-                if (quality || boost || AutoBitrateChoice.SOONER.equals(lower)) return null;
+                if (quality || AutoBitrateChoice.SOONER.equals(lower)) return null;
                 return context.getString(R.string.tag_unused_without_any, context.getString(R.string.title_lower_bitrate),
-                        context.getString(R.string.title_adaptive_quality_setting), context.getString(R.string.title_gpu_max_clocks));
+                        context.getString(R.string.title_adaptive_quality_setting));
             }
             case HdrFormatChoice.PREF_KEY:
                 return prefs.getBoolean("checkbox_enable_hdr", false) ? null :
@@ -106,12 +89,11 @@ final class SettingRules {
                 // NvConnection.audioPassthroughCodecs: muted audio asks for nothing to pass through.
                 return prefs.getBoolean("checkbox_mute_audio", false) ? unusedWith(context, R.string.title_checkbox_mute_audio) : null;
             case FRACTIONAL_VSYNC:
-                // Adaptive refresh, the PC's frame times and the pacings that place frames themselves hold
-                // nothing (fractionalVsyncApplies), nor does a screen that refreshes when a frame comes
+                // Adaptive refresh and the pacings that place frames themselves hold nothing
+                // (fractionalVsyncApplies), nor does a screen that refreshes when a frame comes
                 // (MediaCodecDecoderRenderer.heldRefreshes); the row names what takes over.
                 if (vrrOn(context, prefs)) return unusedWith(context, R.string.title_vrr);
-                if (DisplayFrameRatePolicy.adaptiveInUse(DisplayFrameRatePolicy.arrScreen(context), false,
-                        prefs.getBoolean(PreferenceConfiguration.ARR_FIXED_TIMING_PREF_STRING, false))) {
+                if (DisplayFrameRatePolicy.adaptiveInUse(DisplayFrameRatePolicy.arrScreen(context), false, false)) {
                     return context.getString(R.string.tag_unused_adaptive_screen);
                 }
                 // The Vulkan renderer presents each frame as it comes (MediaCodecDecoderRenderer.handOutputToVulkan),
@@ -131,28 +113,6 @@ final class SettingRules {
 
     private static String unusedWith(Context context, int title) {
         return context.getString(R.string.tag_unused_with, context.getString(title));
-    }
-
-    /**
-     * The tag for a Frame pacing choice that its renderer ignores, or null. PyroWave's presenter takes the pacing
-     * under the PC's frame times, which those make Lowest latency (FramePacingPolicy.pyroWaveMode,
-     * PreferenceConfiguration.readPreferences). The Vulkan renderer takes the pacing but neither the PC's frame
-     * times nor Balanced's newest-frame choice (MediaCodecDecoderRenderer.handOutputToVulkan).
-     */
-    static String framePacingUnused(Context context, SharedPreferences prefs) {
-        String choice = FramePacingChoice.read(prefs);
-        if (FramePacingChoice.HOST_TIMES.equals(choice) && pyroWaveChosen(prefs)) {
-            return context.getString(R.string.tag_unused_with, PYROWAVE);
-        }
-        int vulkan = vulkanPathTitle(prefs);
-        if (vulkan == 0) return null;
-        if (FramePacingChoice.HOST_TIMES.equals(choice)) {
-            return context.getString(R.string.tag_unused_with, context.getString(vulkan));
-        }
-        if (FramePacingChoice.BALANCED_EVERY_FRAME.equals(choice)) {
-            return context.getString(R.string.tag_every_frame_with, context.getString(vulkan));
-        }
-        return null;
     }
 
     /**
@@ -273,40 +233,6 @@ final class SettingRules {
         return !vrrOn(context, prefs);
     }
 
-    /** "Fixed timing on adaptive screens" shows on an ARR screen while Variable refresh rate is off. */
-    static boolean arrFixedTimingShown(Context context, SharedPreferences prefs) {
-        return !vrrOn(context, prefs) && DisplayFrameRatePolicy.arrScreen(context);
-    }
-
-    /**
-     * Display queue recovery works on a fixed refresh with Lowest latency or Balanced pacing (DisplayQueueWatch).
-     * With the PC's frame times every frame is scheduled and the watch never runs (MediaCodecDecoderRenderer), as
-     * frame pacing itself does not apply then.
-     */
-    static boolean displayQueueRecoveryApplies(Context context, SharedPreferences prefs) {
-        String pacing = prefs.getString(FRAME_PACING, PreferenceConfiguration.DEFAULT_FRAME_PACING);
-        return framePacingApplies(context, prefs) && !prefs.getBoolean(HOST_FRAME_TIMES, false) &&
-                ("latency".equals(pacing) || "balanced".equals(pacing));
-    }
-
-    /**
-     * Why the display queue take-back does nothing where it shows, or null when it works: a screen timed as
-     * adaptive (DisplayFrameRatePolicy.adaptiveInUse), the Vulkan renderer, or an upscaler, none of which reports
-     * when frames are shown the way the watch needs (MediaCodecDecoderRenderer.displayQueueDropDue).
-     */
-    static String displayQueueRecoveryUnused(Context context, SharedPreferences prefs) {
-        if (DisplayFrameRatePolicy.adaptiveInUse(DisplayFrameRatePolicy.arrScreen(context), false,
-                prefs.getBoolean(PreferenceConfiguration.ARR_FIXED_TIMING_PREF_STRING, false))) {
-            return context.getString(R.string.tag_unused_adaptive_screen);
-        }
-        int vulkan = vulkanPathTitle(prefs);
-        if (vulkan != 0) return context.getString(R.string.tag_unused_with, context.getString(vulkan));
-        if (upscalerOn(prefs)) {
-            return context.getString(R.string.tag_unused_with, context.getString(R.string.title_upscaling));
-        }
-        return null;
-    }
-
     /** Video position moves a picture that leaves room: Fit, Safe fit or 1:1 pixels. */
     static boolean videoAlignmentApplies(SharedPreferences prefs) {
         int mode = com.limelight.ui.VideoScaling.resolve(prefs.getString(com.limelight.ui.VideoScaling.PREF, null),
@@ -388,8 +314,6 @@ final class SettingRules {
     static final String MOUSE_NAV_BUTTONS = "checkbox_mouse_nav_buttons";
     static final String LOCAL_MOUSE_CURSOR = "checkbox_local_mouse_cursor";
     static final String BACK_AS_META = "checkbox_back_as_meta";
-    static final String COVERING_DECODER_SIZE = "checkbox_covering_decoder_size";
-    static final String TV_DISPLAY_COMPATIBILITY = PreferenceConfiguration.TV_DISPLAY_COMPATIBILITY_PREF_STRING;
     static final String IGDB_SECRET = "game_info_igdb_client_secret";
     static final String OVERLAY_POSITION = "performance_overlay_position";
     static final String VIBRATE_STRENGTH = "seekbar_vibrate_fallback_strength";
@@ -408,7 +332,7 @@ final class SettingRules {
             VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS, LOCAL_MOUSE_CURSOR,
             TRACKPAD_SPEED, LOCAL_CURSOR_SPEED, ACCELERATION_CURVE,
             MOMENTUM_GLIDE, TRACKPAD_AREA, FINGER_TAPS, FINGER_TAP_ON_CANCEL, PINCH_TO_ZOOM, TRACKPAD_SENSITIVITY_X, TRACKPAD_SENSITIVITY_Y, TRACKPAD_SWAP_AXIS, NATIVE_TOUCHPAD,
-            BACK_AS_META, OVERLAY_POSITION, SCREEN2_RESOLUTION, COVERING_DECODER_SIZE, TV_DISPLAY_COMPATIBILITY, IGDB_SECRET);
+            BACK_AS_META, OVERLAY_POSITION, SCREEN2_RESOLUTION, IGDB_SECRET);
 
     /**
      * Rows always shown, because the stream menu or a PC's, game's or profile's settings can make them act: Automatic
@@ -470,14 +394,6 @@ final class SettingRules {
                 return overlayOn(prefs) || prefs.getBoolean("checkbox_dual_screen", false);
             case SCREEN2_RESOLUTION:
                 return prefs.getBoolean("checkbox_dual_screen", false);
-            case COVERING_DECODER_SIZE:
-                // GameVideoOutput.coveringStreamSize: a foldable's panels, or the turned size with Rotate with device.
-                return devices.folds() || com.limelight.ui.StreamOrientation.fromValue(
-                        prefs.getString(com.limelight.ui.StreamOrientation.PREF, null)) == com.limelight.ui.StreamOrientation.ROTATE;
-            case TV_DISPLAY_COMPATIBILITY:
-                // For TV firmware, and listed elsewhere with Show debug settings to try it; the stream still draws
-                // the dot from a stored value on any device.
-                return devices.television() || prefs.getBoolean(SHOW_DEBUG, false);
             case IGDB_SECRET:
                 return igdbClientIdSet(context);
             default:
@@ -528,10 +444,6 @@ final class SettingRules {
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.title_performance_overlay));
             case SCREEN2_RESOLUTION:
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.title_checkbox_dual_screen));
-            case COVERING_DECODER_SIZE:
-                return context.getString(R.string.tag_unused_no_fold);
-            case TV_DISPLAY_COMPATIBILITY:
-                return context.getString(R.string.tag_tv_only);
             case IGDB_SECRET:
                 return context.getString(R.string.tag_unused_without, context.getString(R.string.game_info_igdb_id_title));
             default:

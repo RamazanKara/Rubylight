@@ -35,7 +35,6 @@ fn the_section_key_table_is_what_the_page_draws() {
     };
     let only_here = |key: &str, vrr: bool| match key {
         "check_updates" => (crate::platform_hooks::hooks().self_update_checks)(),
-        "network_priority" | "receive_coalescing" => cfg!(any(target_os = "linux", windows)),
         // They need HDR, which hides Less color banding.
         "hdr_desktop_brightness" | "hdr_format" => false,
         // A PC's own settings, for a host that reports them (NvidiaEnhancements).
@@ -47,11 +46,8 @@ fn the_section_key_table_is_what_the_page_draws() {
         "vsync" => true,
         // Everywhere, saying why where it holds nothing (VRR, macOS, X11).
         "fractional_vsync" => true,
-        "renderer" | "display_output" | "video_planes" | "high_performance_gpu_power" | "vulkan_video_first" | "vulkan_rfi" => cfg!(target_os = "linux"),
-        "videotoolbox_rfi" => cfg!(target_os = "macos"),
+        "renderer" | "display_output" => cfg!(target_os = "linux"),
         "graphics_card" => graphics_card_here(),
-        // Windows' wait for the scan line, with Variable refresh rate On.
-        "vrr_wait" => cfg!(windows) && vrr,
         _ => true,
     };
     for vrr in [false, true] {
@@ -71,51 +67,34 @@ fn the_section_key_table_is_what_the_page_draws() {
 
 /// The settings for developers and diagnosis sit in Debug, the last section, and in no other, on
 /// the main settings and a PC's own; the search still finds them there. Advanced holds the
-/// renderer, the game hint and the link and pace tests; Video position stays in Display & image.
+/// global renderer / display output / API key settings; Video position stays in Display & image.
 #[test]
 fn the_developer_rows_and_diagnostics_are_in_debug() {
-    // Android's main rows in its order, then PyroWave's, the decoder's, the cursor and Diagnostics.
-    const DEBUG: [&str; 10] = ["error_correction", "tell_host_wireless",
-        "network_priority", "unbatched_input", "pyrowave_decoder", "decoder",
-        "vulkan_video_first", "vulkan_rfi", "videotoolbox_rfi", "cursor_shapes"];
+    const DEBUG: [&str; 4] = ["error_correction", "pyrowave_decoder", "decoder", "cursor_shapes"];
     assert_eq!(SETTINGS_SECTIONS.last(), Some(&"Debug"));
-    // Prioritize stream traffic does something on Linux and Windows, so only they draw it; Vulkan
-    // video is Linux's.
-    let wanted = DEBUG.into_iter()
-        .filter(|k| *k != "network_priority" || cfg!(any(target_os = "linux", windows)))
-        .filter(|k| !matches!(*k, "vulkan_video_first" | "vulkan_rfi") || cfg!(target_os = "linux"))
-        .filter(|k| *k != "videotoolbox_rfi" || cfg!(target_os = "macos"))
-        .collect::<Vec<_>>();
+    let wanted = DEBUG.to_vec();
     let mut f = settings_with(Settings::default());
     open_folds(&mut f);
     let id = f.hosts.list[0].id;
     for screen in [Screen::Settings, Screen::HostSettings(id)] {
         f.l.go(screen);
         for section in SETTINGS_SECTIONS {
-            if screen != Screen::Settings && section == "App" { continue; }
+            if screen != Screen::Settings && matches!(section, "App" | "Recommended" | "Advanced") { continue; }
             f.l.settings_view.section = section;
             f.settle();
             let drawn = setting_keys(&f);
             match section {
-                "Debug" => {
-                    // Diagnostics, last; decode time after streaming belongs to the whole app.
-                    let mut wanted = wanted.clone();
-                    if screen == Screen::Settings { wanted.push("post_stream_decode_time"); }
-                    assert_eq!(drawn, wanted, "{screen:?}: Debug holds exactly these")
-                }
+                "Debug" => assert_eq!(drawn, wanted, "{screen:?}: Debug holds exactly these"),
                 _ => assert!(!drawn.iter().any(|k| DEBUG.contains(k)), "{screen:?} {section}: {drawn:?}"),
             }
             assert_eq!(drawn.contains(&"align_video_top"), section == "Display & image", "{screen:?} {section}: {drawn:?}");
             // Full color range is a display-matching choice: Display & image, not Debug.
             assert_eq!(drawn.contains(&"full_range"), section == "Display & image", "{screen:?} {section}: {drawn:?}");
             if section == "Advanced" {
-                // The renderer is Linux's choice for the whole app, so a PC's settings do not have it.
-                assert_eq!(drawn.contains(&"renderer"), cfg!(target_os = "linux") && screen == Screen::Settings, "{drawn:?}");
-                // So is where it shows itself, and whether a stream goes on a display plane there.
-                for key in ["display_output", "video_planes", "high_performance_gpu_power"] {
-                    assert_eq!(drawn.contains(&key), cfg!(target_os = "linux") && screen == Screen::Settings, "{key}: {drawn:?}");
-                }
-                assert!(drawn.contains(&"sops") && !drawn.contains(&"cursor_shapes"), "{screen:?}: {drawn:?}");
+                // The renderer and display output are Linux's choices for the whole app.
+                assert_eq!(drawn.contains(&"renderer"), cfg!(target_os = "linux"), "{drawn:?}");
+                assert_eq!(drawn.contains(&"display_output"), cfg!(target_os = "linux"), "{drawn:?}");
+                assert!(!drawn.contains(&"cursor_shapes"), "{screen:?}: {drawn:?}");
             }
         }
     }
@@ -129,10 +108,9 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
     }
 }
 
-/// Frame pacing is drawn with Variable refresh rate off, and VRR's way of showing frames is its own
-/// row's choice, with no rows of its own: a gate over some rows never carries over to the rows after
-/// them. V-Sync is one row with its even cadence, so it stays and says why it holds nothing under
-/// VRR; where the screen can't tear, VRR has no row and works as off.
+/// Frame pacing is drawn with Variable refresh rate off; V-Sync is one row with its even cadence,
+/// so it stays and says why it holds nothing under VRR; where the screen can't tear, VRR has no
+/// row and works as off.
 #[test]
 fn the_vrr_rows_follow_their_own_gates() {
     let (vrr_row, pacing, vsync) = ("Variable refresh rate", "Frame pacing", "V-Sync");
@@ -160,105 +138,25 @@ fn the_vrr_rows_follow_their_own_gates() {
     }
 }
 
-/// Variable refresh rate is one choice for its three keys: On and Fastest write all three, Off
-/// only `vrr`. A mix none of them writes reads Custom, which the list never offers.
-#[test]
-fn variable_refresh_rate_is_one_choice_for_its_three_keys() {
-    let row = "Variable refresh rate";
-    let mut f = settings_with(Settings::default());
-    f.l.tearing_supported = true;
-    f.l.settings_view.section = "Display & image";
-    f.settle();
-    assert_eq!(row_words(&f, row), ["On"], "the defaults are On");
-    click_value(&mut f, row, "On");
-    assert!(shows(&f, "Fastest") && shows(&f, "Off"), "the list is open: {:?}", f.drawn);
-    click_last(&mut f, "Fastest");
-    let triple = |f: &Frames| (f.l.settings.vrr, f.l.settings.present_at_host_times, f.l.settings.vrr_tear_free);
-    assert_eq!(triple(&f), (true, false, false), "Fastest writes all three");
-    click_value(&mut f, row, "Fastest");
-    click_last(&mut f, "Off");
-    assert_eq!(triple(&f), (false, false, false), "Off writes only vrr");
-    click_value(&mut f, row, "Off");
-    click_last(&mut f, "On");
-    assert_eq!(triple(&f), (true, true, true), "On writes all three");
-
-    // A mix from the old switches or a hand-edited file: shown honestly, not offered.
-    let mixed = Settings { present_at_host_times: false, vrr_tear_free: true, ..Settings::default() };
-    let mut f = settings_with(mixed.clone());
-    f.l.tearing_supported = true;
-    f.l.settings_view.section = "Display & image";
-    f.settle();
-    let shown = if vrr_tear_free_applies() { "Custom" } else { "Fastest" };
-    let words = row_words(&f, row);
-    assert!(words.contains(&shown) && words.contains(&"Reset"), "{words:?}");
-    assert_eq!(f.l.settings, mixed, "drawing it changes nothing");
-    click_value(&mut f, row, "Reset");
-    assert_eq!(triple(&f), (true, true, true), "Reset puts all three back");
-    f.l.settings = mixed.clone();
-    f.settle();
-    let customs = |f: &Frames| f.placed.iter().filter(|(t, ..)| t == "Custom").count();
-    let before = customs(&f);
-    click_value(&mut f, row, shown);
-    assert!(shows(&f, "Off") && shows(&f, "On"), "the list is open: {:?}", f.drawn);
-    assert_eq!(customs(&f), before, "Custom is not among the choices: {:?}", f.drawn);
-    click_last(&mut f, "On");
-    assert_eq!(triple(&f), (true, true, true));
-}
-
-/// A PC's own Variable refresh rate keeps all three keys together, and its box gives all three
-/// back.
-#[test]
-fn a_pcs_variable_refresh_rate_keeps_its_three_keys_together() {
-    use egui::accesskit::{Role, Toggled};
-    let mut f = Frames::new(record("PC", true, false), Reach::Online);
-    f.size = vec2(1280.0, 4000.0);
-    f.ctx.enable_accesskit();
-    f.l.tearing_supported = true;
-    let id = f.hosts.list[0].id;
-    f.l.open_host_settings(id, &f.hosts.list[0]);
-    f.l.settings_view.section = "Display & image";
-    f.settle();
-    let row = "Variable refresh rate";
-    click_value(&mut f, row, "On");
-    click_last(&mut f, "Fastest");
-    for key in ["vrr", "present_at_host_times", "vrr_tear_free"] {
-        assert!(f.l.edit_overrides.has(&[key]), "the PC keeps {key}: {:?}", f.l.edit_overrides);
-    }
-    let edit = &f.l.edit_settings;
-    assert_eq!((edit.vrr, edit.present_at_host_times, edit.vrr_tear_free), (true, false, false));
-    let row_box = |f: &Frames| {
-        f.access.as_ref().expect("AccessKit is on").nodes.iter()
-            .find(|(_, n)| n.role() == Role::CheckBox && n.label() == Some("For this PC") && n.description() == Some(row))
-            .map(|(_, n)| (n.toggled(), n.bounds().expect("laid out")))
-            .expect("the row's box")
-    };
-    let (toggled, bounds) = row_box(&f);
-    assert_eq!(toggled, Some(Toggled::True));
-    f.click_at(Pos2::new(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32), egui::PointerButton::Primary);
-    assert!(f.l.edit_overrides.is_empty(), "the box gives all three back: {:?}", f.l.edit_overrides);
-    let edit = &f.l.edit_settings;
-    assert_eq!((edit.vrr, edit.present_at_host_times, edit.vrr_tear_free), (true, true, true), "the main settings' On again");
-}
-
-/// Sharper colored text is one choice for its two keys, Off or On; under PyroWave it has
+/// Sharper colored text is one choice, Off or On; under PyroWave it has
 /// no row, nor has Less color banding or Video decoding (in Debug).
 #[test]
 fn sharper_colored_text_is_one_choice_hidden_under_pyrowave() {
-    let mut f = settings_with(Settings { experimental_packed_444: true, ..Settings::default() });
+    let mut f = settings_with(Settings { prefer_yuv444: true, ..Settings::default() });
     open_folds(&mut f);
     assert!(row_words(&f, "4:4:4 full color").contains(&"On") && shows(&f, "10-bit SDR color"), "{:?}", f.drawn);
     click_value(&mut f, "4:4:4 full color", "On");
     let commands = click_last(&mut f, "Off");
-    assert!(!f.l.settings.prefer_yuv444 && !f.l.settings.experimental_packed_444, "Off turns both off");
+    assert!(!f.l.settings.prefer_yuv444, "Off turns it off");
     assert!(commands.iter().any(|c| matches!(c, Command::AskFullChromaAgain)), "{} commands", commands.len());
     click_value(&mut f, "4:4:4 full color", "Off");
     click_last(&mut f, "On");
-    assert!(f.l.settings.prefer_yuv444 && f.l.settings.experimental_packed_444, "On writes both");
+    assert!(f.l.settings.prefer_yuv444, "On writes it");
     f.l.settings_view.section = "Debug";
     f.settle();
     assert!(shows(&f, "Video decoding"), "{:?}", f.drawn);
 
-    let mut f = settings_with(Settings { codec: CodecPreference::PyroWave, experimental_packed_444: true, ..Settings::default() });
+    let mut f = settings_with(Settings { codec: CodecPreference::PyroWave, prefer_yuv444: true, ..Settings::default() });
     open_folds(&mut f);
     assert!(!shows(&f, "4:4:4 full color") && !shows(&f, "10-bit SDR color"), "{:?}", f.drawn);
     f.l.settings_view.section = "Debug";
@@ -367,12 +265,12 @@ fn ctrl_f_leaves_an_open_dialog_alone() {
     assert_eq!(f.ctx.memory(|m| m.focused()), before, "the dialog keeps the focus");
 }
 
-/// A PC's own value without a row on the page (beam racing) still counts, and Clear all clears it.
+/// A PC's own value without a row on the page (e.g. from a newer build) still counts, and Clear all clears it.
 #[test]
 fn a_pcs_value_without_a_row_counts_and_clears() {
     let mut f = Frames::new(record("PC", true, false), Reach::Online);
     f.size = vec2(1280.0, 4000.0);
-    f.hosts.list[0].record.settings = Some(serde_json::from_str(r#"{"beam_race":true}"#).unwrap());
+    f.hosts.list[0].record.settings = Some(serde_json::from_str(r#"{"future_setting":true}"#).unwrap());
     let id = f.hosts.list[0].id;
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();

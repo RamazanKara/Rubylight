@@ -46,9 +46,8 @@ pub use frame::{Frame, Picture};
 #[cfg(target_os = "linux")]
 pub use hardware::vaapi_device;
 pub use hardware::{
-    pool_extra, use_videotoolbox_rfi_setting, use_vulkan_video_settings, vaapi_node,
-    videotoolbox_rfi_setting, vulkan_rfi_setting, Codec, DeviceRef, Hardware, Pictures,
-    ProbeHardware, VaapiNode, EXTRA_HW_FRAMES, HELD_BEYOND_WAITING,
+    pool_extra, vaapi_node, Codec, DeviceRef, Hardware, Pictures, ProbeHardware, VaapiNode,
+    EXTRA_HW_FRAMES, HELD_BEYOND_WAITING,
 };
 
 #[cfg(all(test, target_os = "linux"))]

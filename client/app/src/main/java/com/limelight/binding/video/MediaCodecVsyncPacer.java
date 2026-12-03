@@ -586,7 +586,7 @@ final class MediaCodecVsyncPacer {
 
     /** Whether the stream's screen is timed as adaptive (DisplayFrameRatePolicy.adaptiveInUse). Under vsyncMonitor. */
     boolean adaptiveInUse() {
-        return DisplayFrameRatePolicy.adaptiveInUse(r.outputHasArrSupport, r.prefs.vrr, r.prefs.arrFixedTiming);
+        return DisplayFrameRatePolicy.adaptiveInUse(r.outputHasArrSupport, r.prefs.vrr, false);
     }
 
     /** How often the game presents: the measured content rate once steady, else the stream's. */
@@ -750,7 +750,7 @@ final class MediaCodecVsyncPacer {
         if (r.hostFrameTimes) return true;
         if (!r.outputVsyncAvailable) return true;
         boolean phaseLock = r.hostPhaseLock;
-        boolean dropLate = r.prefs.dropLateFrames;
+        boolean dropLate = true;
         BalancedPacesCache cache = balancedPacesCache;
         if (cache != null
                 && phaseLock == cache.phaseLock

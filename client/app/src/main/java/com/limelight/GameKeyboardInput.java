@@ -653,30 +653,6 @@ final class GameKeyboardInput {
         return ordered;
     }
 
-    void keyboardEvent(boolean buttonDown, short keyCode) {
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            game.runOnUiThread(() -> game.keyboardEvent(buttonDown, keyCode));
-            return;
-        }
-        short keyMap = game.keyboardTranslator.translate(keyCode, -1);
-        if (keyMap != 0) {
-            // handleSpecialKeys() takes the Android keycode
-            if (handleSpecialKeys(keyCode, buttonDown)) {
-                return;
-            }
-            if (!game.grabbedInput) {
-                return;
-            }
-
-            if (buttonDown) {
-                sendKeyboardInput(keyMap, KeyboardPacket.KEY_DOWN, getModifierState(keyCode), (byte)0);
-            }
-            else {
-                sendKeyboardInput(keyMap, KeyboardPacket.KEY_UP, getModifierState(keyCode), (byte)0);
-            }
-        }
-    }
-
     private void sendKeyboardInput(short key, byte direction, byte modifiers, byte flags) {
         synchronized (pressedKeys) {
             if (direction == KeyboardPacket.KEY_DOWN) {

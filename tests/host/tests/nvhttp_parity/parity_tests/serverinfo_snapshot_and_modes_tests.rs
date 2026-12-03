@@ -184,7 +184,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
 }
 
 #[tokio::test]
-async fn serverinfo_carries_the_packed_444_modes_only_when_packed_is_on() {
+async fn serverinfo_carries_the_probed_packed_444_modes() {
     use rubylight_protocol::packed444::mode_bit;
     let f = Fixture::new();
     let client = f.client(0x071f1f00);
@@ -214,24 +214,23 @@ async fn serverinfo_carries_the_packed_444_modes_only_when_packed_is_on() {
     // A client could ask for 10-bit packed, be refused at ANNOUNCE and lose
     // the session; it now sees the startup probe's result before /launch.
     f.host.packed_modes.store(0, Ordering::Release);
-    assert_eq!(packed("packed_444=true").await.as_deref(), Some("0"));
+    assert_eq!(packed("").await.as_deref(), Some("0"));
     f.host
         .packed_modes
         .store(mode_bit(1, false) | mode_bit(2, true), Ordering::Release);
+    // Packed 4:4:4 is always on; legacy keys in saved configs are ignored.
+    assert_eq!(packed("packed_444=false").await.as_deref(), Some("9"));
     assert_eq!(
         packed("experimental_packed_444=true").await.as_deref(),
         Some("9")
     );
-    assert_eq!(packed("packed_444=false").await, None);
-    // On by default: an unset value offers the modes.
     assert_eq!(packed("").await.as_deref(), Some("9"));
 }
 
-/// Full chroma took a host restart: only the startup probe found its modes.
-/// A save now probes them once no stream runs, and turning a mode's codec or
-/// full chroma off withdraws it at once.
+/// Saving codec modes probes newly enabled packed 4:4:4 modes once no stream
+/// runs, and turning a codec off withdraws its modes at once without a restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn saving_packed_444_changes_the_offered_modes_without_a_restart() {
+async fn saving_codec_modes_updates_packed_444_modes_without_a_restart() {
     use rubylight_protocol::packed444::mode_bit;
     fn probe(
         _: &butterpollo_config::config::Config,
@@ -242,13 +241,12 @@ async fn saving_packed_444_changes_the_offered_modes_without_a_restart() {
         Ok(())
     }
     let f = Fixture::new();
-    // Full chroma starts off here, so the save below turns it on.
-    f.host
-        .config
-        .write()
-        .unwrap()
-        .values
-        .insert("packed_444".into(), "false".into());
+    // Both codecs start disabled here, so the save below re-enables them.
+    {
+        let mut cfg = f.host.config.write().unwrap();
+        cfg.values.insert("hevc_mode".into(), "1".into());
+        cfg.values.insert("av1_mode".into(), "1".into());
+    }
     // The startup probe found HEVC and AV1.
     f.host.codecs.fetch_or(0x10000 | 0x20000, Ordering::AcqRel);
     let client = f.client(0x071f1f01);
@@ -275,14 +273,14 @@ async fn saving_packed_444_changes_the_offered_modes_without_a_restart() {
                 .map(|element| element.get_text().unwrap_or_default().into_owned())
         }
     };
-    let save = |key: &str, value: &str| {
+    let save = |entries: &[(&str, &str)]| {
         let before = f.host.config.read().unwrap().clone();
-        f.host
-            .config
-            .write()
-            .unwrap()
-            .values
-            .insert(key.into(), value.into());
+        {
+            let mut cfg = f.host.config.write().unwrap();
+            for &(key, value) in entries {
+                cfg.values.insert(key.into(), value.into());
+            }
+        }
         f.host.packed_settings_saved_with(&before, probe);
     };
     let probed = mode_bit(1, false) | mode_bit(1, true) | mode_bit(2, false);
@@ -293,7 +291,7 @@ async fn saving_packed_444_changes_the_offered_modes_without_a_restart() {
         .unwrap()
         .teardown
         .insert("stream".into(), Instant::now());
-    save("packed_444", "true");
+    save(&[("hevc_mode", "0"), ("av1_mode", "0")]);
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(offered().await.as_deref(), Some("0"));
     f.host.sessions.lock().unwrap().teardown.clear();
@@ -303,11 +301,11 @@ async fn saving_packed_444_changes_the_offered_modes_without_a_restart() {
     }
     assert_eq!(offered().await, Some(probed.to_string()));
     // Turning HEVC off withdraws its modes without waiting for a probe.
-    save("hevc_mode", "1");
+    save(&[("hevc_mode", "1")]);
     assert_eq!(offered().await, Some(mode_bit(2, false).to_string()));
-    save("packed_444", "false");
+    save(&[("av1_mode", "1")]);
     assert_eq!(f.host.packed_modes.load(Ordering::Acquire), 0);
-    assert_eq!(offered().await, None);
+    assert_eq!(offered().await.as_deref(), Some("0"));
 }
 
 #[tokio::test]

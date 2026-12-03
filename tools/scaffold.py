@@ -347,24 +347,21 @@ async fn {name}_enforces_caller_permissions() {{
 
 # ---- 3. Host setting catalog entry generator ----
 
-# Valid `CategoryId` values, mapped to the usual catalog `part` and fallback-console group.
+# Valid `CategoryId` values, mapped to the usual catalog `part`.
 CATEGORY_TARGETS = {
-    'general': ('basics_core', 'Network, administration and commands'),
-    'network': ('basics_core', 'Network, administration and commands'),
-    'audio': ('basics_io', 'Audio'),
-    'input': ('basics_io', 'Input'),
-    'commands': ('basics_io', 'Network, administration and commands'),
-    'advanced': ('basics_core', 'Network, administration and commands'),
-    'video': ('video_stream', 'Video and capture'),
-    'encoders': ('video_encoders', 'Video and capture'),
-    'hdr': ('display_extras', 'Displays and HDR'),
-    'display': ('display_screen', 'Displays and HDR'),
-    'frame-limiting': ('display_extras', 'Frame generation and limiting'),
-    'library': ('library', 'App behavior'),
+    'general': 'basics_core',
+    'network': 'basics_core',
+    'audio': 'basics_io',
+    'input': 'basics_io',
+    'commands': 'basics_io',
+    'advanced': 'basics_core',
+    'video': 'video_stream',
+    'encoders': 'video_encoders',
+    'hdr': 'display_extras',
+    'display': 'display_screen',
+    'frame-limiting': 'display_extras',
+    'library': 'library',
 }
-
-# `--vendor` console groups for `--category encoders`.
-VENDOR_CONSOLE_GROUPS = {'amd': 'AMD encoding', 'nvidia': 'NVIDIA encoding'}
 
 # The [[docs.sections]] heading of each category in docs/configuration.md.
 CATEGORY_DOC_SECTIONS = {
@@ -396,33 +393,25 @@ def toml_value(value):
 def generate_setting_stub(
     key, kind, default, label, description, *, group, category='video',
     choices=(), min_val=None, max_val=None, extension=False,
-    settings_30=False, override_allowed=False, restart=False, vendor=None,
+    settings_30=False, override_allowed=False, restart=False,
 ):
     validate_snake(key, 'setting key')
     if category not in CATEGORY_TARGETS:
         raise ValueError(
             f'invalid CategoryId {category!r}; expected one of: {", ".join(CATEGORY_TARGETS)}'
         )
-    part, console_group = CATEGORY_TARGETS[category]
-    if vendor:
-        if category != 'encoders':
-            raise ValueError('--vendor applies only to --category encoders')
-        console_group = VENDOR_CONSOLE_GROUPS[vendor]
+    part = CATEGORY_TARGETS[category]
     # 3.0 settings are extensions, and every extensions row is a 3.0 setting
     # (settings30.rs requires extensions.gen.ts to list exactly SETTINGS_30).
     if extension and not settings_30:
         raise ValueError('--extension needs --settings-30: every extensions entry is a 3.0 setting')
-    if vendor and settings_30:
-        raise ValueError('--vendor picks a console group; a 3.0 setting has no console row')
     extension = extension or settings_30
     accessor = None
-    console = {'group': console_group, 'label': label}
     if kind == 'bool':
         if default.lower() not in ('true', 'false'):
             raise ValueError(f'bool setting default must be true or false, got {default!r}')
         toml_type, value = 'bool', default.lower() == 'true'
         control = {'kind': 'toggle'}
-        console['control'] = 'bool'
         accessor = {'kind': 'bool', 'method': key}
     elif kind == 'int':
         toml_type, value = 'int', int(default)
@@ -435,7 +424,6 @@ def generate_setting_stub(
             control['min'] = min_val
         if max_val is not None:
             control['max'] = max_val
-        console['control'] = 'number'
         if min_val is not None and max_val is not None:
             ret = 'u64' if min_val >= 0 else 'i32'
             accessor = {'kind': 'clamped_int', 'method': key, 'ret': ret, 'min': min_val, 'max': max_val}
@@ -447,11 +435,9 @@ def generate_setting_stub(
         toml_type, value = 'enum', default
         options = [{'value': c, 'label': c.replace('_', ' ').title()} for c in choices]
         control = {'kind': 'select', 'options': options}
-        console.update(control='choice', choices=list(choices))
     elif kind == 'text':
         toml_type, value = 'string', default
         control = {'kind': 'text'}
-        console['control'] = 'text'
     else:
         raise ValueError(f'unsupported setting type: {kind!r}')
 
@@ -465,22 +451,12 @@ def generate_setting_stub(
         entry['settings_30'] = True
         entry['settings_30_default'] = default.lower() if kind == 'bool' else str(value)
     entry.update(category=category, group=group, label=label, description=description, control=control)
-    # 3.0 extensions have no fallback-console row.
-    if not extension:
-        entry['console'] = console
     if accessor:
         accessor['doc'] = f'{" ".join(label.split())} (`{key}`).'
         entry['rust_accessor'] = accessor
     toml_entry = '[[setting]]\n' + ''.join(f'{k} = {toml_value(v)}\n' for k, v in entry.items())
 
     steps = ['Paste the entry into rust/core/config/settings.toml']
-    if not extension:
-        steps.append(
-            f'Insert "{key}" in [console] global_order next to the other "{console_group}" keys '
-            '(console groups are contiguous; do not append at the end)'
-        )
-        if category == 'encoders' and not vendor:
-            steps.append('Vendor-specific encoder setting: rerun with --vendor amd|nvidia for its console group')
     steps.append(
         f'Add "{key}" to the keys of the [[docs.sections]] entry "{CATEGORY_DOC_SECTIONS[category]}" '
         '(category ' + category + '; this alone lists it in the All settings tables of docs/configuration.md)'
@@ -490,8 +466,6 @@ def generate_setting_stub(
         if flag:
             steps.append(f'Add "{key}" to [rust] {order}')
     counts = ['settings (toml_keys)']
-    if not extension:
-        counts.append('GLOBAL console rows')
     if override_allowed:
         counts.append('overrides')
     if restart:
@@ -674,7 +648,6 @@ def cmd_setting(args):
             settings_30=args.settings_30,
             override_allowed=args.override_allowed,
             restart=args.restart,
-            vendor=args.vendor,
         )
         if args.output:
             check_setting_output(root, pathlib.Path(args.output), args.force)
@@ -752,14 +725,12 @@ def build_parser():
     p_set.add_argument('--label', required=True, help='UI label')
     p_set.add_argument('--description', required=True, help='UI description')
     p_set.add_argument('--category', default='video', choices=tuple(CATEGORY_TARGETS))
-    p_set.add_argument('--extension', action='store_true', help='use part = "extensions" (no console row)')
+    p_set.add_argument('--extension', action='store_true', help='use part = "extensions"')
     p_set.add_argument('--settings-30', action='store_true',
-                       help='3.0 setting (settings_30); implies --extension (no console row)')
+                       help='3.0 setting (settings_30); implies --extension')
     p_set.add_argument('--override-allowed', action='store_true', help='apps and devices may override it')
     p_set.add_argument('--restart', action='store_true', help='read only at host startup')
     p_set.add_argument('--group', required=True, help='UI group (required); use one the category already has')
-    p_set.add_argument('--vendor', choices=tuple(VENDOR_CONSOLE_GROUPS),
-                       help='vendor console group, for --category encoders')
     p_set.add_argument('--choices', default='', help='comma-separated values for --type choice')
     p_set.add_argument('--min', type=int, default=None)
     p_set.add_argument('--max', type=int, default=None)

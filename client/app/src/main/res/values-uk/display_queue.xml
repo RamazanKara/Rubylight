@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Відновлення черги дисплея</string>
-    <string name="summary_display_queue_recovery">Пропускати один кадр, коли дисплей накопичує зайве оновлення затримки, щоб відгук залишався швидким. Вимкніть, якщо заважають рідкісні пропуски.</string>
-</resources>

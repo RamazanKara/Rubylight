@@ -2,29 +2,18 @@
 
 use jni::JNIEnv;
 use jni::objects::{JBooleanArray, JClass, JFloatArray, JIntArray, JShortArray, JString};
-use jni::sys::{JNI_FALSE, jboolean, jdouble, jfloat, jint, jintArray, jlong, jshort};
+use jni::sys::{JNI_FALSE, jboolean, jdouble, jfloat, jint, jlong, jshort};
 use nightjar_policy::controller::deadzone::{fixed_step_delta, fixed_step_next};
 use nightjar_policy::controller::state_machine::{
-    CAPTURED_BUTTONS, GuideOp, MouseTickPlan, ScrollStick, UsbInputStates, guide_hold_step,
-    hold_quit_combo, mouse_packet_step, mouse_silenced, mouse_tick_step, pick_menu_mouse_target,
-    menu_combo_mask, quit_button_flag, quit_combo_mask, release_quit_combo, should_arm_menu_combo,
-    should_arm_menu_combo_with,
-    should_open_menu_on_release, start_long_press_toggles_mouse, tap_hold_remaining_ms,
-    usb_guide_hold_step,
+    GuideOp, MouseTickPlan, ScrollStick, UsbInputStates, guide_hold_step, hold_quit_combo,
+    menu_combo_mask, mouse_packet_step, mouse_tick_step, pick_menu_mouse_target, quit_button_flag, quit_combo_mask,
+    release_quit_combo, should_arm_menu_combo, should_arm_menu_combo_with,
+    should_open_menu_on_release,
+    start_long_press_toggles_mouse, tap_hold_remaining_ms, usb_guide_hold_step,
 };
 
 use super::{USB_STATE_SLAB, jbool, write_floats, write_ints};
-use crate::policy::int_array;
 use crate::string;
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_capturedButtonFlags(
-    mut env: JNIEnv,
-    _: JClass,
-) -> jintArray {
-    let flags: [i32; 11] = CAPTURED_BUTTONS.map(|f| f as i32);
-    int_array(&mut env, &flags)
-}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_usbInputStateCreate(
@@ -375,19 +364,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_fixedSte
     step: jint,
 ) -> jint {
     fixed_step_delta(component, step)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_mouseSilenced(
-    _: JNIEnv,
-    _: JClass,
-    send_controllers: jboolean,
-    is_default_context: jboolean,
-) -> jboolean {
-    jbool(mouse_silenced(
-        send_controllers != JNI_FALSE,
-        is_default_context != JNI_FALSE,
-    ))
 }
 
 #[unsafe(no_mangle)]

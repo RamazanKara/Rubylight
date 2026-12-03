@@ -1,4 +1,4 @@
-//! Ring delivery, fence-to-keyed fallback, reshape handling, and periodic health checks
+//! Fence-ring delivery, reshape handling, and periodic health checks
 //! for Rubylight virtual display driver frame push sessions.
 
 use super::*;
@@ -29,111 +29,23 @@ impl Session {
             self.ring.section.header().set_stream_rate_mhz(rate_mhz);
         }
     }
-    /// A failed fence allocation never prevents the keyed-mutex capture path.
+
     pub(super) fn make_ring(
         gpu: &Device,
-        compute: Option<Arc<crate::compute::Compute>>,
-        mut layout: Layout,
+        compute: Arc<crate::compute::Compute>,
+        layout: Layout,
         zero_copy: bool,
-        warnings: &dyn WarningSink,
-        scope: FenceScope,
         remote: Option<Arc<Remote>>,
     ) -> Result<Ring> {
-        if layout.kind == Kind::Fence {
-            match compute
-                .map_or_else(|| crate::compute::Compute::for_device(&gpu.device), Ok)
-                .and_then(|compute| Ring::fenced(gpu, compute, layout, zero_copy, remote))
-            {
-                Ok(ring) => return Ok(ring),
-                Err(error) => {
-                    FENCE_FAILURES.lock().unwrap().failed(scope);
-                    let message = format!(
-                        "GPU fence transport unavailable ({error:#}); using the keyed-mutex driver transport."
-                    );
-                    tracing::warn!("{message}");
-                    warnings.set("capture_fence_ring", &message);
-                }
-            }
-        }
-        layout.kind = Kind::KeyedMutex;
-        Ring::keyed(gpu, layout)
+        Ring::fenced(gpu, compute, layout, zero_copy, remote)
     }
 
-    /// Replace a refused or unopened fence ring with the established transport in this
-    /// session. Its generation changes, so a delayed completion from the old ring is ignored.
-    pub(super) fn use_keyed_ring(&mut self, reason: &str, remember: bool) -> Result<()> {
-        if remember {
-            FENCE_FAILURES
-                .lock()
-                .unwrap()
-                .failed(FenceScope::new(&self.monitor, self.adapter));
-        }
-        let message =
-            format!("GPU fence transport {reason}; using the keyed-mutex driver transport.");
-        tracing::warn!("{message}");
-        self.pool.warnings.set("capture_fence_ring", &message);
-        let mut layout = self.ring.layout;
-        layout.kind = Kind::KeyedMutex;
-        layout.generation = next_generation(layout.generation);
-        let next = Ring::keyed(&self.gpu, layout)?;
-        self.last_desktop = None;
-        if self.ring.fences.is_some() {
-            // Drain the driver's D3D11 work on the old fence ring before dropping
-            // its D3D12 shared textures and fences (#148).
-            self.clear_ring();
-        }
-        self.ring = next;
-        self.compute = None;
-        self.consumer = Consumer::new(layout.generation, layout.slot_count);
-        self.opened = Instant::now();
-        self.started = false;
-        self.deliver()
-    }
-
-    /// Never put a new ring behind an unresolved wait on the old capture context. The
-    /// capture worker recreates its D3D11 device; the rejection makes that reopen keyed.
-    pub(super) fn reopen_keyed(&self, reason: &str) -> Result<()> {
-        FENCE_FAILURES
-            .lock()
-            .unwrap()
-            .failed(FenceScope::new(&self.monitor, self.adapter));
-        if let Some(fences) = &self.ring.fences {
-            fences.failed.store(true, Ordering::Release);
-        }
-        let message = format!(
-            "GPU fence transport {reason}; reopening with the keyed-mutex driver transport."
-        );
-        tracing::warn!("{message}");
-        self.pool.warnings.set("capture_fence_ring", &message);
-        bail!("GPU fence transport {reason}; recreate the capture device")
-    }
-
-    /// Hand the current ring to the driver, after lending a keyed-mutex ring's textures to
-    /// the compute conversion or importing them into the compute copy.
+    /// Hand the current fence ring to the driver, importing its textures into the compute
+    /// copy handoff when not reading in place.
     pub(super) fn deliver(&mut self) -> Result<()> {
-        self.lender = None;
-        if self.ring.fences.is_none() && self.zero_copy {
-            let lent = crate::compute::Compute::for_device(&self.gpu.device)
-                .and_then(|compute| crate::compute::Returns::new(compute, &self.gpu))
-                .and_then(|mut returns| {
-                    for slot in &self.ring.slots {
-                        returns.import(&slot.texture, HANDLE(slot.shared.as_raw_handle()))?;
-                    }
-                    Ok(returns)
-                });
-            match lent {
-                Ok(returns) => self.lender = Some(Arc::new(Mutex::new(returns))),
-                Err(error) => {
-                    tracing::warn!(error = %format!("{error:#}"), "the Rubylight frame ring cannot be read in place; copying it");
-                    self.zero_copy = false;
-                }
-            }
-        }
         if !self.zero_copy && self.wants_handoff {
             if self.pool.compute.is_none() {
-                match crate::compute::Compute::for_device(&self.gpu.device)
-                    .and_then(|compute| crate::compute::Handoff::new(compute, &self.gpu))
-                {
+                match crate::compute::Handoff::new(self.compute.clone(), &self.gpu) {
                     Ok(handoff) => self.pool.compute = Some(handoff),
                     Err(error) => {
                         self.pool.warnings.set("capture_compute", &format!("Compute capture copies unavailable ({error:#}); copying on the graphics queue. Lower game GPU load or update the graphics driver if capture stutters."));
@@ -163,7 +75,7 @@ impl Session {
         for (value, slot) in textures.iter_mut().zip(&self.ring.slots) {
             *value = delivery.send(HANDLE(slot.shared.as_raw_handle()))?;
         }
-        let request = SetFrameRingRequest {
+        let ring_req = SetFrameRingRequest {
             session_id: self.monitor.session_id,
             generation: layout.generation,
             slot_count: layout.slot_count,
@@ -177,27 +89,18 @@ impl Session {
             event: delivery.send(self.frame.raw())?,
             textures,
         };
-        let refused = "the Rubylight display driver refused the frame ring";
-        match &self.ring.fences {
-            Some(fences) => {
-                let [written, released] = &fences.handles;
-                let request = SetFenceRingRequest {
-                    ring: request,
-                    written_fence: delivery.send(HANDLE(written.as_raw_handle()))?,
-                    released_fence: delivery.send(HANDLE(released.as_raw_handle()))?,
-                };
-                request
-                    .validate()
-                    .map_err(|e| anyhow::anyhow!("frame ring request: {e}"))?;
-                self.control.set_fence_ring(&request).context(refused)?;
-            }
-            None => {
-                request
-                    .validate()
-                    .map_err(|e| anyhow::anyhow!("frame ring request: {e}"))?;
-                self.control.set_frame_ring(&request).context(refused)?;
-            }
-        }
+        let [written, released] = &self.ring.fences.handles;
+        let request = SetFenceRingRequest {
+            ring: ring_req,
+            written_fence: delivery.send(HANDLE(written.as_raw_handle()))?,
+            released_fence: delivery.send(HANDLE(released.as_raw_handle()))?,
+        };
+        request
+            .validate()
+            .map_err(|e| anyhow::anyhow!("frame ring request: {e}"))?;
+        self.control
+            .set_fence_ring(&request)
+            .context("the Rubylight display driver refused the frame ring")?;
         delivery.adopted = true;
         Ok(())
     }
@@ -225,60 +128,38 @@ impl Session {
             self.compute.clone(),
             layout,
             self.zero_copy,
-            &self.pool.warnings,
-            FenceScope::new(&self.monitor, self.adapter),
             Some(self.remote.clone()),
         )?;
         self.last_desktop = None;
-        if self.ring.fences.is_some() {
-            // Synchronously clear and drain the previous fence ring before dropping
-            // its shared D3D12 resources (#148).
-            self.clear_ring();
-        }
+        // Synchronously clear and drain the previous fence ring before dropping
+        // its shared D3D12 resources (#148).
+        self.clear_ring();
         self.ring = next;
-        self.compute = self
-            .ring
-            .fences
-            .as_ref()
-            .map(|fences| fences.compute.clone());
+        self.compute = self.ring.fences.compute.clone();
         self.consumer = Consumer::new(layout.generation, layout.slot_count);
         self.opened = Instant::now();
-        if let Err(error) = self.deliver() {
-            if self.ring.fences.is_none() {
-                return Err(error);
-            }
-            self.use_keyed_ring(&format!("ring rebuild failed: {error:#}"), true)?;
-        }
-        Ok(())
+        self.deliver()
     }
 
     pub(super) fn check(&mut self) -> Result<()> {
         if let Some(loss) = crate::device_loss::DeviceLost::d3d11(&self.gpu.device) {
             return Err(loss.into());
         }
-        if let Some(loss) = self
-            .compute
-            .as_ref()
-            .and_then(|compute| crate::device_loss::DeviceLost::d3d12(&compute.device))
-        {
+        if let Some(loss) = crate::device_loss::DeviceLost::d3d12(&self.compute.device) {
             return Err(loss.into());
         }
         self.sync_stream_rate(false);
         let header = self.ring.section.header();
-        if let Some(fences) = &self.ring.fences
-            && let Some(recovery) = fence_recovery(
-                header.status().0,
-                self.started,
-                self.opened.elapsed(),
-                header.counters(),
-                fences.failed.load(Ordering::Acquire),
-                fences.compute.is_stuck(),
-            )
-        {
-            return match recovery {
-                FenceRecovery::Keyed { reason, remember } => self.use_keyed_ring(reason, remember),
-                FenceRecovery::Reopen(reason) => self.reopen_keyed(reason),
-            };
+        if let Some(reason) = fence_failure_reason(
+            header.status().0,
+            self.started,
+            self.opened.elapsed(),
+            header.counters(),
+            self.ring.fences.failed.load(Ordering::Acquire),
+            self.ring.fences.compute.is_stuck(),
+        ) {
+            self.ring.fences.failed.store(true, Ordering::Release);
+            bail!("GPU fence transport {reason}; reopen capture")
         }
         match verdict(header.status(), header.surface(), self.started) {
             Verdict::Fine => {}

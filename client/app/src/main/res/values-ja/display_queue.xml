@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">表示キュー回復</string>
-    <string name="summary_display_queue_recovery">操作感を軽快に保つため、画面側で余分なリフレッシュ分の遅延が溜まった時に1フレーム破棄します。時折のコマ飛びが気になる場合はオフにしてください。</string>
-</resources>

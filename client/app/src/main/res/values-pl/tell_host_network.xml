@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">Zgłaszaj typ sieci komputerowi</string>
-    <string name="summary_tell_host_network">Udostępniaj komputerowi stan Wi-Fi i prędkość LAN, aby od razu dostroił tempo pakietów. Wyłączaj tylko przy diagnostyce.</string>
-</resources>

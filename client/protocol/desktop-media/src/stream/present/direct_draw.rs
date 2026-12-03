@@ -168,7 +168,7 @@ impl VideoTexture {
 
     /// Whether the picture being uploaded waits for the back buffer (`direct_planes::goes_direct`).
     #[cfg(windows)]
-    pub(super) fn goes_direct(&self, renderer: *mut SDL_Renderer, partial: bool) -> bool {
+    pub(super) fn goes_direct(&self, renderer: *mut SDL_Renderer) -> bool {
         super::super::direct_planes::goes_direct(super::super::direct_planes::Conditions {
             switch: super::super::direct_planes::enabled(),
             failed: self.direct_planes_failed,
@@ -178,7 +178,6 @@ impl VideoTexture {
                     SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER,
                 )
                 .is_null(),
-            partial,
         })
     }
 

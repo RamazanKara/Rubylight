@@ -116,8 +116,6 @@ public class KeyframeSafetyNetWiringTest {
         ShadowBuild.setModel(model);
         PreferenceConfiguration prefs = new PreferenceConfiguration();
         prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_HEVC;
-        prefs.codecLowLatency = lowLatency;
-        prefs.disableHevcLowLatency = hevcOverrideOff;
         prefs.bitrate = 63_000;
         renderer = new MediaCodecDecoderRenderer(activity.get(), prefs, null, 0, false, false, "", null);
         ReflectionHelpers.setField(renderer, "streamFrameRateMilliHz", 60_000);

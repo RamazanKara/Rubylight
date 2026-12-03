@@ -120,7 +120,7 @@ fn input_only_through_a_small_stream_asks_for_the_smallest_stream_and_leaves_the
 /// for them nor refuses them with Renderer set to OpenGL.
 #[test]
 fn a_session_nobody_sees_needs_no_gpu_renderer() {
-    let mut settings = config::Settings { hdr: true, prefer_yuv444: true, sdr_10bit: true, experimental_packed_444: true,
+    let mut settings = config::Settings { hdr: true, prefer_yuv444: true, sdr_10bit: true,
         upscaling: config::Upscaling::Fsr1, codec: config::CodecPreference::PyroWave, frame_warp: true, ..Default::default() };
     assert!(settings.needs_gpu());
     super::input_only_settings(&mut settings);
@@ -243,22 +243,6 @@ fn the_overlay_only_gets_a_refresh_rate_the_display_reported() {
     }
     let none = display_from_mode(None, None);
     assert_eq!((none.width, none.refresh_hz, none.reported_refresh_hz()), (1920, 60.0, None));
-}
-
-#[test]
-fn the_decoder_checks_run_again_when_vulkan_video_first_changes() {
-    let mut settings = config::Settings::default();
-    let mut cache = None;
-    let mut runs = 0;
-    let mut probe = |settings: &config::Settings| probed_once(&mut cache, probe_key(Hardware::Vaapi, 1, settings), || { runs += 1; runs });
-    assert_eq!(probe(&settings), 1);
-    settings.vulkan_rfi = true;
-    assert_eq!(probe(&settings), 1, "recovery does not change what decodes");
-    settings.videotoolbox_rfi = true;
-    assert_eq!(probe(&settings), 1, "nor does VideoToolbox's");
-    settings.vulkan_video_first = true;
-    assert_eq!(probe(&settings), 2, "the backend order the check decodes through changed");
-    assert_eq!(probe(&settings), 2);
 }
 
 #[test]

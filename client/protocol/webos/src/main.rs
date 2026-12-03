@@ -52,7 +52,41 @@ fn main() {
 fn main() {}
 
 #[cfg(target_os = "linux")]
+fn local_day(secs: u64) -> i64 {
+    if let Ok(t) = libc::time_t::try_from(secs) {
+        // SAFETY: zeroed `libc::tm` written by thread-safe POSIX `localtime_r`.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let out = unsafe { libc::localtime_r(&t, &mut tm) };
+        if !out.is_null() {
+            return nightjar_desktop_ui::platform_hooks::days_from_civil(
+                i64::from(tm.tm_year) + 1900,
+                (tm.tm_mon + 1).max(1) as u32,
+                tm.tm_mday.max(1) as u32,
+            );
+        }
+    }
+    (secs / 86_400) as i64
+}
+
+#[cfg(target_os = "linux")]
+fn register_platform_hooks() {
+    nightjar_desktop_config::register_internet_hook(nightjar_core::internet::set_enabled);
+    nightjar_desktop_ui::platform_hooks::register(
+        nightjar_desktop_ui::platform_hooks::PlatformHooks {
+            pyrowave_probe: |_, _, _| {
+                Some(Err("PyroWave is not supported on webOS TV".to_owned()))
+            },
+            local_day,
+            copy_text: |_| false,
+            font_loader: Some((gfx::webos_system_fonts, gfx::is_usable_outline_face)),
+            ..nightjar_desktop_ui::platform_hooks::PlatformHooks::default()
+        },
+    );
+}
+
+#[cfg(target_os = "linux")]
 fn run() -> i32 {
+    register_platform_hooks();
     logf!(
         "Nightjar {} for webOS starting, data in {}{}",
         nightjar_desktop_config::VERSION,

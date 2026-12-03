@@ -225,7 +225,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private void publishReconfigureLimits() { reconfigure.publishReconfigureLimits(); }
 
     public void setCoveringSize(int[] covering) {
-        if (covering != null && !MediaCodecHelper.debugSwitch(COVERING_SWITCH, prefs.coveringDecoderSize)) {
+        if (covering != null && !MediaCodecHelper.debugSwitch(COVERING_SWITCH, false)) {
             covering = null;
         }
         coveringSize = covering;
@@ -288,14 +288,14 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         synchronized (vsyncMonitor) {
             adaptive = adaptiveInUse();
         }
-        int pyroWavePacing = FramePacingPolicy.pyroWaveMode(prefs.framePacing, prefs.vrr, prefs.hostFrameTimes, adaptive);
+        int pyroWavePacing = FramePacingPolicy.pyroWaveMode(prefs.framePacing, prefs.vrr, prefs.vrr, adaptive);
         float topRefreshRate = pyroWavePacing == FramePacingPolicy.PYROWAVE_HOST_TIMES ? maxDisplayRefreshRate() : 0;
         codecSelector.pyroWaveHdrFailure = 0;
         int choice = firstPyroWaveFormat(formats, candidate -> {
             if (stopping) return false;
             boolean ready = pyroWaveRenderer.setup(renderTarget, candidate, width, height, fps, displayRefreshRate,
                     topRefreshRate, pyroWavePacing, prefs.fullRange, prefs.stretchVideo,
-                    prefs.upscalingMode, prefs.upscalingSharpness, context, prefs.gpuMaxClocks,
+                    prefs.upscalingMode, prefs.upscalingSharpness, context, false,
                     false) && !stopping;
             if (!ready) LimeLog.warning("PyroWave surface not created for format " + Integer.toHexString(candidate));
             return ready;
@@ -306,7 +306,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private int gatePackedHdr(int formats, int width, int height, int fps) { return codecSelector.gatePackedHdr(formats, width, height, fps); }
     static String hostTenBitDrop(boolean tenBitOffered, String dropAtLaunch, int negotiatedFormat, int hostModes) { return NightjarPolicyJni.videoHostTenBitDrop(tenBitOffered, dropAtLaunch, negotiatedFormat, hostModes); }
     @Override public void setHostPacked444Modes(int modes) { codecSelector.hostPacked444Modes = modes; }
-    @Override public void setPacked444(boolean packed) { prefs.experimentalPacked444 = packed; }
+    @Override public void setPacked444(boolean packed) { prefs.packed444 = packed; }
     @Override public void setNative444(boolean native444) { codecSelector.native444Picked = native444; }
     @Override public String packedHdrDropReason() { return codecSelector.packedHdrDrop; }
     @Override public int preparePacked444Modes(int formats, int width, int height, int fps) { return codecSelector.preparePacked444Modes(formats, width, height, fps); }
@@ -435,7 +435,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             if (stopping) return -1;
             session.beforeSetupLocked(format, width, height, redrawRate);
             this.submitHints = prefs.phonePerformanceHints && (format & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) == 0 &&
-                    MediaCodecHelper.debugSwitch(DecoderPerformanceHints.SUBMIT_SWITCH, prefs.submitHint);
+                    MediaCodecHelper.debugSwitch(DecoderPerformanceHints.SUBMIT_SWITCH, true);
             LimeLog.info("Speed up frame hand-off: " + (submitHints ? "on" : "off"));
             if ((format & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0) {
                 setupUpscaling();
@@ -535,7 +535,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             return;
         }
         session.prepareMediaCodecStart();
-        hostFrameTimes = prefs.hostFrameTimes;
+        hostFrameTimes = prefs.vrr;
         boolean trackContentRate = prefs.contentRateFrameRate && hostAnnouncesClockSync();
         session.trackContentRate = trackContentRate;
         hostPhaseLock = MoonBridge.hostSupportsControlMessage(MoonBridge.CONTROL_MESSAGE_PHASE_LOCK);
@@ -563,7 +563,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     @Override public void setHdrMode(boolean enabled, byte[] hdrMetadata) { MediaCodecHdrControl.setHdrMode(this, enabled, hdrMetadata); }
     static HdrChange hdrChange(boolean previousMode, boolean enabled, byte[] previousMetadata, byte[] metadata, int sdkInt) { return HdrChange.values()[NightjarPolicyJni.videoHdrChange(previousMode, enabled, previousMetadata, metadata, sdkInt)]; }
     static boolean restartRecreates(String decoderName, List<String> tuningKeys) { return MediaCodecHdrControl.restartRecreates(decoderName, tuningKeys); }
-    static boolean decoderCarriesHdrMetadata(boolean vulkanPresents) { return NightjarPolicyJni.videoDecoderCarriesHdrMetadata(vulkanPresents); }
+    static boolean decoderCarriesHdrMetadata(boolean vulkanPresents) { return !vulkanPresents; }
     private void checkRunningHdrStaticInfo() { MediaCodecHdrControl.checkRunningHdrStaticInfo(this); }
     static boolean carriesHdrStaticInfo(ByteBuffer carried, byte[] expected) { return MediaCodecHdrControl.carriesHdrStaticInfo(carried, expected); }
     private void requestRestart(String reason) { session.requestRestart(reason); }

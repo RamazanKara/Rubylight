@@ -76,8 +76,7 @@ impl VideoTexture {
     }
 
     /// Draws a picture the GPU decoder left in D3D11 planes: waits for its decode on the GPU,
-    /// converts the planes (only `rows` of them when given) into the texture and gives the plane
-    /// set back.
+    /// converts the planes into the texture and gives the plane set back.
     #[cfg(windows)]
     pub(super) fn upload_planes(
         &mut self,
@@ -85,13 +84,12 @@ impl VideoTexture {
         setup: nightjar_core::session::VideoSetup,
         lease: &super::super::gpu_planes::Lease,
         fence_value: u64,
-        rows: Option<(u32, u32)>,
     ) -> bool {
         let Some(parameters) = self.prepare_planes(renderer, setup) else {
             return false;
         };
         // The picture's set stays with the presenter while the planes wait for the back buffer.
-        if self.goes_direct(renderer, rows.is_some())
+        if self.goes_direct(renderer)
             && let Some(held) = lease.hand_over()
         {
             self.pyrowave_stages.reset();
@@ -111,13 +109,7 @@ impl VideoTexture {
         self.say_planes_path(false, "PyroWave");
         let step = std::time::Instant::now();
         let drawn = self.planes.as_mut().is_some_and(|pass| {
-            match pass.draw(
-                lease,
-                fence_value,
-                &parameters,
-                PLANES_DECODE_DEADLINE,
-                rows,
-            ) {
+            match pass.draw(lease, fence_value, &parameters, PLANES_DECODE_DEADLINE) {
                 Ok(()) => true,
                 Err(error) => {
                     self.failure = Some(format!("PyroWave GPU decoding failed: {error}"));
@@ -129,42 +121,6 @@ impl VideoTexture {
             self.pyrowave_stages
                 .add(super::super::pyrowave_gpu::PASSES, step);
             self.pyrowave_stages.commit();
-        } else {
-            self.pyrowave_stages.reset();
-        }
-        drawn
-    }
-
-    /// Draws `rows` of a slice of the frame being received into the texture (the frame's plane
-    /// set stays with it). Returns false when the slice cannot be drawn; `failure` says why when
-    /// the stream must end.
-    #[cfg(windows)]
-    pub fn upload_slice(
-        &mut self,
-        renderer: *mut SDL_Renderer,
-        setup: nightjar_core::session::VideoSetup,
-        pin: &super::super::gpu_planes::Pin,
-        fence_value: u64,
-        rows: (u32, u32),
-    ) -> bool {
-        let Some(parameters) = self.prepare_planes(renderer, setup) else {
-            return false;
-        };
-        // The rows of a frame being received go through the texture, which the frame's picture then is.
-        self.finish_direct();
-        let step = std::time::Instant::now();
-        let drawn = self.planes.as_mut().is_some_and(|pass| {
-            match pass.draw_slice(pin, fence_value, &parameters, PLANES_DECODE_DEADLINE, rows) {
-                Ok(()) => true,
-                Err(error) => {
-                    self.failure = Some(format!("PyroWave GPU decoding failed: {error}"));
-                    false
-                }
-            }
-        });
-        if drawn {
-            self.pyrowave_stages
-                .add(super::super::pyrowave_gpu::PASSES, step);
         } else {
             self.pyrowave_stages.reset();
         }
@@ -332,7 +288,7 @@ impl VideoTexture {
                 }
             }
         }
-        if self.goes_direct(renderer, false) {
+        if self.goes_direct(renderer) {
             // A readable decoder texture is read in place, its frame held until the next picture.
             let bound =
                 self.planes
@@ -452,7 +408,7 @@ impl VideoTexture {
             }
             // A picture from memory: the decoder surfaces the pass kept are of a decoder that is gone.
             self.planes.as_mut().unwrap().release_surface();
-            if self.goes_direct(renderer, false) {
+            if self.goes_direct(renderer) {
                 match self.planes.as_mut().unwrap().upload_frame(info) {
                     Ok(()) => {
                         self.hold_direct(DirectPlanes {

@@ -190,7 +190,7 @@ impl Session {
         // Prefer in-place `Returns`; only create `Handoff` (and import handles
         // into it) when zero-copy is off or unavailable.
         let mut returns = None;
-        if config.boolean("wgc_compute_copy", true) && crate::compute::enabled(config) {
+        if config.boolean("wgc_compute_copy", true) {
             if config.boolean("wgc_helper_zero_copy", true) {
                 let lent = crate::compute::Compute::for_device(&gpu.device)
                     .and_then(|compute| crate::compute::Returns::new(compute, &gpu))
@@ -273,9 +273,6 @@ impl Session {
     }
     pub(super) fn pending_frame(&self) -> bool {
         !self.pending.is_empty()
-    }
-    pub(super) fn set_claim_grid(&mut self, grid: Option<Arc<Mutex<ClaimGrid>>>) {
-        self.grid = grid;
     }
     pub(super) fn publication_deadline(&self) -> Option<Instant> {
         self.held.as_ref().map(|(_, deadline)| *deadline)

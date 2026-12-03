@@ -94,83 +94,34 @@ public class NvConnectionHapticsFlagTest {
         assertEquals(2500, CapturingBridge.linkMbps);
     }
 
-    // The wireless hint goes only to a Rubylight host and only while the setting is on (it is on
-    // by default); the wired link speed is not affected by either.
-    @Test public void wirelessHintNeedsTheSettingAndARubylightHost() throws Exception {
-        PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                .remove("checkbox_tell_host_wireless").commit();
+    // The wireless hint goes automatically to a Rubylight host and never to another host.
+    @Test public void wirelessHintGoesOnlyToARubylightHost() throws Exception {
         FakeWiredLink.wireless = true;
         CapturingBridge.clientWireless = false;
         startStream();
-        assertTrue("on by default", CapturingBridge.clientWireless);
+        assertTrue("on automatically for Rubylight", CapturingBridge.clientWireless);
 
-        PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                .putBoolean("checkbox_tell_host_wireless", false).commit();
-        CapturingBridge.clientWireless = true;
-        startStream();
-        assertFalse("switched off", CapturingBridge.clientWireless);
-
-        PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                .putBoolean("checkbox_tell_host_wireless", true).commit();
         rubylightHost = false;
         CapturingBridge.clientWireless = true;
         startStream();
         assertFalse("another host", CapturingBridge.clientWireless);
     }
 
-    // The one switch for both hints writes both keys. A file an earlier version saved with only one of
-    // them off reads as both off.
-    @Test public void oneOfTheTwoKeysOffTurnsBothHintsOff() throws Exception {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
+    // The wired link speed is always sent to the host.
+    @Test public void linkSpeedHintIsAlwaysSent() throws Exception {
         FakeWiredLink.mbps = 2500;
-        FakeWiredLink.wireless = true;
-        for (String off : new String[] {"checkbox_tell_host_wireless", "checkbox_tell_host_link_speed"}) {
-            prefs.edit().remove("checkbox_tell_host_wireless").remove("checkbox_tell_host_link_speed")
-                    .putBoolean(off, false).commit();
-            CapturingBridge.clientWireless = true;
-            CapturingBridge.linkMbps = -1;
-            startStream();
-            assertFalse(off, CapturingBridge.clientWireless);
-            assertEquals(off, 0, CapturingBridge.linkMbps);
-        }
-    }
-
-    // "Tell the PC the link speed" is on by default; off leaves the speed out of the stream
-    // description for every codec, and the calibrated pace is still looked up with the real speed.
-    @Test public void linkSpeedHintNeedsTheSetting() throws Exception {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
-        FakeWiredLink.mbps = 2500;
-        prefs.edit().remove("checkbox_tell_host_link_speed").commit();
         CapturingBridge.linkMbps = -1;
-        startStream();
-        assertEquals("on by default", 2500, CapturingBridge.linkMbps);
-
-        prefs.edit().putBoolean("checkbox_tell_host_link_speed", false).commit();
-        CapturingBridge.linkMbps = -1;
-        startStream();
-        assertEquals("switched off", 0, CapturingBridge.linkMbps);
-
-        prefs.edit().putBoolean("checkbox_tell_host_link_speed", true).commit();
         startStream();
         assertEquals(2500, CapturingBridge.linkMbps);
     }
 
-    // The pace calibrated on this path is keyed on the real link speed: with the speed left out of
-    // the stream description the stored pace is still sent.
-    @Test public void aStoredPaceIsStillSentWhenTheLinkSpeedIsWithheld() throws Exception {
+    // The pace calibrated on this path is keyed on the real link speed and sent alongside it.
+    @Test public void aStoredPaceIsSentWithTheLinkSpeed() throws Exception {
         pyroWaveStream = true;
         FakeWiredLink.mbps = 2500;
         PyroWavePaceStore.put(RuntimeEnvironment.getApplication(), "test-host",
                 new PyroWavePaceStore.Calibration(2100, 2500, 0, true));
-        PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                .putBoolean("checkbox_tell_host_link_speed", false).commit();
         CapturingBridge.linkMbps = CapturingBridge.paceMbps = -1;
-        startStream();
-        assertEquals(0, CapturingBridge.linkMbps);
-        assertEquals(2100, CapturingBridge.paceMbps);
-
-        PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication()).edit()
-                .putBoolean("checkbox_tell_host_link_speed", true).commit();
         startStream();
         assertEquals(2500, CapturingBridge.linkMbps);
         assertEquals(2100, CapturingBridge.paceMbps);

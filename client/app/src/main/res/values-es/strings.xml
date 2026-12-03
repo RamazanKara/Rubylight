@@ -13,8 +13,6 @@
     <string name="frame_warp_reason_full_chroma">el croma completo está activado</string>
     <string name="frame_warp_reason_renderer">la ruta de GPU no se inició</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp dibuja la imagen sin escalado.</string>
-    <string name="title_tv_display_compatibility">Compatibilidad del compositor de TV</string>
-    <string name="summary_tv_display_compatibility">Déjalo desactivado en la mayoría de TV; Nightjar lo activa automáticamente si el ritmo se atasca. Actívalo para forzarlo en TV con tirones o parpadeos.</string>
     <string name="scut_deleted_pc">PC eliminado</string>
     <string name="scut_not_paired">PC no vinculado</string>
     <string name="help_loading_title">Ayuda</string>
@@ -67,9 +65,6 @@
     <string name="conn_establishing_title">Conectando</string>
     <string name="conn_establishing_msg">Iniciando conexión</string>
     <string name="conn_metered">Puede que esta red cobre por los datos, y la transmisión usa muchos.</string>
-    <string name="conn_client_latency">Tiempo medio de decodificación:</string>
-    <string name="conn_client_latency_hw">Tiempo de decodificación por hardware:</string>
-    <string name="conn_hardware_latency">Tiempo medio de decodificación por hardware:</string>
     <string name="conn_starting">Iniciando</string>
     <string name="conn_error_title">Error de conexión</string>
     <string name="conn_terminated_title">Conexión finalizada</string>
@@ -208,8 +203,6 @@
     <string name="summary_checkbox_small_icon_mode">Muestra carátulas más pequeñas para que quepan más juegos en pantalla.</string>
     <string name="title_quick_resume">Reanudación rápida</string>
     <string name="summary_quick_resume">Vuelve directo a un juego en ejecución al elegir un PC, saltando la lista de juegos. Puedes abrir la biblioteca desde el menú del PC.</string>
-    <string name="title_checkbox_enable_sops">Optimizar ajustes del juego (SOPS)</string>
-    <string name="summary_checkbox_enable_sops">Permite que el PC ajuste la configuración del juego para transmitir. Desactívalo si prefieres conservar tus propios ajustes gráficos.</string>
     <string name="title_checkbox_host_audio">Mantener audio en el PC</string>
     <string name="title_unlock_fps">Mostrar todas las velocidades de fotogramas</string>
     <string name="title_checkbox_disable_warnings">Ocultar avisos de conexión</string>
@@ -237,8 +230,6 @@
     <string name="summary_enable_hdr">Activa HDR para luces más brillantes y colores más amplios. Requiere pantalla HDR y HDR activado en el PC.</string>
     <string name="title_full_range">Rango de color completo</string>
     <string name="summary_full_range">Solicita el rango de color completo 0-255. Déjalo desactivado salvo que el PC y la pantalla usen rango completo, o se recortarán negros y luces.</string>
-    <string name="title_enable_post_stream_toast">Resumen de decodificación al finalizar</string>
-    <string name="summary_enable_post_stream_toast">Muestra el tiempo medio de decodificación de vídeo de este dispositivo al acabar la transmisión (solo decodificación, no latencia total).</string>
     <string name="toast_controller_type_changed">Los controles de movimiento pueden cambiar el tipo de mando.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
@@ -263,8 +254,6 @@
     <string name="pacing_balanced">Equilibrado</string>
     <string name="pacing_balanced_alt">Equilibrado con límite de FPS</string>
     <string name="pacing_smoothness">Vídeo más fluido (más retraso)</string>
-    <string name="pacing_balanced_every">Equilibrado, conservar cada fotograma</string>
-    <string name="pacing_host_times">Ritmo del PC</string>
     <string name="title_analog_scrolling">Stick de desplazamiento en modo ratón</string>
     <string name="summary_analog_scrolling">Elige qué stick desplaza la pantalla en el modo ratón del mando mientras el otro mueve el cursor.</string>
     <string name="analogscroll_none">Ambos joysticks mueven el ratón</string>
@@ -282,12 +271,7 @@
     <string name="yuv444_fallback_hdr">Color completo 4:4:4 no está disponible con HDR. HDR tiene prioridad.</string>
     <string name="title_virtual_display">Pantalla virtual</string>
     <string name="title_vrr">Frecuencia de actualización variable</string>
-    <string name="summary_vrr">Sincroniza pantallas de refresco adaptable con los fotogramas entrantes (reemplaza Ritmo de fotogramas). Activado evita el rasgado con movimiento uniforme; Más rápido muestra fotogramas al instante con mínima latencia.</string>
-    <string-array name="vrr_choice_names">
-        <item>Desactivado</item>
-        <item>Activado</item>
-        <item>Más rápido</item>
-    </string-array>
+    <string name="summary_vrr">Sincroniza pantallas de refresco adaptable con los fotogramas entrantes (reemplaza Ritmo de fotogramas).</string>
     <string name="title_virtual_display_scale">Resolución de renderizado del PC</string>
     <string name="summary_virtual_display_scale" formatted="false">Resolución de renderizado del PC como porcentaje de la resolución de transmisión. Por encima de 100 % mejora el detalle por supermuestreo; por debajo reduce carga de GPU.</string>
     <string name="title_virtual_display_dpi">Escalado de pantalla del PC</string>
@@ -301,24 +285,10 @@
     <string name="latency_csv_saved">CSV de latencia guardado.</string>
     <string name="latency_csv_failed">No se ha podido guardar el CSV de latencia.</string>
     <string name="latency_csv_lost">Filas CSV perdidas por acumulación: %1$d</string>
-    <string name="title_codec_low_latency">Modo de baja latencia de Android</string>
-    <string name="summary_codec_low_latency">Solicita el modo estándar de decodificación de baja latencia de Android. Desactívalo solo si el vídeo se congela o falla.</string>
-    <string name="title_vendor_low_latency">Modo de baja latencia del chipset</string>
-    <string name="summary_vendor_low_latency">Activa la decodificación de baja latencia específica del chipset. Desactívalo solo si el vídeo se vuelve inestable en este dispositivo.</string>
-    <string name="title_codec_performance">Indicaciones de rendimiento del decodificador</string>
-    <string name="summary_codec_performance">Solicita máxima frecuencia y prioridad del decodificador para menor latencia. Consume algo más de batería.</string>
     <string name="title_phone_performance_hints">Indicaciones de rendimiento del teléfono</string>
     <string name="summary_phone_performance_hints">Informa los tiempos de decodificación a Android para subir la CPU si se atrasa. Desactívalo solo al comparar rendimiento.</string>
-    <string name="title_gpu_max_clocks">Mejorar el rendimiento de la GPU para PyroWave</string>
-    <string name="summary_gpu_max_clocks">Ejecuta la GPU a mayor frecuencia para decodificar PyroWave más rápido, a costa de más calor y batería.</string>
     <string name="title_fractional_vsync">V-Sync fraccional</string>
     <string name="summary_fractional_vsync">En pantallas a 2x-4x los FPS de la transmisión (como 60 FPS en 120 Hz), mantiene cada fotograma de forma uniforme para reducir tirones con un pequeño retraso extra.</string>
-    <string name="title_texture_view">Vista de vídeo de compatibilidad</string>
-    <string name="summary_texture_view">Diagnóstico: renderizador de vídeo alternativo para pantallas negras o con parpadeos. Añade carga y desactiva HDR, SDR de 10 bits y PyroWave.</string>
-    <string name="title_unbatched_input">Entrada de ratón y lápiz sin agrupar</string>
-    <string name="summary_unbatched_input">Envía eventos de ratón y lápiz al instante en lugar de agruparlos para reducir la latencia. Los ratones de alto sondeo usan algo más de CPU y ancho de banda.</string>
-    <string name="title_network_priority">Priorizar el tráfico de la transmisión</string>
-    <string name="summary_network_priority">Da mayor prioridad del sistema a los hilos de transmisión y tráfico de red. Desactívalo solo para diagnosticar fallos.</string>
     <string name="stream_menu">Transmisión</string>
     <string name="stream_disconnect">Desconectar</string>
     <string name="stream_clipboard_send">Enviar portapapeles al PC</string>
@@ -443,11 +413,6 @@
     <string name="keyboard_shortcuts_replace_button">Sustituir</string>
     <string name="keyboard_shortcuts_exported">Atajos exportados.</string>
     <string name="keyboard_shortcuts_file_error">No se ha podido leer o escribir el archivo de atajos. Comprueba el acceso a archivos y usa una exportación de atajos válida con 32 atajos como máximo.</string>
-    <string name="title_disable_hevc_low_latency">Opciones de baja latencia HEVC</string>
-    <string name="summary_disable_hevc_low_latency">Controla los indicadores de baja latencia para decodificadores HEVC. Automático omite los problemáticos; elige Desactivado si HEVC da tirones o se congela.</string>
-    <string name="hevc_low_latency_auto">Automático</string>
-    <string name="hevc_low_latency_on">Activado</string>
-    <string name="hevc_low_latency_off">Desactivado</string>
     <string name="title_oled_black">Negro OLED</string>
     <string name="continue_here_playing_on">%1$s se está jugando en %2$s</string>
     <string name="continue_here_action">Continuar aquí</string>
@@ -477,13 +442,10 @@
         <item>Activado</item>
         <item>Activado, ajustado al juego</item>
     </string-array>
-    <string name="title_arr_fixed_timing">Sincronización fija en pantallas adaptables</string>
-    <string name="summary_arr_fixed_timing">Trata una pantalla adaptable como de Hz fijos con VRR desactivado para mantener estable el ritmo de fotogramas. Déjalo desactivado salvo que dé tirones sin VRR.</string>
     <string name="tag_unused_adaptive_screen">No se usa: esta pantalla fija su propia actualización</string>
     <string name="tag_unused_refresh">No se usa con los %1$d Hz de esta pantalla: no son de 2 a 4 veces la tasa de fotogramas</string>
     <string name="tag_unused_refresh_switched">No se usa con los %1$d Hz a los que las transmisiones cambian esta pantalla: no son de 2 a 4 veces la tasa de fotogramas</string>
     <string name="tag_unused_with">No se usa con %1$s</string>
-    <string name="tag_every_frame_with">Conservar cada fotograma no se usa con %1$s</string>
     <string name="scut_outdated_title">Acceso directo obsoleto</string>
     <string name="scut_pc_gone">El PC de este acceso directo ya no está entre tus PC. Vuelve a añadirlo desde tus PC.</string>
     <string name="scut_pc_unpaired">Este dispositivo ya no está vinculado con el PC de este acceso directo. Vuelve a vincularlo desde tus PC.</string>
@@ -607,7 +569,7 @@
     <string name="controller_studio_touchpad">Panel táctil</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Gatillo %2$d%%</string>
     <string name="controller_studio_a11y_summary">Estudio de mando: botones %1$s, zona muerta del stick %2$d%%, zona muerta del gatillo %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Las opciones de baja latencia HEVC se desactivaron automáticamente en este decodificador para evitar bloqueos. Cámbialo en Ajustes → Avanzado.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Las opciones de baja latencia HEVC se desactivaron automáticamente en este decodificador para evitar bloqueos.</string>
     <string name="hub_sync_sheet_title">Perfiles sincronizados y anulaciones del PC</string>
     <string name="hub_sync_sheet_summary">Perfiles, diseños de mando y anulaciones sincronizados con este PC</string>
     <string name="hub_sync_revision">Sincronizado con el PC (revisión %1$d)</string>

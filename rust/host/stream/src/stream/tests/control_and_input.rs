@@ -646,15 +646,15 @@ fn control_loop_config_cache_skips_config_lock_on_unchanged_version() {
 
     // Modify config and bump config_version; while the write lock is still held,
     // refresh_on_version_change returns false instead of blocking on the lock.
-    *writer = Config::parse("ping_timeout=15000\nclient_roaming=false\n").unwrap();
+    *writer = Config::parse("ping_timeout=15000\n").unwrap();
     f.host.config_version.fetch_add(1, Ordering::Release);
     assert!(!cached.refresh_on_version_change(&f.host));
     drop(writer);
 
-    // Once uncontended, the version change refreshes both fields immediately.
+    // Once uncontended, the version change refreshes ping_timeout immediately.
     assert!(cached.refresh_on_version_change(&f.host));
     assert_eq!(cached.ping_timeout, Duration::from_millis(15000));
-    assert!(!cached.client_roaming);
+    assert!(cached.client_roaming);
     // Subsequent unchanged wakes skip the lock again.
     assert!(!cached.refresh_on_version_change(&f.host));
 

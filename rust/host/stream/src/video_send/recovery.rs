@@ -129,6 +129,8 @@ pub(crate) fn recovery_remaining(
 pub(crate) struct Pace {
     pub bps: u64,
     pub needed: u64,
+    /// Conservative wireless-equivalent pacing ceiling (`rate_bps(0, bitrate, route.bps, true, needed)`).
+    pub safe: u64,
 }
 
 /// Static per-stream pacing configuration read once at sender startup instead
@@ -338,6 +340,52 @@ fn select(
     Pace {
         bps: session.keyframe_loss_rate_bps(base, safe),
         needed,
+        safe,
+    }
+}
+
+/// Report and log a newly selected pacing rate for the current stream route.
+pub(crate) fn report_selected_pacing(
+    session: &Session,
+    route: Link,
+    bps: u64,
+    needed: u64,
+    configured_kbps: i64,
+    reported_pacing: &mut Option<u64>,
+) {
+    network_pacing::report_rate(&session.launch.warnings, bps, needed, configured_kbps);
+    if *reported_pacing != Some(bps) {
+        tracing::info!(
+            pacing_bps = bps,
+            wire_budget_bps = needed,
+            link_bps = route.bps,
+            client_link_mbps = session.client_link_mbps(),
+            client_wireless = session.config.client_wireless,
+            configured_kbps,
+            "network pacing selected"
+        );
+        *reported_pacing = Some(bps);
+    }
+}
+
+/// Apply conservative wireless recovery pacing when sending an IDR or invalidation repair frame.
+pub(crate) fn apply_recovery_pace(
+    session: &Session,
+    route: Link,
+    bps: u64,
+    safe: u64,
+    configured_kbps: i64,
+    recovery_frame: bool,
+) -> u64 {
+    if recovery_frame {
+        network_pacing::recovery_pace_bps(
+            bps,
+            safe,
+            configured_kbps,
+            network_pacing::route_is_wireless(route.wireless, session.config.client_wireless),
+        )
+    } else {
+        bps
     }
 }
 

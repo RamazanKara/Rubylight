@@ -14,18 +14,17 @@ import org.junit.Test;
  * exactly as nightjar-policy's glass_probe does, over every case of a table.
  */
 public class GlassTierPolicyParityTest {
-    private static final GlassTier[] STORED = {null, GlassTier.LENS, GlassTier.LIVE, GlassTier.BAKED, GlassTier.SOLID};
+    private static final GlassTier[] STORED = {null, GlassTier.LIVE, GlassTier.BAKED, GlassTier.SOLID};
 
     @Test
     public void landingMatchesThePolicyForEveryDevice() {
-        for (int bits = 0; bits < 128; bits++) {
-            boolean lens = (bits & 1) != 0, live = (bits & 2) != 0, lowRam = (bits & 4) != 0, saver = (bits & 8) != 0;
-            boolean hot = (bits & 16) != 0, contrast = (bits & 32) != 0, guard = (bits & 64) != 0;
-            if (lens && !live) continue; // Lens needs API 33, which has live blur.
+        for (int bits = 0; bits < 64; bits++) {
+            boolean live = (bits & 1) != 0, lowRam = (bits & 2) != 0, saver = (bits & 4) != 0;
+            boolean hot = (bits & 8) != 0, contrast = (bits & 16) != 0, guard = (bits & 32) != 0;
             for (GlassTier stored : STORED) {
-                String policy = NightjarUiPolicyJni.tierLand(lens, live, lowRam, saver, hot, contrast, guard,
+                String policy = NightjarUiPolicyJni.tierLand(live, lowRam, saver, hot, contrast, guard,
                         stored == null ? null : stored.name());
-                GlassTier mirror = GlassTier.decideMirror(lens, live, lowRam, saver, hot, contrast, guard, stored);
+                GlassTier mirror = GlassTier.decideMirror(live, lowRam, saver, hot, contrast, guard, stored);
                 assertEquals(bits + "/" + stored, GlassTier.parse(policy), mirror);
             }
         }
@@ -55,12 +54,6 @@ public class GlassTierPolicyParityTest {
         for (int frames = 0; frames <= 120; frames++) {
             assertEquals(NightjarUiPolicyJni.probeSlowFramesToFail(frames), GlassProbe.slowFramesToFailMirror(frames));
         }
-        long[] constants = NightjarUiPolicyJni.probeConstants();
-        assertEquals(GlassProbe.SETTLE_MILLIS, constants[1]);
-        float[] fractions = NightjarUiPolicyJni.probeFractions();
-        assertEquals(GlassProbe.LATE_FRACTION, 1f + fractions[1], 0f);
-        assertEquals(GlassProbe.MIN_BUDGET_HZ, fractions[2], 0f);
-        assertEquals(GlassTier.GUARD_WARNING, NightjarUiPolicyJni.guardWarning());
     }
 
     @Test
@@ -76,7 +69,7 @@ public class GlassTierPolicyParityTest {
         NightjarJni.forceUnavailableForTest(new UnsatisfiedLinkError("test"));
         try {
             assertEquals(GlassTier.BAKED, GlassTier.decide(34, false, false, false, false, true, null));
-            assertEquals(GlassTier.LENS, GlassTier.decide(34, false, false, false, false, false, GlassTier.SOLID));
+            assertEquals(GlassTier.LIVE, GlassTier.decide(34, false, false, false, false, false, GlassTier.SOLID));
             assertEquals(GlassTier.SOLID, GlassTier.SOLID.stepDown());
             assertEquals(8_333_333L, GlassProbe.budgetNs(240f));
             assertEquals(7, GlassProbe.slowFramesToFail(60));

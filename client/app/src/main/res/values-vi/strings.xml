@@ -13,8 +13,6 @@
     <string name="frame_warp_reason_full_chroma">sắc độ đầy đủ đang bật</string>
     <string name="frame_warp_reason_renderer">đường xử lý GPU không khởi động được</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp vẽ hình ảnh mà không nâng tỷ lệ.</string>
-    <string name="title_tv_display_compatibility">Tương thích trình tổng hợp TV</string>
-    <string name="summary_tv_display_compatibility">Hãy để tắt trên hầu hết TV; Nightjar tự kích hoạt nếu nhịp hình bị khựng. Bật để ép dùng ngay trên TV bị giật hoặc nháy hình.</string>
     <string name="scut_deleted_pc">Đã xóa PC</string>
     <string name="scut_not_paired">Chưa ghép đôi PC</string>
     <string name="help_loading_title">Trợ giúp</string>
@@ -67,9 +65,6 @@
     <string name="conn_establishing_title">Đang kết nối</string>
     <string name="conn_establishing_msg">Đang bắt đầu kết nối</string>
     <string name="conn_metered">Mạng này có thể tính phí dữ liệu, và stream dùng rất nhiều dữ liệu.</string>
-    <string name="conn_client_latency">Thời gian giải mã trung bình:</string>
-    <string name="conn_client_latency_hw">Thời gian giải mã phần cứng:</string>
-    <string name="conn_hardware_latency">Thời gian giải mã phần cứng trung bình:</string>
     <string name="conn_starting">Đang bắt đầu</string>
     <string name="conn_error_title">Lỗi kết nối</string>
     <string name="conn_terminated_title">Kết nối bị chấm dứt</string>
@@ -208,8 +203,6 @@
     <string name="summary_checkbox_small_icon_mode">Hiển thị ảnh bìa nhỏ hơn để xếp được nhiều trò chơi hơn trên màn hình.</string>
     <string name="title_quick_resume">Tiếp tục nhanh</string>
     <string name="summary_quick_resume">Vào thẳng trò chơi đang chạy khi chọn PC, bỏ qua danh sách trò chơi. Mở thư viện từ menu PC khi cần.</string>
-    <string name="title_checkbox_enable_sops">Tối ưu cài đặt trò chơi (SOPS)</string>
-    <string name="summary_checkbox_enable_sops">Cho phép PC điều chỉnh cài đặt trong trò chơi để truyền phát. Tắt nếu bạn muốn trò chơi giữ nguyên thiết lập đồ họa của mình.</string>
     <string name="title_checkbox_host_audio">Giữ âm thanh phát trên PC</string>
     <string name="title_unlock_fps">Hiện mọi tốc độ khung hình</string>
     <string name="title_checkbox_disable_warnings">Ẩn cảnh báo kết nối</string>
@@ -237,8 +230,6 @@
     <string name="summary_enable_hdr">Bật HDR cho vùng sáng nổi bật và dải màu rộng hơn. Cần màn hình HDR và bật HDR trên PC.</string>
     <string name="title_full_range">Dải màu đầy đủ</string>
     <string name="summary_full_range">Yêu cầu dải màu đầy đủ 0-255. Hãy để tắt trừ khi cả PC và màn hình đều dùng dải đầy đủ, nếu không vùng tối và sáng có thể bị bệt.</string>
-    <string name="title_enable_post_stream_toast">Tóm tắt giải mã sau luồng</string>
-    <string name="summary_enable_post_stream_toast">Hiển thị thời gian giải mã video trung bình của thiết bị này khi kết thúc luồng (chỉ tính thời gian giải mã, không phải tổng độ trễ).</string>
     <string name="toast_controller_type_changed">Điều khiển chuyển động có thể thay đổi loại tay cầm điều khiển.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
@@ -263,8 +254,6 @@
     <string name="pacing_balanced">Cân bằng</string>
     <string name="pacing_balanced_alt">Cân bằng với giới hạn FPS</string>
     <string name="pacing_smoothness">Video mượt nhất (trễ hơn)</string>
-    <string name="pacing_balanced_every">Cân bằng, giữ mọi khung hình</string>
-    <string name="pacing_host_times">Nhịp khung hình của PC</string>
     <string name="title_analog_scrolling">Cần cuộn ở chế độ chuột</string>
     <string name="summary_analog_scrolling">Chọn cần dùng để cuộn khi ở chế độ chuột bằng tay cầm, cần còn lại di chuyển con trỏ.</string>
     <string name="analogscroll_none">Cả hai cần đều di chuyển chuột</string>
@@ -282,12 +271,7 @@
     <string name="yuv444_fallback_hdr">Màu đầy đủ 4:4:4 không khả dụng cùng HDR. HDR được ưu tiên.</string>
     <string name="title_virtual_display">Màn hình ảo</string>
     <string name="title_vrr">Tần số quét biến thiên</string>
-    <string name="summary_vrr">Đồng bộ màn hình tần số quét thích ứng với khung hình đến (thay thế Nhịp độ khung hình). Bật chống xé hình với chuyển động đều; Nhanh nhất hiển thị ngay để giảm trễ tối đa.</string>
-    <string-array name="vrr_choice_names">
-        <item>Tắt</item>
-        <item>Bật</item>
-        <item>Nhanh nhất</item>
-    </string-array>
+    <string name="summary_vrr">Đồng bộ màn hình tần số quét thích ứng với khung hình đến (thay thế Nhịp độ khung hình).</string>
     <string name="title_virtual_display_scale">Độ phân giải kết xuất trên PC</string>
     <string name="summary_virtual_display_scale" formatted="false">Độ phân giải kết xuất trên PC theo phần trăm độ phân giải luồng. Trên 100% lấy mẫu siêu cấp cho hình nét hơn; dưới 100% giảm tải GPU.</string>
     <string name="title_virtual_display_dpi">Tỷ lệ hiển thị trên PC</string>
@@ -301,24 +285,10 @@
     <string name="latency_csv_saved">Đã lưu CSV độ trễ.</string>
     <string name="latency_csv_failed">Không thể lưu CSV độ trễ.</string>
     <string name="latency_csv_lost">Số dòng CSV bị mất do tồn đọng: %1$d</string>
-    <string name="title_codec_low_latency">Chế độ độ trễ thấp của Android</string>
-    <string name="summary_codec_low_latency">Yêu cầu chế độ bộ giải mã độ trễ thấp tiêu chuẩn của Android. Chỉ tắt nếu video bị đứng hoặc lỗi hình.</string>
-    <string name="title_vendor_low_latency">Chế độ độ trễ thấp của chipset</string>
-    <string name="summary_vendor_low_latency">Bật giải mã độ trễ thấp riêng của chipset. Chỉ tắt nếu video không ổn định trên thiết bị này.</string>
-    <string name="title_codec_performance">Gợi ý hiệu năng trình giải mã</string>
-    <string name="summary_codec_performance">Yêu cầu xung nhịp và mức ưu tiên cao nhất cho bộ giải mã để giảm độ trễ. Tốn thêm một ít pin.</string>
     <string name="title_phone_performance_hints">Gợi ý hiệu năng của điện thoại</string>
     <string name="summary_phone_performance_hints">Báo thời gian giải mã cho Android để tăng xung CPU khi giải mã chậm nhịp. Chỉ tắt khi so sánh hiệu năng.</string>
-    <string name="title_gpu_max_clocks">Tăng hiệu năng GPU cho PyroWave</string>
-    <string name="summary_gpu_max_clocks">Chạy GPU ở xung nhịp cao hơn để giải mã PyroWave nhanh hơn, đổi lại máy nóng hơn và tốn pin hơn.</string>
     <string name="title_fractional_vsync">V-Sync phân số</string>
     <string name="summary_fractional_vsync">Trên màn hình chạy ở tần số gấp 2x-4x FPS luồng (như 60 FPS trên 120 Hz), giữ mỗi khung hình đều nhau để giảm giật với thêm chút độ trễ.</string>
-    <string name="title_texture_view">Chế độ xem video tương thích</string>
-    <string name="summary_texture_view">Khắc phục sự cố: trình kết xuất video thay thế khi màn hình đen hoặc nhấp nháy. Tăng tải xử lý và tắt HDR, SDR 10-bit và PyroWave.</string>
-    <string name="title_unbatched_input">Đầu vào chuột và bút không gom lô</string>
-    <string name="summary_unbatched_input">Gửi sự kiện chuột và bút ngay lập tức thay vì gom lô để giảm trễ. Chuột tần số quét cao sẽ tốn thêm một ít CPU và băng thông.</string>
-    <string name="title_network_priority">Ưu tiên lưu lượng stream</string>
-    <string name="summary_network_priority">Cấp mức ưu tiên hệ điều hành cao hơn cho luồng xử lý và lưu lượng mạng. Chỉ tắt khi khắc phục sự cố.</string>
     <string name="stream_menu">Stream</string>
     <string name="stream_disconnect">Ngắt kết nối</string>
     <string name="stream_clipboard_send">Gửi bảng nhớ tạm đến PC</string>
@@ -443,11 +413,6 @@
     <string name="keyboard_shortcuts_replace_button">Thay thế</string>
     <string name="keyboard_shortcuts_exported">Đã xuất phím tắt.</string>
     <string name="keyboard_shortcuts_file_error">Không thể đọc hoặc ghi tệp phím tắt. Hãy kiểm tra quyền truy cập tệp và dùng tệp phím tắt đã xuất hợp lệ có tối đa 32 phím tắt.</string>
-    <string name="title_disable_hevc_low_latency">Cờ độ trễ thấp HEVC</string>
-    <string name="summary_disable_hevc_low_latency">Điều khiển cờ độ trễ thấp cho bộ giải mã HEVC. Tự động bỏ qua các bộ giải mã hay lỗi; chọn Tắt nếu HEVC bị giật hoặc đứng hình.</string>
-    <string name="hevc_low_latency_auto">Tự động</string>
-    <string name="hevc_low_latency_on">Bật</string>
-    <string name="hevc_low_latency_off">Tắt</string>
     <string name="title_oled_black">Đen OLED</string>
     <string name="continue_here_playing_on">%1$s đang chơi trên %2$s</string>
     <string name="continue_here_action">Tiếp tục tại đây</string>
@@ -477,13 +442,10 @@
         <item>Bật</item>
         <item>Bật, khớp với trò chơi</item>
     </string-array>
-    <string name="title_arr_fixed_timing">Nhịp cố định trên màn hình thích ứng</string>
-    <string name="summary_arr_fixed_timing">Coi màn hình tần số quét thích ứng như Hz cố định khi tắt VRR để giữ nhịp khung hình ổn định. Hãy để tắt trừ khi hình bị giật lúc tắt VRR.</string>
     <string name="tag_unused_adaptive_screen">Không dùng: màn hình này tự đặt tần số quét</string>
     <string name="tag_unused_refresh">Không dùng ở %1$d Hz của màn hình này: không gấp 2 đến 4 lần tốc độ khung hình</string>
     <string name="tag_unused_refresh_switched">Không dùng ở %1$d Hz mà luồng phát chuyển màn hình này sang: không gấp 2 đến 4 lần tốc độ khung hình</string>
     <string name="tag_unused_with">Không dùng với %1$s</string>
-    <string name="tag_every_frame_with">Giữ mọi khung hình không dùng với %1$s</string>
     <string name="scut_outdated_title">Lối tắt đã lỗi thời</string>
     <string name="scut_pc_gone">PC của lối tắt này không còn trong danh sách PC của bạn. Hãy thêm lại từ mục PC.</string>
     <string name="scut_pc_unpaired">Thiết bị này không còn được ghép đôi với PC của lối tắt này. Hãy ghép đôi lại từ mục PC.</string>
@@ -607,7 +569,7 @@
     <string name="controller_studio_touchpad">Bàn di</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Cò %2$d%%</string>
     <string name="controller_studio_a11y_summary">Studio tay cầm: bố cục nút %1$s, vùng chết cần gạt %2$d%%, vùng chết cò %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Cờ độ trễ thấp HEVC đã tự động tắt cho bộ giải mã này để tránh đứng hình. Có thể đổi trong Cài đặt → Nâng cao.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Cờ độ trễ thấp HEVC đã tự động tắt cho bộ giải mã này để tránh đứng hình.</string>
     <string name="hub_sync_sheet_title">Hồ sơ đồng bộ &amp; ghi đè từ PC</string>
     <string name="hub_sync_sheet_summary">Hồ sơ, bố cục tay cầm và ghi đè đã đồng bộ với PC này</string>
     <string name="hub_sync_revision">Đã đồng bộ với PC (bản %1$d)</string>

@@ -241,9 +241,6 @@ fn decoded(frame: media::Frame, case: &Case) -> Decoded {
         host_latency: 0,
         early: 0,
         first_block_us: 0,
-        bands: Vec::new(),
-        race: Default::default(),
-        race_seq: 0,
         visible: None,
     }
 }
@@ -253,7 +250,7 @@ fn decoded(frame: media::Frame, case: &Case) -> Decoded {
 /// RGBA32F.
 fn present(rig: &Rig, texture: &mut VideoTexture, decoded: &Decoded) -> Vec<f32> {
     assert!(
-        texture.upload(rig.renderer, decoded, None),
+        texture.upload(rig.renderer, decoded),
         "upload failed: {:?} {}",
         texture.failure,
         crate::sdl::error()

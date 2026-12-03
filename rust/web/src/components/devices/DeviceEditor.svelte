@@ -20,9 +20,7 @@
     COUCH_KEYBOARD_CHORDS,
     COUCH_OPEN_WITH_OPTIONS,
     GAMEPAD_OPTIONS,
-    LTR_FRAME_OPTIONS,
     validCouchHold,
-    validReleaseDelay,
     savingEndsStream,
     toDraft,
     validDisplayMode,
@@ -232,18 +230,8 @@
   $effect(() => {
     if (couchInvalid) couchOpen = true;
   });
-  const ltrUnknown = $derived(draft.ltr_frames !== '' && !LTR_FRAME_OPTIONS.some((option) => option.value === draft.ltr_frames));
-  let encoderOpen = $state(untrack(() => ltrUnknown));
-  const delayInvalid = $derived(!validReleaseDelay(draft.release_delay));
-  let touchOpen = $state(untrack(() => delayInvalid));
-  $effect(() => {
-    if (delayInvalid) touchOpen = true;
-  });
   $effect(() => {
     if (modeInvalid) displayOpen = true;
-  });
-  $effect(() => {
-    if (ltrUnknown) encoderOpen = true;
   });
   $effect(() => {
     if (presetUnknown) presetOpen = true;
@@ -254,7 +242,7 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!changed || nameMissing || modeInvalid || delayInvalid || couchInvalid || cascadeInvalid || saving || disabled) return;
+    if (!changed || nameMissing || modeInvalid || couchInvalid || cascadeInvalid || saving || disabled) return;
     saving = true;
     // Edits made while the request is out stay unsaved.
     const submitted = $state.snapshot(draft);
@@ -378,17 +366,6 @@
         </select>
       </Field>
       <Field
-        label="Audio passthrough (PCM / Dolby)"
-        id="{uid}-passthrough"
-        hint="Allow this device to request uncompressed PCM, Dolby Digital, or Dolby Digital Plus instead of Opus."
-      >
-        <select id="{uid}-passthrough" class="select" bind:value={draft.audio.audio_passthrough}>
-          <option value="">Use the host setting</option>
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </Field>
-      <Field
         label="Audio output device"
         id="{uid}-audio-sink"
         hint="Windows playback device to capture for this device when PC audio stays active or no virtual speakers are used."
@@ -454,52 +431,6 @@
             <option value={option.value}>{option.label}</option>
           {/each}
         </select>
-      </Field>
-    </div>
-  </section>
-  </details>
-
-  <details class="override" bind:open={encoderOpen}><summary>Encoder overrides</summary>
-  <section>
-    <div class="form-grid">
-      <Field
-        label="Long-term reference frames"
-        id="{uid}-ltr"
-        hint="AMD AMF reference frames kept for fast packet-loss recovery instead of a full keyframe. Choose Off only if this device's decoder freezes."
-        error={ltrUnknown ? `“${draft.ltr_frames}” is not a choice. Choose one.` : undefined}
-      >
-        <select id="{uid}-ltr" class="select" bind:value={draft.ltr_frames}>
-          <option value="">Use the host setting</option>
-          {#if ltrUnknown}
-            <option value={draft.ltr_frames}>{draft.ltr_frames} (not a choice)</option>
-          {/if}
-          {#each LTR_FRAME_OPTIONS as option (option.value)}
-            <option value={option.value}>{option.label}</option>
-          {/each}
-        </select>
-      </Field>
-    </div>
-  </section>
-  </details>
-
-  <details class="override" bind:open={touchOpen}><summary>Touch and pen</summary>
-  <section>
-    <div class="form-grid">
-      <Field
-        label="Touch and pen click delay"
-        id="{uid}-release-delay"
-        hint="Delay (0 to 1000 ms) before releasing a touch or pen tap. Raise if a game misses taps; leave empty to use the host default (10 ms)."
-        error={delayInvalid ? 'Enter a whole number from 0 to 1000, or leave it empty.' : undefined}
-      >
-        <input
-          id="{uid}-release-delay"
-          class="input num"
-          type="text"
-          inputmode="numeric"
-          placeholder="10"
-          aria-invalid={delayInvalid ? 'true' : undefined}
-          bind:value={draft.release_delay}
-        />
       </Field>
     </div>
   </section>
@@ -597,7 +528,7 @@
   </details>
 
   <footer>
-    <Button type="submit" variant="primary" busy={saving} disabled={!changed || nameMissing || modeInvalid || delayInvalid || couchInvalid || cascadeInvalid || disabled}>Save</Button>
+    <Button type="submit" variant="primary" busy={saving} disabled={!changed || nameMissing || modeInvalid || couchInvalid || cascadeInvalid || disabled}>Save</Button>
     <Button disabled={!hasEdits || saving} onclick={discard}>Discard</Button>
     <span class="status muted">
       {#if savingEndsStream(client.connected, saved, draft)}

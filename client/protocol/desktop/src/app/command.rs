@@ -223,10 +223,6 @@ impl App {
                     self.save_hosts();
                 }
             }
-            Command::ResetKeptSettings => {
-                self.hosts.list.iter_mut().for_each(|host| host.record.clear_own_settings());
-                self.save_hosts();
-            }
             Command::ProfileSettings(id) => {
                 if let Some(profile) = self.launcher.profiles.entries.iter().find(|p| p.id == id) {
                     self.launcher.inherited_settings = self.launcher.settings.clone();

@@ -53,7 +53,6 @@ public final class NightjarDiscoveryJni {
     public static native void wakePollDrop(long handle, String uuid, long token);
     public static native void wakePollForget(long handle, String uuid);
     public static native void wakePollShutdown(long handle);
-    public static native int wakePollPendingCount(long handle);
 
     public static native long wakeLaunchCreate(long startMs, long timeoutMs, long resendMs);
     public static native void wakeLaunchDestroy(long handle);

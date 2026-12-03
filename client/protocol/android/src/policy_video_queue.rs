@@ -99,17 +99,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recover
 // --- Stateless DecoderQueuePolicy ---
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_decoderQueueDepth(
-    _: JNIEnv,
-    _: JClass,
-    frames_in: jint,
-    frames_out: jint,
-    base: jint,
-) -> jint {
-    video_queue::depth(frames_in, frames_out, base)
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_decoderOutputLimit(
     mut env: JNIEnv,
     _: JClass,
@@ -460,21 +449,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_present
             })
             .unwrap_or(false),
     )
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_presentSchedulerDropLate(
-    _: JNIEnv,
-    _: JClass,
-    late: jboolean,
-    newer_available: jboolean,
-    previous_dropped: jboolean,
-) -> jboolean {
-    jbool(PresentSchedulerState::drop_late(
-        late != JNI_FALSE,
-        newer_available != JNI_FALSE,
-        previous_dropped != JNI_FALSE,
-    ))
 }
 
 #[unsafe(no_mangle)]

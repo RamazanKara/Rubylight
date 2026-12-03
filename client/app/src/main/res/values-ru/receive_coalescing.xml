@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">Пакетный приём видео</string>
-    <string name="summary_receive_coalescing">Считывает видеопакеты группами, снижая нагрузку на CPU при высоком битрейте. Выключите, если картинка рассыпается или чернеет.</string>
-</resources>

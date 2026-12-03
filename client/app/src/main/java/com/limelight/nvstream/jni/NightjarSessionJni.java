@@ -70,8 +70,6 @@ public final class NightjarSessionJni {
     public static native boolean microphoneWanted(
             boolean enableMic, boolean micOnly, boolean remoteMonitor);
 
-    public static native boolean micDisablesEchoCancellation(boolean micOnly);
-
     public static native int streamPermissions(
             boolean stopRequested,
             boolean isMonkey,

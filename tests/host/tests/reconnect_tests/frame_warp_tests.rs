@@ -97,25 +97,3 @@ async fn a_request_brings_a_model_and_tags_that_carry_the_mouse() -> Result<()> 
     h.end(&session, client).await?;
     h.finish().await
 }
-
-/// With `frame_warp` off the host ignores a request: nothing is learned, tagged or sent.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_request_is_ignored_while_the_setting_is_off() -> Result<()> {
-    let h = Harness::configured(10_000, 1, "frame_warp=false\n").await?;
-    let launch = h.launch(0, false).await?;
-    let (session, client) = h.play(&launch).await?;
-    client.send_encrypted(
-        &launch.key,
-        0,
-        FRAME_WARP_REQUEST_MESSAGE_TYPE,
-        &request(true),
-    );
-    client.send_encrypted(&launch.key, 1, 0x0206, &mouse_move(40, -8));
-    // The reliable messages reach the host within the heartbeat's round trip.
-    client.quiet_heartbeat().await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!session.frame_warp.enabled());
-    assert!(client.frame_warp.lock().unwrap().is_empty());
-    h.end(&session, client).await?;
-    h.finish().await
-}

@@ -1,14 +1,9 @@
 //! The Rubylight native API v1 (`/api/native/v1`): HostClient calls. Pure DTOs live in
 //! `nightjar_policy::http`.
 
-pub use nightjar_policy::http::{
-    parse_added, AddedGame, FilePermissions, GameExtra, MovedTo, NativeCapabilities,
-    NativeLibrary, PlayingOn, StreamMove,
-};
 use super::coop::{Coop, CoopJoined, JoinRequest};
 use super::device_approval::{PairingApprove, PairingApproved, PairingDeny, PairingRequests};
-use super::session_guests::{GuestAction, InviteCreate, InviteCreated, SessionGuests};
-use super::pc_power::{HostUpdate, PcPower, PcPowerOffer, PowerRequest};
+use super::native_api::PREFIX;
 use super::native_api::audio::{Audio, AudioWrite};
 use super::native_api::capabilities::Capabilities;
 use super::native_api::error::ErrorBody;
@@ -16,12 +11,17 @@ use super::native_api::radeon::{Radeon, SettingsWrite};
 use super::native_api::session::{ActionId, CouchMenu, CouchMenuRequest, Session};
 use super::native_api::wake::Wake;
 use super::native_api::wake_relay::{RelayEnroll, RelayEnrolled, WakeRelayInfo};
-use super::native_api::PREFIX;
 use super::neural::{Neural, NeuralWrite};
+use super::pc_power::{HostUpdate, PcPower, PcPowerOffer, PowerRequest};
+use super::session_guests::{GuestAction, InviteCreate, InviteCreated, SessionGuests};
 use super::transport::{self, Body, Request, Timeouts};
 use super::{Error, HostClient, LONG_CONNECT_TIMEOUT, READ_TIMEOUT};
-use serde::de::DeserializeOwned;
+pub use nightjar_policy::http::{
+    AddedGame, FilePermissions, GameExtra, MovedTo, NativeCapabilities, NativeLibrary, PlayingOn,
+    StreamMove, parse_added,
+};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 #[path = "native_dvr.rs"]
@@ -33,7 +33,6 @@ struct MicrophoneBusy {
     #[serde(default)]
     microphone_busy: bool,
 }
-
 
 /// A library of a few hundred games is well under this.
 const MAX_LIBRARY_BYTES: usize = 4 * 1024 * 1024;
@@ -126,8 +125,12 @@ impl HostClient {
     pub fn add_to_library(&self, game_id: &str) -> Result<Option<AddedGame>, Error> {
         let body = serde_json::to_vec(&serde_json::json!({ "game_id": game_id }))
             .map_err(|e| Error::InvalidArgument(format!("add_to_library: {e}")))?;
-        let value: serde_json::Value =
-            self.native("library/add", Some(&body), MAX_LIBRARY_BYTES, ACTION_READ_TIMEOUT)?;
+        let value: serde_json::Value = self.native(
+            "library/add",
+            Some(&body),
+            MAX_LIBRARY_BYTES,
+            ACTION_READ_TIMEOUT,
+        )?;
         parse_added(&value, game_id).map_err(Error::Malformed)
     }
 
@@ -172,10 +175,10 @@ impl HostClient {
             ActionId::Resume => {
                 return Err(Error::InvalidArgument(
                     "resume is not a native API action; use resume()".into(),
-                ))
+                ));
             }
             ActionId::Unknown => {
-                return Err(Error::InvalidArgument("unknown session action".into()))
+                return Err(Error::InvalidArgument("unknown session action".into()));
             }
         };
         self.native(path, Some(EMPTY_BODY), MAX_JSON_BYTES, ACTION_READ_TIMEOUT)
@@ -209,10 +212,17 @@ impl HostClient {
     /// Restarts or shuts down the PC with a token from [`HostClient::pc_power`]. Ok means the
     /// PC took the request (202); [`host_words`](super::host_words) gives a refusal's reason.
     pub fn power_pc(&self, action: PcPower, token: &str) -> Result<(), Error> {
-        let body = serde_json::to_vec(&PowerRequest { token })
-            .map_err(|e| Error::InvalidArgument(format!("power request: {e}")))?;
-        self.native::<serde_json::Value>(action.path(), Some(&body), MAX_JSON_BYTES, ACTION_READ_TIMEOUT)
-            .map(drop)
+        let body = serde_json::to_vec(&PowerRequest {
+            token: token.to_owned(),
+        })
+        .map_err(|e| Error::InvalidArgument(format!("power request: {e}")))?;
+        self.native::<serde_json::Value>(
+            action.path(),
+            Some(&body),
+            MAX_JSON_BYTES,
+            ACTION_READ_TIMEOUT,
+        )
+        .map(drop)
     }
 
     /// The host's version, its pending update and the updater's phase. Only when the
@@ -229,10 +239,18 @@ impl HostClient {
     /// Sends the PIN a waiting device shows. Answers once that device has paired;
     /// a refusal's message says why, in the host's words.
     pub fn approve_pairing(&self, id: &str, pin: &str) -> Result<PairingApproved, Error> {
-        let request = PairingApprove { id: id.to_owned(), pin: pin.to_owned() };
+        let request = PairingApprove {
+            id: id.to_owned(),
+            pin: pin.to_owned(),
+        };
         let body = serde_json::to_vec(&request)
             .map_err(|e| Error::InvalidArgument(format!("pairing approval: {e}")))?;
-        self.native("pairing/approve", Some(&body), MAX_JSON_BYTES, ACTION_READ_TIMEOUT)
+        self.native(
+            "pairing/approve",
+            Some(&body),
+            MAX_JSON_BYTES,
+            ACTION_READ_TIMEOUT,
+        )
     }
 
     /// The PC's wake relays and, with Launch applications, this device's keys for them. Only
@@ -246,14 +264,24 @@ impl HostClient {
     pub fn enroll_wake_relay(&self, action: &RelayEnroll) -> Result<RelayEnrolled, Error> {
         let body = serde_json::to_vec(action)
             .map_err(|e| Error::InvalidArgument(format!("wake relay: {e}")))?;
-        self.native("wake/relay/enroll", Some(&body), MAX_JSON_BYTES, ACTION_READ_TIMEOUT)
+        self.native(
+            "wake/relay/enroll",
+            Some(&body),
+            MAX_JSON_BYTES,
+            ACTION_READ_TIMEOUT,
+        )
     }
 
     /// Ends a waiting device's request, and answers the devices still waiting.
     pub fn deny_pairing(&self, id: &str) -> Result<PairingRequests, Error> {
         let body = serde_json::to_vec(&PairingDeny { id: id.to_owned() })
             .map_err(|e| Error::InvalidArgument(format!("pairing denial: {e}")))?;
-        self.native("pairing/deny", Some(&body), MAX_JSON_BYTES, ACTION_READ_TIMEOUT)
+        self.native(
+            "pairing/deny",
+            Some(&body),
+            MAX_JSON_BYTES,
+            ACTION_READ_TIMEOUT,
+        )
     }
 
     /// The running game's guests and the joins waiting. Only when the capabilities list
@@ -285,7 +313,12 @@ impl HostClient {
     /// Installs the host's pending update, ending this device's own stream. Needs Host control;
     /// refused while another device streams.
     pub fn install_host_update(&self) -> Result<HostUpdate, Error> {
-        self.native("update/install", Some(EMPTY_BODY), MAX_JSON_BYTES, ACTION_READ_TIMEOUT)
+        self.native(
+            "update/install",
+            Some(EMPTY_BODY),
+            MAX_JSON_BYTES,
+            ACTION_READ_TIMEOUT,
+        )
     }
 
     /// The Nucleus Co-op sessions this device could join. Only when the capabilities list
@@ -299,7 +332,12 @@ impl HostClient {
     pub fn join_coop(&self, session: u32) -> Result<CoopJoined, Error> {
         let body = serde_json::to_vec(&JoinRequest { session })
             .map_err(|e| Error::InvalidArgument(format!("co-op join: {e}")))?;
-        self.native("coop/join", Some(&body), MAX_JSON_BYTES, ACTION_READ_TIMEOUT)
+        self.native(
+            "coop/join",
+            Some(&body),
+            MAX_JSON_BYTES,
+            ACTION_READ_TIMEOUT,
+        )
     }
 
     /// A game's Neural Rendering switches. Only when the capabilities list
@@ -419,7 +457,10 @@ mod tests {
         let call = format!("neural?app={app}");
         let (path, query) = split_query(&call);
         let target = client.url_target(&format!("api/v1/{path}"), query);
-        assert!(target.starts_with("api/v1/neural?app=1F2E3D4C-0000-4000-8000-00000000F011&uniqueid="), "{target}");
+        assert!(
+            target.starts_with("api/v1/neural?app=1F2E3D4C-0000-4000-8000-00000000F011&uniqueid="),
+            "{target}"
+        );
         assert_eq!(target.matches('?').count(), 1, "{target}");
         assert_eq!(split_query("library"), ("library", None));
         assert_eq!(url_component("a b&c"), "a%20b%26c");
@@ -432,10 +473,17 @@ mod tests {
             {"install_id":"b","app_id":2,"title":"B","game_id":null,"store":null,"installed":null,"running":false,"artwork":{"version":"2"}},
             {"install_id":"c","app_id":3,"title":"C","game_id":null,"store":null,"installed":null,"running":false,"artwork":{"version":"3"},"collections":"VR"}]}"#;
         let library: NativeLibrary = serde_json::from_str(text).unwrap();
-        assert_eq!(library.collections.len(), 1, "an older host's game and a changed field read as none");
+        assert_eq!(
+            library.collections.len(),
+            1,
+            "an older host's game and a changed field read as none"
+        );
         assert_eq!(library.collections["a"], ["VR", "Couch"]);
         let written = serde_json::to_value(&library).unwrap();
-        assert_eq!(written["games"][0]["collections"], serde_json::json!(["VR", "Couch"]));
+        assert_eq!(
+            written["games"][0]["collections"],
+            serde_json::json!(["VR", "Couch"])
+        );
         assert!(written["games"][1].get("collections").is_none());
     }
 
@@ -457,7 +505,10 @@ mod tests {
         assert_eq!(written["games"][0]["last_played"], 1788025796);
         assert_eq!(written["games"][1]["last_played"], 0);
         assert!(written["games"][2].get("last_played").is_none());
-        assert_eq!(serde_json::from_value::<NativeLibrary>(written).unwrap(), library);
+        assert_eq!(
+            serde_json::from_value::<NativeLibrary>(written).unwrap(),
+            library
+        );
         let old: NativeLibrary = serde_json::from_str(r#"{"revision":"r","games":[]}"#).unwrap();
         assert!(old.last_played.is_empty());
     }
@@ -479,7 +530,10 @@ mod tests {
         assert_eq!(written["games"][0]["playtime_minutes"], 5412);
         assert_eq!(written["games"][1]["playtime_minutes"], 0);
         assert!(written["games"][2].get("playtime_minutes").is_none());
-        assert_eq!(serde_json::from_value::<NativeLibrary>(written).unwrap(), library);
+        assert_eq!(
+            serde_json::from_value::<NativeLibrary>(written).unwrap(),
+            library
+        );
     }
 
     #[test]
@@ -548,9 +602,14 @@ mod tests {
         let neither = read(feature, r#""host_control":false"#);
         assert!(neither.offers_pairing_approve() && !neither.may_approve_pairing());
         assert!(read(feature, r#""host_control":true"#).may_approve_pairing());
-        assert!(read(feature, r#""host_control":false,"pairing_approve":true"#).may_approve_pairing());
+        assert!(
+            read(feature, r#""host_control":false,"pairing_approve":true"#).may_approve_pairing()
+        );
         // A value that is not a bool grants nothing.
-        assert!(!read(feature, r#""host_control":false,"pairing_approve":"true""#).may_approve_pairing());
+        assert!(
+            !read(feature, r#""host_control":false,"pairing_approve":"true""#)
+                .may_approve_pairing()
+        );
         // An older host has no such feature, whatever the device holds.
         let older = read("", r#""host_control":true,"pairing_approve":true"#);
         assert!(!older.offers_pairing_approve() && !older.may_approve_pairing());
@@ -583,11 +642,7 @@ mod tests {
             }
         );
         let body_with_3_0 = body(r#","usb":true,"shared_folders":true,"restart_shutdown":true"#);
-        let read = decode::<NativeCapabilities>(
-            response(200, &body_with_3_0),
-            path,
-        )
-        .unwrap();
+        let read = decode::<NativeCapabilities>(response(200, &body_with_3_0), path).unwrap();
         assert!(read.files.usb && read.files.shared_folders && read.files.restart_shutdown);
         assert!(!read.files.file_upload && !read.files.file_download);
         assert_eq!(read.capabilities.features, ["library", "files.upload"]);
@@ -603,7 +658,9 @@ mod tests {
             let read = decode::<NativeCapabilities>(
                 response(
                     200,
-                    &body(&format!(r#","file_upload":true,"usb":{odd},"shared_folders":{odd}"#)),
+                    &body(&format!(
+                        r#","file_upload":true,"usb":{odd},"shared_folders":{odd}"#
+                    )),
                 ),
                 path,
             )

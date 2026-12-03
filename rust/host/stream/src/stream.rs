@@ -499,7 +499,7 @@ fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
     // A client's `rlFecPercentage` was checked at /launch.
     let choice = butterpollo_media_policy::extensions::fec_choice(&s.launch.options)?;
     let maximum = butterpollo_config::config::FEC_MAX_PERCENTAGE;
-    let start = s.configure_fec_choice(choice, false, fec_ceiling, maximum);
+    let start = s.configure_fec_choice(choice, fec_ceiling, maximum);
     if choice != butterpollo_media_policy::extensions::FecChoice::Host {
         tracing::info!(
             client = %s.launch.client.name,
@@ -754,14 +754,20 @@ impl Media {
         rtx_hdr_peak: Option<u16>,
     ) -> Result<()> {
         let stream = s.effective_config();
-        *encoder = Some(wb::new_encoder_gpu(&stream, first, c, &s.launch.warnings)?);
+        *encoder = Some(wb::new_encoder_gpu(
+            &stream,
+            first,
+            c,
+            &s.launch.warnings,
+            true,
+        )?);
         *s.encoder.write().unwrap() = encoder.as_ref().unwrap().backend().into();
         let source_refresh_hz =
             butterpollo_win_display::display::mode(&first.gpu.display.display_name)
                 .ok()
                 .map(|mode| mode.dmDisplayFrequency);
-        let (requested_capture, constant_rate) = prepared.capture_method();
-        tracing::info!(width=stream.width,height=stream.height,display_width=stream.display_size().0,display_height=stream.display_size().1,capped=stream.capped(),fps=f64::from(stream.fps_millihz())/1000.,requested_fps=stream.fps,bitrate_kbps=s.bitrate.load(Ordering::Relaxed),configured_bitrate_kbps=stream.configured_bitrate_kbps,codec=stream.codec,hdr=stream.hdr,ten_bit=stream.ten_bit(),full_range=stream.full_range(),color_matrix=stream.color_matrix(),vrr=stream.vrr_low_latency,packet_size=stream.packet_size,pyrowave_records=stream.pyrowave_records,pyrowave_row_order=stream.pyrowave_row_order,requested_capture=%requested_capture,constant_rate=constant_rate,requested_encoder=c.get("encoder","auto"),encoder=encoder.as_ref().unwrap().backend(),adapter=%first.gpu.display.adapter,source_width=first.width,source_height=first.height,source_refresh_hz,source_pixel=?first.pixel,"stream configured");
+        let requested_capture = prepared.capture();
+        tracing::info!(width=stream.width,height=stream.height,display_width=stream.display_size().0,display_height=stream.display_size().1,capped=stream.capped(),fps=f64::from(stream.fps_millihz())/1000.,requested_fps=stream.fps,bitrate_kbps=s.bitrate.load(Ordering::Relaxed),configured_bitrate_kbps=stream.configured_bitrate_kbps,codec=stream.codec,hdr=stream.hdr,ten_bit=stream.ten_bit(),full_range=stream.full_range(),color_matrix=stream.color_matrix(),vrr=stream.vrr_low_latency,packet_size=stream.packet_size,pyrowave_records=stream.pyrowave_records,pyrowave_row_order=stream.pyrowave_row_order,requested_capture=%requested_capture,requested_encoder=c.get("encoder","auto"),encoder=encoder.as_ref().unwrap().backend(),adapter=%first.gpu.display.adapter,source_width=first.width,source_height=first.height,source_refresh_hz,source_pixel=?first.pixel,"stream configured");
         if stream.chroma_packing != 0 {
             let (coded_width, coded_height) = stream.coded_size();
             tracing::info!(

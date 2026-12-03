@@ -1249,7 +1249,6 @@ impl<'a> App<'a> {
             }
             Command::SaveHostSettings(_)
             | Command::SaveAppSettings(_)
-            | Command::ResetKeptSettings
             | Command::SetQuitOnLeave { .. }
             | Command::PinAddress { .. }
             | Command::WakeAddresses { .. } => {
@@ -1355,9 +1354,6 @@ impl<'a> App<'a> {
                     h.record
                         .save_app_settings(&app.uuid, app.id, self.launcher.edit_overrides.clone());
                 }
-            }
-            Command::ResetKeptSettings => {
-                self.model.list.iter_mut().for_each(|h| h.record.clear_own_settings());
             }
             Command::SetQuitOnLeave { host, uuid, id, enabled } => {
                 if let Some(h) = self.model.get_mut(host) {

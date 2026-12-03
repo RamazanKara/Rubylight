@@ -18,20 +18,13 @@ steady delay, so the screen refreshes in step with the game.
 
 ## Turning it on or off
 
-Real VRR is the **On** choice of **Variable refresh rate**, in **Settings → Display & image** on
+Real VRR is enabled automatically whenever **Variable refresh rate** is **On** in **Settings → Display & image** on
 Android and the desktop:
 
 - **Off:** the screen keeps a fixed refresh, and Frame pacing applies.
-- **On:** Real VRR. Each frame is shown at the game's timing, and whole.
-- **Fastest:** each frame is shown the moment it is decoded, for the lowest latency. On Windows
-  and Linux such a frame can tear ([whole frames](#tear-free-vrr-on-windows)).
+- **On:** Real VRR. Each frame is shown at the game's timing, and whole ([whole frames](#tear-free-vrr-on-windows)).
 
-Up to Nightjar 5.3.0 these were separate switches: Variable refresh rate, Real VRR and, on
-Windows, Tear-free VRR. What you chose there is kept: Real VRR on reads as On and Real VRR off as
-Fastest. On the desktop, where Tear-free VRR counts too, both on read as On and both off as
-Fastest; another mix shows as **Custom** and works as before until you choose one of the three.
-settings.json holds the same three values as before (`vrr`, `present_at_host_times`,
-`vrr_tear_free`). Settings saved before Real VRR became the default had it turned on once.
+Legacy settings files with `present_at_host_times` or `vrr_tear_free` continue to parse cleanly, while VRR now uses a single On/Off switch (`vrr` / `checkbox_vrr`).
 
 What it needs:
 

@@ -37,27 +37,23 @@ pub struct FrameFecStatus {
 }
 
 impl FrameFecStatus {
-    pub const BYTES: usize = 21;
+    pub const BYTES: usize = rubylight_wire::fec_status::Status::BYTES;
 
     pub fn encode(&self) -> [u8; Self::BYTES] {
-        let mut out = [0; Self::BYTES];
-        out[..4].copy_from_slice(&self.frame_index.to_be_bytes());
-        let words = [
-            self.highest_received_sequence,
-            self.next_contiguous_sequence,
-            self.missing_before_highest_received,
-            self.total_data_packets,
-            self.total_parity_packets,
-            self.received_data_packets,
-            self.received_parity_packets,
-        ];
-        for (i, word) in words.iter().enumerate() {
-            out[4 + i * 2..6 + i * 2].copy_from_slice(&word.to_be_bytes());
+        rubylight_wire::fec_status::Status {
+            frame: self.frame_index,
+            highest_received: self.highest_received_sequence,
+            next_contiguous: self.next_contiguous_sequence,
+            missing_before_highest: self.missing_before_highest_received,
+            data: self.total_data_packets,
+            parity: self.total_parity_packets,
+            received_data: self.received_data_packets,
+            received_parity: self.received_parity_packets,
+            percentage: self.fec_percentage,
+            block: self.multi_fec_block_index,
+            blocks: self.multi_fec_block_count,
         }
-        out[18] = self.fec_percentage;
-        out[19] = self.multi_fec_block_index;
-        out[20] = self.multi_fec_block_count;
-        out
+        .encode()
     }
 }
 
@@ -231,8 +227,10 @@ impl ClientMessage {
                 }
             }
             Self::ControllerAudioStatus { controller, flags } => {
-                let id = controller.to_le_bytes();
-                out.extend_from_slice(&[1, 1, id[0], id[1], *flags, 0, 0, 0]);
+                out.extend_from_slice(&rubylight_wire::controller_audio::encode_status(
+                    *controller,
+                    *flags,
+                ));
             }
             // `is_valid` refused what does not encode.
             Self::Usb(message) => {

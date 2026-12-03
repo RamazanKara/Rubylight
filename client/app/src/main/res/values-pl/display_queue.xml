@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Odzyskiwanie kolejki wyświetlania</string>
-    <string name="summary_display_queue_recovery">Pomijaj jedną klatkę, gdy ekran kolejkuje dodatkowe odświeżenie opóźnienia, aby zachować szybką reakcję. Wyłącz, jeśli przeszkadzają ci sporadyczne przeskoki.</string>
-</resources>

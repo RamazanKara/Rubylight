@@ -452,23 +452,3 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_getBoxArt
         }
     }
 }
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarHttpJni_getBoxArtUrl(
-    mut env: JNIEnv,
-    _: JClass,
-    handle: jlong,
-    app_id: jint,
-) -> jstring {
-    let Some(client) = CLIENTS.get(handle) else {
-        let _ = env.throw_new("java/io/IOException", "Unknown HTTP client");
-        return std::ptr::null_mut();
-    };
-    match client.box_art_url(app_id) {
-        Ok(url) => new_jstring(&env, &url),
-        Err(e) => {
-            let _ = env.throw_new("java/io/IOException", e.to_string());
-            std::ptr::null_mut()
-        }
-    }
-}

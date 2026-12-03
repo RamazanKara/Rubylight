@@ -203,20 +203,16 @@ impl StreamOptions {
         // A pacing already chosen that waits for the refresh is kept.
         match self.frame_pacing {
             Some(true) if settings.frame_pacing == FramePacing::Latency => settings.frame_pacing = FramePacing::Smoothness,
-            Some(false) => (settings.frame_pacing, settings.host_frame_times) = (FramePacing::Latency, false),
+            Some(false) => settings.frame_pacing = FramePacing::Latency,
             _ => {}
         }
         set(self.overlay, &mut settings.overlay);
-        if let Some(on) = self.yuv444 {
-            // "Sharper colored text" is kept in both keys (`Settings::experimental_packed_444`).
-            settings.experimental_packed_444 = on;
-            settings.prefer_yuv444 = on;
-        }
+        set(self.yuv444, &mut settings.prefer_yuv444);
         set(self.audio_on_host, &mut settings.play_audio_on_host);
         if let Some(absolute) = self.absolute_mouse {
             settings.mouse_mode = if absolute { MouseMode::Absolute } else { MouseMode::Capture };
         }
-        set(self.game_optimization, &mut settings.sops);
+        let _ = self.game_optimization;
         set(self.multi_controller, &mut settings.multi_controller);
         set(self.swap_face_buttons, &mut settings.swap_face_buttons);
         set(self.background_gamepad, &mut settings.background_controllers);

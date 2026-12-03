@@ -2,14 +2,14 @@
 # at 1920x1080 (the nj-tv AVD in docs/demo/README.md), straight into fastlane tvScreenshots. Play wants 16:9 JPEG or
 # 24-bit PNG without alpha, so each capture is redrawn without its alpha channel.
 # -Tablet captures the touch UI on a landscape tablet at 1920x1080 instead (a phone AVD after
-# `adb shell wm size 1920x1080` and `adb shell wm density 240`) into both sevenInchScreenshots and tenInchScreenshots,
-# with the PC list as a fifth shot.
+# `adb shell wm size 1920x1080` and `adb shell wm density 240`) into sevenInchScreenshots (which
+# play_upload.py also reuses for tenInchScreenshots), with the PC list as a fifth shot.
 # Usage: $env:ANDROID_SERIAL = 'emulator-5554'; pwsh scripts/store/tv-screenshots.ps1 [-Tablet] [-Only home,detail]
 param([string[]]$Only, [switch]$Tablet)
 . (Join-Path $PSScriptRoot '../demo/capture-common.ps1')
 Add-Type -AssemblyName System.Drawing
 $images = Join-Path $root 'fastlane/metadata/android/en-US/images'
-$outputs = if ($Tablet) { @('sevenInchScreenshots', 'tenInchScreenshots') } else { @('tvScreenshots') }
+$outputs = if ($Tablet) { @('sevenInchScreenshots') } else { @('tvScreenshots') }
 $outputs = $outputs | ForEach-Object { Join-Path $images $_ }
 $outputs | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
 $ui = if ($Tablet) { @() } else { @('--es', 'ui', 'tv') }

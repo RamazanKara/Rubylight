@@ -13,8 +13,6 @@
     <string name="frame_warp_reason_full_chroma">已開啟全色度</string>
     <string name="frame_warp_reason_renderer">GPU 算繪路徑未能啟動</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp 繪製畫面時不進行放大。</string>
-    <string name="title_tv_display_compatibility">電視合成器相容性</string>
-    <string name="summary_tv_display_compatibility">大多數電視請保持關閉；若影格節奏停滯，Nightjar 會自動啟用。在卡頓或閃爍的電視上可開啟以立即強制生效。</string>
     <string name="scut_deleted_pc">已刪除電腦</string>
     <string name="scut_not_paired">電腦未配對</string>
     <string name="help_loading_title">說明</string>
@@ -67,9 +65,6 @@
     <string name="conn_establishing_title">正在連線</string>
     <string name="conn_establishing_msg">正在啟動連線</string>
     <string name="conn_metered">這個網路可能會依數據用量計費，而串流會使用大量數據。</string>
-    <string name="conn_client_latency">平均解碼時間：</string>
-    <string name="conn_client_latency_hw">硬體解碼時間：</string>
-    <string name="conn_hardware_latency">平均硬體解碼時間：</string>
     <string name="conn_starting">正在啟動</string>
     <string name="conn_error_title">連線錯誤</string>
     <string name="conn_terminated_title">連線已中斷</string>
@@ -208,8 +203,6 @@
     <string name="summary_checkbox_small_icon_mode">顯示較小的封面圖片，讓單一畫面容納更多遊戲。</string>
     <string name="title_quick_resume">快速繼續</string>
     <string name="summary_quick_resume">選擇電腦時略過遊戲清單，直接回到執行中的遊戲。需要時可從電腦選單開啟遊戲庫。</string>
-    <string name="title_checkbox_enable_sops">最佳化遊戲設定（SOPS）</string>
-    <string name="summary_checkbox_enable_sops">允許電腦針對串流調整遊戲內設定。若想保留自己的圖形設定，請關閉。</string>
     <string name="title_checkbox_host_audio">保持電腦播放音訊</string>
     <string name="title_unlock_fps">顯示所有影格速率</string>
     <string name="title_checkbox_disable_warnings">隱藏連線警告</string>
@@ -237,8 +230,6 @@
     <string name="summary_enable_hdr">啟用 HDR 以獲得更亮的高光與更廣的色域。需要 HDR 顯示器並在電腦上開啟 HDR。</string>
     <string name="title_full_range">全範圍色彩</string>
     <string name="summary_full_range">要求 0-255 完整色彩範圍。除非電腦與顯示器皆使用完整範圍，否則請保持關閉，以免暗部與高光細節裁切。</string>
-    <string name="title_enable_post_stream_toast">串流後解碼摘要</string>
-    <string name="summary_enable_post_stream_toast">串流結束時顯示此裝置的平均視訊解碼時間（僅解碼時間，非總延遲）。</string>
     <string name="toast_controller_type_changed">動作控制可能會變更控制器類型。</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
@@ -263,8 +254,6 @@
     <string name="pacing_balanced">平衡</string>
     <string name="pacing_balanced_alt">平衡並限制 FPS</string>
     <string name="pacing_smoothness">最流暢的影像 (延遲較高)</string>
-    <string name="pacing_balanced_every">平衡，保留每個影格</string>
-    <string name="pacing_host_times">電腦的影格時間</string>
     <string name="title_analog_scrolling">滑鼠模式捲動搖桿</string>
     <string name="summary_analog_scrolling">選擇在控制器滑鼠模式下負責捲動的搖桿，另一支搖桿則用於移動游標。</string>
     <string name="analogscroll_none">兩個搖桿都移動滑鼠</string>
@@ -282,12 +271,7 @@
     <string name="yuv444_fallback_hdr">HDR 下無法使用「4:4:4 全色彩」。HDR 優先。</string>
     <string name="title_virtual_display">虛擬顯示器</string>
     <string name="title_vrr">可變更新率</string>
-    <string name="summary_vrr">將自適應更新顯示器與收到的影格同步（取代影格調步）。開啟可防撕裂並保持均勻動作；最快會立即顯示影格以達最低延遲。</string>
-    <string-array name="vrr_choice_names">
-        <item>關閉</item>
-        <item>開啟</item>
-        <item>最快</item>
-    </string-array>
+    <string name="summary_vrr">將自適應更新顯示器與收到的影格同步（取代影格調步）。</string>
     <string name="title_virtual_display_scale">電腦轉譯解析度</string>
     <string name="summary_virtual_display_scale" formatted="false">電腦算繪解析度相對於串流解析度的百分比。高於 100% 可透過超取樣提升細節；低於 100% 可減輕 GPU 負載。</string>
     <string name="title_virtual_display_dpi">電腦顯示縮放</string>
@@ -301,24 +285,10 @@
     <string name="latency_csv_saved">已儲存延遲 CSV。</string>
     <string name="latency_csv_failed">無法儲存延遲 CSV。</string>
     <string name="latency_csv_lost">因積壓而遺失的 CSV 列數：%1$d</string>
-    <string name="title_codec_low_latency">Android 低延遲模式</string>
-    <string name="summary_codec_low_latency">要求 Android 標準低延遲解碼模式。僅在視訊凍結或異常時關閉。</string>
-    <string name="title_vendor_low_latency">晶片組低延遲模式</string>
-    <string name="summary_vendor_low_latency">啟用晶片組專屬低延遲解碼。僅在視訊於此裝置上不穩定時關閉。</string>
-    <string name="title_codec_performance">解碼器效能提示</string>
-    <string name="summary_codec_performance">要求最高解碼器時脈速度與優先權以降低延遲。會略微增加耗電。</string>
     <string name="title_phone_performance_hints">手機效能提示</string>
     <string name="summary_phone_performance_hints">向 Android 回報解碼時間，讓解碼落後時提升 CPU 時脈。僅在比較效能時關閉。</string>
-    <string name="title_gpu_max_clocks">提升 PyroWave 的 GPU 效能</string>
-    <string name="summary_gpu_max_clocks">以較高時脈執行 GPU 以加速 PyroWave 解碼，但會增加發熱與耗電。</string>
     <string name="title_fractional_vsync">分數 V-Sync</string>
     <string name="summary_fractional_vsync">在更新頻率為串流 FPS 2 至 4 倍的顯示器上（例如 120 Hz 顯示 60 FPS），均勻維持每個影格以減少卡頓，延遲略增。</string>
-    <string name="title_texture_view">相容性視訊檢視</string>
-    <string name="summary_texture_view">疑難排解：針對黑畫面或閃爍螢幕的替代視訊算繪器。會增加負載並停用 HDR、10 位元 SDR 與 PyroWave。</string>
-    <string name="title_unbatched_input">不批次合併滑鼠與手寫筆輸入</string>
-    <string name="summary_unbatched_input">立即傳送滑鼠與手寫筆事件而不批次合併，以降低延遲。高輪詢率滑鼠會略微增加 CPU 與頻寬使用量。</string>
-    <string name="title_network_priority">優先處理串流流量</string>
-    <string name="summary_network_priority">賦予串流執行緒與網路流量更高的作業系統優先權。僅在疑難排解時關閉。</string>
     <string name="stream_menu">串流</string>
     <string name="stream_disconnect">中斷連線</string>
     <string name="stream_clipboard_send">將剪貼簿傳送至電腦</string>
@@ -443,11 +413,6 @@
     <string name="keyboard_shortcuts_replace_button">取代</string>
     <string name="keyboard_shortcuts_exported">已匯出快速鍵。</string>
     <string name="keyboard_shortcuts_file_error">無法讀取或寫入快速鍵檔案。請檢查檔案存取權，並使用最多包含 32 個快速鍵的有效匯出檔。</string>
-    <string name="title_disable_hevc_low_latency">HEVC 低延遲旗標</string>
-    <string name="summary_disable_hevc_low_latency">控制 HEVC 解碼器的低延遲旗標。自動會略過已知有問題的解碼器；若 HEVC 卡頓或凍結，請選擇關閉。</string>
-    <string name="hevc_low_latency_auto">自動</string>
-    <string name="hevc_low_latency_on">開啟</string>
-    <string name="hevc_low_latency_off">關閉</string>
     <string name="title_oled_black">OLED 純黑</string>
     <string name="continue_here_playing_on">%1$s 正在 %2$s 上執行</string>
     <string name="continue_here_action">在此繼續</string>
@@ -477,13 +442,10 @@
         <item>開啟</item>
         <item>開啟，跟隨遊戲</item>
     </string-array>
-    <string name="title_arr_fixed_timing">自適應顯示器固定時序</string>
-    <string name="summary_arr_fixed_timing">關閉 VRR 時將自適應更新螢幕視為固定 Hz，讓影格調步維持鎖定。除非關閉 VRR 時畫面卡頓，否則保持關閉。</string>
     <string name="tag_unused_adaptive_screen">未使用：此螢幕自行設定更新率</string>
     <string name="tag_unused_refresh">未使用：此螢幕的 %1$d Hz 不是畫面更新率的 2 到 4 倍</string>
     <string name="tag_unused_refresh_switched">未使用：串流將此螢幕切換到的 %1$d Hz 不是畫面更新率的 2 到 4 倍</string>
     <string name="tag_unused_with">無法與 %1$s 同時使用</string>
-    <string name="tag_every_frame_with">保留每個影格無法與 %1$s 同時使用</string>
     <string name="scut_outdated_title">捷徑已過期</string>
     <string name="scut_pc_gone">這個捷徑對應的電腦已不在你的電腦清單中。請從電腦清單重新新增。</string>
     <string name="scut_pc_unpaired">這部裝置已不再與這個捷徑對應的電腦配對。請從電腦清單重新配對。</string>
@@ -607,7 +569,7 @@
     <string name="controller_studio_touchpad">觸控板</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · 扳機 %2$d%%</string>
     <string name="controller_studio_a11y_summary">控制器工作室：%1$s 按鍵配置，搖桿死區 %2$d%%，扳機死區 %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">為防止畫面凍結，已自動為此解碼器關閉 HEVC 低延遲旗標。可在「設定 → 進階」中覆寫。</string>
+    <string name="hevc_low_latency_auto_disabled_notice">為防止畫面凍結，已自動為此解碼器關閉 HEVC 低延遲旗標。</string>
     <string name="hub_sync_sheet_title">已同步設定檔與 PC 覆寫</string>
     <string name="hub_sync_sheet_summary">與此 PC 同步的設定檔、控制器配置與主機覆寫設定</string>
     <string name="hub_sync_revision">已與 PC 同步（修訂版 %1$d）</string>

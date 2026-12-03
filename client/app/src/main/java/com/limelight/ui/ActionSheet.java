@@ -256,7 +256,7 @@ public final class ActionSheet extends BottomSheetDialog {
         // Shown first, so it stands under the panel: it blurs the stream, not the menu.
         // A panel over a page samples nothing live: its surface stays the near-opaque one, over the page's dim.
         if (panel && anchor == null && blur == null && !isShowing() && owner != null) {
-            int radius = Math.round(GlassSpec.menuWindow(getContext()).blur);
+            int radius = GlassSpec.menuWindowBlurPx(getContext());
             blur = MenuBlurWindow.openIfAllowed(owner, radius, on -> menuGlass.setOverBlur(on));
             menuGlass.setOverBlur(blur != null);
             if (blur != null) {

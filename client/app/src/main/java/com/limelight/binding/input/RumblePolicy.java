@@ -11,7 +11,7 @@ public final class RumblePolicy {
      * waveform haptics and this device's vibration standing in for a controller.
      */
     public static boolean allows(boolean rumbleDisabled) {
-        return NightjarInputJni.rumbleAllows(rumbleDisabled);
+        return !rumbleDisabled;
     }
 
     /**

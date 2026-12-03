@@ -7,28 +7,49 @@ use serde::{Deserialize, Serialize};
 pub const PERMISSIONS: [&str; 3] = ["view", "controller", "controller-keyboard-mouse"];
 
 /// `GET /session/guests`, and the answer of every action.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionGuests {
     /// The host's `guest_join`: `ask`, `allow` or `off`.
+    #[serde(default)]
     pub policy: String,
     /// What a guest may do when nobody chose otherwise, one of [`PERMISSIONS`].
+    #[serde(default)]
     pub default_permission: String,
     /// Whether the caller may answer joins and manage guests: the device playing, or one with
     /// Host control.
+    #[serde(default)]
     pub manage: bool,
     /// The caller's own guest id, when it is a guest of the running game.
+    #[serde(default)]
     pub you: Option<u32>,
     /// The name of the device playing, when a game runs.
+    #[serde(default)]
     pub owner: Option<String>,
+    #[serde(default)]
     pub max_guests: u32,
     /// Changes with every change to the list.
+    #[serde(default)]
     pub version: u64,
     /// The guest holding the keyboard and mouse; none while the device playing holds them.
+    #[serde(default)]
     pub keyboard_mouse: Option<u32>,
     #[serde(default)]
     pub guests: Vec<SessionGuest>,
     #[serde(default)]
     pub waiting: Vec<JoinRequest>,
+}
+
+impl SessionGuests {
+    /// The join requests this device should be asked about: only the device that manages them,
+    /// and each request once (the caller keeps `answered`).
+    pub fn new_requests<'a>(
+        &'a self,
+        answered: &'a [u32],
+    ) -> impl Iterator<Item = &'a JoinRequest> + 'a {
+        self.waiting
+            .iter()
+            .filter(move |r| self.manage && !answered.contains(&r.id))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,10 +59,13 @@ pub struct SessionGuest {
     /// One of [`PERMISSIONS`].
     pub permission: String,
     /// Whether its stream runs now.
+    #[serde(default)]
     pub streaming: bool,
     /// Unix seconds it was let in.
+    #[serde(default)]
     pub since: u64,
     /// Unix seconds its time ends; none lasts until the game ends.
+    #[serde(default)]
     pub expires: Option<u64>,
 }
 
@@ -51,6 +75,7 @@ pub struct JoinRequest {
     pub id: u32,
     pub name: String,
     /// Until the join gives up.
+    #[serde(default)]
     pub seconds_left: u64,
 }
 
@@ -104,7 +129,7 @@ pub struct InviteCreate {
 }
 
 /// The answer to [`InviteCreate`]: the link, which the host never shows again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InviteCreated {
     pub id: u32,
     /// `rubylight://invite#...`: a secret, to send to one person.
@@ -112,7 +137,19 @@ pub struct InviteCreated {
     /// Unix seconds the link, and the access it gives, end.
     pub expires: u64,
     /// One of [`PERMISSIONS`].
+    #[serde(default)]
     pub permission: String,
+}
+
+/// Leaves out the link, a secret.
+impl std::fmt::Debug for InviteCreated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InviteCreated")
+            .field("id", &self.id)
+            .field("expires", &self.expires)
+            .field("permission", &self.permission)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `GET /session/guests/invites`, and the answer of `/session/guests/invites/revoke`.

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">Raggruppa pacchetti video in ingresso</string>
-    <string name="summary_receive_coalescing">Legge i pacchetti video a blocchi per ridurre l’uso della CPU a bitrate elevati. Disattiva se il video appare a blocchi o nero.</string>
-</resources>

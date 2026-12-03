@@ -14,6 +14,7 @@ butterpollo-config = { path = "../../core/config" }
 butterpollo-input-policy = { path = "../../core/input-policy" }
 butterpollo-media-policy = { path = "../../core/media-policy" }
 butterpollo-session = { path = "../../core/session" }
+butterpollo-win-pnp = { path = "../pnp" }
 rubylight-protocol = { path = "../../../client/protocol/core" }
 rubylight-vdisplay-proto = { path = "../../drivers/rubylight-vdisplay-proto" }
 rubylight-vgamepad-proto = { path = "../../drivers/rubylight-vgamepad-proto" }

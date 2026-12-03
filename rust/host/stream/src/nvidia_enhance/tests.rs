@@ -245,17 +245,14 @@ fn status_of(h: &Shared, key: &str) -> bool {
 }
 
 #[test]
-fn cached_enhancement_reuses_static_desktop_cursor_updates_and_repeats() {
+fn cached_enhancement_reuses_static_desktop_cursor_updates() {
     // Same source Arc always reuses.
-    assert!(active::can_reuse_cached(true, 0, 0, false, true));
-    // Constant-rate repeat with matching non-zero origin reuses.
-    assert!(active::can_reuse_cached(false, 7, 7, true, true));
+    assert!(active::can_reuse_cached(true, 0, 0, true));
     // Static-desktop cursor-only update (`!desktop_updated`) with matching non-zero origin reuses.
-    assert!(active::can_reuse_cached(false, 7, 7, false, false));
-    // Fresh desktop frame (`desktop_updated && !repeat`) must re-run NGX even if origin matched.
-    assert!(!active::can_reuse_cached(false, 7, 7, false, true));
+    assert!(active::can_reuse_cached(false, 7, 7, false));
+    // Fresh desktop frame (`desktop_updated`) must re-run NGX even if origin matched.
+    assert!(!active::can_reuse_cached(false, 7, 7, true));
     // Mismatched or zero origin must never reuse a different source Arc.
-    assert!(!active::can_reuse_cached(false, 7, 8, false, false));
-    assert!(!active::can_reuse_cached(false, 0, 0, false, false));
-    assert!(!active::can_reuse_cached(false, 0, 0, true, true));
+    assert!(!active::can_reuse_cached(false, 7, 8, false));
+    assert!(!active::can_reuse_cached(false, 0, 0, false));
 }

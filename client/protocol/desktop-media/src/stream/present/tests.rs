@@ -73,9 +73,6 @@ pub(crate) fn decoded(ready_us: u64) -> Decoded {
         host_latency: 0,
         early: 0,
         first_block_us: 0,
-        race: Default::default(),
-        bands: Vec::new(),
-        race_seq: 0,
         visible: None,
     }
 }

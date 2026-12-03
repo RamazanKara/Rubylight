@@ -61,7 +61,7 @@ public class GameRecoveryMoveTest {
         java.util.List<Boolean> asked = new java.util.ArrayList<>();
         ReflectionHelpers.setField(game, "conn", movedTo("TV", asked));
         long now = SystemClock.elapsedRealtime();
-        setBudget(game, NightjarPolicyJni.recoveryMaxAttempts(), now);
+        setBudget(game, NightjarPolicyJni.RECOVERY_MAX_ATTEMPTS, now);
         ReflectionHelpers.setField(game.streamRecovery, "connectedAt", now);
         try {
             game.connectionTerminated(-1);
@@ -84,7 +84,7 @@ public class GameRecoveryMoveTest {
             @Override public boolean hasEndedSession() { return false; }
         });
         long now = SystemClock.elapsedRealtime();
-        setBudget(game, NightjarPolicyJni.recoveryMaxAttempts(), now);
+        setBudget(game, NightjarPolicyJni.RECOVERY_MAX_ATTEMPTS, now);
         ReflectionHelpers.setField(game.streamRecovery, "connectedAt", now);
         try {
             game.connectionTerminated(-1);

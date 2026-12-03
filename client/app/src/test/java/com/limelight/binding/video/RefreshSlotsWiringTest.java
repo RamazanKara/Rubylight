@@ -43,7 +43,6 @@ public class RefreshSlotsWiringTest {
         PreferenceConfiguration prefs = new PreferenceConfiguration();
         prefs.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
         prefs.framePacing = FRAME_PACING_BALANCED;
-        prefs.dropLateFrames = true;
         MediaCodecDecoderRenderer renderer =
                 new MediaCodecDecoderRenderer(activity.get(), prefs, null, 0, false, false, "", null);
         renderer.setStreamFrameRateMilliHz(fpsMilliHz);

@@ -41,20 +41,13 @@ fn a_traced_poll_records_its_span_and_a_claim_names_the_one_it_held() -> Result<
 }
 
 #[test]
-fn the_next_output_poll_waits_for_a_predicted_finish_and_never_sooner_than_the_poll() {
+fn the_next_output_poll_advances_by_output_poll() {
     let now = Instant::now();
     assert_eq!(
         next_output_poll(None::<&MockEncoder>, now),
         now + OUTPUT_POLL
     );
-    let mut encoder = MockEncoder::default();
-    assert_eq!(next_output_poll(Some(&encoder), now), now + OUTPUT_POLL);
-    encoder.due = Some(now + Duration::from_millis(3));
-    assert_eq!(
-        next_output_poll(Some(&encoder), now),
-        now + Duration::from_millis(3)
-    );
-    encoder.due = Some(now);
+    let encoder = MockEncoder::default();
     assert_eq!(next_output_poll(Some(&encoder), now), now + OUTPUT_POLL);
 }
 
@@ -75,8 +68,7 @@ fn only_a_blocking_poll_keeps_clear_of_the_claim() {
 }
 
 #[test]
-fn an_idle_full_encoder_sleeps_on_its_event_or_prediction_but_not_after_a_device_loss() -> Result<()>
-{
+fn an_idle_full_encoder_sleeps_on_its_event_or_poll_but_not_after_a_device_loss() -> Result<()> {
     let timer = butterpollo_win_graphics::timing::Timer::new()?;
     let event = butterpollo_win_graphics::timing::Signal::new()?;
     event.set()?;
@@ -90,7 +82,7 @@ fn an_idle_full_encoder_sleeps_on_its_event_or_prediction_but_not_after_a_device
     let started = Instant::now();
     wait_for_output(&timer, &recovery, Some(&encoder))?;
     assert!(started.elapsed() < Duration::from_millis(50));
-    // Without an event or prediction the next poll comes at once when it waits in the driver.
+    // Without an event the next poll comes at once when it waits in the driver.
     encoder.event = None;
     let started = Instant::now();
     wait_for_output(&timer, &recovery, Some(&encoder))?;
@@ -102,13 +94,7 @@ fn an_idle_full_encoder_sleeps_on_its_event_or_prediction_but_not_after_a_device
     assert!(started.elapsed() >= OUTPUT_POLL);
     assert!(started.elapsed() < Duration::from_millis(50));
     encoder.immediate = false;
-    // A prediction holds the poll until the frame can be done.
-    let due = Instant::now() + Duration::from_millis(3);
-    encoder.due = Some(due);
-    wait_for_output(&timer, &recovery, Some(&encoder))?;
-    assert!(Instant::now() >= due);
     // After a device loss nothing is pending, so nothing waits or arms.
-    encoder.due = Some(Instant::now() + Duration::from_secs(5));
     recovery.device_loss = Some(DeviceLost(0x887a0005_u32 as i32));
     let started = Instant::now();
     wait_for_output(&timer, &recovery, Some(&encoder))?;

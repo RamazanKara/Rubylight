@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_tell_host_network">向電腦回報網路類型</string>
-    <string name="summary_tell_host_network">向電腦分享 Wi-Fi 狀態與乙太網路速度，讓封包節奏立即最佳化。僅在疑難排解時關閉。</string>
-</resources>

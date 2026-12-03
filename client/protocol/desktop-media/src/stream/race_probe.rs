@@ -1,10 +1,10 @@
-//! The beam race capability probe on a stream (B10 step 4, docs/beam-racing.md): opens the scan
-//! line of the window's monitor, calibrates the scan on a thread for the first second, runs the
-//! scan-restart check on the presents that follow (the polling that watches for the new scan runs
-//! on a helper thread, never on the render thread) and keeps the verdict the overlay and the timing
-//! CSV show. Created when the beam race is on, on a VRR stream that presents with tearing, where a
-//! "no VRR" verdict switches the stream to the pacing it would have without VRR
-//! (`Streaming::sync_vrr`), and for `NIGHTJAR_VRR_SYNC=scan`. Other streams do none of it.
+//! The display capability probe on a stream: opens the scan line of the window's monitor,
+//! calibrates the scan on a thread for the first second, runs the scan-restart check on the
+//! presents that follow (the polling that watches for the new scan runs on a helper thread, never
+//! on the render thread) and keeps the verdict the timing CSV shows. Created on a VRR stream that
+//! presents with tearing, where a "no VRR" verdict switches the stream to the pacing it would have
+//! without VRR (`Streaming::sync_vrr`), and for `NIGHTJAR_VRR_SYNC=scan`. Other streams do none of
+//! it.
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -250,15 +250,6 @@ impl RaceProbe {
     pub fn beam(&self) -> Option<Beam> {
         match self.beam {
             Some(Ok(beam)) => Some(beam),
-            _ => None,
-        }
-    }
-
-    /// The beam and how long a tearing present on an idle display takes to start the scan (ns),
-    /// when racing is possible: the verdict is on and a present that began a scan was timed.
-    pub fn racing(&self) -> Option<(Beam, u64)> {
-        match self.verdict {
-            Verdict::On(beam, capability) if capability.on() && self.delay_ns > 0 => Some((beam, self.delay_ns)),
             _ => None,
         }
     }

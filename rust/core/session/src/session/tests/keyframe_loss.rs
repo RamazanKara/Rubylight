@@ -199,11 +199,7 @@ fn repeated_distinct_unrecoverable_frames_reduce_pacing_without_changing_bitrate
 }
 #[test]
 fn repeated_loss_guard_preserves_disabled_manual_and_adaptive_owners() {
-    for text in [
-        "keyframe_loss_pacing=false",
-        "pacing_max_bitrate_kbps=80000",
-        "host_adaptive_pacing=true",
-    ] {
+    for text in ["pacing_max_bitrate_kbps=80000", "host_adaptive_pacing=true"] {
         let config = butterpollo_config::config::Config::parse(text).unwrap();
         let s = Session::new(launch("owner", Role::Stream), Negotiated::default());
         s.configure_keyframe_loss(config.keyframe_loss_pacing(0, false));

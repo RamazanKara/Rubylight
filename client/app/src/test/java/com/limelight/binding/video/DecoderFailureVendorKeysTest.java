@@ -623,7 +623,6 @@ public class DecoderFailureVendorKeysTest {
     private MediaCodecDecoderRenderer streamWithVendorKeys(int videoFormat,
                                                            java.util.function.Consumer<MediaCodecDecoderRenderer> decoders) {
         PreferenceConfiguration prefs = new PreferenceConfiguration();
-        prefs.codecLowLatency = prefs.vendorLowLatency = prefs.codecPerformance = true;
         MediaCodecDecoderRenderer stream = new MediaCodecDecoderRenderer(activity.get(), prefs, crashes::add, 0,
                 false, false, "", null);
         ReflectionHelpers.setField(stream, "videoFormat", videoFormat);

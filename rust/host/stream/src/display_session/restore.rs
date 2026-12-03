@@ -492,11 +492,7 @@ impl Drop for Prepared {
         self.machine.mark_restored();
         butterpollo_win_io::input::on_input_desktop(|| {
             self._profile.take();
-            let remains = (
-                self.display.take(),
-                self._activation.take(),
-                self._golden.take(),
-            );
+            let remains = (self.display.take(), self._activation.take());
             match self._arrangement.take() {
                 Some(lease) => lease.end(remains),
                 None => drop(remains),

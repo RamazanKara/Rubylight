@@ -455,16 +455,14 @@ pub fn serverinfo_response(
         ));
     }
     // DESCRIBE's `packed444Modes` mask, from the startup probe and the probe
-    // after a save of the full chroma settings, so a client
+    // after a save of codec settings, so a client
     // can leave out a packed mode before /launch instead of after it.
-    if config.packed_444() {
-        fields.push((
-            "Packed444Modes",
-            h.packed_modes
-                .load(std::sync::atomic::Ordering::Acquire)
-                .to_string(),
-        ));
-    }
+    fields.push((
+        "Packed444Modes",
+        h.packed_modes
+            .load(std::sync::atomic::Ordering::Acquire)
+            .to_string(),
+    ));
     let owned_device_config;
     let offered_config = match offered_config {
         Some(offered) => offered,
@@ -520,49 +518,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn serverinfo_extensions_follow_per_device_audio_passthrough_override() {
+    async fn serverinfo_always_advertises_audio_passthrough_codecs() {
         let tag = format!(
             "<{}>",
             rubylight_protocol::audio_ext::CODECS_SERVERINFO_FIELD
         );
         let f = crate::state::test_support::Fixture::new();
-        *f.host.config.write().unwrap() =
-            butterpollo_config::config::Config::parse("audio_passthrough = false\n").unwrap();
         let plain = f.client(u32::MAX);
-        let mut passthrough = plain.clone();
-        passthrough.extra.insert(
-            "config_overrides".into(),
-            json!({"audio_passthrough": true}),
-        );
-
         let unpaired_body = serverinfo_xml(&f.host, None).await;
         assert!(
-            !unpaired_body.contains(&tag),
-            "host off should not offer {tag} to unpaired: {unpaired_body}"
+            unpaired_body.contains(&tag),
+            "serverinfo must advertise {tag}: {unpaired_body}"
         );
         let plain_body = serverinfo_xml(&f.host, Some(&plain)).await;
         assert!(
-            !plain_body.contains(&tag),
-            "host off should not offer {tag} without override: {plain_body}"
-        );
-        let device_body = serverinfo_xml(&f.host, Some(&passthrough)).await;
-        assert!(
-            device_body.contains(&tag),
-            "device audio_passthrough=true must advertise {tag}: {device_body}"
-        );
-
-        // And the reverse: host on, device turns passthrough off.
-        *f.host.config.write().unwrap() =
-            butterpollo_config::config::Config::parse("audio_passthrough = true\n").unwrap();
-        let mut muted = plain.clone();
-        muted.extra.insert(
-            "config_overrides".into(),
-            json!({"audio_passthrough": false}),
-        );
-        let muted_body = serverinfo_xml(&f.host, Some(&muted)).await;
-        assert!(
-            !muted_body.contains(&tag),
-            "device audio_passthrough=false must omit {tag}: {muted_body}"
+            plain_body.contains(&tag),
+            "paired serverinfo must advertise {tag}: {plain_body}"
         );
     }
 

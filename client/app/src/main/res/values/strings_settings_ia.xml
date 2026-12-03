@@ -16,19 +16,15 @@
     <string name="settings_category_pc_display">PC display</string>
     <string name="settings_category_usb">USB</string>
     <string name="settings_category_keyboard">Keyboard</string>
-    <string name="settings_category_decoder">Decoder</string>
     <string name="settings_category_diagnostics">Diagnostics</string>
 
     <!-- Short lines under a row -->
     <string name="settings_needs_host_support">Needs PC support</string>
     <string name="settings_help_summary">Setup guide, pairing instructions, and common fixes.</string>
     <string name="settings_latency_benchmark_summary">Benchmark this device\'s local video decode and display latency without connecting to a PC.</string>
-    <string name="settings_low_latency_partial">Partly off</string>
     <string name="upscaling_hdr_short">Not used with HDR</string>
     <string name="upscaling_pyrowave_short">PyroWave uses SGSR</string>
 
-    <string name="title_low_latency_decoding">Low-latency decoding</string>
-    <string name="summary_low_latency_decoding">Enable Android and chipset low-latency decoder modes to minimize delay. Turn off only when diagnosing video issues.</string>
 
     <string name="settings_touch_mode_help">Trackpad: drag to move cursor, tap to click.\nTrackpad (touchpad gestures): adds tap-drag, two-finger scroll, and flick momentum.\nDirect mouse: clicks where you tap.\nMulti-touch: sends native touch input (falls back to Direct mouse if unsupported).\nLocal cursor: draws a local pointer that follows your finger; tap to click.\nTouch off: ignores touch input while playing with a controller.</string>
 

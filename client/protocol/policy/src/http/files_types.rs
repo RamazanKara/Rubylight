@@ -1,7 +1,7 @@
 //! File transfer wire types and refusal/cancel handles.
 
 use super::Error;
-use serde::{Deserialize, Serialize};
+pub use super::native_api::files::{FileEntry as RemoteFile, FileList, Uploaded};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -47,33 +47,6 @@ impl TransferCancel {
     pub fn unregister_hook(&self, id: u64) {
         self.hooks.lock().unwrap().retain(|(i, _)| *i != id);
     }
-}
-
-/// One file in the host's transfer folder.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct RemoteFile {
-    pub name: String,
-    pub size: u64,
-    pub modified_unix_ms: u64,
-}
-
-/// The host's transfer folder.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct FileList {
-    /// Where the files land on the host, for display.
-    pub folder: String,
-    pub free_bytes: u64,
-    /// The largest upload the host takes.
-    pub max_file_bytes: u64,
-    pub files: Vec<RemoteFile>,
-}
-
-/// A finished upload: the name the host stored it under, which gains " (n)" when the name was
-/// taken, and its size.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Uploaded {
-    pub name: String,
-    pub size: u64,
 }
 
 /// A refusal the host documents, by HTTP status and error code.

@@ -212,31 +212,27 @@ fn the_permanent_virtual_display_settings_go_without_a_report() {
 const REMOVED_FEATURES: &str = "encoder = quicksync\nframe_limiter_provider = nvidia-control-panel\nrtss_frame_limit_type = nvidia-reflex\nqsv_preset = slow\nsw_preset = fast\nmin_threads = 4\nframe_limiter_disable_vsync = true\nrtss_disable_vsync_ullm = true\ndd_wa_dummy_plug_hdr10 = true\nport = 48123\n";
 
 #[test]
-fn removed_encoders_and_nvidia_limiters_migrate_with_one_report() {
+fn removed_encoders_migrate_with_one_report_and_removed_limiter_provider_drops() {
     let (config, retired) = Config::parse_retiring(REMOVED_FEATURES).unwrap();
     assert_eq!(config.get("encoder", ""), "auto");
-    assert_eq!(config.get("frame_limiter_provider", ""), "auto");
+    assert!(!config.values.contains_key("frame_limiter_provider"));
     // RTSS's Reflex mode came back with NVENC, so it stays.
     assert_eq!(config.get("rtss_frame_limit_type", ""), "nvidia-reflex");
     assert_eq!(config.port().unwrap(), 48123);
-    // The removed encoders' and the NVIDIA driver's own settings go quietly.
-    assert_eq!(config.values.len(), 4, "{:?}", config.values);
+    // The removed encoders' and retired provider settings go quietly.
+    assert_eq!(config.values.len(), 3, "{:?}", config.values);
     assert_eq!(
         retired
             .iter()
             .map(|r| (r.key.as_str(), r.value.as_str(), r.current))
             .collect::<Vec<_>>(),
-        [
-            ("encoder", "quicksync", "auto"),
-            ("frame_limiter_provider", "nvidia-control-panel", "auto"),
-        ]
+        [("encoder", "quicksync", "auto"),]
     );
     let warning = retired_warning(&retired).unwrap();
     assert!(
         warning.contains("encoder quicksync is now auto"),
         "{warning}"
     );
-    assert!(warning.contains("frame_limiter_provider nvidia-control-panel is now auto"));
     // What the host writes back reads without a report.
     let (again, retired) = Config::parse_retiring(&config.text()).unwrap();
     assert_eq!(again.values, config.values);
@@ -271,16 +267,7 @@ fn every_encoder_the_host_no_longer_has_selects_automatically() {
         assert_eq!(config.get("encoder", ""), kept);
         assert!(retired.is_empty(), "{kept}");
     }
-    for (key, old, current) in [
-        ("frame_limiter_provider", "nvcp", "auto"),
-        ("frame_limiter_provider", "NVIDIA", "auto"),
-    ] {
-        let config = Config::parse(&format!("{key} = {old}\n")).unwrap();
-        assert_eq!(config.get(key, ""), current, "{key} {old}");
-    }
     for (key, kept) in [
-        ("frame_limiter_provider", "rtss"),
-        ("frame_limiter_provider", "none"),
         ("rtss_frame_limit_type", "back-edge-sync"),
         ("rtss_frame_limit_type", "nvidia-reflex"),
         ("rtss_frame_limit_type", "reflex"),
@@ -301,7 +288,7 @@ fn every_encoder_the_host_no_longer_has_selects_automatically() {
     assert_eq!(
         app,
         serde_json::json!({"name": "Game", "frame-generation-mode": "none",
-                "config-overrides": {"encoder": "auto", "frame_limiter_provider": "auto"}})
+                "config-overrides": {"encoder": "auto"}})
     );
     assert!(!migrate_app(app.as_object_mut().unwrap()));
 }
@@ -364,10 +351,12 @@ fn settings_under_an_earlier_name_are_read_under_the_current_one() {
     // What the host used before through its fallbacks, now under the
     // names the console shows.
     assert_eq!(c.get("rtss_install_path", ""), "D:\\Tools\\RTSS");
-    assert_eq!(c.get("nvenc_split_encode", "auto"), "driver_decides");
+    assert!(!c.values.contains_key("nvenc_split_encode"));
+    assert!(!c.values.contains_key("nvenc_force_split_encode"));
     assert_eq!(c.integer("hdr_peak_brightness", 0), 1400);
     assert_eq!(c.get("virtual_display_refresh", ""), "vrr");
-    assert!(!c.packed_444());
+    assert!(!c.values.contains_key("experimental_packed_444"));
+    assert!(!c.values.contains_key("packed_444"));
     for (old, _) in RENAMED_KEYS {
         assert!(!c.values.contains_key(*old), "{old}");
     }
@@ -375,13 +364,12 @@ fn settings_under_an_earlier_name_are_read_under_the_current_one() {
     assert_eq!(c.port().unwrap(), 48123);
     // With both names set the host read the current one; it stays.
     let both = Config::parse(
-            "rtss_install_path = C:\\RTSS\nrtss_path = D:\\RTSS\nnvenc_split_encode = disabled\nnvenc_force_split_encode = forced\nhdr_peak_brightness = 1000\nrtx_hdr_peak_brightness = 1400\n",
+            "rtss_install_path = C:\\RTSS\nrtss_path = D:\\RTSS\nhdr_peak_brightness = 1000\nrtx_hdr_peak_brightness = 1400\n",
         )
         .unwrap();
     assert_eq!(both.get("rtss_install_path", ""), "C:\\RTSS");
-    assert_eq!(both.get("nvenc_split_encode", ""), "disabled");
     assert_eq!(both.integer("hdr_peak_brightness", 0), 1000);
-    assert_eq!(both.values.len(), 3);
+    assert_eq!(both.values.len(), 2);
     assert_eq!(current_name("rtss_path"), "rtss_install_path");
     assert_eq!(current_name("rtss_install_path"), "rtss_install_path");
     assert_eq!(current_name("port"), "port");
@@ -491,10 +479,10 @@ fn a_saved_configuration_holds_settings_under_their_current_names() {
 
 #[test]
 fn a_setting_sent_under_an_earlier_name_is_saved_under_the_current_one() {
-    let mut config = Config::parse("nvenc_split_encode = disabled\n").unwrap();
-    change(&mut config, "nvenc_force_split_encode", "forced").unwrap();
-    assert_eq!(config.get("nvenc_split_encode", ""), "forced");
-    assert!(!config.values.contains_key("nvenc_force_split_encode"));
+    let mut config = Config::parse("hdr_peak_brightness = 1000\n").unwrap();
+    change(&mut config, "rtx_hdr_peak_brightness", "1400").unwrap();
+    assert_eq!(config.get("hdr_peak_brightness", ""), "1400");
+    assert!(!config.values.contains_key("rtx_hdr_peak_brightness"));
     // Sent together, the current name wins, as in the file.
     let mut object = serde_json::Map::new();
     object.insert("rtss_path".into(), "D:\\Old".into());
@@ -512,18 +500,17 @@ fn a_setting_sent_under_an_earlier_name_is_saved_under_the_current_one() {
     assert!(!config.values.contains_key("rtss_install_path"));
 }
 
-/// A Vibepollo or earlier Rubylight file that holds the renamed settings: the
-/// host reads them under their current names (`virtual_display_refresh`,
-/// `packed_444`) with the same meaning, and saves them under those.
+/// A Vibepollo or earlier Rubylight file that holds `frame_limiter_auto_virtual_framegen`
+/// (renamed to `virtual_display_refresh`) and `experimental_packed_444` (retired and dropped).
 #[test]
-fn the_virtual_display_refresh_and_full_chroma_keep_their_values_under_new_names() {
+fn the_virtual_display_refresh_keeps_its_value_and_packed_444_is_dropped() {
     let c = Config::parse(
         "# Vibepollo\nframe_limiter_auto_virtual_framegen = enabled\nexperimental_packed_444 = false\n",
     )
     .unwrap();
-    assert!(!c.packed_444());
     assert_eq!(c.get("virtual_display_refresh", ""), "enabled");
-    assert_eq!(c.get("packed_444", ""), "false");
+    assert!(!c.values.contains_key("packed_444"));
+    assert!(!c.values.contains_key("experimental_packed_444"));
     let text = c.text();
     assert!(
         !text.contains("frame_limiter_auto_virtual_framegen"),
@@ -540,11 +527,11 @@ fn the_virtual_display_refresh_and_full_chroma_keep_their_values_under_new_names
     .unwrap();
     change(&mut config, "experimental_packed_444", "false").unwrap();
     assert_eq!(config.get("virtual_display_refresh", ""), "disabled");
-    assert!(!config.packed_444());
+    assert!(!config.values.contains_key("packed_444"));
     assert!(!config.values.contains_key("experimental_packed_444"));
-    // An app or a device may still set both.
-    assert!(override_allowed("virtual_display_refresh") && override_allowed("packed_444"));
-    assert_eq!(current_name("experimental_packed_444"), "packed_444");
+    assert!(override_allowed("virtual_display_refresh"));
+    assert!(!override_allowed("packed_444"));
+    assert!(removed("experimental_packed_444") && removed("packed_444"));
     assert_eq!(
         current_name("frame_limiter_auto_virtual_framegen"),
         "virtual_display_refresh"
@@ -657,15 +644,13 @@ fn an_app_record_is_brought_to_the_current_names() {
             "virtual-display": true,
             "gen1-framegen-fix": true,
             "config-overrides": {
-                "packed_444": false,
                 "virtual_display_refresh": "enabled",
                 // Alone, it folds over the host's Display HDR when applied.
                 "dd_hdr_request_override": "force_on",
                 "max_bitrate": 50000
             },
             "device-overrides": {"tv": {"config-overrides": {
-                "dd_hdr_option": "disabled",
-                "packed_444": true
+                "dd_hdr_option": "disabled"
             }}}
         })
     );

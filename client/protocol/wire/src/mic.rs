@@ -1,5 +1,9 @@
 //! Microphone audio wire framing, SDP offer, and encryption shared by host and client.
-use crate::crypto;
+use crate::crypto::{self, BLOCK_BYTES};
+use aes::{
+    Aes128,
+    cipher::{BlockEncryptMut, InnerIvInit, KeyInit, block_padding::Pkcs7},
+};
 use anyhow::{Result, bail};
 
 /// The launch option of a microphone-only session (`rlMicOnly=1`, with
@@ -12,6 +16,10 @@ pub const ENCRYPTION: u32 = 0x08;
 pub const PACKET_TYPE_OPUS: u8 = 0x61;
 pub const MAGIC: u32 = 0x1234_5678;
 pub const HEADER: usize = 12;
+pub const MAX_PACKET_BYTES: usize = 1400;
+/// The SDP lines with which a host offers a microphone; the client sends mono either way.
+pub const SDP_RTPMAP: &str = "a=rtpmap:96 opus/48000/1";
+pub const SDP_RTPMAP_STEREO: &str = "a=rtpmap:96 opus/48000/2";
 /// The port is the base port plus this, after video (9), control (10) and
 /// audio (11), as in Apollo.
 pub const PORT_OFFSET: u16 = 12;
@@ -50,9 +58,129 @@ pub fn parse(datagram: &[u8]) -> Option<Packet<'_>> {
 }
 
 pub fn iv(key_id: u32, sequence: u16) -> [u8; 16] {
-    let mut iv = [0; 16];
-    iv[..4].copy_from_slice(&key_id.wrapping_add(u32::from(sequence)).to_be_bytes());
-    iv
+    crypto::rikey_iv(key_id, u32::from(sequence))
+}
+
+fn write_header(out: &mut [u8], sequence: u16, timestamp_ms: u32) {
+    out[0] = 0;
+    out[1] = PACKET_TYPE_OPUS;
+    out[2..4].copy_from_slice(&sequence.to_le_bytes());
+    out[4..8].copy_from_slice(&timestamp_ms.to_le_bytes());
+    out[8..12].copy_from_slice(&MAGIC.to_le_bytes());
+}
+
+/// Writes one legacy double-padded microphone datagram into `out` using a pre-expanded AES-128
+/// cipher and returns its byte length, or `None` when `opus` is empty or exceeds `MAX_PACKET_BYTES`
+/// or `out.len()`.
+pub fn build_packet_into(
+    cipher: &Aes128,
+    key_id: u32,
+    sequence: u16,
+    timestamp_ms: u32,
+    opus: &[u8],
+    out: &mut [u8],
+) -> Option<usize> {
+    if opus.is_empty() {
+        return None;
+    }
+    let pad = (BLOCK_BYTES - opus.len() % BLOCK_BYTES) % BLOCK_BYTES;
+    let padded_len = opus.len().checked_add(pad)?;
+    let cipher_len = padded_len.checked_add(BLOCK_BYTES)?;
+    let total = HEADER.checked_add(cipher_len)?;
+    if total > MAX_PACKET_BYTES || total > out.len() {
+        return None;
+    }
+    write_header(out, sequence, timestamp_ms);
+    let body = &mut out[HEADER..total];
+    body[..opus.len()].copy_from_slice(opus);
+    body[opus.len()..padded_len].fill(pad as u8);
+    let iv = iv(key_id, sequence);
+    let encryptor = cbc::Encryptor::<&Aes128>::inner_iv_init(cipher, &iv.into());
+    let written = encryptor
+        .encrypt_padded_mut::<Pkcs7>(body, padded_len)
+        .ok()?
+        .len();
+    debug_assert_eq!(written, cipher_len);
+    Some(HEADER + written)
+}
+
+/// Writes one single-PKCS#7 microphone datagram (`x-rl-mic.framing:1`) into `out`, avoiding the
+/// legacy double-padding ambiguity on 16-byte-aligned Opus frames ending in `0x01`/`[k; k]`.
+pub fn build_packet_single_into(
+    cipher: &Aes128,
+    key_id: u32,
+    sequence: u16,
+    timestamp_ms: u32,
+    opus: &[u8],
+    out: &mut [u8],
+) -> Option<usize> {
+    if opus.is_empty() {
+        return None;
+    }
+    let cipher_len = (opus.len() / BLOCK_BYTES)
+        .checked_add(1)?
+        .checked_mul(BLOCK_BYTES)?;
+    let total = HEADER.checked_add(cipher_len)?;
+    if total > MAX_PACKET_BYTES || total > out.len() {
+        return None;
+    }
+    write_header(out, sequence, timestamp_ms);
+    let body = &mut out[HEADER..total];
+    body[..opus.len()].copy_from_slice(opus);
+    let iv = iv(key_id, sequence);
+    let encryptor = cbc::Encryptor::<&Aes128>::inner_iv_init(cipher, &iv.into());
+    let written = encryptor
+        .encrypt_padded_mut::<Pkcs7>(body, opus.len())
+        .ok()?
+        .len();
+    debug_assert_eq!(written, cipher_len);
+    Some(HEADER + written)
+}
+
+/// Dispatches single-PKCS#7 (`single_pkcs7 == true`) vs legacy double-padded microphone framing.
+pub fn build_packet_framed_into(
+    cipher: &Aes128,
+    key_id: u32,
+    sequence: u16,
+    timestamp_ms: u32,
+    opus: &[u8],
+    single_pkcs7: bool,
+    out: &mut [u8],
+) -> Option<usize> {
+    if single_pkcs7 {
+        build_packet_single_into(cipher, key_id, sequence, timestamp_ms, opus, out)
+    } else {
+        build_packet_into(cipher, key_id, sequence, timestamp_ms, opus, out)
+    }
+}
+
+/// The single-PKCS#7 datagram for one Opus packet, or `None` when empty or over `MAX_PACKET_BYTES`.
+pub fn build_packet_single(
+    key: &[u8; 16],
+    key_id: u32,
+    sequence: u16,
+    timestamp_ms: u32,
+    opus: &[u8],
+) -> Option<Vec<u8>> {
+    let cipher = Aes128::new(key.into());
+    let mut buf = [0u8; MAX_PACKET_BYTES];
+    let len = build_packet_single_into(&cipher, key_id, sequence, timestamp_ms, opus, &mut buf)?;
+    Some(buf[..len].to_vec())
+}
+
+/// The legacy double-padded datagram for one Opus packet, or `None` when empty or over
+/// `MAX_PACKET_BYTES`.
+pub fn build_packet(
+    key: &[u8; 16],
+    key_id: u32,
+    sequence: u16,
+    timestamp_ms: u32,
+    opus: &[u8],
+) -> Option<Vec<u8>> {
+    let cipher = Aes128::new(key.into());
+    let mut buf = [0u8; MAX_PACKET_BYTES];
+    let len = build_packet_into(&cipher, key_id, sequence, timestamp_ms, opus, &mut buf)?;
+    Some(buf[..len].to_vec())
 }
 
 /// The Opus packet inside an encrypted payload.

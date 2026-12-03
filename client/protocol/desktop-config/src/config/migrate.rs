@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-use super::{DEADZONE, DISPLAY_SCALES, MIC_GAIN, MIC_GAIN_STEP, RENDER_SCALE, SHARP_COLOR_KEYS, Settings};
+use super::{DEADZONE, DISPLAY_SCALES, MIC_GAIN, MIC_GAIN_STEP, RENDER_SCALE, Settings};
 
 pub(super) fn render_scale<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
     Ok(u32::deserialize(deserializer)?.clamp(*RENDER_SCALE.start(), *RENDER_SCALE.end()))
@@ -14,48 +14,48 @@ pub(super) fn display_scale<'de, D: serde::Deserializer<'de>>(deserializer: D) -
 }
 
 impl Settings {
-    /// What every load does to settings saved by an earlier version. Idempotent: it needs no flags
-    /// but `auto_reconnect_default_on`'s and `real_vrr_default_on`'s.
+    /// What every load does to settings saved by an earlier version. Idempotent.
     pub(crate) fn migrate(&mut self) {
-        // Turns Recover interrupted streams on once in settings saved before it became the default.
-        if !self.auto_reconnect_default_on {
-            (self.auto_reconnect, self.auto_reconnect_default_on) = (true, true);
-        }
-        // The same for Real VRR: its off was the old default, not a choice.
-        if !self.real_vrr_default_on {
-            (self.present_at_host_times, self.real_vrr_default_on) = (true, true);
-        }
-        // The old default 100 % becomes Auto once; after that, a chosen 100 % stays.
-        if !self.ui_zoom_auto_migrated {
-            if self.ui_zoom == 100 {
-                self.ui_zoom = 0;
-            }
-            self.ui_zoom_auto_migrated = true;
-        }
-        // Lower bitrate's three switches become its one value: a player who had it off keeps it off.
-        let switches = (
-            self.retired_busy_bitrate.take(),
-            self.retired_lost_bitrate.take(),
-            self.retired_keep_bitrate.take(),
-        );
-        if let Some(choice) = folded_lower_bitrate(switches) {
-            self.lower_bitrate = choice;
-        }
-        // One switch writes both of these now; where an earlier version saved them apart and only one was
-        // off, the switch shows off, so both are off.
-        let on = self.tell_host_wireless && self.tell_host_link_speed;
-        (self.tell_host_wireless, self.tell_host_link_speed) = (on, on);
+        self.settings_version = self.settings_version.max(1);
         normalize_values(&mut SettingsValues(self));
     }
 }
 
-/// A layer that saved only one of the two network hints off turns both off: the one switch for both
-/// writes them together, so it shows off.
-pub(super) fn fold_tell_host(values: &mut serde_json::Map<String, serde_json::Value>) {
-    let off = |key: &str| values.get(key).and_then(|value| value.as_bool()) == Some(false);
-    if off("tell_host_wireless") || off("tell_host_link_speed") {
-        values.insert("tell_host_wireless".to_owned(), false.into());
-        values.insert("tell_host_link_speed".to_owned(), false.into());
+/// Applies raw JSON migrations for a main `settings.json` object before deserializing into
+/// [`Settings`]: folds pre-7.2 retired keys (`adaptive_bitrate`/`client_hint_bitrate`/`keep_bitrate`
+/// -> `lower_bitrate`, `experimental_packed_444` -> `prefer_yuv444`), runs one-time default
+/// transitions (`auto_reconnect` and `ui_zoom` 100% -> Auto) using `settings_version`, and drops
+/// retired keys so old files load cleanly without `.bad` backups.
+pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_json::Value>) {
+    let version = values
+        .get("settings_version")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    if version < 1 {
+        if values.get("auto_reconnect_default_on").and_then(serde_json::Value::as_bool) != Some(true) {
+            values.insert("auto_reconnect".to_owned(), true.into());
+        }
+        if values.get("ui_zoom_auto_migrated").and_then(serde_json::Value::as_bool) != Some(true)
+            && values.get("ui_zoom").and_then(serde_json::Value::as_u64) == Some(100)
+        {
+            values.insert("ui_zoom".to_owned(), 0.into());
+        }
+        values.insert("settings_version".to_owned(), 1.into());
+    }
+    fold_sharp_color(values);
+    fold_lower_bitrate(values);
+    drop_retired_keys(values);
+}
+
+/// Folds the retired `experimental_packed_444` key into `prefer_yuv444` (either key true -> true).
+pub(super) fn fold_sharp_color(values: &mut serde_json::Map<String, serde_json::Value>) {
+    if let Some(packed) = values.remove("experimental_packed_444").and_then(|v| v.as_bool()) {
+        let existing = values.get("prefer_yuv444").and_then(serde_json::Value::as_bool);
+        let merged = match existing {
+            Some(yuv) => yuv || packed,
+            None => packed,
+        };
+        values.insert("prefer_yuv444".to_owned(), merged.into());
     }
 }
 
@@ -94,9 +94,7 @@ pub(super) fn drop_retired_keys(values: &mut serde_json::Map<String, serde_json:
 
 /// A settings layer's values, main or not, for [`normalize_values`].
 pub(super) trait Values {
-    fn bool(&self, key: &str) -> Option<bool>;
     fn u32(&self, key: &str) -> Option<u32>;
-    fn set_bool(&mut self, key: &str, value: bool);
     fn set_u32(&mut self, key: &str, value: u32);
 }
 
@@ -104,13 +102,6 @@ pub(super) trait Values {
 struct SettingsValues<'a>(&'a mut Settings);
 
 impl Values for SettingsValues<'_> {
-    fn bool(&self, key: &str) -> Option<bool> {
-        match key {
-            "prefer_yuv444" => Some(self.0.prefer_yuv444),
-            "experimental_packed_444" => Some(self.0.experimental_packed_444),
-            _ => None,
-        }
-    }
     fn u32(&self, key: &str) -> Option<u32> {
         match key {
             "native_scale" => Some(self.0.native_scale),
@@ -122,13 +113,6 @@ impl Values for SettingsValues<'_> {
             "stick_outer_deadzone" => Some(self.0.stick_outer_deadzone),
             "trigger_deadzone" => Some(self.0.trigger_deadzone),
             _ => None,
-        }
-    }
-    fn set_bool(&mut self, key: &str, value: bool) {
-        match key {
-            "prefer_yuv444" => self.0.prefer_yuv444 = value,
-            "experimental_packed_444" => self.0.experimental_packed_444 = value,
-            _ => {}
         }
     }
     fn set_u32(&mut self, key: &str, value: u32) {
@@ -149,16 +133,10 @@ impl Values for SettingsValues<'_> {
 
 /// A PC's, game's or profile's own values, which hold only the keys they set.
 impl Values for serde_json::Map<String, serde_json::Value> {
-    fn bool(&self, key: &str) -> Option<bool> {
-        self.get(key).and_then(serde_json::Value::as_bool)
-    }
     fn u32(&self, key: &str) -> Option<u32> {
         self.get(key)
             .and_then(serde_json::Value::as_u64)
             .and_then(|v| u32::try_from(v).ok())
-    }
-    fn set_bool(&mut self, key: &str, value: bool) {
-        self.insert(key.to_owned(), value.into());
     }
     fn set_u32(&mut self, key: &str, value: u32) {
         self.insert(key.to_owned(), value.into());
@@ -167,20 +145,11 @@ impl Values for serde_json::Map<String, serde_json::Value> {
 
 /// Brings a layer's saved values onto what this version offers. Every load of every layer runs it
 /// (the main settings, profiles, PCs and games), and it changes nothing a second time:
-/// - "Sharper colored text" is one choice in two keys: a layer that holds either gets both, set to
-///   whether either was on. A layer that holds neither keeps inheriting them.
 /// - "Wait through network dropouts", "Minimum resolution" and "Minimum frame rate" read as the
 ///   nearest of the choices both clients offer (`nightjar_policy::recovery`, `::quality`).
 /// - Microphone gain and the dead zones stay in their ranges.
 pub(super) fn normalize_values(values: &mut impl Values) {
     use nightjar_policy::quality::{MIN_FPS_CHOICES, MIN_SHORT_EDGE_CHOICES, nearest_floor};
-    let held: Vec<bool> = SHARP_COLOR_KEYS.iter().filter_map(|key| values.bool(key)).collect();
-    if !held.is_empty() {
-        let on = held.contains(&true);
-        for key in SHARP_COLOR_KEYS {
-            values.set_bool(key, on);
-        }
-    }
     let fixes: [(&str, &dyn Fn(u32) -> u32); 8] = [
         ("native_scale", &crate::stream_types::normalize_native_scale),
         ("network_grace_ms", &nightjar_policy::recovery::network_grace_ms),

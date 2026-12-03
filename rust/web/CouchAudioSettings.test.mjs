@@ -46,12 +46,11 @@ test('night mode and headphone surround are host-wide defaults under Sound', () 
   }
 });
 
-test('a device sets sound overrides (stream audio, passthrough, sink, night mode and surround) beside its other overrides', () => {
+test('a device sets sound overrides (stream audio, sink, night mode and surround) beside its other overrides', () => {
   const before = toDraft(client({ config_overrides: { max_bitrate: 20000 } }));
   assert.deepEqual(before.audio, {
     stream_audio: '',
     play_audio_on_pc: '',
-    audio_passthrough: '',
     audio_night_mode: '',
     audio_headphone_surround: '',
   });
@@ -59,14 +58,13 @@ test('a device sets sound overrides (stream audio, passthrough, sink, night mode
   assert.deepEqual(
     changes(before, {
       ...before,
-      audio: { ...before.audio, stream_audio: 'off', audio_passthrough: 'on', audio_night_mode: 'on' },
+      audio: { ...before.audio, stream_audio: 'off', audio_night_mode: 'on' },
       audio_sink: ' {sink-1} ',
     }),
     {
       config_overrides: {
         max_bitrate: 20000,
         stream_audio: false,
-        audio_passthrough: true,
         audio_night_mode: true,
         audio_sink: '{sink-1}',
       },
@@ -76,17 +74,15 @@ test('a device sets sound overrides (stream audio, passthrough, sink, night mode
     client({
       config_overrides: {
         stream_audio: 'false',
-        audio_passthrough: true,
         audio_headphone_surround: false,
         audio_sink: '{sink-hdmi}',
       },
     }),
   );
   assert.equal(stored.audio.stream_audio, 'off');
-  assert.equal(stored.audio.audio_passthrough, 'on');
   assert.equal(stored.audio.audio_headphone_surround, 'off');
   assert.equal(stored.audio_sink, '{sink-hdmi}');
-  for (const key of ['stream_audio', 'audio_passthrough', 'audio_headphone_surround', 'audio_sink']) {
+  for (const key of ['stream_audio', 'audio_headphone_surround', 'audio_sink']) {
     assert.equal(key in stored.other_overrides, false, key);
   }
   // Untouched values go back as stored without spurious config_overrides diff.
@@ -94,7 +90,7 @@ test('a device sets sound overrides (stream audio, passthrough, sink, night mode
   assert.deepEqual(
     changes(stored, {
       ...stored,
-      audio: { ...stored.audio, stream_audio: '', audio_passthrough: '', audio_headphone_surround: '' },
+      audio: { ...stored.audio, stream_audio: '', audio_headphone_surround: '' },
       audio_sink: '',
     }),
     { config_overrides: null },
@@ -140,7 +136,7 @@ test('the device editor has Sound and Couch menu groups that open on a saved val
     const body = extra => render(DeviceEditor, { props: { client: client(extra), sleepUnavailable: null } }).body;
     const section = (html, name) => new RegExp(`<details class="override[^>]*><summary[^>]*>${name}<`).exec(html)[0];
     for (const label of [
-      'Stream audio', 'Keep PC audio playing', 'Audio passthrough \\(PCM / Dolby\\)', 'Audio output device', 'HDMI AVR · default',
+      'Stream audio', 'Keep PC audio playing', 'Audio output device', 'HDMI AVR · default',
       'Night mode', 'Headphone surround', 'Couch menu triggers', 'Controller hold duration', 'Corner hold duration', 'Keyboard shortcut',
     ]) {
       assert.match(body({}), new RegExp(label), label);
@@ -154,7 +150,7 @@ test('the device editor has Sound and Couch menu groups that open on a saved val
     assert.match(section(body({ config_overrides: { audio_sink: '{sink-avr}' } }), 'Sound'), /\sopen/);
     assert.match(section(body({ config_overrides: { couch_menu_hold_ms: 'soon' } }), 'Couch menu'), /\sopen/);
     const editorSource = await readFile(new URL('./src/components/devices/DeviceEditor.svelte', import.meta.url), 'utf8');
-    assert.match(editorSource, /disabled=\{!changed \|\| nameMissing \|\| modeInvalid \|\| delayInvalid \|\| couchInvalid \|\| cascadeInvalid \|\| disabled\}/);
+    assert.match(editorSource, /disabled=\{!changed \|\| nameMissing \|\| modeInvalid \|\| couchInvalid \|\| cascadeInvalid \|\| disabled\}/);
   } finally {
     session.metadata = prevMetadata;
   }

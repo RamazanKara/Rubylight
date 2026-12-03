@@ -44,7 +44,7 @@ fn presets_ask_first_set_their_values_and_read_custom_once_changed() {
 #[test]
 fn presets_show_only_on_the_sections_they_change_with_chips_of_one_size() {
     let changed: Vec<&str> = SETTINGS_SECTIONS.iter().copied().filter(|s| preset_section(s)).collect();
-    assert_eq!(changed, ["Video", "Display & image", "Debug"]);
+    assert_eq!(changed, ["Video", "Display & image"]);
     let mut f = settings_with(Settings::default());
     let height = |f: &Frames, label: &str| {
         f.placed.iter().find(|(t, ..)| t == label).map(|p| p.1.height()).unwrap_or_else(|| panic!("{label}: {:?}", f.drawn))
@@ -100,22 +100,16 @@ fn a_preset_sets_and_reads_the_desktops_settings() {
     let mut s = Settings {
         width: 1280, height: 720, fps: 144, bitrate_kbps: 50_000, vrr: false,
         upscaling: crate::config::Upscaling::Fsr1, frame_pacing: crate::config::FramePacing::Smoothness,
-        drop_late_frames: false, unbatched_input: false, network_priority: false, host_frame_times: true,
         codec: CodecPreference::Av1, prefer_yuv444: true,
         ..Settings::default()
     };
     assert_eq!(presets::chosen(&preset_current(&s, true)), None);
-    // The PC's frame times are no preset's pacing, whatever pacing is under them.
-    let host_times = Settings { host_frame_times: true, ..Settings::default() };
-    assert_eq!(presets::chosen(&preset_current(&host_times, true)), None);
     apply_preset(&mut s, Preset::Native);
     assert_eq!(presets::chosen(&preset_current(&s, true)), Some(Preset::Native));
     assert_eq!(s, Settings { codec: CodecPreference::Av1, prefer_yuv444: true, ..Settings::default() }, "the rest are the defaults");
     assert_eq!(presets::chosen(&preset_current(&Settings::default(), true)), Some(Preset::Native), "the defaults are Native");
-    s.unbatched_input = false;
     apply_preset(&mut s, Preset::BatterySaver);
     assert_eq!(presets::chosen(&preset_current(&s, true)), Some(Preset::BatterySaver));
-    assert!(!s.unbatched_input, "Battery saver leaves the latency switches");
     s.vrr = false;
     assert_eq!(presets::chosen(&preset_current(&s, true)), None, "VRR off where it is offered is Custom");
     assert_eq!(presets::chosen(&preset_current(&s, false)), Some(Preset::BatterySaver), "VRR the screen lacks reads as its default");
@@ -128,7 +122,7 @@ fn a_preset_sets_and_reads_the_desktops_settings() {
 #[test]
 fn the_four_presets_set_their_own_values_and_read_as_themselves() {
     use crate::config::FramePacing;
-    let start = Settings { drop_late_frames: false, unbatched_input: false, network_priority: false, ..Settings::default() };
+    let start = Settings::default();
     for preset in Preset::ALL {
         let mut s = start.clone();
         apply_preset(&mut s, preset);
@@ -136,9 +130,7 @@ fn the_four_presets_set_their_own_values_and_read_as_themselves() {
         for other in Preset::ALL.into_iter().filter(|o| *o != preset) {
             assert!(!other.matches(&preset_current(&s, true)), "{other:?} reads {preset:?}'s values");
         }
-        let switches = (s.drop_late_frames, s.unbatched_input, s.network_priority);
-        assert_eq!(switches, if preset == Preset::Native { (true, true, true) } else { (false, false, false) }, "{preset:?}");
-        assert!(!s.host_frame_times && s.bitrate_kbps == 0 && (s.width, s.height) == (0, 0), "{preset:?}");
+        assert!(s.bitrate_kbps == 0 && (s.width, s.height) == (0, 0), "{preset:?}");
     }
     let set = |preset| {
         let mut s = start.clone();
@@ -159,74 +151,25 @@ fn the_four_presets_set_their_own_values_and_read_as_themselves() {
     assert_eq!(preset_value(Preset::WifiAway), "Wi-Fi / Away");
 }
 
-/// Frame pacing is one row over its three keys, as on Android: Balanced's newest frame and the
-/// PC's frame times are among its choices. Every saved combination reads as the pacing a stream
-/// runs, and saving that choice back changes nothing a stream uses.
+/// The row shows while VRR is off; V-Sync stays beside a pacing that waits for the refresh.
 #[test]
-fn frame_pacing_reads_and_writes_its_three_keys_as_one_choice() {
-    use crate::config::FramePacing;
-    for pacing in FramePacing::ALL {
-        for drop_late_frames in [true, false] {
-            for host_frame_times in [true, false] {
-                let s = Settings { frame_pacing: pacing, drop_late_frames, host_frame_times, ..Settings::default() };
-                let choice = frame_pacing_choice(&s);
-                let expected = match (host_frame_times, pacing, drop_late_frames) {
-                    (true, ..) => FramePacingChoice::HostTimes,
-                    (_, FramePacing::Latency, _) => FramePacingChoice::Latency,
-                    (_, FramePacing::Balanced, true) => FramePacingChoice::Balanced,
-                    (_, FramePacing::Balanced, false) => FramePacingChoice::BalancedEvery,
-                    (_, FramePacing::CapFps, _) => FramePacingChoice::CapFps,
-                    (_, FramePacing::Smoothness, _) => FramePacingChoice::Smoothness,
-                };
-                assert_eq!(choice, expected, "{pacing:?} {drop_late_frames} {host_frame_times}");
-                let mut saved = s.clone();
-                set_frame_pacing_choice(&mut saved, choice);
-                assert_eq!(saved, s, "saving {choice:?} back changes nothing");
-                let paced = |s: &Settings| (crate::stream_types::without_vrr(s), s.host_frame_times);
-                assert_eq!(paced(&saved), paced(&s));
-            }
-        }
-    }
-    for choice in FramePacingChoice::ALL {
-        let mut s = Settings { frame_pacing: FramePacing::Smoothness, host_frame_times: true, ..Settings::default() };
-        set_frame_pacing_choice(&mut s, choice);
-        assert_eq!(frame_pacing_choice(&s), choice);
-    }
-    // The PC's frame times leave the pacing under them; another pacing leaves Balanced's choice.
-    let mut s = Settings { frame_pacing: FramePacing::Balanced, drop_late_frames: false, ..Settings::default() };
-    set_frame_pacing_choice(&mut s, FramePacingChoice::HostTimes);
-    assert_eq!((s.frame_pacing, s.drop_late_frames), (FramePacing::Balanced, false));
-    set_frame_pacing_choice(&mut s, FramePacingChoice::Smoothness);
-    assert!(!s.host_frame_times && !s.drop_late_frames);
-    // Its value line names the choice, under each of its keys.
-    let host = Settings { host_frame_times: true, ..Settings::default() };
-    for key in ["frame_pacing", "drop_late_frames", "host_frame_times"] {
-        assert_eq!(value_text(key, &host, &crate::stream_types::Display { width: 1920, height: 1080, refresh_hz: 120.0, refresh_reported: true }, crate::glyphs::Style::Xbox), "PC’s frame times");
-    }
-}
-
-/// The row shows while VRR is off, with no row of its own for Balanced's newest frame; V-Sync, one
-/// row with its even cadence, stays beside a pacing that waits for the refresh and the PC's frame times.
-#[test]
-fn frame_pacing_is_one_row_and_the_pcs_frame_times_wait_for_the_refresh() {
-    for (vrr, host_frame_times, pacing, frame_pacing_shown, vsync_shown) in [
-        (false, false, crate::config::FramePacing::Latency, true, true),
-        (false, false, crate::config::FramePacing::Balanced, true, true),
-        (false, true, crate::config::FramePacing::Latency, true, true),
-        (true, true, crate::config::FramePacing::Latency, false, true),
+fn frame_pacing_is_one_row_when_vrr_is_off() {
+    for (vrr, pacing, frame_pacing_shown, vsync_shown) in [
+        (false, crate::config::FramePacing::Latency, true, true),
+        (false, crate::config::FramePacing::Balanced, true, true),
+        (true, crate::config::FramePacing::Latency, false, true),
     ] {
-        let mut f = settings_with(Settings { vrr, host_frame_times, frame_pacing: pacing, ..Settings::default() });
+        let mut f = settings_with(Settings { vrr, frame_pacing: pacing, ..Settings::default() });
         f.l.tearing_supported = true;
         open_folds(&mut f);
         f.l.settings_view.section = "Display & image";
         f.settle();
-        let what = format!("VRR {vrr} host {host_frame_times} {pacing:?}: {:?}", f.drawn);
+        let what = format!("VRR {vrr} {pacing:?}: {:?}", f.drawn);
         assert_eq!(shows(&f, "Frame pacing"), frame_pacing_shown, "{what}");
         assert_eq!(shows(&f, "V-Sync"), vsync_shown, "{what}");
         assert!(!shows(&f, "Keep only the newest frame"), "{what}");
         if frame_pacing_shown {
             assert!(setting_keys(&f).contains(&"frame_pacing"), "{what}");
-            assert!(!setting_keys(&f).contains(&"drop_late_frames"), "a key of the Frame pacing row, not a row: {what}");
         }
     }
 }
@@ -297,7 +240,6 @@ fn the_app_and_diagnostics_rows_from_android_do_what_they_say() {
 
     f.l.settings_view.section = "Debug";
     f.settle();
-    assert!(setting_keys(&f).contains(&"post_stream_decode_time"), "{:?}", setting_keys(&f));
     let commands = click_text(&mut f, "Export");
     assert!(matches!(commands[..], [Command::ExportLatencyCsv]), "{} commands", commands.len());
     let bench = f.placed.iter().find(|(t, ..)| t == "Latency benchmark").expect("the row").1;
@@ -312,7 +254,7 @@ fn the_app_and_diagnostics_rows_from_android_do_what_they_say() {
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.l.settings_view.section = "Debug";
     f.settle();
-    assert!(!shows(&f, "Post-stream decode summary") && !shows(&f, "Latency benchmark") && !shows(&f, "Export latency CSV"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Latency benchmark") && !shows(&f, "Export latency CSV"), "{:?}", f.drawn);
 }
 
 /// A game's own settings offer the PC's image enhancements as the PC's own settings do, and
@@ -362,10 +304,6 @@ fn the_even_cadence_says_why_where_it_holds_nothing() {
     assert!(shows(&f, "V-Sync") && !shows(&f, "Fractional V-Sync"), "{:?}", f.drawn);
     let desktop_note = !fractional_vsync_applies(&video_driver());
     assert_eq!(shows(&f, "Not used: this desktop doesn’t report when pictures are shown"), desktop_note, "{:?}", f.drawn);
-    f.l.settings.host_frame_times = true;
-    f.settle();
-    assert!(shows(&f, "V-Sync") && shows(&f, "Not used with PC’s frame times"), "{:?}", f.drawn);
-    f.l.settings.host_frame_times = false;
     f.l.settings.vrr = true;
     f.settle();
     assert!(shows(&f, "V-Sync") && shows(&f, "Not used with Variable refresh rate"), "{:?}", f.drawn);

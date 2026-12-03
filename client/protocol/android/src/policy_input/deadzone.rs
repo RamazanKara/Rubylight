@@ -2,10 +2,9 @@
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JFloatArray, JIntArray};
-use jni::sys::{JNI_FALSE, jboolean, jbyte, jfloat, jint, jshort};
+use jni::sys::{JNI_FALSE, jboolean, jfloat, jint};
 use nightjar_policy::controller::deadzone::{
-    AxisSetOutput, apply_stick_deadzone, apply_stick_deadzone_range, apply_trigger_deadzone,
-    max_by_magnitude_i16, max_by_magnitude_u8, normalize_axis_set_with_outer,
+    AxisSetOutput, apply_stick_deadzone, apply_stick_deadzone_range, normalize_axis_set_with_outer,
     normalize_usb_axes_with_outer,
 };
 
@@ -36,36 +35,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_applySti
 ) {
     let (ox, oy) = apply_stick_deadzone_range(x, y, inner_radius, outer_deadzone);
     write_floats(&mut env, &out, &[ox, oy]);
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_applyTriggerDeadzone(
-    _: JNIEnv,
-    _: JClass,
-    value: jfloat,
-    deadzone: jfloat,
-) -> jfloat {
-    apply_trigger_deadzone(value, deadzone)
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_maxByMagnitudeByte(
-    _: JNIEnv,
-    _: JClass,
-    a: jbyte,
-    b: jbyte,
-) -> jbyte {
-    max_by_magnitude_u8(a as u8, b as u8) as jbyte
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_maxByMagnitudeShort(
-    _: JNIEnv,
-    _: JClass,
-    a: jshort,
-    b: jshort,
-) -> jshort {
-    max_by_magnitude_i16(a, b)
 }
 
 #[unsafe(no_mangle)]

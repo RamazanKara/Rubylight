@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Correction de file d’affichage</string>
-    <string name="summary_display_queue_recovery">Ignore une image lorsque l’écran accumule un rafraîchissement de retard pour garder une réponse vive. Désactivez si de rares sauts vous gênent.</string>
-</resources>

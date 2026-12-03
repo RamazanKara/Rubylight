@@ -59,7 +59,7 @@ The generated system uses `%ROMPATH%/butterpollo`, extensions `.art .ART`, the `
 %EMULATOR_BUTTERPOLLO% %ACTIVITY_CLEAR_TASK% %ACTIVITY_CLEAR_TOP% %ACTION%=android.intent.action.VIEW %DATA%=%ROMPROVIDER%
 ```
 
-The Android component is `com.butterpollo.client/com.limelight.ShortcutTrampoline`. The root flavor substitutes `com.butterpollo.client.root` for the package.
+The Android component is `com.butterpollo.client/com.limelight.ShortcutTrampoline`.
 
 ## Daijisho
 

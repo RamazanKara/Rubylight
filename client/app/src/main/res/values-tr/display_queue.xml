@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_display_queue_recovery">Ekran kuyruğu kurtarma</string>
-    <string name="summary_display_queue_recovery">Tepkiyi akıcı tutmak için ekran ek bir yenileme gecikmesi biriktirdiğinde bir kare düşürür. Ara sıra kare atlamaları rahatsız ediyorsa kapatın.</string>
-</resources>

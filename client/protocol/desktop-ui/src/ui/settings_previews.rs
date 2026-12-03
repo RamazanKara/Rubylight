@@ -7,9 +7,8 @@
 //! and is still at rest. High contrast draws lines only, in the label colours. The pictures
 //! illustrate: none of them claims a measured number. The words come translated from the caller.
 
-use super::settings::FramePacingChoice;
 use super::*;
-use crate::config::{Upscaling, VideoScaling};
+use crate::config::{FramePacing, Upscaling, VideoScaling};
 use egui::Shape;
 
 mod edge;
@@ -35,7 +34,9 @@ const PAD: f32 = 10.0;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(in crate::ui) enum Picture {
     /// Frames arriving and frames shown, against the screen's refreshes.
-    Pacing(FramePacingChoice),
+    Pacing(FramePacing),
+    /// VRR: frames shown evenly as the game draws them.
+    PacingVrr,
     /// A highlight ramp: cut off without HDR, whole with it.
     Tone { hdr: bool },
     /// An edge on the stream's pixels, as soft as the upscaler leaves it; `sharpness` is 0 to 1.
@@ -49,6 +50,7 @@ impl Picture {
     pub(in crate::ui) fn pose(self) -> Pose {
         match self {
             Picture::Pacing(choice) => pacing::pose(choice),
+            Picture::PacingVrr => pacing::pose_vrr(),
             Picture::Tone { hdr } => tone::pose(hdr),
             Picture::Edge { upscaling, sharpness } => edge::pose(upscaling, sharpness),
             Picture::Screen { scaling, top } => screen::pose(scaling, top),
@@ -58,7 +60,7 @@ impl Picture {
     /// How many of the pose's numbers the picture reads: only those have springs.
     fn numbers(self) -> usize {
         match self {
-            Picture::Pacing(_) => 2 * pacing::FRAMES,
+            Picture::Pacing(_) | Picture::PacingVrr => 2 * pacing::FRAMES,
             Picture::Tone { .. } => 1,
             Picture::Edge { .. } => 2,
             Picture::Screen { .. } => 5,
@@ -68,7 +70,7 @@ impl Picture {
     /// The picture at `pose`, inside `rect`.
     pub(in crate::ui) fn paint(self, pose: &Pose, rect: Rect, ink: &Ink, out: &mut Vec<Shape>) {
         match self {
-            Picture::Pacing(_) => pacing::paint(pose, rect, ink, out),
+            Picture::Pacing(_) | Picture::PacingVrr => pacing::paint(pose, rect, ink, out),
             Picture::Tone { .. } => tone::paint(pose, rect, ink, out),
             Picture::Edge { .. } => edge::paint(pose, rect, ink, out),
             Picture::Screen { .. } => screen::paint(pose, rect, ink, out),

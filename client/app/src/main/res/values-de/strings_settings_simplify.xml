@@ -3,11 +3,7 @@
     <string name="fps_show_supported">Nur unterstützte Bildraten anzeigen</string>
     <string name="title_adaptive_quality_setting">Adaptive Qualität</string>
     <string name="summary_adaptive_quality_setting">Senkt Auflösung oder FPS automatisch bei Netzwerk- oder Geräteengpässen und stellt sie wieder her, sobald alles stabil läuft. Erfordert PC-Unterstützung.</string>
-    <string name="title_low_latency_customize">Anpassen</string>
-    <string name="low_latency_customize_closed">Wählen, welche Teile der Latenzoptimierung aktiv sind</string>
-    <string name="low_latency_customize_open">Einzelne Schalter ausblenden</string>
     <string name="settings_category_compatibility">Kompatibilität</string>
-    <string name="summary_sops_short">PC darf Spieleinstellungen anpassen</string>
     <string name="theme_high_contrast_note">Hoher Kontrast hält die App schwarz</string>
     <string name="title_performance_overlay">Leistungsanzeige</string>
     <string name="overlay_off">Aus</string>

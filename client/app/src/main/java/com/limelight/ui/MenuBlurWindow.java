@@ -40,7 +40,7 @@ final class MenuBlurWindow {
 
     /** The rule: an Android that has the call, a tier that can afford live glass, and the system's switch on right now. */
     static boolean allowed(int api, GlassTier tier, boolean systemSwitch) {
-        return api >= Build.VERSION_CODES.S && (tier == GlassTier.LENS || tier == GlassTier.LIVE) && systemSwitch;
+        return api >= Build.VERSION_CODES.S && tier == GlassTier.LIVE && systemSwitch;
     }
 
     static boolean systemSwitch(Activity owner) {
@@ -48,21 +48,21 @@ final class MenuBlurWindow {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && owner.getWindowManager().isCrossWindowBlurEnabled();
     }
 
-    /** The window, shown and still empty, or null when this device cannot blur now. {@code onSwitch} hears the system turn it off and on. */
+    /** The window, shown and still empty, or null when this device cannot blur now or {@code radius <= 0}. {@code onSwitch} hears the system turn it off and on. */
     static MenuBlurWindow openIfAllowed(Activity owner, int radius, Consumer<Boolean> onSwitch) {
-        if (owner.isFinishing() || owner.isDestroyed()) return null;
+        if (radius <= 0 || owner.isFinishing() || owner.isDestroyed()) return null;
         if (!allowed(Build.VERSION.SDK_INT, GlassTier.land(owner), systemSwitch(owner))) return null;
         return new MenuBlurWindow(owner, radius, onSwitch, null);
     }
 
     /**
      * The Control Center's window: nightjar-policy ({@code control_center::surface}) has already said the panel stands on
-     * a blur now, so only what no policy can change is asked here, an Android that has the call and a stream that still
-     * takes a window. {@code radii} are the panel's corners ({@link android.graphics.Path#addRoundRect}), which the system
-     * clips the blur to. It listens to nothing itself: {@link ControlCenterSurface} hears the system's switch.
+     * a blur now, so only what no policy can change is asked here, an Android that has the call, a positive radius, and a
+     * stream that still takes a window. {@code radii} are the panel's corners ({@link android.graphics.Path#addRoundRect}),
+     * which the system clips the blur to. It listens to nothing itself: {@link ControlCenterSurface} hears the system's switch.
      */
     static MenuBlurWindow open(Activity owner, int radius, float[] radii) {
-        if (owner.isFinishing() || owner.isDestroyed() || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null;
+        if (radius <= 0 || owner.isFinishing() || owner.isDestroyed() || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null;
         return new MenuBlurWindow(owner, radius, null, radii);
     }
 

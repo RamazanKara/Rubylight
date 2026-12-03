@@ -1,13 +1,12 @@
-//! The stream menu's first page and its shortcut pages: the tile grid and footer as
-//! `nightjar_policy::stream_menu` lays them out (the menu Android draws too), the Shortcuts page
-//! with the built-in chords and the user's own, and the editor that saves a shortcut from the
-//! stream with nothing but a controller. app/overlay.rs draws the pages around them (More, Quality, PC
-//! commands) with the rows it always had.
+//! The Control Center's cards and shortcut pages: offers sorted into modules by
+//! `nightjar_policy::control_center` (the dock Android draws too), the Shortcuts page with the
+//! built-in chords and the user's own, and the editor that saves a shortcut from the stream with
+//! nothing but a controller.
 
 use egui::{vec2, RichText, Ui};
 use nightjar_policy::shortcuts::{self as format, Shortcut, Shortcuts};
 use nightjar_policy::control_center::{Dock, Gates, Module};
-use nightjar_policy::stream_menu::{self as model, Cell, Hotkey, Layout, Offer};
+use nightjar_policy::stream_menu::{self as model, Cell, Hotkey, Offer};
 use crate::platform_hooks::MenuNavButton;
 use crate::ui::control_center_cards as cards;
 
@@ -24,11 +23,7 @@ pub enum Page {
     #[default]
     Grid,
     Shortcuts,
-    More,
-    Quality,
     Commands,
-    /// Who waits to join and the guests: opened for a new join request.
-    Guests,
     /// Couch Party Audio routing & spatial mix page.
     PartyAudio,
     Editor(Draft),
@@ -45,10 +40,7 @@ impl Page {
         match self {
             Page::Grid => tr("Control Center"),
             Page::Shortcuts => tr("Shortcuts"),
-            Page::More => tr("More"),
-            Page::Quality => tr("Quality"),
             Page::Commands => tr("PC commands"),
-            Page::Guests => tr("Guests"),
             Page::PartyAudio => tr("Party audio"),
             Page::Editor(draft) if draft.id.is_some() => tr("Edit shortcut"),
             Page::Editor(_) => tr("New shortcut"),
@@ -185,23 +177,6 @@ fn leave(id: &str) -> Option<Leave> {
     }
 }
 
-/// The menu for what is offered, the user's `saved` shortcuts and what they chose for the
-/// controller's buttons.
-pub fn layout(a: &Available, saved: usize, buttons: &model::Buttons) -> Layout {
-    model::layout_with_buttons(&offers(a), a.shortcuts.then_some(saved), buttons).expect("the desktop offers only tiles the model knows")
-}
-
-/// The way out under the grid a controller button runs, when the user gave it one.
-pub fn button_leave(layout: &Layout, key: Hotkey) -> Option<Leave> {
-    leave(layout.buttons.get(&key)?)
-}
-
-/// The controller button the user gave a way out under the grid, as a tile's corner shows it; the
-/// first in Y, X, LB, RB order when several name it.
-pub fn button_cap(layout: &Layout, way: Leave) -> Option<&'static str> {
-    layout.buttons.iter().find(|(_, id)| leave(id) == Some(way)).map(|(key, _)| key.cap())
-}
-
 /// What the desktop's stream menu can give a controller button, for its setting: the ids and how
 /// they read. A desktop has no on-screen keyboard or controls, so those are left out.
 pub const ASSIGNABLE: [(&str, &str); 11] = [
@@ -235,7 +210,6 @@ pub fn label(id: &str) -> &'static str {
         "save_clip" => tr("Save clip"),
         "record" => tr("Start recording"),
         "party_mix" => tr("Party audio"),
-        model::MORE => tr("More"),
         other => unreachable!("grid tile {other} without a label"),
     }
 }
@@ -287,7 +261,7 @@ pub fn hotkey(button: MenuNavButton) -> Option<Hotkey> {
 }
 
 /// The grid's button for `button`, when the grid gives it a tile or a way out (`offered`, the
-/// layout's buttons): a button whose tile is not offered is not taken.
+/// dock's buttons): a button whose tile is not offered is not taken.
 pub fn offered_hotkey(button: MenuNavButton, offered: &[Hotkey]) -> Option<Hotkey> {
     hotkey(button).filter(|key| offered.contains(key))
 }
@@ -308,22 +282,25 @@ fn chosen(cell: &Cell) -> Chosen {
     }
 }
 
+/// Shortcut tiles in a row on [`shortcuts_page`].
+const SHORTCUT_COLUMNS: usize = 4;
+
 fn tile_width(ui: &Ui) -> f32 {
-    let columns = model::COLUMNS as f32;
+    let columns = SHORTCUT_COLUMNS as f32;
     ((ui.available_width() - menu_style::TILE_GAP * (columns - 1.0)) / columns).floor()
 }
 
-/// Lays `count` tiles out four to a row; `draw` draws the one at an index and says if it was chosen.
+/// Lays `count` shortcut tiles out four to a row; `draw` draws the one at an index and says if it was chosen.
 fn tiles(ui: &mut Ui, count: usize, mut draw: impl FnMut(&mut Ui, usize, f32) -> bool) -> Option<usize> {
     let width = tile_width(ui);
     let mut picked = None;
-    for row in 0..count.div_ceil(model::COLUMNS) {
+    for row in 0..count.div_ceil(SHORTCUT_COLUMNS) {
         if row > 0 {
             ui.add_space(menu_style::TILE_GAP - ui.spacing().item_spacing.y);
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = menu_style::TILE_GAP;
-            for index in row * model::COLUMNS..count.min((row + 1) * model::COLUMNS) {
+            for index in row * SHORTCUT_COLUMNS..count.min((row + 1) * SHORTCUT_COLUMNS) {
                 if draw(ui, index, width) {
                     picked = Some(index);
                 }
@@ -333,68 +310,7 @@ fn tiles(ui: &mut Ui, count: usize, mut draw: impl FnMut(&mut Ui, usize, f32) ->
     picked
 }
 
-/// The grid. `hotkey` is a controller button pressed since the last frame; `focus_first` puts
-/// the focus on the first tile, as when the menu opens.
-pub fn grid(ui: &mut Ui, layout: &Layout, saved: &Shortcuts, hotkey: Option<Hotkey>, focus_first: bool) -> Option<Chosen> {
-    let pressed = hotkey.and_then(|key| layout.hotkey(key)).map(|index| chosen(&layout.grid[index]));
-    let picked = tiles(ui, layout.grid.len(), |ui, index, width| {
-        let cell = &layout.grid[index];
-        let response = match cell {
-            Cell::Tile { id, on, hotkey } => menu_style::tile(ui, width, icon(id), label(id), None, *on, hotkey.map(Hotkey::cap)),
-            Cell::Shortcut(n) => {
-                let shortcut = &saved.data[*n];
-                menu_style::tile(ui, width, Icon::Keyboard, &shortcut.name, keys_under(&shortcut.name, &shortcut.keys).as_deref(), None, None)
-            }
-            Cell::Add => menu_style::tile(ui, width, Icon::Plus, tr("Add shortcut"), None, None, None),
-        };
-        if focus_first && index == 0 {
-            response.request_focus();
-            ui.ctx().request_repaint();
-        }
-        response.clicked()
-    });
-    pressed.or(picked.map(|index| chosen(&layout.grid[index])))
-}
-
-/// Under the grid: the ways out side by side, Disconnect and Quit game. Closing the menu is the head's
-/// round close, so it isn't one of them here, and End session is a row under More.
-pub fn footer(ui: &mut Ui, layout: &Layout) -> Option<Leave> {
-    ui.add_space(space::M);
-    let mut picked = None;
-    let exits: Vec<Leave> = layout.footer.iter().filter_map(|id| {
-        let leave = leave(id);
-        if leave.is_none() {
-            eprintln!("nightjar: the stream menu's footer has {id}, which the desktop does not run");
-        }
-        leave
-    }).filter(|leave| *leave != Leave::Close).collect();
-    let count = exits.len() as f32;
-    let width = ((ui.available_width() - menu_style::TILE_GAP * (count - 1.0)) / count).floor();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = menu_style::TILE_GAP;
-        for leave in exits {
-            let response = match leave {
-                Leave::Disconnect => {
-                    // The button the user gave it shows instead of the keyboard's chord, as on a tile.
-                    let keys = button_cap(layout, leave).map(str::to_owned).or_else(|| {
-                        crate::shortcuts::chord_for(crate::shortcuts::Scope::Stream, crate::shortcuts::Action::Disconnect).map(crate::shortcuts::Chord::text)
-                    });
-                    menu_style::exit_button(ui, width, Icon::Leave, tr("Disconnect"), keys.as_deref(), Tone::Quiet)
-                }
-                // Quiet with red words: Disconnect is the everyday way out, and the question that
-                // follows keeps the solid red.
-                Leave::Exit(exit) => menu_style::quiet_danger_exit_button(ui, width, Icon::Power, tr(exit.label()), button_cap(layout, leave)),
-                Leave::Close => continue,
-            };
-            if response.clicked() {
-                picked = Some(leave);
-            }
-        }
-    });
-    picked
-}
-
-/// The Control Center for what is offered: the same tiles as [`layout`], sorted into modules by
+/// The Control Center for what is offered: tiles sorted into modules by
 /// `nightjar_policy::control_center` (the dock Android draws too), with the extras `gates` allow.
 pub fn dock(a: &Available, saved: usize, buttons: &model::Buttons, gates: &Gates) -> Dock {
     let mut offers = offers(a);
@@ -414,19 +330,12 @@ pub fn dock_button_leave(dock: &Dock, key: Hotkey) -> Option<Leave> {
 }
 
 /// The tile the Control Center draws as its slider card: wide, the bitrate's track inside. The app
-/// draws it (it owns the stream), so [`cards`] leaves it out of the rows of two.
+/// draws it (it owns the stream), so [`tab_cards`] leaves it out of the rows of two.
 pub const SLIDER: &str = "bitrate";
 
 /// A card's own id, so the focus finds it again the next time the Control Center opens.
 pub fn card_id(id: &str) -> egui::Id {
     egui::Id::unique(("control-center-card", id))
-}
-
-/// The cards of `module`'s page, two to a row. `hotkey` is a controller button pressed since the
-/// last frame: it runs its card on whatever page that is. `focus_first` puts the focus on the
-/// first card, as when the Control Center opens.
-pub fn cards(ui: &mut Ui, dock: &Dock, module: Module, saved: &Shortcuts, hotkey: Option<Hotkey>, focus_first: bool) -> Option<Chosen> {
-    cards_for_modules(ui, dock, &[module], saved, hotkey, focus_first)
 }
 
 /// The cards for all policy modules grouped into `tab`, laid out two to a row.
@@ -551,11 +460,6 @@ pub fn dock_footer(ui: &mut Ui, dock: &Dock, back: Option<&str>) -> Option<Leave
 /// Some(false) to go back to the grid.
 pub fn confirm(ui: &mut Ui, exit: HostExit, focus_first: bool) -> Option<bool> {
     ask(ui, tr(exit.confirm()), tr(exit.label()), focus_first)
-}
-
-/// Where Cancel on a question goes: End session is asked from More, the rest from the first page.
-pub fn back_from_confirm(exit: HostExit) -> Page {
-    if exit == HostExit::End { Page::More } else { Page::Grid }
 }
 
 /// Asks before Disconnect run from a controller button, as [`confirm`] does.

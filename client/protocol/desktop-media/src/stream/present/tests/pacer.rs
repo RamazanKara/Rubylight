@@ -23,17 +23,6 @@ fn immediate_pacing_takes_the_newest_ready_picture_without_holding_it() {
     assert!(pacer.next_due().is_none());
 }
 
-#[test]
-fn the_front_picture_says_which_raced_frame_it_is_and_when_it_is_due() {
-    let mut pacer = Pacer::new(PacingMode::BeamRace, 16_667);
-    assert_eq!(pacer.front_race(), None);
-    let mut picture = decoded(40);
-    picture.race_seq = 7;
-    pacer.accept(picture);
-    pacer.accept(decoded(50));
-    assert_eq!(pacer.front_race(), Some((7, 40)));
-}
-
 // Real VRR's delay follows the link and stays within a ceiling above the typical frame: on Wi-Fi
 // the unbounded percentile rule held every frame for the lateness tail (ADAPTIVE_SPREAD_US).
 #[test]
@@ -98,32 +87,8 @@ fn host_times_show_a_picture_at_once_while_the_decoder_is_behind() {
     assert_eq!(got, (s.present_us, s.hold_us));
 }
 
-/// The PC's frame times without VRR wait for the refresh, whatever the V-Sync setting says, and a
-/// VRR stream keeps its own pacing.
 #[test]
-fn the_pcs_frame_times_without_vrr_wait_for_the_refresh() {
-    let host = crate::config::Settings {
-        vrr: false,
-        vsync: false,
-        host_frame_times: true,
-        ..Default::default()
-    };
-    assert_eq!(pacing(&host, true), (PacingMode::Vsync, false));
-    assert_eq!(without_vrr(&host), PacingMode::Vsync);
-    let vrr = crate::config::Settings {
-        host_frame_times: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        pacing(&vrr, true),
-        (PacingMode::HostTimes, true),
-        "VRR's own On"
-    );
-    assert_eq!(
-        without_vrr(&vrr),
-        PacingMode::Vsync,
-        "and its fall back on a fixed refresh"
-    );
+fn refresh_grid_computes_quarter_lead_and_half_slack() {
     let grid = refresh_grid(1_000, 8_333_333);
     assert_eq!(
         (
@@ -634,7 +599,6 @@ fn in_order_pacing_is_the_pacers_keep_every_picture_at_v_sync() {
                     PacingMode::Vsync,
                     PacingMode::Immediate,
                     PacingMode::HostTimes,
-                    PacingMode::BeamRace,
                 ] {
                     let pacer = Pacer::new(mode, 8_333)
                         .with_frame_pacing(pacing, 60)

@@ -11,16 +11,12 @@
     <string name="settings_category_pc_display">Affichage du PC</string>
     <string name="settings_category_usb">USB</string>
     <string name="settings_category_keyboard">Clavier</string>
-    <string name="settings_category_decoder">Décodeur</string>
     <string name="settings_category_diagnostics">Diagnostics</string>
     <string name="settings_needs_host_support">Nécessite la prise en charge par le PC</string>
     <string name="settings_help_summary">Guide de configuration, instructions d’association et solutions courantes.</string>
     <string name="settings_latency_benchmark_summary">Mesure la latence locale de décodage et d’affichage vidéo de cet appareil sans connexion à un PC.</string>
-    <string name="settings_low_latency_partial">Partiellement désactivé</string>
     <string name="upscaling_hdr_short">Non utilisé avec le HDR</string>
     <string name="upscaling_pyrowave_short">PyroWave utilise SGSR</string>
-    <string name="title_low_latency_decoding">Décodage à faible latence</string>
-    <string name="summary_low_latency_decoding">Active les modes de décodage faible latence d’Android et du chipset pour minimiser le délai. Désactivez uniquement pour diagnostiquer des soucis vidéo.</string>
     <string name="settings_touch_mode_help">Pavé tactile : glissez pour déplacer le curseur, appuyez pour cliquer.\nPavé tactile (gestes de touchpad) : ajoute le glisser-déposer par appui, le défilement à deux doigts et l’inertie.\nSouris directe : clique là où vous appuyez.\nMultitouch : envoie des entrées tactiles natives (bascule sur Souris directe si non pris en charge).\nCurseur local : affiche un pointeur local qui suit votre doigt ; appuyez pour cliquer.\nTactile désactivé : ignore les entrées tactiles lorsque vous jouez à la manette.</string>
     <string name="resolution_screen">Taille de l’écran (%1$s)</string>
     <string name="resolution_screen_cutout">Taille de l’écran, hors encoche de la caméra (%1$s)</string>

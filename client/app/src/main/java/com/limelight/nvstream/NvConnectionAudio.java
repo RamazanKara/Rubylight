@@ -41,8 +41,7 @@ final class NvConnectionAudio {
     }
 
     static MicProcessing microphoneProcessing(MicProcessing chosen, NvApp app) {
-        if (!NightjarSessionJni.micDisablesEchoCancellation(app.isMicOnly())
-                || chosen.echo == MicProcessing.Echo.OFF) {
+        if (!app.isMicOnly() || chosen.echo == MicProcessing.Echo.OFF) {
             return chosen;
         }
         return new MicProcessing(

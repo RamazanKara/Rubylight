@@ -35,7 +35,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "ds4_back_as_touchpad_click",
     "motion_as_ds4",
     "touchpad_as_ds4",
-    "back_button_timeout",
     "back_grip_r4",
     "back_grip_l4",
     "back_grip_r5",
@@ -48,7 +47,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "key_rightalt_to_key_win",
     "mouse",
     "high_resolution_scrolling",
-    "absolute_left_release_delay",
     "native_pen_touch",
     "mouse_mode",
     "native_touchpad",
@@ -61,9 +59,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "couch_menu_keyboard_chord",
     "audio_haptics",
     "audio_haptics_strength",
-    "audio_haptics_curve",
-    "audio_haptics_gate",
-    "dualsense_haptics_gain",
     "audio_sink",
     "audio_capture_mode",
     "audio_sink_capture_only",
@@ -85,27 +80,21 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "dd_disconnect_behavior",
     "dd_hold_layout_while_paused",
     "dd_paused_virtual_display_timeout_secs",
-    "dd_always_restore_from_golden",
     "dd_snapshot_exclude_devices",
     "dd_snapshot_restore_hotkey",
     "dd_snapshot_restore_hotkey_modifiers",
     "dd_activate_virtual_display",
     "dd_virtual_display_scale",
-    "dd_mode_remapping",
     "max_bitrate",
     "phase_lock",
     "minimum_fps_target",
-    "stream_reconfigure",
     "stream_preset",
     "fec_percentage",
     "packet_pacing",
-    "keyframe_loss_pacing",
     "bitrate_adaptation",
-    "video_max_batch_size_kb",
     "pyrowave_critical_fec_percentage",
     "hevc_mode",
     "av1_mode",
-    "packed_444",
     "capture",
     "capture_window",
     "capture_window_exe",
@@ -113,50 +102,13 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "capture_window_closed",
     "capture_window_frame",
     "encoder",
-    "playnite_focus_attempts",
-    "playnite_focus_timeout_secs",
     "frame_limiter_enable",
-    "frame_limiter_provider",
     "frame_limiter_fps_limit",
     "virtual_display_refresh",
     "rtss_frame_limit_type",
-    "amd_usage",
-    "amd_rc",
-    "amd_peak_bitrate_ratio",
-    "amd_vbv_buffer_frames",
-    "amd_max_frame_size",
-    "amd_qvbr_quality_level",
-    "amd_enforce_hrd",
     "amd_quality",
-    "amd_preanalysis",
-    "amd_vbaq",
-    "amd_coder",
-    "amd_ltr_frames",
-    "amd_smart_access_video",
-    "amd_split_frame",
-    "amd_vpe",
-    "amd_high_motion_quality_boost",
-    "amd_av1_screen_content",
-    "amd_av1_latency_mode",
     "nvenc_preset",
-    "nvenc_twopass",
-    "nvenc_rate_control",
-    "nvenc_target_quality",
-    "nvenc_peak_bitrate_ratio",
-    "nvenc_spatial_aq",
-    "nvenc_temporal_aq",
-    "nvenc_vbv_increase",
-    "nvenc_split_encode",
-    "nvenc_weighted_prediction",
-    "nvenc_min_qp_h264",
-    "nvenc_min_qp_hevc",
-    "nvenc_min_qp_av1",
-    "nvenc_h264_cavlc",
-    "nvenc_insert_filler_data",
-    "nvenc_frame_budget_guard",
-    "nvenc_realtime_hags",
     "encoder_focus",
-    "frame_warp",
     "hdr_peak_brightness",
     "rtx_hdr",
     "rtx_hdr_sdr_brightness",
@@ -167,10 +119,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "rtx_video_intensity",
     "hdr_dynamic_metadata",
     "hdr_sdr_tone_map",
-    "hdr_dolby_vision",
-    "hdr_hlg",
-    "audio_passthrough",
-    "audio_surround_714",
     "keyboard_follows_focus",
     "text_input_surrounding_text",
     "keyboard_layout",
@@ -205,30 +153,25 @@ pub const RESTART_KEYS: &[&str] = &[
     "log_path",
     "hevc_mode",
     "av1_mode",
-    "pyrowave",
     "encoder",
     "adapter_name",
     "adapter_pnp_id",
     "output_name",
-    "nvenc_latency_over_power",
     "file_state",
     "credentials_file",
     "file_apps",
-    "vibeshine_file_state",
     "cert",
     "pkey",
 ];
 
 /// Every 3.0 setting with its default, as `sunshine.conf` would spell it.
 pub const SETTINGS_30: &[(&str, &str)] = &[
-    ("audio_surround_714", "true"),
     ("pen_barrel_roll", "true"),
     ("touch_mode", "client"),
     ("touch_sensitivity", "100"),
     ("touch_gestures", "true"),
     ("client_cursor", "true"),
     ("webhooks", "[]"),
-    ("qr_pairing", "true"),
     ("dd_rotation_option", "disabled"),
     ("dd_manual_rotation", "0"),
     ("nucleus_path", ""),
@@ -414,18 +357,6 @@ impl Config {
         );
         (mib * MIB) as u64
     }
-    /// Client roaming (`client_roaming`, on by default).
-    pub fn client_roaming(&self) -> bool {
-        self.boolean("client_roaming", true)
-    }
-    /// `GET /bandwidth-probe` for paired devices (`bandwidth_probe`, on by default).
-    pub fn bandwidth_probe(&self) -> bool {
-        self.boolean("bandwidth_probe", true)
-    }
-    /// PCM, Dolby Digital (AC3) and Dolby Digital Plus (E-AC3) audio for clients that pick one (`audio_passthrough`, on by default).
-    pub fn audio_passthrough(&self) -> bool {
-        self.boolean("audio_passthrough", true)
-    }
     /// Show the device's keyboard when a text field on the host gets the focus (`keyboard_follows_focus`, on by default).
     pub fn keyboard_follows_focus(&self) -> bool {
         self.boolean("keyboard_follows_focus", true)
@@ -442,14 +373,6 @@ impl Config {
     pub fn couch_menu(&self) -> bool {
         self.boolean("couch_menu", true)
     }
-    /// Whether direct driver push (`idd-push`) uses the GPU fence ring (default true; false selects keyed-mutex ring).
-    pub fn idd_push_fence_ring(&self) -> bool {
-        self.boolean("idd_push_fence_ring", true)
-    }
-    /// Whether Nightjar clients are offered packed full chroma (`packed_444`, on unless turned off).
-    pub fn packed_444(&self) -> bool {
-        self.boolean("packed_444", true)
-    }
     /// HDR10+ and HDR Vivid dynamic metadata in HDR streams (`hdr_dynamic_metadata`, on by default).
     pub fn hdr_dynamic_metadata(&self) -> bool {
         self.boolean("hdr_dynamic_metadata", true)
@@ -458,21 +381,9 @@ impl Config {
     pub fn hdr_sdr_tone_map(&self) -> bool {
         self.boolean("hdr_sdr_tone_map", false)
     }
-    /// The Dolby Vision offer on HEVC and AV1 HDR streams (`hdr_dolby_vision`, on by default).
-    pub fn hdr_dolby_vision(&self) -> bool {
-        self.boolean("hdr_dolby_vision", true)
-    }
-    /// The HLG offer on HEVC and AV1 HDR streams (`hdr_hlg`, on by default).
-    pub fn hdr_hlg(&self) -> bool {
-        self.boolean("hdr_hlg", true)
-    }
     /// Whether phase lock (0x5530) aligns captures to the client's display refresh (`phase_lock`, on by default).
     pub fn phase_lock(&self) -> bool {
         self.boolean("phase_lock", true)
-    }
-    /// Let devices use Frame Warp (`frame_warp`, on by default).
-    pub fn frame_warp(&self) -> bool {
-        self.boolean("frame_warp", true)
     }
     /// Adaptive bitrate: `off`, `on` (default) or `delay`.
     pub fn bitrate_adaptation(&self) -> BitrateAdaptation {
@@ -519,10 +430,6 @@ impl Config {
         let value = unquote(self.get("dvr_directory", "").trim()).trim();
         (!value.is_empty()).then(|| PathBuf::from(value))
     }
-    /// Whether eligible Rubylight virtual display streams encode directly inside `rubylight-vdisplay` with zero-copy bypass (`vdd_in_driver_encode`, on by default).
-    pub fn vdd_in_driver_encode(&self) -> bool {
-        self.boolean("vdd_in_driver_encode", true)
-    }
     /// When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`.
     pub fn remove_remote_monitor(&self) -> RemoveRemoteMonitor {
         let value = self.get("remove_remote_monitor", "never");
@@ -551,10 +458,6 @@ impl Config {
     /// Whether a device may ask for a launch curtain (`launch_curtain`, off by default).
     pub fn launch_curtain(&self) -> bool {
         self.boolean("launch_curtain", false)
-    }
-    /// 7.1.4 surround sound (on by default).
-    pub fn audio_surround_714(&self) -> bool {
-        self.boolean("audio_surround_714", true)
     }
     /// Stylus barrel roll, 0x5500000B (on by default).
     pub fn pen_barrel_roll(&self) -> bool {
@@ -589,10 +492,6 @@ impl Config {
     /// Let a device draw the cursor itself (on by default).
     pub fn client_cursor(&self) -> bool {
         self.boolean("client_cursor", true)
-    }
-    /// Pairing by QR code instead of a PIN (on by default).
-    pub fn qr_pairing(&self) -> bool {
-        self.boolean("qr_pairing", true)
     }
     /// `dd_rotation_option`: `disabled` (the default), `auto` or `manual`.
     pub fn dd_rotation_option(&self) -> DisplayAdjust {
@@ -630,29 +529,5 @@ impl Config {
             4,
             1..=4,
         ) as u32
-    }
-    /// Whether the WebRTC media thread paces video (the default).
-    pub fn webrtc_pacing(&self) -> bool {
-        self.boolean("webrtc_pacing", true)
-    }
-    /// Whether the WebRTC offer carries NACK and RTX (`webrtc_rtx`, on by default).
-    pub fn webrtc_rtx(&self) -> bool {
-        self.boolean("webrtc_rtx", true)
-    }
-    /// Video datagrams the WebRTC media thread drops per thousand (`webrtc_loss_permille`, 0 to 1000, 0 by default).
-    pub fn webrtc_loss_permille(&self) -> u32 {
-        self.integer("webrtc_loss_permille", 0).clamp(0, 1000) as u32
-    }
-    /// Whether the AMF encoder skips an output query while its oldest frame cannot be finished yet (`amd_output_prediction`, off by default).
-    pub fn amd_output_prediction(&self) -> bool {
-        self.boolean("amd_output_prediction", false)
-    }
-    /// Whether a thread of its own waits in AMF's output query (`amd_output_thread`, on by default).
-    pub fn amd_output_thread(&self) -> bool {
-        self.boolean("amd_output_thread", true)
-    }
-    /// Whether the stream thread also wakes on NVENC's D3D12 output fence (`nvenc_output_event`, on by default).
-    pub fn nvenc_output_event(&self) -> bool {
-        self.boolean("nvenc_output_event", true)
     }
 }

@@ -42,11 +42,10 @@ mod tests {
     #[test]
     fn answers_through_the_shared_model_and_names_a_missing_request() {
         let answer: serde_json::Value = serde_json::from_str(&call(Some(
-            r#"{"op":"layout","offers":[{"id":"overlay","on":false}],"shortcuts":0}"#,
+            r#"{"op":"chord_label","keys":["CTRL","ALT","F4"]}"#,
         )))
         .unwrap();
-        assert_eq!(answer["ok"]["grid"][0]["tile"]["hotkey"], "rb");
-        assert_eq!(answer["ok"]["grid"][1], "add");
+        assert_eq!(answer["ok"], "Ctrl + Alt + F4");
         let answer: serde_json::Value = serde_json::from_str(&call(None)).unwrap();
         assert_eq!(answer["error"], "invalid");
     }

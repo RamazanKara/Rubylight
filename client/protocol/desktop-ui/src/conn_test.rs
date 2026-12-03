@@ -1,7 +1,6 @@
-//! Pure connection-test outcome and launcher callback hook, decoupled from TCP/UDP socket probing.
+//! Pure connection-test outcome and launcher callback bridge, decoupled from TCP/UDP socket probing.
 
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::OnceLock;
 
 use crate::hosts::Waker;
 
@@ -16,20 +15,15 @@ pub enum Outcome {
     Unknown,
 }
 
-static START_HOOK: OnceLock<fn(Waker) -> Receiver<Outcome>> = OnceLock::new();
-
-/// Registers the real TCP/UDP connectivity test worker from `nightjar-desktop::conn_test`.
-pub fn register_start_hook(hook: fn(Waker) -> Receiver<Outcome>) {
-    let _ = START_HOOK.set(hook);
-}
-
-/// Starts the connectivity test via the registered hook, or returns `Outcome::Unknown` in pure UI tests.
-pub fn start(waker: Waker) -> Receiver<Outcome> {
-    if let Some(hook) = START_HOOK.get() {
-        return hook(waker);
-    }
+/// Default fallback worker when no OS connectivity hook is registered (e.g. headless UI tests).
+pub(crate) fn default_start(waker: Waker) -> Receiver<Outcome> {
     let (tx, rx) = channel();
     let _ = tx.send(Outcome::Unknown);
     waker();
     rx
+}
+
+/// Starts the connectivity test via [`crate::platform_hooks::PlatformHooks::conn_test_start`].
+pub fn start(waker: Waker) -> Receiver<Outcome> {
+    (crate::platform_hooks::hooks().conn_test_start)(waker)
 }

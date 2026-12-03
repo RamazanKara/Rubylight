@@ -7,7 +7,6 @@ use butterpollo_input_policy::{
 };
 
 mod attach;
-mod driver_host;
 mod feedback;
 mod slots;
 mod submit;
@@ -61,10 +60,6 @@ pub struct Gamepads {
     /// feedback poll must never create one again, or a pad nobody has
     /// reappears after sleep.
     dropped: BTreeSet<u16>,
-    /// `gamepad_driver_host_priority` while a VHF pad is plugged.
-    driver_host: Option<Box<dyn driver_host::Held>>,
-    /// How a hold on it is taken; tests count instead of raising.
-    driver_host_acquire: fn() -> Box<dyn driver_host::Held>,
     /// Steam Deck clients' controllers attached as real Steam Decks.
     pub(super) decks: BTreeMap<u16, steam_deck_pad::DeckPad>,
     /// Controllers a Steam Deck could not be attached for; they keep their
@@ -216,7 +211,6 @@ impl Gamepads {
         if !was_steam && self.policy.steam_app {
             self.steam_at_arrival.clear();
         }
-        self.follow_driver_host();
         let ids: Vec<u16> = self.active.keys().copied().collect();
         let mut failure = None;
         for id in ids {
@@ -272,8 +266,6 @@ impl Gamepads {
             slot_feedback: [SlotFeedbackCounters::default(); 16],
             recreated_at: BTreeMap::new(),
             dropped: BTreeSet::new(),
-            driver_host: None,
-            driver_host_acquire: driver_host::acquire,
             decks: BTreeMap::new(),
             deck_failed: BTreeSet::new(),
             steam_at_arrival: BTreeMap::new(),
@@ -736,22 +728,6 @@ impl Gamepads {
     /// handle: the driver lost the host's open, or its device failed.
     pub(super) fn driver_present(&self) -> bool {
         interface_present(gamepad_backend::VHF_INTERFACE)
-    }
-    /// Hold the gamepad driver's WUDFHost raised while a VHF pad is plugged,
-    /// with `gamepad_driver_host_priority` on.
-    pub(super) fn follow_driver_host(&mut self) {
-        let wanted = self.policy.driver_host_priority
-            && self.backend.hosted_by_wudfhost()
-            && !self.active.is_empty();
-        if wanted != self.driver_host.is_some() {
-            self.driver_host = wanted.then(self.driver_host_acquire);
-        }
-    }
-    /// A raised WUDFHost that restarted is raised again in its new process.
-    pub(super) fn check_driver_host(&self) {
-        if let Some(held) = &self.driver_host {
-            held.check();
-        }
     }
     /// The events of the plugged pads' pending feedback requests.
     pub(super) fn wait_handles(&self, handles: &mut Vec<HANDLE>) {

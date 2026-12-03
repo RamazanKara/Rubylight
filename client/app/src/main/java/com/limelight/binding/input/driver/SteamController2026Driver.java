@@ -31,7 +31,7 @@ import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class SteamController2026Driver extends AbstractController {
+public class SteamController2026Driver extends AbstractSteamController2026Driver {
     public static final int VALVE_VENDOR_ID = 0x28DE;
     public static final int PRODUCT_ID_USB = 0x1302;
     public static final int PRODUCT_ID_BLE = 0x1303;
@@ -223,35 +223,18 @@ public class SteamController2026Driver extends AbstractController {
     private boolean added;
     private boolean readLoopActive;
     private boolean closeOnReadExit;
-    private volatile long accelIntervalNs;
-    private volatile long gyroIntervalNs;
-    private volatile long lastAccelNs;
-    private volatile long lastGyroNs;
-    private boolean imuActive;
-    private volatile boolean steamHapticActive;
     private short rumbleLow;
     private short rumbleHigh;
     private boolean rumblePending;
     long rumbleRefreshMs = RUMBLE_REFRESH_MS;
     long stopJoinTimeoutMs = STOP_JOIN_TIMEOUT_MS;
 
-    private final boolean[] padActive = new boolean[2];
-    private final float[] lastPadX = new float[2];
-    private final float[] lastPadY = new float[2];
-    private final float[] lastPadP = new float[2];
-    private byte lastBatteryState = MoonBridge.LI_BATTERY_STATE_UNKNOWN;
-    private byte lastBatteryPercent = MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN;
-
-    private volatile byte[] cachedAttributes;
-
     public SteamController2026Driver(UsbDevice device, UsbDeviceConnection connection,
                                      int deviceId, UsbDriverListener listener) {
-        super(deviceId, listener, device.getVendorId(), device.getProductId(), device.getDeviceName());
+        super(deviceId, listener, device.getVendorId(), device.getProductId(),
+                device.getDeviceName(), FULL_CAPABILITIES);
         this.device = device;
         this.connection = connection;
-        this.type = MoonBridge.LI_CTYPE_STEAM;
-        this.capabilities = FULL_CAPABILITIES;
-        this.supportedButtonFlags = SUPPORTED_BUTTONS;
     }
 
     public int getUsbDeviceId() {
@@ -267,8 +250,7 @@ public class SteamController2026Driver extends AbstractController {
 
     /** Returns whether {@code controller} is a direct SC26 driver (USB/Puck or Bluetooth LE). */
     public static boolean isSc26Controller(AbstractController controller) {
-        return controller instanceof SteamController2026Driver
-                || controller instanceof SteamControllerBleDriver;
+        return controller instanceof AbstractSteamController2026Driver;
     }
 
     public static byte transportForProductId(int productId) {
@@ -936,21 +918,6 @@ public class SteamController2026Driver extends AbstractController {
         }
     }
 
-    /**
-     * Returns the cached 84-byte {@code 0x5500_0008} attributes packet without blocking USB I/O,
-     * or {@code null} if hardware probing yielded no valid fields ({@code valid_mask == 0}).
-     */
-    @Override
-    public byte[] readSteamAttributesPacket(byte controllerNumber) {
-        byte[] attrs = cachedAttributes;
-        if (!hasValidAttributes(attrs)) {
-            return null;
-        }
-        byte[] copy = attrs.clone();
-        copy[8] = controllerNumber;
-        return copy;
-    }
-
     /** Re-queries hardware attributes synchronously (USB worker / tests only). */
     byte[] refreshAttributesBlocking(byte controllerNumber) {
         if (stopped) {
@@ -1096,22 +1063,10 @@ public class SteamController2026Driver extends AbstractController {
 
     @Override
     public void setMotionEventState(byte motionType, short reportRateHz) {
-        int rate = reportRateHz & 0xFFFF;
-        long intervalNs = rate > 0 ? 1_000_000_000L / rate : 0L;
         byte[] imuRequest = null;
         synchronized (outputLock) {
-            if (motionType == MoonBridge.LI_MOTION_TYPE_ACCEL) {
-                accelIntervalNs = intervalNs;
-                lastAccelNs = 0L;
-            } else if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
-                gyroIntervalNs = intervalNs;
-                lastGyroNs = 0L;
-            } else {
-                return;
-            }
-            boolean wantImu = accelIntervalNs != 0L || gyroIntervalNs != 0L;
-            if (wantImu != imuActive) {
-                imuActive = wantImu;
+            Boolean wantImu = updateMotionState(motionType, reportRateHz & 0xFFFF);
+            if (wantImu != null) {
                 int mode = wantImu ? IMU_MODE_GYRO_ACCEL : 0;
                 imuRequest = buildFeatureRequest(
                         CMD_SET_SETTINGS_VALUES,
@@ -1144,11 +1099,6 @@ public class SteamController2026Driver extends AbstractController {
             rumblePending = true;
             outputLock.notify();
         }
-    }
-
-    @Override
-    public void rumbleTriggers(short leftTrigger, short rightTrigger) {
-        // SC26 has no separate trigger motors.
     }
 
     private void readLoop() {
@@ -1185,13 +1135,6 @@ public class SteamController2026Driver extends AbstractController {
         }
     }
 
-    static long advanceMotionTimestamp(long lastNs, long nowNs, long intervalNs) {
-        if (lastNs == 0L || nowNs - lastNs >= intervalNs * 2L) {
-            return nowNs;
-        }
-        return lastNs + intervalNs;
-    }
-
     /** Decodes one raw HID input ({@code 0x42}) or battery ({@code 0x43}) report and notifies the listener. */
     void handleReport(byte[] report, int len) {
         handleReportAt(report, len, SystemClock.elapsedRealtimeNanos());
@@ -1206,74 +1149,9 @@ public class SteamController2026Driver extends AbstractController {
         boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID)
                 && len >= INPUT_REPORT_WIRELESS_SIZE;
         if (isWiredInput || isWirelessInput) {
-            int padShift = reportId == INPUT_REPORT_TIMESTAMPED_ID ? 2 : 0;
-            int rawButtons = readLeInt(report, 2);
-            buttonFlags = decodeButtons(rawButtons);
-            leftTrigger = triggerToFloat(readLeShort(report, 6));
-            rightTrigger = triggerToFloat(readLeShort(report, 8));
-            leftStickX = stickToFloat(readLeShort(report, 10));
-            // Android UsbDriverListener uses downward-positive Y (negated back to upward-positive by normalizeUsbAxes).
-            leftStickY = -stickToFloat(readLeShort(report, 12));
-            rightStickX = stickToFloat(readLeShort(report, 14));
-            rightStickY = -stickToFloat(readLeShort(report, 16));
-            reportInput();
-
-            stepTrackpad((byte) 0, (rawButtons & SC26_BTN_LEFT_PAD_TOUCH) != 0,
-                    readLeShort(report, 18 + padShift), readLeShort(report, 20 + padShift), readLeU16(report, 22 + padShift));
-            stepTrackpad((byte) 1, (rawButtons & SC26_BTN_RIGHT_PAD_TOUCH) != 0,
-                    readLeShort(report, 24 + padShift), readLeShort(report, 26 + padShift), readLeU16(report, 28 + padShift));
-
-            long aInt = accelIntervalNs;
-            if (aInt != 0L && (lastAccelNs == 0L || nowNs - lastAccelNs >= aInt)) {
-                float ax = readLeShort(report, 34) * ACCEL_SCALE;
-                float ay = readLeShort(report, 36) * ACCEL_SCALE;
-                float az = readLeShort(report, 38) * ACCEL_SCALE;
-                listener.reportControllerMotion(getControllerId(), MoonBridge.LI_MOTION_TYPE_ACCEL, ax, az, -ay);
-                lastAccelNs = advanceMotionTimestamp(lastAccelNs, nowNs, aInt);
-            }
-            long gInt = gyroIntervalNs;
-            if (gInt != 0L && (lastGyroNs == 0L || nowNs - lastGyroNs >= gInt)) {
-                float gx = readLeShort(report, 40) * GYRO_SCALE;
-                float gy = readLeShort(report, 42) * GYRO_SCALE;
-                float gz = readLeShort(report, 44) * GYRO_SCALE;
-                listener.reportControllerMotion(getControllerId(), MoonBridge.LI_MOTION_TYPE_GYRO, gx, gz, -gy);
-                lastGyroNs = advanceMotionTimestamp(lastGyroNs, nowNs, gInt);
-            }
+            handleInputPayload(report, 1, reportId == INPUT_REPORT_TIMESTAMPED_ID, nowNs);
         } else if (len >= BATTERY_REPORT_SIZE && reportId == BATTERY_REPORT_ID) {
-            byte state = decodeBatteryState(report[1] & 0xFF);
-            byte pct = (byte) Math.min(100, report[2] & 0xFF);
-            if (state != lastBatteryState || pct != lastBatteryPercent) {
-                lastBatteryState = state;
-                lastBatteryPercent = pct;
-                listener.reportControllerBattery(getControllerId(), state, pct);
-            }
-        }
-    }
-
-    private void stepTrackpad(byte pad, boolean touched, short rawX, short rawY, int rawPressure) {
-        int idx = pad & 1;
-        if (touched) {
-            float x = clampUnit((rawX + 32768) / 65535.0f);
-            float y = clampUnit((32768 - rawY) / 65535.0f);
-            float p = clampUnit(Math.min(65535, rawPressure << 1) / 65535.0f);
-            byte event;
-            if (!padActive[idx]) {
-                padActive[idx] = true;
-                event = MoonBridge.LI_TOUCH_EVENT_DOWN;
-            } else if (lastPadX[idx] != x || lastPadY[idx] != y || lastPadP[idx] != p) {
-                event = MoonBridge.LI_TOUCH_EVENT_MOVE;
-            } else {
-                return;
-            }
-            lastPadX[idx] = x;
-            lastPadY[idx] = y;
-            lastPadP[idx] = p;
-            listener.reportControllerTouch(getControllerId(), event, pad, idx, x, y, p);
-        } else if (padActive[idx]) {
-            padActive[idx] = false;
-            lastPadP[idx] = 0.0f;
-            listener.reportControllerTouch(
-                    getControllerId(), MoonBridge.LI_TOUCH_EVENT_UP, pad, idx, lastPadX[idx], lastPadY[idx], 0.0f);
+            handleBatteryPayload(report, 1);
         }
     }
 }

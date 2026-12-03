@@ -1,61 +1,6 @@
-//! Driver host priority, slot allocation, ViGEm/Switch fallbacks, and Steam controls tests.
+//! Slot allocation, ViGEm/Switch fallbacks, and Steam controls tests.
 
 use super::*;
-
-#[test]
-fn only_a_plugged_vhf_driver_pad_raises_the_driver_host_and_only_when_asked() {
-    let config =
-        butterpollo_config::config::Config::parse("gamepad_driver_host_priority=true\n").unwrap();
-    let policy = butterpollo_input_policy::input_policy::Policy::resolve(&config).unwrap();
-    assert!(policy.driver_host_priority);
-    assert!(
-        !butterpollo_input_policy::input_policy::Policy::resolve(&Default::default())
-            .unwrap()
-            .driver_host_priority,
-        "off by default"
-    );
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static HELD: AtomicUsize = AtomicUsize::new(0);
-    struct Counted;
-    impl driver_host::Held for Counted {}
-    impl Drop for Counted {
-        fn drop(&mut self) {
-            HELD.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
-    fn counted() -> Box<dyn driver_host::Held> {
-        HELD.fetch_add(1, Ordering::SeqCst);
-        Box::new(Counted)
-    }
-    // A USB/IP DualSense's pads are not the UMDF driver's: nothing to raise.
-    let mut pads = broken_pads();
-    pads.driver_host_acquire = counted;
-    pads.policy = policy;
-    pads.active.insert(0, 15);
-    pads.follow_driver_host();
-    assert_eq!(HELD.load(Ordering::SeqCst), 0);
-    // The VHF driver's pads: held while one is plugged, once.
-    // SAFETY: a new event stands in for the driver handle, which the
-    // backend closes.
-    let handle =
-        unsafe { windows::Win32::System::Threading::CreateEventW(None, true, false, None) }
-            .unwrap();
-    pads.backend = gamepad_backend::Backend::Vhf(Some(handle));
-    for _ in 0..2 {
-        pads.follow_driver_host();
-        assert_eq!(HELD.load(Ordering::SeqCst), 1);
-    }
-    pads.active.clear();
-    pads.follow_driver_host();
-    assert_eq!(HELD.load(Ordering::SeqCst), 0, "the last pad left");
-    // Off by default: the same pads raise nothing.
-    pads.policy =
-        butterpollo_input_policy::input_policy::Policy::resolve(&Default::default()).unwrap();
-    pads.active.insert(0, 15);
-    pads.follow_driver_host();
-    assert_eq!(HELD.load(Ordering::SeqCst), 0);
-    pads.active.clear();
-}
 
 #[test]
 fn a_pad_that_will_not_unplug_at_session_end_keeps_its_slot_until_it_does() {

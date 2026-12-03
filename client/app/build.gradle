@@ -72,6 +72,7 @@ android {
     namespace 'com.limelight'
 
     defaultConfig {
+        applicationId "com.butterpollo.client"
         minSdk 25
         targetSdk 36
 
@@ -98,41 +99,9 @@ android {
         }
     }
 
-    flavorDimensions.add("root")
-
     buildFeatures {
         buildConfig = true
         resValues = true
-    }
-
-    productFlavors {
-        root {
-            // Android O has native mouse capture, so don't show the rooted
-            // version to devices running O on the Play Store.
-            maxSdk 25
-
-            externalNativeBuild {
-                ndkBuild {
-                    arguments "PRODUCT_FLAVOR=root"
-                }
-            }
-
-            applicationId "com.butterpollo.client.root"
-            dimension "root"
-            buildConfigField "boolean", "ROOT_BUILD", "true"
-        }
-
-        nonRoot {
-            externalNativeBuild {
-                ndkBuild {
-                    arguments "PRODUCT_FLAVOR=nonRoot"
-                }
-            }
-
-            applicationId "com.butterpollo.client"
-            dimension "root"
-            buildConfigField "boolean", "ROOT_BUILD", "false"
-        }
     }
 
     compileOptions {
@@ -156,9 +125,6 @@ android {
         unitTests.all {
             // -PunitTestForks=N for more 2 GB test JVMs; on CI's four cores four took 490 s, two 376 s.
             maxParallelForks = (project.findProperty('unitTestForks') ?: '2') as int
-            // The root flavor adds only src/root's evdev classes to the shared code, so its unit
-            // test tasks run src/testRoot's tests; the shared suite (about 6 minutes) runs once, in
-            // the nonRoot flavor. The root variant still compiles the whole suite.
             def testTask = it
             def rubylightTestList = project.findProperty('rubylightTestList')
             if (rubylightTestList != null) {
@@ -180,13 +146,6 @@ android {
                 testTask.inputs.property('rubylightTestList', patterns)
                 patterns.each { pattern ->
                     testTask.filter.includeTestsMatching(pattern)
-                }
-            } else if (testTask.name ==~ /testRoot\w*UnitTest/) {
-                def rootTests = fileTree('src/testRoot/java') { include '**/*Test.java', '**/*Test.kt' }
-                rootTests.visit { d ->
-                    if (!d.directory) {
-                        testTask.filter.includeTestsMatching(d.relativePath.pathString.replaceAll(/\.(java|kt)$/, '').replace('/', '.'))
-                    }
                 }
             } else if (project.findProperty('testShard') != null) {
                 def rawShard = project.findProperty('testShard').toString().trim()
@@ -263,11 +222,9 @@ android {
             // -PdebugNotDebuggable keeps the debug sources (the demo) but runs at a user's speed, for frame-time A/Bs.
             debuggable !project.hasProperty("debugNotDebuggable")
             resValue "string", "app_label", "${brandName} (Debug)"
-            resValue "string", "app_label_root", "${brandName} (Root Debug)"
         }
         release {
             resValue "string", "app_label", brandName
-            resValue "string", "app_label_root", "${brandName} (Root)"
 
             minifyEnabled true
             signingConfig signingConfigs.release
@@ -496,7 +453,7 @@ def toolchainFile = rootProject.file('../rust-toolchain.toml')
 def androidRustSources = fileTree(protocolRoot) {
     include 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml', '*/Cargo.toml', 'vendor/rusty_enet/Cargo.toml'
     include 'android/**/*.rs', 'client/**/*.rs', 'core/**/*.rs', 'native-api/**/*.rs',
-            'policy/**/*.rs', 'traverse/**/*.rs', 'vendor/rusty_enet/**/*.rs',
+            'policy/**/*.rs', 'traverse/**/*.rs', 'wire/**/*.rs', 'vendor/rusty_enet/**/*.rs',
             'vendor/rusty_enet/**/*.c', 'vendor/rusty_enet/**/*.h'
     exclude '**/target/**'
 }
@@ -684,12 +641,7 @@ dependencies {
     implementation 'androidx.window:window-java:1.4.0'
     implementation 'androidx.window:window-core:1.4.0'
     implementation 'androidx.dynamicanimation:dynamicanimation:1.1.0'
-    implementation('com.google.android.material:material:1.13.0') {
-        // OkHttp already supplies the merged Kotlin 2.2 JVM standard library.
-        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
-        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
-        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-common'
-    }
+    implementation 'com.google.android.material:material:1.13.0'
     constraints {
         implementation 'androidx.annotation:annotation:1.9.1'
     }
@@ -699,7 +651,6 @@ dependencies {
     testImplementation 'org.bouncycastle:bcprov-jdk18on:1.86'
     testImplementation 'org.bouncycastle:bcpkix-jdk18on:1.86'
     implementation 'org.jcodec:jcodec:0.2.5'
-    implementation 'com.squareup.okhttp3:okhttp:5.5.0'
     implementation 'org.jmdns:jmdns:3.6.3'
     implementation 'com.github.cgutman:ShieldControllerExtensions:1.0.1'
     // Scan QR code in Add PC (Experimental). ZXing core decodes; CameraX 1.4.2 stays (the 1.5 line needs minSdk 23,

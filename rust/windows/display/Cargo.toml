@@ -14,6 +14,7 @@ butterpollo-config = { path = "../../core/config" }
 butterpollo-crypto = { path = "../../core/crypto" }
 butterpollo-media-policy = { path = "../../core/media-policy" }
 butterpollo-session = { path = "../../core/session" }
+butterpollo-win-pnp = { path = "../pnp" }
 rubylight-vdisplay-proto = { path = "../../drivers/rubylight-vdisplay-proto" }
 libloading = "0.8"
 

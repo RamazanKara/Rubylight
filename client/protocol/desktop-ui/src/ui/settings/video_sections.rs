@@ -325,7 +325,7 @@ pub(super) fn draw_video_sections(
     rows.always();
     // PyroWave's 4:4:4 is a codec of its own.
     rows.when(!s.codec.is_pyrowave());
-    setting_row(ui, s, rows, &["prefer_yuv444", "experimental_packed_444"], "4:4:4 full color", "Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.", |ui, s| {
+    setting_row(ui, s, rows, &["prefer_yuv444"], "4:4:4 full color", "Uses full 4:4:4 color detail so colored text and thin UI lines stay crisp. Needs more decoding power and PC support.", |ui, s| {
         let mut on = sharp_color(s);
         let response = Combo::from_id_salt("sharp-color").selected_text(sharp_color_name(on)).show_ui(ui, |ui| {
             for choice in [false, true] {
@@ -333,7 +333,7 @@ pub(super) fn draw_video_sections(
             }
         }).response;
         if on != sharp_color(s) {
-            (s.prefer_yuv444, s.experimental_packed_444) = (on, on);
+            s.prefer_yuv444 = on;
         }
         response
     });
@@ -459,79 +459,31 @@ pub(super) fn draw_video_sections(
             }
         }).response
     });
-    // One choice for VRR's three keys (`VrrChoice`). With Sharper colored text packed on
-    // Windows, VRR shows each frame at once whatever the choice: the stream leaves host
-    // times out, and the choice stays for the streams without it.
     rows.when(vrr_offered);
-    setting_row(ui, s, rows, &["vrr", "present_at_host_times", "vrr_tear_free"], "Variable refresh rate", "Syncs G-Sync, FreeSync, or adaptive displays to incoming frames (replaces Frame pacing). On prevents tearing with even motion; Fastest shows frames immediately and may tear.", |ui, s| {
-        let current = vrr_choice(s);
-        let mut choice = current;
-        let response = Combo::from_id_salt("vrr").selected_text(vrr_choice_name(current)).show_ui(ui, |ui| {
-            // Custom is never offered: it only says a mix the file holds.
-            for each in VrrChoice::OFFERED {
-                ui.selectable_value(&mut choice, each, vrr_choice_name(each));
-            }
-        }).response;
-        if choice != current {
-            set_vrr_choice(s, choice);
-        }
-        response
+    setting_row(ui, s, rows, &["vrr"], "Variable refresh rate", "Syncs G-Sync, FreeSync, or adaptive displays to incoming frames (replaces Frame pacing).", |ui, s| {
+        toggle(ui, &mut s.vrr)
     });
-    // Tear-free VRR's wait for the scan line is Windows'; Variable refresh rate's On asks for it.
-    if cfg!(windows) {
-        rows.when(s.vrr && s.vrr_tear_free && vrr_offered);
-        setting_row(ui, s, rows, &["vrr_wait"], "VRR tear prevention", "Prevents screen tearing during VRR. Leave on Automatic; switch to Windows V-Sync only if tearing still appears (adds up to one frame of delay).", |ui, s| {
-            let before = s.vrr_wait;
-            let response = Combo::from_id_salt("vrr-wait")
-                .selected_text(tr(s.vrr_wait.label()))
-                .show_ui(ui, |ui| {
-                    for wait in crate::config::VrrWait::ALL {
-                        ui.selectable_value(&mut s.vrr_wait, wait, tr(wait.label()));
-                    }
-                })
-                .response;
-            // Nightjar's wait does not take the display check's switch to Windows V-Sync,
-            // so the choice forgets every display Automatic found not refreshing on
-            // present (`scan_untrusted.json`).
-            if before != crate::config::VrrWait::Scan && s.vrr_wait == crate::config::VrrWait::Scan {
-                (crate::platform_hooks::hooks().clear_scan_sync)();
-            }
-            response
-        });
-    }
     rows.always();
     let vrr = s.vrr && vrr_offered;
     rows.when(!vrr);
-    // A main row beside Variable refresh rate, as on Android. One choice over its three keys (`FramePacingChoice`, Android's own): Balanced's newest
-    // frame or every frame, and the PC's frame times, which take over from the pacing.
+    // A main row beside Variable refresh rate, as on Android.
     rows.preview(Preview::FramePacing);
-    setting_row(ui, s, rows, &["frame_pacing", "drop_late_frames", "host_frame_times"], "Frame pacing", "Lowest latency displays frames immediately. Balanced and Smoothest wait for screen refreshes for steadier motion with slightly higher latency.", |ui, s| {
-        let current = frame_pacing_choice(s);
-        let mut choice = current;
-        let response = Combo::from_id_salt("frame-pacing").selected_text(frame_pacing_choice_name(current)).show_ui(ui, |ui| {
-            for each in FramePacingChoice::ALL {
-                ui.selectable_value(&mut choice, each, frame_pacing_choice_name(each));
+    setting_row(ui, s, rows, &["frame_pacing"], "Frame pacing", "Lowest latency displays frames immediately. Balanced and Smoothest wait for screen refreshes for steadier motion with slightly higher latency.", |ui, s| {
+        Combo::from_id_salt("frame-pacing").selected_text(tr(s.frame_pacing.label())).show_ui(ui, |ui| {
+            for each in FramePacing::ALL {
+                ui.selectable_value(&mut s.frame_pacing, each, tr(each.label()));
             }
-        }).response;
-        if choice != current {
-            set_frame_pacing_choice(s, choice);
-        }
-        response
+        }).response
     });
     rows.group(en("Refresh rate"));
-    // VRR off, as Frame pacing; a pacing that waits for the refresh keeps it on, and so do
-    // the PC's frame times.
     // One row for V-Sync and Fractional V-Sync: Off, On, or On with an even cadence. The even cadence
-    // holds nothing with VRR, with the PC's frame times, which place each picture themselves
-    // (`present::fractional_vsync_stands_aside`), or where the display says not when the last
-    // picture was shown (`Streaming::held_times`), and says so there (client/AGENTS.md); the row
-    // is left out then unless changed, and while V-Sync is off the even cadence is not in play.
-    let cadence_in_play = s.vsync || s.frame_pacing.forces_vsync() || vrr || s.host_frame_times;
+    // holds nothing with VRR or where the display says not when the last picture was shown
+    // (`Streaming::held_times`), and says so there (client/AGENTS.md); the row is left out then
+    // unless changed, and while V-Sync is off the even cadence is not in play.
+    let cadence_in_play = s.vsync || s.frame_pacing.forces_vsync() || vrr;
     if cadence_in_play {
         if vrr {
             unused_with(rows, tr("Variable refresh rate"));
-        } else if s.host_frame_times {
-            unused_with(rows, frame_pacing_choice_name(FramePacingChoice::HostTimes));
         } else if !fractional_vsync_applies(&video_driver()) {
             rows.note(tr("Not used: this desktop doesn’t report when pictures are shown").to_owned(), *ON_SURFACE_VARIANT);
         } else if let Some(reason) = fractional_vsync_display_reason(s, &display, ctx.fullscreen_modes, cfg!(windows), (crate::platform_hooks::hooks().kms_active)()) {

@@ -140,8 +140,8 @@ final class GameStreamUiSetup {
         if (DualScreen.isSecond(game.getIntent())) {
             DualScreen.configureSecond(game.prefConfig, game.getWindowManager().getDefaultDisplay());
         }
-        game.prefConfig.experimentalPacked444 = PackedFallback.effective(
-                game.prefConfig.experimentalPacked444, game.getIntent().getBooleanExtra(Game.EXTRA_PACKED_OFF, false));
+        game.prefConfig.packed444 = PackedFallback.effective(
+                game.prefConfig.packed444, game.getIntent().getBooleanExtra(Game.EXTRA_PACKED_OFF, false));
         game.getIntent().putExtra(Game.EXTRA_STREAM_NETWORK, game.prefConfig.layers.network.name());
         if (game.prefConfig.layers.screen != null) game.prefConfig.layers.screen.putInto(game.getIntent());
         HdrPolicy.setDebugHlgOnly(BuildConfig.DEBUG, game.prefConfig.debugHdrHlgOnly);
@@ -243,7 +243,7 @@ final class GameStreamUiSetup {
         game.overlays.attachOverlayPlacement((android.view.ViewGroup) game.streamView.getParent());
         game.overlays.updatePerformanceOverlay();
 
-        game.inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(game, game);
+        game.inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(game);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             game.streamView.setOnCapturedPointerListener((view, motionEvent) ->
                     game.touchInput.handleMotionEvent(view, motionEvent));
@@ -444,12 +444,12 @@ final class GameStreamUiSetup {
                         game.prefConfig.layers == null ? null : game.prefConfig.layers.network, game.prefConfig.mobileBitrateLimit))
                 .setFecChoice(game.prefConfig.fecChoice).setRateChange(!smallStream)
                 .setHdrStaticOnly(game.prefConfig.hdrFormat == HdrFormatChoice.HDR10)
-                .setEnableSops(!smallStream && game.prefConfig.enableSops)
+                .setEnableSops(false)
                 .enableLocalAudioPlayback(smallStream || game.prefConfig.playHostAudio)
                 .setMaxPacketSize(1392).setRemoteConfiguration(StreamConfiguration.STREAM_CFG_AUTO)
                 .setSupportedVideoFormats(supportedVideoFormats).setSdr10Bit(game.streamSdr10)
-                .setPacked444(mediaStream && game.prefConfig.experimentalPacked444)
-                .setSharpColor(mediaStream && (game.prefConfig.enableYuv444 || game.prefConfig.experimentalPacked444),
+                .setPacked444(mediaStream && game.prefConfig.packed444)
+                .setSharpColor(mediaStream && game.prefConfig.enableYuv444,
                         game.prefConfig.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE)
                 .setAttachedGamepadMask(gamepadMask)
                 .setPlayStationGamepadMask(ControllerHandler.getAttachedPlayStationMask(game))
@@ -569,16 +569,7 @@ final class GameStreamUiSetup {
                     game.getString(R.string.stream_h264_decoder_missing), true);
             return true;
         }
-        if (game.prefConfig.useTextureView) {
-            game.renderView.getTextureView().setSurfaceTextureListener(game);
-            if (game.renderView.getTextureView().isAvailable()) {
-                game.onSurfaceTextureAvailable(
-                        game.renderView.getTextureView().getSurfaceTexture(),
-                        game.renderView.getWidth(), game.renderView.getHeight());
-            }
-        } else {
-            game.renderView.getHolder().addCallback(game);
-        }
+        game.renderView.getHolder().addCallback(game);
         return true;
     }
 

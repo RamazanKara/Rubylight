@@ -255,10 +255,7 @@ fn a_sliced_packed_frame_counts_once() {
         let mut coded_mode = mode.clone();
         (coded_mode.width, coded_mode.height) = coded;
         coded_mode.chroma_packing = 0;
-        let blocks = butterpollo_media_policy::encoder_policy::slice_delivery(
-            &Config::default(),
-            &coded_mode,
-        );
+        let blocks = butterpollo_media_policy::encoder_policy::slice_delivery(&coded_mode);
         assert_eq!(blocks, if sliced { 4 } else { 0 }, "{width}x{height}");
         let units: Vec<Unit> = if sliced {
             (0..u32::from(blocks) - 1)

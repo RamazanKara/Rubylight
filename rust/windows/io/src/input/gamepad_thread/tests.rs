@@ -326,24 +326,6 @@ fn steam_rumble_does_not_outlive_a_parked_session() {
 }
 
 #[test]
-fn fast_polling_follows_feedback_only_when_switched_on() {
-    let now = Instant::now();
-    let feedback = Some(now + FAST_SPAN);
-    let off = Polling {
-        every: POLL,
-        fast: false,
-        backoff: BACKOFF,
-        reopen: REOPEN,
-    };
-    let on = Polling { fast: true, ..off };
-    assert_eq!(off.next(now, feedback), now + POLL);
-    assert_eq!(on.next(now, None), now + POLL);
-    assert_eq!(on.next(now, feedback), now + FAST_POLL);
-    // Back to the normal poll once the span has passed.
-    assert_eq!(on.next(now + FAST_SPAN, feedback), now + FAST_SPAN + POLL);
-}
-
-#[test]
 fn gamepad_timings_cover_one_window_then_start_again() {
     let mut stats = Stats::default();
     let start = Instant::now();
@@ -497,7 +479,6 @@ fn a_drivers_feedback_event_is_forwarded_without_waiting_for_the_poll() {
         Default::default(),
         Polling {
             every: Duration::from_secs(3600),
-            fast: false,
             backoff: BACKOFF,
             reopen: REOPEN,
         },
@@ -630,7 +611,6 @@ fn slow_feedback_poll_anchors_next_deadline_after_completion() {
         Default::default(),
         Polling {
             every,
-            fast: false,
             backoff: BACKOFF,
             reopen: REOPEN,
         },

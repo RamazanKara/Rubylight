@@ -19,7 +19,6 @@ mod callbacks;
 mod control;
 mod cursor_arm;
 mod direct_3d_device;
-mod encode;
 mod entry;
 mod frame_retry;
 mod frame_ring;

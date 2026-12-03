@@ -192,141 +192,15 @@ fn a_quiet_drain_loop_counts_only_past_the_limit() {
 }
 
 #[test]
-fn fence_rings_require_the_request_capability_and_in_place_compute() {
-    assert_eq!(
-        ring_kind(CAP_FENCE_RING | CAP_SCOPED_CLEAR, true, true),
-        Kind::Fence
-    );
-    for (caps, requested, zero_copy) in [
-        (CAP_FENCE_RING, false, true),
-        (CAP_FENCE_RING, true, false),
-        (CAP_SCOPED_CLEAR, true, true),
-        (0, true, true),
-    ] {
-        assert_eq!(ring_kind(caps, requested, zero_copy), Kind::KeyedMutex);
-    }
-}
-
-#[test]
-fn the_fence_ring_is_the_default_and_an_explicit_false_selects_the_keyed_ring() {
-    let caps = CAP_FENCE_RING | CAP_SCOPED_CLEAR;
-    let configured = |text: &str| {
-        let config = butterpollo_config::config::Config::parse(text).unwrap();
-        choose_ring(caps, config.idd_push_fence_ring(), false, true)
-    };
-    let fence = RingChoice {
-        kind: Kind::Fence,
-        warning: None,
-    };
-    assert_eq!(configured(""), fence);
-    assert_eq!(configured("idd_push_fence_ring = true"), fence);
-    // Choosing the keyed ring is not a fault: no warning.
-    assert_eq!(
-        configured("idd_push_fence_ring = false"),
-        RingChoice {
-            kind: Kind::KeyedMutex,
-            warning: None
-        }
-    );
-}
-
-#[test]
-fn a_fence_ring_that_cannot_be_used_stays_keyed_and_says_why() {
-    let driver = choose_ring(CAP_SCOPED_CLEAR, true, false, true);
-    assert_eq!(driver.kind, Kind::KeyedMutex);
-    let driver = driver.warning.expect("an old driver is reported");
-    assert!(driver.contains("Update the display driver"), "{driver}");
-    assert!(driver.contains("idd_push_fence_ring = false"), "{driver}");
-    let compute = choose_ring(CAP_FENCE_RING, true, false, false);
-    assert_eq!(compute.kind, Kind::KeyedMutex);
-    let compute = compute.warning.expect("in-place compute is reported");
-    assert!(compute.contains("gpu_compute_conversion"), "{compute}");
-    assert!(compute.contains("idd_push_fence_ring = false"), "{compute}");
-    let failed = choose_ring(CAP_FENCE_RING, true, true, true);
-    assert_eq!(failed.kind, Kind::KeyedMutex);
-    assert!(failed.warning.unwrap().contains("fences failed"));
-    // Without the request there is nothing to explain, whatever else is missing.
-    assert_eq!(
-        choose_ring(0, false, false, false),
-        RingChoice {
-            kind: Kind::KeyedMutex,
-            warning: None
-        }
-    );
-}
-
-#[test]
-fn a_failed_fence_transport_stays_keyed_through_capture_reopen() {
-    let monitor = VddOwned {
-        session_id: 41,
-        adapter: (3, 0),
-        target: 2,
-        wudf_pid: 55,
-        registration: 7,
-    };
-    let scope = FenceScope::new(&monitor, (9, 0));
-    let mut failures = FenceFailures::default();
-    failures.failed(scope);
-    assert_eq!(
-        ring_kind(CAP_FENCE_RING, !failures.excluded(scope), true),
-        Kind::KeyedMutex,
-        "reopening the same capture must not retry the rejected transport"
-    );
-    for changed in [
-        FenceScope {
-            registration: 8,
-            ..scope
-        },
-        FenceScope {
-            driver_pid: 56,
-            ..scope
-        },
-        FenceScope {
-            adapter: (10, 0),
-            ..scope
-        },
-        FenceScope {
-            session: 42,
-            ..scope
-        },
-    ] {
-        assert!(!failures.excluded(changed), "new owner/device can retry");
-    }
-    failures.clear(monitor.session_id);
-    assert!(
-        !failures.excluded(scope),
-        "an explicit keyed capture resets the opt-in"
-    );
-}
-
-#[test]
-fn remembered_fence_failures_are_bounded_and_keep_recent_rejections() {
-    let mut failures = FenceFailures::default();
-    for session in 0..=FenceFailures::LIMIT as u64 {
-        failures.failed(FenceScope {
-            session,
-            registration: 1,
-            driver_pid: 2,
-            adapter: (3, 0),
-        });
-    }
-    assert_eq!(failures.0.len(), FenceFailures::LIMIT);
-    assert_eq!(failures.0[0].session, 1);
-    let latest = *failures.0.last().unwrap();
-    failures.failed(latest);
-    assert_eq!(failures.0.len(), FenceFailures::LIMIT);
-    assert!(failures.excluded(latest));
-}
-
-#[test]
-fn fence_startup_recovery_distinguishes_missing_pixels_from_failed_handoff() {
+fn fence_startup_failure_distinguishes_missing_pixels_from_failed_handoff() {
     let waiting = ring::STATUS_WAITING;
     let idle = Counters::default();
     let acquired = Counters {
         acquired: 1,
         ..idle
     };
-    let check = |elapsed, counters| fence_recovery(waiting, false, elapsed, counters, false, false);
+    let check =
+        |elapsed, counters| fence_failure_reason(waiting, false, elapsed, counters, false, false);
     assert_eq!(
         check(FENCE_HANDOFF_TIMEOUT, idle),
         None,
@@ -338,18 +212,11 @@ fn fence_startup_recovery_distinguishes_missing_pixels_from_failed_handoff() {
     );
     assert_eq!(
         check(FENCE_HANDOFF_TIMEOUT, acquired),
-        Some(FenceRecovery::Keyed {
-            reason: "could not publish acquired frames",
-            remember: true
-        })
+        Some("could not publish acquired frames")
     );
     assert_eq!(
         check(FIRST_FRAME_TIMEOUT, idle),
-        Some(FenceRecovery::Keyed {
-            reason: "did not deliver a frame",
-            remember: false
-        }),
-        "no producer activity alone must not blacklist fences"
+        Some("did not deliver a frame")
     );
     assert_eq!(
         check(
@@ -363,7 +230,7 @@ fn fence_startup_recovery_distinguishes_missing_pixels_from_failed_handoff() {
         "give a newly published frame to the consumer"
     );
     assert_eq!(
-        fence_recovery(
+        fence_failure_reason(
             ring::STATUS_SIZE_MISMATCH,
             false,
             FIRST_FRAME_TIMEOUT,
@@ -377,13 +244,13 @@ fn fence_startup_recovery_distinguishes_missing_pixels_from_failed_handoff() {
 }
 
 #[test]
-fn failed_fence_ordering_and_stalled_queues_reopen_the_capture_device() {
+fn failed_fence_ordering_and_stalled_queues_report_failure() {
     for (ordering_failed, queue_stuck, reason) in [
         (true, false, "lost GPU ordering"),
         (false, true, "compute queue cannot be reused"),
     ] {
         assert_eq!(
-            fence_recovery(
+            fence_failure_reason(
                 ring::STATUS_STREAMING,
                 true,
                 Duration::ZERO,
@@ -391,12 +258,12 @@ fn failed_fence_ordering_and_stalled_queues_reopen_the_capture_device() {
                 ordering_failed,
                 queue_stuck
             ),
-            Some(FenceRecovery::Reopen(reason)),
+            Some(reason),
             "even a healthy driver heartbeat/device cannot make a stuck queue reusable"
         );
     }
-    assert!(matches!(
-        fence_recovery(
+    assert_eq!(
+        fence_failure_reason(
             ring::STATUS_OPEN_FAILED,
             false,
             Duration::ZERO,
@@ -404,10 +271,10 @@ fn failed_fence_ordering_and_stalled_queues_reopen_the_capture_device() {
             false,
             false
         ),
-        Some(FenceRecovery::Keyed { remember: true, .. })
-    ));
-    assert!(matches!(
-        fence_recovery(
+        Some("could not open shared resources")
+    );
+    assert_eq!(
+        fence_failure_reason(
             ring::STATUS_OPEN_FAILED,
             true,
             Duration::ZERO,
@@ -415,8 +282,8 @@ fn failed_fence_ordering_and_stalled_queues_reopen_the_capture_device() {
             false,
             false
         ),
-        Some(FenceRecovery::Reopen(_))
-    ));
+        Some("shared resources stopped opening")
+    );
 }
 
 #[test]

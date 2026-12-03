@@ -8,7 +8,7 @@
  * {@code nightjar_core} via {@link NightjarJni#ensureLibraryLoaded()}.
  *
  * <p>Tiers, form factors, sources, hints and events cross as their stable keys: tiers
- * {@code lens|live|baked|solid} (an upper-case stored name reads too), forms
+ * {@code live|baked|solid} (an upper-case or legacy {@code lens} stored name reads too), forms
  * {@code phone|handheld|tv|desktop}, sources {@code touch|mouse|keyboard|remote|pad}, hints
  * {@code go|more|back}, events {@code focus_tick|confirm|back|toggle|snap_grid|reject|launch_start}.
  */
@@ -24,7 +24,7 @@ public final class NightjarUiPolicyJni {
 
     // glass_probe: tier
     /** Where a device lands; {@code stored} is the probe's kept verdict or null. Returns a tier key. */
-    public static native String tierLand(boolean lens, boolean live, boolean lowRam, boolean powerSave,
+    public static native String tierLand(boolean live, boolean lowRam, boolean powerSave,
                                          boolean thermalSevere, boolean highContrast,
                                          boolean crashGuardTripped, String stored);
     /** One tier down, as a failed probe steps; an unknown key reads as baked. */
@@ -36,19 +36,6 @@ public final class NightjarUiPolicyJni {
     /** Whether a frame was over its share of work and also late; {@code totalNs < 0}: landing unknown. */
     public static native boolean probeSlow(float refreshHz, long workNs, long totalNs);
     public static native int probeSlowFramesToFail(int frames);
-    public static native boolean probeSettled(long elapsedMs);
-    /** {frames, settle ms, the 120 Hz floor's budget in ns}. */
-    public static native long[] probeConstants();
-    /** {p90 budget fraction, late fraction, minimum budget rate in Hz}. */
-    public static native float[] probeFractions();
-
-    // glass_probe: crash guard
-    /** The flag to store: true when arming before the first live frame, false when clearing. */
-    public static native boolean guardInFlight(boolean arm, String fingerprint);
-    /** Whether the stored flag and fingerprint say the last probe on this build never finished. */
-    public static native boolean guardTripped(boolean inFlight, String storedFingerprint, String fingerprint);
-    /** The log line for a tripped guard (never UI text). */
-    public static native String guardWarning();
 
     // viewport_scale
     /**
@@ -61,10 +48,6 @@ public final class NightjarUiPolicyJni {
     // resolution_scale
     /** This screen's steps, flattened {percent, width, height, ...}, largest first. */
     public static native int[] resolutionChoices(int nativeWidth, int nativeHeight);
-    /** {width, height} of {@code percent} of the screen: even, and never under 320x240. */
-    public static native int[] resolutionScaled(int nativeWidth, int nativeHeight, int percent);
-    /** The step a saved size is on this screen, or 0. */
-    public static native int resolutionStepOf(int nativeWidth, int nativeHeight, int width, int height);
 
     // input_glyphs
     /**
@@ -72,19 +55,11 @@ public final class NightjarUiPolicyJni {
      * (touch, mouse). Keys: button, key, enter, escape, remote_ok, remote_hold_ok, remote_back.
      */
     public static native String inputGlyph(String source, int vendorId, String hint, boolean swapFaceButtons);
-    /** {@code xbox}, {@code playstation} or {@code nintendo}. */
-    public static native String inputStyleOfVendor(int vendorId);
-    public static native boolean figtreeCovers(String locale);
 
     // ui_feedback_contract
-    /**
-     * {@code "<haptic>|<sound>"}, an empty side for none (haptics tick|click|press|double|rise); both
-     * empty while a stream is active.
-     */
-    public static native String feedback(String event, boolean streamActive, boolean haptics, boolean sounds);
     public static native long feedbackLimiterCreate();
     public static native void feedbackLimiterDestroy(long handle);
-    /** {@link #feedback} through the limiter at {@code handle}. */
+    /** {@code "<haptic>|<sound>"} through the rate limiter at {@code handle}; both empty during a stream. */
     public static native String feedbackLimited(long handle, String event, boolean streamActive,
                                                   boolean haptics, boolean sounds, long nowMs);
 

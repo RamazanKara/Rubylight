@@ -63,10 +63,6 @@ const DRIVER_LOST: &str = "input_gamepad_driver";
 const QUEUE_LIMIT: usize = 1024;
 /// Moonlight's rumble packet, which synthesized Steam Controller rumble uses.
 const RUMBLE_DATA: u16 = 0x010b;
-/// With `gamepad_feedback_fast_poll`, feedback is polled this often for
-/// FAST_SPAN after a driver had some.
-const FAST_POLL: Duration = Duration::from_millis(2);
-const FAST_SPAN: Duration = Duration::from_millis(250);
 /// How often the `gamepad timings` line is logged while pads are plugged.
 const STATS_EVERY: Duration = Duration::from_secs(5);
 
@@ -194,11 +190,9 @@ impl Pads for Gamepads {
     }
     fn apply(&mut self, event: &Event) -> Result<()> {
         let applied = Gamepads::apply(self, event);
-        self.follow_driver_host();
         self.note(applied)
     }
     fn refresh(&mut self) -> Result<()> {
-        self.check_driver_host();
         let refreshed = Gamepads::refresh(self);
         self.note(refreshed)
     }
@@ -375,7 +369,6 @@ impl GamepadThread {
         let unmapped_grips = policy.unmapped_back_grips();
         let polling = Polling {
             every: POLL,
-            fast: policy.feedback_fast_poll,
             backoff: BACKOFF,
             reopen: REOPEN,
         };
@@ -408,7 +401,6 @@ impl GamepadThread {
             warnings,
             Polling {
                 every: POLL,
-                fast: false,
                 backoff: BACKOFF,
                 reopen: REOPEN,
             },

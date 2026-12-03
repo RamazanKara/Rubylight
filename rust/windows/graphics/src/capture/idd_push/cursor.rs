@@ -20,6 +20,7 @@ use rubylight_vdisplay_proto::cursor::{self, Header, ShapeMeta, ShapeType, State
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
     PAGE_READWRITE, UnmapViewOfFile,
@@ -30,7 +31,7 @@ use windows::core::PCWSTR;
 /// closing capture's `IOCTL_CLEAR_HARDWARE_CURSOR` never disarms a newer capture.
 static NEXT_GENERATION: AtomicU32 = AtomicU32::new(1);
 
-pub(super) fn next_generation() -> u32 {
+pub(crate) fn next_generation() -> u32 {
     loop {
         let current = NEXT_GENERATION.load(Ordering::Relaxed);
         let next = if current == u32::MAX { 1 } else { current + 1 };
@@ -81,8 +82,8 @@ pub(super) const fn should_cache_last_desktop(
 }
 
 /// Shared memory mapping for the cursor header and two ping-pong shape buffers.
-pub(super) struct CursorSection {
-    pub(super) handle: OwnedHandle,
+pub(crate) struct CursorSection {
+    pub(crate) handle: OwnedHandle,
     base: *mut std::ffi::c_void,
 }
 
@@ -94,17 +95,22 @@ unsafe impl Sync for CursorSection {}
 
 impl CursorSection {
     pub(super) fn new() -> Result<Self> {
+        Self::create(None)
+    }
+
+    pub(crate) fn create(sa: Option<&SECURITY_ATTRIBUTES>) -> Result<Self> {
         // SAFETY: unnamed pagefile-backed mapping of `cursor::SECTION_BYTES`, owned by
         // `OwnedHandle` and unmapped once in Drop.
         unsafe {
             let handle = CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
-                None,
+                sa.map(|s| s as *const SECURITY_ATTRIBUTES),
                 PAGE_READWRITE,
                 0,
                 cursor::SECTION_BYTES as u32,
                 PCWSTR::null(),
-            )?;
+            )
+            .context("CreateFileMappingW(VDD hardware cursor)")?;
             let handle = OwnedHandle::from_raw_handle(handle.0);
             let view = MapViewOfFile(
                 HANDLE(handle.as_raw_handle()),
@@ -121,7 +127,7 @@ impl CursorSection {
         }
     }
 
-    pub(super) fn header(&self) -> Header<'_> {
+    pub(crate) fn header(&self) -> Header<'_> {
         // SAFETY: page-aligned mapping of `SECTION_BYTES >= HEADER_BYTES` containing
         // `HEADER_WORDS` aligned `AtomicU64` words.
         let words = unsafe {
@@ -156,7 +162,7 @@ impl CursorSection {
 
     /// Copy the newest committed shape (`header.shape_seq()`) into `dst`, retrying across
     /// concurrent rapid updates by re-reading `header.shape_seq()` on each attempt.
-    pub(super) fn read_latest_shape_into(
+    pub(crate) fn read_latest_shape_into(
         &self,
         already_seen: u64,
         dst: &mut Vec<u8>,
@@ -195,7 +201,7 @@ pub(super) struct CursorSync {
     pub(super) cursor: Option<host_cursor::Cursor>,
 }
 
-fn map_shape_kind(kind: ShapeType) -> RawShapeKind {
+pub(crate) fn map_shape_kind(kind: ShapeType) -> RawShapeKind {
     match kind {
         ShapeType::Alpha => RawShapeKind::Alpha,
         ShapeType::MaskedColor => RawShapeKind::MaskedColor,
@@ -406,79 +412,10 @@ mod tests {
     use butterpollo_config::config::Config;
 
     #[test]
-    fn hardware_cursor_opt_in_requires_capability_and_consumer_setting() {
+    fn hardware_cursor_opt_in_requires_driver_capability() {
         let default_cfg = Config::default();
         assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &default_cfg));
         assert!(!wants_hardware_cursor(0, &default_cfg));
-
-        let client_cursor_only =
-            Config::parse("client_cursor = true\nframe_warp = false\n").unwrap();
-        assert!(wants_hardware_cursor(
-            CAP_HARDWARE_CURSOR,
-            &client_cursor_only
-        ));
-
-        let frame_warp_only = Config::parse("client_cursor = false\nframe_warp = true\n").unwrap();
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &frame_warp_only));
-
-        let focus_centre_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nencoder_focus = centre\n")
-                .unwrap();
-        assert!(wants_hardware_cursor(
-            CAP_HARDWARE_CURSOR,
-            &focus_centre_only
-        ));
-
-        let focus_static_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nencoder_focus = static\n")
-                .unwrap();
-        assert!(!wants_hardware_cursor(
-            CAP_HARDWARE_CURSOR,
-            &focus_static_only
-        ));
-
-        let mut rtx_video_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nrtx_video = true\n").unwrap();
-        // Unoffered (e.g. AMD host or missing component): does not arm.
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
-        // Offered with intensity = 0: does not arm.
-        rtx_video_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
-            butterpollo_media_policy::nvidia_enhance::ALL.to_string(),
-        );
-        rtx_video_only
-            .values
-            .insert("rtx_video_intensity".into(), "0".into());
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
-        // Offered with positive intensity: arms.
-        rtx_video_only
-            .values
-            .insert("rtx_video_intensity".into(), "75".into());
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_video_only));
-
-        let mut rtx_hdr_only =
-            Config::parse("client_cursor = false\nframe_warp = false\nrtx_hdr = true\n").unwrap();
-        rtx_hdr_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
-            butterpollo_media_policy::nvidia_enhance::ALL.to_string(),
-        );
-        // Host rtx_hdr with RTX_HDR offered runs and arms hardware cursor separation.
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
-        // With runtime override marker and RTX_HDR offered: also arms.
-        rtx_hdr_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::marker("rtx_hdr"),
-            "true".into(),
-        );
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
-        // Without RTX_HDR offered: does not arm.
-        rtx_hdr_only.values.insert(
-            butterpollo_media_policy::nvidia_enhance::OFFERED_KEY.into(),
-            butterpollo_media_policy::nvidia_enhance::RTX_VIDEO.to_string(),
-        );
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &rtx_hdr_only));
-
-        let both_off = Config::parse("client_cursor = false\nframe_warp = false\n").unwrap();
-        assert!(!wants_hardware_cursor(CAP_HARDWARE_CURSOR, &both_off));
     }
 
     #[test]

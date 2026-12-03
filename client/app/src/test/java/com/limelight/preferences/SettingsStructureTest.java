@@ -246,9 +246,7 @@ public class SettingsStructureTest {
             assertTrue(keys(video).contains(StreamSettings.SHARP_COLOR_KEY));
             assertNull(open(screen, "display").findPreference("checkbox_yuv444"));
             PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
-            // The decoding switches lead Advanced's main rows; Phone performance hints sits independently below them.
-            assertEquals(Arrays.asList(StreamSettings.LOW_LATENCY_DECODING_KEY,
-                    StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY, "checkbox_phone_performance_hints"),
+            assertEquals(Arrays.asList("checkbox_phone_performance_hints"),
                     keys((PreferenceGroup) advanced.getPreference(0)));
         }
     }
@@ -367,20 +365,6 @@ public class SettingsStructureTest {
     }
 
     @Test
-    public void groupingIncomingVideoPacketsIsOnInConnection() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            StreamSettings screen = controller.get();
-            assertNotNull(resultGroup(search(screen, "Batch incoming video packets"), "checkbox_receive_coalescing"));
-            ((SearchView) screen.findViewById(R.id.settings_search)).setQuery("", false);
-            settle(screen);
-            PreferenceGroup connection = (PreferenceGroup) open(screen, "streaming").getPreferenceScreen()
-                    .findPreference("category_streaming_connection");
-            assertTrue(keys(connection).contains("checkbox_receive_coalescing"));
-            assertTrue(((SwitchPreference) connection.findPreference("checkbox_receive_coalescing")).isChecked());
-        }
-    }
-
-    @Test
     public void usbForwardingIsOffAndShown() {
         shadowOf(RuntimeEnvironment.getApplication().getPackageManager())
                 .setSystemFeature(PackageManager.FEATURE_USB_HOST, true);
@@ -410,143 +394,30 @@ public class SettingsStructureTest {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             // Rows that do not apply are hidden, not greyed (SettingRules), and come back in place.
             PreferenceScreen display = open(controller.get(), "display").getPreferenceScreen();
-            android.preference.ListPreference vrr = (android.preference.ListPreference) display.findPreference("checkbox_vrr");
+            SwitchPreference vrr = (SwitchPreference) display.findPreference("checkbox_vrr");
             assertNotNull(display.findPreference("frame_pacing"));
             assertNotNull(display.findPreference("checkbox_reduce_refresh_rate"));
-            for (String on : new String[] {"on", "fastest"}) {
-                vrr.setValue(on);
-                assertNull(on, display.findPreference("frame_pacing"));
-                assertNull(on, display.findPreference("checkbox_reduce_refresh_rate"));
-                vrr.setValue("off");
-                assertNotNull(on, display.findPreference("frame_pacing"));
-                assertNotNull(on, display.findPreference("checkbox_reduce_refresh_rate"));
-            }
+            vrr.setChecked(true);
+            assertNull(display.findPreference("frame_pacing"));
+            assertNull(display.findPreference("checkbox_reduce_refresh_rate"));
+            vrr.setChecked(false);
+            assertNotNull(display.findPreference("frame_pacing"));
+            assertNotNull(display.findPreference("checkbox_reduce_refresh_rate"));
         }
     }
 
-    /** Variable refresh rate is one row of Off, On and Fastest over checkbox_vrr and checkbox_real_vrr. */
     @Test
-    public void variableRefreshRateIsOneRowOverBothSwitches() {
+    public void variableRefreshRateIsASimpleSwitch() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings.SettingsFragment fragment = open(controller.get(), "display");
             assertNull("no row of its own for Real VRR", fragment.findPreference("checkbox_real_vrr"));
-            android.preference.ListPreference vrr = (android.preference.ListPreference) fragment.findPreference("checkbox_vrr");
+            SwitchPreference vrr = (SwitchPreference) fragment.findPreference("checkbox_vrr");
             assertNotNull(vrr);
-            String[] names = controller.get().getResources().getStringArray(R.array.vrr_choice_names);
-            assertEquals(3, vrr.getEntries().length);
-            assertEquals("off", vrr.getValue());
-            assertEquals(names[0], String.valueOf(vrr.getEntry()));
-            assertTrue("Real VRR keeps its default until a choice writes it", prefs().getBoolean("checkbox_real_vrr", true));
-
-            // Each choice writes exactly its two values; Off leaves Real VRR as it was.
-            vrr.setValue("fastest");
+            assertFalse(vrr.isChecked());
+            vrr.setChecked(true);
             assertTrue(prefs().getBoolean("checkbox_vrr", false));
-            assertFalse(prefs().getBoolean("checkbox_real_vrr", true));
-            vrr.setValue("off");
+            vrr.setChecked(false);
             assertFalse(prefs().getBoolean("checkbox_vrr", true));
-            assertFalse("Off keeps Fastest's Real VRR", prefs().getBoolean("checkbox_real_vrr", true));
-            vrr.setValue("on");
-            assertTrue(prefs().getBoolean("checkbox_vrr", false));
-            assertTrue(prefs().getBoolean("checkbox_real_vrr", false));
-            vrr.setValue("off");
-            assertTrue("Off keeps On's Real VRR", prefs().getBoolean("checkbox_real_vrr", false));
-            assertFalse("no string is stored under the row's key", prefs().getAll().get("checkbox_vrr") instanceof String);
-
-            // The row follows the switches when something else writes them, such as a preset.
-            prefs().edit().putBoolean("checkbox_vrr", true).putBoolean("checkbox_real_vrr", false).commit();
-            assertEquals("fastest", vrr.getValue());
-            assertEquals(names[2], String.valueOf(vrr.getEntry()));
-            prefs().edit().putBoolean("checkbox_real_vrr", true).commit();
-            assertEquals(names[1], String.valueOf(vrr.getEntry()));
-            // The last value the list saw still writes when chosen again after an outside change.
-            vrr.setValue("on");
-            prefs().edit().putBoolean("checkbox_vrr", false).commit();
-            assertEquals("off", vrr.getValue());
-            vrr.setValue("on");
-            assertTrue(prefs().getBoolean("checkbox_vrr", false));
-        }
-    }
-
-    @Test
-    public void lowLatencyDecodingSetsItsPartsAndSaysWhenOneIsOff() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            StreamSettings screen = controller.get();
-            StreamSettings.SettingsFragment advanced = open(screen, "advanced");
-            Preference customize = advanced.findPreference(StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY);
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            SwitchPreference merged = (SwitchPreference) advanced.findPreference(StreamSettings.LOW_LATENCY_DECODING_KEY);
-            assertTrue(merged.isChecked());
-            assertNull(merged.getSummary());
-
-            prefs().edit().putBoolean("checkbox_vendor_low_latency", false).commit();
-            assertFalse(((SwitchPreference) advanced.findPreference("checkbox_vendor_low_latency")).isChecked());
-            assertFalse(merged.isChecked());
-            assertEquals(screen.getString(R.string.settings_low_latency_partial), merged.getSummary().toString());
-
-            assertTrue(merged.getOnPreferenceChangeListener().onPreferenceChange(merged, true));
-            for (String key : PreferenceConfiguration.LOW_LATENCY_DECODING_KEYS) {
-                assertTrue(key, prefs().getBoolean(key, false));
-                assertTrue(key, ((SwitchPreference) advanced.findPreference(key)).isChecked());
-            }
-            assertTrue(merged.isChecked());
-            assertNull(merged.getSummary());
-
-            assertTrue(merged.getOnPreferenceChangeListener().onPreferenceChange(merged, false));
-            for (String key : PreferenceConfiguration.LOW_LATENCY_DECODING_KEYS) {
-                assertFalse(key, prefs().getBoolean(key, true));
-                assertFalse(key, ((SwitchPreference) advanced.findPreference(key)).isChecked());
-            }
-            assertFalse(merged.isChecked());
-            assertNull(merged.getSummary());
-            // Nothing is stored under the merged switch's own key.
-            assertFalse(prefs().contains(StreamSettings.LOW_LATENCY_DECODING_KEY));
-        }
-    }
-
-    @Test
-    public void lowLatencyDecodingSaysPartlyOffOnTheTvWhereAndroidsModeStartsOff() {
-        CodecLowLatencyCorruptionTest.device("AFTNE4E43F", "c2.mtk.hevc.decoder");
-        com.limelight.binding.video.MediaCodecHelper.forgetCodecList();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            StreamSettings screen = controller.get();
-            SwitchPreference master = (SwitchPreference) open(screen, "advanced").findPreference(StreamSettings.LOW_LATENCY_DECODING_KEY);
-            // The vendor keys and hints are still on: neither a plain Off nor On would be true.
-            assertFalse(master.isChecked());
-            assertEquals(screen.getString(R.string.settings_low_latency_partial), master.getSummary().toString());
-
-            // The master switch is how the user forces it back on, and that holds.
-            assertTrue(master.getOnPreferenceChangeListener().onPreferenceChange(master, true));
-            assertTrue(master.isChecked());
-            assertNull(master.getSummary());
-            assertTrue(PreferenceConfiguration.readPreferences(screen).codecLowLatency);
-        } finally {
-            com.limelight.binding.video.MediaCodecHelper.forgetCodecList();
-        }
-    }
-
-    @Test
-    public void hevcOverrideShowsPartialLatencyWithoutBeingClearedByTheMasterSwitch() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            StreamSettings screen = controller.get();
-            StreamSettings.SettingsFragment advanced = open(screen, "advanced");
-            Preference customize = advanced.findPreference(StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY);
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            SwitchPreference master = (SwitchPreference) advanced.findPreference(StreamSettings.LOW_LATENCY_DECODING_KEY);
-            // Off stores the older switch's "disable" choice.
-            android.preference.ListPreference override = (android.preference.ListPreference) advanced.findPreference(
-                    PreferenceConfiguration.HEVC_LOW_LATENCY_MODE_PREF_STRING);
-            override.setValue("on");
-            assertNull(master.getSummary());
-            override.setValue("off");
-            assertEquals(screen.getString(R.string.settings_low_latency_partial), master.getSummary());
-            master.getOnPreferenceChangeListener().onPreferenceChange(master, false);
-            assertNull(master.getSummary());
-            master.getOnPreferenceChangeListener().onPreferenceChange(master, true);
-            assertEquals(screen.getString(R.string.settings_low_latency_partial), master.getSummary());
-            assertEquals("off", override.getValue());
-            assertTrue(prefs().getBoolean(PreferenceConfiguration.DISABLE_HEVC_LOW_LATENCY_PREF_STRING, false));
-            override.setValue("auto");
-            assertNull(master.getSummary());
         }
     }
 
@@ -578,15 +449,13 @@ public class SettingsStructureTest {
     @Config(sdk = 30, shadows = {com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class,
             com.limelight.binding.video.GpuDriverStoreTest.MaliOnlyGpu.class},
             instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.video"})
-    public void maliDeviceShowsCustomGpuDriverButKeepsAdrenoMaxClocksHidden() {
+    public void maliDeviceShowsCustomGpuDriver() {
         org.robolectric.shadows.ShadowBuild.setSupportedAbis(new String[] {"arm64-v8a"});
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             StreamSettings screen = controller.get();
             PreferenceScreen advanced = open(screen, "advanced").getPreferenceScreen();
             assertNotNull("Custom GPU driver row must show on arm64 Mali devices",
                     advanced.findPreference("gpu_driver"));
-            assertNull("Adreno KGSL max clocks must stay hidden on Mali devices",
-                    advanced.findPreference(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING));
         }
     }
 

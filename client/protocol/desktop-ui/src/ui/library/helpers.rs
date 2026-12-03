@@ -3,7 +3,7 @@
 use super::*;
 
 /// The games of `pool` under `filter` whose title holds the lowercase `words`, in `sort`'s order.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(super) fn matching<'a>(pool: &'a [console::Entry], filter: &console::LibraryFilter, words: &str, sort: console::Sort, played: console::Played<'_>) -> Vec<&'a console::Entry> {
     let mut shown = console::filtered(pool, filter, sort, played);
     if !words.is_empty() {
@@ -22,7 +22,7 @@ pub(in crate::ui) fn entry_index_in(pool: &[console::Entry], entry: &console::En
 }
 
 /// A library entry as a facts lookup takes it, with the key its facts are kept under.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(in crate::ui) fn entry_game(entry: &console::Entry) -> (String, nightjar_policy::game_info::job::Game) {
     let steam = nightjar_policy::game_info::names::steam_id(entry.key.strip_prefix("game:"));
     let game = nightjar_policy::game_info::job::Game { name: entry.title.clone(), steam };

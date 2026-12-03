@@ -99,11 +99,12 @@ fn slice_delivery_on_a_d3d12_session_names_the_conversion_not_the_driver() -> Re
     tracing::subscriber::with_default(subscriber, || -> Result<()> {
         reset();
         state(|d| d.no_subframe = true);
-        let encoder = d3d12_session(
-            &Negotiated::default(),
-            ApiVersion(13, 0),
-            "video_slice_delivery = 2\n",
-        )?;
+        let uhd = Negotiated {
+            width: 3840,
+            height: 2160,
+            ..Default::default()
+        };
+        let encoder = d3d12_session(&uhd, ApiVersion(13, 0), "")?;
         assert!(!encoder.subframe);
         drop(encoder);
         assert_clean();
@@ -170,13 +171,11 @@ fn a_d3d12_session_needs_api_12_and_has_no_slices_or_weighted_prediction() -> Re
     reset();
     let hevc = Negotiated {
         codec: 1,
+        width: 3840,
+        height: 2160,
         ..Default::default()
     };
-    let encoder = d3d12_session(
-        &hevc,
-        ApiVersion(13, 0),
-        "video_slice_delivery = 2\nnvenc_weighted_prediction = true\n",
-    )?;
+    let encoder = d3d12_session(&hevc, ApiVersion(13, 0), "")?;
     assert!(!encoder.subframe);
     let (parameters, _) = initialized();
     assert_eq!(parameters.enableWeightedPrediction(), 0);

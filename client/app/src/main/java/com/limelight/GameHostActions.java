@@ -404,7 +404,7 @@ final class GameHostActions {
     }
 
     // The host web UI's address for this stream: the address and HTTPS port the stream connected to.
-    okhttp3.HttpUrl hostWebUiUrl() {
+    String hostWebUiUrl() {
         ComputerDetails details = game.conn.getHostDetails();
         String address = game.getIntent().getStringExtra(Game.EXTRA_HOST);
         if (details == null || address == null) return null;
@@ -418,15 +418,15 @@ final class GameHostActions {
     }
 
     void showHostWebUi() {
-        okhttp3.HttpUrl url = hostWebUiUrl();
+        String url = hostWebUiUrl();
         if (url == null) return;
         AlertDialog dialog = new NavigationDialogBuilder(game).setTitle(R.string.host_administration_menu)
-                .setMessage(game.getString(R.string.host_administration_help, url.toString()) + "\n\n" +
+                .setMessage(game.getString(R.string.host_administration_help, url) + "\n\n" +
                         game.getString(R.string.stream_web_ui_leaves))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.host_administration_open, (prompt, which) -> game.streamMenuAction = () -> {
                     try {
-                        game.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url.toString())));
+                        game.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
                     } catch (android.content.ActivityNotFoundException | SecurityException e) {
                         game.messages.alert(R.string.host_administration_no_browser, Toast.LENGTH_LONG);
                     }

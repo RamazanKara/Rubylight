@@ -73,28 +73,6 @@ pub use types::{
     DESTINATIONS, GUIDES,
 };
 
-/// A PC in `Dialog::KeptSettings`: its name, whether it has settings of its own, and for how
-/// many games. Put into words as it is drawn, in the language chosen by then.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptPc {
-    pub name: String,
-    pub own: bool,
-    pub games: usize,
-}
-
-impl KeptPc {
-    pub fn line(&self) -> String {
-        let mut kept = Vec::new();
-        if self.own { kept.push(tr("PC settings").to_string()); }
-        match self.games {
-            0 => {}
-            1 => kept.push(tr("1 game").to_string()),
-            n => kept.push(trf("{} games", &[&n])),
-        }
-        format!("{}: {}", self.name, kept.join(", "))
-    }
-}
-
 pub struct Launcher {
     pub screen: Screen,
     pub dialog: Dialog,

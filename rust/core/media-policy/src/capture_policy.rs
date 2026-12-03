@@ -68,7 +68,7 @@ pub enum InFront {
 
 /// The Capture method values that name a backend, and are therefore the user's
 /// own choice: every other value, unset or unrecognised, is Automatic.
-const EXPLICIT_METHODS: [&str; 6] = ["wgc", "wgcc", "ddx", "dxgi", "idd-push", "amd"];
+const EXPLICIT_METHODS: [&str; 5] = ["wgc", "ddx", "dxgi", "idd-push", "amd"];
 
 /// Whether the Capture method setting lets the host choose the backend: Automatic, which
 /// an unset or unrecognised value stands in for (as the frame limiter resolves them). An
@@ -152,11 +152,6 @@ pub struct Freshness {
     /// at most `FOCUS_ANIMATING` after the one before (`FOCUS_SUSTAINED`).
     focus_run: Option<u64>,
     extends: bool,
-    /// The latest publication repeated the previous picture (`capture = wgcc`):
-    /// the next capture starts a picture of its own even less than
-    /// `PICTURE_GAP` after it, since a real game frame can land that soon
-    /// after a repeat and must not be absorbed into it.
-    repeated: bool,
 }
 impl Freshness {
     /// A capture this soon after the previous one belongs to the same picture.
@@ -331,12 +326,6 @@ impl Freshness {
     pub fn observe_focus(&mut self, captured: u64, delay: u64, focus: Option<bool>) {
         let same_timestamp = self.last == Some(captured);
         let mut same_picture = self.record(captured, delay);
-        // A real capture after a repeat is a new picture of the game, however
-        // soon it comes: a game frame can land within 2 ms of a repeat.
-        let was_repeated = std::mem::take(&mut self.repeated);
-        if was_repeated {
-            same_picture = false;
-        }
         self.extends = false;
         let animating = match (
             self.focus_at,
@@ -382,8 +371,7 @@ impl Freshness {
         }
         let new_picture = !self.extends
             && !same_timestamp
-            && (was_repeated
-                || !same_picture
+            && (!same_picture
                 || self
                     .source_picture
                     .is_none_or(|at| captured.saturating_sub(at) >= Self::PICTURE_GAP));
@@ -392,23 +380,6 @@ impl Freshness {
             self.source_picture = Some(captured);
         }
         self.published(captured, same_picture);
-    }
-    /// Observe a picture a constant-rate capture published again at the
-    /// stream period with nothing new composed (`capture = wgcc`): a picture
-    /// of its own, so a consumer paces it like a game frame instead of
-    /// re-encoding a still one at the still-picture rate. The focus history
-    /// is dropped: the publication cadence is the capture's now, not the
-    /// game's.
-    pub fn observe_repeat(&mut self, captured: u64, delay: u64) {
-        self.record(captured, delay);
-        self.extends = false;
-        self.new_source_picture = false;
-        self.focus_at = None;
-        self.focus_start = None;
-        self.focus_interval = None;
-        self.focus_run = None;
-        self.repeated = true;
-        self.published(captured, false);
     }
     /// Record the interval since the previous publication, and whether the
     /// capture belongs to the previous picture. Clears all history after a
@@ -511,26 +482,6 @@ impl Intervals {
         sorted[self.count / 2]
     }
 }
-/// Publication pacing for constant-rate capture (`capture = wgcc`): one
-/// picture per stream slot, the last one published again when nothing new was
-/// composed, and every publication stamped when it happens so a consumer
-/// paces it like a game frame instead of repeating a still picture itself.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ConstantRate {
-    last: Option<Instant>,
-}
-
-/// What a constant-rate capture does with the newest picture it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Publish {
-    /// A new composition is ready: publish it now.
-    Fresh,
-    /// Nothing new by the slot: publish the last picture again now.
-    Repeat,
-    /// Nothing to publish before `at`.
-    Wait(Instant),
-}
-
 /// Where the slot that was due at `due` counts from when it was filled at
 /// `now`: `due` itself while the fill was less than a period late (the next
 /// slot stays on the grid), `now` otherwise, or when filled before `due`.
@@ -539,50 +490,6 @@ pub fn grid_next(due: Instant, now: Instant, period: Duration) -> Instant {
         due
     } else {
         now
-    }
-}
-
-impl ConstantRate {
-    /// The next slot: one period after the last publication. `None` before the
-    /// first picture, so nothing is repeated that was never captured.
-    pub fn due(&self, period: Duration) -> Option<Instant> {
-        self.last.map(|last| last + period)
-    }
-
-    /// A picture was published at `at`; the next slot is one period after it.
-    /// A publisher that ran late resumes with one picture, never a burst of
-    /// the slots it missed.
-    pub fn published(&mut self, at: Instant) {
-        self.last = Some(at);
-    }
-
-    /// A repeat was published at `now`. The next slot follows the grid of the
-    /// slot it filled, so the loop's wake-up latency does not add up to a
-    /// slower stream; a repeat a period or more late (a stall) starts the grid
-    /// over at `now`, still one picture and never a burst.
-    pub fn repeated(&mut self, now: Instant, period: Duration) {
-        self.last = Some(match self.due(period) {
-            Some(due) => grid_next(due, now, period),
-            None => now,
-        });
-    }
-
-    /// What to do with a picture at `now`. A new composition is never held
-    /// back: holding it would add up to a period of delay to every frame of a
-    /// slow game. A repeat only fills a slot the last publication has already
-    /// left empty, so the publications never exceed one per period on a still
-    /// source. `None` before the first publication, when there is no picture
-    /// to repeat and no slot to fill.
-    pub fn decide(&self, now: Instant, period: Duration, fresh: bool) -> Option<Publish> {
-        if fresh {
-            return Some(Publish::Fresh);
-        }
-        let due = self.due(period)?;
-        Some(if now >= due {
-            Publish::Repeat
-        } else {
-            Publish::Wait(due)
-        })
     }
 }
 
@@ -653,19 +560,10 @@ pub fn merge_focus(earlier: Option<bool>, later: Option<bool>) -> Option<bool> {
         _ => None,
     }
 }
-/// Whether `idd-push` should opt into `rubylight-vdisplay` hardware cursor separation
-/// for `config`. Arms whenever any cursor-aware consumer (`client_cursor`, `frame_warp`,
-/// `encoder_focus = centre`, or an offered and enabled NVIDIA image enhancement) can use
-/// the separated pointer; otherwise DWM keeps compositing the OS cursor into the swap
-/// chain untouched.
-pub fn idd_hardware_cursor(config: &butterpollo_config::config::Config) -> bool {
-    let focus_uses_cursor =
-        crate::encoder_focus::Requested::parse(config.get("encoder_focus", "off"))
-            == Ok(crate::encoder_focus::Requested::Centre);
-    config.client_cursor()
-        || config.frame_warp()
-        || focus_uses_cursor
-        || crate::nvidia_enhance::any_runs(config)
+/// Whether `idd-push` should opt into `rubylight-vdisplay` hardware cursor separation.
+/// Always armed because cursor-aware features such as Frame Warp are always enabled.
+pub fn idd_hardware_cursor(_config: &butterpollo_config::config::Config) -> bool {
+    true
 }
 #[cfg(test)]
 mod tests;

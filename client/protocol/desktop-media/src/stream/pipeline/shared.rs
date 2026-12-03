@@ -35,13 +35,6 @@ pub struct Decoded {
     /// When its first block was decoded, before the frame completed (session clock, µs); 0
     /// unless `early` is 1.
     pub first_block_us: u64,
-    /// How the beam race went (all zero unless it is on): the timing CSV's slice columns.
-    pub race: super::super::pyrowave::RaceReport,
-    /// The slices decoded for the frame, in order, each ready once its fence value is signalled
-    /// (empty unless the beam race is on). The last runs to the end of the picture.
-    pub bands: Vec<super::super::pyrowave::BandReady>,
-    /// The sequence number the frame's slices came with (`SliceReady::seq`), 0 when it had none.
-    pub race_seq: u64,
     /// The part of the picture that is the stream, without an encoder's alignment padding, as
     /// `Streaming::pump` works it out when the picture arrives; None for the whole picture.
     pub visible: Option<(i32, i32)>,
@@ -117,11 +110,6 @@ pub struct Counters {
     pub early_frames: AtomicU64,
     pub early_fallbacks: AtomicU64,
     pub early_us_total: AtomicU64,
-    /// Beam race: frames that were decoded in slices while they arrived, frames that were not
-    /// in row order (decoded whole), and the slice decodes made.
-    pub race_frames: AtomicU64,
-    pub race_unordered: AtomicU64,
-    pub race_slices: AtomicU64,
     pub audio_dropped: AtomicU64,
     /// Audio waiting in SDL's stream at the last packet, in microseconds.
     pub audio_queued_us: AtomicU64,
@@ -143,16 +131,11 @@ impl Counters {
     }
 }
 
-/// Slices waiting for the raced presenter at most (a frame has a handful).
-const MAX_SLICES_QUEUED: usize = 64;
-
 pub struct Shared {
     pub fps_millihz: AtomicU32,
     pub decode_window: Mutex<DecodeWindow>,
     pub host_client: Mutex<Option<Arc<nightjar_core::http::HostClient>>>,
     pub frames: Mutex<VecDeque<Decoded>>,
-    /// Slices of frames still arriving, for the raced presenter (beam race only), oldest first.
-    pub slices: Mutex<VecDeque<super::super::pyrowave::SliceReady>>,
     /// The pacer's queue (`Pacer::with_backlog`), reachable from the decoder thread for `evict_oldest`.
     pub pacer_backlog: Arc<Mutex<VecDeque<super::super::present::Pending>>>,
     pub notices: Mutex<Vec<Notice>>,
@@ -214,7 +197,6 @@ impl Shared {
             decode_window: Mutex::new(DecodeWindow::default()),
             host_client: Mutex::new(None),
             frames: Mutex::new(VecDeque::new()),
-            slices: Mutex::new(VecDeque::new()),
             pacer_backlog: Default::default(),
             notices: Mutex::new(Vec::new()),
             last_failure: Mutex::new(None),
@@ -264,25 +246,6 @@ impl Shared {
                 }
                 2
             }
-        }
-    }
-
-    /// Counts a frame's beam race (see `RaceReport`); a frame that arrived out of row order says
-    /// so once on stderr and always in the counters and the CSV.
-    pub(super) fn count_race(&self, race: &super::super::pyrowave::RaceReport) {
-        use super::super::pyrowave::RaceReport;
-        match race.ordered {
-            RaceReport::ORDERED => {
-                self.counters.race_frames.fetch_add(1, Ordering::Relaxed);
-                self.counters.race_slices.fetch_add(u64::from(race.slices), Ordering::Relaxed);
-            }
-            RaceReport::UNORDERED => {
-                let first = self.counters.race_unordered.fetch_add(1, Ordering::Relaxed) == 0;
-                if first {
-                    eprintln!("nightjar: beam race: a frame did not arrive in row order, so it decoded whole (counted, not repeated)");
-                }
-            }
-            _ => {}
         }
     }
 
@@ -369,17 +332,6 @@ impl Shared {
         if was_empty {
             self.wake();
         }
-    }
-
-    /// Hands slices that finished decoding to the presenter and wakes it. The queue is bounded: a
-    /// presenter that does not keep up loses the oldest, which it would have dropped as stale.
-    pub(super) fn push_slices(&self, slices: Vec<super::super::pyrowave::SliceReady>) {
-        if slices.is_empty() { return; }
-        let mut queue = lock(&self.slices);
-        queue.extend(slices);
-        while queue.len() > MAX_SLICES_QUEUED { queue.pop_front(); }
-        drop(queue);
-        self.wake();
     }
 }
 

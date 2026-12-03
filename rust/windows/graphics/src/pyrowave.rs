@@ -117,7 +117,7 @@ impl Encoder {
         tuning: &butterpollo_config::config::Config,
         warnings: Arc<dyn WarningSink>,
     ) -> Result<Self> {
-        Self::new_inner(config, d3d, None, tuning, warnings)
+        Self::new_inner(config, d3d, None, tuning, warnings, true)
     }
     /// Creates a PyroWave encoder for a stream whose first captured picture
     /// `image` is already available, pre-creating its conversion slots and
@@ -127,6 +127,7 @@ impl Encoder {
         image: &GpuImage,
         tuning: &butterpollo_config::config::Config,
         warnings: Arc<dyn WarningSink>,
+        allow_compute: bool,
     ) -> Result<Self> {
         Self::new_inner(
             config,
@@ -134,6 +135,7 @@ impl Encoder {
             Some((image.width, image.height, image.pixel)),
             tuning,
             warnings,
+            allow_compute,
         )
     }
     fn new_inner(
@@ -142,6 +144,7 @@ impl Encoder {
         source: Option<(u32, u32, Pixel)>,
         tuning: &butterpollo_config::config::Config,
         warnings: Arc<dyn WarningSink>,
+        allow_compute: bool,
     ) -> Result<Self> {
         let api = Api::load()?;
         // SAFETY: `d3d.device` is a live D3D11 device; GetAdapter and GetDesc only read it.
@@ -153,7 +156,7 @@ impl Encoder {
         let critical_fec_percentage = tuning.pyrowave_fec_percentage().clamp(0, 255) as u32;
         let critical_fec = config.pyrowave_records && critical_fec_percentage > 0;
         let depth = 1;
-        let compute = if crate::compute::enabled(tuning) {
+        let compute = if allow_compute {
             match crate::compute::Compute::for_device(&d3d.device).and_then(|compute| {
                 crate::compute::Converter::new_planar(
                     compute,

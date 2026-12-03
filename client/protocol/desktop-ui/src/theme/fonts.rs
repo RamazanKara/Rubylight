@@ -1,6 +1,6 @@
 //! Figtree font definitions and asynchronous per-language system fallback font loading.
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{FontData, FontDefinitions, FontFamily, FontId};
 
@@ -198,7 +198,7 @@ impl Drop for Loading {
 /// `lang`'s system faces when they are loaded; else starts loading them and returns None.
 /// Returns empty defaults immediately when no OS font loader is registered (for headless UI tests).
 pub(super) fn loaded(ctx: &egui::Context, lang: Lang) -> Option<SystemFonts> {
-    loaded_with(ctx, lang, FONT_LOADER.get().copied())
+    loaded_with(ctx, lang, crate::platform_hooks::hooks().font_loader)
 }
 
 pub(super) fn loaded_with(
@@ -256,13 +256,6 @@ pub struct SystemFonts {
 pub type FontLoaderFn = fn(Lang) -> SystemFonts;
 pub type FontValidateFn = fn(&FontData) -> bool;
 
-static FONT_LOADER: OnceLock<(FontLoaderFn, FontValidateFn)> = OnceLock::new();
-
-/// Registers the OS/skrifa font loader and validator implemented in `nightjar-desktop::font_loader`.
-pub fn register_font_loader(loader: FontLoaderFn, validate: FontValidateFn) {
-    let _ = FONT_LOADER.set((loader, validate));
-}
-
 /// Whether `lang` needs a system fallback face (ahead of Figtree = true, behind = false, none = None).
 pub fn fallback_ahead(lang: Lang) -> Option<bool> {
     match lang {
@@ -292,7 +285,9 @@ pub fn definitions_with_extras(system: SystemFonts, extras: &[SystemFonts]) -> F
     // Drop unparseable font faces if a validator is registered (`font_loader` checks via `skrifa`).
     let usable = |data: Option<FontData>| {
         data.filter(|data| {
-            let ok = FONT_LOADER.get().is_none_or(|(_, validate)| validate(data));
+            let ok = crate::platform_hooks::hooks()
+                .font_loader
+                .is_none_or(|(_, validate)| validate(data));
             if !ok {
                 eprintln!("nightjar: a system font (face {}) cannot be read; drawing without it", data.index);
             }

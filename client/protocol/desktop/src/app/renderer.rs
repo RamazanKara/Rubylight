@@ -251,7 +251,7 @@ impl App {
     /// the device is still in use, as before.
     #[cfg(target_os = "linux")]
     fn back_to_planes(&mut self, settings: &config::Settings) {
-        let kms_auto_planes = kms::active() && kms::renderer_for(self.renderer_state.choice, settings.video_planes) == Some(false);
+        let kms_auto_planes = kms::active() && kms::renderer_for(self.renderer_state.choice, true) == Some(false);
         if !kms_auto_planes || sdl::renderer_name(self.renderer) != "gpu" {
             return;
         }
@@ -279,7 +279,7 @@ impl App {
         {
             return;
         }
-        let shaders = settings.codec.is_pyrowave() || settings.experimental_packed_444
+        let shaders = settings.codec.is_pyrowave()
             || settings.prefer_yuv444 || settings.upscaling.is_shader() || settings.upscaling == config::Upscaling::Ai
             || (settings.decoder == DecoderPreference::Software && (settings.hdr || settings.sdr_10bit))
             || (settings.hdr && stream::hlg_requested());
@@ -357,7 +357,7 @@ impl App {
             return;
         }
         self.hdr_leave_retry = None;
-        let gpu = kms::renderer_for(self.renderer_state.choice, self.launcher.settings.video_planes) != Some(false);
+        let gpu = kms::renderer_for(self.renderer_state.choice, true) != Some(false);
         let vulkan_video = gpu && self.renderer_state.vulkan_video;
         match self.rebuild_renderer(gpu, false, false, vulkan_video, "the launcher in SDR") {
             Ok(()) => {}

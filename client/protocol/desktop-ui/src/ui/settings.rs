@@ -59,10 +59,10 @@ pub(super) fn debug_listed(s: &Settings, layer: Option<&Overrides>) -> bool {
 pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     &[&["simple_smoothness"], &["simple_picture"], &["simple_hdr"]],
     &[&["width", "height", "native_scale"], &["fps"], &["bitrate_kbps"], &["hdr"], &["lower_bitrate"], &["codec"], &["hdr_format"],
-        &["prefer_yuv444", "experimental_packed_444"], &["sdr_10bit"], &["frame_warp"], &["adaptive_quality"], &["quality_min_short_edge"], &["quality_min_fps"],
+        &["prefer_yuv444"], &["sdr_10bit"], &["frame_warp"], &["adaptive_quality"], &["quality_min_short_edge"], &["quality_min_fps"],
         &["hdr_desktop_brightness"], &["rtx_hdr"], &["rtx_video"]],
-    &[&["window_mode"], &["video_scaling"], &["vrr", "present_at_host_times", "vrr_tear_free"], &["vrr_wait"],
-        &["frame_pacing", "drop_late_frames", "host_frame_times"], &["vsync", "fractional_vsync"],
+    &[&["window_mode"], &["video_scaling"], &["vrr"],
+        &["frame_pacing"], &["vsync", "fractional_vsync"],
         &["upscaling"], &["upscale_sharpness"], &["align_video_top"], &["full_range"],
         &["host_display", "virtual_display"], &["virtual_display_scale"], &["virtual_display_dpi"]],
     // Controller, the controller editor: its main rows, then Controllers, Stream menu and USB.
@@ -79,16 +79,14 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
     &[&["audio"], &["play_audio_on_host"], &["microphone"], &["mic_input_device"], &["mic_echo_cancel"], &["mic_noise_suppression"], &["mic_auto_gain"], &["mic_gain"],
         &["audio_output_device"], &["mute_audio"], &["audio_passthrough"]],
     &[&["overlay", "overlay_mode"], &["overlay_position"], &["auto_reconnect"],
-        &["client_roaming", "roaming_metered"], &["network_grace_ms"], &["receive_coalescing"], &["jumbo_frames"], &["internet_play"], &["hide_connection_warnings"],
+        &["client_roaming", "roaming_metered"], &["network_grace_ms"], &["jumbo_frames"], &["internet_play"], &["hide_connection_warnings"],
         &["compact_overlay_device_info"], &["dual_screen"], &["second_screen_width", "second_screen_height"], &["input_only_any_host"], &["wake_relay"]],
     &[&["theme"], &["language"], &["open_on_start", "console_home"], &["quick_resume"], &["check_updates"], &["windowed_launcher"], &["home_card_size"],
         &["show_debug_settings"], &["ui_zoom"], &["high_contrast"], &["reduce_motion"]],
-    &[&["graphics_card"], &["renderer"], &["display_output"], &["video_planes"], &["high_performance_gpu_power"], &["sops"], &["decode_queue_frames"]],
-    &[&["error_correction"], &["tell_host_wireless", "tell_host_link_speed"],
-        &["network_priority"], &["unbatched_input"],
+    &[&["graphics_card"], &["renderer"], &["display_output"]],
+    &[&["error_correction"],
         &["pyrowave_decoder"],
-        &["decoder"], &["vulkan_video_first"], &["vulkan_rfi"], &["videotoolbox_rfi"], &["cursor_shapes"],
-        &["post_stream_decode_time"]],
+        &["decoder"], &["cursor_shapes"]],
 ];
 
 /// The Resolution menu after Native: Android's 16:9 sizes with common PC and laptop ones, then
@@ -143,18 +141,15 @@ pub(crate) use view::{
 pub(super) use choices::{
     apply_preset, codec_name, display_choice, display_choice_name, display_scale_gate,
     display_scale_name, enhancement_name, error_correction_name, fractional_vsync_applies,
-    fractional_vsync_display_reason, frame_pacing_choice, frame_pacing_choice_name,
-    hdr_format_name, host_display_name, preset_current, preset_label, preset_section, preset_value,
-    reset_to_defaults, set_frame_pacing_choice, set_vrr_choice, sharp_color, video_driver,
-    vrr_choice, FramePacingChoice, Preview, VrrChoice,
+    fractional_vsync_display_reason, hdr_format_name, host_display_name, preset_current,
+    preset_label, preset_section, preset_value, reset_to_defaults, sharp_color, video_driver,
+    Preview,
 };
 use super::settings_previews::{self, Mark, Picture};
-#[cfg(test)]
-pub(super) use choices::{vrr_choice_where, vrr_tear_free_applies};
 pub(super) use rows::{
-    decode_queue_choice, network_test_pc, set_start_screen, set_vibration_choice,
+    network_test_pc, set_start_screen, set_vibration_choice,
     set_vsync_choice, start_screen, test_pcs, value_text, vibration_choice, vibration_name,
-    vsync_choice, vsync_name, Rows, DECODE_QUEUE_CHOICES, VIBRATION_CHOICES, VSYNC_CHOICES,
+    vsync_choice, vsync_name, Rows, VIBRATION_CHOICES, VSYNC_CHOICES,
 };
 #[cfg(test)]
 pub(super) use rows::{
@@ -167,10 +162,10 @@ use choices::{
     back_button_name, controllers_name, decoder_name, enhancement_choice, lower_bitrate_name,
     mouse_name, no_results, picked_keys, preset_key, roaming_name, scrolling_name,
     sharp_color_name, short_edge_name, system_keys_name, unused_with, video_position_name,
-    vrr_choice_name, window_name,
+    window_name,
 };
 use rows::{
-    audio_name, decode_queue_name, drawable_language_name, guide_hold_name, menu_combo_name,
+    audio_name, drawable_language_name, guide_hold_name, menu_combo_name,
     mobile_bitrate_name, network_grace_name, offline, reduce_motion_name,
     start_screen_name, stream_menu_button, test_pc_choice,
 };
@@ -279,7 +274,7 @@ impl Launcher {
         let debug = self.settings_view.section == en("Debug") || self.settings_view.searching()
             || debug_listed(&self.settings, layered.then_some(&self.edit_overrides));
         let sections: Vec<&'static str> = SETTINGS_SECTIONS.into_iter()
-            .filter(|s| !(layered && (*s == "App" || *s == "Recommended")) && (debug || *s != en("Debug")))
+            .filter(|s| !(layered && (*s == "App" || *s == "Recommended" || *s == "Advanced")) && (debug || *s != en("Debug")))
             .filter(|s| !(self.tv && tv::hides_section(s)))
             .collect();
         // The main settings keep their own section: a PC's, game's or profile's settings, which share
@@ -780,7 +775,7 @@ impl Launcher {
             commands.push(Command::SaveSettings);
         }
         // Switching it is how to ask a PC again that refused it before.
-        if sharp_color(s) != sharp_color(&before) || s.experimental_packed_444 != before.experimental_packed_444 {
+        if sharp_color(s) != sharp_color(&before) {
             commands.push(Command::AskFullChromaAgain);
         }
         if mobile_limit != self.profiles.mobile_limit_kbps {

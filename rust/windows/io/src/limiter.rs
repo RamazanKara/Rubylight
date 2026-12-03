@@ -350,20 +350,14 @@ fn unconfirmed_message(keys: &[String]) -> String {
 fn missing_provider_is_a_fault(explicit: bool, provider: Provider, error: &str) -> bool {
     provider != Provider::None && (explicit || provider == Provider::Rtss || !error.is_empty())
 }
-/// Whether the configured limiter can apply a cap now: RTSS is installed for `auto` and `rtss`,
-/// and `frame_limiter_provider = none` is no limiter at all.
+/// Whether the configured limiter can apply a cap now: RTSS is installed.
 pub fn provider_usable(config: &Config) -> bool {
-    Provider::parse(config.get("frame_limiter_provider", "auto")) != Provider::None
-        && rtss::available(&rtss::root(config))
+    rtss::available(&rtss::root(config))
 }
 /// Says once per host run, not once per launch, that a virtual display's automatic cap needs
 /// RTSS. The host keeps that cap off instead ([`Policy::with_provider_available`]); a cap the
-/// user asked for still says on every stream that it was not applied. A provider turned off on
-/// purpose (`none`) says nothing.
-pub fn warn_automatic_cap_needs_rtss_once(config: &Config) {
-    if Provider::parse(config.get("frame_limiter_provider", "auto")) == Provider::None {
-        return;
-    }
+/// user asked for still says on every stream that it was not applied.
+pub fn warn_automatic_cap_needs_rtss_once(_config: &Config) {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         tracing::warn!(
@@ -866,7 +860,7 @@ pub fn status(config: &Config) -> Json {
     };
     let available = rtss::available(&root);
     json!({"status":true,"enabled":config.boolean("frame_limiter_enable",false),
-        "configured_provider":Provider::parse(config.get("frame_limiter_provider","auto")).name(),
+        "configured_provider":"auto",
         "active_provider":if active.is_empty(){"none"}else{&active},
         "rtss_available":available,"configured_path":configured,"path_configured":!configured.is_empty(),
         "resolved_path":root,"path_exists":root.is_dir(),"hooks_found":available,

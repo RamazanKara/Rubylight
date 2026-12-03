@@ -12,8 +12,8 @@ mod control_center;
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
-use jni::sys::{jboolean, jfloat, jfloatArray, jint, jintArray, jlong, jlongArray, jstring};
-use nightjar_policy::glass_probe::{self, Device, GUARD_WARNING, Guard, Probe, Tier};
+use jni::sys::{jboolean, jfloat, jfloatArray, jint, jintArray, jlong, jstring};
+use nightjar_policy::glass_probe::{self, Device, Probe, Tier};
 use nightjar_policy::input_glyphs::{self, Glyph, Hint, Source, Style};
 use nightjar_policy::resolution_scale;
 use nightjar_policy::ui_feedback_contract::{self, Event, Feedback, Gate, Haptic, Limiter, Sound};
@@ -42,44 +42,6 @@ pub fn probe_slow(refresh_hz: f32, work_ns: i64, total_ns: i64) -> bool {
     let probe = Probe::new(Tier::Live, refresh_hz).expect("live is probed");
     let total = u64::try_from(total_ns).ok();
     probe.slow(u64::try_from(work_ns).unwrap_or(0), total)
-}
-
-/// The probe's constants: frames, settle time in ms, and the floor rate's budget in ns.
-pub fn probe_constants() -> [i64; 3] {
-    [
-        i64::from(glass_probe::PROBE_FRAMES),
-        glass_probe::SETTLE_MS as i64,
-        glass_probe::budget_ns(glass_probe::MIN_BUDGET_HZ) as i64,
-    ]
-}
-
-/// The probe's fractions: the p90's share of the budget, how late a slow frame lands, and the
-/// rate the budget floors at.
-pub fn probe_fractions() -> [f32; 3] {
-    [
-        glass_probe::P90_BUDGET_FRACTION,
-        glass_probe::LATE_FRACTION,
-        glass_probe::MIN_BUDGET_HZ,
-    ]
-}
-
-/// What the guard commits: `arm` before the first live frame, otherwise its clear.
-pub fn guard_in_flight(arm: bool, fingerprint: &str) -> bool {
-    if arm {
-        Guard::arm(fingerprint)
-    } else {
-        Guard::clear(fingerprint)
-    }
-    .in_flight
-}
-
-/// Whether the stored guard says the last probe on this build never finished.
-pub fn guard_tripped(in_flight: bool, stored: &str, fingerprint: &str) -> bool {
-    Guard {
-        in_flight,
-        fingerprint: stored.to_owned(),
-    }
-    .tripped(fingerprint)
 }
 
 // --- Interface size (viewport_scale) ---
@@ -131,25 +93,7 @@ pub fn resolution_choices(width: u32, height: u32) -> Vec<i32> {
         .collect()
 }
 
-pub fn resolution_scaled(width: u32, height: u32, pct: u32) -> [i32; 2] {
-    let (w, h) = resolution_scale::scaled(width, height, pct);
-    [w as i32, h as i32]
-}
-
-/// The step a saved size is on this screen, or 0.
-pub fn resolution_step_of(native_w: u32, native_h: u32, w: u32, h: u32) -> i32 {
-    resolution_scale::step_of(native_w, native_h, w, h).map_or(0, |pct| pct as i32)
-}
-
 // --- Hints (input_glyphs) ---
-
-pub fn style_key(style: Style) -> &'static str {
-    match style {
-        Style::Xbox => "xbox",
-        Style::PlayStation => "playstation",
-        Style::Nintendo => "nintendo",
-    }
-}
 
 fn source(key: &str, vendor: u16) -> Option<Source> {
     Some(match key {
@@ -247,16 +191,6 @@ fn float_array(env: &mut JNIEnv, values: &[f32]) -> jfloatArray {
     arr.into_raw()
 }
 
-fn long_array(env: &mut JNIEnv, values: &[i64]) -> jlongArray {
-    let Ok(arr) = env.new_long_array(values.len() as i32) else {
-        return std::ptr::null_mut();
-    };
-    if env.set_long_array_region(&arr, 0, values).is_err() {
-        return std::ptr::null_mut();
-    }
-    arr.into_raw()
-}
-
 /// `[haptic, sound]` as the app reads it: `haptic|sound`, an empty side for none.
 pub fn pair(answer: [Option<&str>; 2]) -> String {
     format!(
@@ -288,7 +222,6 @@ fn gate(stream_active: jboolean, haptics: jboolean, sounds: jboolean) -> Gate {
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_tierLand(
     mut env: JNIEnv,
     _: JClass,
-    lens: jboolean,
     live: jboolean,
     low_ram: jboolean,
     power_save: jboolean,
@@ -298,7 +231,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_tierL
     stored: JString,
 ) -> jstring {
     let device = Device {
-        lens: lens != 0,
         live: live != 0,
         low_ram: low_ram != 0,
         power_save: power_save != 0,
@@ -350,63 +282,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_probe
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_probeSettled(
-    _: JNIEnv,
-    _: JClass,
-    elapsed_ms: jlong,
-) -> jboolean {
-    jbool(elapsed_ms >= 0 && Probe::settled(non_neg_u64(elapsed_ms)))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_probeConstants(
-    mut env: JNIEnv,
-    _: JClass,
-) -> jlongArray {
-    long_array(&mut env, &probe_constants())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_probeFractions(
-    mut env: JNIEnv,
-    _: JClass,
-) -> jfloatArray {
-    float_array(&mut env, &probe_fractions())
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_guardInFlight(
-    mut env: JNIEnv,
-    _: JClass,
-    arm: jboolean,
-    fingerprint: JString,
-) -> jboolean {
-    let fingerprint = text(&mut env, &fingerprint).unwrap_or_default();
-    jbool(guard_in_flight(arm != 0, &fingerprint))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_guardTripped(
-    mut env: JNIEnv,
-    _: JClass,
-    in_flight: jboolean,
-    stored: JString,
-    fingerprint: JString,
-) -> jboolean {
-    let stored = text(&mut env, &stored).unwrap_or_default();
-    let fingerprint = text(&mut env, &fingerprint).unwrap_or_default();
-    jbool(guard_tripped(in_flight != 0, &stored, &fingerprint))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_guardWarning(
-    env: JNIEnv,
-    _: JClass,
-) -> jstring {
-    new_jstring(&env, GUARD_WARNING)
-}
-
-#[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_viewportScale(
     mut env: JNIEnv,
@@ -444,37 +319,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_resol
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_resolutionScaled(
-    mut env: JNIEnv,
-    _: JClass,
-    width: jint,
-    height: jint,
-    pct: jint,
-) -> jintArray {
-    int_array(
-        &mut env,
-        &resolution_scaled(non_neg_u32(width), non_neg_u32(height), non_neg_u32(pct)),
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_resolutionStepOf(
-    _: JNIEnv,
-    _: JClass,
-    native_width: jint,
-    native_height: jint,
-    width: jint,
-    height: jint,
-) -> jint {
-    resolution_step_of(
-        non_neg_u32(native_width),
-        non_neg_u32(native_height),
-        non_neg_u32(width),
-        non_neg_u32(height),
-    )
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_inputGlyph(
     mut env: JNIEnv,
     _: JClass,
@@ -490,44 +334,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_input
         Some([key, en]) => new_jstring(&env, &format!("{key}:{en}")),
         None => std::ptr::null_mut(),
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_inputStyleOfVendor(
-    env: JNIEnv,
-    _: JClass,
-    vendor_id: jint,
-) -> jstring {
-    new_jstring(
-        &env,
-        style_key(Style::of_vendor(u16::try_from(vendor_id).unwrap_or(0))),
-    )
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_figtreeCovers(
-    mut env: JNIEnv,
-    _: JClass,
-    locale: JString,
-) -> jboolean {
-    let locale = text(&mut env, &locale).unwrap_or_default();
-    jbool(input_glyphs::figtree_covers(&locale))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarUiPolicyJni_feedback(
-    mut env: JNIEnv,
-    _: JClass,
-    event: JString,
-    stream_active: jboolean,
-    haptics: jboolean,
-    sounds: jboolean,
-) -> jstring {
-    let event = text(&mut env, &event).unwrap_or_default();
-    new_jstring(
-        &env,
-        &pair(feedback(&event, gate(stream_active, haptics, sounds))),
-    )
 }
 
 #[unsafe(no_mangle)]

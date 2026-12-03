@@ -318,18 +318,6 @@ impl Streaming {
         std::fs::write(path, statistics_csv(&self.statistics)).map(|()| true)
     }
 
-    /// Settings → Advanced → Show decode time after streaming: Android's post-stream toast, the
-    /// average decode time of the stream's frames and its codec, from the counters the overlay
-    /// reads. None before a frame was decoded.
-    pub fn decode_time_line(&self) -> Option<String> {
-        let c = &self.shared.counters;
-        decode_time_text(
-            c.decode_us_total.load(Ordering::Relaxed),
-            c.decoded.load(Ordering::Relaxed),
-            negotiate::codec_name(self.facts.format),
-        )
-    }
-
     /// A stream that opened behind another window captures input (and with it the keyboard
     /// grab) once it comes to the front, as after a focus loss, not only at the first click.
     pub fn capture_on_focus(&mut self) {

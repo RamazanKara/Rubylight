@@ -13,8 +13,6 @@
     <string name="frame_warp_reason_full_chroma">tam kroma açık</string>
     <string name="frame_warp_reason_renderer">GPU yolu başlamadı</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp görüntüyü ölçeklendirme olmadan çizer.</string>
-    <string name="title_tv_display_compatibility">TV birleştirici uyumluluğu</string>
-    <string name="summary_tv_display_compatibility">Çoğu TV\'de kapalı bırakın; zamanlama duraklarsa Nightjar bunu otomatik etkinleştirir. Takılan veya parlayan TV\'lerde hemen zorlamak için açın.</string>
     <string name="scut_deleted_pc">Bilgisayar silindi</string>
     <string name="scut_not_paired">Bilgisayar eşleştirilmedi</string>
     <string name="help_loading_title">Yardım</string>
@@ -67,9 +65,6 @@
     <string name="conn_establishing_title">Bağlanılıyor</string>
     <string name="conn_establishing_msg">Bağlantı başlatılıyor</string>
     <string name="conn_metered">Bu ağ veri kullanımı için ücret alabilir ve yayın çok veri kullanır.</string>
-    <string name="conn_client_latency">Ortalama kod çözme süresi:</string>
-    <string name="conn_client_latency_hw">Donanım kod çözme süresi:</string>
-    <string name="conn_hardware_latency">Ortalama donanım kod çözme süresi:</string>
     <string name="conn_starting">Başlatılıyor</string>
     <string name="conn_error_title">Bağlantı Hatası</string>
     <string name="conn_terminated_title">Bağlantı Sonlandırıldı</string>
@@ -208,8 +203,6 @@
     <string name="summary_checkbox_small_icon_mode">Ekrana daha fazla oyun sığdırmak için daha küçük kapak görselleri gösterir.</string>
     <string name="title_quick_resume">Hızlı sürdürme</string>
     <string name="summary_quick_resume">Bir bilgisayar seçtiğinizde oyun listesini atlayıp doğrudan çalışan oyuna geçin. Gerekirse kitaplığı bilgisayar menüsünden açabilirsiniz.</string>
-    <string name="title_checkbox_enable_sops">Oyun ayarlarını en iyi duruma getir (SOPS)</string>
-    <string name="summary_checkbox_enable_sops">Bilgisayarın akış için oyun içi ayarları düzenlemesine izin verir. Oyunların kendi grafik ayarlarınızı korumasını istiyorsanız kapatın.</string>
     <string name="title_checkbox_host_audio">Bilgisayarda sesi çalmaya devam et</string>
     <string name="title_unlock_fps">Tüm kare hızlarını göster</string>
     <string name="title_checkbox_disable_warnings">Bağlantı uyarılarını gizle</string>
@@ -237,8 +230,6 @@
     <string name="summary_enable_hdr">Daha parlak vurgular ve daha geniş renk aralığı için HDR\'ı açar. HDR ekran ve bilgisayarda HDR\'ın açık olmasını gerektirir.</string>
     <string name="title_full_range">Tam renk aralığı</string>
     <string name="summary_full_range">Tam 0-255 renk aralığı ister. Hem bilgisayar hem ekran tam aralık kullanmıyorsa kapalı bırakın; aksi hâlde siyahlar ve vurgular kırpılabilir.</string>
-    <string name="title_enable_post_stream_toast">Akış sonrası kod çözme özeti</string>
-    <string name="summary_enable_post_stream_toast">Akış bittiğinde bu cihazın ortalama video kod çözme süresini gösterir (toplam gecikme değil, yalnızca kod çözme süresi).</string>
     <string name="toast_controller_type_changed">Hareket kontrolleri kumanda türünü değiştirebilir.</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
@@ -263,8 +254,6 @@
     <string name="pacing_balanced">Dengeli</string>
     <string name="pacing_balanced_alt">FPS sınırı ile dengeli</string>
     <string name="pacing_smoothness">En akıcı video (daha fazla gecikme)</string>
-    <string name="pacing_balanced_every">Dengeli, her kareyi tut</string>
-    <string name="pacing_host_times">Bilgisayarın kare zamanlaması</string>
     <string name="title_analog_scrolling">Fare modu kaydırma çubuğu</string>
     <string name="summary_analog_scrolling">Kumanda fare modunda hangi çubuğun kaydırma yapacağını seçin; diğeri imleci hareket ettirir.</string>
     <string name="analogscroll_none">İki çubuk da fareyi hareket ettirir</string>
@@ -282,12 +271,7 @@
     <string name="yuv444_fallback_hdr">4:4:4 tam renk HDR ile kullanılamıyor. HDR önceliklidir.</string>
     <string name="title_virtual_display">Sanal ekran</string>
     <string name="title_vrr">Değişken yenileme hızı</string>
-    <string name="summary_vrr">Uyarlanabilir yenilemeli ekranları gelen karelere eşitler (Kare zamanlamanın yerini alır). Açık, dengeli hareketle yırtılmayı önler; En hızlı, en düşük gecikme için kareleri anında gösterir.</string>
-    <string-array name="vrr_choice_names">
-        <item>Kapalı</item>
-        <item>Açık</item>
-        <item>En hızlı</item>
-    </string-array>
+    <string name="summary_vrr">Uyarlanabilir yenilemeli ekranları gelen karelere eşitler (Kare zamanlamanın yerini alır).</string>
     <string name="title_virtual_display_scale">Bilgisayarın işleme çözünürlüğü</string>
     <string name="summary_virtual_display_scale" formatted="false">Akış çözünürlüğünün yüzdesi olarak bilgisayardaki işleme çözünürlüğü. %100 üzeri daha keskin ayrıntı için süper örnekleme yapar; %100 altı GPU yükünü azaltır.</string>
     <string name="title_virtual_display_dpi">Bilgisayar ekran ölçeği</string>
@@ -301,24 +285,10 @@
     <string name="latency_csv_saved">Gecikme CSV’si kaydedildi.</string>
     <string name="latency_csv_failed">Gecikme CSV’si kaydedilemedi.</string>
     <string name="latency_csv_lost">Birikme nedeniyle kaybolan CSV satırları: %1$d</string>
-    <string name="title_codec_low_latency">Android düşük gecikme modu</string>
-    <string name="summary_codec_low_latency">Android\'in standart düşük gecikmeli kod çözücü modunu ister. Yalnızca video donuyor veya bozuluyorsa kapatın.</string>
-    <string name="title_vendor_low_latency">Yonga seti düşük gecikme modu</string>
-    <string name="summary_vendor_low_latency">Yonga setine özel düşük gecikmeli kod çözmeyi etkinleştirir. Yalnızca video bu cihazda kararsızlaşıyorsa kapatın.</string>
-    <string name="title_codec_performance">Kod çözücü performans ipuçları</string>
-    <string name="summary_codec_performance">Daha düşük gecikme için en yüksek kod çözücü saat hızını ve önceliğini ister. Biraz daha fazla pil tüketir.</string>
     <string name="title_phone_performance_hints">Telefon performans ipuçları</string>
     <string name="summary_phone_performance_hints">Kod çözme geride kaldığında CPU saat hızlarının artması için kod çözme sürelerini Android\'e bildirir. Yalnızca performans karşılaştırırken kapatın.</string>
-    <string name="title_gpu_max_clocks">PyroWave için GPU performansını artır</string>
-    <string name="summary_gpu_max_clocks">Ek ısı ve pil tüketimi karşılığında daha hızlı PyroWave kod çözme için GPU\'yu daha yüksek saat hızlarında çalıştırır.</string>
     <string name="title_fractional_vsync">Kesirli V-Sync</string>
     <string name="summary_fractional_vsync">Akış FPS\'sinin 2x-4x katında çalışan ekranlarda (ör. 120 Hz\'de 60 FPS), hafif ek gecikmeyle takılmayı azaltmak için her kareyi eşit süre tutar.</string>
-    <string name="title_texture_view">Uyumluluk video görünümü</string>
-    <string name="summary_texture_view">Sorun giderme: siyah veya titreyen ekranlar için alternatif video işleyici. Ek yük getirir; HDR, 10 bit SDR ve PyroWave\'i devre dışı bırakır.</string>
-    <string name="title_unbatched_input">Toplu işlenmeyen fare ve kalem girişi</string>
-    <string name="summary_unbatched_input">Daha düşük gecikme için fare ve kalem olaylarını biriktirmeden anında gönderir. Yüksek yoklama hızına sahip fareler biraz daha fazla CPU ve bant genişliği kullanır.</string>
-    <string name="title_network_priority">Yayın trafiğine öncelik ver</string>
-    <string name="summary_network_priority">Akış iş parçacıklarına ve ağ trafiğine daha yüksek işletim sistemi önceliği verir. Yalnızca sorun giderirken kapatın.</string>
     <string name="stream_menu">Yayın</string>
     <string name="stream_disconnect">Bağlantıyı kes</string>
     <string name="stream_clipboard_send">Panoyu bilgisayara gönder</string>
@@ -443,11 +413,6 @@
     <string name="keyboard_shortcuts_replace_button">Değiştir</string>
     <string name="keyboard_shortcuts_exported">Kısayollar dışa aktarıldı.</string>
     <string name="keyboard_shortcuts_file_error">Kısayol dosyası okunamadı veya yazılamadı. Dosya erişimini kontrol edin ve en fazla 32 kısayol içeren geçerli bir kısayol dışa aktarımı kullanın.</string>
-    <string name="title_disable_hevc_low_latency">HEVC düşük gecikme bayrakları</string>
-    <string name="summary_disable_hevc_low_latency">HEVC kod çözücüler için düşük gecikme bayraklarını denetler. Otomatik, bilinen sorunlu kod çözücüleri atlar; HEVC takılıyor veya donuyorsa Kapalı seçin.</string>
-    <string name="hevc_low_latency_auto">Otomatik</string>
-    <string name="hevc_low_latency_on">Açık</string>
-    <string name="hevc_low_latency_off">Kapalı</string>
     <string name="title_oled_black">OLED siyahı</string>
     <string name="continue_here_playing_on">%1$s, %2$s üzerinde oynanıyor</string>
     <string name="continue_here_action">Burada devam et</string>
@@ -477,13 +442,10 @@
         <item>Açık</item>
         <item>Açık, oyuna göre</item>
     </string-array>
-    <string name="title_arr_fixed_timing">Uyarlanabilir ekranlarda sabit zamanlama</string>
-    <string name="summary_arr_fixed_timing">Kare zamanlamanın kilitli kalması için VRR kapalıyken uyarlanabilir ekranı sabit Hz gibi ele alır. VRR kapalıyken hareket takılmıyorsa kapalı bırakın.</string>
     <string name="tag_unused_adaptive_screen">Kullanılmıyor: bu ekran yenilemesini kendi ayarlar</string>
     <string name="tag_unused_refresh">Kullanılmıyor: bu ekranın %1$d Hz’i kare hızının 2 ila 4 katı değil</string>
     <string name="tag_unused_refresh_switched">Kullanılmıyor: yayınların bu ekranı geçirdiği %1$d Hz kare hızının 2 ila 4 katı değil</string>
     <string name="tag_unused_with">%1$s ile kullanılmıyor</string>
-    <string name="tag_every_frame_with">Her kareyi tutma %1$s ile kullanılmıyor</string>
     <string name="scut_outdated_title">Kısayol güncel değil</string>
     <string name="scut_pc_gone">Bu kısayolun bilgisayarı artık bilgisayarlarınız arasında değil. Bilgisayarlar’dan yeniden ekleyin.</string>
     <string name="scut_pc_unpaired">Bu cihaz artık bu kısayolun bilgisayarıyla eşleştirilmiş değil. Bilgisayarlar’dan yeniden eşleştirin.</string>
@@ -607,7 +569,7 @@
     <string name="controller_studio_touchpad">Dokunmatik yüzey</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Tetik %2$d%%</string>
     <string name="controller_studio_a11y_summary">Kumanda Stüdyosu: %1$s tuş düzeni, çubuk ölü bölgesi %2$d%%, tetik ölü bölgesi %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">Donmaları önlemek için bu kod çözücüde HEVC düşük gecikme bayrakları otomatik kapatıldı. Ayarlar → Gelişmiş bölümünden değiştirebilirsiniz.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">Donmaları önlemek için bu kod çözücüde HEVC düşük gecikme bayrakları otomatik kapatıldı.</string>
     <string name="hub_sync_sheet_title">Eşitlenen profiller ve PC geçersiz kılmaları</string>
     <string name="hub_sync_sheet_summary">Bu PC ile eşitlenen profiller, kumanda düzenleri ve geçersiz kılmalar</string>
     <string name="hub_sync_revision">PC ile eşitlendi (revizyon %1$d)</string>

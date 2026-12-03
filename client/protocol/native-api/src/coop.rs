@@ -45,6 +45,7 @@ pub enum EndReason {
 pub struct End {
     pub reason: EndReason,
     /// What stopped, for `crashed` and `failed`.
+    #[serde(default)]
     pub detail: Option<String>,
 }
 
@@ -52,10 +53,13 @@ pub struct End {
 pub struct Player {
     pub slot: u32,
     /// The device's name; `null` for a free slot.
+    #[serde(default)]
     pub name: Option<String>,
     /// The caller's own slot.
+    #[serde(default)]
     pub you: bool,
     /// The device's stream is gone; it keeps the slot for a while.
+    #[serde(default)]
     pub away: bool,
 }
 
@@ -65,23 +69,37 @@ pub struct Session {
     /// The co-op entry the session runs.
     pub app_id: u32,
     pub title: String,
+    #[serde(default)]
     pub game: String,
     pub phase: Phase,
     /// Always present: `null` until the session ended.
+    #[serde(default)]
     pub end: Option<End>,
+    #[serde(default)]
     pub players: Vec<Player>,
+    #[serde(default)]
     pub free_slots: u32,
     /// A join by the caller would succeed now.
+    #[serde(default)]
     pub joinable: bool,
     /// Why the caller cannot join, as the client can show it; `null` when
     /// `joinable`.
+    #[serde(default)]
     pub refusal: Option<String>,
+}
+
+impl Session {
+    /// This device already holds a slot here (and may be away from it).
+    pub fn seated(&self) -> bool {
+        self.players.iter().any(|player| player.you)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Coop {
     pub available: bool,
     /// Why co-op is not available; `null` when it is.
+    #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]
     pub games: Vec<Game>,

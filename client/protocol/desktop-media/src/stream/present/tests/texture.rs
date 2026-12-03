@@ -948,7 +948,7 @@ fn an_uploaded_padded_picture_is_shown_without_its_padding() {
             &[(120, 120)],
         ));
         assert!(
-            video.upload(renderer, &picture, None),
+            video.upload(renderer, &picture),
             "{:?}",
             video.failure
         );
@@ -960,7 +960,7 @@ fn an_uploaded_padded_picture_is_shown_without_its_padding() {
         // A picture of the stream's size is drawn whole.
         picture.visible = Some(coded);
         assert!(
-            video.upload(renderer, &picture, None),
+            video.upload(renderer, &picture),
             "{:?}",
             video.failure
         );
@@ -969,7 +969,7 @@ fn an_uploaded_padded_picture_is_shown_without_its_padding() {
         // A PyroWave or packed picture is never cropped by it.
         picture.setup.chroma_packing = 1;
         picture.visible = Some((120, 120));
-        video.upload(renderer, &picture, None);
+        video.upload(renderer, &picture);
         assert_ne!(video.size(), (120, 120));
         video.destroy();
         SDL_DestroyRenderer(renderer);

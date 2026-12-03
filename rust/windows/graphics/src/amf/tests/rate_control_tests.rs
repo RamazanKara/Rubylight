@@ -112,7 +112,7 @@ fn frame_size_rejection_or_readback_mismatch_warns_without_blocking_streams() ->
             codec,
             ..Default::default()
         };
-        for text in ["", "amd_max_frame_size=2", "amd_max_frame_size=1"] {
+        for text in ["", "stream_preset=balanced", "stream_preset=lowest_latency"] {
             let config = butterpollo_config::config::Config::parse(text)?;
             let properties =
                 butterpollo_media_policy::encoder_policy::amf_rate_control(&config, &stream)?;
@@ -134,22 +134,6 @@ fn frame_size_rejection_or_readback_mismatch_warns_without_blocking_streams() ->
                 assert!(messages[0].message.contains(&properties[0].name));
                 assert!(messages[0].message.contains("streaming continues"));
             }
-        }
-        for key in ["amd_peak_bitrate_ratio", "amd_vbv_buffer_frames"] {
-            let config = butterpollo_config::config::Config::parse(&format!("{key}=1"))?;
-            let properties =
-                butterpollo_media_policy::encoder_policy::amf_rate_control(&config, &stream)?;
-            let warnings = butterpollo_media_policy::RecordedWarnings::default();
-            assert!(
-                rate_control::configure(&properties, &warnings, |_| {
-                    bail!("mock AMF_NOT_SUPPORTED")
-                })
-                .is_err()
-            );
-            assert!(
-                warnings.snapshot().is_empty(),
-                "explicit peak/VBV stay strict"
-            );
         }
     }
     Ok(())
@@ -184,13 +168,13 @@ fn rate_control_keeps_each_failed_property_on_its_own_applied_bitrate() {
 }
 
 #[test]
-fn only_explicit_frame_caps_scale_with_bitrate_and_driver_default_stays_disabled() -> Result<()> {
+fn only_fixed_frame_caps_scale_with_bitrate_and_reference_stays_disabled() -> Result<()> {
     for codec in 0..=2 {
         for text in [
             "",
-            "amd_max_frame_size=auto",
-            "amd_max_frame_size=2",
-            "amd_max_frame_size=0",
+            "stream_preset=balanced",
+            "stream_preset=lowest_latency",
+            "stream_preset=reference",
         ] {
             let stream = butterpollo_media_policy::rtsp::Negotiated {
                 codec,
@@ -219,10 +203,17 @@ fn only_explicit_frame_caps_scale_with_bitrate_and_driver_default_stays_disabled
                 driver.values.get_mut(&property.name).unwrap().value = value;
                 Ok(())
             })?;
-            let disabled = text.ends_with("=0");
+            let disabled = text.ends_with("=reference");
+            let lowest = text.ends_with("=lowest_latency");
             assert_eq!(
                 driver.values[cap].value,
-                if disabled { 0 } else { 1_333_333 }
+                if disabled {
+                    0
+                } else if lowest {
+                    666_667
+                } else {
+                    1_333_333
+                }
             );
             let automatic =
                 butterpollo_media_policy::encoder_policy::amf_frame_cap_automatic(&config);
@@ -235,7 +226,7 @@ fn only_explicit_frame_caps_scale_with_bitrate_and_driver_default_stays_disabled
                 } else if automatic {
                     1_333_333
                 } else {
-                    666_666
+                    333_333
                 }
             );
             assert_eq!(

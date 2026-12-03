@@ -192,7 +192,7 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
         .client_bitrate_kbps(s.bitrate.load(Ordering::Acquire), &s.config);
     let decision = match config {
         Ok(config) => {
-            let enabled = config::stream_reconfigure_enabled(&config);
+            let enabled = true;
             let mb_rate = h
                 .encoder_mb_rates
                 .get(usize::from(s.config.codec))

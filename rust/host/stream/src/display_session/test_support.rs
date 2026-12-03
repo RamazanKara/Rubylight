@@ -64,7 +64,6 @@ pub(crate) fn test_prepared(host: &Shared) -> Prepared {
         _profile: None,
         _retained: None,
         _vulkan: None,
-        _golden: None,
         mode: stream_mode(&Negotiated::default()),
         client_display: None,
         virtual_layout: Some("extended".into()),

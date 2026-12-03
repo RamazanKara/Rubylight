@@ -42,7 +42,15 @@ public final class ProblemReport {
 
     /** Recent USB forwarding usbfs/URB diagnostics (redacted line-by-line), or empty when unused. */
     static String usbDiagnosticsSection() {
-        return formatUsbDiagnosticsSection(com.limelight.nvstream.jni.MoonBridgeForwarders.usbDiagnostics());
+        String raw = "";
+        if (com.limelight.nvstream.jni.NightjarJni.isAvailable()) {
+            try {
+                String text = com.limelight.nvstream.jni.NightjarJni.usbDiagnostics();
+                raw = text == null ? "" : text;
+            } catch (UnsatisfiedLinkError ignored) {
+            }
+        }
+        return formatUsbDiagnosticsSection(raw);
     }
 
     static String formatUsbDiagnosticsSection(String raw) {

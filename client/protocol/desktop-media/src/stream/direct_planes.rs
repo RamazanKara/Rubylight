@@ -37,16 +37,13 @@ pub struct Conditions {
     pub failed: bool,
     /// The renderer is Direct3D 11 and has a swap chain to take the draw.
     pub swap_chain: bool,
-    /// Only some rows of the picture are drawn (a slice of the frame being received, which the
-    /// raced presenter shows as it arrives): those go through the texture.
-    pub partial: bool,
 }
 
 /// Whether a picture goes straight into the back buffer. The texture is only drawn later when
 /// something reads it (an upscaler, AI enhancement, or SDL after a failed direct draw), and only a
 /// picture at the output's own size is drawn here at all ([`draws_one_to_one`]).
 pub fn goes_direct(conditions: Conditions) -> bool {
-    conditions.switch && !conditions.failed && conditions.swap_chain && !conditions.partial
+    conditions.switch && !conditions.failed && conditions.swap_chain
 }
 
 pub use super::present::draws_one_to_one;
@@ -162,13 +159,12 @@ mod tests {
     }
 
     #[test]
-    fn eligibility_needs_the_switch_a_swap_chain_and_whole_pictures() {
-        let all = Conditions { switch: true, failed: false, swap_chain: true, partial: false };
+    fn eligibility_needs_the_switch_and_a_swap_chain() {
+        let all = Conditions { switch: true, failed: false, swap_chain: true };
         assert!(goes_direct(all));
         assert!(!goes_direct(Conditions { switch: false, ..all }), "NIGHTJAR_DIRECT_PLANES=0 keeps the texture");
         assert!(!goes_direct(Conditions { failed: true, ..all }), "a failed draw keeps the texture for the stream");
         assert!(!goes_direct(Conditions { swap_chain: false, ..all }), "no Direct3D 11 swap chain, no direct draw");
-        assert!(!goes_direct(Conditions { partial: true, ..all }), "the rows of a frame being received go through the texture");
     }
 
     /// Issue 120: a PyroWave stream at another size than the display came out dark or bright,

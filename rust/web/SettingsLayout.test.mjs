@@ -57,10 +57,10 @@ test('the groups most people leave alone fold in place, open when customized', a
   const { FOLDED_GROUPS } = await server.ssrLoadModule('/src/lib/schema/main.ts');
   assert.deepEqual([...FOLDED_GROUPS].sort(), [
     'After a stream', 'Audio devices', 'Battle.net options', 'Bitrate and network', 'Capture', 'Clipboard',
-    'Codecs', 'Commands around every app', 'Commands from devices', 'Compatibility', 'Controllers', 'Couch menu',
+    'Codecs', 'Commands around every app', 'Commands from devices', 'Controllers', 'Couch menu',
     'Covers', 'EA app options', 'Encoder', 'Epic Games options', 'File transfer', 'Frame limiter', 'Frame pacing',
     'GOG options', 'Game folders', 'HDR', 'Hardware metrics', 'Keyboard', 'Library sync', 'Lossless Scaling',
-    'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Play together', 'Playnite', 'Playnite launch focus',
+    'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Play together', 'Playnite',
     'Privacy', 'RTX HDR', 'RTX Video enhancement', 'Remote monitors', 'Resolution and refresh rate', 'Shared folders',
     'Sleep and wake', 'Steam Deck and back grips', 'Steam options', 'Stream DVR and clips', 'Streams', 'Tray',
     'USB devices', 'Ubisoft Connect options', 'Updates', 'Virtual speakers', 'WebRTC',
@@ -179,7 +179,7 @@ test('the home’s stored fixed resolution renders as its own selected option', 
 });
 
 test('settings written as JSON say so and fold under their own name', () => {
-  for (const key of ['dd_mode_remapping', 'keybindings']) {
+  for (const key of ['keybindings']) {
     const setting = settings.get(key);
     assert.equal(setting.control.kind, 'json', key);
     assert.match(setting.label, /\(JSON\)$/, key);

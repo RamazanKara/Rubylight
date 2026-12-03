@@ -113,13 +113,15 @@ pub enum Delivery {
 }
 
 /// Size of the encrypted envelope header: type 0x0001, length, sequence.
-pub const ENCRYPTED_HEADER_BYTES: usize = 8;
+pub const ENCRYPTED_HEADER_BYTES: usize = rubylight_wire::packet::ENCRYPTED_HEADER_BYTES;
 /// Envelope type of an encrypted message.
-pub const ENCRYPTED_HEADER_TYPE: u16 = 0x0001;
+pub const ENCRYPTED_HEADER_TYPE: u16 = rubylight_wire::packet::ENCRYPTED_HEADER_TYPE;
 /// The plaintext V2 header inside the envelope: type and payload length.
-pub const INNER_HEADER_BYTES: usize = 4;
+pub const INNER_HEADER_BYTES: usize = rubylight_wire::packet::INNER_HEADER_BYTES;
 /// Largest payload the 16-bit envelope length can carry.
-pub const MAX_PAYLOAD: usize = u16::MAX as usize - 4 - TAG_BYTES - INNER_HEADER_BYTES;
+pub const MAX_PAYLOAD: usize = rubylight_wire::packet::MAX_ENCRYPTED_PAYLOAD;
+
+pub use rubylight_wire::packet::{REPLAY_WINDOW, ReplayWindow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenError {
@@ -246,63 +248,6 @@ impl Opener {
         }
         let message_type = u16::from_le_bytes([self.scratch[0], self.scratch[1]]);
         Ok((message_type, self.scratch.len()))
-    }
-}
-
-const REPLAY_WINDOW: u32 = 4096;
-
-/// Rejects a host sequence number seen before, after authentication. The host numbers
-/// messages with one counter across channels that ENet orders only within themselves, so
-/// a reliable message can arrive far behind newer ones; the window is wide for that.
-pub struct ReplayWindow {
-    newest: Option<u32>,
-    seen: Box<[u64; REPLAY_WINDOW as usize / 64]>,
-}
-
-impl Default for ReplayWindow {
-    fn default() -> Self {
-        Self {
-            newest: None,
-            seen: Box::new([0; REPLAY_WINDOW as usize / 64]),
-        }
-    }
-}
-
-impl ReplayWindow {
-    fn slot(sequence: u32) -> (usize, u64) {
-        let index = (sequence % REPLAY_WINDOW) as usize;
-        (index / 64, 1 << (index % 64))
-    }
-
-    pub fn accept(&mut self, sequence: u32) -> bool {
-        let Some(newest) = self.newest else {
-            self.newest = Some(sequence);
-            let (word, bit) = Self::slot(sequence);
-            self.seen[word] |= bit;
-            return true;
-        };
-        let ahead = sequence.wrapping_sub(newest);
-        if ahead != 0 && ahead < u32::MAX / 2 {
-            if ahead >= REPLAY_WINDOW {
-                self.seen.fill(0);
-            } else {
-                for skipped in 1..=ahead {
-                    let (word, bit) = Self::slot(newest.wrapping_add(skipped));
-                    self.seen[word] &= !bit;
-                }
-            }
-            self.newest = Some(sequence);
-            let (word, bit) = Self::slot(sequence);
-            self.seen[word] |= bit;
-            return true;
-        }
-        let behind = newest.wrapping_sub(sequence);
-        let (word, bit) = Self::slot(sequence);
-        if behind >= REPLAY_WINDOW || self.seen[word] & bit != 0 {
-            return false;
-        }
-        self.seen[word] |= bit;
-        true
     }
 }
 

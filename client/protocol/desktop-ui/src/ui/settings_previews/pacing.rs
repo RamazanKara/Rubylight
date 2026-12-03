@@ -17,7 +17,7 @@ pub(super) const ARRIVES: [f32; FRAMES] = [0.6, 2.7, 5.35, 5.8, 8.7, 10.6, 12.8,
 
 /// When each frame is shown, in refreshes, then whether it is shown at all (1) or a newer one
 /// took its turn (0).
-pub(super) fn pose(choice: FramePacingChoice) -> Pose {
+pub(super) fn pose(choice: FramePacing) -> Pose {
     let mut shown = [0.0; FRAMES];
     let mut kept = [1.0; FRAMES];
     let refresh = |frame: usize| ARRIVES[frame].ceil();
@@ -25,27 +25,33 @@ pub(super) fn pose(choice: FramePacingChoice) -> Pose {
         let before = frame.checked_sub(1).map(|earlier| shown[earlier]);
         shown[frame] = match choice {
             // At once, wherever the screen is in its refresh.
-            FramePacingChoice::Latency => ARRIVES[frame] + 0.1,
+            FramePacing::Latency => ARRIVES[frame] + 0.1,
             // At the next refresh, and only the newest: a frame with a newer one behind it by then is passed over.
-            FramePacingChoice::Balanced => {
+            FramePacing::Balanced => {
                 if frame + 1 < FRAMES && refresh(frame + 1) == refresh(frame) {
                     kept[frame] = 0.0;
                 }
                 refresh(frame)
             }
-            // At the next refresh, each in turn.
-            FramePacingChoice::BalancedEvery => before.map_or(refresh(frame), |earlier| refresh(frame).max(earlier + 1.0)),
             // No sooner after the one before than a frame lasts.
-            FramePacingChoice::CapFps => before.map_or(refresh(frame), |earlier| refresh(frame).max(earlier + DUE)),
+            FramePacing::CapFps => before.map_or(refresh(frame), |earlier| refresh(frame).max(earlier + DUE)),
             // A frame held back, so each takes its whole turn.
-            FramePacingChoice::Smoothness => before.map_or(refresh(frame) + DUE, |earlier| earlier + DUE),
-            // As far apart as the game drew them, a little after.
-            FramePacingChoice::HostTimes => DUE * frame as f32 + 1.9,
+            FramePacing::Smoothness => before.map_or(refresh(frame) + DUE, |earlier| earlier + DUE),
         };
     }
     let mut pose = [0.0; POSE];
     pose[..FRAMES].copy_from_slice(&shown);
     pose[FRAMES..2 * FRAMES].copy_from_slice(&kept);
+    pose
+}
+
+/// VRR: frames shown evenly as the game draws them, a little after.
+pub(super) fn pose_vrr() -> Pose {
+    let mut pose = [0.0; POSE];
+    for frame in 0..FRAMES {
+        pose[frame] = DUE * frame as f32 + 1.9;
+        pose[FRAMES + frame] = 1.0;
+    }
     pose
 }
 

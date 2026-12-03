@@ -5,9 +5,7 @@ use jni::objects::{JClass, JString};
 use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jlongArray, jstring};
 use nightjar_policy::continue_here;
 use nightjar_policy::launch::{self, InputOnlyBlocker, InputOnlyMode, Role};
-use nightjar_policy::recovery::{
-    self, MAX_ATTEMPTS, StreamRecoveryPolicy, TRIP_RESUME_DELAY_MS, WINDOW_MS,
-};
+use nightjar_policy::recovery::{self, StreamRecoveryPolicy};
 
 use crate::native_api;
 use crate::policy::{jbool, non_neg_u32, non_neg_u64, shifted_u64};
@@ -97,30 +95,6 @@ fn role_from_ordinal(ordinal: jint) -> Role {
 }
 
 // --- Recovery (nightjar_policy::recovery, value-tuple JNI) ---
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryMaxAttempts(
-    _: JNIEnv,
-    _: JClass,
-) -> jint {
-    MAX_ATTEMPTS as jint
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryWindowMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jlong {
-    WINDOW_MS as jlong
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryTripResumeDelayMs(
-    _: JNIEnv,
-    _: JClass,
-) -> jlong {
-    TRIP_RESUME_DELAY_MS as jlong
-}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryNextDelay(
@@ -273,19 +247,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recover
         non_neg_u32(kbps),
     )
     .unwrap_or(0) as jint
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_recoveryVideoStarted(
-    _: JNIEnv,
-    _: JClass,
-    decoder_received_video: jboolean,
-    chain_video_shown: jboolean,
-) -> jboolean {
-    jbool(recovery::video_started(
-        decoder_received_video != JNI_FALSE,
-        chain_video_shown != JNI_FALSE,
-    ))
 }
 
 #[unsafe(no_mangle)]
@@ -576,35 +537,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_inputOn
         Some(InputOnlyBlocker::ViewPermission) => 2,
         Some(InputOnlyBlocker::InputPermission) => 3,
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_inputOnlyKeepsRunningGame(
-    _: JNIEnv,
-    _: JClass,
-    host_running_game: jboolean,
-    this_game_running: jboolean,
-) -> jboolean {
-    jbool(launch::keeps_running_game(
-        host_running_game != JNI_FALSE,
-        this_game_running != JNI_FALSE,
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_inputOnlyEstimatedKbps(
-    _: JNIEnv,
-    _: JClass,
-) -> jint {
-    launch::estimated_kbps() as jint
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarPolicyJni_inputOnlyEstimatedMegabytesPerHour(
-    _: JNIEnv,
-    _: JClass,
-) -> jint {
-    launch::estimated_megabytes_per_hour() as jint
 }
 
 #[cfg(test)]

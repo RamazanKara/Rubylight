@@ -61,6 +61,7 @@ public class StreamGlassTest {
     @After
     public void forget() {
         MenuBlurWindow.enabledForTest = null;
+        GlassSpec.menuWindowBlurForTest = null;
         highContrast(false);
     }
 
@@ -132,8 +133,9 @@ public class StreamGlassTest {
         try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             MenuBlurWindow.enabledForTest = true;
+            GlassSpec.menuWindowBlurForTest = 40f;
             MenuBlurWindow[] opened = new MenuBlurWindow[1];
             try {
                 StreamGlass.show(new Refused(activity), blur -> opened[0] = blur);
@@ -148,6 +150,27 @@ public class StreamGlassTest {
         }
     }
 
+    @Test
+    public void zeroRadiusNeverOpensAStreamBlurWindow() {
+        try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
+            Activity activity = controller.get();
+            activity.setTheme(R.style.StreamTheme);
+            GlassTier.force(activity, GlassTier.LIVE);
+            MenuBlurWindow.enabledForTest = true;
+            MenuBlurWindow[] opened = new MenuBlurWindow[1];
+            try {
+                assertNull(MenuBlurWindow.openIfAllowed(activity, 0, on -> { }));
+                assertNull(MenuBlurWindow.open(activity, 0, null));
+                AlertDialog dialog = new NavigationDialogBuilder(activity).setTitle("Touch mode").create();
+                StreamGlass.show(dialog, blur -> opened[0] = blur);
+                assertNull("radius 0 token opens no blur dialog", opened[0]);
+                dialog.dismiss();
+            } finally {
+                GlassTier.force(activity, null);
+            }
+        }
+    }
+
     /**
      * nightjar#108: Android 14 and later keep a window where it was for its whole open animation, so the blur window, opened in
      * the corner before the panel has a size, showed there at the panel's size. It opens without an enter animation, keeps its
@@ -158,7 +181,7 @@ public class StreamGlassTest {
         try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             MenuBlurWindow.enabledForTest = true;
             MenuBlurWindow blur;
             try {
@@ -305,7 +328,7 @@ public class StreamGlassTest {
         try (var controller = Robolectric.buildActivity(Stream.class).setup().visible()) {
             Activity activity = controller.get();
             activity.setTheme(R.style.StreamTheme);
-            GlassTier.force(activity, GlassTier.LENS);
+            GlassTier.force(activity, GlassTier.LIVE);
             MenuBlurWindow.enabledForTest = true;
             try {
                 activity.finish();
@@ -379,7 +402,7 @@ public class StreamGlassTest {
             activity.getApplicationContext().getSharedPreferences("glass_tier", android.content.Context.MODE_PRIVATE)
                     .edit().clear().commit();
             java.util.concurrent.atomic.AtomicInteger stepDowns = new java.util.concurrent.atomic.AtomicInteger();
-            GlassProbe probe = GlassProbe.start(activity, GlassTier.LENS, tier -> stepDowns.incrementAndGet());
+            GlassProbe probe = GlassProbe.start(activity, GlassTier.LIVE, tier -> stepDowns.incrementAndGet());
             assertNotNull(probe);
             probe.stop();
             // Stopping twice is safe and never fires a verdict.
@@ -388,8 +411,7 @@ public class StreamGlassTest {
             assertEquals(0, stepDowns.get());
 
             activity.finish();
-            assertNull("no probe on finishing activity", GlassProbe.start(activity, GlassTier.LENS, tier -> stepDowns.incrementAndGet()));
-            assertNull("no follow-up probe on finishing activity", GlassProbe.continueAt(activity, GlassTier.LIVE, tier -> stepDowns.incrementAndGet()));
+            assertNull("no probe on finishing activity", GlassProbe.start(activity, GlassTier.LIVE, tier -> stepDowns.incrementAndGet()));
         }
     }
 

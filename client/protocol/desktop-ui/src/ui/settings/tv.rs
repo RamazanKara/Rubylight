@@ -27,7 +27,6 @@ const HIDDEN: &[&str] = &[
     "window_mode",
     "video_scaling",
     "vrr",
-    "vrr_wait",
     "frame_pacing",
     "vsync",
     "upscaling",
@@ -55,6 +54,7 @@ const HIDDEN: &[&str] = &[
     "controller_audio",
     "usb_forwarding",
     // Audio
+    "audio_output_device",
     "microphone",
     "mic_echo_cancel",
     "mic_noise_suppression",
@@ -68,7 +68,6 @@ const HIDDEN: &[&str] = &[
     "connection_test",
     "client_roaming",
     "network_grace_ms",
-    "receive_coalescing",
     "jumbo_frames",
     "internet_play",
     "hide_connection_warnings",
@@ -90,31 +89,21 @@ const HIDDEN: &[&str] = &[
     "graphics_card",
     "renderer",
     "display_output",
-    "video_planes",
-    "high_performance_gpu_power",
-    "decode_queue_frames",
     "steamgriddb_key",
     "igdb_client_id",
     "igdb_client_secret",
     // Debug
     "error_correction",
-    "tell_host_wireless",
-    "network_priority",
-    "unbatched_input",
     "pyrowave_decoder",
     "decoder",
-    "vulkan_video_first",
-    "vulkan_rfi",
-    "videotoolbox_rfi",
     "cursor_shapes",
     "pyrowave_pace",
-    "post_stream_decode_time",
     "latency_benchmark",
     "export_latency_csv",
 ];
 
 /// Sections with no row left on a TV, left out of its section list.
-const HIDDEN_SECTIONS: &[&str] = &[en("Display & image"), en("Mouse & keyboard"), en("Debug")];
+const HIDDEN_SECTIONS: &[&str] = &[en("Display & image"), en("Mouse & keyboard"), en("Advanced"), en("Debug")];
 
 pub(super) fn hides(id: &str) -> bool {
     HIDDEN.contains(&id)

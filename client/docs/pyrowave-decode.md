@@ -258,14 +258,11 @@ pyrowave_sdk::tests`.
   accuracy test also bounds the signed mean (0.25/255) and pins the 10-bit UNORM16 scale (code
   over 1023, not code shifted by six).
 
-### Beam race: slice decodes (B10 step 4)
+### Beam race: slice decodes (B10 step 4, removed)
 
-With `beam_race` on and the host sending row order, the final frame is preceded by up to three
-slice decodes of the rows that have arrived. Loopback, 60 s, 1080p60, 399 Mbps: 4 slices on every
-one of 3589 frames, first slice ready 1.65 ms (p50) after the first packet against 6.48 ms on the
-wire, last 7.20 ms. The final decode is byte-identical to a decode with slicing off on all three
-planes, and each slice matches that reference on its rows (ignored GPU test, 24 frames). See
-[beam-racing.md](beam-racing.md).
+An experimental beam-racing slice presenter was measured on loopback (60 s, 1080p60, 399 Mbps: 4
+slices on every one of 3589 frames, first slice ready 1.65 ms p50 after the first packet against
+6.48 ms on the wire, last 7.20 ms), missed its default-on gate, and was later removed.
 
 ## Linux (brief G3)
 
@@ -775,17 +772,13 @@ What it shows:
 
 Not measured: 10-bit HDR, Linux, the CPU decoder's skip path on hardware, and the time from the present call to the screen.
 
-## Beam racing: measured, opt-in (helps the median at low pace, not p95, worse `receive_to_present` at high pace)
+## Beam racing: measured, removed (helped the median at low pace, not p95, worse `receive_to_present` at high pace)
 
 The idea: with the host sending each row of blocks with the data it depends on (`pyrowaveRowOrder`),
 decode the picture in slices while it is still on the wire and present each slice before the display's
 beam reaches its rows, so a high PyroWave bitrate stops costing the time a whole frame takes to arrive.
 It was built in three pieces and measured against presenting whole pictures. It missed its default-on
-gate on loopback, so it ships as an opt-in: the `beam_race` setting (off by default) or
-`NIGHTJAR_BEAM_RACE=1`. Off, it costs nothing: no row order is asked of the host, no scan line probe
-runs, no slice is decoded or handed over, frames decode and present as without it
-([beam-racing.md](beam-racing.md)). On, a stream that cannot race says why in the log and on the stats
-overlay instead of quietly presenting whole pictures.
+gate on loopback and was later removed.
 
 What the pieces showed, all on this PC (RX 7900 XT) with the Nightjar desktop client in borderless
 fullscreen on the 5120x1440 240 Hz VRR display, loopback, 1080p60 PyroWave at 399 Mbps:
@@ -840,12 +833,9 @@ would on a separate client over a wired link, which is the case the idea is for;
 1 GbE and 2.5 GbE) is not done, and the leg here reads `receive_to_present` over loopback only. The
 number to beat on that link is the same rule.
 
-Decision: kept as an opt-in, off by default, not shipped as the default. The median picture age
+Decision: initially kept as an opt-in, off by default, then removed in the simplification pass. The median picture age
 gains 1.4 ms at pace 900 and 0.7 ms at pace 2100, which is less than the rule asked for, and the p95
-gains little. The wired NUC legs (3, 4 and 7), where the idea is meant to pay, are not run: until they
-are, the setting stays off by default and nothing recommends it. To try it, set `beam_race` in the
-settings file or run with `NIGHTJAR_BEAM_RACE=1`; `NIGHTJAR_BEAM_RACE_PRESENT=0` keeps the probe and the
-slices but presents whole pictures (the measurement's "whole" side).
+gains little.
 
 ## 4:4:4 at 4K on a 780M: what the decode costs, and the Linux report it does not explain
 

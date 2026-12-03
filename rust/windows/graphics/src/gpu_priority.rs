@@ -165,7 +165,7 @@ pub(crate) fn restore() -> Result<()> {
 }
 pub fn configure(
     gpu: &crate::capture::Device,
-    config: &butterpollo_config::config::Config,
+    _config: &butterpollo_config::config::Config,
 ) -> Result<()> {
     // SAFETY: the symbol types and repr(C) structs match the D3DKMT exports (the test checks their
     // layout), every pointer passed is a live local, and `library` outlives each symbol.
@@ -211,11 +211,7 @@ pub fn configure(
         {
             let _ = get(GetCurrentProcess().0, &mut original);
         }
-        let wanted = priority(
-            gpu.vendor,
-            hags,
-            config.boolean("nvenc_realtime_hags", true),
-        );
+        let wanted = priority(gpu.vendor, hags, true);
         let priority = apply_priority(
             |class| set(GetCurrentProcess().0, class),
             wanted,

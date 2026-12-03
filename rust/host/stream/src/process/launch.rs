@@ -245,18 +245,7 @@ pub(super) fn launch_with_environment(
         } else {
             butterpollo_media_policy::framegen::Rate::from_client(rate.parse()?)
         };
-        environment.insert(
-            "SUNSHINE_CLIENT_FPS".into(),
-            if h.config
-                .read()
-                .unwrap()
-                .boolean("envvar_compatibility_mode", false)
-            {
-                rate.rounded().to_string()
-            } else {
-                rate.to_string()
-            },
-        );
+        environment.insert("SUNSHINE_CLIENT_FPS".into(), rate.to_string());
     }
     for (key, value) in args {
         let name = match key.as_str() {

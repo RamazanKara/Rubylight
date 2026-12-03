@@ -1,15 +1,12 @@
-//! Windows DXGI DirectFlip / Independent Flip / MPO presentation policy, waitable swapchain
-//! latency control (`SetMaximumFrameLatency` honoring `NIGHTJAR_D3D11_MAX_LATENCY` +
-//! `GetFrameLatencyWaitableObject`), decode-to-present wake coalescing, and Win10 Exclusive
-//! Fullscreen scaled PyroWave color-metadata checks (Nightjar #120).
+//! Windows DXGI waitable-swapchain latency control (`SetMaximumFrameLatency` honoring
+//! `NIGHTJAR_D3D11_MAX_LATENCY` + `GetFrameLatencyWaitableObject`).
 //!
-//! `NIGHTJAR_WIN_DIRECTFLIP=0` disables waitable-latency and DirectFlip optimizations and keeps
-//! SDL's default DXGI flip behavior.
+//! `NIGHTJAR_WIN_DIRECTFLIP=0` disables waitable-latency waits and keeps SDL's default DXGI flip
+//! behavior.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Environment escape hatch (`=0` disables waitable-latency / DirectFlip optimization).
+/// Environment escape hatch (`=0` disables waitable-latency optimization).
 pub const WIN_DIRECTFLIP_ENV: &str = "NIGHTJAR_WIN_DIRECTFLIP";
 
 /// Target maximum frame latency requested on waitable flip-model swapchains.
@@ -22,11 +19,6 @@ pub const DEFAULT_WAITABLE_TIMEOUT_MS: u32 = 100;
 /// Consecutive wait timeouts before waitable waits step aside cleanly for the stream.
 pub const MAX_CONSECUTIVE_TIMEOUTS: u32 = 3;
 
-/// `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` (`0x0800`).
-pub const FLAG_ALLOW_TEARING: u32 = 0x0800;
-/// `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` (`0x0040`).
-pub const FLAG_FRAME_LATENCY_WAITABLE_OBJECT: u32 = 0x0040;
-
 /// Whether Windows DirectFlip / waitable-swapchain optimizations are enabled (`=0` disables).
 pub fn directflip_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -38,64 +30,10 @@ pub fn directflip_wanted(setting: Option<&str>) -> bool {
     setting.map(str::trim) != Some("0")
 }
 
-/// Computes the DXGI swapchain creation flags for flip-model presentation.
-pub const fn desired_swapchain_flags(waitable: bool, allow_tearing: bool) -> u32 {
-    let mut flags = 0u32;
-    if waitable {
-        flags |= FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
-    }
-    if allow_tearing {
-        flags |= FLAG_ALLOW_TEARING;
-    }
-    flags
-}
-
-/// Expected DWM presentation promotion state for a flip-model window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FlipMode {
-    /// Exclusive fullscreen swapchain bypassing DWM entirely.
-    ExclusiveFullscreen,
-    /// Borderless fullscreen flip-discard promoted to Independent Flip (DWM bypassed, 0-copy).
-    IndependentFlip,
-    /// Multi-Plane Overlay (MPO) direct scanout in windowed or borderless mode.
-    MpoDirectFlip,
-    /// Standard DWM desktop composition (fallback when occluded, non-flip, or disabled).
-    Composed,
-}
-
-/// Inputs classifying the active Windows DXGI flip promotion mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FlipConditions {
-    pub switch_enabled: bool,
-    pub exclusive_fullscreen: bool,
-    pub borderless_fullscreen: bool,
-    pub flip_model: bool,
-    pub mpo_supported: bool,
-    pub overlay_occluded: bool,
-    pub waitable_active: bool,
-}
-
-/// Classifies the expected DXGI flip promotion mode from window and adapter conditions.
-pub const fn classify_flip_mode(c: FlipConditions) -> FlipMode {
-    if c.exclusive_fullscreen {
-        return FlipMode::ExclusiveFullscreen;
-    }
-    if !c.switch_enabled || !c.flip_model {
-        return FlipMode::Composed;
-    }
-    if c.borderless_fullscreen && !c.overlay_occluded {
-        FlipMode::IndependentFlip
-    } else if c.mpo_supported && !c.overlay_occluded {
-        FlipMode::MpoDirectFlip
-    } else {
-        FlipMode::Composed
-    }
-}
-
 /// Whether DXGI waitable-swapchain waiting is permitted for this present.
 ///
 /// Strictly gated to blocking V-Sync presents (`is_vsync && !no_wait && !blank_present`);
-/// `Immediate`, `HostTimes`, `BeamRace`, and `NoWait` (`DXGI_PRESENT_DO_NOT_WAIT`) modes must
+/// `Immediate`, `HostTimes`, and `NoWait` (`DXGI_PRESENT_DO_NOT_WAIT`) modes must
 /// never wait on `GetFrameLatencyWaitableObject`.
 pub const fn waitable_wait_allowed(is_vsync: bool, no_wait: bool, blank_present: bool) -> bool {
     is_vsync && !no_wait && !blank_present
@@ -127,7 +65,7 @@ pub struct WaitableLatencyState {
     /// `Present` has consumed it yet (prevents double-waiting after early exits or refused presents).
     waited_for_next_present: bool,
     /// Count of actual `Present`s executed without a preceding wait (e.g. while in `Immediate`,
-    /// `HostTimes`, `BeamRace`, or `NoWait` modes), drained non-blockingly when blocking V-Sync resumes.
+    /// `HostTimes`, or `NoWait` modes), drained non-blockingly when blocking V-Sync resumes.
     unwaited_presents: u32,
 }
 
@@ -242,85 +180,6 @@ impl WaitableLatencyState {
     /// Total `(waits, timeouts)` recorded.
     pub const fn stats(&self) -> (u64, u64) {
         (self.total_waits, self.total_timeouts)
-    }
-}
-
-/// Coalesces multiple decode-ready notifications into a single UI-thread wakeup so a burst of
-/// decoded frames never floods SDL's event queue while the presenter waits on DXGI.
-#[derive(Debug, Default)]
-pub struct WakeCoalescer {
-    pending: AtomicBool,
-}
-
-impl WakeCoalescer {
-    /// Marks a wake as needed. Returns `true` only on the `false -> true` transition, telling the
-    /// decoder thread to push a single wakeup event to the UI loop.
-    pub fn notify(&self) -> bool {
-        !self.pending.swap(true, Ordering::AcqRel)
-    }
-
-    /// Clears the pending flag when the UI thread begins draining decoded frames.
-    pub fn drain(&self) -> bool {
-        self.pending.swap(false, Ordering::AcqRel)
-    }
-
-    /// Whether a wakeup is currently pending.
-    pub fn is_pending(&self) -> bool {
-        self.pending.load(Ordering::Acquire)
-    }
-}
-
-/// Expected DXGI swapchain color space for Windows SDR/HDR presentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SwapchainColorSpace {
-    /// `DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709` (8/10-bit SDR sRGB).
-    SdrG22P709,
-    /// `DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709` (16-bit scRGB linear HDR).
-    ScRgbLinearP709,
-    /// `DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020` (10-bit HDR10 PQ).
-    Hdr10PqP2020,
-}
-
-/// Verification inputs for Win10 Exclusive Fullscreen + `NIGHTJAR_DIRECT_PLANES` scaled PyroWave
-/// swapchain color metadata (Nightjar #120).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EfsPyrowaveColorCheck {
-    pub exclusive_fullscreen: bool,
-    pub direct_planes_env: bool,
-    pub one_to_one: bool,
-    pub hdr_stream: bool,
-    pub linear_backbuffer: bool,
-}
-
-/// Resolved presentation path and swapchain color space invariant for scaled PyroWave frames (#120).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EfsColorResolution {
-    /// Whether `direct_planes` draws directly into the back buffer (`false` whenever scaled).
-    pub uses_direct_planes: bool,
-    /// Swapchain color space that must remain consistent regardless of `NIGHTJAR_DIRECT_PLANES`.
-    pub swapchain_color_space: SwapchainColorSpace,
-    /// Whether linear RGB filtering is preserved during scaling (required to prevent #120 darkening).
-    pub linear_scale_preserved: bool,
-}
-
-/// Verifies that Win10 Exclusive Fullscreen scaled PyroWave frames keep identical swapchain color
-/// metadata and linear filtering whether `NIGHTJAR_DIRECT_PLANES=1` or `=0` (#120).
-pub const fn resolve_efs_pyrowave_color(check: EfsPyrowaveColorCheck) -> EfsColorResolution {
-    // Issue #120: direct planes only run 1:1 (`draws_one_to_one`); any scaled frame falls back to
-    // SDL's linear RGBA64F texture draw so scaling happens in linear RGB rather than Y'CbCr.
-    let uses_direct_planes = check.direct_planes_env && check.one_to_one;
-    let swapchain_color_space = if !check.hdr_stream {
-        SwapchainColorSpace::SdrG22P709
-    } else if check.linear_backbuffer {
-        SwapchainColorSpace::ScRgbLinearP709
-    } else {
-        SwapchainColorSpace::Hdr10PqP2020
-    };
-    let linear_scale_preserved = check.one_to_one || !uses_direct_planes;
-    EfsColorResolution {
-        uses_direct_planes,
-        swapchain_color_space,
-        linear_scale_preserved,
     }
 }
 
@@ -504,7 +363,7 @@ mod credit_tests {
     fn waitable_latency_enforces_strict_1_to_1_vsync_credit_gating() {
         // Gated strictly to blocking V-Sync presents.
         assert!(waitable_wait_allowed(true, false, false));
-        assert!(!waitable_wait_allowed(false, false, false), "Immediate/HostTimes/BeamRace must not wait");
+        assert!(!waitable_wait_allowed(false, false, false), "Immediate/HostTimes must not wait");
         assert!(!waitable_wait_allowed(true, true, false), "NoWait mode must not wait");
         assert!(!waitable_wait_allowed(true, false, true), "blank_present must not wait");
 

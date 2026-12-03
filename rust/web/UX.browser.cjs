@@ -522,12 +522,12 @@ test('the Settings home shows the main settings as outcomes, saves only changed 
   await page.getByRole('button', { name: 'Save changes', exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(writes, [{ path: '/api/config', body: { virtual_display_layout: 'extended' } }]);
   // Search covers every key and opens it in All settings, its folded group open.
-  await page.getByRole('searchbox', { name: 'Search all settings' }).fill('qr_pairing');
-  await page.getByRole('link', { name: /Pair with a QR code/ }).click();
-  await page.waitForURL(base + '/settings/advanced?setting=qr_pairing');
-  const debug = page.locator('details.disclosure', { has: page.locator(':scope > summary', { hasText: 'Debug switches' }) });
-  assert.equal(await debug.evaluate(node => node.open), true);
-  await page.locator('[data-setting="qr_pairing"]').waitFor();
+  await page.getByRole('searchbox', { name: 'Search all settings' }).fill('phase_lock');
+  await page.getByRole('link', { name: /Phase lock/ }).click();
+  await page.waitForURL(base + '/settings/picture?setting=phase_lock');
+  const fold = page.locator('details.disclosure', { has: page.locator(':scope > summary', { hasText: 'Frame pacing' }) });
+  assert.equal(await fold.evaluate(node => node.open), true);
+  await page.locator('[data-setting="phase_lock"]').waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + '/settings');
   await page.locator('[data-setting="sunshine_name"]').waitFor();

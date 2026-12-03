@@ -1,7 +1,6 @@
 //! Encoder input: preparing and submitting a surface, the per-frame bitrate
 //! and frame cap, waiting for queue capacity, and re-encoding a cut as a
 //! keyframe.
-pub(super) use super::reencode_pool::ReencodePool;
 use super::repeat_cache::{CachedConverted, CachedTexture};
 use super::*;
 
@@ -92,58 +91,6 @@ pub(super) fn acknowledge_keyframe(
 pub(super) fn frame_cap_target(automatic: bool, bytes: u64) -> Option<u64> {
     (automatic && bytes > 0).then_some(bytes)
 }
-/// `AMFTextureArrayIndexGUID` (AMF samples' DX11 interop): the slice of a
-/// texture array an AMF surface lives in.
-const ARRAY_INDEX: windows::core::GUID = windows::core::GUID::from_values(
-    0x2811_5527,
-    0xe7c3,
-    0x4b66,
-    [0x99, 0xd3, 0x4f, 0x2a, 0xe6, 0xb4, 0x7f, 0xaf],
-);
-
-/// The NV12 or P010 D3D11 texture and array subresource behind a VPE output
-/// `surface`, used only when an oversize scene cut triggers an IDR re-encode.
-fn vpe_surface_texture(
-    surface: &gpu::Surface,
-) -> Option<(windows::Win32::Graphics::Direct3D11::ID3D11Texture2D, u32)> {
-    use windows::Win32::Graphics::{
-        Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D},
-        Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010},
-    };
-    // SAFETY: `surface.0` is a live `AMFSurface` returned by `Vpe::convert`;
-    // plane 0's native pointer is a live `ID3D11Texture2D` kept alive by the
-    // surface and cloned (`AddRef`) before returning.
-    unsafe {
-        let v = &*(*surface.0).pVtbl;
-        if (v.GetMemoryType.unwrap())(surface.0) != AMF_MEMORY_TYPE_AMF_MEMORY_DX11 {
-            return None;
-        }
-        let plane = (v.GetPlaneAt.unwrap())(surface.0, 0);
-        if plane.is_null() {
-            return None;
-        }
-        let raw = ((*(*plane).pVtbl).GetNative.unwrap())(plane);
-        let texture = ID3D11Texture2D::from_raw_borrowed(&raw)?;
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        texture.GetDesc(&mut desc);
-        if desc.Format != DXGI_FORMAT_NV12 && desc.Format != DXGI_FORMAT_P010 {
-            return None;
-        }
-        let index = if desc.ArraySize > 1 {
-            let mut index = 0u32;
-            let mut size = std::mem::size_of::<u32>() as u32;
-            let _ = texture.GetPrivateData(
-                &ARRAY_INDEX,
-                &mut size,
-                Some(ptr::addr_of_mut!(index).cast()),
-            );
-            if index >= desc.ArraySize { 0 } else { index }
-        } else {
-            0
-        };
-        Some((texture.clone(), index))
-    }
-}
 
 impl Encoder {
     pub(super) fn prepare_surface(
@@ -194,7 +141,7 @@ impl Encoder {
         })();
         let ltr_rejected = ltr.is_err();
         if let Err(error) = ltr {
-            tracing::warn!(%error,"AMF LTR surface rejected; requesting a larger IDR recovery frame. Disable amd_ltr_frames if this repeats");
+            tracing::warn!(%error,"AMF LTR surface rejected; requesting a larger IDR recovery frame");
             idr = true;
             plan = butterpollo_media_policy::ltr::References::disabled_keyframe_plan();
         }
@@ -432,20 +379,7 @@ impl Encoder {
     /// names only the keyframe. SubmitInput is the last step that can fail:
     /// before it, nothing has changed.
     pub(super) fn reencode_as_idr(&mut self, cut: &Submission) -> Result<()> {
-        let (surface, reencoded_converted) = if let Some(vpe_surface) = self
-            .vpe_kept
-            .as_ref()
-            .filter(|(pts, _)| *pts == cut.pts)
-            .map(|(_, surface)| surface)
-        {
-            let (texture, index) = vpe_surface_texture(vpe_surface)
-                .context("VPE surface has no NV12/P010 D3D11 texture for re-encode")?;
-            let texture = self.reencode_pool.copy(&self._device, &texture, index)?;
-            (
-                gpu::wrap(self.context, &texture, &mut self.ownership)?.0,
-                Some(texture),
-            )
-        } else {
+        let (surface, reencoded_converted) =
             match (&cut._converted, &cut._converted12, self.compute.as_ref()) {
                 (Some(texture), _, _) => (
                     gpu::wrap(self.context, texture, &mut self.ownership)?.0,
@@ -455,8 +389,7 @@ impl Encoder {
                     (input.context.wrap(texture, &mut self.ownership)?, None)
                 }
                 _ => bail!("the frame's converted input was not kept"),
-            }
-        };
+            };
         let frame = cut.pts as u64 + 1;
         // SAFETY: As in `encode_gpu`: the fresh surface wraps the converted
         // texture the submission kept, which no later conversion has reused.
@@ -489,7 +422,6 @@ impl Encoder {
             self.last_submit = Some(result);
             check(result).context("AMF SubmitInput of the keyframe")?;
             // Only now: had SubmitInput failed, the references stay as they were.
-            self.release_vpe_kept(cut.pts);
             if ltr_rejected {
                 self.references.disable();
             }
@@ -525,42 +457,6 @@ impl Encoder {
             Ok(())
         }
     }
-    /// Convert `image` with AMF's video converter, or `None` when the
-    /// stream has none or this frame takes the shader conversion. A failed
-    /// conversion leaves the shaders converting the rest of the stream.
-    fn convert_vpe(
-        &mut self,
-        image: &GpuImage,
-        constants: [u32; 20],
-    ) -> Result<Option<vpe::Converted>> {
-        let Some(converter) = self.vpe.as_deref_mut() else {
-            return Ok(None);
-        };
-        if converter.failed {
-            return Ok(None);
-        }
-        let Ok(input) = converter.plan(image, self.luminance, self.overlay.is_some()) else {
-            return Ok(None);
-        };
-        match converter.convert(image, input, &mut self.ownership) {
-            Ok(converted) => {
-                // HDR dynamic metadata reads the capture directly via HdrStats's own
-                // constant buffer, avoiding constructing an unused shader converter or
-                // reading stale constants from a prior shader-fallback frame.
-                if let Some(stats) = self.graphics_stats.as_deref_mut() {
-                    stats.queue_values(image, constants);
-                }
-                Ok(Some(converted))
-            }
-            Err(error) => {
-                converter.failed = true;
-                let error = format!("{error:#}");
-                tracing::warn!(%error, "AMF video converter failed; the shader conversion converts the rest of this stream");
-                self.warnings.set("encoder_vpe", &format!("AMD hardware colour conversion stopped ({error}); converting with Rubylight's shaders for the rest of this stream."));
-                Ok(None)
-            }
-        }
-    }
     pub fn encode_gpu(
         &mut self,
         image: &GpuImage,
@@ -570,9 +466,6 @@ impl Encoder {
         let started = Instant::now();
         let repeat = std::mem::take(&mut self.repeat);
         let mut output = self.wait_capacity()?;
-        // Any earlier VPE surface can no longer be the newest submission once
-        // this frame is converted; release it before asking VPE for a new one.
-        self.vpe_kept = None;
         let rollover_idr = !idr
             && !self.hdr_metadata.needs_idr()
             && !self.recover
@@ -591,9 +484,6 @@ impl Encoder {
         let constants = crate::gpu_color::frame_constants(&self.config, image, self.luminance);
         let cacheable =
             self.overlay.is_none() && self.focus.settings.is_none() && self.focus.fixed.is_none();
-        let conversion_started = Instant::now();
-        // Whether AMF's video converter took this frame, on a stream that has one.
-        let mut vpe_used = None;
         let mut reused = false;
         let mut to_cache = None;
         let cached_surface = if cacheable
@@ -668,18 +558,7 @@ impl Encoder {
                 let kept = (self.cut_limit.is_some() && self.slice_blocks == 0 && !idr)
                     .then(|| converted.texture.clone());
                 (surface, (None, kept), Some(converted.conversion))
-            } else if let Some(converted) = self.convert_vpe(image, constants)? {
-                vpe_used = Some(true);
-                // HLG's `held` prepass texture is RGB/FP16 input to VPE (already
-                // held by `self.ownership`), not the NV12/P010 output for re-encoding.
-                // `converted.surface` itself is retained in `self.vpe_kept` after
-                // `SubmitInput` so non-cut frames pay zero D3D11 copy or allocation.
-                let _ = converted.held;
-                (converted.surface, (None, None), None)
             } else {
-                if self.vpe.is_some() {
-                    vpe_used = Some(false);
-                }
                 if self
                     .gpu_convert
                     .as_ref()
@@ -708,7 +587,6 @@ impl Encoder {
                 (surface, (Some(texture), None), None)
             }
         };
-        let conversion_elapsed = conversion_started.elapsed();
         let (converted, converted12) = converted;
         self.set_bitrate(bitrate)?;
         // SAFETY: surface owns a live AMF interface backed by this encoder's device;
@@ -815,11 +693,6 @@ impl Encoder {
             // still retains it until the encoder returns its output.
             let accepted = Instant::now();
             self.last_accepted = Some(accepted);
-            // AMF's video converter: which path converted the frame, how long it took and
-            // how old the frame was when the encoder accepted it.
-            if let (Some(vpe), Some(used)) = (self.vpe.as_deref_mut(), vpe_used) {
-                vpe.record(used, conversion_elapsed, image.captured);
-            }
             if let Some(texture) = to_cache {
                 self.last_converted = Some(CachedConverted::new(image, constants, texture));
             }
@@ -839,12 +712,7 @@ impl Encoder {
                 _converted: converted,
                 _converted12: converted12,
             });
-            if vpe_used == Some(true) && self.cut_limit.is_some() && self.slice_blocks == 0 && !idr
-            {
-                self.vpe_kept = Some((self.index, surface));
-            } else {
-                drop(surface);
-            }
+            drop(surface);
             self.backlog.submitted();
             if let Some(thread) = &self.output_thread {
                 if self.focus.verify.is_some() || self.focus.fixed.is_some() {

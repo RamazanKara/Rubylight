@@ -630,7 +630,7 @@ pub(crate) fn start(
             cancel(h, &launch);
             GuestRoomError::Failed(format!("{error:#}"))
         })?,
-        rtx: h.config.read().unwrap().webrtc_rtx(),
+        rtx: true,
     };
     let mut audio_layout = OpusLayout::select(2, false, None).map_err(|error| {
         cancel(h, &launch);

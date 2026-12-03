@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
-use butterpollo_input_policy::{audio_haptics, couch_menu, dualsense, input_policy};
+use butterpollo_input_policy::{audio_haptics, couch_menu};
 use butterpollo_media_policy::{framegen, stream_preset};
 
 /// Full cross-domain `Config` validation and persistence checks.
@@ -45,9 +45,6 @@ impl ConfigExt for Config {
                 crate::nucleus::mode::parse(&next.values[crate::nucleus::mode::KEY])
                     .map_err(anyhow::Error::msg)?;
             }
-            if changed(dualsense::HAPTICS_GAIN) {
-                dualsense::check_haptics_gain(&next.values[dualsense::HAPTICS_GAIN])?;
-            }
             for key in audio_haptics::SETTINGS {
                 if changed(key) {
                     audio_haptics::check(key, &next.values[key])?;
@@ -60,17 +57,6 @@ impl ConfigExt for Config {
                 {
                     tracing::warn!("{warning}");
                 }
-            }
-            // Warn, not refuse: either setting alone is fine. The couch menu
-            // values were checked above, so the read refuses none.
-            if couch_menu::chord::SETTINGS
-                .into_iter()
-                .chain(["back_button_timeout"])
-                .any(changed)
-                && let Some(warning) = couch_menu::chord::OpenWith::read(next, &mut |_, _, _| {})
-                    .select_conflict(input_policy::back_button_timeout(next))
-            {
-                tracing::warn!("{warning}");
             }
             Ok(())
         })

@@ -237,7 +237,7 @@ fn the_launch_offers_what_the_4_4_4_and_10_bit_settings_add() {
     let hdr = offered_formats(&Settings { hdr: true, prefer_yuv444: true, sdr_10bit: true, ..hevc.clone() }, COLOR_SCM, &decodes_all());
     assert_eq!(hdr.formats, video_formats(CodecPreference::Hevc, true, COLOR_SCM));
     assert_eq!(color_notice(&hdr, VIDEO_FORMAT_H265_MAIN10), None);
-    let packed = offered_formats(&Settings { experimental_packed_444: true, prefer_yuv444: true, ..hevc.clone() }, COLOR_SCM, &decodes_all());
+    let packed = offered_formats_decoding(&Settings { prefer_yuv444: true, ..hevc.clone() }, COLOR_SCM, &decodes_all(), color_probe::BASE_FORMATS, true);
     assert_eq!(packed.formats, video_formats(CodecPreference::Hevc, false, 0));
     assert_eq!(color_notice(&packed, VIDEO_FORMAT_H265).as_deref(),
         Some("4:4:4 full color is not available for this stream: 4:4:4 full color is on and uses its own 4:4:4 and 10-bit handling."));
@@ -274,7 +274,6 @@ fn the_decoder_is_checked_only_when_a_setting_reaches_it() {
     assert!(probes_color(&on));
     assert!(probes_color(&Settings { sdr_10bit: true, ..Default::default() }));
     assert!(!probes_color(&Settings { hdr: true, ..on.clone() }));
-    assert!(!probes_color(&Settings { experimental_packed_444: true, ..on.clone() }));
     assert!(!probes_color(&Settings { codec: CodecPreference::PyroWave, ..on }));
 }
 
@@ -288,8 +287,6 @@ fn the_base_probe_checks_only_formats_the_launch_can_offer() {
     assert_eq!(with(CodecPreference::Av1, false), VIDEO_FORMAT_H265 | VIDEO_FORMAT_AV1_MAIN8, "HEVC is AV1's fallback");
     assert_eq!(with(CodecPreference::Av1, true), color_probe::BASE_FORMATS);
     assert_eq!(with(CodecPreference::PyroWave, false), VIDEO_FORMAT_H265, "the HEVC PyroWave falls back to");
-    let packed = Settings { experimental_packed_444: true, codec: CodecPreference::Av1, ..Default::default() };
-    assert_eq!(base_probe_formats(&packed), 0);
     // What is not checked is not offered either: each launch's offer stays within it.
     for codec in [CodecPreference::H264, CodecPreference::Hevc, CodecPreference::Av1, CodecPreference::Auto, CodecPreference::PyroWave] {
         for hdr in [false, true] {
@@ -308,7 +305,7 @@ fn the_base_probe_checks_only_formats_the_launch_can_offer() {
 fn plain_formats_the_hardware_decoder_cannot_decode_are_not_offered() {
     let all = SCM_H264 | SCM_HEVC | SCM_HEVC_MAIN10 | SCM_AV1_MAIN8 | SCM_AV1_MAIN10;
     let hdr = |codec| Settings { codec, hdr: true, ..Default::default() };
-    let offered = |settings: &Settings, decodable| offered_formats_decoding(settings, all, &decodes_all(), decodable).formats;
+    let offered = |settings: &Settings, decodable| offered_formats_decoding(settings, all, &decodes_all(), decodable, false).formats;
     let eight_bit = VIDEO_FORMAT_H265 | VIDEO_FORMAT_AV1_MAIN8;
     assert_eq!(offered(&hdr(CodecPreference::Hevc), color_probe::BASE_FORMATS), VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10);
     assert_eq!(offered(&hdr(CodecPreference::Hevc), eight_bit), VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265, "no Main10 decoder");
@@ -321,8 +318,11 @@ fn plain_formats_the_hardware_decoder_cannot_decode_are_not_offered() {
     assert_eq!(offered(&hdr(CodecPreference::Av1), VIDEO_FORMAT_H265 | VIDEO_FORMAT_AV1_MAIN8), VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_AV1_MAIN8);
     assert_eq!(offered(&hdr(CodecPreference::Av1), color_probe::BASE_FORMATS), VIDEO_FORMAT_H264 | color_probe::BASE_FORMATS);
     assert_eq!(offered(&Settings::default(), 0), VIDEO_FORMAT_H264);
-    let packed = Settings { experimental_packed_444: true, codec: CodecPreference::Hevc, ..Default::default() };
-    assert_eq!(offered(&packed, 0), offered(&packed, color_probe::BASE_FORMATS));
+    let packed = Settings { codec: CodecPreference::Hevc, ..Default::default() };
+    assert_eq!(
+        offered_formats_decoding(&packed, all, &decodes_all(), 0, true).formats,
+        offered_formats_decoding(&packed, all, &decodes_all(), color_probe::BASE_FORMATS, true).formats
+    );
     // `offered_formats` is the offer of a decoder that decodes them all.
     assert_eq!(offered_formats(&hdr(CodecPreference::Hevc), all, &decodes_all()).formats, offered(&hdr(CodecPreference::Hevc), color_probe::BASE_FORMATS));
     // Software decoding decodes them all, by the software decoder.
@@ -337,20 +337,20 @@ fn a_codec_this_device_does_not_decode_is_told_with_the_one_streamed() {
     let all = SCM_H264 | SCM_HEVC | SCM_HEVC_MAIN10 | SCM_AV1_MAIN8 | SCM_AV1_MAIN10;
     let av1_hdr = Settings { codec: CodecPreference::Av1, hdr: true, ..Default::default() };
     let hevc_all = VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10;
-    let (log, notice) = codec_fallback(&av1_hdr, all, hevc_all, 0, VIDEO_FORMAT_H265_MAIN10).expect("told");
+    let (log, notice) = codec_fallback(&av1_hdr, all, hevc_all, 0, VIDEO_FORMAT_H265_MAIN10, false).expect("told");
     assert_eq!(notice, "This device doesn’t decode AV1 10-bit, so Nightjar uses HEVC Main10.");
     assert!(log.contains("AV1 10-bit was chosen") && log.ends_with("streaming HEVC Main10"), "{log}");
     let av1 = Settings { hdr: false, ..av1_hdr.clone() };
-    assert_eq!(codec_fallback(&av1, all, hevc_all, 0, VIDEO_FORMAT_H265).map(|(_, n)| n).as_deref(),
+    assert_eq!(codec_fallback(&av1, all, hevc_all, 0, VIDEO_FORMAT_H265, false).map(|(_, n)| n).as_deref(),
         Some("This device doesn’t decode AV1, so Nightjar uses HEVC."));
     let hevc = Settings { codec: CodecPreference::Hevc, ..Default::default() };
-    assert_eq!(codec_fallback(&hevc, all, 0, 0, VIDEO_FORMAT_H264).map(|(_, n)| n).as_deref(),
+    assert_eq!(codec_fallback(&hevc, all, 0, 0, VIDEO_FORMAT_H264, false).map(|(_, n)| n).as_deref(),
         Some("This device doesn’t decode HEVC, so Nightjar uses H.264."));
     // Nothing to tell: it decodes, it streams, the PC doesn't encode it, or no codec was chosen.
-    assert_eq!(codec_fallback(&av1_hdr, all, color_probe::BASE_FORMATS, 0, VIDEO_FORMAT_AV1_MAIN10), None);
-    assert_eq!(codec_fallback(&av1_hdr, SCM_H264 | SCM_HEVC | SCM_HEVC_MAIN10, hevc_all, 0, VIDEO_FORMAT_H265_MAIN10), None);
-    assert_eq!(codec_fallback(&Settings::default(), all, 0, 0, VIDEO_FORMAT_H264), None);
-    let german = crate::strings::with_lang(crate::strings::Lang::De, || codec_fallback(&hevc, all, 0, 0, VIDEO_FORMAT_H264));
+    assert_eq!(codec_fallback(&av1_hdr, all, color_probe::BASE_FORMATS, 0, VIDEO_FORMAT_AV1_MAIN10, false), None);
+    assert_eq!(codec_fallback(&av1_hdr, SCM_H264 | SCM_HEVC | SCM_HEVC_MAIN10, hevc_all, 0, VIDEO_FORMAT_H265_MAIN10, false), None);
+    assert_eq!(codec_fallback(&Settings::default(), all, 0, 0, VIDEO_FORMAT_H264, false), None);
+    let german = crate::strings::with_lang(crate::strings::Lang::De, || codec_fallback(&hevc, all, 0, 0, VIDEO_FORMAT_H264, false));
     assert_eq!(german.map(|(_, n)| n).as_deref(), Some("Dieses Gerät decodiert HEVC nicht, daher nutzt Nightjar H.264."));
 }
 
@@ -358,20 +358,20 @@ fn a_codec_this_device_does_not_decode_is_told_with_the_one_streamed() {
 /// packed mode for streams HEVC packed where it was refused: the player is told.
 #[test]
 fn packed_full_chroma_on_av1_that_streams_hevc_is_told() {
-    let packed = Settings { codec: CodecPreference::Av1, experimental_packed_444: true, ..Default::default() };
-    assert_ne!(offered_formats(&packed, 0, &decodes_all()).formats & VIDEO_FORMAT_H265, 0, "HEVC is the packed fallback");
-    let (log, notice) = codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_H265).expect("told");
+    let packed = Settings { codec: CodecPreference::Av1, ..Default::default() };
+    assert_ne!(offered_formats_decoding(&packed, 0, &decodes_all(), color_probe::BASE_FORMATS, true).formats & VIDEO_FORMAT_H265, 0, "HEVC is the packed fallback");
+    let (log, notice) = codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_H265, true).expect("told");
     assert_eq!(notice, "4:4:4 full color cannot run AV1 with this PC and device, so Nightjar uses HEVC.");
     assert!(log.contains("full chroma") && log.ends_with("streaming HEVC"), "{log}");
     // HDR: HEVC Main10 packed ranks above AV1 8-bit packed, and says so.
     let hdr = Settings { hdr: true, ..packed.clone() };
-    assert_eq!(codec_fallback(&hdr, 0, 0, 0, VIDEO_FORMAT_H265_MAIN10).map(|(_, n)| n).as_deref(),
+    assert_eq!(codec_fallback(&hdr, 0, 0, 0, VIDEO_FORMAT_H265_MAIN10, true).map(|(_, n)| n).as_deref(),
         Some("4:4:4 full color cannot run AV1 10-bit with this PC and device, so Nightjar uses HEVC Main10."));
     // AV1 packed at either depth, and HEVC packed chosen, need no word (8-bit has its own notice).
-    assert_eq!(codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_AV1_MAIN8), None);
-    assert_eq!(codec_fallback(&hdr, 0, 0, 0, VIDEO_FORMAT_AV1_MAIN8), None);
-    assert_eq!(codec_fallback(&Settings { codec: CodecPreference::Hevc, ..hdr }, 0, 0, 0, VIDEO_FORMAT_H265), None);
-    let german = crate::strings::with_lang(crate::strings::Lang::De, || codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_H265));
+    assert_eq!(codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_AV1_MAIN8, true), None);
+    assert_eq!(codec_fallback(&hdr, 0, 0, 0, VIDEO_FORMAT_AV1_MAIN8, true), None);
+    assert_eq!(codec_fallback(&Settings { codec: CodecPreference::Hevc, ..hdr }, 0, 0, 0, VIDEO_FORMAT_H265, true), None);
+    let german = crate::strings::with_lang(crate::strings::Lang::De, || codec_fallback(&packed, 0, 0, 0, VIDEO_FORMAT_H265, true));
     assert_eq!(german.map(|(_, n)| n).as_deref(), Some("4:4:4-Vollfarbe kann AV1 mit diesem PC und Gerät nicht nutzen, daher nutzt Nightjar HEVC."));
 }
 
@@ -382,23 +382,23 @@ fn ten_bit_sdr_and_4_4_4_that_only_hevc_carries_stream_hevc_and_say_why() {
     let base = VIDEO_FORMAT_H265 | VIDEO_FORMAT_AV1_MAIN8;
     let hevc_color = (color::YUV444_FORMATS | color::SDR10_FORMATS) & !(VIDEO_FORMAT_AV1_MAIN10 | VIDEO_FORMAT_AV1_HIGH8_444);
     let sdr10 = Settings { codec: CodecPreference::Av1, sdr_10bit: true, ..Default::default() };
-    let offer = offered_formats_decoding(&sdr10, COLOR_SCM, &(hevc_color, String::new()), base);
+    let offer = offered_formats_decoding(&sdr10, COLOR_SCM, &(hevc_color, String::new()), base, false);
     assert_eq!((offer.formats, offer.sdr10.clone()), (VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_MAIN10, Ok(())));
-    assert_eq!(codec_fallback(&sdr10, COLOR_SCM, base, hevc_color, VIDEO_FORMAT_H265_MAIN10).map(|(_, n)| n).as_deref(),
+    assert_eq!(codec_fallback(&sdr10, COLOR_SCM, base, hevc_color, VIDEO_FORMAT_H265_MAIN10, false).map(|(_, n)| n).as_deref(),
         Some("This device doesn’t decode AV1 10-bit, so Nightjar uses HEVC Main10."));
     let yuv444 = Settings { sdr_10bit: false, prefer_yuv444: true, ..sdr10.clone() };
-    let offer = offered_formats_decoding(&yuv444, COLOR_SCM, &(hevc_color, String::new()), base);
+    let offer = offered_formats_decoding(&yuv444, COLOR_SCM, &(hevc_color, String::new()), base, false);
     assert_eq!((offer.formats, offer.yuv444.clone()), (VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265 | VIDEO_FORMAT_H265_REXT8_444, Ok(())));
-    assert_eq!(codec_fallback(&yuv444, COLOR_SCM, base, hevc_color, VIDEO_FORMAT_H265_REXT8_444).map(|(_, n)| n).as_deref(),
+    assert_eq!(codec_fallback(&yuv444, COLOR_SCM, base, hevc_color, VIDEO_FORMAT_H265_REXT8_444, false).map(|(_, n)| n).as_deref(),
         Some("This device doesn’t decode AV1 4:4:4, so Nightjar uses HEVC 4:4:4."));
     // A PC without AV1 Main10 makes way too, unsaid as with HDR; AV1 that carries it keeps AV1.
     let no_av1_main10 = COLOR_SCM & !SCM_AV1_MAIN10;
-    let offer = offered_formats_decoding(&sdr10, no_av1_main10, &decodes_all(), base);
+    let offer = offered_formats_decoding(&sdr10, no_av1_main10, &decodes_all(), base, false);
     assert_eq!(offer.formats & (VIDEO_FORMAT_AV1_MAIN8 | VIDEO_FORMAT_H265_MAIN10), VIDEO_FORMAT_H265_MAIN10);
-    assert_eq!(codec_fallback(&sdr10, no_av1_main10, base, color::YUV444_FORMATS | color::SDR10_FORMATS, VIDEO_FORMAT_H265_MAIN10), None);
-    let offer = offered_formats_decoding(&sdr10, COLOR_SCM, &decodes_all(), base);
+    assert_eq!(codec_fallback(&sdr10, no_av1_main10, base, color::YUV444_FORMATS | color::SDR10_FORMATS, VIDEO_FORMAT_H265_MAIN10, false), None);
+    let offer = offered_formats_decoding(&sdr10, COLOR_SCM, &decodes_all(), base, false);
     assert_eq!(offer.formats, VIDEO_FORMAT_H264 | base | VIDEO_FORMAT_AV1_MAIN10);
-    assert_eq!(codec_fallback(&sdr10, COLOR_SCM, base, hevc_color, VIDEO_FORMAT_H265), None, "8-bit HEVC is no color fallback");
+    assert_eq!(codec_fallback(&sdr10, COLOR_SCM, base, hevc_color, VIDEO_FORMAT_H265, false), None, "8-bit HEVC is no color fallback");
 }
 
 /// 10-bit launches decoded the 4:4:4 fixtures too with 4:4:4 off (about 12 ms).

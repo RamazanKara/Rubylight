@@ -224,19 +224,6 @@ fn log_pyrowave_probe_error(ten_bit: bool, reason: &str) {
     }
 }
 
-/// Proleptic Gregorian civil date to days since 1970-01-01 (Howard Hinnant algorithm).
-// Windows and Unix (Linux and macOS) share this date helper via local_day().
-#[cfg_attr(not(any(windows, unix, test)), allow(dead_code))]
-pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let y = year - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m = i64::from(month);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
 /// Converts Unix UTC seconds to the local calendar day index since 1970-01-01.
 pub(crate) fn local_day(secs: u64) -> i64 {
     #[cfg(windows)]
@@ -249,7 +236,7 @@ pub(crate) fn local_day(secs: u64) -> i64 {
         let (mut local_ft, mut st) = (FILETIME::default(), SYSTEMTIME::default());
         // SAFETY: valid pointers to local structs filled by Win32 time conversion.
         if unsafe { FileTimeToLocalFileTime(&ft, &mut local_ft).is_ok() && FileTimeToSystemTime(&local_ft, &mut st).is_ok() } {
-            return days_from_civil(i64::from(st.wYear), u32::from(st.wMonth), u32::from(st.wDay));
+            return platform_hooks::days_from_civil(i64::from(st.wYear), u32::from(st.wMonth), u32::from(st.wDay));
         }
     }
     // Unix (Linux and macOS): convert UTC seconds to local calendar day via `localtime_r`.
@@ -260,7 +247,7 @@ pub(crate) fn local_day(secs: u64) -> i64 {
             let mut tm: libc::tm = unsafe { std::mem::zeroed() };
             let out = unsafe { libc::localtime_r(&t, &mut tm) };
             if !out.is_null() {
-                return days_from_civil(
+                return platform_hooks::days_from_civil(
                     i64::from(tm.tm_year) + 1900,
                     (tm.tm_mon + 1).max(1) as u32,
                     tm.tm_mday.max(1) as u32,
@@ -274,9 +261,6 @@ pub(crate) fn local_day(secs: u64) -> i64 {
 /// Registers crate-level callback hooks before SDL and the UI initialize.
 pub(crate) fn register_hooks() {
     nightjar_desktop_config::register_internet_hook(nightjar_core::internet::set_enabled);
-    font_loader::register();
-    conn_test::register();
-    pin_clock::register();
     shortcuts_runtime::register_hooks();
     platform_hooks::register(platform_hooks::PlatformHooks {
         pyrowave_probe: |device, ten_bit, auto_renderer| {
@@ -294,7 +278,6 @@ pub(crate) fn register_hooks() {
             stream::enhance::settings_probe(device as *mut std::ffi::c_void)
                 .map(|cap| cap.is_some())
         },
-        clear_scan_sync: stream::scan_sync::clear_all,
         metalfx_supported: stream::metalfx_supported,
         offers_714: stream::offers_714,
         audio_playback_devices: stream::audio_playback_devices,
@@ -325,6 +308,10 @@ pub(crate) fn register_hooks() {
         },
         local_day,
         copy_text: sdl::copy_text,
+        reduces_motion: font_loader::os_reduces_motion,
+        conn_test_start: conn_test::start,
+        pin_store: Some(pin_clock::open_store),
+        font_loader: Some((font_loader::system_fonts, font_loader::is_usable_outline_face)),
     });
 }
 
@@ -532,7 +519,7 @@ pub(crate) fn choose_renderer_gpu(
     let gpu = handheld::starts_on_gpu(settings.renderer, settings.renderer == config::Renderer::Auto && (gpu || gpu_for_vulkan_video(vulkan_video, vulkan_choice)));
     // Straight to the display, OpenGL keeps DRM master where the video planes can share it.
     #[cfg(target_os = "linux")]
-    let gpu = match kms::active().then(|| kms::renderer_for(settings.renderer, settings.video_planes)).flatten() {
+    let gpu = match kms::active().then(|| kms::renderer_for(settings.renderer, true)).flatten() {
         Some(gpu) => gpu,
         None => gpu,
     };

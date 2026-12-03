@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_receive_coalescing">Grupowanie pakietów wideo</string>
-    <string name="summary_receive_coalescing">Odczytuje pakiety wideo partiami, zmniejszając obciążenie CPU przy wysokiej przepływności. Wyłącz, jeśli obraz jest rozpikselowany lub czarny.</string>
-</resources>

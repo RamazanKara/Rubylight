@@ -45,37 +45,21 @@ final class PreferenceMigrations {
                 .remove(UNLOCK_FPS_STRING)
                 .remove(FULL_RANGE_PREF_STRING)
                 .remove(VULKAN_RENDER_PREF_STRING)
-                .remove(GPU_MAX_CLOCKS_PREF_STRING)
-                .remove(RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING)
-                .remove(RETIRED_LINK_PROBE_PREF_STRING)
                 .remove(UPSCALING_PREF_STRING)
                 .remove(UPSCALING_SHARPNESS_PREF_STRING)
                 .remove(FRAME_WARP_PREF_STRING)
                 .remove(YUV444_PREF_STRING)
                 .remove(PACKED_444_PREF_STRING)
-                .remove(TEXTURE_VIEW_PREF_STRING)
                 .remove(VRR_PREF_STRING)
-                .remove(REAL_VRR_PREF_STRING)
                 .remove(SimpleProfile.VRR_OPT_IN)
                 .remove(SimpleProfile.VRR_LAST)
-                .remove(HOST_FRAME_TIMES_PREF_STRING)
-                .remove(ARR_FIXED_TIMING_PREF_STRING)
                 .remove(CONTENT_RATE_FRAME_RATE_PREF_STRING)
                 .remove(FRAME_PACING_PREF_STRING)
                 .remove(FRACTIONAL_VSYNC_PREF_STRING)
-                .remove(DROP_LATE_FRAMES_PREF_STRING)
                 .remove(REDUCE_REFRESH_RATE_PREF_STRING)
-                .remove(RETIRED_CHIPSET_TUNING_PREF_STRING)
-                .remove(HEVC_LOW_LATENCY_MODE_PREF_STRING)
-                .remove(DISABLE_HEVC_LOW_LATENCY_PREF_STRING)
-                .remove(COVERING_DECODER_SIZE_PREF_STRING)
-                .remove(CODEC_DIRECT_PREF_STRING)
-                .remove(DECODE_QUEUE_FRAMES_PREF_STRING)
-                .putBoolean(CODEC_LOW_LATENCY_PREF_STRING, false)
-                .putBoolean(VENDOR_LOW_LATENCY_PREF_STRING, false)
-                .putBoolean(CODEC_PERFORMANCE_PREF_STRING, false)
                 .putBoolean(PHONE_PERFORMANCE_HINTS_PREF_STRING, false)
                 .apply();
+        retireUnusedPrefs(prefs);
     }
 
     static void completeLanguagePreferenceMigration(Context context) {
@@ -148,62 +132,22 @@ final class PreferenceMigrations {
         return wasOff;
     }
 
-    static boolean migrateReceiveDecodePriorityDefault(SharedPreferences prefs) {
-        if (prefs.getBoolean(RECEIVE_DECODE_PRIORITY_DEFAULT_ON_PREF_STRING, false)) {
-            return false;
-        }
-        boolean wasOff = !prefs.getBoolean(RECEIVE_DECODE_PRIORITY_PREF_STRING, true);
-        SharedPreferences.Editor editor = prefs.edit().putBoolean(RECEIVE_DECODE_PRIORITY_DEFAULT_ON_PREF_STRING, true);
-        if (wasOff) {
-            editor.putBoolean(RECEIVE_DECODE_PRIORITY_PREF_STRING, true);
-        }
-        editor.apply();
-        return wasOff;
-    }
-
-    static boolean migrateSubmitHintDefault(SharedPreferences prefs) {
-        if (prefs.getBoolean(SUBMIT_HINT_DEFAULT_ON_PREF_STRING, false)) {
-            return false;
-        }
-        boolean wasOff = !prefs.getBoolean(SUBMIT_HINT_PREF_STRING, true);
-        SharedPreferences.Editor editor = prefs.edit().putBoolean(SUBMIT_HINT_DEFAULT_ON_PREF_STRING, true);
-        if (wasOff) {
-            editor.putBoolean(SUBMIT_HINT_PREF_STRING, true);
-        }
-        editor.apply();
-        return wasOff;
-    }
-
-    static void retireEngineChoice(SharedPreferences prefs) {
-        if (prefs.contains(RETIRED_RUST_ENGINE_PREF_STRING) || prefs.contains(RETIRED_RUST_ENGINE_DEFAULT_ON_PREF_STRING)) {
-            prefs.edit().remove(RETIRED_RUST_ENGINE_PREF_STRING).remove(RETIRED_RUST_ENGINE_DEFAULT_ON_PREF_STRING).apply();
+    /** Migrates legacy packed 4:4:4 toggle into the unified Sharper colored text key before cleanup. */
+    static void migratePacked444ToYuv444(SharedPreferences prefs) {
+        if (prefs.getBoolean(PACKED_444_PREF_STRING, false) && !prefs.getBoolean(YUV444_PREF_STRING, false)) {
+            prefs.edit().putBoolean(YUV444_PREF_STRING, true).apply();
         }
     }
 
-    static void retireChipsetTuning(SharedPreferences prefs) {
-        if (prefs.contains(RETIRED_CHIPSET_TUNING_PREF_STRING)) {
-            prefs.edit().remove(RETIRED_CHIPSET_TUNING_PREF_STRING).apply();
+    /** Removes every retired preference key listed in {@link SettingsCatalogGen#RETIRED_KEYS}. */
+    static void retireUnusedPrefs(SharedPreferences prefs) {
+        SharedPreferences.Editor editor = null;
+        for (String key : RETIRED_KEYS) {
+            if (prefs.contains(key)) {
+                editor = (editor != null ? editor : prefs.edit()).remove(key);
+            }
         }
-    }
-
-    static void retireMeasuredWorseDebugPrefs(SharedPreferences prefs) {
-        if (prefs.contains(RETIRED_LINK_PROBE_PREF_STRING) || prefs.contains(RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING)) {
-            prefs.edit()
-                    .remove(RETIRED_LINK_PROBE_PREF_STRING)
-                    .remove(RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING)
-                    .apply();
-        }
-    }
-
-    static boolean migrateCodecLowLatencyCorruption(SharedPreferences prefs) {
-        if (prefs.getBoolean(CODEC_LOW_LATENCY_CORRUPTION_OFF_PREF_STRING, false) ||
-                !MediaCodecHelper.hasLowLatencyCorruptingDecoder()) {
-            return false;
-        }
-        boolean wasOn = prefs.getBoolean(CODEC_LOW_LATENCY_PREF_STRING, true);
-        prefs.edit().putBoolean(CODEC_LOW_LATENCY_CORRUPTION_OFF_PREF_STRING, true)
-                .putBoolean(CODEC_LOW_LATENCY_PREF_STRING, false).apply();
-        return wasOn;
+        if (editor != null) editor.apply();
     }
 
     static void migrateOverlayMode(SharedPreferences prefs) {

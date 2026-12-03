@@ -1,5 +1,4 @@
 //! Web console, LAN/localhost HTTP API, and client-facing native API routes.
-pub mod console;
 pub mod native_api;
 pub mod web;
 

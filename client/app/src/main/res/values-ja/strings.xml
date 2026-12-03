@@ -13,8 +13,6 @@
     <string name="frame_warp_reason_full_chroma">フルクロマがオンです</string>
     <string name="frame_warp_reason_renderer">GPU による描画を開始できませんでした</string>
     <string name="frame_warp_replaces_upscaling">Frame Warp はアップスケーリングなしで画像を描画します。</string>
-    <string name="title_tv_display_compatibility">TV コンポジター互換モード</string>
-    <string name="summary_tv_display_compatibility">ほとんどの TV ではオフのままにしてください。ペーシングが詰まると Nightjar が自動で有効にします。カクつきや点滅がある TV で即座に強制する場合にオンにしてください。</string>
     <string name="scut_deleted_pc">PC は削除されています</string>
     <string name="scut_not_paired">PC はペアリングされていません</string>
     <string name="help_loading_title">ヘルプ</string>
@@ -67,9 +65,6 @@
     <string name="conn_establishing_title">接続中</string>
     <string name="conn_establishing_msg">接続を開始しています</string>
     <string name="conn_metered">このネットワークではデータ通信料がかかる場合があります。ストリーミングは大量のデータを使用します。</string>
-    <string name="conn_client_latency">平均デコード時間:</string>
-    <string name="conn_client_latency_hw">ハードウェア デコード時間:</string>
-    <string name="conn_hardware_latency">平均ハードウェア デコード時間:</string>
     <string name="conn_starting">開始しています</string>
     <string name="conn_error_title">接続エラー</string>
     <string name="conn_terminated_title">接続が終了しました</string>
@@ -208,8 +203,6 @@
     <string name="summary_checkbox_small_icon_mode">カバーアートを小さく表示し、画面により多くのゲームを並べます。</string>
     <string name="title_quick_resume">クイック再開</string>
     <string name="summary_quick_resume">PC を選んだ際にゲーム一覧をスキップして実行中のゲームへ直接戻ります。必要に応じて PC メニューからライブラリを開けます。</string>
-    <string name="title_checkbox_enable_sops">ゲーム設定の最適化 (SOPS)</string>
-    <string name="summary_checkbox_enable_sops">配信向けに PC がゲーム内設定を調整することを許可します。自分のグラフィック設定を維持したい場合はオフにしてください。</string>
     <string name="title_checkbox_host_audio">PC 側の音声再生を維持</string>
     <string name="title_unlock_fps">すべてのフレームレートを表示</string>
     <string name="title_checkbox_disable_warnings">接続の警告を非表示</string>
@@ -237,8 +230,6 @@
     <string name="summary_enable_hdr">より明るいハイライトと広い色域のため HDR を有効にします。HDR ディスプレイと PC 側での HDR 有効化が必要です。</string>
     <string name="title_full_range">フルレンジカラー</string>
     <string name="summary_full_range">0〜255 のフルカラーレンジを要求します。PC とディスプレイの両方がフルレンジ対応でない場合はオフのままにしてください（黒つぶれや白飛びの原因になります）。</string>
-    <string name="title_enable_post_stream_toast">配信後のデコード概要</string>
-    <string name="summary_enable_post_stream_toast">配信終了時にこのデバイスの平均映像デコード時間を表示します（総遅延ではなくデコード時間のみ）。</string>
     <string name="toast_controller_type_changed">モーション操作によってコントローラの種類が変わる場合があります。</string>
     <string name="resolution_360p">360p</string>
     <string name="resolution_480p">480p</string>
@@ -263,8 +254,6 @@
     <string name="pacing_balanced">バランス</string>
     <string name="pacing_balanced_alt">バランス（FPS 制限あり）</string>
     <string name="pacing_smoothness">最も滑らかな映像（遅延増）</string>
-    <string name="pacing_balanced_every">バランス（全フレームを保持）</string>
-    <string name="pacing_host_times">PC のフレームタイミング</string>
     <string name="title_analog_scrolling">マウスモードのスクロールスティック</string>
     <string name="summary_analog_scrolling">コントローラーのマウスモードでスクロールに使うスティックを選びます。もう一方がカーソル移動になります。</string>
     <string name="analogscroll_none">両方のスティックでマウスを操作</string>
@@ -282,12 +271,7 @@
     <string name="yuv444_fallback_hdr">HDR と「4:4:4 フルカラー」は併用できません。HDR が優先されます。</string>
     <string name="title_virtual_display">仮想ディスプレイ</string>
     <string name="title_vrr">可変リフレッシュレート</string>
-    <string name="summary_vrr">可変リフレッシュ対応画面を受信フレームに同期します（フレームペーシングの代わり）。オンはティアリングを防いで滑らかに表示し、最速は最小遅延で即座に表示します。</string>
-    <string-array name="vrr_choice_names">
-        <item>オフ</item>
-        <item>オン</item>
-        <item>最速</item>
-    </string-array>
+    <string name="summary_vrr">可変リフレッシュ対応画面を受信フレームに同期します（フレームペーシングの代わり）。</string>
     <string name="title_virtual_display_scale">PC のレンダリング解像度</string>
     <string name="summary_virtual_display_scale" formatted="false">ストリーム解像度に対する PC 側のレンダリング解像度の比率です。100%超はスーパーサンプリングで鮮明になり、100%未満は GPU 負荷を抑えます。</string>
     <string name="title_virtual_display_dpi">PC のディスプレイ拡大率</string>
@@ -301,24 +285,10 @@
     <string name="latency_csv_saved">遅延の CSV を保存しました。</string>
     <string name="latency_csv_failed">遅延の CSV を保存できませんでした。</string>
     <string name="latency_csv_lost">処理の遅れで失われた CSV の行: %1$d</string>
-    <string name="title_codec_low_latency">Android の低遅延モード</string>
-    <string name="summary_codec_low_latency">Android 標準の低遅延デコーダーモードを要求します。映像が止まる・乱れる場合のみオフにしてください。</string>
-    <string name="title_vendor_low_latency">チップセットの低遅延モード</string>
-    <string name="summary_vendor_low_latency">チップセット固有の低遅延デコードを有効にします。このデバイスで映像が不安定になる場合のみオフにしてください。</string>
-    <string name="title_codec_performance">デコーダーのパフォーマンス ヒント</string>
-    <string name="summary_codec_performance">低遅延のためデコーダーの最大クロック速度と優先度を要求します。バッテリー消費がわずかに増えます。</string>
     <string name="title_phone_performance_hints">スマートフォンのパフォーマンス ヒント</string>
     <string name="summary_phone_performance_hints">デコードが追いつかない時に CPU クロックが上がるよう、デコード時間を Android に通知します。性能比較時のみオフにしてください。</string>
-    <string name="title_gpu_max_clocks">PyroWave の GPU パフォーマンスを向上</string>
-    <string name="summary_gpu_max_clocks">発熱とバッテリー消費と引き換えに GPU を高クロック動作させ、PyroWave デコードを高速化します。</string>
     <string name="title_fractional_vsync">分数V-Sync</string>
     <string name="summary_fractional_vsync">ストリーム FPS の2〜4倍で動作する画面（120 Hz で 60 FPS など）で、各フレームを均等に保持してわずかな遅延でカクつきを抑えます。</string>
-    <string name="title_texture_view">互換性の高い映像表示</string>
-    <string name="summary_texture_view">トラブルシューティング: 黒画面やちらつき用の代替映像レンダラーです。負荷が増え、HDR・10ビット SDR・PyroWave が無効になります。</string>
-    <string name="title_unbatched_input">マウスとペンの非一括入力</string>
-    <string name="summary_unbatched_input">低遅延のためマウスとペンの入力をまとめずに即座に送信します。高ポーリングレートマウスでは CPU と帯域をやや多く使います。</string>
-    <string name="title_network_priority">ストリームの通信を優先</string>
-    <string name="summary_network_priority">配信スレッドとネットワーク通信の OS 優先度を上げます。トラブルシューティング時のみオフにしてください。</string>
     <string name="stream_menu">ストリーム</string>
     <string name="stream_disconnect">切断</string>
     <string name="stream_clipboard_send">クリップボードを PC に送信</string>
@@ -443,11 +413,6 @@
     <string name="keyboard_shortcuts_replace_button">置き換え</string>
     <string name="keyboard_shortcuts_exported">ショートカットをエクスポートしました。</string>
     <string name="keyboard_shortcuts_file_error">ショートカットのファイルを読み書きできませんでした。ファイルへのアクセスを確認し、ショートカットが 32 個以下の有効なエクスポート ファイルを使用してください。</string>
-    <string name="title_disable_hevc_low_latency">HEVC の低遅延フラグ</string>
-    <string name="summary_disable_hevc_low_latency">HEVC デコーダーの低遅延フラグを制御します。自動は既知の問題あるデコーダーを除外します。HEVC がカクつく・止まる場合はオフにしてください。</string>
-    <string name="hevc_low_latency_auto">自動</string>
-    <string name="hevc_low_latency_on">オン</string>
-    <string name="hevc_low_latency_off">オフ</string>
     <string name="title_oled_black">OLEDブラック</string>
     <string name="continue_here_playing_on">%1$s は %2$s でプレイ中です</string>
     <string name="continue_here_action">ここで続ける</string>
@@ -477,13 +442,10 @@
         <item>オン</item>
         <item>オン（ゲームに合わせる）</item>
     </string-array>
-    <string name="title_arr_fixed_timing">適応画面での固定タイミング</string>
-    <string name="summary_arr_fixed_timing">VRR オフ時にフレームペーシングを安定させるため、可変リフレッシュ画面を固定 Hz として扱います。VRR オフ時に動きがカクつく場合以外はオフのままにしてください。</string>
     <string name="tag_unused_adaptive_screen">使用されません：この画面は独自にリフレッシュを設定します</string>
     <string name="tag_unused_refresh">使用されません：この画面の %1$d Hz はフレームレートの 2～4 倍ではありません</string>
     <string name="tag_unused_refresh_switched">使用されません：ストリームで切り替わるこの画面の %1$d Hz はフレームレートの 2～4 倍ではありません</string>
     <string name="tag_unused_with">%1$s とは併用できません</string>
-    <string name="tag_every_frame_with">全フレームの保持は %1$s とは併用できません</string>
     <string name="scut_outdated_title">ショートカットが古くなっています</string>
     <string name="scut_pc_gone">このショートカットの PC は、PC 一覧にもうありません。PC 一覧から追加し直してください。</string>
     <string name="scut_pc_unpaired">このデバイスは、このショートカットの PC とのペアリングが解除されています。PC 一覧からもう一度ペアリングしてください。</string>
@@ -607,7 +569,7 @@
     <string name="controller_studio_touchpad">タッチパッド</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · トリガー %2$d%%</string>
     <string name="controller_studio_a11y_summary">コントローラースタジオ: ボタン配置 %1$s、スティックのデッドゾーン %2$d%%、トリガーのデッドゾーン %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">フリーズを防ぐため、このデコーダーの HEVC の低遅延フラグを自動的にオフにしました。設定 → 詳細設定 で変更できます。</string>
+    <string name="hevc_low_latency_auto_disabled_notice">フリーズを防ぐため、このデコーダーの HEVC の低遅延フラグを自動的にオフにしました。</string>
     <string name="hub_sync_sheet_title">同期済みプロファイルと PC 上書き設定</string>
     <string name="hub_sync_sheet_summary">この PC と同期されたプロファイル、コントローラー設定、上書き設定</string>
     <string name="hub_sync_revision">PC と同期済み（リビジョン %1$d）</string>

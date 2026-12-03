@@ -23,7 +23,6 @@ fn hdr_full_and_limited_range_match_absolute_pq_on_both_gpu_paths() -> Result<()
             ..Default::default()
         };
         let mut graphics = Converter::new(&gpu, &config, (image.width, image.height, image.pixel))?;
-        graphics.compute = None;
         let graphics_pixels = readback(&gpu, graphics.convert(&source)?.as_ref())?;
         let mut converter =
             crate::compute::Converter::new(compute.clone(), image.width, image.height, true)?;
@@ -134,9 +133,6 @@ fn gpu_hlg_matches_the_cpu_reference_in_every_converter() -> Result<()> {
     };
     let source = (image.width, image.height, image.pixel);
     let uploaded = GpuImage::upload_settled(&gpu, &image)?;
-    let mut pixel_passes = Converter::new(&gpu, &config, source)?;
-    pixel_passes.compute = None;
-    let pixel_passes = readback(&gpu, pixel_passes.convert(&uploaded)?.as_ref())?;
     let mut graphics = Converter::new(&gpu, &config, source)?;
     let graphics = readback(&gpu, graphics.convert(&uploaded)?.as_ref())?;
     let queue = crate::compute::Compute::for_device(&gpu.device)?;
@@ -165,11 +161,7 @@ fn gpu_hlg_matches_the_cpu_reference_in_every_converter() -> Result<()> {
         let y = 0.2627 * rgb[0] + 0.6780 * rgb[1] + 0.0593 * rgb[2];
         let expected = (64. + 876. * y).round().clamp(0., 1023.);
         let x = patch * 64 + 32;
-        for (path, output) in [
-            ("pixel passes", &pixel_passes),
-            ("graphics", &graphics),
-            ("compute", &compute),
-        ] {
+        for (path, output) in [("graphics", &graphics), ("compute", &compute)] {
             let actual = f64::from(output[32 * width + x]);
             assert!(
                 (actual - expected).abs() <= 2.,

@@ -97,6 +97,9 @@ class ModuleHeaderTests(unittest.TestCase):
                 'src/missing.rs': '/// Item doc is not a module header.\npub fn nope() {}\n',
                 'src/empty_bang.rs': '//!\n//!\npub fn nope() {}\n',
                 'src/legacy_no_doc.rs': 'pub fn grandfathered() {}\n',
+                'src/foo_tests.rs': '#[test] fn t() {}\n',
+                'crate/build.rs': 'fn main() {}\n',
+                'client/app/src/test/java/com/example/FooTest.java': 'package com.example;\npublic class FooTest {}\n',
                 'src/trailing_comment_bracket.rs': (
                     '#![allow(unused)] // [unclosed bracket in comment\n'
                     '//! Real header after trailing comment bracket.\n'

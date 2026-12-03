@@ -1,47 +1,11 @@
 //! Approving a device from this one (native `GET /pairing/requests`, `POST /pairing/approve` and
 //! `/pairing/deny`), offered while the host lists the feature `pairing.approve` and this device
-//! holds Host control. The pinned native API types predate them, so they live here.
-//!
-//! A refusal's `code` (`wrong_pin`, `pairing_unconfirmed`, `pairing_ended`, `pairing_cooldown`) is newer than the pinned
-//! `ErrorCode` too and reads as `Unknown`; its message, in the host's words, is what is shown.
+//! holds Host control.
 
-use serde::{Deserialize, Serialize};
-
-pub const FEATURE_PAIRING_APPROVE: &str = "pairing.approve";
-
-/// `GET /pairing/requests`, and the answer to a denial: who still waits.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairingRequests {
-    pub requests: Vec<PairingRequest>,
-}
-
-/// One waiting device. `name` is the device's own choice; `address` is what the host saw.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairingRequest {
-    pub id: String,
-    pub name: String,
-    pub address: String,
-    pub age_seconds: u64,
-}
-
-/// The body of `POST /pairing/approve`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairingApprove {
-    pub id: String,
-    pub pin: String,
-}
-
-/// The body of `POST /pairing/deny`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairingDeny {
-    pub id: String,
-}
-
-/// The answer to an approval: the device that has now paired.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PairingApproved {
-    pub name: String,
-}
+pub use super::native_api::feature::PAIRING_APPROVE as FEATURE_PAIRING_APPROVE;
+pub use super::native_api::pairing::{
+    PairingApprove, PairingApproved, PairingDeny, PairingRequest, PairingRequests,
+};
 
 /// A Moonlight PIN: four digits, which is all the host accepts too.
 pub fn valid_pairing_pin(pin: &str) -> bool {

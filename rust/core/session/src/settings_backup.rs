@@ -65,11 +65,10 @@ const KEY: &str = "credentials/cakey.pem";
 const WAKE_RELAY_FILE: &str = crate::wake::relay::CREDENTIALS_FILE;
 const LEGACY_WAKE_RELAY_FILE: &str = crate::wake::relay::FILE;
 /// The settings that say where the host's files are (`ProfileFiles`).
-const LOCATION_KEYS: [&str; 6] = [
+const LOCATION_KEYS: [&str; 5] = [
     "file_state",
     "credentials_file",
     "file_apps",
-    "vibeshine_file_state",
     "cert",
     "pkey",
 ];

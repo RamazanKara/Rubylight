@@ -48,7 +48,7 @@ mod focus;
 mod pipeline;
 
 use device::*;
-pub use device::{Compute, enabled, shareable};
+pub use device::{Compute, shareable};
 pub(crate) use focus::focus_buffer;
 use focus::*;
 pub use focus::{FocusSettings, MapView};

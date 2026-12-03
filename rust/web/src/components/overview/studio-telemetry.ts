@@ -7,7 +7,6 @@ const CAPTURES: Record<string, string> = {
   'idd-push': 'Direct driver push',
   idd_push: 'Direct driver push',
   wgc: 'Windows Graphics Capture',
-  wgcc: 'WGC constant rate',
   dxgi: 'Desktop Duplication',
   ddx: 'Desktop Duplication',
   d3d11: 'Direct3D 11',

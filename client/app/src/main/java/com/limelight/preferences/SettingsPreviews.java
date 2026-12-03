@@ -29,14 +29,12 @@ import java.util.Map;
 
 /**
  * The settings whose choices are easier to see than to read, and their preview cards (SettingsPreviewCard): Frame
- * pacing, HDR, Upscaling (with its sharpness) and Video size. Their rows use settings_preference_preview, which shows
+ * pacing, HDR and Video size. Their rows use settings_preference_preview, which shows
  * the picture of the current choice; their pickers show one card per choice. The settings, their keys and their
  * values are unchanged: only the control is new.
  */
 final class SettingsPreviews {
-    static final String FRAME_PACING = "frame_pacing", HDR = "checkbox_enable_hdr", UPSCALING = "upscaling_mode",
-            SHARPNESS = "upscaling_sharpness";
-    private static final int DEFAULT_SHARPNESS = 50;
+    static final String FRAME_PACING = "frame_pacing", HDR = "checkbox_enable_hdr";
     /** A row bound again this soon after its choice changed replays the change: the list builds a new row each time. */
     private static final long REPLAY_MS = 300;
     private static final int WIDE_DP = 600;
@@ -67,22 +65,13 @@ final class SettingsPreviews {
         return kindOf(key) != SettingsPreviewCard.NONE;
     }
 
-    private static int sharpness(SharedPreferences prefs) {
-        try {
-            return prefs == null ? DEFAULT_SHARPNESS : prefs.getInt(SHARPNESS, DEFAULT_SHARPNESS);
-        } catch (ClassCastException e) {
-            return DEFAULT_SHARPNESS;
-        }
-    }
-
     /** The picture's state for each of a list's values, or for each mode of Video size (which has no values). */
     static float[] states(String key, CharSequence[] values, int count, SharedPreferences prefs) {
         float[] states = new float[count];
         int kind = kindOf(key);
         for (int i = 0; i < count; i++) {
             String value = values == null ? null : values[i].toString();
-            states[i] = kind == SettingsPreviewCard.PACING ? PreviewPacing.choice(value)
-                    : UPSCALING.equals(key) ? PreviewEdge.softness(value, sharpness(prefs)) : i;
+            states[i] = kind == SettingsPreviewCard.PACING ? PreviewPacing.choice(value) : i;
         }
         return states;
     }
@@ -99,7 +88,7 @@ final class SettingsPreviews {
             return prefs == null ? VideoScaling.FIT : StreamSettingsSearchAndSummaries.storedVideoScaling(prefs);
         }
         String value = preference instanceof ListPreference ? ((ListPreference) preference).getValue() : null;
-        return FRAME_PACING.equals(key) ? PreviewPacing.choice(value) : PreviewEdge.softness(value, sharpness(prefs));
+        return PreviewPacing.choice(value);
     }
 
     /** What the picture means, in words: the setting's own help. */

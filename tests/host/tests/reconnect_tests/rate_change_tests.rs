@@ -205,21 +205,7 @@ async fn rate_changes_set_the_bitrate_and_queue_the_rate() -> Result<()> {
         (invalid.bitrate_kbps, invalid.fps_millihz),
         (20_000, 60_000)
     );
-
-    h.h.config
-        .write()
-        .unwrap()
-        .values
-        .insert("stream_reconfigure".into(), "false".into());
-    // As a save does: the control thread makes its configuration again only then.
-    h.h.config_version.fetch_add(1, Ordering::Release);
-    client.send_control(RATE_CHANGE_MESSAGE_TYPE, &ask(5, 0, 30_000));
-    let disabled = answer(&client, 5).await;
-    assert_eq!(
-        (disabled.fps, disabled.fps_millihz),
-        (Outcome::refused(Reason::Disabled), 60_000)
-    );
-    assert_eq!(rate_answers(&client).len(), 5);
+    assert_eq!(rate_answers(&client).len(), 4);
     h.end(&session, client).await?;
     h.finish().await
 }

@@ -5,7 +5,6 @@ import com.limelight.binding.input.KeyboardTranslator;
 import com.limelight.binding.input.capture.InputCaptureProvider;
 import com.limelight.binding.input.driver.SteamControllerBleManager;
 import com.limelight.binding.input.driver.UsbDriverService;
-import com.limelight.binding.input.evdev.EvdevListener;
 import com.limelight.binding.input.pad.PointerMove;
 import com.limelight.binding.input.touch.TrackpadPointer;
 import com.limelight.binding.video.DecoderSetupFailure;
@@ -72,7 +71,7 @@ import android.widget.TextView;
 import java.util.Locale;
 
 public class Game extends Activity implements SurfaceHolder.Callback, TextureView.SurfaceTextureListener,
-        OnGenericMotionListener, OnTouchListener, NvConnectionListener, EvdevListener,
+        OnGenericMotionListener, OnTouchListener, NvConnectionListener,
         OnSystemUiVisibilityChangeListener, GameGestures, StreamView.InputCallbacks,
         PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener,
         com.limelight.ui.StreamWindow {
@@ -809,11 +808,6 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     }
 
     @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
-    @Override public void mouseMove(int deltaX, int deltaY) { touchInput.mouseMove(deltaX, deltaY); }
-    @Override public void mouseButtonEvent(int buttonId, boolean down) { touchInput.mouseButtonEvent(buttonId, down); }
-    @Override public void mouseVScroll(byte amount) { conn.sendMouseScroll(amount); }
-    @Override public void mouseHScroll(byte amount) { conn.sendMouseHScroll(amount); }
-    @Override public void keyboardEvent(boolean buttonDown, short keyCode) { keyboardInput.keyboardEvent(buttonDown, keyCode); }
 
     @Override
     public void onSystemUiVisibilityChange(int visibility) {

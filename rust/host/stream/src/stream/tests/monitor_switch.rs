@@ -58,12 +58,12 @@ fn monitor_switch_allowed_enforces_role_mode_and_keyboard_permission() {
 #[test]
 fn capture_key_switch_scope_isolates_independent_owners_and_disallowed_roles() {
     let config = Config::default();
-    let base = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "", false);
-    let owner_a = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "", false)
+    let base = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "");
+    let owner_a = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "")
         .with_switch_scope(Some("owner-a".into()));
-    let owner_a_dup = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "", false)
+    let owner_a_dup = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "")
         .with_switch_scope(Some("owner-a".into()));
-    let owner_b = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "", false)
+    let owner_b = CaptureKey::new("wgc", r"\\.\DISPLAY1", false, &config, "")
         .with_switch_scope(Some("owner-b".into()));
     assert_eq!(owner_a, owner_a_dup);
     assert_ne!(owner_a, owner_b);

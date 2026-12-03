@@ -552,17 +552,6 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarDiscoveryJni_wake
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarDiscoveryJni_wakePollPendingCount(
-    _: JNIEnv,
-    _: JClass,
-    handle: jlong,
-) -> jint {
-    POLL_STATES
-        .with(handle, |state| state.pending_count() as jint)
-        .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarDiscoveryJni_wakeLaunchCreate(
     _: JNIEnv,
     _: JClass,

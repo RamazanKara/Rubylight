@@ -222,10 +222,21 @@ pub fn import(source: &Path, destination: &Path) -> Result<()> {
                 }
             }
         }
+        // Migrate an imported profile's vibeshine_state.json (under any custom
+        // `vibeshine_file_state` path in the source file) without keeping the retired setting.
+        let aliases_source = config.path("vibeshine_file_state", &source, "vibeshine_state.json");
+        if aliases_source.is_file() && !stage.join("vibeshine_state.json").is_file() {
+            copy_file(
+                &aliases_source,
+                &stage.join("vibeshine_state.json"),
+                &mut files,
+                &mut total,
+            )?;
+        }
+        rewritten.values.remove("vibeshine_file_state");
         for (key, target) in [
             ("file_state", "sunshine_state.json"),
             ("file_apps", "apps.json"),
-            ("vibeshine_file_state", "vibeshine_state.json"),
             ("credentials_file", "sunshine_credentials.json"),
             ("cert", "credentials/cacert.pem"),
             ("pkey", "credentials/cakey.pem"),
@@ -247,8 +258,6 @@ pub fn import(source: &Path, destination: &Path) -> Result<()> {
                 }
             } else if usable || !configured {
                 continue;
-            } else if key == "vibeshine_file_state" {
-                rewritten.values.insert(key.into(), target.into());
             } else {
                 // As in the C++ host, the default file is used (or made).
                 if !matches!(key, "cert" | "pkey") {

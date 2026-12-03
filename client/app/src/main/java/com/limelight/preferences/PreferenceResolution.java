@@ -256,15 +256,6 @@ final class PreferenceResolution {
         return framePacingValue(prefs.getString(FRAME_PACING_PREF_STRING, DEFAULT_FRAME_PACING));
     }
 
-    static int decodeQueueFrames(String stored) {
-        try {
-            int frames = Integer.parseInt(stored.trim());
-            return frames >= 1 && frames <= DEFAULT_DECODE_QUEUE_FRAMES ? frames : DEFAULT_DECODE_QUEUE_FRAMES;
-        } catch (NumberFormatException e) {
-            return DEFAULT_DECODE_QUEUE_FRAMES;
-        }
-    }
-
     static int mobileBitrateLimit(String stored) {
         try {
             int kbps = Integer.parseInt(stored.trim());

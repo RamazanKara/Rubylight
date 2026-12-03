@@ -2,24 +2,15 @@
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JIntArray};
-use jni::sys::{JNI_FALSE, jboolean, jbyte, jint, jintArray, jlong};
+use jni::sys::{JNI_FALSE, jboolean, jbyte, jint, jlong};
 use nightjar_policy::controller::mapping::{
-    ANDROID_TO_LI_BUTTON_MAP, apply_emulated_combos_on_down, apply_emulated_combos_on_up,
-    apply_usb_clickpad, button_down_step, button_up_step, flip_face_buttons, held_buttons,
-    is_handled_gamepad_key, normalize_mapped_target, remap_key_event,
+    apply_emulated_combos_on_down, apply_emulated_combos_on_up, apply_usb_clickpad,
+    button_down_step, button_up_step, flip_face_buttons, held_buttons, is_handled_gamepad_key,
+    normalize_mapped_target, remap_key_event,
 };
 
 use super::write_ints;
 use crate::policy::jbool;
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarInputJni_androidButtonKeycodes(
-    mut env: JNIEnv,
-    _: JClass,
-) -> jintArray {
-    let keys: Vec<i32> = ANDROID_TO_LI_BUTTON_MAP.iter().map(|&(k, _)| k).collect();
-    crate::policy::int_array(&mut env, &keys)
-}
 
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]

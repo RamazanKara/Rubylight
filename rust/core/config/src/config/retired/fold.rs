@@ -1,5 +1,5 @@
 //! Folding earlier multi-key settings into their current single-setting representations.
-use super::super::retired_gen::{FOLDED_KEYS, LIBRARY_SYNC_OPTIONS, MIN_QP, RENAMED_KEYS};
+use super::super::retired_gen::{FOLDED_KEYS, LIBRARY_SYNC_OPTIONS, RENAMED_KEYS};
 use super::super::{parse_boolean, parse_integer, unquote};
 use std::collections::BTreeMap;
 
@@ -31,18 +31,11 @@ pub const PYROWAVE_FEC: &str = "pyrowave_critical_fec_percentage";
 pub const DD_DISCONNECT_BEHAVIOR: &str = "dd_disconnect_behavior";
 /// The setting folded into [`DD_DISCONNECT_BEHAVIOR`].
 pub const DD_REVERT_ON_DISCONNECT: &str = "dd_config_revert_on_disconnect";
-/// The retired Minimum quantizer switch of NVIDIA NVENC.
-pub const MIN_QP_SWITCH: &str = "nvenc_enable_min_qp";
 /// Updates (`off`, `tell_me`, `install`).
 pub const UPDATES: &str = "updates";
 pub const AUTO_UPDATE: &str = "auto_update";
 /// How often to check, in seconds.
 pub const UPDATE_CHECK_INTERVAL: &str = "update_check_interval";
-/// Confirm game focus attempts (`playnite_focus_attempts`).
-pub const PLAYNITE_FOCUS_ATTEMPTS: &str = "playnite_focus_attempts";
-/// The retired Playnite stop-after-first-confirmation switch folded into
-/// [`PLAYNITE_FOCUS_ATTEMPTS`].
-pub const PLAYNITE_FOCUS_EXIT_ON_FIRST: &str = "playnite_focus_exit_on_first";
 
 /// Fold the launchers' `<launcher>_<option>` settings into the shared
 /// `library_<option>` one (`LIBRARY_SYNC_OPTIONS`).
@@ -410,44 +403,11 @@ pub fn fold_disconnect_behavior(layer: &mut serde_json::Map<String, serde_json::
     true
 }
 
-/// Whether a saved Minimum quantizer switch was on.
-pub fn min_qp_switch_on(value: &str) -> bool {
-    parse_boolean(value).unwrap_or(false)
-}
-
-/// The minimum QPs of a layer holding the retired Minimum quantizer switch.
-pub fn fold_min_qp(
-    layer: &mut serde_json::Map<String, serde_json::Value>,
-    held: impl Fn(&str) -> bool,
-    reset: bool,
-) -> bool {
-    let Some(switch) = layer.remove(MIN_QP_SWITCH) else {
-        return false;
-    };
-    let on = match &switch {
-        serde_json::Value::String(text) => min_qp_switch_on(text),
-        serde_json::Value::Null => false,
-        other => min_qp_switch_on(&other.to_string()),
-    };
-    for &(key, default) in MIN_QP {
-        if on {
-            if !layer.contains_key(key) && !held(key) {
-                layer.insert(key.to_owned(), default.into());
-            }
-        } else if reset {
-            layer.insert(key.to_owned(), serde_json::Value::Null);
-        } else {
-            layer.insert(key.to_owned(), 0.into());
-        }
-    }
-    true
-}
-
 /// Retired/renamed keys that already existed before v7.0.0 folded
 /// `nvenc_enable_min_qp` and the per-launcher `library_*` sync switches.
 /// Kept as a frozen list so keys retired in 7.1+ (such as
 /// `playnite_focus_exit_on_first`) never mark a v7.0.x config as pre-7.0
-/// and wipe active `nvenc_min_qp_*` or re-enable per-launcher sync.
+/// and re-enable per-launcher sync.
 const PRE_7_0_RETIRED_KEYS: &[&str] = &[
     // Folded before v7.0.0:
     "dd_hdr_request_override",
@@ -476,31 +436,11 @@ pub fn holds_retired_settings(values: &BTreeMap<String, String>) -> bool {
     })
 }
 
-/// Whether a configuration file predates v7.0.0's `nvenc_min_qp_*` and
-/// `library_*` sync migrations.
+/// Whether a configuration file predates v7.0.0's `library_*` sync migrations.
 pub fn predates_7_0_migrations(values: &BTreeMap<String, String>) -> bool {
     values
         .keys()
         .any(|key| PRE_7_0_RETIRED_KEYS.contains(&key.as_str()))
-}
-
-/// The minimum QPs of a configuration file ([`fold_min_qp`] over its settings).
-pub fn fold_min_qp_values(values: &mut BTreeMap<String, String>, old_file: bool) -> bool {
-    let on = match values.remove(MIN_QP_SWITCH) {
-        Some(switch) => min_qp_switch_on(&switch),
-        None if old_file => false,
-        None => return false,
-    };
-    for &(key, default) in MIN_QP {
-        if on {
-            values
-                .entry(key.to_owned())
-                .or_insert_with(|| default.to_string());
-        } else {
-            values.remove(key);
-        }
-    }
-    true
 }
 
 /// Updates for what one layer saved.
@@ -568,50 +508,4 @@ pub fn folded_in_layer(option: &str, request: &str) -> Option<&'static str> {
         "force_on" | "force_off" => None,
         option => folded_hdr(Some(option), request),
     }
-}
-
-/// Playnite focus attempts for the retired `playnite_focus_exit_on_first` switch.
-/// Returns `Some("1")` when the switch was on and `playnite_focus_attempts` did not
-/// already disable focusing (`<= 0`).
-pub fn folded_playnite_focus(
-    attempts: Option<&str>,
-    exit_on_first: Option<&str>,
-) -> Option<&'static str> {
-    if exit_on_first.and_then(parse_boolean) != Some(true) {
-        return None;
-    }
-    if attempts
-        .and_then(parse_integer)
-        .is_some_and(|count| count <= 0)
-    {
-        return None;
-    }
-    Some("1")
-}
-
-/// [`folded_playnite_focus`] over a JSON layer.
-/// `held` is the host's current `playnite_focus_attempts` value when applying a
-/// partial update, so sending `{"playnite_focus_exit_on_first": true}` respects
-/// an already-disabled (`<= 0`) `playnite_focus_attempts` unless the update
-/// itself explicitly supplies `playnite_focus_attempts`.
-pub fn fold_playnite_focus(
-    layer: &mut serde_json::Map<String, serde_json::Value>,
-    held: Option<&str>,
-) -> bool {
-    let Some(exit_on_first) = layer.remove(PLAYNITE_FOCUS_EXIT_ON_FIRST) else {
-        return false;
-    };
-    let text = |value: &serde_json::Value| match value {
-        serde_json::Value::String(text) => Some(text.clone()),
-        serde_json::Value::Null => None,
-        other => Some(other.to_string()),
-    };
-    let attempts = match layer.get(PLAYNITE_FOCUS_ATTEMPTS) {
-        Some(value) => text(value),
-        None => held.map(str::to_owned),
-    };
-    if folded_playnite_focus(attempts.as_deref(), text(&exit_on_first).as_deref()).is_some() {
-        layer.insert(PLAYNITE_FOCUS_ATTEMPTS.to_owned(), 1.into());
-    }
-    true
 }

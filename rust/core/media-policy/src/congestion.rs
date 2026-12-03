@@ -9,7 +9,7 @@
 //! half as WebRTC's `goog_cc` runs it), written for this host:
 //!
 //! - **Inter-arrival groups**: packets sent within [`BURST_US`] of a group's first form one
-//!   group (half a frame above 120 fps, [`crate::pacing_high_hz`]); each completed group gives
+//!   group (half a frame above 120 fps, [`group_burst_us`]); each completed group gives
 //!   a send delta and an arrival delta against the one before.
 //! - **Trendline filter**: the accumulated one-way delay variation, smoothed, and its slope over
 //!   the last [`TRENDLINE_WINDOW`] groups by least squares.
@@ -56,7 +56,7 @@ pub use control::{ClientClock, Continuity, Control, FLOOR_KBPS, SendLedger};
 use trendline::Deltas;
 pub use trendline::{
     BASE_DELAY_WINDOW_US, BURST_US, DelayHistogram, INITIAL_THRESHOLD, OVERUSE_TIME_MS, SMOOTHING,
-    THRESHOLD_GAIN, TRENDLINE_WINDOW, Usage,
+    THRESHOLD_GAIN, TRENDLINE_WINDOW, Usage, group_burst_us,
 };
 use trendline::{BaseDelay, Group, InterArrival, Trendline};
 
@@ -339,9 +339,9 @@ impl Congestion {
     }
 
     /// The stream's frame period: above 120 fps the inter-arrival groups shrink to half a frame
-    /// ([`crate::pacing_high_hz::group_burst_us`]). A change forgets the open groups.
+    /// ([`group_burst_us`]). A change forgets the open groups.
     pub fn set_frame_period(&mut self, period: std::time::Duration) {
-        let burst = crate::pacing_high_hz::group_burst_us(period);
+        let burst = group_burst_us(period);
         if burst != self.inter.burst_us() {
             self.inter.set_burst_us(burst);
         }

@@ -168,19 +168,14 @@ fn verify(
             } else {
                 layout.pack(source, &mut expected)
             });
-            for compute in [false, true] {
-                let mut converter = Converter::new(&gpu, &config, (width, height, image.pixel))?;
-                if !compute {
-                    converter.compute = None;
-                }
-                let texture = converter.convert(&uploaded)?;
-                let bytes = plane_bytes(&gpu, &texture)?;
-                assert_eq!(
-                    planar420(&codes(&bytes, ten_bit, false), layout),
-                    expected,
-                    "D3D11 packing {width}x{height}, ten_bit={ten_bit}, compute={compute}"
-                );
-            }
+            let mut converter = Converter::new(&gpu, &config, (width, height, image.pixel))?;
+            let texture = converter.convert(&uploaded)?;
+            let bytes = plane_bytes(&gpu, &texture)?;
+            assert_eq!(
+                planar420(&codes(&bytes, ten_bit, false), layout),
+                expected,
+                "D3D11 packing {width}x{height}, ten_bit={ten_bit}"
+            );
             let compute = crate::compute::Compute::for_device(&gpu.device)?;
             let (cw, ch) = layout.coded_size();
             let mut converter = crate::compute::Converter::new(compute.clone(), cw, ch, ten_bit)?;

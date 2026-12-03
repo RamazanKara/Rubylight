@@ -4,7 +4,8 @@
 Input: docs/assets/readme/*.webp (720x1496 portrait phone, 1600x900 landscape
 handheld/stream). Output: fastlane phoneScreenshots (1080x1920 portrait and
 1920x1080 landscape; Play rejects sides over 2:1) plus refreshed 1920x1080
-Control Center and touch-controls screenshots for 7-inch and 10-inch tablets.
+Control Center and touch-controls screenshots for 7-inch tablets (which
+play_upload.py also reuses for 10-inch tablets).
 Needs Pillow and the Inter font, static or variable (set INTER_DIR if it is not
 in a system path). Flat Nightjar night background, ink text and an amber bar.
 """
@@ -167,7 +168,7 @@ def main():
         out.convert("RGB").save(OUT / name, optimize=True)
         print(name, out.size)
 
-    for folder in ("sevenInchScreenshots", "tenInchScreenshots"):
+    for folder in ("sevenInchScreenshots",):
         target = IMAGES / folder
         stale = target / "5_pcs.png"
         if stale.exists():

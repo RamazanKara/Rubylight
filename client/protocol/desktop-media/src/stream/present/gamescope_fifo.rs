@@ -374,11 +374,7 @@ mod tests {
             !gamescope_fifo_watched(PacingMode::Vsync, false, true, false),
             "OpenGL does not use gamescope's Vulkan layer"
         );
-        for mode in [
-            PacingMode::Immediate,
-            PacingMode::HostTimes,
-            PacingMode::BeamRace,
-        ] {
+        for mode in [PacingMode::Immediate, PacingMode::HostTimes] {
             assert!(
                 !gamescope_fifo_watched(mode, false, true, true),
                 "{mode:?} has its own present mode"

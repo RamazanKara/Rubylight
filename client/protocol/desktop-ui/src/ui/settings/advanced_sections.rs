@@ -62,29 +62,7 @@ pub(super) fn draw_advanced_sections(
                 })
                 .response
         });
-        // Only a stream drawn straight to the display has planes (kms::renderer_for).
-        if s.display_output == crate::config::DisplayOutput::Desktop {
-            unused_with(rows, tr(s.display_output.label()));
-        }
-        setting_row(ui, s, rows, &["video_planes"], "Video planes", "Present video directly on a dedicated hardware display plane with HDR and zero copy. Off falls back to normal rendering.", |ui, s| {
-            toggle(ui, &mut s.video_planes)
-        });
-        setting_row(ui, s, rows, &["high_performance_gpu_power"], "High-performance AMD GPU mode", "Locks an AMD GPU to high clocks during streams to prevent frame spikes. Uses more power and battery; applies on next stream.", |ui, s| {
-            toggle(ui, &mut s.high_performance_gpu_power)
-        });
     }
-    rows.group(en("Compatibility"));
-    setting_row(ui, s, rows, &["sops"], "Optimize game settings (SOPS)", "Allow the PC to adjust in-game settings for streaming. Turn off if you want games to keep your own graphics settings.", |ui, s| toggle(ui, &mut s.sops));
-    setting_row(ui, s, rows, &["decode_queue_frames"], "Decoder queue limit", "Max frames buffered before dropping when decoding falls behind. Lower values prevent growing lag on slow devices at the cost of extra stutter.", |ui, s| {
-        let current = decode_queue_choice(s.decode_queue_frames);
-        Combo::from_id_salt("decode-queue-frames").selected_text(decode_queue_name(current)).show_ui(ui, |ui| {
-            for frames in DECODE_QUEUE_CHOICES {
-                if ui.selectable_label(current == frames, decode_queue_name(frames)).clicked() {
-                    s.decode_queue_frames = frames;
-                }
-            }
-        }).response
-    });
     // The player's own keys for SteamGridDB and IGDB, for the whole app: kept apart from the
     // settings (`crate::game_info`), taken in when a field is left.
     if !layered {
@@ -143,25 +121,6 @@ pub(super) fn draw_advanced_sections(
                 }
             }).response
     });
-    // One switch for both stored fields, as on Android; either one on reads On.
-    setting_row(ui, s, rows, &["tell_host_wireless", "tell_host_link_speed"], "Report network type to PC", "Share Wi-Fi status and Ethernet speed with the PC so packet pacing tunes immediately. Turn off only for troubleshooting.", |ui, s| {
-        let mut on = s.tell_host_wireless || s.tell_host_link_speed;
-        let response = toggle(ui, &mut on);
-        if on != (s.tell_host_wireless || s.tell_host_link_speed) {
-            s.tell_host_wireless = on;
-            s.tell_host_link_speed = on;
-        }
-        response
-    });
-    // The engine sets socket and thread priorities on Linux and thread priorities on Windows.
-    if cfg!(any(target_os = "linux", windows)) {
-        setting_row(ui, s, rows, &["network_priority"], "Prioritize stream traffic", "Give streaming threads and network traffic higher OS priority. Turn off only for troubleshooting.", |ui, s| {
-            toggle(ui, &mut s.network_priority)
-        });
-    }
-    setting_row(ui, s, rows, &["unbatched_input"], "Unbatched mouse and pen input", "Send mouse and pen events immediately instead of batching for lower latency. High-polling mice use slightly more CPU and bandwidth.", |ui, s| {
-        toggle(ui, &mut s.unbatched_input)
-    });
     rows.group(en("PyroWave"));
     if let Some(reason) = &gpu_decoder_error {
         rows.note(trf("GPU decoding isn’t available here: {}", &[reason]), *WARN);
@@ -189,30 +148,6 @@ pub(super) fn draw_advanced_sections(
             .response
     });
     rows.always();
-    // Vulkan video is Linux's.
-    if cfg!(target_os = "linux") {
-        if s.decoder == DecoderPreference::Software {
-            unused_with(rows, decoder_name(s.decoder));
-        }
-        setting_row(ui, s, rows, &["vulkan_video_first"], "Vulkan video first", "Prefer Vulkan Video over VAAPI on Linux. Leave off: VAAPI is zero-copy and recovers from packet loss without full keyframes.", |ui, s| {
-            toggle(ui, &mut s.vulkan_video_first)
-        });
-        if s.decoder == DecoderPreference::Software {
-            unused_with(rows, decoder_name(s.decoder));
-        }
-        setting_row(ui, s, rows, &["vulkan_rfi"], "Vulkan video recovery", "Troubleshooting: use reference-frame invalidation with Vulkan Video to recover from packet loss without full keyframes.", |ui, s| {
-            toggle(ui, &mut s.vulkan_rfi)
-        });
-    }
-    // VideoToolbox is macOS's hardware decoder.
-    if cfg!(target_os = "macos") {
-        if s.decoder == DecoderPreference::Software {
-            unused_with(rows, decoder_name(s.decoder));
-        }
-        setting_row(ui, s, rows, &["videotoolbox_rfi"], "VideoToolbox recovery", "Troubleshooting: use reference-frame invalidation with VideoToolbox to recover from packet loss without full keyframes.", |ui, s| {
-            toggle(ui, &mut s.videotoolbox_rfi)
-        });
-    }
     rows.group("");
     if s.mouse_mode != MouseMode::Absolute {
         unused_with(rows, mouse_name(s.mouse_mode));
@@ -249,9 +184,6 @@ pub(super) fn draw_advanced_sections(
         });
     }
     if !layered {
-        setting_row(ui, s, rows, &["post_stream_decode_time"], "Post-stream decode summary", "Show this device's average video decode time when a stream ends (decoding time only, not total latency).", |ui, s| {
-            toggle(ui, &mut s.post_stream_decode_time)
-        });
         rows.action("latency_benchmark");
         setting_row(ui, s, rows, &[], "Latency benchmark", "Benchmark this device's local video decode and display latency without connecting to a PC.", |ui, _| {
             let button = quiet_button(ui, "Open");

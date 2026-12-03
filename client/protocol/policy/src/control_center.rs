@@ -74,10 +74,11 @@ impl Module {
 
 /// Focused 4-tab top-level drawer grouping over [`Module`], preserving full backward
 /// compatibility with [`Module`] for callers that still render the 8-module breakdown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DrawerTab {
     /// Everyday in-stream controls, shortcuts, live bitrate, and instant replay clips.
+    #[default]
     Quick,
     /// Video quality, scaling, HDR/picture options, and diagnostics.
     Picture,
@@ -312,24 +313,36 @@ impl Dock {
     }
 }
 
-/// The Control Center for these offers: [`stream_menu::layout_with_buttons`] sorted into
-/// modules. `shortcuts` is `None` where shortcuts cannot be sent. An offer may also name an
+/// The Control Center for these offers: [`stream_menu::TILES`] sorted directly into modules.
+/// `shortcuts` is `None` where shortcuts cannot be sent. An offer may also name an
 /// [`Extra`]; it shows only when `gates` allows it.
 pub fn dock(offers: &[Offer], shortcuts: Option<usize>, buttons: &Buttons, gates: &Gates) -> Result<Dock, UnknownTile> {
     let (extras, tiles): (Vec<Offer>, Vec<Offer>) = offers.iter().cloned().partition(|offer| extra(&offer.id).is_some());
-    let menu = stream_menu::layout_with_buttons(&tiles, shortcuts, buttons)?;
+    let resolved_buttons = stream_menu::resolve_buttons(&tiles, buttons)?;
     let mut pages: Vec<Page> = Module::ALL.into_iter().map(|module| Page { module, cards: Vec::new(), rows: Vec::new() }).collect();
-    let mut footer = Vec::with_capacity(menu.footer.len());
-    let mut late: Vec<Cell> = Vec::new();
-    for cell in menu.grid {
-        match cell {
-            Cell::Tile { id, .. } if id == stream_menu::MORE => {}
-            Cell::Tile { id, .. } => {
-                let Some(module) = module_of(id) else { return Err(UnknownTile(id.to_owned())) };
-                push_card(&mut pages, module, cell);
+    let mut footer = vec![stream_menu::CLOSE];
+    for tile in stream_menu::TILES {
+        let Some(offer) = tiles.iter().find(|o| o.id == tile.id) else { continue };
+        match tile.place {
+            stream_menu::Place::Grid => {
+                let Some(module) = module_of(tile.id) else { return Err(UnknownTile(tile.id.to_owned())) };
+                // A tile with two buttons shows the first.
+                let hotkey = Hotkey::ALL.into_iter().find(|key| resolved_buttons.get(key) == Some(&tile.id));
+                push_card(&mut pages, module, Cell::Tile { id: tile.id, on: offer.on, hotkey });
             }
-            // The user's shortcuts and Add close the Quick page, after its own cards.
-            Cell::Shortcut(_) | Cell::Add => late.push(cell),
+            stream_menu::Place::More => {
+                let Some(module) = module_of(tile.id) else { return Err(UnknownTile(tile.id.to_owned())) };
+                if let Some(page) = pages.iter_mut().find(|page| page.module == module) {
+                    page.rows.push(tile.id);
+                }
+            }
+            stream_menu::Place::Footer => match module_of(tile.id) {
+                // Ending the PC's session is no everyday way out: it sits in Power.
+                Some(module) => {
+                    push_card(&mut pages, module, Cell::Tile { id: tile.id, on: offer.on, hotkey: None });
+                }
+                None => footer.push(tile.id),
+            },
         }
     }
     for gated in EXTRAS {
@@ -338,27 +351,16 @@ pub fn dock(offers: &[Offer], shortcuts: Option<usize>, buttons: &Buttons, gates
             push_card(&mut pages, gated.module, Cell::Tile { id: gated.id, on: offer.on, hotkey: None });
         }
     }
-    for cell in late {
-        push_card(&mut pages, Module::Quick, cell);
-    }
-    for id in menu.more {
-        let Some(module) = module_of(id) else { return Err(UnknownTile(id.to_owned())) };
-        if let Some(page) = pages.iter_mut().find(|page| page.module == module) {
-            page.rows.push(id);
+    if let Some(count) = shortcuts {
+        for idx in 0..count.min(crate::shortcuts::MAX_SHORTCUTS) {
+            push_card(&mut pages, Module::Quick, Cell::Shortcut(idx));
         }
-    }
-    for id in menu.footer {
-        match module_of(id) {
-            // Ending the PC's session is no everyday way out: it sits in Power.
-            Some(module) => {
-                let on = tiles.iter().find(|offer| offer.id == id).and_then(|offer| offer.on);
-                push_card(&mut pages, module, Cell::Tile { id, on, hotkey: None });
-            }
-            None => footer.push(id),
+        if count < crate::shortcuts::MAX_SHORTCUTS {
+            push_card(&mut pages, Module::Quick, Cell::Add);
         }
     }
     pages.retain(|page| page.module == Module::Quick || !page.is_empty());
-    Ok(Dock { pages, footer, buttons: menu.buttons })
+    Ok(Dock { pages, footer, buttons: resolved_buttons })
 }
 
 fn push_card(pages: &mut [Page], module: Module, cell: Cell) {
@@ -427,7 +429,7 @@ pub fn surface(open: bool, live: &Live) -> Option<Surface> {
     }
     Some(if live.high_contrast || live.tier == Tier::Solid {
         Surface::Solid
-    } else if matches!(live.tier, Tier::Lens | Tier::Live) && live.blur_available && !live.power_save && !live.thermal_severe {
+    } else if live.tier == Tier::Live && live.blur_available && !live.power_save && !live.thermal_severe {
         Surface::Blurred
     } else {
         Surface::Baked
@@ -580,7 +582,6 @@ mod tests {
         let live = Live { tier: Tier::Live, blur_available: true, power_save: false, thermal_severe: false, high_contrast: false };
         assert_eq!(surface(false, &live), None);
         assert_eq!(surface(true, &live), Some(Surface::Blurred));
-        assert_eq!(surface(true, &Live { tier: Tier::Lens, ..live }), Some(Surface::Blurred));
         for dropped in [
             Live { blur_available: false, ..live },
             Live { power_save: true, ..live },

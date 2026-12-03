@@ -91,7 +91,7 @@ impl Host<'_> {
             },
             stream_menu::Page::Commands => self.commands(ui, focus_first),
             stream_menu::Page::PartyAudio => self.party_audio(ui, focus_first),
-            stream_menu::Page::Grid | stream_menu::Page::More | stream_menu::Page::Quality | stream_menu::Page::Guests => {
+            stream_menu::Page::Grid => {
                 self.tab_page(ui, dock, tab, pressed, focus_first);
             }
         }

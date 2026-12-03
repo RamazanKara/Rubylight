@@ -29,10 +29,10 @@ class NightjarSettingsCatalogTest(unittest.TestCase):
         for section in ("constants", "android", "retired", "renamed", "android_const", "android_setting", "desktop_setting"):
             self.assertIn(section, parsed)
         cat = GEN.load_catalog(CLIENT_ROOT)
-        self.assertGreaterEqual(len(cat["android_const"]), 230)
-        self.assertGreaterEqual(len(cat["android_setting"]), 180)
-        self.assertGreaterEqual(len(cat["desktop_setting"]), 140)
-        self.assertGreaterEqual(len(cat["retired"]), 20)
+        self.assertGreaterEqual(len(cat["android_const"]), 200)
+        self.assertGreaterEqual(len(cat["android_setting"]), 150)
+        self.assertGreaterEqual(len(cat["desktop_setting"]), 110)
+        self.assertGreaterEqual(len(cat["retired"]), 70)
         self.assertGreaterEqual(len(cat["renamed"]), 1)
 
     def test_all_generated_targets_are_current_lf_and_headed(self):

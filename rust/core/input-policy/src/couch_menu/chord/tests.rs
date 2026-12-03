@@ -407,66 +407,49 @@ fn couch_menu_open_with_reads_the_settings_and_refuses_hand_edits_loudly() {
 }
 
 #[test]
-fn couch_menu_select_chord_warns_when_the_host_turns_select_into_guide_first() {
-    let read = |text: &str| {
+fn couch_menu_select_chord_warns_when_back_button_timeout_fires_first() {
+    let read = |text: &str, timeout: Option<Duration>| {
         let config = Config::parse(text).unwrap();
         let open_with = OpenWith::from_config(&config);
-        open_with.select_conflict(crate::input_policy::back_button_timeout(&config))
+        open_with.select_conflict(timeout)
     };
-    let select = "couch_menu_controller_chord = select
-";
-    // Off by default and for any negative value.
-    assert_eq!(read(select), None);
-    assert_eq!(
-        read(&format!(
-            "{select}back_button_timeout = -1
-"
-        )),
-        None
-    );
-    // On from 0 up to, not including, the hold.
+    let select = "couch_menu_controller_chord = select\n";
+    assert_eq!(read(select, None), None);
     for timeout in [0, 500, 999] {
-        let warning = read(&format!(
-            "{select}back_button_timeout = {timeout}
-"
-        ))
-        .unwrap();
+        let warning = read(select, Some(Duration::from_millis(timeout))).unwrap();
         assert!(
             warning.contains(&format!("Guide (Xbox Game Bar) after {timeout} ms")),
             "{warning}"
         );
         assert!(warning.contains("holds Select for 1000 ms"), "{warning}");
     }
+    assert_eq!(read(select, Some(Duration::from_millis(1000))), None);
     assert_eq!(
-        read(&format!(
-            "{select}back_button_timeout = 1000
-"
-        )),
+        read(
+            &format!("{select}couch_menu_hold_ms = 400\n"),
+            Some(Duration::from_millis(500))
+        ),
         None
     );
-    // The hold counts, and so does any chord holding Select.
-    let short = "couch_menu_hold_ms = 400
-back_button_timeout = 500
-";
-    assert_eq!(read(&format!("{select}{short}")), None);
-    let long = "couch_menu_hold_ms = 600
-back_button_timeout = 500
-";
-    assert!(read(&format!("{select}{long}")).is_some());
+    let long = "couch_menu_hold_ms = 600\n";
+    assert!(read(&format!("{select}{long}"), Some(Duration::from_millis(500))).is_some());
     assert!(
-        read(&format!(
-            "couch_menu_controller_chord = select+y
-{long}"
-        ))
+        read(
+            &format!("couch_menu_controller_chord = select+y\n{long}"),
+            Some(Duration::from_millis(500))
+        )
         .is_some()
     );
-    assert_eq!(read(long), None, "l3+r3 holds no Select");
-    // No controller way, no conflict.
     assert_eq!(
-        read(&format!(
-            "{select}{long}couch_menu_open_with = keyboard
-"
-        )),
+        read(long, Some(Duration::from_millis(500))),
+        None,
+        "l3+r3 holds no Select"
+    );
+    assert_eq!(
+        read(
+            &format!("{select}{long}couch_menu_open_with = keyboard\n"),
+            Some(Duration::from_millis(500))
+        ),
         None
     );
 }

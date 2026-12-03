@@ -196,12 +196,10 @@ impl Transport<'_> {
         let first = self.link.is_none();
         let route = self.watch.get(peer);
         self.link = Some(route);
-        let bitrate = s.bitrate.load(Ordering::Relaxed);
-        let client_link_mbps = s.client_link_mbps();
         if first {
             recovery::warn_if_client_link_below_stream(s, route);
         }
-        let recovery::Pace { bps, needed } = recovery::pace_with(
+        let recovery::Pace { bps, needed, safe } = recovery::pace_with(
             s,
             self.pacing_config,
             &frame.packetizer,
@@ -209,35 +207,27 @@ impl Transport<'_> {
             peer,
             route,
         );
-        let safe = network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
         let configured_kbps = self.pacing_config.manual_pacing_kbps;
         let bps = s.keyframe_loss_bps(bps, safe, frame.wire_frame, frame.idr);
         if Instant::now() >= self.link_due {
             crate::video_send::check_route_mtu(s, s.config.packet_size, self.watch.mtu(peer));
-            network_pacing::report_rate(&s.launch.warnings, bps, needed, configured_kbps);
-            if self.reported_pacing != Some(bps) {
-                tracing::info!(
-                    pacing_bps = bps,
-                    wire_budget_bps = needed,
-                    link_bps = route.bps,
-                    client_link_mbps,
-                    client_wireless = s.config.client_wireless,
-                    configured_kbps,
-                    "network pacing selected"
-                );
-                self.reported_pacing = Some(bps);
-            }
-        }
-        let bps = if frame.idr || frame.after_invalidation {
-            network_pacing::recovery_pace_bps(
+            recovery::report_selected_pacing(
+                s,
+                route,
                 bps,
-                safe,
+                needed,
                 configured_kbps,
-                network_pacing::route_is_wireless(route.wireless, s.config.client_wireless),
-            )
-        } else {
-            bps
-        };
+                &mut self.reported_pacing,
+            );
+        }
+        let bps = recovery::apply_recovery_pace(
+            s,
+            route,
+            bps,
+            safe,
+            configured_kbps,
+            frame.idr || frame.after_invalidation,
+        );
         s.stats
             .video_frame
             .store(u64::from(frame.wire_frame) + 1, Ordering::Release);
@@ -383,7 +373,7 @@ impl Transport<'_> {
         let bps = cur.bps;
         // The datagram size, pace and batch cap are constant for the frame,
         // so the batch payload limit is computed once, not for every batch.
-        let budget = butterpollo_media_policy::pacing_high_hz::startup_batch_payload_limit(
+        let budget = network_pacing::startup_batch_payload_limit_for_period(
             frame.wire_frame,
             bps,
             super::early::datagram(&frame.packetizer),
@@ -763,11 +753,7 @@ pub(super) fn run_with(
     let mut batch = Batch::default();
     batch.waits = Some(Default::default());
     batch.dont_fragment = crate::stream::video_refuses_fragmentation();
-    let batch_kb = match c.integer("video_max_batch_size_kb", 64) {
-        16 => 16,
-        32 => 32,
-        _ => 64,
-    };
+    let batch_kb = 64;
     let pacing_config = recovery::PacingConfig::from_config(&c, false);
     let outage = SendOutage::from_env();
     let mut transport = Transport {

@@ -13,19 +13,13 @@ pub const MUTED: u8 = 8;
 pub const PCM_WIRE_BPS: u64 = 2_000_000;
 
 pub fn pcm(payload: &[u8]) -> Option<(u16, u32, &[u8])> {
-    if payload.len() < 12 || payload[..2] != [1, 1] || payload[10..12] != [0, 0] {
-        return None;
-    }
-    let id = u16::from_le_bytes(payload[2..4].try_into().ok()?);
-    let frames = usize::from(u16::from_le_bytes(payload[8..10].try_into().ok()?));
-    if id >= 16 || !(1..=haptics::FRAMES).contains(&frames) || payload.len() != 12 + frames * 4 {
-        return None;
-    }
-    Some((
-        id,
-        u32::from_le_bytes(payload[4..8].try_into().ok()?),
-        &payload[12..],
-    ))
+    haptics::parse_pcm(payload)
+}
+
+/// Encode `[version=1, operation=1, controller:u16 LE, flags, 0, 0, 0]`.
+pub fn encode_status(controller: u16, flags: u8) -> [u8; 8] {
+    let id = controller.to_le_bytes();
+    [1, 1, id[0], id[1], flags, 0, 0, 0]
 }
 
 /// [version, operation=1, controller:u16, flags, zero, zero, zero].

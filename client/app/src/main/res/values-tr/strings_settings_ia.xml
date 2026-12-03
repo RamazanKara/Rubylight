@@ -11,16 +11,12 @@
     <string name="settings_category_pc_display">Bilgisayar ekranı</string>
     <string name="settings_category_usb">USB</string>
     <string name="settings_category_keyboard">Klavye</string>
-    <string name="settings_category_decoder">Kod çözücü</string>
     <string name="settings_category_diagnostics">Tanılama</string>
     <string name="settings_needs_host_support">Bilgisayar desteği gerekir</string>
     <string name="settings_help_summary">Kurulum kılavuzu, eşleştirme yönergeleri ve yaygın çözümler.</string>
     <string name="settings_latency_benchmark_summary">Bilgisayara bağlanmadan bu cihazın yerel video kod çözme ve görüntüleme gecikmesini ölçün.</string>
-    <string name="settings_low_latency_partial">Kısmen kapalı</string>
     <string name="upscaling_hdr_short">HDR ile kullanılmaz</string>
     <string name="upscaling_pyrowave_short">PyroWave SGSR kullanır</string>
-    <string name="title_low_latency_decoding">Düşük gecikmeli kod çözme</string>
-    <string name="summary_low_latency_decoding">Gecikmeyi en aza indirmek için Android ve yonga seti düşük gecikmeli kod çözücü modlarını etkinleştirir. Yalnızca video sorunlarını tanılarken kapatın.</string>
     <string name="settings_touch_mode_help">Trackpad: imleci taşımak için sürükleyin, tıklamak için dokunun.\nTrackpad (dokunmatik yüzey hareketleri): dokunup sürükleme, iki parmakla kaydırma ve savurma ivmesi ekler.\nDoğrudan fare: dokunduğunuz yere tıklar.\nÇoklu dokunma: yerel dokunma girişi gönderir (desteklenmiyorsa Doğrudan fare moduna döner).\nYerel imleç: parmağınızı izleyen yerel bir işaretçi çizer; tıklamak için dokunun.\nDokunma kapalı: kumandayla oynarken dokunma girişini yok sayar.</string>
     <string name="resolution_screen">Ekran boyutu (%1$s)</string>
     <string name="resolution_screen_cutout">Ekran boyutu, kamera kesiği hariç (%1$s)</string>

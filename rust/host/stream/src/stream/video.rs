@@ -50,14 +50,9 @@ pub(super) const OUTPUT_POLL: Duration = Duration::from_micros(100);
 /// 250 ms limit without waking every 100 µs.
 pub(super) const OUTPUT_EVENT_WATCHDOG: Duration = Duration::from_millis(5);
 
-/// The next output poll while frames are in flight: one output poll from
-/// now, or later when the encoder knows its oldest frame cannot be done
-/// sooner (`amd_output_prediction`).
-pub(super) fn next_output_poll(encoder: Option<&impl EncoderOutput>, now: Instant) -> Instant {
-    let poll = now + OUTPUT_POLL;
-    encoder
-        .and_then(|encoder| encoder.output_due())
-        .map_or(poll, |due| due.max(poll))
+/// The next output poll while frames are in flight.
+pub(super) fn next_output_poll(_encoder: Option<&impl EncoderOutput>, now: Instant) -> Instant {
+    now + OUTPUT_POLL
 }
 
 /// The wait deadline and wake event for a pending encoder before `deadline`:
@@ -101,14 +96,13 @@ pub(super) fn poll_fits(
 }
 
 /// After a poll that returned nothing while the encoder is full: an encoder
-/// that predicts its output sleeps until then, one with an output event
-/// (AMF's output thread, NVENC's D3D12 fence, PyroWave) until it with a 5 ms
-/// stall-watchdog bound. One whose poll waits in the driver (AMF's QueryOutput)
-/// polls again at once; one whose poll returns at once (NVENC without the fence)
-/// sleeps one output poll, as the waits with room in the encoder do, where
-/// polling again at once spun a core at the stream thread's priority for as
-/// long as the encoder stayed full. Nothing waits once no frame is pending,
-/// such as after a device loss.
+/// with an output event (AMF's output thread, NVENC's D3D12 fence, PyroWave)
+/// sleeps on it with a 5 ms stall-watchdog bound. One whose poll waits in the
+/// driver (AMF's QueryOutput) polls again at once; one whose poll returns at
+/// once (NVENC without the fence) sleeps one output poll, as the waits with
+/// room in the encoder do, where polling again at once spun a core at the
+/// stream thread's priority for as long as the encoder stayed full. Nothing
+/// waits once no frame is pending, such as after a device loss.
 pub(super) fn wait_for_output(
     timer: &butterpollo_win_graphics::timing::Timer,
     recovery: &EncoderRecovery,
@@ -117,9 +111,7 @@ pub(super) fn wait_for_output(
     let Some(encoder) = encoder.filter(|encoder| recovery.pending(*encoder)) else {
         return Ok(());
     };
-    if let Some(due) = encoder.output_due().filter(|due| *due > Instant::now()) {
-        timer.until(due);
-    } else if let Some(event) = encoder.output_event() {
+    if let Some(event) = encoder.output_event() {
         timer.until_or_event(Instant::now() + OUTPUT_EVENT_WATCHDOG, Some(event))?;
     } else if !encoder.poll_blocks() {
         timer.until(Instant::now() + OUTPUT_POLL);
@@ -319,10 +311,6 @@ pub(super) trait EncoderOutput {
     fn device_removed(&self) -> Option<DeviceLost> {
         None
     }
-    /// The earliest a poll can find output, when the encoder predicts it.
-    fn output_due(&self) -> Option<Instant> {
-        None
-    }
     /// An event that ends a wait for output, armed by this call.
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         None
@@ -355,9 +343,6 @@ impl EncoderOutput for Encoder {
     }
     fn device_removed(&self) -> Option<DeviceLost> {
         self.device_removed()
-    }
-    fn output_due(&self) -> Option<Instant> {
-        self.output_due()
     }
     fn output_event(&self) -> Option<&butterpollo_win_graphics::timing::Signal> {
         self.output_event()
@@ -791,123 +776,25 @@ impl Media {
                     let display =
                         session.prepare_display(&config.c, &mut leases.stream_preparation)?;
                     leases.app_window = session.start_app_window(&config.c, &display.prepared);
-                    let mut config = config;
-                    let mut display = display;
-                    let mut media: Option<run::RunMedia> = None;
-                    let mut vdd_blacklisted = false;
-                    let mut promoting = false;
-                    let mut next_wire_seq = 1u32;
-                    let (vdd_owned, vdd_cap) =
-                        butterpollo_win_graphics::vdd_encode::VddEncoderSession::probe_support(
-                            &display.output,
-                            &crate::win_bridge::HostVddBridge,
-                        );
-                    let vdd_capable = vdd_owned && vdd_cap;
-                    let vdd_adapter_vendor = if vdd_capable {
-                        butterpollo_win_graphics::vdd_encode::VddEncoderSession::probe_adapter_info(
-                            &display.output,
-                            &crate::win_bridge::HostVddBridge,
-                        )
-                        .0
-                    } else {
-                        None
+                    let Some(capture) = session.start_capture(
+                        &config.c,
+                        &config.timer,
+                        &display.prepared,
+                        &mut leases.latest,
+                        &mut leases.encoder,
+                    )?
+                    else {
+                        return Ok(());
                     };
-
-                    loop {
-                        let was_promoting = std::mem::take(&mut promoting);
-                        if !vdd_blacklisted {
-                            if let Some(vdd_enc) = session.try_open_vdd_direct(
-                                &config.c,
-                                &display,
-                                &leases.app_window,
-                                next_wire_seq,
-                            ) {
-                                s.source_checked.store(true, Ordering::Release);
-                                let run_media = match media.take() {
-                                    Some(existing) => existing,
-                                    None => run::RunMedia::Fresh(Box::new(session.start_media(
-                                        &config.c,
-                                        &display.prepared,
-                                        &mut workers,
-                                    )?)),
-                                };
-                                match session.run_vdd_direct(
-                                    vdd_enc,
-                                    &workers,
-                                    config,
-                                    display,
-                                    run_media,
-                                )? {
-                                    run::VddDirectExit::Stopped => return Ok(()),
-                                    run::VddDirectExit::Fallback(fallback) => {
-                                        let run::FallbackState {
-                                            config: fb_cfg,
-                                            display: fb_disp,
-                                            media: fb_media,
-                                            permanent,
-                                        } = *fallback;
-                                        config = fb_cfg;
-                                        display = fb_disp;
-                                        media = Some(fb_media);
-                                        vdd_blacklisted |= permanent;
-                                        s.request_recovery_keyframe();
-                                    }
-                                }
-                            } else if was_promoting {
-                                // Driver declined re-promotion; stay on host fallback for this session.
-                                vdd_blacklisted = true;
-                            }
-                        }
-
-                        let Some(capture) = session.start_capture(
-                            &config.c,
-                            &config.timer,
-                            &display.prepared,
-                            &mut leases.latest,
-                            &mut leases.encoder,
-                        )?
-                        else {
-                            return Ok(());
-                        };
-                        let run_media = match media.take() {
-                            Some(existing) => existing,
-                            None => run::RunMedia::Fresh(Box::new(session.start_media(
-                                &config.c,
-                                &display.prepared,
-                                &mut workers,
-                            )?)),
-                        };
-                        let vdd_return = vdd_capable && !vdd_blacklisted;
-                        match session.run(
-                            &mut leases.encoder,
-                            &workers,
-                            config,
-                            display,
-                            capture,
-                            run_media,
-                            vdd_return,
-                            vdd_adapter_vendor,
-                        )? {
-                            run::RunExit::Stopped => return Ok(()),
-                            run::RunExit::PromoteToVddDirect(promoted) => {
-                                // Close `idd-push` and host encoder before opening in-driver encode.
-                                leases.encoder = None;
-                                leases.latest = None;
-                                next_wire_seq = promoted.next_wire_seq();
-                                let run::FallbackState {
-                                    config: p_cfg,
-                                    display: p_disp,
-                                    media: p_media,
-                                    ..
-                                } = *promoted;
-                                config = p_cfg;
-                                display = p_disp;
-                                media = Some(p_media);
-                                promoting = true;
-                                s.request_recovery_keyframe();
-                            }
-                        }
-                    }
+                    let started = session.start_media(&config.c, &display.prepared, &mut workers)?;
+                    session.run(
+                        &mut leases.encoder,
+                        &workers,
+                        config,
+                        display,
+                        capture,
+                        started,
+                    )
                 }));
                 let result = ran.unwrap_or_else(|panic| {
                     let what = panic_text(panic.as_ref());

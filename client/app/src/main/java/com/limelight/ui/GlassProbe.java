@@ -81,14 +81,7 @@ public final class GlassProbe implements Window.OnFrameMetricsAvailableListener 
     /** Starts watching, unless this tier has nothing to probe or this app version already has its verdict. */
     public static GlassProbe start(Activity activity, GlassTier tier, Verdict verdict) {
         if (activity.isFinishing() || activity.isDestroyed()) return null;
-        if ((tier != GlassTier.LENS && tier != GlassTier.LIVE) || GlassTier.probed(activity)) return null;
-        return watch(activity, tier, verdict);
-    }
-
-    /** After a step down: the lower tier is watched too, though a verdict is already kept. */
-    public static GlassProbe continueAt(Activity activity, GlassTier tier, Verdict verdict) {
-        if (activity.isFinishing() || activity.isDestroyed()) return null;
-        if (tier != GlassTier.LIVE) return null;
+        if (tier != GlassTier.LIVE || GlassTier.probed(activity)) return null;
         return watch(activity, tier, verdict);
     }
 

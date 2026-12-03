@@ -1,0 +1,56 @@
+name: Setup Windows Rust & MSYS2 UCRT64
+description: Installs the pinned MSYS2 UCRT64 toolchain packages and Rust GNU/MSVC toolchains from rust-toolchain.toml.
+inputs:
+  components:
+    description: Space-separated rustup components to install on the GNU toolchain
+    required: false
+    default: rustfmt
+  msvc_drivers:
+    description: Also install the MSVC target and MSVC minimal toolchain for building the UMDF drivers
+    required: false
+    default: 'false'
+outputs:
+  msys2-location:
+    description: Path to the installed MSYS2 root directory
+    value: ${{ steps.msys.outputs.msys2-location }}
+runs:
+  using: composite
+  steps:
+    - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+      id: msys
+      with:
+        msystem: UCRT64
+        update: true
+        install: >-
+          git
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-clang
+          mingw-w64-ucrt-x86_64-lld
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-ninja
+          mingw-w64-ucrt-x86_64-vulkan-headers
+          mingw-w64-ucrt-x86_64-opus
+          mingw-w64-ucrt-x86_64-nasm
+          make
+    - name: Rust toolchain
+      shell: pwsh
+      env:
+        RUST_COMPONENTS: ${{ inputs.components }}
+        MSVC_DRIVERS: ${{ inputs.msvc_drivers }}
+      run: |
+        $m = Select-String -Path rust-toolchain.toml -Pattern '^channel\s*=\s*"([^"]+)"'
+        if (-not $m) { throw 'Could not read channel from rust-toolchain.toml' }
+        $channel = $m.Matches[0].Groups[1].Value
+        $args = @('toolchain', 'install', "$channel-x86_64-pc-windows-gnu", '--profile', 'minimal')
+        foreach ($c in ($env:RUST_COMPONENTS -split '\s+' | Where-Object { $_ })) {
+          $args += @('--component', $c)
+        }
+        & rustup @args
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ($env:MSVC_DRIVERS -eq 'true') {
+          rustup target add x86_64-pc-windows-msvc --toolchain "$channel-x86_64-pc-windows-gnu"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The display and virtual gamepad drivers' own workspaces (rust/drivers/rubylight-vdisplay, rubylight-vgamepad).
+          rustup toolchain install "$channel-x86_64-pc-windows-msvc" --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        }

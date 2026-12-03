@@ -566,7 +566,7 @@ final class ControllerGamepadRouter {
     }
 
     boolean mouseSilenced(ControllerHandler.GenericControllerContext context) {
-        return NightjarInputJni.mouseSilenced(handler.prefConfig.sendControllers, context == handler.defaultContext);
+        return !handler.prefConfig.sendControllers && context != handler.defaultContext;
     }
 
     private java.util.function.LongSupplier nanoClock = System::nanoTime;

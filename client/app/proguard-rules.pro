@@ -1,8 +1,3 @@
-# Constructed by EvdevCaptureProviderShim only in the root flavor.
--keep,allowoptimization class com.limelight.binding.input.evdev.EvdevCaptureProvider {
-    public <init>(android.app.Activity, com.limelight.binding.input.evdev.EvdevListener);
-}
-
 # Looked up by name from pyrowave_renderer.cpp and protocol/android/src/{bridge,renderers}.rs.
 -keepclassmembers class com.limelight.nvstream.jni.MoonBridge {
     public static *** bridge*(...);

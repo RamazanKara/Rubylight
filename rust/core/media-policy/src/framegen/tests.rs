@@ -1,17 +1,12 @@
 use super::*;
 #[test]
-fn advertised_limiter_flags_follow_manual_provider_virtual_policy_and_fractional_limits() {
+fn advertised_limiter_flags_follow_manual_virtual_policy_and_fractional_limits() {
     for (text, virtual_display, expected) in [
         ("", false, (false, true, 0)),
         ("", true, (true, true, 0)),
         ("virtual_display_refresh=disabled", true, (false, false, 0)),
         (
-            "frame_limiter_enable=true\nframe_limiter_provider=none",
-            false,
-            (false, true, 0),
-        ),
-        (
-            "frame_limiter_enable=true\nframe_limiter_provider=rtss\nframe_limiter_fps_limit=59.94",
+            "frame_limiter_enable=true\nframe_limiter_fps_limit=59.94",
             false,
             (true, true, 59940),
         ),
@@ -60,7 +55,7 @@ fn explicit_capture_choices_survive_virtual_display_and_framegen_policy() {
         ("DXGI", "dxgi"),
         ("wgc", "wgc"),
         ("WGC", "wgc"),
-        // Vibepollo's constant-rate variant is WGC plus a repeat each period.
+        // Retired Vibepollo spelling resolves to plain WGC.
         ("wgcc", "wgc"),
         (" WGCC ", "wgc"),
         // Rubylight's own display driver pushes the frames.
@@ -69,7 +64,6 @@ fn explicit_capture_choices_survive_virtual_display_and_framegen_policy() {
     ] {
         let config = Config::parse(&format!("capture={setting}")).unwrap();
         let original = config.values.clone();
-        let constant = setting.trim().eq_ignore_ascii_case("wgcc");
         for virtual_display in [false, true] {
             for generation in ["none", "game-provided"] {
                 for vrr in [false, true] {
@@ -84,26 +78,11 @@ fn explicit_capture_choices_survive_virtual_display_and_framegen_policy() {
                     .unwrap()
                     .with_vrr(&config, virtual_display, vrr);
                     assert_eq!(policy.capture, expected, "{setting}, {generation}");
-                    assert_eq!(policy.constant_rate, constant, "{setting}, {generation}");
                 }
             }
         }
         assert_eq!(config.values, original);
     }
-}
-#[test]
-fn constant_rate_is_off_unless_the_capture_method_asks_for_it() {
-    for setting in ["", "capture=auto", "capture=wgc", "capture=idd-push"] {
-        let config = Config::parse(setting).unwrap();
-        let policy = Policy::resolve(&config, Rate(180000), false, "none", false, false).unwrap();
-        assert!(!policy.constant_rate, "{setting}");
-    }
-    let config = Config::parse("capture=wgcc").unwrap();
-    let policy = Policy::resolve(&config, Rate(180000), false, "none", false, false)
-        .unwrap()
-        .with_vrr(&config, true, true);
-    assert!(policy.constant_rate);
-    assert_eq!(policy.capture, "wgc");
 }
 #[test]
 fn vrr_virtual_display_uses_fixed_1000_hz_without_changing_stream_rate() {
@@ -304,20 +283,6 @@ fn only_an_available_provider_keeps_the_automatic_cap() {
         false,
     );
     assert!(asked.enabled && !asked.follows_display);
-    // Asking for RTSS by name also stays and fails visibly on the stream's card.
-    let named_rtss = resolve(
-        "frame_limiter_provider=rtss\nvirtual_display_refresh=1000hz",
-        true,
-        false,
-    );
-    assert!(named_rtss.enabled && named_rtss.follows_display);
-    // `none` turns all limiting off on purpose.
-    let none = resolve(
-        "frame_limiter_provider=none\nvirtual_display_refresh=1000hz",
-        true,
-        false,
-    );
-    assert!(!none.enabled && !none.follows_display);
     // A monitor stream has no automatic cap to stand down.
     let monitor = resolve("", false, false);
     assert!(!monitor.enabled && !monitor.follows_display);

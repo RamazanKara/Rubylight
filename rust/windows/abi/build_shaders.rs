@@ -17,7 +17,20 @@ use std::{
 };
 
 #[cfg(any(windows, test))]
+use sha2::{Digest, Sha256};
+
+#[cfg(any(windows, test))]
 const SOURCE: &str = include_str!("src/shaders/color.hlsl");
+
+#[cfg(all(windows, not(test)))]
+const RTX_VIDEO_SOURCE: &str = include_str!("src/shaders/rtx_video.hlsl");
+
+#[cfg(all(windows, not(test)))]
+const RTX_VIDEO_ENTRIES: [(&str, &str); 3] = [
+    ("vertex", "vs_5_0"),
+    ("prepare", "ps_5_0"),
+    ("resolve", "ps_5_0"),
+];
 
 #[cfg(any(windows, test))]
 const CACHE_DIR_ENV: &str = "BUTTERPOLLO_SHADER_CACHE_DIR";
@@ -26,18 +39,9 @@ const CACHE_DIR_ENV: &str = "BUTTERPOLLO_SHADER_CACHE_DIR";
 const CACHE_SCHEMA_VERSION: &[u8] = b"rl-dxbc-v1\0";
 
 #[cfg(any(windows, test))]
-const ENTRIES: [(&str, &str); 41] = [
-    ("vertex", "vs_5_0"),
-    ("luma", "ps_5_0"),
-    ("chroma", "ps_5_0"),
-    ("pyro_y", "ps_5_0"),
-    ("pyro_u", "ps_5_0"),
-    ("pyro_v", "ps_5_0"),
-    ("pyro_444", "ps_5_0"),
+const ENTRIES: [(&str, &str); 19] = [
     ("yuv420_cs", "cs_5_0"),
     ("chroma_pack_cs", "cs_5_0"),
-    ("chroma_pack_y", "ps_5_0"),
-    ("chroma_pack_uv", "ps_5_0"),
     ("pyro_cs", "cs_5_0"),
     ("yuv420_focus_cs", "cs_5_0"),
     ("focus_map_cs", "cs_5_0"),
@@ -46,20 +50,8 @@ const ENTRIES: [(&str, &str); 41] = [
     ("yuv420_menu_cs", "cs_5_0"),
     ("chroma_pack_menu_cs", "cs_5_0"),
     ("pyro_menu_cs", "cs_5_0"),
-    ("menu_luma", "ps_5_0"),
-    ("menu_chroma", "ps_5_0"),
-    ("menu_chroma_pack_y", "ps_5_0"),
-    ("menu_chroma_pack_uv", "ps_5_0"),
-    ("menu_pyro_y", "ps_5_0"),
-    ("menu_pyro_u", "ps_5_0"),
-    ("menu_pyro_v", "ps_5_0"),
-    ("menu_pyro_444", "ps_5_0"),
     // NVENC's native 4:4:4 input (`gpu_color::Layout::Ayuv`, `Planes444`,
     // and `compute::OutputLayout::Ayuv`).
-    ("yuv444_ayuv", "ps_5_0"),
-    ("yuv444_planes", "ps_5_0"),
-    ("menu_yuv444_ayuv", "ps_5_0"),
-    ("menu_yuv444_planes", "ps_5_0"),
     ("yuv444_ayuv_cs", "cs_5_0"),
     ("yuv444_ayuv_menu_cs", "cs_5_0"),
     ("yuv444_ayuv_focus_cs", "cs_5_0"),
@@ -73,8 +65,6 @@ const ENTRIES: [(&str, &str); 41] = [
     ("frame_warp_hud_cs", "cs_5_0"),
     ("frame_warp_score_cs", "cs_5_0"),
     ("frame_warp_bits_cs", "cs_5_0"),
-    // AMF video converter's HLG input (`amf::vpe`).
-    ("hlg_scene_cs", "cs_5_0"),
 ];
 
 #[cfg(all(windows, not(test)))]
@@ -82,6 +72,7 @@ pub fn compile(out: &Path) {
     use windows::Win32::Graphics::Direct3D::Fxc::D3DCOMPILE_OPTIMIZATION_LEVEL3;
 
     println!("cargo:rerun-if-changed=src/shaders/color.hlsl");
+    println!("cargo:rerun-if-changed=src/shaders/rtx_video.hlsl");
     println!("cargo:rerun-if-env-changed={CACHE_DIR_ENV}");
     let cache_dir = resolve_cache_dir();
     let compiler = d3dcompiler_identity();
@@ -92,8 +83,22 @@ pub fn compile(out: &Path) {
         D3DCOMPILE_OPTIMIZATION_LEVEL3,
         &compiler,
         cache_dir.as_deref(),
-        d3d_compile,
+        |entry, target| d3d_compile(SOURCE, entry, target),
     );
+    for &(entry, target) in &RTX_VIDEO_ENTRIES {
+        let out_name = format!("rtx_video_{entry}");
+        compile_entry_cached(
+            out,
+            cache_dir.as_deref(),
+            RTX_VIDEO_SOURCE.as_bytes(),
+            &out_name,
+            target,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            &compiler,
+            || d3d_compile(RTX_VIDEO_SOURCE, entry, target),
+        );
+    }
+    write_shader_bindings_all(out, &ENTRIES, &RTX_VIDEO_ENTRIES);
 }
 
 #[cfg(any(windows, test))]
@@ -144,17 +149,26 @@ fn compile_entries<F>(
             });
         }
     });
-    write_shader_bindings(out, entries);
+    write_shader_bindings_all(out, entries, &[]);
 }
 
 #[cfg(any(windows, test))]
-fn write_shader_bindings(out: &Path, entries: &[(&str, &str)]) {
+fn write_shader_bindings_all(out: &Path, entries: &[(&str, &str)], rtx_entries: &[(&str, &str)]) {
     let mut generated = String::from(
         "pub fn shader_bytecode(entry: &[u8], target: &[u8]) -> Option<&'static [u8]> {\nmatch (entry, target) {\n",
     );
     for &(entry, target) in entries {
         generated.push_str(&format!(
             "(b\"{entry}\\0\", b\"{target}\\0\") => Some(include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{entry}.dxbc\"))),\n",
+        ));
+    }
+    generated.push_str("_ => None,\n}\n}\n");
+    generated.push_str(
+        "pub fn rtx_video_shader_bytecode(entry: &[u8], target: &[u8]) -> Option<&'static [u8]> {\nmatch (entry, target) {\n",
+    );
+    for &(entry, target) in rtx_entries {
+        generated.push_str(&format!(
+            "(b\"{entry}\\0\", b\"{target}\\0\") => Some(include_bytes!(concat!(env!(\"OUT_DIR\"), \"/rtx_video_{entry}.dxbc\"))),\n",
         ));
     }
     generated.push_str("_ => None,\n}\n}\n");
@@ -192,9 +206,9 @@ fn compile_entry_cached<F>(
     std::fs::write(&out_path, bytecode).expect("write compiled shader");
 }
 
-/// Compile `entry` for `target` into DXBC bytecode via `D3DCompile`.
+/// Compile `entry` for `target` from `source` into DXBC bytecode via `D3DCompile`.
 #[cfg(all(windows, not(test)))]
-fn d3d_compile(entry: &str, target: &str) -> Vec<u8> {
+fn d3d_compile(source: &str, entry: &str, target: &str) -> Vec<u8> {
     use std::ffi::CString;
     use windows::{
         Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile},
@@ -206,8 +220,8 @@ fn d3d_compile(entry: &str, target: &str) -> Vec<u8> {
         let mut code = None;
         let mut errors = None;
         if let Err(error) = D3DCompile(
-            SOURCE.as_ptr().cast(),
-            SOURCE.len(),
+            source.as_ptr().cast(),
+            source.len(),
             PCSTR::null(),
             None,
             None,
@@ -387,7 +401,7 @@ fn store_in_cache(cache_dir: &Path, hash_hex: &str, entry: &str, bytecode: &[u8]
 
 #[cfg(any(windows, test))]
 fn hash_field(hasher: &mut Sha256, bytes: &[u8]) {
-    hasher.update(&(bytes.len() as u64).to_le_bytes());
+    hasher.update((bytes.len() as u64).to_le_bytes());
     hasher.update(bytes);
 }
 
@@ -404,7 +418,7 @@ fn shader_cache_key(
     hash_field(&mut hasher, source);
     hash_field(&mut hasher, entry.as_bytes());
     hash_field(&mut hasher, target.as_bytes());
-    hasher.update(&compile_flags.to_le_bytes());
+    hasher.update(compile_flags.to_le_bytes());
     match compiler {
         CompilerIdentity::Metadata {
             len,
@@ -412,213 +426,22 @@ fn shader_cache_key(
             modified_secs,
             modified_nanos,
         } => {
-            hasher.update(&[1]);
-            hasher.update(&len.to_le_bytes());
-            hasher.update(&[u8::from(*modified_after_epoch)]);
-            hasher.update(&modified_secs.to_le_bytes());
-            hasher.update(&modified_nanos.to_le_bytes());
+            hasher.update([1]);
+            hasher.update(len.to_le_bytes());
+            hasher.update([u8::from(*modified_after_epoch)]);
+            hasher.update(modified_secs.to_le_bytes());
+            hasher.update(modified_nanos.to_le_bytes());
         }
         CompilerIdentity::Unavailable => {
-            hasher.update(&[0]);
+            hasher.update([0]);
             hasher.update(b"d3dcompiler_47-unavailable");
         }
     }
-    hex_encode(&hasher.finalize())
-}
-
-/// Pure-Rust FIPS 180-4 SHA-256 hasher (zero external dependencies).
-#[cfg(any(windows, test))]
-#[derive(Clone)]
-struct Sha256 {
-    state: [u32; 8],
-    buf: [u8; 64],
-    buf_len: usize,
-    total_len: u64,
+    hex_encode(hasher.finalize().as_slice())
 }
 
 #[cfg(any(windows, test))]
-impl Sha256 {
-    const H0: [u32; 8] = [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ];
-
-    const K: [u32; 64] = [
-        0x428a_2f98,
-        0x7137_4491,
-        0xb5c0_fbcf,
-        0xe9b5_dba5,
-        0x3956_c25b,
-        0x59f1_11f1,
-        0x923f_82a4,
-        0xab1c_5ed5,
-        0xd807_aa98,
-        0x1283_5b01,
-        0x2431_85be,
-        0x550c_7dc3,
-        0x72be_5d74,
-        0x80de_b1fe,
-        0x9bdc_06a7,
-        0xc19b_f174,
-        0xe49b_69c1,
-        0xefbe_4786,
-        0x0fc1_9dc6,
-        0x240c_a1cc,
-        0x2de9_2c6f,
-        0x4a74_84aa,
-        0x5cb0_a9dc,
-        0x76f9_88da,
-        0x983e_5152,
-        0xa831_c66d,
-        0xb003_27c8,
-        0xbf59_7fc7,
-        0xc6e0_0bf3,
-        0xd5a7_9147,
-        0x06ca_6351,
-        0x1429_2967,
-        0x27b7_0a85,
-        0x2e1b_2138,
-        0x4d2c_6dfc,
-        0x5338_0d13,
-        0x650a_7354,
-        0x766a_0abb,
-        0x81c2_c92e,
-        0x9272_2c85,
-        0xa2bf_e8a1,
-        0xa81a_664b,
-        0xc24b_8b70,
-        0xc76c_51a3,
-        0xd192_e819,
-        0xd699_0624,
-        0xf40e_3585,
-        0x106a_a070,
-        0x19a4_c116,
-        0x1e37_6c08,
-        0x2748_774c,
-        0x34b0_bcb5,
-        0x391c_0cb3,
-        0x4ed8_aa4a,
-        0x5b9c_ca4f,
-        0x682e_6ff3,
-        0x748f_82ee,
-        0x78a5_636f,
-        0x84c8_7814,
-        0x8cc7_0208,
-        0x90be_fffa,
-        0xa450_6ceb,
-        0xbef9_a3f7,
-        0xc671_78f2,
-    ];
-
-    fn new() -> Self {
-        Self {
-            state: Self::H0,
-            buf: [0; 64],
-            buf_len: 0,
-            total_len: 0,
-        }
-    }
-
-    fn update(&mut self, mut data: &[u8]) {
-        self.total_len = self
-            .total_len
-            .checked_add(data.len() as u64)
-            .expect("sha256 input length overflow");
-        if self.buf_len > 0 {
-            let take = (64 - self.buf_len).min(data.len());
-            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
-            self.buf_len += take;
-            data = &data[take..];
-            if self.buf_len == 64 {
-                Self::compress(&mut self.state, &self.buf);
-                self.buf_len = 0;
-            }
-        }
-        while data.len() >= 64 {
-            let block: &[u8; 64] = data[..64].try_into().unwrap();
-            Self::compress(&mut self.state, block);
-            data = &data[64..];
-        }
-        if !data.is_empty() {
-            self.buf[..data.len()].copy_from_slice(data);
-            self.buf_len = data.len();
-        }
-    }
-
-    fn finalize(mut self) -> [u8; 32] {
-        let bit_len = self
-            .total_len
-            .checked_mul(8)
-            .expect("sha256 bit length overflow");
-        self.buf[self.buf_len] = 0x80;
-        self.buf_len += 1;
-        if self.buf_len > 56 {
-            self.buf[self.buf_len..64].fill(0);
-            Self::compress(&mut self.state, &self.buf);
-            self.buf_len = 0;
-        }
-        self.buf[self.buf_len..56].fill(0);
-        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
-        Self::compress(&mut self.state, &self.buf);
-
-        let mut out = [0u8; 32];
-        for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
-            *chunk = word.to_be_bytes();
-        }
-        out
-    }
-
-    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
-        let mut w = [0u32; 64];
-        for (slot, &chunk) in w.iter_mut().zip(block.as_chunks::<4>().0) {
-            *slot = u32::from_be_bytes(chunk);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-        for (&k, &word) in Self::K.iter().zip(&w) {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(k)
-                .wrapping_add(word);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-
-        for (slot, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *slot = slot.wrapping_add(delta);
-        }
-    }
-}
-
-#[cfg(any(windows, test))]
-fn hex_encode(bytes: &[u8; 32]) -> String {
+fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for &b in bytes {
@@ -633,7 +456,7 @@ fn write_fallback_bindings(out: &Path) {
     // Non-Windows cross builds keep the existing runtime compiler fallback.
     std::fs::write(
         out.join("shader_bytecode.rs"),
-        "pub fn shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\n",
+        "pub fn shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\npub fn rtx_video_shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\n",
     )
     .expect("write cross-build shader fallback");
 }
@@ -672,42 +495,6 @@ mod tests {
     impl Drop for TempDir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn sha256_hex(data: &[u8]) -> String {
-        let mut h = Sha256::new();
-        h.update(data);
-        hex_encode(&h.finalize())
-    }
-
-    #[test]
-    fn sha256_matches_fips_180_4_test_vectors() {
-        assert_eq!(
-            sha256_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-        // 56-byte input exercises the two-block padding path (`buf_len > 56`).
-        let multi_block = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
-        let expected_multi = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1";
-        assert_eq!(sha256_hex(multi_block), expected_multi);
-
-        // 112-byte multi-block FIPS vector.
-        let long_vec = b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
-        let expected_long = "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1";
-        assert_eq!(sha256_hex(long_vec), expected_long);
-
-        // Streaming updates across arbitrary chunk boundaries match single-shot hashing.
-        for chunk_size in [1, 3, 7, 16, 63, 64] {
-            let mut streamed = Sha256::new();
-            for chunk in long_vec.chunks(chunk_size) {
-                streamed.update(chunk);
-            }
-            assert_eq!(hex_encode(&streamed.finalize()), expected_long);
         }
     }
 
@@ -1093,7 +880,7 @@ mod tests {
         write_fallback_bindings(root.path());
         assert_eq!(
             std::fs::read_to_string(root.path().join("shader_bytecode.rs")).unwrap(),
-            "pub fn shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\n"
+            "pub fn shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\npub fn rtx_video_shader_bytecode(_: &[u8], _: &[u8]) -> Option<&'static [u8]> { None }\n"
         );
 
         let names: HashSet<&str> = ENTRIES.iter().map(|(entry, _)| *entry).collect();

@@ -77,15 +77,10 @@ fn gpu_sdr_tone_map_matches_the_cpu_reference_in_every_converter() -> Result<()>
         let mut paths = vec![];
         for white in [80., 400.] {
             if ten_bit {
-                for pixel_passes in [true, false] {
-                    let mut graphics = Converter::new(&gpu, &config, source)?;
-                    if pixel_passes {
-                        graphics.compute = None;
-                    }
-                    graphics.set_luminance([white, 1.]);
-                    let output = readback(&gpu, graphics.convert(&uploaded)?.as_ref())?;
-                    paths.push(("D3D11", output));
-                }
+                let mut graphics = Converter::new(&gpu, &config, source)?;
+                graphics.set_luminance([white, 1.]);
+                let output = readback(&gpu, graphics.convert(&uploaded)?.as_ref())?;
+                paths.push(("D3D11", output));
             }
             let mut converter =
                 crate::compute::Converter::new(queue.clone(), image.width, image.height, ten_bit)?;
@@ -209,15 +204,10 @@ fn gpu_sdr_tone_map_maps_an_hdr10_capture_like_the_cpu_reference() -> Result<()>
         };
         let mut paths = vec![];
         if ten_bit {
-            for pixel_passes in [true, false] {
-                let mut graphics = Converter::new(&gpu, &config, source)?;
-                if pixel_passes {
-                    graphics.compute = None;
-                }
-                graphics.set_luminance([240., 1.]);
-                let output = readback(&gpu, graphics.convert(&uploaded)?.as_ref())?;
-                paths.push(("D3D11", output));
-            }
+            let mut graphics = Converter::new(&gpu, &config, source)?;
+            graphics.set_luminance([240., 1.]);
+            let output = readback(&gpu, graphics.convert(&uploaded)?.as_ref())?;
+            paths.push(("D3D11", output));
         }
         let mut converter =
             crate::compute::Converter::new(queue.clone(), image.width, image.height, ten_bit)?;
@@ -371,15 +361,11 @@ fn gpu_sdr_tone_map_scales_in_linear_light_before_mapping() -> Result<()> {
         ..Default::default()
     };
     let (width, height) = (config.width as usize, config.height as usize);
-    let mut paths = vec![];
-    for pixel_passes in [true, false] {
-        let mut graphics = Converter::new(&gpu, &config, source)?;
-        if pixel_passes {
-            graphics.compute = None;
-        }
-        let output = readback(&gpu, graphics.convert(&uploaded)?.as_ref())?;
-        paths.push(("D3D11", output));
-    }
+    let mut graphics = Converter::new(&gpu, &config, source)?;
+    let mut paths = vec![(
+        "D3D11",
+        readback(&gpu, graphics.convert(&uploaded)?.as_ref())?,
+    )];
     let queue = crate::compute::Compute::for_device(&gpu.device)?;
     let mut converter =
         crate::compute::Converter::new(queue.clone(), config.width, config.height, true)?;

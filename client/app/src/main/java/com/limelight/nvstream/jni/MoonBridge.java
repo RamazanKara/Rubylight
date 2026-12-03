@@ -4,6 +4,7 @@ import com.limelight.LimeLog;
 import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.PackedFallback;
+import com.limelight.nativeapi.HostEndpoint;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.RateChangeResult;
 import com.limelight.nvstream.av.audio.AudioRenderer;
@@ -13,7 +14,7 @@ import com.limelight.nvstream.av.video.VideoDecoderRenderer;
 import java.nio.ByteBuffer;
 import java.util.function.BooleanSupplier;
 
-public class MoonBridge extends MoonBridgeForwarders {
+public class MoonBridge implements MoonBridgeConstants {
     /* See documentation in Limelight.h for information about these functions and constants */
 
     public static final short LI_CCAP_ANALOG_TRIGGERS = 0x01;
@@ -36,12 +37,36 @@ public class MoonBridge extends MoonBridgeForwarders {
     private static volatile boolean packed444Requested;
     private static volatile int networkGracePeriodMs;
 
+    static volatile Runnable usbListener;
+    static volatile int hdrFormatRequested;
+    static volatile boolean roamingRequested = true;
+    static volatile boolean roamingMeteredRequested;
+    static volatile int audioPassthroughRequested;
+    static volatile int videoFecRequested = -2;
+    static volatile boolean pyrowaveEarlyRequested;
+    static volatile boolean codecDirectRequested;
+    static volatile boolean receiveDecodePriorityRequested;
+    static volatile boolean receiveCoalescingRequested = true;
+    static volatile int decodeQueueBound;
+    static volatile boolean frameWarpWanted;
+    static volatile boolean frameWarpRequested;
+    static volatile boolean frameWarpHostTooOld;
+
     static {
         // The slim native library: AAudio output, USB audio for the DualSense and the controller tables.
-        System.loadLibrary("moonlight-core");
+        try {
+            System.loadLibrary("moonlight-core");
+        } catch (UnsatisfiedLinkError e) {
+            // Host JVM unit tests (Robolectric / JUnit) run without Android's libmoonlight-core.so;
+            // on Android ART/Dalvik, keep failing fast if the bundled library is missing.
+            String runtime = System.getProperty("java.runtime.name", "");
+            if (runtime.toLowerCase(java.util.Locale.ROOT).contains("android")) {
+                throw e;
+            }
+        }
         // Not the Rust engine's library: its init() initialises this class, so loading it from here
         // would take RustBridge's lock under this class's init lock while another thread in
-        // RustBridge.load() waits the other way round. The forwarders load it on first use.
+        // RustBridge.initStream() waits the other way round. The forwarders load it on first use.
     }
 
     public static int bridgeDrSetup(int videoFormat, int width, int height, int redrawRate) {
@@ -490,7 +515,8 @@ public class MoonBridge extends MoonBridgeForwarders {
                 return refusePacked444("Full chroma requires a hardware decoder for the coded size/rate and verified raw 8/10-bit GL_EXT_YUV_target sampling.");
             }
         }
-        return RustBridge.startConnection(address, appVersion, rtspSessionUrl, serverCodecModeSupport,
+        if (!RustBridge.initStream()) return -1;
+        return NightjarJni.startConnection(address, appVersion, rtspSessionUrl, serverCodecModeSupport,
                 width, height, fps, bitrate, packetSize, streamingRemotely, audioConfiguration,
                 supportedVideoFormats, clientRefreshRateX100, riAesKey, riAesIv, videoCapabilities,
                 colorSpace, colorRange, hostFeatures, inputOnly, enableMic, hapticsPcm,
@@ -507,13 +533,13 @@ public class MoonBridge extends MoonBridgeForwarders {
     }
 
     public static boolean sendServerCommand(byte[] payload) {
-        return RustBridge.isAvailable() && RustBridge.sendServerCommand(payload);
+        return NightjarJni.isAvailable() && NightjarJni.sendServerCommand(payload);
     }
 
     // Frames the engine dropped because its decode queue overflowed (the overflowing frame and those
     // dropped until the key frame it asked for), since the stream started: local, not network loss.
     public static long getDecoderDrops() {
-        return RustBridge.isAvailable() ? RustBridge.getDecoderDrops() : 0L;
+        return NightjarJni.isAvailable() ? NightjarJni.getDecoderDrops() : 0L;
     }
 
     /**
@@ -521,7 +547,7 @@ public class MoonBridge extends MoonBridgeForwarders {
      * ML_TEST_RESULT_INCONCLUSIVE when the test could not run (also when the Rust library did not load).
      */
     public static int testClientConnectivity(String testServerHostName, int referencePort, int testFlags) {
-        return RustBridge.isAvailable() ? RustBridge.testClientConnectivity(testServerHostName, referencePort, testFlags)
+        return NightjarJni.isAvailable() ? NightjarJni.testClientConnectivity(testServerHostName, referencePort, testFlags)
                 : ML_TEST_RESULT_INCONCLUSIVE;
     }
 
@@ -535,7 +561,7 @@ public class MoonBridge extends MoonBridgeForwarders {
 
     // The RTT is in the top 32 bits, and the RTT variance is in the bottom 32 bits
     public static long getEstimatedRttInfo() {
-        return RustBridge.isAvailable() ? RustBridge.getEstimatedRttInfo() : -1L;
+        return NightjarJni.isAvailable() ? NightjarJni.getEstimatedRttInfo() : -1L;
     }
 
     public static native byte guessControllerType(int vendorId, int productId);
@@ -548,23 +574,23 @@ public class MoonBridge extends MoonBridgeForwarders {
     // Rubylight host can time frames to land just before it.
     // Collects locally; true means a new report is ready for the background sender.
     public static boolean reportFrameSlack(long slackNs, long periodNs) {
-        return RustBridge.isAvailable() && RustBridge.reportFrameSlack(slackNs, periodNs);
+        return NightjarJni.isAvailable() && NightjarJni.reportFrameSlack(slackNs, periodNs);
     }
 
     public static void flushPhaseLockReport() {
-        if (RustBridge.isAvailable()) RustBridge.flushPhaseLockReport();
+        if (NightjarJni.isAvailable()) NightjarJni.flushPhaseLockReport();
     }
 
     // The video socket's receive buffer in bytes: asked in the top 32 bits, what the system granted in
     // the bottom. -1 when unknown.
     public static long getVideoReceiveBufferInfo() {
-        return RustBridge.isAvailable() ? RustBridge.getVideoReceiveBufferInfo() : -1L;
+        return NightjarJni.isAvailable() ? NightjarJni.getVideoReceiveBufferInfo() : -1L;
     }
 
     // Whether this connection's host named the control message in its DESCRIBE answer
     // (a=x-rl-control, Rubylight 2.2.0+). False before the RTSP handshake and for other hosts.
     public static boolean hostSupportsControlMessage(int messageType) {
-        return RustBridge.isAvailable() && RustBridge.hostSupportsControlMessage(messageType);
+        return NightjarJni.isAvailable() && NightjarJni.hostSupportsControlMessage(messageType);
     }
 
     /**
@@ -572,18 +598,18 @@ public class MoonBridge extends MoonBridgeForwarders {
      * of the RTSP handshake on; -1 before it.
      */
     public static int getHostPacked444Modes() {
-        return RustBridge.isAvailable() ? RustBridge.getHostPacked444Modes() : -1;
+        return NightjarJni.isAvailable() ? NightjarJni.getHostPacked444Modes() : -1;
     }
 
     public static int getMicrophoneState() {
-        return RustBridge.isAvailable() ? RustBridge.getMicrophoneState() : MIC_STATE_OFF;
+        return NightjarJni.isAvailable() ? NightjarJni.getMicrophoneState() : MIC_STATE_OFF;
     }
 
     // Asks the host to continue at width x height and fpsMillihz / 1000 fps; it answers with an
     // IDR at the new size. Only call when hostSupportsControlMessage(CONTROL_MESSAGE_RECONFIGURE).
     // Returns false when the request could not be sent.
     public static boolean requestReconfigure(int width, int height, int fpsMillihz) {
-        return RustBridge.isAvailable() && RustBridge.requestReconfigure(width, height, fpsMillihz);
+        return NightjarJni.isAvailable() && NightjarJni.requestReconfigure(width, height, fpsMillihz);
     }
 
     // PresentClock.schedule onto a display's vsync grid (present_clock.rs schedule_on_grid). out:
@@ -592,6 +618,471 @@ public class MoonBridge extends MoonBridgeForwarders {
     // how late the frame was (us).
     public static boolean presentClockScheduleOnGrid(long hostUs, long readyNs, long anchorNs, long intervalNs,
             long leadNs, long slackNs, long[] out) {
-        return RustBridge.isAvailable() && RustBridge.presentClockScheduleOnGrid(hostUs, readyNs, anchorNs, intervalNs, leadNs, slackNs, out);
+        return NightjarJni.isAvailable() && NightjarJni.presentClockScheduleOnGrid(hostUs, readyNs, anchorNs, intervalNs, leadNs, slackNs, out);
+    }
+
+    /** Runs on any thread whenever usbList() may have changed; null stops. */
+    public static void setUsbListener(Runnable listener) {
+        usbListener = listener;
+    }
+
+    /**
+     * Asks the host to attach the device open on fd (a UsbDeviceConnection's, which the caller
+     * may close afterwards) at its usbfs path: a request id, or USB_*.
+     */
+    public static int usbAttach(int fd, String path, String name, HostEndpoint host) {
+        if (host == null) return USB_HOST_FAILED;
+        if (!RustBridge.initStream()) return USB_NO_STREAM;
+        return NightjarJni.usbAttach(fd, path, name, host.address, host.httpPort, host.httpsPort,
+                host.serverCertificatePem, host.uniqueId, host.clientCertificateDer,
+                host.clientPrivateKeyPkcs8);
+    }
+
+    /** Detaches an attachment of this stream; false when it is not attached. */
+    public static boolean usbDetach(int requestId) {
+        return NightjarJni.isAvailable() && NightjarJni.usbDetach(requestId);
+    }
+
+    /** Recent USB forwarding usbfs/URB diagnostics for problem reports, or empty when none. */
+    public static String usbDiagnostics() {
+        if (!NightjarJni.isAvailable()) return "";
+        try {
+            String text = NightjarJni.usbDiagnostics();
+            return text == null ? "" : text;
+        } catch (UnsatisfiedLinkError e) {
+            return "";
+        }
+    }
+
+    /** This stream's attachments as JSON (src/usb.rs's list_json), "[]" without any. */
+    public static String usbList() {
+        if (!NightjarJni.isAvailable()) return "[]";
+        String list = NightjarJni.usbList();
+        if (list == null) {
+            LimeLog.severe("USB: the attachment list did not reach Java");
+            return "[]";
+        }
+        return list;
+    }
+
+    public static boolean sendControllerAudio(int kind, byte[] payload) {
+        return NightjarJni.isAvailable() && NightjarJni.sendControllerAudio(kind, payload);
+    }
+
+    /**
+     * Call before startConnection(): "Client roaming" and "Continue on mobile
+     * data" for the next stream.
+     */
+    public static void requestRoaming(boolean enabled, boolean metered) {
+        roamingRequested = enabled;
+        roamingMeteredRequested = metered;
+    }
+
+    /**
+     * Call before startConnection(): the passthrough codecs (AudioPassthrough.CODEC_* bits) the
+     * audio route plays, or 0 for Opus.
+     */
+    public static void requestAudioPassthrough(int codecs) {
+        audioPassthroughRequested = codecs;
+    }
+
+    /**
+     * Call before startConnection(): early record push for the next stream
+     * (PyroWaveDecoderRenderer.wantsEarlyRecords).
+     */
+    public static void requestPyroWaveEarly(boolean requested) {
+        pyrowaveEarlyRequested = requested;
+    }
+
+    /**
+     * Call before startConnection(): "Video data straight to the decoder" for the next stream, which
+     * debug.nightjar.codec_direct overrides.
+     */
+    public static void requestCodecDirect(boolean requested) {
+        codecDirectRequested = requested;
+    }
+
+    /**
+     * Call before startConnection(): "Decoder priority for receiving" for the next stream, which
+     * debug.nightjar.decode_priority overrides. Only direct submission uses it.
+     */
+    public static void requestReceiveDecodePriority(boolean requested) {
+        receiveDecodePriorityRequested = requested;
+    }
+
+    /**
+     * Call before startConnection(): "Group incoming video packets" for the next stream (UDP_GRO
+     * on the video socket).
+     */
+    public static void requestReceiveCoalescing(boolean requested) {
+        receiveCoalescingRequested = requested;
+    }
+
+    /**
+     * Call before startConnection(): Frame Warp for the next stream (docs/frame-warp.md). {@code wanted} is the
+     * setting, {@code listed} whether the host's serverinfo lists it, {@code hostTooOld} whether it is unlisted because
+     * the PC's streaming app is older than this Nightjar's Frame Warp (the overlay then says so).
+     */
+    public static void requestFrameWarp(boolean wanted, boolean listed, boolean hostTooOld) {
+        frameWarpWanted = wanted;
+        frameWarpRequested = wanted && listed;
+        frameWarpHostTooOld = !listed && hostTooOld;
+    }
+
+    /**
+     * Whether the running stream draws with Frame Warp: asked for, the host announced it, and no
+     * renderer declined it. Known from the end of the RTSP handshake, so while the renderers start.
+     */
+    public static boolean isFrameWarpStream() {
+        return frameWarpRequested && NightjarJni.isAvailable() && NightjarJni.frameWarpOffered();
+    }
+
+    /** The address of the table the native renderers take (jni/frame_warp_api.h), 0 without Frame Warp. */
+    public static long frameWarpApi() {
+        return isFrameWarpStream() ? NightjarJni.frameWarpApi() : 0;
+    }
+
+    /** The decoder queued frame {@code frame} with presentation time {@code ptsUs}; call only on a Frame Warp stream. */
+    public static void frameWarpNoteFrame(long ptsUs, int frame) {
+        if (NightjarJni.isAvailable()) NightjarJni.frameWarpNoteFrame(ptsUs, frame);
+    }
+
+    public static int frameWarpForPts(long ptsUs, float[] out) {
+        return NightjarJni.isAvailable() ? NightjarJni.frameWarpForPts(ptsUs, out) : FRAME_WARP_INACTIVE;
+    }
+
+    public static int frameWarpPeekForPts(long ptsUs, float[] out) {
+        return NightjarJni.isAvailable() ? NightjarJni.frameWarpPeekForPts(ptsUs, out) : FRAME_WARP_INACTIVE;
+    }
+
+    public static long frameWarpInputState() {
+        return NightjarJni.isAvailable() ? NightjarJni.frameWarpInputState() : 0L;
+    }
+
+    public static int frameWarpMask(int known, int[] size, byte[] cells) {
+        return NightjarJni.isAvailable() ? NightjarJni.frameWarpMask(known, size, cells)
+                : (known < 0 ? FRAME_WARP_MASK_UNCHANGED : FRAME_WARP_MASK_CLEARED);
+    }
+
+    /** The renderer cannot draw Frame Warp for this stream: the host stops its work for it. */
+    public static void frameWarpDecline() {
+        if (frameWarpRequested && NightjarJni.isAvailable()) NightjarJni.frameWarpDecline();
+    }
+
+    public static int frameWarpStatus(float[] out) {
+        if (!frameWarpWanted) return FRAME_WARP_OFF;
+        if (!frameWarpRequested) return frameWarpHostTooOld ? FRAME_WARP_UPDATE_HOST : FRAME_WARP_NOT_OFFERED;
+        return NightjarJni.isAvailable() ? NightjarJni.frameWarpStatus(out) : FRAME_WARP_OFF_FOR_STREAM;
+    }
+
+    /** Whether the running stream (or the last one) hands PyroWave frames over while they arrive. */
+    public static boolean isPyroWaveEarlyStream() {
+        return pyrowaveEarlyRequested;
+    }
+
+    public static int networkChanged(boolean metered) {
+        return NightjarJni.isAvailable() ? NightjarJni.networkChanged(metered) : NETWORK_CARRIES_ON;
+    }
+
+    public static void requestHdrFormat(int format) {
+        hdrFormatRequested = format;
+    }
+
+    public static void requestVideoFec(int percentage) {
+        videoFecRequested = Math.max(-2, Math.min(percentage, 100));
+    }
+
+    /** The HDR format this stream's ANNOUNCE asked for, 0 for stock (and before the ANNOUNCE). */
+    public static int getAnnouncedHdrFormat() {
+        if (hdrFormatRequested == 0 || !NightjarJni.isAvailable()) return 0;
+        return NightjarJni.getAnnouncedHdrFormat();
+    }
+
+    public static void setDecodeQueueBound(int frames) {
+        decodeQueueBound = frames;
+    }
+
+    public static void stopConnection() {
+        if (NightjarJni.isAvailable()) NightjarJni.stopConnection();
+    }
+
+    public static void interruptConnection() {
+        if (NightjarJni.isAvailable()) NightjarJni.interruptConnection();
+    }
+
+    public static void sendMouseMove(short deltaX, short deltaY) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendMouseMove(deltaX, deltaY);
+    }
+
+    public static void sendMousePosition(short x, short y, short referenceWidth, short referenceHeight) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendMousePosition(x, y, referenceWidth, referenceHeight);
+    }
+
+    public static void sendMouseMoveAsMousePosition(short deltaX, short deltaY, short referenceWidth, short referenceHeight) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendMouseMoveAsMousePosition(deltaX, deltaY, referenceWidth, referenceHeight);
+    }
+
+    public static void sendMouseButton(byte buttonEvent, byte mouseButton) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendMouseButton(buttonEvent, mouseButton);
+    }
+
+    public static void sendMultiControllerInput(short controllerNumber,
+                                    short activeGamepadMask, int buttonFlags,
+                                    byte leftTrigger, byte rightTrigger,
+                                    short leftStickX, short leftStickY,
+                                    short rightStickX, short rightStickY) {
+        if (NightjarJni.isAvailable()) {
+            NightjarJni.sendMultiControllerInput(controllerNumber, activeGamepadMask, buttonFlags, leftTrigger, rightTrigger, leftStickX, leftStickY, rightStickX, rightStickY);
+        }
+    }
+
+    public static int sendTouchEvent(byte eventType, int pointerId, float x, float y, float pressure,
+                                            float contactAreaMajor, float contactAreaMinor, short rotation) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendTouchEvent(eventType, pointerId, x, y, pressure, contactAreaMajor, contactAreaMinor, rotation)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    /** How this stream takes a physical touchpad's fingers ("Touchpad gestures on the PC"). */
+    public static int touchpadTransport() {
+        return NightjarJni.isAvailable() ? NightjarJni.touchpadTransport() : TOUCHPAD_NONE;
+    }
+
+    /** One motion event of a physical touchpad; 0, or the input error. */
+    public static int touchpadFrame(int device, int[] ids, float[] xs, float[] ys, float[] pressures, int count,
+                                    boolean button, short widthMm, short heightMm) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.touchpadFrame(device, ids, xs, ys, pressures, count, button, widthMm, heightMm)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    /** Lifts the touchpad's fingers on the host. */
+    public static int touchpadCancel() {
+        return NightjarJni.isAvailable() ? NightjarJni.touchpadCancel() : LI_ERR_UNSUPPORTED;
+    }
+
+    public static int sendPenEvent(byte eventType, byte toolType, byte penButtons, float x, float y,
+                                          float pressure, float contactAreaMajor, float contactAreaMinor,
+                                          short rotation, byte tilt) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendPenEvent(eventType, toolType, penButtons, x, y, pressure, contactAreaMajor, contactAreaMinor, rotation, tilt)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    /** Controller identity (0x55000080): the engine drops it for a host without it. */
+    public static int sendControllerIdentityEvent(byte controllerNumber, int vendorId, int productId) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendControllerIdentityEvent(controllerNumber, vendorId, productId)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    /** Physical Steam Controller (2026) firmware attributes (0x5500_0008), sent before LI_CTYPE_STEAM arrival. */
+    public static int sendSteamAttributesEvent(byte controllerNumber, byte[] attributesPacket) {
+        return (attributesPacket != null && NightjarJni.isAvailable())
+                ? NightjarJni.sendSteamAttributesEvent(controllerNumber, attributesPacket)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    public static int sendControllerArrivalEvent(byte controllerNumber, short activeGamepadMask, byte type, int supportedButtonFlags, short capabilities) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendControllerArrivalEvent(controllerNumber, activeGamepadMask, type, supportedButtonFlags, capabilities)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    public static int sendControllerTouchEvent(byte controllerNumber, byte eventType, int pointerId, float x, float y, float pressure) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendControllerTouchEvent(controllerNumber, eventType, pointerId, x, y, pressure)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    public static int sendControllerTouchEvent(byte controllerNumber, byte eventType, byte touchpad, int pointerId, float x, float y, float pressure) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendControllerTouchEvent2(controllerNumber, eventType, touchpad, pointerId, x, y, pressure)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    public static int sendControllerMotionEvent(byte controllerNumber, byte motionType, float x, float y, float z) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendControllerMotionEvent(controllerNumber, motionType, x, y, z)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    public static int sendControllerBatteryEvent(byte controllerNumber, byte batteryState, byte batteryPercentage) {
+        return NightjarJni.isAvailable()
+                ? NightjarJni.sendControllerBatteryEvent(controllerNumber, batteryState, batteryPercentage)
+                : LI_ERR_UNSUPPORTED;
+    }
+
+    public static void sendKeyboardInput(short keyMap, byte keyDirection, byte modifier, byte flags) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendKeyboardInput(keyMap, keyDirection, modifier, flags);
+    }
+
+    public static void sendMouseHighResScroll(short scrollAmount) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendMouseHighResScroll(scrollAmount);
+    }
+
+    public static void sendMouseHighResHScroll(short scrollAmount) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendMouseHighResHScroll(scrollAmount);
+    }
+
+    public static void sendUtf8Text(byte[] text) {
+        if (NightjarJni.isAvailable()) NightjarJni.sendUtf8Text(text);
+    }
+
+    public static String getStageName(int stage) {
+        return PortFlags.stageName(stage);
+    }
+
+    public static int getPendingAudioDuration() {
+        return NightjarJni.isAvailable() ? NightjarJni.getPendingAudioDuration() : 0;
+    }
+
+    /** The engine's session clock in microseconds, which the Vulkan renderer maps receive times with. */
+    public static long sessionNowUs() {
+        return NightjarJni.isAvailable() ? NightjarJni.sessionNowUs() : 0L;
+    }
+
+    /** The engine's Opus concealer for the AAudio callback, a C function pointer for aaudio_output.c. */
+    public static long audioConcealer() {
+        return NightjarJni.isAvailable() ? NightjarJni.audioConcealer() : 0L;
+    }
+
+    public static int getPendingVideoFrames() {
+        return NightjarJni.isAvailable() ? NightjarJni.getPendingVideoFrames() : 0;
+    }
+
+    public static int getPortFlagsFromStage(int stage) {
+        return PortFlags.fromStage(stage);
+    }
+
+    /** Whether this session's host's own disconnect ended the connection, not a silence past the timeout. */
+    public static boolean hostSaidGoodbye() {
+        return NightjarJni.isAvailable() && NightjarJni.hostSaidGoodbye();
+    }
+
+    /** The address the running stream connected to (as text, no DNS), or null without one. */
+    public static String getHostAddress() {
+        return NightjarJni.isAvailable() ? NightjarJni.getHostAddress() : null;
+    }
+
+    /** nightjar_core::host_loss::watch_goodbye: probes after the host's goodbye. */
+    public static int hostLossWatchGoodbye(long handle, String host, int port, NightjarJni.HostLossCallback callback) {
+        return NightjarJni.isAvailable() ? NightjarJni.hostLossWatchGoodbye(handle, host, port, callback) : 2;
+    }
+
+    public static boolean hostLossAvailable() {
+        return NightjarJni.isAvailable();
+    }
+
+    public static long getWireBytesReceived() {
+        return NightjarJni.isAvailable() ? NightjarJni.getWireBytesReceived() : 0L;
+    }
+
+    public static int getPhaseLockLeadUs() {
+        return NightjarJni.isAvailable() ? NightjarJni.getPhaseLockLeadUs() : Integer.MIN_VALUE;
+    }
+
+    public static boolean sendDisplayCaps(boolean hdr, float maxNits, float maxAverageNits, float minNits) {
+        return NightjarJni.isAvailable() && NightjarJni.sendDisplayCaps(hdr, maxNits, maxAverageNits, minNits);
+    }
+
+    public static int sendMicrophonePcm(short[] pcm, int samples) {
+        return NightjarJni.isAvailable() ? NightjarJni.sendMicrophonePcm(pcm, samples) : -1;
+    }
+
+    public static boolean sendHostTimingRequest(boolean enabled) {
+        return NightjarJni.isAvailable() && NightjarJni.sendHostTimingRequest(enabled);
+    }
+
+    public static boolean sendLinkNoticeRequest(boolean enabled) {
+        return NightjarJni.isAvailable() && NightjarJni.sendLinkNoticeRequest(enabled);
+    }
+
+    public static boolean sendClockSyncProbe() {
+        return NightjarJni.isAvailable() && NightjarJni.sendClockSyncProbe();
+    }
+
+    public static void presentClockStart(int minIntervalUs, boolean adaptive) {
+        if (NightjarJni.isAvailable()) NightjarJni.presentClockStart(minIntervalUs, adaptive);
+    }
+
+    public static void presentClockStop() {
+        if (NightjarJni.isAvailable()) NightjarJni.presentClockStop();
+    }
+
+    public static void presentClockReset() {
+        if (NightjarJni.isAvailable()) NightjarJni.presentClockReset();
+    }
+
+    public static boolean presentClockSchedule(long hostUs, long readyNs, long[] out) {
+        return NightjarJni.isAvailable() && NightjarJni.presentClockSchedule(hostUs, readyNs, out);
+    }
+
+    public static boolean presentClockStats(long[] out) {
+        return NightjarJni.isAvailable() && NightjarJni.presentClockStats(out);
+    }
+
+    public static boolean presentClockOffset(long[] out) {
+        return NightjarJni.isAvailable() && NightjarJni.presentClockOffset(out);
+    }
+
+    public static void presentClockObserve(long hostUs) {
+        if (NightjarJni.isAvailable()) NightjarJni.presentClockObserve(hostUs);
+    }
+
+    public static int presentClockContentRate() {
+        return NightjarJni.isAvailable() ? NightjarJni.presentClockContentRate() : 0;
+    }
+
+    public static boolean sendCursorShapeRequest(boolean enabled) {
+        return NightjarJni.isAvailable() && NightjarJni.sendCursorShapeRequest(enabled);
+    }
+
+    public static boolean sendTextInputRequest(boolean enabled) {
+        return NightjarJni.isAvailable() && NightjarJni.sendTextInputRequest(enabled);
+    }
+
+    public static boolean sendRateChange(int serial, int bitrateKbps, int fpsMillihz) {
+        return NightjarJni.isAvailable() && NightjarJni.sendRateChange(serial, bitrateKbps, fpsMillihz);
+    }
+
+    public static boolean sendStreamDvr(int requestId, int op, int durationSecs) {
+        return NightjarJni.isAvailable() && NightjarJni.sendStreamDvr(requestId, op, durationSecs);
+    }
+
+    /** Sends a Couch Party Audio own-mix command (0x554C); continuous slider drags coalesce to 20 Hz. */
+    public static boolean sendPartyAudioOwnMix(int revision, int gamePct, int voicePct, int duckingCode,
+                                               boolean muted, boolean continuous) {
+        return NightjarJni.isAvailable()
+                && NightjarJni.sendPartyAudioOwnMix(revision, gamePct, voicePct, duckingCode, muted, continuous);
+    }
+
+    /** Sends a Couch Party Audio per-guest slot command (0x554C); continuous slider drags coalesce to 20 Hz. */
+    public static boolean sendPartyAudioGuestSlot(int revision, int slotId, boolean mutedForMe,
+                                                  int volumePct, int panPct, boolean continuous) {
+        return NightjarJni.isAvailable()
+                && NightjarJni.sendPartyAudioGuestSlot(revision, slotId, mutedForMe, volumePct, panPct, continuous);
+    }
+
+    /** Sends a Couch Party Audio owner-only PC speaker toggle (0x554C). */
+    public static boolean sendPartyAudioHostOutput(int revision, boolean couchMirror) {
+        return NightjarJni.isAvailable() && NightjarJni.sendPartyAudioHostOutput(revision, couchMirror);
+    }
+
+    /** Flushes any trailing coalesced Party Audio slider command immediately (e.g. on slider release or close). */
+    public static void flushPartyAudioThrottle() {
+        if (NightjarJni.isAvailable()) NightjarJni.flushPartyAudioThrottle();
+    }
+
+    public static boolean sendKeyboardLayout(String bcp47Tag) {
+        return NightjarJni.isAvailable() && NightjarJni.sendKeyboardLayout(bcp47Tag);
+    }
+
+    public static int clipboardSyncStart(String current) {
+        return NightjarJni.isAvailable() ? NightjarJni.clipboardSyncStart(current) : CLIPBOARD_SYNC_FAILED;
+    }
+
+    public static int clipboardSyncLocal(String text) {
+        return NightjarJni.isAvailable() ? NightjarJni.clipboardSyncLocal(text) : CLIPBOARD_COPY_FAILED;
     }
 }

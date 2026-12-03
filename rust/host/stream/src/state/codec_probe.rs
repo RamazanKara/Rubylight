@@ -226,10 +226,7 @@ impl Host {
                 }
                 h.codec_probe_requested.store(false, Ordering::Release);
                 h.probing_codecs.store(true, Ordering::Release);
-                let mut config = h.config.read().unwrap().clone();
-                // Probe the driver's ability independently of the stream's
-                // opt-in: the default asks for long-term references in AV1.
-                config.values.remove("amd_ltr_frames");
+                let config = h.config.read().unwrap().clone();
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
                     h.probe_codecs_once(&config, retrying)
                 });
@@ -372,7 +369,7 @@ impl Host {
         for probed in Codec::ALL.into_iter().chain(Codec::NATIVE_444) {
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
-            if matches!(codec, 1 | 2) && (mode == 1 || (hdr && mode == 2)) {
+            if matches!(codec, 1 | 2) && mode == 1 {
                 outcomes.push((probed, Outcome::Disabled));
                 continue;
             }
@@ -480,8 +477,7 @@ impl Host {
             .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
         self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
         let mut retry_pyrowave = None;
-        if config.boolean("pyrowave", true) && !self.stop.load(std::sync::atomic::Ordering::Acquire)
-        {
+        if !self.stop.load(std::sync::atomic::Ordering::Acquire) {
             let result = if busy() {
                 Err(butterpollo_win_graphics::codec_probe::Interrupted.into())
             } else {

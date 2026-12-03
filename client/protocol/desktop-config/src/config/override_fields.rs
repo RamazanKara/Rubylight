@@ -87,6 +87,7 @@ macro_rules! settings_fields {
 }
 
 settings_fields!(
+    plain settings_version,
     plain width,
     plain height,
     plain native_scale,
@@ -101,7 +102,6 @@ settings_fields!(
     plain audio_output_device,
     plain window_mode,
     plain video_scaling,
-    plain vrr_wait,
     plain frame_pacing,
     plain overlay_mode,
     plain overlay_position,
@@ -118,7 +118,6 @@ settings_fields!(
     plain trigger_deadzone,
     plain rumble_feel,
     plain decoder,
-    plain beam_race_margin_ms,
     plain pyrowave_decoder,
     plain renderer,
     plain graphics_card,
@@ -135,7 +134,6 @@ settings_fields!(
     plain hdr_format,
     plain rtx_hdr,
     plain rtx_video,
-    plain decode_queue_frames,
     plain upscaling,
     plain upscale_sharpness,
     plain open_on_start,
@@ -156,7 +154,6 @@ settings_fields!(
     ;
     bool hdr,
     bool hdr_desktop_brightness,
-    bool experimental_packed_444,
     bool prefer_yuv444,
     bool sdr_10bit,
     bool play_audio_on_host,
@@ -165,11 +162,7 @@ settings_fields!(
     bool windowed_launcher,
     bool align_video_top,
     bool vrr,
-    bool present_at_host_times,
-    bool vrr_tear_free,
     bool vsync,
-    bool drop_late_frames,
-    bool host_frame_times,
     bool fractional_vsync,
     bool overlay,
     bool compact_overlay_device_info,
@@ -190,10 +183,6 @@ settings_fields!(
     bool gamepad_touchpad_as_mouse,
     bool disable_rumble,
     bool background_controllers,
-    bool early_decode,
-    bool beam_race,
-    bool video_planes,
-    bool high_performance_gpu_power,
     bool microphone,
     bool mic_noise_suppression,
     bool mic_auto_gain,
@@ -201,26 +190,14 @@ settings_fields!(
     bool hide_connection_warnings,
     bool client_roaming,
     bool roaming_metered,
-    bool receive_coalescing,
     bool jumbo_frames,
     bool internet_play,
     bool usb_forwarding,
     bool clipboard_sync,
     bool keyboard_follows_text_fields,
     bool dual_screen,
-    bool tell_host_wireless,
-    bool tell_host_link_speed,
-    bool unbatched_input,
-    bool network_priority,
-    bool vulkan_video_first,
-    bool vulkan_rfi,
-    bool videotoolbox_rfi,
     bool auto_reconnect,
-    bool auto_reconnect_default_on,
-    bool real_vrr_default_on,
-    bool kept_settings_checked,
     bool virtual_display,
-    bool sops,
     bool full_range,
     bool frame_warp,
     bool console_home,
@@ -228,16 +205,11 @@ settings_fields!(
     bool input_only_any_host,
     bool settings_more_open,
     bool setup_card_seen,
-    bool ui_zoom_auto_migrated,
     bool high_contrast,
     bool show_debug_settings,
     bool check_updates,
-    bool post_stream_decode_time,
     bool wake_relay,
     ;
-    retired "adaptive_bitrate" => retired_busy_bitrate,
-    retired "client_hint_bitrate" => retired_lost_bitrate,
-    retired "keep_bitrate" => retired_keep_bitrate,
 );
 
 #[cfg(test)]
@@ -269,7 +241,7 @@ mod tests {
                 }
             }
         }
-        assert!(bool_count >= 75, "expected all boolean Settings fields, found {bool_count}");
+        assert!(bool_count >= 50, "expected all boolean Settings fields, found {bool_count}");
         assert_eq!(defaults.bool_field("unknown_setting_key"), None);
 
         let mut flipped = defaults;

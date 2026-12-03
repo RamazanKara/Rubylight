@@ -113,7 +113,97 @@ pub const WIRELESS_UNKNOWN_LINK_MULTIPLIER: u64 = 4;
 /// encoder bitrate (or the 1.25x wire-demand headroom if higher), clamped below
 /// the route's `base_bps`.
 pub fn wireless_unknown_link_ceiling_bps(base_bps: u64, stream_kbps: u32, needed_bps: u64) -> u64 {
-    crate::pacing_high_hz::soft_start_ceiling_bps(base_bps, stream_kbps, needed_bps)
+    let target = u64::from(stream_kbps)
+        .saturating_mul(1000 * WIRELESS_UNKNOWN_LINK_MULTIPLIER)
+        .max(needed_bps.saturating_add(needed_bps / 4))
+        .max(1_000_000);
+    base_bps.min(target).max(1)
+}
+
+/// The period of a 120 fps stream as the stream computes it ([`crate::framegen::Rate`]).
+/// A shorter period is a stream above 120 fps.
+pub const HIGH_HZ_PERIOD: Duration = Duration::from_nanos(1_000_000_000_000 / 120_000);
+
+/// The wire time one conventional-video batch holds at 120 fps and below.
+pub const BATCH_WINDOW: Duration = Duration::from_millis(1);
+
+/// Whether a stream with this frame period runs above 120 fps. A zero period (unknown) is not.
+pub fn above_120_fps(period: Duration) -> bool {
+    !period.is_zero() && period < HIGH_HZ_PERIOD
+}
+
+/// The wire time of one batch: [`BATCH_WINDOW`], and above 120 fps no more than a quarter of the
+/// frame period, so a frame leaves in at least four paced batches.
+pub fn batch_window(period: Duration) -> Duration {
+    if above_120_fps(period) {
+        BATCH_WINDOW.min(period / 4)
+    } else {
+        BATCH_WINDOW
+    }
+}
+
+/// [`batch_payload_limit`] with the batch window of a stream at `period`.
+/// Always one datagram at least; never more than the 1 ms limit.
+pub fn batch_payload_limit_for_period(
+    bps: u64,
+    datagram: usize,
+    ipv6: bool,
+    maximum: usize,
+    period: Duration,
+) -> usize {
+    let window = batch_window(period);
+    if window == BATCH_WINDOW {
+        // The unchanged path: the same function, so not a byte differs.
+        return batch_payload_limit(bps, datagram, ipv6, maximum);
+    }
+    let wire_packet = datagram.saturating_add(overhead(ipv6)) as u64;
+    let window_ns = window.as_nanos().min(u128::from(u64::MAX)) as u64;
+    let bytes = (u128::from(bps) * u128::from(window_ns) / 8_000_000_000) as u64;
+    let packets = (bytes / wire_packet.max(1)).max(1);
+    packets
+        .saturating_mul(datagram as u64)
+        .min(maximum as u64)
+        .max(datagram as u64) as usize
+}
+
+/// [`startup_batch_payload_limit`] with the batch window of a stream at
+/// `period`: the first wire frames keep their start-up cap.
+pub fn startup_batch_payload_limit_for_period(
+    frame: u32,
+    bps: u64,
+    datagram: usize,
+    ipv6: bool,
+    maximum: usize,
+    period: Duration,
+) -> usize {
+    let cap = startup_batch_cap(frame, maximum);
+    batch_payload_limit_for_period(bps, datagram, ipv6, cap, period)
+}
+
+/// Whether `payload` is a client control periodic ping (`type 4`, 8 bytes).
+pub(crate) fn is_periodic_ping(payload: &[u8]) -> bool {
+    payload.len() == 8 && payload[..4] == 4u32.to_le_bytes()
+}
+
+/// Wrapping comparison: whether `frame` is strictly newer than `previous` in 32-bit sequence space.
+pub(crate) fn newer_frame(frame: u32, previous: u32) -> bool {
+    let distance = frame.wrapping_sub(previous);
+    distance > 0 && distance < (1 << 31)
+}
+
+/// Whether observed video traffic is busy: at least 60 % of nominal frame cadence and
+/// `byte_share` of encoder bitrate over `elapsed`.
+pub(crate) fn traffic_busy(
+    elapsed: Duration,
+    frames: u64,
+    bytes: u64,
+    period: Duration,
+    kbps: u32,
+    byte_share: f64,
+) -> bool {
+    let seconds = elapsed.as_secs_f64();
+    frames as f64 >= seconds / period.as_secs_f64().max(0.001) * 0.6
+        && bytes as f64 * 8. >= f64::from(kbps) * 1000. * seconds * byte_share
 }
 
 /// A client that says its link is slower than the stream still has to get the

@@ -13,7 +13,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 
-/** "New streaming engine" is gone with the classic engine: its stored values are cleared. */
+/** Retired preference keys are cleared on read without touching active settings. */
 @RunWith(RobolectricTestRunner.class)
 public class RetiredEngineChoiceTest {
     @Test
@@ -21,10 +21,13 @@ public class RetiredEngineChoiceTest {
         Context app = RuntimeEnvironment.getApplication();
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(app);
         prefs.edit().clear().putBoolean("checkbox_rust_engine", false).putBoolean("rust_engine_default_on", true)
+                .putBoolean("checkbox_gpu_max_clocks", true).putBoolean("checkbox_codec_low_latency", false)
                 .putBoolean("checkbox_client_roaming", false).commit();
-        PreferenceConfiguration.retireEngineChoice(prefs);
+        PreferenceMigrations.retireUnusedPrefs(prefs);
         assertFalse(prefs.contains("checkbox_rust_engine"));
         assertFalse(prefs.contains("rust_engine_default_on"));
+        assertFalse(prefs.contains("checkbox_gpu_max_clocks"));
+        assertFalse(prefs.contains("checkbox_codec_low_latency"));
         // Other settings are left as they were.
         assertTrue(prefs.contains("checkbox_client_roaming"));
     }

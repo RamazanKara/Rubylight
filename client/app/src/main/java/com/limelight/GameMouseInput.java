@@ -6,12 +6,10 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import com.limelight.binding.input.MouseDeltaAccumulator;
-import com.limelight.binding.input.evdev.EvdevListener;
 import com.limelight.nvstream.input.MouseButtonPacket;
 
 /**
- * Handles mice, DeX desktop mice, stylus/eraser pointer fallback, and evdev mouse events for a
- * running stream.
+ * Handles mice, DeX desktop mice, and stylus/eraser pointer fallback for a running stream.
  */
 final class GameMouseInput {
     private static final int STYLUS_DOWN_DEAD_ZONE_DELAY = 100;
@@ -383,57 +381,13 @@ final class GameMouseInput {
         }
     }
 
-    void mouseMove(int deltaX, int deltaY) {
-        short dx = (short)mouseDeltaX.scale(deltaX, game.prefConfig.mouseSpeed / 100f);
-        short dy = (short)mouseDeltaY.scale(deltaY, game.prefConfig.mouseSpeed / 100f);
-        if (dx == 0 && dy == 0) return;
-        if (game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()) {
-            game.trackpadPointer.moveMouseBy(dx, dy);
-        } else {
-            game.conn.sendMouseMove(dx, dy);
-        }
-    }
-
-    void mouseButtonEvent(int buttonId, boolean down) {
-        byte buttonIndex;
-
-        switch (buttonId)
-        {
-        case EvdevListener.BUTTON_LEFT:
-            buttonIndex = MouseButtonPacket.BUTTON_LEFT;
-            break;
-        case EvdevListener.BUTTON_MIDDLE:
-            buttonIndex = MouseButtonPacket.BUTTON_MIDDLE;
-            break;
-        case EvdevListener.BUTTON_RIGHT:
-            buttonIndex = MouseButtonPacket.BUTTON_RIGHT;
-            break;
-        case EvdevListener.BUTTON_X1:
-            buttonIndex = MouseButtonPacket.BUTTON_X1;
-            break;
-        case EvdevListener.BUTTON_X2:
-            buttonIndex = MouseButtonPacket.BUTTON_X2;
-            break;
-        default:
-            LimeLog.warning("Unhandled button: "+buttonId);
-            return;
-        }
-
-        if (down) {
-            game.conn.sendMouseButtonDown(buttonIndex);
-        }
-        else {
-            game.conn.sendMouseButtonUp(buttonIndex);
-        }
-    }
-
     void sendCustomMouse(int button, boolean down) {
         if (game.conn != null) game.conn.sendOverlayMouseButton((byte)button, down);
     }
 
     void releaseMouseButtons() {
         if (game.connected) {
-            // Evdev, stylus and synthetic Back clicks do not share the MotionEvent button mask.
+            // Stylus and synthetic Back clicks do not share the MotionEvent button mask.
             byte[] buttons = {MouseButtonPacket.BUTTON_LEFT, MouseButtonPacket.BUTTON_RIGHT, MouseButtonPacket.BUTTON_MIDDLE,
                     MouseButtonPacket.BUTTON_X1, MouseButtonPacket.BUTTON_X2};
             for (byte button : buttons) {

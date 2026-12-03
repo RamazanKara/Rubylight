@@ -72,7 +72,7 @@ pub fn renderer_work(settings: &crate::config::Settings) -> Option<&'static str>
         (!matches!(settings.upscaling, crate::config::Upscaling::Bilinear | crate::config::Upscaling::MetalFx), "Upscaling"),
         (settings.frame_warp, "Frame Warp"),
         (settings.codec.is_pyrowave(), "PyroWave"),
-        (settings.prefer_yuv444 || settings.experimental_packed_444, "4:4:4 full color"),
+        (settings.prefer_yuv444, "4:4:4 full color"),
     ]
     .into_iter()
     .find_map(|(on, what)| on.then_some(what))
@@ -80,7 +80,7 @@ pub fn renderer_work(settings: &crate::config::Settings) -> Option<&'static str>
 
 /// Whether a stream with `settings` on this renderer goes on planes; Err says why not.
 pub fn planned(settings: &crate::config::Settings, renderer_name: &str) -> Result<(), String> {
-    possible(settings.video_planes, renderer_name)?;
+    possible(true, renderer_name)?;
     match renderer_work(settings) {
         Some(what) => Err(format!("{what} is drawn by the renderer")),
         None => Ok(()),

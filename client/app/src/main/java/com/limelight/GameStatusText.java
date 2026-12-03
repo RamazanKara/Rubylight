@@ -178,36 +178,4 @@ final class GameStatusText {
             default: return 0;
         }
     }
-
-    static String latencyToast(Context context, int videoFormat, int averageEndToEndLat, int averageDecoderLat,
-                               boolean streamSdr10, Boolean hostHdrReport) {
-        String message = null;
-        if (averageEndToEndLat > 0) {
-            message = context.getResources().getString(R.string.conn_client_latency) + " " + averageEndToEndLat + " ms";
-            if (averageDecoderLat > 0) {
-                message += " (" + context.getResources().getString(R.string.conn_client_latency_hw) + " " + averageDecoderLat + " ms)";
-            }
-        } else if (averageDecoderLat > 0) {
-            message = context.getResources().getString(R.string.conn_hardware_latency) + " " + averageDecoderLat + " ms";
-        }
-        if (message == null) return null;
-
-        message += " [";
-        if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
-            message += "H.264";
-        } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0) {
-            message += "HEVC";
-        } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0) {
-            message += "AV1";
-        } else if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0) {
-            message += "PyroWave";
-        } else {
-            message += "UNKNOWN";
-        }
-
-        if ((videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0) {
-            message += streamSdr10 && !Boolean.TRUE.equals(hostHdrReport) ? " 10-bit SDR" : " HDR";
-        }
-        return message + "]";
-    }
 }

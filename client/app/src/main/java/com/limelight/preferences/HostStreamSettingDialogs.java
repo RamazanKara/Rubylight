@@ -55,14 +55,12 @@ final class HostStreamSettingDialogs {
 
     static void showVrr(HostStreamSettings.SettingsFragment fragment, HostStreamSettings activity) {
         HostStreamProfile own = activity.overrides;
-        String[] names = activity.getResources().getStringArray(R.array.vrr_choice_names);
         CharSequence[] items = {sameAs(activity, vrrText(activity, activity.global)),
-                names[VrrChoice.OFF], names[VrrChoice.ON], names[VrrChoice.FASTEST]};
-        int checked = own.vrr == null ? 0 : 1 + VrrChoice.of(own.vrr,
-                own.realVrr != null ? own.realVrr : activity.effective().realVrr);
+                onOff(activity, true), onOff(activity, false)};
+        int checked = own.vrr == null ? 0 : own.vrr ? 1 : 2;
         new NavigationDialogBuilder(activity).setTitle(R.string.title_vrr)
                 .setSingleChoiceItems(items, checked, (dialog, which) -> {
-                    VrrChoice.save(own, which == 0 ? null : which - 1);
+                    own.vrr = which == 0 ? null : which == 1;
                     fragment.updateSummaries();
                     dialog.dismiss();
                 }).setNegativeButton(android.R.string.cancel, null).show();
@@ -90,10 +88,7 @@ final class HostStreamSettingDialogs {
         items[0] = sameAs(activity, pacingText(activity, activity.global));
         System.arraycopy(names, 0, items, 1, names.length);
         HostStreamProfile own = activity.overrides;
-        PreferenceConfiguration main = own.pacing == null ? null : PreferenceConfiguration.readPreferences(activity);
-        int checked = own.pacing == null ? 0 : 1 + Math.max(0, FramePacingChoice.index(FramePacingChoice.of(own.pacing,
-                own.dropLateFrames != null ? own.dropLateFrames : main.dropLateFrames,
-                own.hostFrameTimes != null ? own.hostFrameTimes : main.gridHostFrameTimes)));
+        int checked = own.pacing == null ? 0 : 1 + Math.max(0, FramePacingChoice.index(FramePacingChoice.of(own.pacing)));
         new NavigationDialogBuilder(activity).setTitle(R.string.title_frame_pacing)
                 .setSingleChoiceItems(items, checked, (dialog, which) -> {
                     FramePacingChoice.save(activity.overrides, which == 0 ? null : FramePacingChoice.VALUES[which - 1]);

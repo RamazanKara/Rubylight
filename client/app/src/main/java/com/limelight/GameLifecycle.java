@@ -388,20 +388,8 @@ final class GameLifecycle {
         if (game.menuButton != null) game.menuButton.setShown(false);
 
         if (game.conn != null) {
-            int videoFormat = game.decoderRenderer.getActiveVideoFormat();
-
             game.displayedFailureDialog = true;
             game.streamConnection.stopConnection();
-
-            if (game.prefConfig.enableLatencyToast) {
-                String message = GameStatusText.latencyToast(game, videoFormat,
-                        game.decoderRenderer.getAverageEndToEndLatency(),
-                        game.decoderRenderer.getAverageDecoderLatency(),
-                        game.streamSdr10, game.decoderRenderer.getHostHdrReport());
-                if (message != null) {
-                    game.messages.alert(message, Toast.LENGTH_LONG);
-                }
-            }
 
             // Clear the tombstone count if we terminated normally
             synchronized (game.tombstonePrefs) {

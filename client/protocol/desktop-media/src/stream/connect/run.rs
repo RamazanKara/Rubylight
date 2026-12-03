@@ -5,10 +5,7 @@
 use std::sync::Arc;
 
 use super::super::*;
-use super::{
-    BEAM_RACE_NO_GPU, BEAM_RACE_NOT_WIRED, BeamRace, EARLY_NO_RECORDS, EarlyState, beam_race,
-    early_decode, early_state, race_request, race_runs, video_capabilities,
-};
+use super::{EARLY_NO_RECORDS, EarlyState, early_decode, early_state, video_capabilities};
 use super::{
     ConnectError, JumboPreflight, JumboSkip, Location, asks_replace, audio_configuration,
     check_resume, frame_warp_for, hint_env, http_cause, input_only_small_refused_text,
@@ -54,7 +51,7 @@ pub(crate) fn connect(
         ri_key,
         ri_key_id,
         play_local_audio: settings.play_audio_on_host,
-        sops: settings.sops,
+        sops: false,
         gamepad_mask: plan.gamepad_mask,
         playstation_mask: plan.playstation_mask,
         persist_gamepads: crate::gamepad::one_player(settings),
@@ -121,27 +118,23 @@ pub(crate) fn connect(
         .info
         .capabilities
         .trusted_codec_mode_support(plan.info.server_codec_mode_support);
+    let packed444 = plan.packed_modes != 0;
     let offer = offered_formats_decoding(
         settings,
         scm,
         &plan.color_decodable,
         plan.base_decodable.decodable,
+        packed444,
     );
     request.ten_bit_sdr = launches_ten_bit_sdr(settings, &offer);
     let route = crate::network::route(&plan.record.address);
     let toward = route.toward;
     let network = plan.network.toward(toward);
     let family = plan.info.capabilities.family();
-    let client_wireless =
-        tells_host_wireless(settings.tell_host_wireless, family, network.wireless());
+    let client_wireless = tells_host_wireless(true, family, network.wireless());
     let routed_link_mbps = network.wired_link_mbps();
     if network.wireless() && !client_wireless {
-        let why = if settings.tell_host_wireless {
-            "the PC is not a Rubylight host"
-        } else {
-            "it is turned off in the settings"
-        };
-        eprintln!("nightjar: not telling the PC the route is wireless: {why}");
+        eprintln!("nightjar: not telling the PC the route is wireless: the PC is not a Rubylight host");
     }
     eprintln!(
         "nightjar: route to the PC: {}",
@@ -161,17 +154,12 @@ pub(crate) fn connect(
         sent_link_mbps,
         pace_mbps,
     } = link_hints(
-        settings.tell_host_link_speed,
+        true,
         routed_link_mbps,
         hint_env("NIGHTJAR_PYROWAVE_LINK_MBPS"),
         measured_pace,
         hint_env("NIGHTJAR_PYROWAVE_PACE_MBPS"),
     );
-    if link_mbps > 0 && sent_link_mbps == 0 {
-        eprintln!(
-            "nightjar: not telling the PC the link speed ({link_mbps} Mbps): it is turned off in the settings"
-        );
-    }
     let pyrowave = offers_pyrowave(offer.formats, scm);
     let bitrate = capped_bitrate(
         start_bitrate(settings, width, height, fps, pyrowave, link_mbps),
@@ -312,16 +300,7 @@ pub(crate) fn connect(
     if interrupt.is_interrupted() {
         return Err("Cancelled.".into());
     }
-    let beam = beam_race(settings.beam_race, link_mbps, plan.gpu_decoder.is_some());
-    match beam {
-        BeamRace::NotWired => eprintln!("{BEAM_RACE_NOT_WIRED}"),
-        BeamRace::NoGpuDecoder => eprintln!("{BEAM_RACE_NO_GPU}"),
-        BeamRace::On => {
-            eprintln!("nightjar: beam race is on (experimental): asking the host for the row order")
-        }
-        BeamRace::Off => {}
-    }
-    let race_ask = race_request(beam, early_decode(settings.early_decode), height);
+    let early = early_decode(false);
     if punched && location == Location::Remote {
         eprintln!(
             "nightjar: streaming over a direct internet path: remote with {packet_size} byte packets"
@@ -349,7 +328,7 @@ pub(crate) fn connect(
         packet_size,
         audio,
         supported_video_formats: offer.formats,
-        experimental_packed_444: settings.experimental_packed_444,
+        experimental_packed_444: packed444,
         packed444_modes: plan.packed_modes,
         client_refresh_rate_x100: refresh_x100 as i32,
         color_space: if settings.hdr {
@@ -377,7 +356,7 @@ pub(crate) fn connect(
         pyrowave_pace_mbps: pace_mbps as i32,
         client_wireless,
         pyrowave_records_supported: plan.info.capabilities.has(Feature::PyroWaveRecords),
-        pyrowave_row_order: race_ask.row_order,
+        pyrowave_row_order: false,
         encryption_flags: ENCFLG_ALL,
         remote_input_aes_key: ri_key,
         remote_input_aes_iv: iv,
@@ -392,6 +371,7 @@ pub(crate) fn connect(
                 .map_or(-1, |evidence| evidence.hdr_formats),
             offer.formats,
             reads_dolby_vision(),
+            packed444,
         )),
         // The draw pass takes only peaks from the RPUs, so it takes 8.1 full range where the host
         // offers it; the ANNOUNCE asks only then (sdp).
@@ -408,7 +388,6 @@ pub(crate) fn connect(
         rtsp_session_url: launched.rtsp_session_url,
         server_codec_mode_support: if scm != 0 { scm } else { SCM_H264 },
     };
-    let (early, slices) = (race_ask.early_decode, race_ask.slices);
     let watch = roam_watch(settings, &plan.record.address, &shared);
     let roam_shared = shared.clone();
     let usb_ask_started = settings.usb_forwarding && plan.info.capabilities.has(Feature::NativeApi);
@@ -446,7 +425,6 @@ pub(crate) fn connect(
         Box::new(
             pipeline::Decoder::new(shared.clone(), plan.hardware)
                 .with_early_decode(early)
-                .with_beam_race(slices)
                 .with_gpu_decoder(plan.gpu_decoder)
                 .with_dmabuf(plan.dmabuf)
                 .with_kms_planes(plan.kms_planes)
@@ -474,7 +452,7 @@ pub(crate) fn connect(
         asks_replace: false,
         moved_to: None,
         packed_refused: nightjar_core::full_chroma::restarts_without(
-            settings.experimental_packed_444,
+            packed444,
             e.code,
         ),
     })?;
@@ -631,17 +609,6 @@ pub(crate) fn connect(
             outcome.negotiated_video_format & VIDEO_FORMAT_MASK_PYROWAVE != 0,
             outcome.pyrowave_records_enabled,
         ) == EarlyState::NoRecords,
-        beam_race_off: beam.reason(),
-        race_slices: slices,
-        pace_mbps,
-        beam_race: race_runs(
-            slices,
-            early_state(
-                early,
-                outcome.negotiated_video_format & VIDEO_FORMAT_MASK_PYROWAVE != 0,
-                outcome.pyrowave_records_enabled,
-            ),
-        ),
         color_notice: color_notice(&offer, outcome.negotiated_video_format),
         pyrowave_fallback: None,
         pyrowave_link,
@@ -667,6 +634,7 @@ pub(crate) fn connect(
         plan.base_decodable.decodable,
         plan.color_decodable.0,
         outcome.negotiated_video_format,
+        packed444,
     ) {
         eprintln!("{log}");
         facts.codec_fallback = Some(notice);

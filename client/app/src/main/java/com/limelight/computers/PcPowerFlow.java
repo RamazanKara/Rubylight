@@ -18,8 +18,8 @@ import java.util.function.LongSupplier;
  * refusal polling to {@link NightjarHostsJni#hostFlowPcPowerOffer} / {@link NightjarHostsJni#hostFlowPcPowerSpend}.
  */
 final class PcPowerFlow {
-    static final long REFUSAL_POLL_MS = NightjarPolicyJni.hostPcPowerRefusalPollMs();
-    static final int REFUSAL_READS = NightjarPolicyJni.hostPcPowerRefusalReads();
+    static final long REFUSAL_POLL_MS = 2_000L;
+    static final int REFUSAL_READS = 10;
 
     interface Ui {
         /**

@@ -372,90 +372,28 @@ pub struct Tuning {
 }
 impl Tuning {
     pub fn new(config: &Config, stream: &Negotiated) -> Result<Self> {
-        let lowest_latency = crate::stream_preset::selected(config).id == "lowest_latency";
-        let multipass = match config.get("nvenc_twopass", "quarter_res") {
-            "disabled" => 0,
-            "quarter_res" => 1,
-            "full_res" => 2,
-            other => {
-                butterpollo_config::config::fallback("nvenc_twopass", other, "quarter_res");
-                1
-            }
-        };
-        let (split, split_driver_decides) = match config.get("nvenc_split_encode", "auto") {
-            "disabled" | "false" => (SPLIT_DISABLED, false),
-            "auto" => (0, false),
-            // Vibepollo's name for implicit split: the driver decides alone,
-            // without the budget-forced split `auto` may apply.
-            "driver_decides" => (0, true),
-            "forced" | "enabled" | "true" => (1, false),
-            // Foundation Sunshine's fixed strip counts; the driver encodes
-            // fewer strips on a GPU with fewer NVENC engines.
-            "two_strips" => (2, false),
-            "three_strips" => (3, false),
-            "four_strips" => (4, false),
-            other => {
-                butterpollo_config::config::fallback("nvenc_split_encode", other, "auto");
-                (0, false)
-            }
-        };
-        let rate_control = match config.get("nvenc_rate_control", "cbr") {
-            "cbr" => RateControl::Cbr,
-            "vbr" => RateControl::Vbr {
-                target_quality: config
-                    .integer("nvenc_target_quality", 0)
-                    .clamp(0, if stream.codec == 2 { 63 } else { 51 })
-                    as u8,
-                peak_percent: {
-                    let value = config.get("nvenc_peak_bitrate_ratio", "1.5").trim();
-                    match VBR_PEAKS.iter().find(|(name, _)| *name == value) {
-                        Some((_, percent)) => *percent,
-                        None => {
-                            butterpollo_config::config::fallback(
-                                "nvenc_peak_bitrate_ratio",
-                                value,
-                                "1.5",
-                            );
-                            VBR_PEAK_PERCENT
-                        }
-                    }
-                },
-            },
-            other => {
-                butterpollo_config::config::fallback("nvenc_rate_control", other, "cbr");
-                RateControl::Cbr
-            }
-        };
-        // Each codec's own value; 0 (the default) leaves the encoder's minimum alone.
-        let min_qp = {
-            let key = match stream.codec {
-                0 => "nvenc_min_qp_h264",
-                1 => "nvenc_min_qp_hevc",
-                _ => "nvenc_min_qp_av1",
-            };
-            let qp = config
-                .integer(key, 0)
-                .clamp(0, if stream.codec == 2 { 255 } else { 51 }) as u32;
-            (qp > 0).then_some(qp)
-        };
+        let preset = crate::stream_preset::selected(config);
+        let lowest_latency = preset.id == "lowest_latency";
+        let vbv_increase = if preset.id == "reference" { 400 } else { 0 };
+        let split = if lowest_latency { 1 } else { 0 };
         Ok(Self {
             preset: config.integer("nvenc_preset", 1).clamp(1, 7) as usize,
-            multipass,
-            vbv_increase: config.integer("nvenc_vbv_increase", 0).clamp(0, 400) as u32,
-            weighted_prediction: config.boolean("nvenc_weighted_prediction", false),
+            multipass: 1,
+            vbv_increase,
+            weighted_prediction: false,
             // Spatial AQ costs no latency and gives flat areas the bits they
             // show; NVIDIA's game-streaming note and Foundation Sunshine
             // turn it on.
-            spatial_aq: config.boolean("nvenc_spatial_aq", true),
-            temporal_aq: config.boolean("nvenc_temporal_aq", false),
-            min_qp,
-            cavlc: config.boolean("nvenc_h264_cavlc", false),
-            filler: config.boolean("nvenc_insert_filler_data", false),
+            spatial_aq: true,
+            temporal_aq: false,
+            min_qp: None,
+            cavlc: false,
+            filler: false,
             split,
-            split_driver_decides,
-            rate_control,
-            frame_budget_guard: config.boolean("nvenc_frame_budget_guard", true),
-            slice_blocks: crate::encoder_policy::slice_delivery(config, stream),
+            split_driver_decides: false,
+            rate_control: RateControl::Cbr,
+            frame_budget_guard: true,
+            slice_blocks: crate::encoder_policy::slice_delivery(stream),
             qp_map: false,
             block_stats: config.boolean("encoder_focus_verify", false),
             lowest_latency,

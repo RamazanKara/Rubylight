@@ -142,20 +142,20 @@ pub fn video_formats(preference: CodecPreference, hdr: bool, host_scm: u32) -> u
 }
 
 /// What "Prefer YUV 4:4:4" and "10-bit color (SDR)" ask of `color::offer` with these settings.
-pub fn color_wants(settings: &Settings) -> color::Wants {
+pub fn color_wants(settings: &Settings, packed444: bool) -> color::Wants {
     color::Wants {
         yuv444: settings.prefer_yuv444,
         sdr10: settings.sdr_10bit,
         hdr: settings.hdr,
-        packed444: settings.experimental_packed_444,
+        packed444,
         pyrowave: settings.codec.is_pyrowave(),
     }
 }
 
 /// Whether a launch checks the decoder (`color_probe::probe`): when one of the settings asks and
-/// nothing that takes the stream first (HDR, packed full chroma, PyroWave) refuses it anyway.
+/// nothing that takes the stream first (HDR, PyroWave) refuses it anyway.
 pub fn probes_color(settings: &Settings) -> bool {
-    let wants = color_wants(settings);
+    let wants = color_wants(settings, false);
     (wants.yuv444 || wants.sdr10) && !wants.hdr && !wants.packed444 && !wants.pyrowave
 }
 
@@ -189,12 +189,8 @@ pub fn color_probe_formats(settings: &Settings) -> u32 {
 }
 
 /// The formats of `color_probe::BASE_FORMATS` a launch with these settings can offer, which
-/// `color_probe::probe_base` checks: none for H.264 or packed full chroma (its own probe), AV1
-/// only when AV1 is chosen, Main10 only with HDR.
+/// `color_probe::probe_base` checks: none for H.264, AV1 only when AV1 is chosen, Main10 only with HDR.
 pub fn base_probe_formats(settings: &Settings) -> u32 {
-    if settings.experimental_packed_444 {
-        return 0;
-    }
     video_formats(settings.codec, settings.hdr, 0) & color_probe::BASE_FORMATS
 }
 
@@ -204,25 +200,25 @@ pub fn base_probe_formats(settings: &Settings) -> u32 {
 /// [`offered_formats_decoding`]; this is the same offer with every format decodable.
 #[cfg(test)]
 pub(super) fn offered_formats(settings: &Settings, scm: u32, decodable: &(u32, String)) -> color::Offer {
-    offered_formats_decoding(settings, scm, decodable, color_probe::BASE_FORMATS)
+    offered_formats_decoding(settings, scm, decodable, color_probe::BASE_FORMATS, false)
 }
 
 /// `offered_formats` without the plain HEVC and AV1 formats (and their Main10 ones) the stream's
 /// decoder cannot decode (`hardware_decodable`, of `color_probe::BASE_FORMATS`, from
 /// `color_probe::probe_base`): the PC then picks one the hardware decodes, H.264 at least, where
 /// FFmpeg would decode it in software. Packed full chroma checks its formats in its own probe.
-pub(super) fn offered_formats_decoding(settings: &Settings, scm: u32, decodable: &(u32, String), hardware_decodable: u32) -> color::Offer {
-    let base = if settings.experimental_packed_444 {
+pub(super) fn offered_formats_decoding(settings: &Settings, scm: u32, decodable: &(u32, String), hardware_decodable: u32, packed444: bool) -> color::Offer {
+    let base = if packed444 {
         video_formats(settings.codec, settings.hdr, 0)
     } else {
         let mut base = plain_formats(settings.codec, settings.hdr, scm, hardware_decodable);
         // So do 4:4:4 and 10-bit SDR that only HEVC carries.
-        if color::av1_given_up(base, color_wants(settings), decodable.0, scm) != 0 {
+        if color::av1_given_up(base, color_wants(settings, false), decodable.0, scm) != 0 {
             base &= !VIDEO_FORMAT_AV1_MAIN8;
         }
         base
     };
-    color::offer(base, color_wants(settings), decodable.0, &decodable.1, scm)
+    color::offer(base, color_wants(settings, packed444), decodable.0, &decodable.1, scm)
 }
 
 /// The plain formats a stream without packed full chroma offers before 4:4:4 and 10-bit SDR: the
@@ -247,7 +243,7 @@ pub fn plain_formats(codec: CodecPreference, hdr: bool, scm: u32, hardware_decod
 /// either way), and for Automatic, H.264 and PyroWave (its own notice). Packed full chroma offers AV1's HEVC fallback too, as Android does, and the handshake
 /// takes the packed mode both ends have (`select_packed_format`): a stream of another codec is
 /// told whichever end lacks the chosen one, as a refusal was before.
-pub(super) fn codec_fallback(settings: &Settings, scm: u32, hardware_decodable: u32, color_decodable: u32, negotiated: u32) -> Option<(String, String)> {
+pub(super) fn codec_fallback(settings: &Settings, scm: u32, hardware_decodable: u32, color_decodable: u32, negotiated: u32, packed444: bool) -> Option<(String, String)> {
     let asked = match (settings.codec, settings.hdr) {
         (CodecPreference::Av1, false) => VIDEO_FORMAT_AV1_MAIN8,
         (CodecPreference::Av1, true) => VIDEO_FORMAT_AV1_MAIN10,
@@ -255,7 +251,7 @@ pub(super) fn codec_fallback(settings: &Settings, scm: u32, hardware_decodable: 
         (CodecPreference::Hevc, true) => VIDEO_FORMAT_H265_MAIN10,
         _ => return None,
     };
-    if settings.experimental_packed_444 {
+    if packed444 {
         // A 10-bit packed mode neither end has streams 8-bit with its own notice: only the codec counts.
         let family = if asked & VIDEO_FORMAT_MASK_AV1 != 0 { VIDEO_FORMAT_MASK_AV1 } else { VIDEO_FORMAT_MASK_H265 };
         if negotiated & family != 0 {
@@ -330,9 +326,9 @@ pub(super) fn hdr_format(hdr: bool, host_formats: i32, formats: u32, packed444: 
 
 /// [`hdr_format`] for a stream with these settings, whose "HDR format" choice narrows the host's
 /// formats first.
-pub(super) fn settings_hdr_format(settings: &Settings, host_formats: i32, formats: u32, reads_dolby_vision: bool) -> u8 {
+pub(super) fn settings_hdr_format(settings: &Settings, host_formats: i32, formats: u32, reads_dolby_vision: bool, packed444: bool) -> u8 {
     let host_formats = settings.hdr_format.mask(host_formats);
-    hdr_format(settings.hdr, host_formats, formats, settings.experimental_packed_444, reads_dolby_vision)
+    hdr_format(settings.hdr, host_formats, formats, packed444, reads_dolby_vision)
 }
 
 /// The Windows draw pass reads Dolby Vision RPUs for its tone map, unless `NIGHTJAR_D3D11_PASS=0`

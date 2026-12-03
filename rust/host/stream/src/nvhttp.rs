@@ -484,24 +484,14 @@ async fn applist(
             client.perm & permission != 0
         })
         .collect();
-    let legacy = config.boolean("legacy_ordering", false)
-        && client
-            .extra
-            .get("enable_legacy_ordering")
-            .is_none_or(|value| value != false && value != "false");
     let hdr = u8::from(
         h.codecs.load(std::sync::atomic::Ordering::Acquire)
             & (0x200 | 0x20000 | 0x2000000 | 0x4000000)
             != 0,
     );
     let mut s = "<?xml version=\"1.0\"?><root status_code=\"200\">".to_owned();
-    for (index, entry) in entries.iter().enumerate() {
-        let title = if legacy {
-            remote::ordered_title(&entry.title, entries.len(), index)
-        } else {
-            entry.title.clone()
-        };
-        s.push_str(&format!("<App><AppTitle>{}</AppTitle><UUID>{}</UUID><IDX>{}</IDX><ID>{}</ID><ArtVersion>{}</ArtVersion><IsHdrSupported>{hdr}</IsHdrSupported></App>", escape(&title), escape(&entry.uuid), entry.index, entry.id, escape(&entry.art_version)));
+    for entry in &entries {
+        s.push_str(&format!("<App><AppTitle>{}</AppTitle><UUID>{}</UUID><IDX>{}</IDX><ID>{}</ID><ArtVersion>{}</ArtVersion><IsHdrSupported>{hdr}</IsHdrSupported></App>", escape(&entry.title), escape(&entry.uuid), entry.index, entry.id, escape(&entry.art_version)));
     }
     s.push_str("</root>");
     ([(header::CONTENT_TYPE, "application/xml")], s).into_response()

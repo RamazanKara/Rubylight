@@ -1,4 +1,4 @@
-//! Tests for client FEC telemetry, statistical FEC, budget splitting, and adaptive FEC.
+//! Tests for client FEC telemetry, statistical FEC, and budget splitting.
 use super::*;
 
 #[test]
@@ -15,7 +15,7 @@ fn stream_doctors_step_keeps_the_launch_share_so_its_undo_restores_the_encoder()
         &butterpollo_config::config::Config::default(),
     );
     let s = Session::new(launch("doctor-fec", Role::Stream), stream);
-    s.configure_fec_choice(FecChoice::Fixed(20), false, 20, 80);
+    s.configure_fec_choice(FecChoice::Fixed(20), 20, 80);
     let before = s.encoder_bitrate(true);
     let (live, share) = s.client_bitrate();
     assert!(
@@ -77,7 +77,7 @@ fn statistical_fec_reports_show_in_the_stream_timings() {
     // `fec_reports`, which counts only 0x5502, stayed 0.
     for choice in [FecChoice::Auto, FecChoice::Host] {
         let session = Session::new(launch("fec", Role::Stream), Negotiated::default());
-        session.configure_fec_choice(choice, true, 20, 50);
+        session.configure_fec_choice(choice, 20, 50);
         let used = choice == FecChoice::Auto;
         assert_eq!(
             session.record_fec_report_at(&report(0), start).unwrap().1,
@@ -94,7 +94,7 @@ fn statistical_fec_reports_show_in_the_stream_timings() {
     }
 }
 #[test]
-fn pyrowave_fec_adapts_for_records_and_legacy_clients() {
+fn pyrowave_fec_keeps_configured_percentage_up_to_255() {
     for records in [false, true] {
         let s = Session::new(
             launch("pyrowave-fec", Role::Stream),
@@ -104,17 +104,9 @@ fn pyrowave_fec_adapts_for_records_and_legacy_clients() {
                 ..Default::default()
             },
         );
-        assert_eq!(s.configure_fec(true, 200), 200);
-        s.stats.video_frame.store(3, Ordering::Release);
-        s.record_fec_status(&fec_report(1, 9, 1));
-        s.tick_fec(
-            Instant::now()
-                + butterpollo_media_policy::adaptive_fec::AdaptiveFec::CLEAN_HOLD
-                + Duration::from_secs(1),
-        );
-        assert_eq!(s.fec_percent(), 199);
-        s.record_fec_status(&fec_report(2, 7, 1));
+        assert_eq!(s.configure_fec(200), 200);
         assert_eq!(s.fec_percent(), 200);
+        assert_eq!(s.info()["fec_percent"], 200);
     }
 }
 #[test]
@@ -134,7 +126,7 @@ fn a_client_fec_share_splits_the_encoder_budget_at_a_fence_or_a_report() {
     };
     // The host's own FEC: the encoder gets the whole bitrate, as before.
     let host = Session::new(launch("host", Role::Stream), Negotiated::default());
-    host.configure_fec_choice(FecChoice::Host, true, 20, 50);
+    host.configure_fec_choice(FecChoice::Host, 20, 50);
     host.bitrate.store(12_000, Ordering::Release);
     assert_eq!(host.encoder_bitrate(true), 12_000);
 
@@ -145,7 +137,7 @@ fn a_client_fec_share_splits_the_encoder_budget_at_a_fence_or_a_report() {
         ..Default::default()
     };
     let auto = Session::new(launch("auto", Role::Stream), stream);
-    assert_eq!(auto.configure_fec_choice(FecChoice::Auto, true, 20, 40), 20);
+    assert_eq!(auto.configure_fec_choice(FecChoice::Auto, 20, 40), 20);
     let start = Instant::now();
     auto.bitrate.store(12_000, Ordering::Release);
     assert_eq!(auto.encoder_bitrate(false), 10_000, "12 Mbps at 20 % FEC");
@@ -196,14 +188,11 @@ fn a_client_fec_share_splits_the_encoder_budget_at_a_fence_or_a_report() {
     assert_eq!(host.encoder_bitrate(false), 12_000);
 
     let fixed = Session::new(launch("fixed", Role::Stream), Negotiated::default());
-    assert_eq!(
-        fixed.configure_fec_choice(FecChoice::Fixed(90), true, 20, 50),
-        50
-    );
+    assert_eq!(fixed.configure_fec_choice(FecChoice::Fixed(90), 20, 50), 50);
     fixed.bitrate.store(12_000, Ordering::Release);
     assert_eq!(fixed.encoder_bitrate(true), 8_000);
     // Back to the host's FEC on a new configuration: no split.
-    fixed.configure_fec_choice(FecChoice::Host, true, 20, 50);
+    fixed.configure_fec_choice(FecChoice::Host, 20, 50);
     assert_eq!(fixed.encoder_bitrate(true), 12_000);
     assert_eq!(fec_split_kbps(0, 50), 0);
     assert_eq!(fec_split_kbps(1, 255), 1);
@@ -234,14 +223,14 @@ fn a_client_fec_share_comes_off_the_bitrate_its_user_set_once() {
     let session = |percent: u8| {
         let s = Session::new(launch("client-fec", Role::Stream), launched(20_000));
         assert_eq!(
-            s.configure_fec_choice(FecChoice::Fixed(percent), false, 20, 80),
+            s.configure_fec_choice(FecChoice::Fixed(percent), 20, 80),
             usize::from(percent)
         );
         s
     };
     assert_eq!(launched(20_000).bitrate_kbps, 14_988);
     let host = Session::new(launch("host-fec", Role::Stream), launched(20_000));
-    host.configure_fec_choice(FecChoice::Host, false, 20, 80);
+    host.configure_fec_choice(FecChoice::Host, 20, 80);
     assert_eq!(host.encoder_bitrate(true), 14_988);
     for (percent, encoder) in [
         (0, 14_988),
@@ -283,18 +272,18 @@ fn a_client_fec_share_comes_off_the_bitrate_its_user_set_once() {
     // Nor is one inside such a bitrate set before the stream's FEC was chosen.
     let early = Session::new(launch("early-fec", Role::Stream), launched(20_000));
     early.set_client_encoder_bitrate(12_000);
-    early.configure_fec_choice(FecChoice::Fixed(20), false, 20, 80);
+    early.configure_fec_choice(FecChoice::Fixed(20), 20, 80);
     assert_eq!(early.encoder_bitrate(true), 10_000);
     // A launch without the user's bitrate took no share off: the split is as it was.
     let stock = Session::new(launch("stock-fec", Role::Stream), Negotiated::default());
-    stock.configure_fec_choice(FecChoice::Fixed(50), false, 20, 80);
+    stock.configure_fec_choice(FecChoice::Fixed(50), 20, 80);
     stock.bitrate.store(12_000, Ordering::Release);
     assert_eq!(stock.encoder_bitrate(true), 8_000);
     // PyroWave keeps its own protection and bitrate.
     let mut wave = launched(100_000);
     wave.codec = 3;
     let wave = Session::new(launch("wave-fec", Role::Stream), wave);
-    wave.configure_fec_choice(FecChoice::Fixed(50), false, 20, 80);
+    wave.configure_fec_choice(FecChoice::Fixed(50), 20, 80);
     assert_eq!(
         wave.encoder_bitrate(true),
         wave.bitrate.load(Ordering::Acquire)
@@ -318,7 +307,7 @@ fn a_controllers_cut_is_not_split_for_the_clients_fec_share_again() {
             &butterpollo_config::config::Config::default(),
         );
         let s = Session::new(launch(name, Role::Stream), stream);
-        s.configure_fec_choice(FecChoice::Fixed(50), false, 20, 80);
+        s.configure_fec_choice(FecChoice::Fixed(50), 20, 80);
         assert_eq!(s.bitrate.load(Ordering::Acquire), 14_988);
         assert_eq!(s.encoder_bitrate(true), 12_490);
         s
@@ -398,7 +387,7 @@ fn a_controllers_cut_is_not_split_for_the_clients_fec_share_again() {
         &butterpollo_config::config::Config::default(),
     );
     let host = Session::new(launch("cut-host", Role::Stream), stream);
-    host.configure_fec_choice(FecChoice::Host, false, 20, 80);
+    host.configure_fec_choice(FecChoice::Host, 20, 80);
     host.configure_link_rate(true, 0);
     let (_, cut) = lossy(&host);
     assert_eq!(host.encoder_bitrate(false), cut);
@@ -424,7 +413,7 @@ fn auto_fec_keeps_the_configured_share_for_recovery_frames() {
         ..Default::default()
     };
     let auto = Session::new(launch("auto-recovery", Role::Stream), stream);
-    auto.configure_fec_choice(FecChoice::Auto, true, 20, 40);
+    auto.configure_fec_choice(FecChoice::Auto, 20, 40);
     auto.bitrate.store(12_000, Ordering::Release);
     let start = Instant::now();
     auto.record_fec_report_at(&report(0, 0), start).unwrap();
@@ -447,13 +436,13 @@ fn auto_fec_keeps_the_configured_share_for_recovery_frames() {
 
     // Without Auto the plan is the host's recovery share, as before.
     let host = Session::new(launch("host-recovery", Role::Stream), Negotiated::default());
-    host.configure_fec_choice(FecChoice::Host, true, 20, 50);
+    host.configure_fec_choice(FecChoice::Host, 20, 50);
     assert_eq!(host.recovery_fec_percent(), host.frame_fec_percent(true));
     let fixed = Session::new(
         launch("fixed-recovery", Role::Stream),
         Negotiated::default(),
     );
-    fixed.configure_fec_choice(FecChoice::Fixed(10), true, 20, 50);
+    fixed.configure_fec_choice(FecChoice::Fixed(10), 20, 50);
     assert_eq!(fixed.video_fec_percent(true, 30_000), 10);
     assert_eq!(fixed.recovery_fec_percent(), 10);
 }
@@ -487,12 +476,12 @@ fn auto_fec_finds_the_largest_recovery_frame_its_own_percentage_covers_in_full()
         key: Some([0; 16]),
     };
     let auto = Session::new(launch("auto-whole", Role::Stream), stream.clone());
-    auto.configure_fec_choice(FecChoice::Auto, true, 20, 40);
+    auto.configure_fec_choice(FecChoice::Auto, 20, 40);
     auto.bitrate.store(200_000, Ordering::Release);
     let start = Instant::now();
     // Only a fixed choice: the packetizer's own limit applies.
     let fixed = Session::new(launch("fixed-whole", Role::Stream), stream.clone());
-    fixed.configure_fec_choice(FecChoice::Fixed(20), true, 20, 40);
+    fixed.configure_fec_choice(FecChoice::Fixed(20), 20, 40);
     assert_eq!(fixed.statistical_fec_whole_payload(start), None);
     // A clean link: recovery frames keep the configured 20 %, so the limit
     // is the fixed one.
@@ -516,58 +505,19 @@ fn auto_fec_finds_the_largest_recovery_frame_its_own_percentage_covers_in_full()
     assert!(packetizer(percent(next)).fec_limited(next));
 }
 #[test]
-fn adaptive_fec_follows_reports_and_stays_fixed_without_them_or_when_off() {
+fn host_fec_stays_fixed_across_status_reports_and_ticks() {
     let start = Instant::now();
-    // A client that never reports: the configured percentage, for minutes.
-    let quiet = Session::new(launch("quiet", Role::Stream), Negotiated::default());
-    assert_eq!(quiet.configure_fec(true, 30), 30);
-    for second in 0..300 {
-        assert_eq!(quiet.tick_fec(start + Duration::from_secs(second)), None);
-    }
-    assert_eq!(quiet.fec_percent(), 30);
-    assert_eq!(quiet.info()["fec_percent"], 30);
-    // Off: reports are still counted, the percentage never moves.
-    let off = Session::new(launch("off", Role::Stream), Negotiated::default());
-    assert_eq!(off.configure_fec(false, 20), 20);
-    off.stats.video_frame.store(100, Ordering::Release);
-    off.record_fec_status(&fec_report(10, 10, 0));
-    off.record_fec_status(&fec_report(11, 7, 1));
+    let s = Session::new(launch("fixed-host", Role::Stream), Negotiated::default());
+    assert_eq!(s.configure_fec(20), 20);
+    s.stats.video_frame.store(100, Ordering::Release);
+    s.record_fec_status(&fec_report(10, 10, 0));
+    s.record_fec_status(&fec_report(11, 7, 1));
     for second in 0..120 {
-        assert_eq!(off.tick_fec(start + Duration::from_secs(second)), None);
+        assert_eq!(s.tick_fec(start + Duration::from_secs(second)), None);
     }
-    assert_eq!(off.fec_percent(), 20);
-    assert_eq!(off.info()["performance"]["fec_unrecoverable_frames"], 1);
-    // On: a clean link decays, a rebuilt frame raises, a lost one restores.
-    let on = Session::new(launch("on", Role::Stream), Negotiated::default());
-    assert_eq!(on.configure_fec(true, 20), 20);
-    on.stats.video_frame.store(100, Ordering::Release);
-    on.record_fec_status(&fec_report(10, 10, 0));
-    let now = Instant::now();
-    assert_eq!(on.tick_fec(now), None);
-    let later = now + Duration::from_secs(60);
-    on.tick_fec(later);
-    assert!(on.fec_percent() < 20);
-    let decayed = on.fec_percent();
-    on.record_fec_status(&fec_report(20, 9, 1));
-    assert!(on.fec_percent() > decayed);
-    on.record_fec_status(&fec_report(21, 7, 1));
-    assert_eq!(on.fec_percent(), 20);
-    // Recovery frames keep the configured percentage on a decayed link.
-    on.tick_fec(later + Duration::from_secs(120));
-    let decayed = on.fec_percent();
-    assert!(decayed < 20);
-    assert_eq!(on.frame_fec_percent(false), decayed);
-    assert_eq!(on.frame_fec_percent(true), 20);
-    assert_eq!(off.frame_fec_percent(true), 20);
-    assert_eq!(quiet.frame_fec_percent(false), 30);
-    // PyroWave reports its own configured and adapted protection.
-    let pyrowave = Session::new(
-        launch("pyrowave-fec", Role::Stream),
-        Negotiated {
-            codec: 3,
-            ..Default::default()
-        },
-    );
-    pyrowave.configure_fec(true, 200);
-    assert_eq!(pyrowave.info()["fec_percent"], 200);
+    assert_eq!(s.fec_percent(), 20);
+    assert_eq!(s.frame_fec_percent(false), 20);
+    assert_eq!(s.frame_fec_percent(true), 20);
+    assert_eq!(s.info()["fec_percent"], 20);
+    assert_eq!(s.info()["performance"]["fec_unrecoverable_frames"], 1);
 }

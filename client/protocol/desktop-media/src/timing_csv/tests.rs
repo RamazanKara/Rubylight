@@ -38,9 +38,7 @@ fn row() -> Row {
         first_block_us: 1_000_900,
         due_us: 0,
         begin_us: 0,
-        race: RaceReport::default(),
         scan: ScanReport::default(),
-        presented: Presented::default(),
         flip: Flip::default(),
         glass: Glass::default(),
     }
@@ -112,8 +110,8 @@ fn the_file_has_the_host_columns_from_the_report_and_the_offset() {
     assert_eq!(lines.len(), 3, "{text}");
     assert_eq!(format!("{}\n", lines[0]), header());
     let tail = |line: &str| line.split(',').skip(OWN_COLUMNS.len()).collect::<Vec<_>>().join(",");
-    assert_eq!(tail(lines[1]), "1000000,2000000,2000100,2000300,2000500,2000800,2000900,-5000,800,,,,,,,,1,1000900000,,,,,,,,,,,,,,,,,,,,,");
-    assert_eq!(tail(lines[2]), "1000000,,,,,,,-5000,800,,,,,,,,1,1000900000,,,,,,,,,,,,,,,,,,,,,");
+    assert_eq!(tail(lines[1]), "1000000,2000000,2000100,2000300,2000500,2000800,2000900,-5000,800,,,,,,,,1,1000900000,,,,,,,,,,,,,,");
+    assert_eq!(tail(lines[2]), "1000000,,,,,,,-5000,800,,,,,,,,1,1000900000,,,,,,,,,,,,,,");
     for line in &lines {
         assert_eq!(line.split(',').count(), header().trim_end().split(',').count());
     }
@@ -121,16 +119,16 @@ fn the_file_has_the_host_columns_from_the_report_and_the_offset() {
 
 #[test]
 fn the_early_columns_say_how_the_frame_was_decoded() {
-    assert_eq!(extra_fields(&Row { early: 0, first_block_us: 0, ..row() }), "0,,,,,,,,,,,,,,,,,,,,,,");
-    assert_eq!(extra_fields(&Row { early: 2, first_block_us: 0, ..row() }), "2,,,,,,,,,,,,,,,,,,,,,,");
-    assert_eq!(extra_fields(&row()), "1,1000900000,,,,,,,,,,,,,,,,,,,,,");
+    assert_eq!(extra_fields(&Row { early: 0, first_block_us: 0, ..row() }), "0,,,,,,,,,,,,,,,");
+    assert_eq!(extra_fields(&Row { early: 2, first_block_us: 0, ..row() }), "2,,,,,,,,,,,,,,,");
+    assert_eq!(extra_fields(&row()), "1,1000900000,,,,,,,,,,,,,,");
     let timed = Row {
         due_us: 1_008_000,
         begin_us: 1_008_100,
         flip: Flip { present_count: 7, stat_present_count: 6, stat_present_refresh: 100, stat_sync_refresh: 101, stat_sync_us: 1_009_500, ..Flip::default() },
         ..row()
     };
-    assert_eq!(extra_fields(&timed), "1,1000900000,1008000000,1008100000,7,6,100,101,1009500000,,,,,,,,,,,,,,");
+    assert_eq!(extra_fields(&timed), "1,1000900000,1008000000,1008100000,7,6,100,101,1009500000,,,,,,,");
     // Rows come back in the order they went in, each with its own columns.
     let path = std::env::temp_dir().join(format!("nightjar-timing-early-{}", std::process::id()));
     let csv = TimingCsv::create(&path).unwrap();
@@ -145,48 +143,20 @@ fn the_early_columns_say_how_the_frame_was_decoded() {
 }
 
 #[test]
-fn the_race_columns_say_how_the_slices_went() {
-    let raced = |slices, ordered| Row {
-        race: RaceReport { slices, first_ready_us: 1_003_000, last_ready_us: 1_004_400, ordered },
+fn the_scan_columns_say_where_the_beam_was_and_the_display_check_verdict() {
+    let tail = |row: &Row| extra_fields(row).split(',').skip(EXTRA_COLUMNS.len() - GLASS - 4).take(4).collect::<Vec<_>>().join(",");
+    let scan = |line, vblank, reason, issued_us| Row {
+        scan: ScanReport { line, vblank, reason },
+        flip: Flip { issued_us, ..Flip::default() },
         ..row()
     };
-    let tail = |row: &Row| extra_fields(row).split(',').skip(EXTRA_COLUMNS.len() - GLASS - 11).take(4).collect::<Vec<_>>().join(",");
-    assert_eq!(tail(&raced(4, RaceReport::ORDERED)), "4,1003000000,1004400000,1");
-    assert_eq!(tail(&raced(1, RaceReport::UNORDERED)), "1,1003000000,1004400000,0", "a frame that left the row order says so");
-    assert_eq!(tail(&row()), ",,,", "the race off leaves the columns empty");
-    let names = &EXTRA_COLUMNS[EXTRA_COLUMNS.len() - GLASS - 11..EXTRA_COLUMNS.len() - GLASS - 7];
-    assert_eq!(names, ["slices_decoded", "first_slice_ready_ns", "last_slice_ready_ns", "row_ordered"]);
-}
-
-#[test]
-fn the_scan_columns_say_where_the_beam_was_and_why_racing_is_off() {
-    let tail = |row: &Row| extra_fields(row).split(',').skip(EXTRA_COLUMNS.len() - GLASS - 7).take(3).collect::<Vec<_>>().join(",");
-    let scan = |line, vblank, reason| Row { scan: ScanReport { line, vblank, reason }, ..row() };
-    assert_eq!(tail(&scan(Some(412), Some(false), "on")), "412,0,on");
-    assert_eq!(tail(&scan(Some(7), Some(true), "no VRR scan restart")), "7,1,no VRR scan restart");
-    assert_eq!(tail(&scan(None, None, "no scanline")), ",,no scanline", "no reading, but the reason stays");
-    assert_eq!(tail(&scan(Some(90), Some(true), "")), "90,1,", "no verdict yet");
-    assert_eq!(tail(&row()), ",,", "the race off leaves the columns empty");
-    let names = &EXTRA_COLUMNS[EXTRA_COLUMNS.len() - GLASS - 7..EXTRA_COLUMNS.len() - GLASS - 4];
-    assert_eq!(names, ["scan_line_at_present", "in_vblank_at_present", "race_reason"]);
-}
-
-#[test]
-fn the_presented_columns_say_how_the_frame_went_to_the_screen() {
-    let tail = |row: &Row| extra_fields(row).split(',').skip(EXTRA_COLUMNS.len() - GLASS - 4).take(4).collect::<Vec<_>>().join(",");
-    let mut presented = Presented { scan_start_us: 2_000_800, mid_row_age_ns: Some(3_200_000), late_slices: Some(0), ..Default::default() };
-    presented.set_presents(&[2_000_000, 2_001_400, 2_002_900, 2_004_100]);
-    assert_eq!(tail(&Row { presented, ..row() }), "2000800000,2000000000|2001400000|2002900000|2004100000,3200000,0");
-    // A frame shown whole has one present and may have a picture older than the slice was ready.
-    let mut whole = Presented { scan_start_us: 2_000_800, mid_row_age_ns: Some(-10), late_slices: None, ..Default::default() };
-    whole.set_presents(&[2_000_000]);
-    assert_eq!(tail(&Row { presented: whole, ..row() }), "2000800000,2000000000,-10,");
-    assert_eq!(tail(&row()), ",,,", "the race off leaves the columns empty");
-    let mut many = Presented::default();
-    many.set_presents(&[1; 20]);
-    assert_eq!(usize::from(many.count), PRESENTS, "a row keeps as many presents as it has room for");
+    assert_eq!(tail(&scan(Some(412), Some(false), "on", 2_000_000)), "412,0,on,2000000000");
+    assert_eq!(tail(&scan(Some(7), Some(true), "no VRR scan restart", 0)), "7,1,no VRR scan restart,");
+    assert_eq!(tail(&scan(None, None, "no scanline", 0)), ",,no scanline,", "no reading, but the reason stays");
+    assert_eq!(tail(&scan(Some(90), Some(true), "", 0)), "90,1,,", "no verdict yet");
+    assert_eq!(tail(&row()), ",,,", "no probe leaves the columns empty");
     let names = &EXTRA_COLUMNS[EXTRA_COLUMNS.len() - GLASS - 4..EXTRA_COLUMNS.len() - GLASS];
-    assert_eq!(names, ["scan_start_ns", "present_ns", "mid_row_age_ns", "late_slices"]);
+    assert_eq!(names, ["scan_line_at_present", "in_vblank_at_present", "race_reason", "present_ns"]);
 }
 
 /// The glass columns at the end.
@@ -250,9 +220,7 @@ fn timing_report_accepts_a_file_the_desktop_wrote() {
             first_block_us: base + 1_000,
             due_us: 0,
             begin_us: 0,
-            race: RaceReport::default(),
             scan: ScanReport::default(),
-            presented: Presented::default(),
             flip: Flip::default(),
             glass: Glass::default(),
         });

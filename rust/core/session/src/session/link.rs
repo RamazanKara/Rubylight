@@ -193,7 +193,7 @@ impl<P, A> Session<P, A> {
         &self,
         payload: &[u8],
         frame: u32,
-        block: butterpollo_media_policy::adaptive_fec::Block,
+        block: butterpollo_media_policy::performance::Block,
     ) {
         if !self.link_sent.live() {
             return;
@@ -207,7 +207,7 @@ impl<P, A> Session<P, A> {
             (
                 matches!(
                     block,
-                    butterpollo_media_policy::adaptive_fec::Block::Unrecoverable
+                    butterpollo_media_policy::performance::Block::Unrecoverable
                 ) && loss.network_loss(frame, now),
                 loss.is_abandoned(frame),
                 loss.is_keyframe(frame),

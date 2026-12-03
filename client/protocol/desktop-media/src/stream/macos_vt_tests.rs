@@ -1,12 +1,8 @@
 //! Cross-platform unit tests for macOS VideoToolbox framing, zero-reorder queueing,
-//! dual-path Metal/direct-plane presenter transitions, ProMotion `presentAtTime` math,
-//! and `CADisplayLink` phase-lock timing (#116).
+//! display-change tracking, and `CADisplayLink` phase-lock timing (#116).
 
 use crate::mac_display::{DisplayLatch, DisplayTiming, DisplayTracker};
-use crate::stream::macos_metal_present::{
-    PathSwitcher, PathTransition, PresentConditions, PresentPath, PromotionPacer,
-    direct_plane_wanted, select_path,
-};
+use crate::stream::macos_metal_present::PromotionPacer;
 use crate::stream::macos_vt::{
     VtCodec, VtFrameMeta, VtPixelFormat, ZeroReorderQueue, annex_b_to_length_prefixed,
     direct_eligible, extract_av1c_config, extract_h264_parameter_sets, extract_hevc_parameter_sets,
@@ -283,99 +279,16 @@ fn pixel_format_selection_covers_420_and_444_eight_and_ten_bit() {
     );
     assert!(VtPixelFormat::Yuv444_10Full.is_ten_bit() && VtPixelFormat::Yuv444_10Full.is_yuv444());
     assert!(vt_direct_wanted(None) && vt_direct_wanted(Some("1")) && !vt_direct_wanted(Some("0")));
-    assert!(direct_plane_wanted(None) && !direct_plane_wanted(Some(" 0 ")));
 }
 
 #[test]
-fn dual_path_switcher_handles_all_metal_triggers_atomically_within_one_frame() {
-    let clean = PresentConditions {
-        direct_plane_available: true,
-        ..PresentConditions::default()
-    };
-    assert_eq!(select_path(clean), PresentPath::DirectPlane);
-
-    let mut switcher = PathSwitcher::default();
-    assert_eq!(switcher.step(clean), PathTransition::EnterDirectPlane);
-    assert_eq!(switcher.active(), PresentPath::DirectPlane);
-    assert!(switcher.last_transition_frames() <= 1);
-    assert_eq!(
-        switcher.step(clean),
-        PathTransition::Unchanged(PresentPath::DirectPlane)
-    );
-
-    // Each interactive/post-processing trigger forces an atomic 1-frame exit to MetalZeroCopy.
-    let triggers = [
-        PresentConditions {
-            control_center_open: true,
-            ..clean
-        },
-        PresentConditions {
-            stats_hud_visible: true,
-            ..clean
-        },
-        PresentConditions {
-            metalfx_active: true,
-            ..clean
-        },
-        PresentConditions {
-            frame_warp_active: true,
-            ..clean
-        },
-        PresentConditions {
-            shader_active: true,
-            ..clean
-        },
-        PresentConditions {
-            non_vt_frame: true,
-            ..clean
-        },
-        PresentConditions {
-            direct_plane_failed: true,
-            ..clean
-        },
-    ];
-    for trigger in triggers {
-        assert_eq!(select_path(trigger), PresentPath::MetalZeroCopy);
-        assert_eq!(switcher.step(trigger), PathTransition::ExitDirectPlane);
-        assert_eq!(switcher.active(), PresentPath::MetalZeroCopy);
-        assert!(switcher.last_transition_frames() <= 1);
-        assert_eq!(switcher.step(clean), PathTransition::EnterDirectPlane);
-    }
-}
-
-#[test]
-fn promotion_pacer_snaps_to_discrete_granularity_and_tracks_display_changes() {
+fn display_tracker_detects_display_timing_changes() {
     let promotion = DisplayTiming {
         maximum_frames_per_second: 120,
         minimum_refresh_interval: 1.0 / 120.0,
         maximum_refresh_interval: 1.0 / 24.0,
         display_update_granularity: 1.0 / 240.0,
     };
-    let mut pacer = PromotionPacer::default();
-    pacer.set_timing(Some(promotion));
-    let latch = DisplayLatch {
-        timestamp_secs: 100.0,
-        target_timestamp_secs: 100.0 + 1.0 / 120.0,
-        duration_secs: 1.0 / 120.0,
-    };
-    let t1 = pacer
-        .target_present_time(100.002, 0.005, Some(latch), true)
-        .expect("scheduled ProMotion target");
-    // Snapped to a 1/240s (~4.1667 ms) quantum relative to latch target.
-    let step = promotion.display_update_granularity;
-    let offset = (t1 - latch.target_timestamp_secs).abs();
-    let remainder = (offset / step - (offset / step).round()).abs();
-    assert!(
-        remainder < 1e-6,
-        "t1={t1} offset={offset} remainder={remainder}"
-    );
-    // Unpaced immediate presentation returns None.
-    assert_eq!(
-        pacer.target_present_time(100.002, 0.005, Some(latch), false),
-        None
-    );
-
-    // DisplayTracker detects moving from 120 Hz ProMotion to a 60 Hz external monitor.
     let mut tracker = DisplayTracker::default();
     assert!(tracker.update(Some(promotion)));
     assert!(!tracker.update(Some(promotion)));

@@ -90,9 +90,6 @@
     <string name="conn_establishing_title">Connecting</string>
     <string name="conn_establishing_msg">Starting connection</string>
     <string name="conn_metered">This network may charge for data, and streaming uses a lot of it.</string>
-    <string name="conn_client_latency">Average decode time:</string>
-    <string name="conn_client_latency_hw">Hardware decode time:</string>
-    <string name="conn_hardware_latency">Average hardware decode time:</string>
     <string name="conn_starting">Starting</string>
     <string name="conn_stage_finding">Finding the PC</string>
     <string name="conn_stage_setup">Setting up the stream</string>
@@ -257,8 +254,6 @@
     <string name="title_quick_resume">Quick resume</string>
     <string name="summary_quick_resume">Jump straight back into a running game when selecting a PC, skipping the game list. Open the library from the PC menu if needed.</string>
 
-    <string name="title_checkbox_enable_sops">Optimize game settings (SOPS)</string>
-    <string name="summary_checkbox_enable_sops">Allow the PC to adjust in-game settings for streaming. Turn off if you want games to keep your own graphics settings.</string>
     <string name="title_checkbox_host_audio">Keep PC audio playing</string>
 
     <string name="title_unlock_fps">Show all frame rates</string>
@@ -287,8 +282,6 @@
     <string name="summary_enable_hdr">Enables HDR for brighter highlights and wider color. Requires an HDR display and HDR enabled on the PC.</string>
     <string name="title_full_range">Full color range</string>
     <string name="summary_full_range">Requests full 0-255 color range. Leave off unless both PC and display use full range, or blacks and highlights may clip.</string>
-    <string name="title_enable_post_stream_toast">Post-stream decode summary</string>
-    <string name="summary_enable_post_stream_toast">Show this device\'s average video decode time when a stream ends (decoding time only, not total latency).</string>
 
 
     <!-- Toasts -->
@@ -324,8 +317,6 @@
     <string name="pacing_balanced">Balanced</string>
     <string name="pacing_balanced_alt">Balanced with FPS limit</string>
     <string name="pacing_smoothness">Smoothest video (more delay)</string>
-    <string name="pacing_balanced_every">Balanced, keep every frame</string>
-    <string name="pacing_host_times">PC’s frame times</string>
 
     <string name="title_analog_scrolling">Mouse-mode scroll stick</string>
     <string name="summary_analog_scrolling">Choose which stick scrolls in controller mouse mode while the other moves the cursor.</string>
@@ -344,12 +335,7 @@
     <string name="yuv444_fallback_hdr">4:4:4 full color is not available with HDR. HDR takes priority.</string>
     <string name="title_virtual_display">Virtual display</string>
     <string name="title_vrr">Variable refresh rate</string>
-    <string name="summary_vrr">Syncs adaptive-refresh displays to incoming frames (replaces Frame pacing). On prevents tearing with even motion; Fastest shows frames immediately for lowest latency.</string>
-    <string-array name="vrr_choice_names">
-        <item>Off</item>
-        <item>On</item>
-        <item>Fastest</item>
-    </string-array>
+    <string name="summary_vrr">Syncs adaptive-refresh displays to incoming frames (replaces Frame pacing).</string>
     <string name="title_lower_refresh">Battery-saving refresh rate</string>
     <string name="summary_lower_refresh">Lowers display Hz to save battery instead of staying at max refresh rate. Matched to game follows the game\'s FPS (requires PC support); Off gives lowest latency.</string>
     <string-array name="lower_refresh_choice_names">
@@ -357,13 +343,10 @@
         <item>On</item>
         <item>On, matched to the game</item>
     </string-array>
-    <string name="title_arr_fixed_timing">Fixed timing on adaptive displays</string>
-    <string name="summary_arr_fixed_timing">Treats an adaptive-refresh screen as fixed-Hz while VRR is off so frame pacing stays locked. Leave off unless motion stutters with VRR off.</string>
     <string name="tag_unused_adaptive_screen">Not used: this screen sets its own refresh</string>
     <string name="tag_unused_refresh">Not used at this screen’s %1$d Hz: that isn’t 2 to 4 times the frame rate</string>
     <string name="tag_unused_refresh_switched">Not used at the %1$d Hz streams switch this screen to: that isn’t 2 to 4 times the frame rate</string>
     <string name="tag_unused_with">Not used with %1$s</string>
-    <string name="tag_every_frame_with">Keeping every frame isn’t used with %1$s</string>
     <string name="title_virtual_display_scale">PC render resolution</string>
     <string name="summary_virtual_display_scale" formatted="false">Render resolution on the PC as a percentage of stream resolution. Above 100% supersamples for sharper detail; below 100% reduces GPU load.</string>
     <string name="title_virtual_display_dpi">PC display scaling</string>
@@ -407,26 +390,10 @@
     <string name="latency_csv_saved">Latency CSV saved.</string>
     <string name="latency_csv_failed">Could not save the latency CSV.</string>
     <string name="latency_csv_lost">CSV rows lost to backlog: %1$d</string>
-    <string name="title_codec_low_latency">Android low-latency mode</string>
-    <string name="summary_codec_low_latency">Request Android\'s standard low-latency decoder mode. Turn off only if video freezes or glitches.</string>
-    <string name="title_tv_display_compatibility">TV compositor compatibility</string>
-    <string name="summary_tv_display_compatibility">Leave off on most TVs; Nightjar activates this automatically if pacing stalls. Turn on to force it immediately on TVs that stutter or flash.</string>
-    <string name="title_vendor_low_latency">Chipset low-latency mode</string>
-    <string name="summary_vendor_low_latency">Enable chipset-specific low-latency decoding. Turn off only if video becomes unstable on this device.</string>
-    <string name="title_codec_performance">Decoder performance hints</string>
-    <string name="summary_codec_performance">Request maximum decoder clock speed and priority for lower latency. Uses slightly more battery.</string>
     <string name="title_phone_performance_hints">Phone performance hints</string>
     <string name="summary_phone_performance_hints">Report decode times to Android so CPU clocks boost if decoding falls behind. Turn off only when comparing performance.</string>
-    <string name="title_gpu_max_clocks">Boost GPU performance for PyroWave</string>
-    <string name="summary_gpu_max_clocks">Run the GPU at higher clocks for faster PyroWave decoding at the cost of extra heat and battery.</string>
     <string name="title_fractional_vsync">Fractional V-Sync</string>
     <string name="summary_fractional_vsync">On displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz), holds each frame evenly to reduce stutter with slight extra delay.</string>
-    <string name="title_texture_view">Compatibility video view</string>
-    <string name="summary_texture_view">Troubleshooting: alternative video renderer for black or flickering screens. Adds overhead and disables HDR, 10-bit SDR, and PyroWave.</string>
-    <string name="title_unbatched_input">Unbatched mouse and pen input</string>
-    <string name="summary_unbatched_input">Send mouse and pen events immediately instead of batching for lower latency. High-polling mice use slightly more CPU and bandwidth.</string>
-    <string name="title_network_priority">Prioritize stream traffic</string>
-    <string name="summary_network_priority">Give streaming threads and network traffic higher OS priority. Turn off only for troubleshooting.</string>
     <string name="stream_menu">Stream</string>
     <string name="stream_disconnect">Disconnect</string>
     <string name="stream_clipboard_send">Send clipboard to PC</string>
@@ -555,11 +522,6 @@
     <string name="keyboard_shortcuts_replace_button">Replace</string>
     <string name="keyboard_shortcuts_exported">Shortcuts exported.</string>
     <string name="keyboard_shortcuts_file_error">Could not read or write the shortcut file. Check file access and use a valid shortcut export with at most 32 shortcuts.</string>
-    <string name="title_disable_hevc_low_latency">HEVC low-latency flags</string>
-    <string name="summary_disable_hevc_low_latency">Controls low-latency flags for HEVC decoders. Auto skips known problematic decoders; choose Off if HEVC stutters or freezes.</string>
-    <string name="hevc_low_latency_auto">Auto</string>
-    <string name="hevc_low_latency_on">On</string>
-    <string name="hevc_low_latency_off">Off</string>
     <string name="title_oled_black">OLED black</string>
     <string name="continue_here_playing_on">%1$s is playing on %2$s</string>
     <string name="continue_here_action">Continue here</string>
@@ -654,7 +616,7 @@
     <string name="controller_studio_touchpad">Touchpad</string>
     <string name="controller_studio_deadzone_readout">%1$d%% · Trig %2$d%%</string>
     <string name="controller_studio_a11y_summary">Controller Studio: %1$s button layout, stick dead zone %2$d%%, trigger dead zone %3$d%%</string>
-    <string name="hevc_low_latency_auto_disabled_notice">HEVC low-latency flags turned off automatically for this decoder to prevent freezes. Override in Settings → Advanced.</string>
+    <string name="hevc_low_latency_auto_disabled_notice">HEVC low-latency flags turned off automatically for this decoder to prevent freezes.</string>
     <string name="hub_sync_sheet_title">Synced profiles &amp; PC overrides</string>
     <string name="hub_sync_sheet_summary">Profiles, controller layouts, and PC overrides synced with this PC</string>
     <string name="hub_sync_revision">Synced with PC (revision %1$d)</string>

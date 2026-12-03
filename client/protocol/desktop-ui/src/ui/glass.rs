@@ -31,8 +31,6 @@ pub enum Material {
 pub struct Recipe {
     pub brightness: f32,
     pub fill: Color32,
-    pub sheen_top: Color32,
-    pub sheen_end: f32,
     pub rim_top: Color32,
     pub rim_mid: Color32,
     pub rim_bottom: Color32,
@@ -55,17 +53,15 @@ pub fn recipe(material: Material, tier: Tier) -> Recipe {
 
 fn day_recipe(material: Material, tier: Tier) -> Recipe {
     let (brightness, fill, shadow_y, shadow_blur) = match (material, tier) {
-        (Material::Chrome, Tier::Lens | Tier::Live) => (0.96, ob::GLASS_DAY_CHROME_LIVE_FILL, 6.0, 20.0),
+        (Material::Chrome, Tier::Live) => (0.96, ob::GLASS_DAY_CHROME_LIVE_FILL, 6.0, 20.0),
         (Material::Chrome, _) => (0.96, ob::GLASS_DAY_CHROME_BAKED_FILL, 6.0, 20.0),
-        (Material::Panel | Material::Menu, Tier::Lens | Tier::Live) => (0.92, ob::GLASS_DAY_PANEL_LIVE_FILL, 12.0, 32.0),
+        (Material::Panel | Material::Menu, Tier::Live) => (0.92, ob::GLASS_DAY_PANEL_LIVE_FILL, 12.0, 32.0),
         (Material::Panel | Material::Menu, _) => (0.94, ob::GLASS_DAY_PANEL_BAKED_FILL, 12.0, 32.0),
         (Material::Chip, _) => (0.96, ob::GLASS_DAY_CHIP_FILL, 4.0, 14.0),
     };
     Recipe {
         brightness,
         fill,
-        sheen_top: Color32::TRANSPARENT,
-        sheen_end: 0.0,
         rim_top: ob::GLASS_DAY_RIM_TOP,
         rim_mid: ob::GLASS_DAY_RIM_BODY,
         rim_bottom: ob::GLASS_DAY_RIM_BODY,
@@ -82,8 +78,6 @@ fn night_recipe(material: Material, tier: Tier) -> Recipe {
         return Recipe {
             brightness: 0.0,
             fill: ob::GLASS_SOLID_FILL,
-            sheen_top: Color32::TRANSPARENT,
-            sheen_end: 0.0,
             rim_top: ob::GLASS_SOLID_RIM,
             rim_mid: ob::GLASS_SOLID_RIM,
             rim_bottom: ob::GLASS_SOLID_RIM,
@@ -95,9 +89,9 @@ fn night_recipe(material: Material, tier: Tier) -> Recipe {
         };
     }
     let (brightness, fill, shadow_y, shadow_blur) = match (material, tier) {
-        (Material::Chrome, Tier::Lens | Tier::Live) => (0.40, ob::GLASS_NIGHT_CHROME_LIVE_FILL, 8.0, 24.0),
+        (Material::Chrome, Tier::Live) => (0.40, ob::GLASS_NIGHT_CHROME_LIVE_FILL, 8.0, 24.0),
         (Material::Chrome, _) => (0.45, ob::GLASS_NIGHT_CHROME_BAKED_FILL, 8.0, 24.0),
-        (Material::Panel, Tier::Lens | Tier::Live) => (0.35, ob::GLASS_NIGHT_PANEL_LIVE_FILL, 14.0, 36.0),
+        (Material::Panel, Tier::Live) => (0.35, ob::GLASS_NIGHT_PANEL_LIVE_FILL, 14.0, 36.0),
         (Material::Panel, _) => (0.40, ob::GLASS_NIGHT_PANEL_BAKED_FILL, 14.0, 36.0),
         (Material::Menu, _) => (0.0, ob::GLASS_NIGHT_MENU_FILL, 14.0, 36.0),
         (Material::Chip, _) => (0.45, ob::GLASS_NIGHT_CHIP_FILL, 4.0, 16.0),
@@ -105,8 +99,6 @@ fn night_recipe(material: Material, tier: Tier) -> Recipe {
     Recipe {
         brightness,
         fill,
-        sheen_top: Color32::TRANSPARENT,
-        sheen_end: 0.0,
         rim_top: ob::GLASS_NIGHT_RIM_TOP,
         rim_mid: ob::GLASS_NIGHT_RIM_BODY,
         rim_bottom: ob::GLASS_NIGHT_RIM_BODY,
@@ -618,7 +610,7 @@ mod surfaces;
 
 pub use surfaces::{
     control, cover_finish, cover_glow, defer, defer_focused, deferred, deferred_sig, feel,
-    flush_deferred, focus, forget_soft, group, hud_recipe, hud_surface, menu_surface, on_play,
+    flush_deferred, focus, forget_soft, group, on_play,
     play, soft, soft_around, soft_textures, surface, tinted, with_halo_reach, without_backdrop,
     Feel, SoftTextures,
 };

@@ -198,51 +198,13 @@ pub enum Hardware {
 // The renderer keeps the device alive until the decoder has stopped; FFmpeg owns a COM reference.
 unsafe impl Send for Hardware {}
 
-/// The Debug settings "Vulkan video first" (`Settings::vulkan_video_first`) and "Vulkan video
-/// recovery" (`Settings::vulkan_rfi`) of the stream being set up, both off by default; their
-/// environment variables win over them for test runs.
-static VULKAN_VIDEO_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static VULKAN_RFI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The Debug setting "VideoToolbox recovery" (`Settings::videotoolbox_rfi`) of the stream being
-/// set up, off by default; `NIGHTJAR_VIDEOTOOLBOX_RFI` wins over it.
-static VIDEOTOOLBOX_RFI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Takes the Vulkan video Debug settings of the stream about to start, before any decoder order
-/// or capability is worked out for it.
-pub fn use_vulkan_video_settings(first: bool, rfi: bool) {
-    VULKAN_VIDEO_FIRST.store(first, std::sync::atomic::Ordering::Relaxed);
-    VULKAN_RFI.store(rfi, std::sync::atomic::Ordering::Relaxed);
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn vulkan_video_first_setting() -> bool {
-    VULKAN_VIDEO_FIRST.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// The "Vulkan video recovery" setting ([`use_vulkan_video_settings`]).
-pub fn vulkan_rfi_setting() -> bool {
-    VULKAN_RFI.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Takes the "VideoToolbox recovery" setting of the stream about to start, before its decoder
-/// capabilities are worked out.
-pub fn use_videotoolbox_rfi_setting(rfi: bool) {
-    VIDEOTOOLBOX_RFI.store(rfi, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The "VideoToolbox recovery" setting ([`use_videotoolbox_rfi_setting`]).
-pub fn videotoolbox_rfi_setting() -> bool {
-    VIDEOTOOLBOX_RFI.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 impl Hardware {
     /// The backends to try, in turn, for this choice. On Linux that is moonlight-qt's and Moonlight
     /// V+'s order: the first-tier hwaccels (VAAPI, then Vulkan video for GPUs without VAAPI), then
     /// the hardware decoders outside FFmpeg's hwaccels (V4L2 M2M), then the second tier (NVDEC);
     /// software decoding comes after them all. VAAPI stays first with the GPU renderer's device
     /// too: its pictures are mapped into the renderer's Vulkan images without a copy, and it keeps
-    /// reference frame invalidation. The Debug setting "Vulkan video first"
-    /// ([`use_vulkan_video_settings`]) or `NIGHTJAR_VULKAN_VIDEO_GPU_FIRST=1` puts Vulkan video
+    /// reference frame invalidation. `NIGHTJAR_VULKAN_VIDEO_GPU_FIRST=1` puts Vulkan video
     /// before VAAPI there, VAAPI next where it does not open or FFmpeg refuses it for the stream;
     /// `NIGHTJAR_VULKAN_VIDEO` puts Vulkan first whatever the renderer or leaves it out. A VA
     /// driver that wraps another API (`crate::linux_video::vaapi_plan`: nvidia-vaapi-driver, the
@@ -271,7 +233,7 @@ impl Hardware {
                     crate::vulkan_video::Choice::from_environment(),
                     crate::vulkan_video::gpu_first(
                         crate::stream::env_flag(crate::vulkan_video::GPU_FIRST_ENVIRONMENT),
-                        vulkan_video_first_setting(),
+                        false,
                     ),
                     &plan,
                 );

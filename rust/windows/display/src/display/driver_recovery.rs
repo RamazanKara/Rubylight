@@ -2,8 +2,11 @@
 //! authorizes restarting a device: PnP must identify our exact stopped, failed driver.
 
 use super::*;
+use butterpollo_win_pnp::{self as pnp, EnumScope, RestartOutcome};
 use std::sync::{Mutex, mpsc};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+
+const DISPLAY_CLASS: GUID = GUID::from_u128(0x4d36e968_e325_11ce_bfc1_08002be10318);
 
 const COOLDOWN: Duration = Duration::from_secs(60);
 const PROBE_INTERVAL: Duration = Duration::from_secs(5);
@@ -151,187 +154,58 @@ fn switched_off(
 /// is not there to open, so `virtual_display_available` calls it missing.
 /// Anything this cannot read counts as not switched off.
 pub fn disabled() -> bool {
-    let display_class = GUID::from_u128(0x4d36e968_e325_11ce_bfc1_08002be10318);
-    // SAFETY: a valid class GUID and no window/enumerator; this is read-only enumeration.
-    let Ok(handle) = (unsafe {
-        SetupDiGetClassDevsW(Some(&display_class), PCWSTR::null(), None, DIGCF_PRESENT)
-    }) else {
+    let Ok((set, candidates, _)) = pnp::enumerate_present_candidates(
+        EnumScope::ClassGuid(DISPLAY_CLASS),
+        256,
+        rubylight_vdisplay_proto::HARDWARE_ID,
+    ) else {
         return false;
     };
-    let set = DeviceSet(handle);
-    for index in 0..256 {
-        let mut device = SP_DEVINFO_DATA {
-            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: correctly sized output structure and a live device set.
-        if unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut device) }.is_err() {
+    candidates.iter().any(|device| {
+        let Ok(ids) = pnp::registry_strings(set.raw(), device, SPDRP_HARDWAREID) else {
             return false;
-        }
-        let Ok(ids) = strings(set.0, &device, SPDRP_HARDWAREID) else {
-            continue;
         };
-        let mut status = CM_DEVNODE_STATUS_FLAGS::default();
-        let mut problem = CM_PROB::default();
-        // SAFETY: both outputs are live and DevInst came from this present device set.
-        let read = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, device.DevInst, 0) };
-        if read == CR_SUCCESS && switched_off(&ids, status, problem) {
-            return true;
-        }
-    }
-    false
-}
-
-struct DeviceSet(HDEVINFO);
-impl Drop for DeviceSet {
-    fn drop(&mut self) {
-        // SAFETY: this value owns the SetupAPI set and closes it once.
-        let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
-    }
-}
-
-fn strings(
-    set: HDEVINFO,
-    device: &SP_DEVINFO_DATA,
-    property: SETUP_DI_REGISTRY_PROPERTY,
-) -> Result<Vec<String>> {
-    let mut bytes = vec![0u8; 8192];
-    let mut size = 0;
-    // SAFETY: device belongs to the live set; the writable buffer has the passed size.
-    unsafe {
-        SetupDiGetDeviceRegistryPropertyW(
-            set,
-            device,
-            property,
-            None,
-            Some(&mut bytes),
-            Some(&mut size),
-        )?;
-    }
-    anyhow::ensure!(
-        size as usize <= bytes.len() && size.is_multiple_of(2),
-        "invalid device identity property"
-    );
-    let words: Vec<u16> = bytes[..size as usize]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .collect();
-    words
-        .split(|c| *c == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf16(s).map_err(Into::into))
-        .collect()
+        pnp::devnode_status(device.DevInst)
+            .is_ok_and(|(status, problem)| switched_off(&ids, status, problem))
+    })
 }
 
 fn failed(set: HDEVINFO, device: &SP_DEVINFO_DATA) -> Result<bool> {
-    let ids = strings(set, device, SPDRP_HARDWAREID)?;
+    let ids = pnp::registry_strings(set, device, SPDRP_HARDWAREID)?;
     // Most display adapters are physical GPUs; do not inspect or act on them further.
-    if !ids
-        .iter()
-        .any(|id| id.eq_ignore_ascii_case(rubylight_vdisplay_proto::HARDWARE_ID))
-    {
+    if !pnp::has_hardware_id(&ids, rubylight_vdisplay_proto::HARDWARE_ID) {
         return Ok(false);
     }
-    let service = strings(set, device, SPDRP_SERVICE)?
+    let service = pnp::registry_strings(set, device, SPDRP_SERVICE)?
         .into_iter()
         .next()
         .unwrap_or_default();
-    let mut status = CM_DEVNODE_STATUS_FLAGS::default();
-    let mut problem = CM_PROB::default();
-    // SAFETY: both outputs are live and DevInst came from this present device set.
-    let result = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, device.DevInst, 0) };
-    anyhow::ensure!(
-        result == CR_SUCCESS,
-        "cannot inspect Rubylight display driver state ({})",
-        result.0
-    );
+    let (status, problem) = pnp::devnode_status(device.DevInst).map_err(|code| {
+        anyhow::anyhow!("cannot inspect Rubylight display driver state ({})", code.0)
+    })?;
     Ok(eligible(&ids, &service, status, problem))
 }
 
 fn restart_failed_driver(attempted: &mut bool) -> Result<()> {
     // The display setup class contains adapter devices, not the physical monitor class.
-    let display_class = GUID::from_u128(0x4d36e968_e325_11ce_bfc1_08002be10318);
-    // SAFETY: a valid class GUID and no window/enumerator; this is read-only enumeration.
-    let set = DeviceSet(unsafe {
-        SetupDiGetClassDevsW(Some(&display_class), PCWSTR::null(), None, DIGCF_PRESENT)?
-    });
-    let mut candidates = Vec::new();
-    let mut complete = false;
-    for index in 0..256 {
-        let mut device = SP_DEVINFO_DATA {
-            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: correctly sized output structure and a live device set.
-        match unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut device) } {
-            Ok(()) => {
-                if strings(set.0, &device, SPDRP_HARDWAREID).is_ok_and(|ids| {
-                    ids.iter()
-                        .any(|id| id.eq_ignore_ascii_case(rubylight_vdisplay_proto::HARDWARE_ID))
-                }) {
-                    candidates.push(device);
-                }
-            }
-            Err(error) if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() => {
-                complete = true;
-                break;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
+    let (set, candidates, complete) = pnp::enumerate_present_candidates(
+        EnumScope::ClassGuid(DISPLAY_CLASS),
+        256,
+        rubylight_vdisplay_proto::HARDWARE_ID,
+    )?;
     // Never choose arbitrarily between multiple installations.
     if !complete || candidates.len() != 1 {
         return Ok(());
     }
-    let device = &candidates[0];
-    if !failed(set.0, device)? {
-        return Ok(());
+    match pnp::restart_verified_devnode(set.raw(), &candidates[0], failed, attempted)? {
+        RestartOutcome::NotEligible | RestartOutcome::Restarted => Ok(()),
+        RestartOutcome::RequiresSetupOrReboot => {
+            anyhow::bail!("Rubylight display driver requires setup or a Windows restart")
+        }
+        RestartOutcome::DeferredUntilReboot => {
+            anyhow::bail!("Windows deferred display driver recovery until restart")
+        }
     }
-    let mut install = SP_DEVINSTALL_PARAMS_W {
-        cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: device and correctly sized output belong to the live set.
-    unsafe {
-        SetupDiGetDeviceInstallParamsW(set.0, Some(device), &mut install)?;
-    }
-    anyhow::ensure!(
-        install.Flags.0 & (DI_DONOTCALLCONFIGMG | DI_NEEDREBOOT | DI_NEEDRESTART).0 == 0,
-        "Rubylight display driver requires setup or a Windows restart"
-    );
-    // Re-read immediately before the mutation: it may have recovered while enumerating.
-    if !failed(set.0, device)? {
-        return Ok(());
-    }
-    let change = SP_PROPCHANGE_PARAMS {
-        ClassInstallHeader: SP_CLASSINSTALL_HEADER {
-            cbSize: size_of::<SP_CLASSINSTALL_HEADER>() as u32,
-            InstallFunction: DIF_PROPERTYCHANGE,
-        },
-        StateChange: DICS_PROPCHANGE,
-        Scope: DICS_FLAG_CONFIGSPECIFIC,
-        HwProfile: 0,
-    };
-    *attempted = true;
-    // SAFETY: parameters describe a restart of this one verified failed devnode. No
-    // disable/enable, device installation, physical GPU operation or reboot is requested.
-    unsafe {
-        SetupDiSetClassInstallParamsW(
-            set.0,
-            Some(device),
-            Some(&change.ClassInstallHeader),
-            size_of::<SP_PROPCHANGE_PARAMS>() as u32,
-        )?;
-        SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set.0, Some(device))?;
-        SetupDiGetDeviceInstallParamsW(set.0, Some(device), &mut install)?;
-    }
-    anyhow::ensure!(
-        install.Flags.0 & (DI_NEEDREBOOT | DI_NEEDRESTART).0 == 0,
-        "Windows deferred display driver recovery until restart"
-    );
-    Ok(())
 }
 
 #[cfg(test)]

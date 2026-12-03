@@ -116,53 +116,15 @@ fn an_arrangement_picked_on_a_pcs_page_leaves_its_virtual_display_switch_to_the_
 }
 
 #[test]
-fn frames_waiting_for_the_decoder_show_their_choice() {
-    let mut s = Settings::default();
-    assert_eq!(decode_queue_choice(s.decode_queue_frames), 15);
-    for (saved, shown) in [(0, 15), (1, 3), (3, 3), (4, 5), (8, 8), (9, 15), (40, 15)] {
-        assert_eq!(decode_queue_choice(saved), shown, "{saved}");
-    }
-    assert!(DECODE_QUEUE_CHOICES.iter().all(|&c| c == decode_queue_choice(c)));
-    let row = ANDROID_KEYS.iter().find(|(desktop, _)| *desktop == "decode_queue_frames");
-    assert_eq!(row, Some(&("decode_queue_frames", "list_decode_queue_frames")));
-    s.decode_queue_frames = 5;
-    assert_eq!(value_text("decode_queue_frames", &s, &crate::stream_types::Display { width: 1920, height: 1080, refresh_hz: 60.0, refresh_reported: true }, crate::glyphs::Style::Xbox), "5 frames");
-}
-
-/// Whole frames under VRR shows where Variable refresh rate does, with its On: not where Windows
-/// cannot present with tearing (the VRR row is hidden and streams use no VRR), nor with Fastest.
-#[test]
-fn whole_frames_under_vrr_shows_only_with_vrr_on_and_offered() {
-    let drawn = |s: Settings, tearing: bool| {
-        let mut f = settings_with(s);
-        f.l.tearing_supported = tearing;
-        open_folds(&mut f);
-        f.l.settings_view.section = "Display & image";
-        f.settle();
-        setting_keys(&f).contains(&"vrr_wait")
-    };
-    assert_eq!(drawn(Settings::default(), true), cfg!(windows));
-    assert!(!drawn(Settings::default(), false), "no tearing: no VRR on Windows, no scan-line wait elsewhere");
-    assert!(!drawn(Settings { present_at_host_times: false, vrr_tear_free: false, ..Settings::default() }, true), "Fastest");
-    assert!(!drawn(Settings { vrr: false, ..Settings::default() }, true), "VRR off");
-}
-
-#[test]
 fn the_simple_layer_writes_and_reads_the_settings_it_stands_for() {
     let display = Display { width: 2560, height: 1440, refresh_hz: 120.0, refresh_reported: true };
     let caps = simple_caps(&display, false, true);
     let mut s = Settings::default();
     let recommended = simple::recommended(&caps);
-    // Applying Auto after "Fastest" writes VRR's three keys together, so the Variable refresh rate
-    // row reads On rather than Custom next to these rows.
-    let mut from_fastest = Settings { present_at_host_times: false, vrr_tear_free: false, ..Settings::default() };
-    simple_apply(&mut from_fastest, &display, &caps, recommended);
-    assert_eq!((from_fastest.vrr, from_fastest.present_at_host_times, from_fastest.vrr_tear_free),
-        (true, true, true), "Auto leaves the VRR row On, not Custom");
     simple_apply(&mut s, &display, &caps, recommended);
     assert_eq!((s.width, s.height, s.fps), (0, 0, 0), "the screen's own size and rate");
     assert_eq!(s.frame_pacing, FramePacing::Latency);
-    assert!(s.vrr && s.present_at_host_times);
+    assert!(s.vrr);
     assert_eq!(s.bitrate_kbps, 0, "the bitrate for the size and rate");
     assert!(!s.hdr);
     let (choices, custom) = simple_state(&s, &display, &caps, true);
@@ -491,15 +453,14 @@ fn row_counts_at_defaults() {
 }
 
 /// The main settings' rows at their defaults, every fold open, the new "Show debug settings" included.
-/// Each platform lists only the rows its build can use, so the number is its own: macOS has no
-/// "Batch incoming video packets" and none of Linux' renderer, display output, video planes and
-/// GPU power rows; Windows has rows of its own in their place.
+/// Each platform lists only the rows its build can use, so the number is its own: macOS has none of
+/// Linux' renderer and display output rows; Windows has rows of its own in their place.
 const ROWS_AT_DEFAULTS: usize = if cfg!(windows) {
-    106
-} else if cfg!(target_os = "macos") {
     103
+} else if cfg!(target_os = "macos") {
+    101
 } else {
-    108
+    103
 };
 
 /// Debug is listed only with "Show debug settings", while one of its settings is changed, while it
@@ -512,10 +473,10 @@ fn debug_is_listed_on_request_or_while_a_debug_setting_is_changed() {
     f.settle();
     assert_eq!(rail_entries(&f).last(), Some(&"Debug"), "with the switch, last");
     f.l.settings.show_debug_settings = false;
-    f.l.settings.unbatched_input = false;
+    f.l.settings.cursor_shapes = false;
     f.settle();
     assert!(rail_entries(&f).contains(&"Debug"), "a changed Debug setting keeps it in sight");
-    f.l.settings.unbatched_input = true;
+    f.l.settings.cursor_shapes = true;
     f.settle();
     assert!(!rail_entries(&f).contains(&"Debug"));
     // A search looks everywhere, Debug included.
@@ -538,7 +499,7 @@ fn a_pcs_settings_list_debug_by_the_same_rule() {
     f.l.open_host_settings(id, &f.hosts.list[0]);
     f.settle();
     assert!(!rail_entries(&f).contains(&"Debug"), "{:?}", rail_entries(&f));
-    f.l.edit_overrides = serde_json::from_str(r#"{"unbatched_input":false}"#).unwrap();
+    f.l.edit_overrides = serde_json::from_str(r#"{"cursor_shapes":false}"#).unwrap();
     f.settle();
     assert!(rail_entries(&f).contains(&"Debug"), "the PC sets one: {:?}", rail_entries(&f));
 }

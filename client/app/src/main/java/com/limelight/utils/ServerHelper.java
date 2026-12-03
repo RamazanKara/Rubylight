@@ -34,11 +34,11 @@ import org.xmlpull.v1.XmlPullParserException;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.StringReader;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.security.cert.CertificateEncodingException;
 import java.util.List;
-
-import okhttp3.HttpUrl;
 
 public class ServerHelper {
     public static final String CONNECTION_TEST_SERVER = "android.conntest.moonlight-stream.org";
@@ -50,7 +50,7 @@ public class ServerHelper {
         return computer.activeAddress;
     }
 
-    public static HttpUrl getHostSettingsUrl(ComputerDetails computer) {
+    public static String getHostSettingsUrl(ComputerDetails computer) {
         if (computer.state != ComputerDetails.State.ONLINE || !computer.caps.mayHave(HostCapabilities.Feature.WEB_UI) ||
                 computer.activeAddress == null || computer.httpsPort < 0 || computer.httpsPort > 65529) {
             return null;
@@ -61,10 +61,27 @@ public class ServerHelper {
         if (port <= 0 || port > 65535) {
             return null;
         }
+        String rawHost = computer.activeAddress.address;
+        if (rawHost == null || rawHost.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < rawHost.length(); i++) {
+            char c = rawHost.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || c == '/' || c == '\\' || c == '?' || c == '#' || c == '@') {
+                return null;
+            }
+        }
+        String host = rawHost;
+        if (host.indexOf(':') >= 0 && !(host.startsWith("[") && host.endsWith("]"))) {
+            host = "[" + host + "]";
+        }
         try {
-            return new HttpUrl.Builder().scheme("https").host(computer.activeAddress.address)
-                    .port(port).build();
-        } catch (IllegalArgumentException e) {
+            URI uri = new URI("https", null, host, port, "/", null, null);
+            if (uri.getHost() == null || uri.getPort() != port) {
+                return null;
+            }
+            return uri.toASCIIString();
+        } catch (URISyntaxException e) {
             return null;
         }
     }

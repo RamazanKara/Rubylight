@@ -32,7 +32,6 @@ mod window_target;
 
 pub(crate) use apply::hold_off_wake_watch;
 pub use apply::{displays_settling, prepare_stream};
-use baseline::GoldenLease;
 pub use lifecycle::{Ready, StreamPreparation, retime};
 use mode_report::ModeReport;
 pub use monitor_override::MonitorOverride;
@@ -70,7 +69,6 @@ pub struct Prepared {
     _profile: Option<hdr_profile::Lease>,
     _retained: Option<Arc<Retained>>,
     _vulkan: Option<vulkan::Lease>,
-    _golden: Option<GoldenLease>,
     mode: (u32, u32, u32, bool, bool),
     client_display: Option<HostDisplay>,
     virtual_layout: Option<String>,
@@ -141,7 +139,6 @@ impl Prepared {
             _profile: None,
             _retained: None,
             _vulkan: None,
-            _golden: None,
             mode,
             client_display: None,
             virtual_layout: None,

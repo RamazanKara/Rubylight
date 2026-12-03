@@ -295,17 +295,10 @@ final class StreamSettingsRowBindings {
             return true;
         });
         fragment.findPreference("checkbox_phone_performance_hints").setEnabled(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S);
-        if (!PyroWaveDecoderRenderer.hasAdrenoGpu()) {
-            fragment.removeSetting(PreferenceConfiguration.GPU_MAX_CLOCKS_PREF_STRING);
-        }
         // The same check as the driver screen: custom drivers load on arm64 Adreno and Mali devices.
         if (!activity.supportsGpuDrivers()) {
             fragment.removeSetting("gpu_driver");
         }
-        fragment.findPreference(StreamSettings.LOW_LATENCY_DECODING_KEY).setOnPreferenceChangeListener((preference, value) -> {
-            PreferenceConfiguration.setLowLatencyDecoding(fragment.getPreferenceManager().getSharedPreferences(), (Boolean) value);
-            return true;
-        });
         Preference lowerBitrate = fragment.findPreference(AutoBitrateChoice.SETTINGS_KEY);
         if (lowerBitrate != null) {
             lowerBitrate.setOnPreferenceChangeListener((preference, value) -> {
@@ -337,25 +330,16 @@ final class StreamSettingsRowBindings {
         }
         ListPreference codec = (ListPreference) fragment.findPreference("video_format");
         SwitchPreference hdr = (SwitchPreference) fragment.findPreference("checkbox_enable_hdr");
-        SwitchPreference sdr10 = (SwitchPreference) fragment.findPreference("checkbox_enable_sdr_10bit");
-        Preference texture = fragment.findPreference("checkbox_texture_view");
         // A device that can never run PyroWave says why in the list; its GPU is asked once chosen.
         int noPyroWave = PyroWaveDecoderRenderer.neverAvailableReason();
         if (noPyroWave != 0) StreamSettingsDisplayOptions.labelEntry(codec, "forcepyrowave", fragment.getString(noPyroWave));
-        texture.setEnabled(!hdr.isChecked() && !sdr10.isChecked() && !"forcepyrowave".equals(codec.getValue()));
         codec.setOnPreferenceChangeListener((preference, value) -> {
-            texture.setEnabled(!hdr.isChecked() && !sdr10.isChecked() && !"forcepyrowave".equals(value));
             StreamSettingsSearchAndSummaries.updateCodecSummary(fragment, codec, (String) value, hdr.isChecked());
             StreamSettingsDisplayOptions.resetBitrateToDefault(settings, null, null, (String) value);
             return true;
         });
         hdr.setOnPreferenceChangeListener((preference, value) -> {
-            texture.setEnabled(!(Boolean) value && !sdr10.isChecked() && !"forcepyrowave".equals(codec.getValue()));
             StreamSettingsSearchAndSummaries.updateCodecSummary(fragment, codec, codec.getValue(), (Boolean) value);
-            return true;
-        });
-        sdr10.setOnPreferenceChangeListener((preference, value) -> {
-            texture.setEnabled(!hdr.isChecked() && !(Boolean) value && !"forcepyrowave".equals(codec.getValue()));
             return true;
         });
         // The simple layer: a read-only line for the screen it streams at, and the one-tap way back.
@@ -393,15 +377,6 @@ final class StreamSettingsRowBindings {
                     });
             return true;
         });
-        // One switch tells the PC about this device's network: it writes the Wi-Fi and the link speed switches alike.
-        Preference tellHost = fragment.findPreference(PreferenceConfiguration.TELL_HOST_WIRELESS_PREF_STRING);
-        if (tellHost != null) {
-            tellHost.setOnPreferenceChangeListener((preference, value) -> {
-                fragment.getPreferenceManager().getSharedPreferences().edit()
-                        .putBoolean(PreferenceConfiguration.TELL_HOST_LINK_SPEED_PREF_STRING, (Boolean) value).apply();
-                return true;
-            });
-        }
         fragment.findPreference(StreamSettings.CONTROLLERS_KEY).setOnPreferenceClickListener(preference -> {
             SharedPreferences prefs = fragment.getPreferenceManager().getSharedPreferences();
             showChoices(fragment.getActivity(), R.string.title_controllers, R.array.controllers_names,
@@ -576,12 +551,6 @@ final class StreamSettingsRowBindings {
                 ThemeChoice.save(editor, which);
                 editor.apply();
             });
-            return true;
-        });
-        fragment.findPreference(StreamSettings.LOW_LATENCY_CUSTOMIZE_KEY).setOnPreferenceClickListener(preference -> {
-            StreamSettings activity = (StreamSettings) fragment.getActivity();
-            activity.customizeOpen = !activity.customizeOpen;
-            fragment.refreshState();
             return true;
         });
         for (String moreSection : StreamSettings.SECTIONS.keySet()) {

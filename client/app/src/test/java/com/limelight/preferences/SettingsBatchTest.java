@@ -57,25 +57,6 @@ public class SettingsBatchTest {
     // Frame pacing and its neighbours
 
     @Test
-    public void displayQueueRecoveryShowsOnlyWhereTheWatchRuns() {
-        SharedPreferences p = prefs();
-        Application app = RuntimeEnvironment.getApplication();
-        for (String pacing : new String[] {"latency", "balanced"}) {
-            p.edit().clear().putString("frame_pacing", pacing).commit();
-            assertTrue(pacing, SettingRules.displayQueueRecoveryApplies(app, p));
-            // The PC's frame times schedule every frame, so the watch never runs (MediaCodecDecoderRenderer).
-            p.edit().putBoolean("checkbox_host_frame_times", true).commit();
-            assertFalse(pacing, SettingRules.displayQueueRecoveryApplies(app, p));
-            p.edit().putBoolean("checkbox_host_frame_times", false).putBoolean("checkbox_vrr", true).commit();
-            assertFalse(pacing, SettingRules.displayQueueRecoveryApplies(app, p));
-        }
-        for (String pacing : new String[] {"cap-fps", "smoothness"}) {
-            p.edit().clear().putString("frame_pacing", pacing).commit();
-            assertFalse(pacing, SettingRules.displayQueueRecoveryApplies(app, p));
-        }
-    }
-
-    @Test
     public void fractionalVsyncAppliesOnlyWherePacingUsesIt() {
         android.app.Application app = RuntimeEnvironment.getApplication();
         SharedPreferences p = prefs();
@@ -86,11 +67,6 @@ public class SettingsBatchTest {
             p.edit().putString("frame_pacing", pacing).commit();
             assertFalse(pacing, SettingRules.fractionalVsyncApplies(app, p));
         }
-        p.edit().putString("frame_pacing", "balanced").putBoolean(SettingRules.DROP_LATE_FRAMES, false).commit();
-        assertFalse("Balanced, keep every frame", SettingRules.fractionalVsyncApplies(app, p));
-        p.edit().remove(SettingRules.DROP_LATE_FRAMES).commit();
-        p.edit().putString("frame_pacing", "latency").putBoolean("checkbox_host_frame_times", true).commit();
-        assertFalse("host frame times", SettingRules.fractionalVsyncApplies(app, p));
     }
 
     @Test
@@ -98,10 +74,7 @@ public class SettingsBatchTest {
         SharedPreferences p = prefs();
         p.edit().clear().commit();
         assertTrue(SettingRules.framePacingApplies(RuntimeEnvironment.getApplication(), p));
-        // The PC's frame times are one of Frame pacing's choices now, so the row stays.
-        p.edit().putBoolean("checkbox_host_frame_times", true).commit();
-        assertTrue(SettingRules.framePacingApplies(RuntimeEnvironment.getApplication(), p));
-        p.edit().putBoolean("checkbox_host_frame_times", false).putBoolean("checkbox_vrr", true).commit();
+        p.edit().putBoolean("checkbox_vrr", true).commit();
         assertFalse(SettingRules.framePacingApplies(RuntimeEnvironment.getApplication(), p));
         assertFalse(SettingRules.upscalingUsesSharpness(p));
         p.edit().putString("upscaling_mode", "bilinear").commit();
@@ -144,7 +117,7 @@ public class SettingsBatchTest {
     }
 
     @Test
-    public void framePacingOffersThePcsFrameTimesAndHidesOnlyWithVariableRefresh() {
+    public void framePacingHidesOnlyWithVariableRefresh() {
         try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
             PreferenceScreen display = section(controller, "display");
             ListPreference pacing = (ListPreference) display.findPreference("frame_pacing");
@@ -153,43 +126,13 @@ public class SettingsBatchTest {
             java.util.List<String> keys = SettingsStructureTest.keys(groupOf(display, "frame_pacing"));
             assertEquals(keys.indexOf("checkbox_vrr") + 1, keys.indexOf("frame_pacing"));
             assertEquals("latency", pacing.getValue());
-            prefs().edit().putBoolean("checkbox_host_frame_times", true).commit();
-            assertNotNull("the PC's frame times are one of its choices", display.findPreference("frame_pacing"));
-            assertEquals("host", ((ListPreference) display.findPreference("frame_pacing")).getValue());
             prefs().edit().putBoolean("checkbox_vrr", true).commit();
             assertNull(display.findPreference("frame_pacing"));
             // Hiding it never changes the stored choice.
             assertEquals("latency", prefs().getString("frame_pacing", "latency"));
-            assertTrue(prefs().getBoolean("checkbox_host_frame_times", false));
-            // The old switch has no row anywhere.
+            // Retired switches have no row anywhere.
             for (String name : StreamSettings.SECTIONS.keySet()) {
                 assertNull(name, section(controller, name).findPreference("checkbox_host_frame_times"));
-            }
-        }
-    }
-
-    @Test
-    public void keepOnlyTheNewestFrameIsBalancedsTwoChoices() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            PreferenceScreen display = section(controller, "display");
-            ListPreference pacing = (ListPreference) display.findPreference("frame_pacing");
-            pacing.setValue("balanced-every");
-            assertEquals("balanced", prefs().getString("frame_pacing", null));
-            assertFalse(prefs().getBoolean("checkbox_drop_late_frames", true));
-            pacing.setValue("balanced");
-            assertTrue(prefs().getBoolean("checkbox_drop_late_frames", false));
-            // Another pacing leaves Balanced's choice for when Balanced comes back.
-            pacing.setValue("balanced-every");
-            pacing.setValue("smoothness");
-            assertEquals("smoothness", prefs().getString("frame_pacing", null));
-            assertFalse(prefs().getBoolean("checkbox_drop_late_frames", true));
-            pacing.setValue("host");
-            assertTrue(prefs().getBoolean("checkbox_host_frame_times", false));
-            assertEquals("the pacing under it stays", "smoothness", prefs().getString("frame_pacing", null));
-            pacing.setValue("latency");
-            assertFalse(prefs().getBoolean("checkbox_host_frame_times", true));
-            // The old switch has no row anywhere.
-            for (String name : StreamSettings.SECTIONS.keySet()) {
                 assertNull(name, section(controller, name).findPreference("checkbox_drop_late_frames"));
             }
         }
@@ -212,7 +155,7 @@ public class SettingsBatchTest {
             assertFalse(prefs().getBoolean("checkbox_reduce_refresh_rate", true));
             assertTrue("Off keeps the matched choice", prefs().getBoolean("checkbox_content_rate_frame_rate", false));
             // Variable refresh rate replaces the row.
-            ((android.preference.ListPreference) display.findPreference("checkbox_vrr")).setValue("fastest");
+            ((SwitchPreference) display.findPreference("checkbox_vrr")).setChecked(true);
             assertNull(display.findPreference("checkbox_reduce_refresh_rate"));
             assertNull(display.findPreference("checkbox_content_rate_frame_rate"));
         }
@@ -354,97 +297,6 @@ public class SettingsBatchTest {
         }
     }
 
-    // Low-latency decoding
-
-    @Test
-    public void customizeFoldsTheIndividualDecodingSwitchesAndSearchStillFindsThem() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            PreferenceScreen advanced = section(controller, "advanced");
-            assertNotNull(advanced.findPreference("low_latency_decoding"));
-            Preference customize = advanced.findPreference("low_latency_customize");
-            assertEquals("Customize", customize.getTitle().toString());
-            for (String key : StreamSettings.LOW_LATENCY_CUSTOMIZED) assertNull(key, advanced.findPreference(key));
-            // Folded settings are still found by search.
-            StreamSettings.SettingsFragment results = SettingsStructureTest.search(controller.get(), "HEVC");
-            assertNotNull(SettingsStructureTest.resultGroup(results, "list_hevc_low_latency_mode"));
-            SettingsStructureTest.search(controller.get(), "");
-            advanced = section(controller, "advanced");
-            customize = advanced.findPreference("low_latency_customize");
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            java.util.List<String> keys = SettingsStructureTest.keys(groupOf(advanced, "low_latency_customize"));
-            assertEquals(keys.indexOf("low_latency_customize") + 1, keys.indexOf("checkbox_codec_low_latency"));
-            for (String key : StreamSettings.LOW_LATENCY_CUSTOMIZED) assertTrue(key, keys.contains(key));
-            assertEquals("Hide the individual switches", customize.getSummary().toString());
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            assertNull(advanced.findPreference("checkbox_codec_performance"));
-        }
-    }
-
-    // This class runs at API 28, a Fire TV Stick 4K Max's Android 9: the decoder gets the flag on
-    // every version, so the switch that turns it off and on works there too (#56).
-    @Test
-    public void androidLowLatencySwitchWorksBelowAndroid11() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            PreferenceScreen advanced = section(controller, "advanced");
-            Preference customize = advanced.findPreference("low_latency_customize");
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            Preference android = advanced.findPreference("checkbox_codec_low_latency");
-            assertTrue(android.isEnabled());
-            assertFalse(controller.get().getString(com.limelight.R.string.summary_codec_low_latency).contains("11"));
-        }
-    }
-
-    @Test
-    public void customizeStaysOpenAcrossARotation() {
-        android.os.Bundle saved = new android.os.Bundle();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            PreferenceScreen advanced = section(controller, "advanced");
-            Preference customize = advanced.findPreference("low_latency_customize");
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            assertNotNull(advanced.findPreference("checkbox_codec_performance"));
-            controller.saveInstanceState(saved);
-        }
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup(saved)) {
-            SettingsStructureTest.settle(controller.get());
-            PreferenceScreen advanced = ((StreamSettings.SettingsFragment) SettingsStructureTest.shown(controller.get())).getPreferenceScreen();
-            for (String key : StreamSettings.LOW_LATENCY_CUSTOMIZED) assertNotNull(key, advanced.findPreference(key));
-            assertEquals("Hide the individual switches", advanced.findPreference("low_latency_customize").getSummary().toString());
-        }
-    }
-
-    @Test
-    public void theHevcListOffersAutoOnAndOffAndStillStoresOffAsTheDisableChoice() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            PreferenceScreen advanced = section(controller, "advanced");
-            Preference customize = advanced.findPreference("low_latency_customize");
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            ListPreference hevc = (ListPreference) advanced.findPreference("list_hevc_low_latency_mode");
-            assertEquals("HEVC low-latency flags", hevc.getTitle().toString());
-            assertEquals(java.util.Arrays.asList("Auto", "On", "Off"), java.util.Arrays.asList(
-                    hevc.getEntries()[0].toString(), hevc.getEntries()[1].toString(), hevc.getEntries()[2].toString()));
-            // Nothing stored: Auto, as before, when "disable" was off.
-            assertEquals("auto", hevc.getValue());
-            assertFalse(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).disableHevcLowLatency);
-            hevc.setValue("off");
-            assertTrue(prefs().getBoolean("checkbox_disable_hevc_low_latency", false));
-            assertEquals("off", prefs().getString("list_hevc_low_latency_mode", null));
-            assertTrue(PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).disableHevcLowLatency);
-            hevc.setValue("on");
-            assertFalse(prefs().getBoolean("checkbox_disable_hevc_low_latency", true));
-            assertEquals("on", prefs().getString("list_hevc_low_latency_mode", null));
-        }
-        // An older install that had turned the flags off shows Off.
-        prefs().edit().clear().putBoolean("checkbox_disable_hevc_low_latency", true).commit();
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            PreferenceScreen advanced = section(controller, "advanced");
-            Preference customize = advanced.findPreference("low_latency_customize");
-            customize.getOnPreferenceClickListener().onPreferenceClick(customize);
-            ListPreference hevc = (ListPreference) advanced.findPreference("list_hevc_low_latency_mode");
-            assertEquals("off", hevc.getValue());
-            assertEquals("Off", hevc.getEntry().toString());
-        }
-    }
-
     // Image
 
     @Test
@@ -492,25 +344,7 @@ public class SettingsBatchTest {
         }
     }
 
-    // Optimize game settings and render scale
-
-    @Test
-    public void gameOptimizationHintIsUnderCompatibilityAndStaysOnByDefault() {
-        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
-            PreferenceScreen advanced = section(controller, "advanced");
-            SwitchPreference sops = (SwitchPreference) advanced.findPreference("checkbox_enable_sops");
-            assertEquals("category_advanced_compatibility", groupOf(advanced, "checkbox_enable_sops").getKey());
-            assertEquals("Optimize game settings (SOPS)", sops.getTitle().toString());
-            assertTrue(sops.isChecked());
-            assertEquals("Allow PC to adjust in-game settings", sops.getSummary().toString());
-            // User-facing text stays host-neutral: no host brand and no host-specific variable name.
-            String explanation = ((MaterialSwitchPreference) sops).getExplanation().toString();
-            assertEquals("Allow the PC to adjust in-game settings for streaming. Turn off if you want games to keep your own graphics settings.", explanation);
-            assertFalse(explanation.contains("SUNSHINE_CLIENT_ENABLE_SOPS"));
-            assertFalse(explanation.contains("Rubylight"));
-            assertNull(section(controller, "video").findPreference("checkbox_enable_sops"));
-        }
-    }
+    // Render scale
 
     @Test
     public void theHostRenderScaleIsNamedAfterThePcRenderResolution() {

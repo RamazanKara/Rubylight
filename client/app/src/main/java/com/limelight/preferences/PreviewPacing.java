@@ -6,21 +6,18 @@ import android.graphics.RectF;
 /**
  * Frame pacing's preview picture: a frame timeline. Frames reach the device unevenly (the neutral dots); the amber
  * bars are when the choice shows them, over the screen's refresh ticks. Lowest latency shows each at once, uneven;
- * the PC's frame times shows them at the game's own even pace a moment later; Balanced waits for the next refresh,
- * keeping every frame waits one more, Smoothest video the longest; the FPS limit spaces frames a little wider than
- * the refresh. Illustrative only: the positions are drawn, never measured.
+ * Balanced waits for the next refresh; Smoothest video waits the longest; the FPS limit spaces frames a little wider
+ * than the refresh. Illustrative only: the positions are drawn, never measured.
  */
 final class PreviewPacing {
-    static final int LATENCY = 0, BALANCED = 1, BALANCED_EVERY = 2, CAP_FPS = 3, SMOOTHNESS = 4, HOST = 5;
+    static final int LATENCY = 0, BALANCED = 1, CAP_FPS = 2, SMOOTHNESS = 3;
     /** The frame_pacing values, in the order of the constants above. */
-    static final String[] VALUES = {"latency", "balanced", "balanced-every", "cap-fps", "smoothness", "host"};
+    static final String[] VALUES = {"latency", "balanced", "cap-fps", "smoothness"};
     static final int FRAMES = 6;
     /** The refresh ticks drawn: enough for the last frame of the choice that waits longest. */
     static final int TICKS = 8;
     /** A capped stream's frame interval, in refreshes: a little under the screen's rate, so no frame ever queues. */
     static final float CAP_INTERVAL = 1.2f;
-    /** The PC's frame times add a small constant wait. */
-    static final float HOST_WAIT = 0.45f;
     private static final float[] JITTER = {0f, 0.28f, -0.14f, 0.3f, 0.02f, 0.22f};
     private static final float EDGE = 0.4f;
     private static final float MAX_ASPECT = 6f;
@@ -43,14 +40,10 @@ final class PreviewPacing {
         switch (choice) {
             case BALANCED:
                 return index + 1f;
-            case BALANCED_EVERY:
-                return index + 2f;
             case CAP_FPS:
                 return 1f + index * CAP_INTERVAL;
             case SMOOTHNESS:
                 return index + 3f;
-            case HOST:
-                return index + HOST_WAIT;
             default:
                 return arrival(index);
         }

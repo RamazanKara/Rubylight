@@ -139,5 +139,47 @@ impl WireBudget {
     }
 }
 
+/// Encoder bitrate floor and ceiling (kbps) shared by link-rate and congestion control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BitrateBounds {
+    pub ceiling_kbps: u32,
+    pub floor_kbps: u32,
+    /// True for PyroWave streams whose ceiling is already at or below PyroWave's detail floor.
+    pub pyrowave_no_room: bool,
+}
+
+impl BitrateBounds {
+    /// Encoder kbps floor for conventional codecs (H.264, HEVC, AV1).
+    pub const FLOOR_KBPS: u32 = 2_000;
+
+    /// Compute ceiling and floor encoder kbps for `stream` under optional `max_kbps` (`0`: none).
+    pub fn for_stream(stream: &Negotiated, max_kbps: u32, cap_at_rtsp_max: bool) -> Self {
+        let mut ceiling = stream.bitrate_kbps;
+        if cap_at_rtsp_max {
+            ceiling = ceiling.min(crate::rtsp::MAX_BITRATE_KBPS);
+        }
+        if max_kbps > 0 {
+            ceiling = ceiling.min(max_kbps);
+        }
+        let pyrowave = stream.codec == 3;
+        let lowest = if pyrowave {
+            crate::link_rate::pyrowave_floor_kbps(stream)
+        } else {
+            Self::FLOOR_KBPS
+        };
+        let pyrowave_no_room = pyrowave && lowest >= ceiling;
+        let floor_kbps = if pyrowave_no_room {
+            (ceiling / 2).max(1).min(ceiling)
+        } else {
+            lowest.min(ceiling)
+        };
+        Self {
+            ceiling_kbps: ceiling,
+            floor_kbps,
+            pyrowave_no_room,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

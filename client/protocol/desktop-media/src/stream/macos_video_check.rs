@@ -40,13 +40,10 @@ fn draw(
         host_latency: 0,
         early: 0,
         first_block_us: 0,
-        race: Default::default(),
-        bands: Vec::new(),
-        race_seq: 0,
         visible: None,
     };
     assert!(
-        texture.upload(renderer, &decoded, None),
+        texture.upload(renderer, &decoded),
         "{:?}",
         texture.failure
     );

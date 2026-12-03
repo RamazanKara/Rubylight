@@ -77,7 +77,7 @@ fn scaling_type(mode: &str) -> Option<&'static str> {
 }
 /// The app's Lossless Scaling settings, or `None` when it does not use
 /// Lossless Scaling. `client_fps` is the stream's frame rate.
-pub fn options(app: &Value, config: &Config, client_fps: f64) -> Option<Options> {
+pub fn options(app: &Value, _config: &Config, client_fps: f64) -> Option<Options> {
     let framegen_flag = flag(app, "lossless-scaling-framegen").unwrap_or(false);
     let enabled = flag(app, "lossless-scaling-enabled").unwrap_or(framegen_flag);
     let mode = app
@@ -154,8 +154,7 @@ pub fn options(app: &Value, config: &Config, client_fps: f64) -> Option<Options>
             .map_or((target * 0.5).round() as u32, |v| v as u32)
             .max(1)
     });
-    let legacy_auto_detect = flag(app, "lossless-scaling-legacy-auto-detect")
-        .unwrap_or_else(|| config.boolean("lossless_scaling_legacy_auto_detect", false));
+    let legacy_auto_detect = flag(app, "lossless-scaling-legacy-auto-detect").unwrap_or(false);
     Some(Options {
         profile: Profile {
             capture_api: recommended.then_some("WGC"),
@@ -295,10 +294,9 @@ mod tests {
         )
         .unwrap();
         assert!(!off.frame_generation);
-        let legacy = Config::parse("lossless_scaling_legacy_auto_detect = true").unwrap();
         let limited = options(
-            &json!({"lossless-scaling-framegen": true, "lossless-scaling-rtss-limit": 45}),
-            &legacy,
+            &json!({"lossless-scaling-framegen": true, "lossless-scaling-rtss-limit": 45, "lossless-scaling-legacy-auto-detect": true}),
+            &config,
             60.,
         )
         .unwrap();

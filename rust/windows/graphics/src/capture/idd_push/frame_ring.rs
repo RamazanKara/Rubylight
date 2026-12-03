@@ -1,24 +1,23 @@
 //! Shared-memory ring header, texture slots, exclusive monitor locks,
-//! fence/keyed transport selection, and failure tracking for `idd_push`.
+//! fence transport checks, and failure tracking for `idd_push`.
 
 use super::{Fences, Remote, VddOwned};
 use crate::capture::{Device, Pixel};
-use anyhow::{Context, Result, bail};
-use rubylight_vdisplay_proto::control::{CAP_FENCE_RING, MonitorStatus};
-use rubylight_vdisplay_proto::ring::{self, Counters, Header, Kind, Layout};
+use anyhow::{Result, bail};
+use rubylight_vdisplay_proto::control::MonitorStatus;
+use rubylight_vdisplay_proto::ring::{self, Counters, Header, Layout};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
     PAGE_READWRITE, UnmapViewOfFile,
 };
-use windows::core::{HRESULT, Interface, PCWSTR};
+use windows::core::{Interface, PCWSTR};
 
 /// Shapes a ring may be rebuilt to before the first frame, when the driver reports the
 /// surface differs from the guess it was opened with.
@@ -130,83 +129,34 @@ impl FenceScope {
     }
 }
 
-/// Remember a rejected transport through capture reopen, independently of the generic
-/// driver-to-WGC failures. A successful keyed frame must not enable the rejected path.
-#[derive(Default)]
-pub(super) struct FenceFailures(pub(super) Vec<FenceScope>);
-
-impl FenceFailures {
-    pub(super) const LIMIT: usize = 64;
-
-    pub(super) fn failed(&mut self, scope: FenceScope) {
-        self.clear(scope.session);
-        if self.0.len() == Self::LIMIT {
-            self.0.remove(0);
-        }
-        self.0.push(scope);
-    }
-
-    pub(super) fn excluded(&self, scope: FenceScope) -> bool {
-        self.0.contains(&scope)
-    }
-
-    pub(super) fn clear(&mut self, session: u64) {
-        self.0.retain(|entry| entry.session != session);
-    }
-}
-
-pub(super) static FENCE_FAILURES: Mutex<FenceFailures> = Mutex::new(FenceFailures(Vec::new()));
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum FenceRecovery {
-    /// No GPU work has read this ring yet, so its device can still serve a keyed ring.
-    Keyed {
-        reason: &'static str,
-        remember: bool,
-    },
-    /// A context may already wait behind failed work. Reopening creates a fresh device.
-    Reopen(&'static str),
-}
-
-pub(super) fn fence_recovery(
+pub(super) fn fence_failure_reason(
     status: u32,
     started: bool,
     elapsed: Duration,
     counters: Counters,
     ordering_failed: bool,
     queue_stuck: bool,
-) -> Option<FenceRecovery> {
+) -> Option<&'static str> {
     if queue_stuck {
-        return Some(FenceRecovery::Reopen("compute queue cannot be reused"));
+        return Some("compute queue cannot be reused");
     }
     if ordering_failed {
-        return Some(FenceRecovery::Reopen("lost GPU ordering"));
+        return Some("lost GPU ordering");
     }
     if status == ring::STATUS_OPEN_FAILED {
         return Some(if started {
-            FenceRecovery::Reopen("shared resources stopped opening")
+            "shared resources stopped opening"
         } else {
-            FenceRecovery::Keyed {
-                reason: "could not open shared resources",
-                remember: true,
-            }
+            "could not open shared resources"
         });
     }
     // Shape changes and device/adapter loss follow their existing recovery paths.
     if !started && matches!(status, ring::STATUS_WAITING | ring::STATUS_STREAMING) {
         if elapsed >= FENCE_HANDOFF_TIMEOUT && counters.acquired > 0 && counters.pushed == 0 {
-            return Some(FenceRecovery::Keyed {
-                reason: "could not publish acquired frames",
-                remember: true,
-            });
+            return Some("could not publish acquired frames");
         }
         if elapsed >= FIRST_FRAME_TIMEOUT {
-            return Some(FenceRecovery::Keyed {
-                reason: "did not deliver a frame",
-                // Silence alone does not identify a fence problem: Windows may not have
-                // supplied any pixels yet. A later capture may try fences again.
-                remember: false,
-            });
+            return Some("did not deliver a frame");
         }
     }
     None
@@ -314,22 +264,6 @@ pub(super) fn qpc_now() -> i64 {
     now
 }
 
-/// Take a keyed mutex without waiting. AcquireSync's WAIT_TIMEOUT is a success HRESULT the
-/// `Result` binding would report as `Ok`, so the raw code is inspected (as the WGC helper
-/// transport does). Keyed-mutex ring only.
-pub(super) fn acquire(mutex: &IDXGIKeyedMutex, key: u64) -> Result<bool> {
-    // SAFETY: `mutex` is a live keyed mutex; AcquireSync takes (this, key, timeout).
-    let status = unsafe { (mutex.vtable().AcquireSync)(mutex.as_raw(), key, 0) };
-    if status.0 == WAIT_TIMEOUT.0 as i32 {
-        return Ok(false);
-    }
-    anyhow::ensure!(
-        status == HRESULT(0),
-        "Rubylight frame ring mutex failed: {status:?}"
-    );
-    Ok(true)
-}
-
 /// The shared header: an unnamed section mapped here, its handle duplicated to the driver.
 pub(super) struct Section {
     pub(super) handle: OwnedHandle,
@@ -393,8 +327,6 @@ impl Drop for Section {
 pub(super) struct Slot {
     /// Shared with each image lent from this slot without per-frame `Arc` allocation.
     pub(super) texture: Arc<ID3D11Texture2D>,
-    /// Keyed-mutex ring only.
-    pub(super) mutex: Option<IDXGIKeyedMutex>,
     pub(super) shared: OwnedHandle,
     /// Immutable `(width, height, pixel)` validated once when the ring was created.
     pub(super) shape: (u32, u32, Pixel),
@@ -408,14 +340,13 @@ pub(super) fn ring_pixel(format: DXGI_FORMAT) -> Result<Pixel> {
     }
 }
 
-/// One ring: its header and textures, and a fence ring's fences. The driver holds
-/// duplicates of every handle until the ring is replaced or cleared.
+/// One fence ring: its header, D3D12-owned shared textures, and written/released fences.
+/// The driver holds duplicates of every handle until the ring is replaced or cleared.
 pub(super) struct Ring {
     pub(super) section: Arc<Section>,
     pub(super) slots: Vec<Slot>,
     pub(super) layout: Layout,
-    /// `None` for a keyed-mutex ring.
-    pub(super) fences: Option<Arc<Fences>>,
+    pub(super) fences: Arc<Fences>,
 }
 
 impl Ring {
@@ -442,79 +373,19 @@ impl Ring {
             section,
             slots: Vec::with_capacity(layout.slot_count as usize),
             layout,
-            fences: Some(Arc::new(fences)),
+            fences: Arc::new(fences),
         };
         for _ in 0..layout.slot_count {
             let (texture, shared) =
                 compute.share_texture(&device, layout.width, layout.height, format)?;
-            ring.fences
-                .as_ref()
-                .unwrap()
-                .imports
-                .lock()
-                .unwrap()
-                .push(texture.clone());
+            ring.fences.imports.lock().unwrap().push(texture.clone());
             ring.slots.push(Slot {
                 texture: Arc::new(texture),
-                mutex: None,
                 shared,
                 shape,
             });
         }
         Ok(ring)
-    }
-
-    /// The keyed-mutex ring, also compatible with drivers before `CAP_FENCE_RING`.
-    pub(super) fn keyed(gpu: &Device, layout: Layout) -> Result<Self> {
-        let format = DXGI_FORMAT(layout.format as i32);
-        let pixel = ring_pixel(format)?;
-        let shape = (layout.width, layout.height, pixel);
-        let section = Arc::new(Section::new()?);
-        section.header().init(layout);
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: layout.width,
-            Height: layout.height,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-            CPUAccessFlags: 0,
-            MiscFlags: (D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0
-                | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX.0) as u32,
-        };
-        let mut slots = Vec::with_capacity(layout.slot_count as usize);
-        for _ in 0..layout.slot_count {
-            // SAFETY: `gpu.device` is live and `desc` describes a valid shareable texture; the
-            // shared NT handle is owned by the slot.
-            unsafe {
-                let mut texture = None;
-                gpu.device
-                    .CreateTexture2D(&desc, None, Some(&mut texture))?;
-                let texture = texture.context("frame ring texture missing")?;
-                let shared = texture.cast::<IDXGIResource1>()?.CreateSharedHandle(
-                    None,
-                    DXGI_SHARED_RESOURCE_READ.0 | DXGI_SHARED_RESOURCE_WRITE.0,
-                    None,
-                )?;
-                slots.push(Slot {
-                    mutex: Some(texture.cast()?),
-                    texture: Arc::new(texture),
-                    shared: OwnedHandle::from_raw_handle(shared.0),
-                    shape,
-                });
-            }
-        }
-        Ok(Self {
-            section,
-            slots,
-            layout,
-            fences: None,
-        })
     }
 }
 
@@ -542,47 +413,4 @@ impl Drop for Delivery<'_> {
             }
         }
     }
-}
-
-/// The fence transport is the default, and is limited to the in-place compute path. A
-/// capture without it and an old installed driver use the keyed-mutex transport.
-pub(super) fn ring_kind(caps: u32, requested: bool, zero_copy: bool) -> Kind {
-    if requested && zero_copy && caps & CAP_FENCE_RING != 0 {
-        Kind::Fence
-    } else {
-        Kind::KeyedMutex
-    }
-}
-
-/// The transport a session opens with, and why a requested fence ring was not used. Turning
-/// the fence ring off explicitly is a choice and never has a reason.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct RingChoice {
-    pub(super) kind: Kind,
-    pub(super) warning: Option<&'static str>,
-}
-
-pub(super) fn choose_ring(
-    caps: u32,
-    requested: bool,
-    rejected: bool,
-    zero_copy: bool,
-) -> RingChoice {
-    let kind = ring_kind(caps, requested && !rejected, zero_copy);
-    let warning = if !requested || kind == Kind::Fence {
-        None
-    } else if rejected {
-        Some(
-            "Using the keyed-mutex driver transport after GPU fences failed on this display. Recreate the display or restart the host to retry.",
-        )
-    } else if caps & CAP_FENCE_RING == 0 {
-        Some(
-            "The installed Rubylight display driver does not support the GPU fence transport, so capture uses the keyed-mutex ring. Update the display driver, or set idd_push_fence_ring = false to use the keyed-mutex ring without this warning.",
-        )
-    } else {
-        Some(
-            "The GPU fence transport needs compute capture with in-place reads, so capture uses the keyed-mutex ring. Enable gpu_compute_conversion and idd_push_zero_copy, or set idd_push_fence_ring = false to use the keyed-mutex ring without this warning.",
-        )
-    };
-    RingChoice { kind, warning }
 }

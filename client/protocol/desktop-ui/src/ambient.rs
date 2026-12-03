@@ -60,6 +60,7 @@ impl PreparedCover {
         }
     }
 
+    #[cfg(any(test, feature = "demo-library"))]
     fn thumb_only(cover: &ColorImage) -> Self {
         Self {
             thumb: thumb_bytes(cover),
@@ -98,6 +99,7 @@ fn cover_cache(ctx: &Context) -> Arc<Mutex<CoverThumbs>> {
     })
 }
 
+#[cfg(any(test, feature = "demo-library"))]
 fn thumb_bytes(cover: &ColorImage) -> Arc<[[u8; 3]]> {
     let vec: Vec<[u8; 3]> = squash_to(cover, HERO_SIZE)
         .into_iter()
@@ -167,6 +169,7 @@ pub fn rebind_art(
 /// Associates uploaded cover and/or Night ambient texture IDs with their source `cover` inside
 /// `ctx` so Day ambient and Night/Day hero washes resolve deterministically per `egui::Context`
 /// without cross-context `Managed(n)` collisions, `glow` collisions, or 256-entry FIFO eviction.
+#[cfg(any(test, feature = "demo-library"))]
 pub fn register_cover(
     ctx: &Context,
     art_id: Option<TextureId>,

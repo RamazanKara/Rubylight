@@ -82,8 +82,6 @@ impl Provider {
         }
     }
 }
-/// A `frame_limiter_provider` naming the removed NVIDIA driver limiter.
-pub use butterpollo_config::config::retired_frame_limiter_provider as retired_provider;
 /// RTSS's limiter modes (`SyncLimiter` in its profiles): asynchronous, front edge sync, back
 /// edge sync, and NVIDIA Reflex, which only an NVIDIA GPU runs.
 pub const SYNC_FRONT_EDGE: u32 = 1;
@@ -95,8 +93,7 @@ pub use butterpollo_config::config::retired_frame_generation as retired_generati
 /// automatically, and the manual limit in millihertz.
 pub fn advertised(config: &Config, virtual_display_enabled: bool) -> (bool, bool, u32) {
     let virtual_limiter = virtual_refresh(config) != VirtualRefresh::Disabled;
-    let manual = config.boolean("frame_limiter_enable", false)
-        && Provider::parse(config.get("frame_limiter_provider", "auto")) != Provider::None;
+    let manual = config.boolean("frame_limiter_enable", false);
     let limit = Rate::parse(config.get("frame_limiter_fps_limit", "0")).map_or(0, |r| r.0);
     (
         manual || (virtual_display_enabled && virtual_limiter),
@@ -246,10 +243,6 @@ pub struct Policy {
     /// rather than the RTSS limiter mode setting: [`Policy::for_gpu`] makes it Reflex on NVIDIA.
     pub automatic_sync: bool,
     pub capture: String,
-    /// Whether the capture republishes its last picture every stream period
-    /// (`capture = wgcc`, Vibepollo's constant-rate WGC variant): WGC, plus a
-    /// repeat when nothing was composed for the slot.
-    pub constant_rate: bool,
 }
 impl Policy {
     pub fn resolve(
@@ -264,13 +257,11 @@ impl Policy {
         let framegen = generation_enabled || generation != "none";
         let mode = virtual_refresh(config);
         let automatic = virtual_display && mode != VirtualRefresh::Disabled;
-        let provider = Provider::parse(config.get("frame_limiter_provider", "auto"));
+        let provider = Provider::Auto;
         let overridden = Rate::parse(config.get("frame_limiter_fps_limit", "0"))?;
         let rate = if overridden.0 > 0 { overridden } else { stream };
         let explicit = config.boolean("frame_limiter_enable", false);
-        let allow_sync_override = config.boolean("rtss_allow_virtual_display_override", false);
-        let auto_sync = automatic && (!allow_sync_override || generation == "game-provided");
-        let automatic_sync = !runtime_sync && (auto_sync || (!virtual_display && framegen));
+        let automatic_sync = !runtime_sync && (automatic || (!virtual_display && framegen));
         let sync = if automatic_sync {
             SYNC_FRONT_EDGE
         } else {
@@ -281,26 +272,24 @@ impl Policy {
                 _ => 0,
             }
         };
-        let (requested_capture, constant_rate) =
-            match config.get("capture", "").trim().to_ascii_lowercase() {
-                // Vibepollo's constant-rate WGC variant: WGC, and a repeat of
-                // the last picture each stream period.
-                wgc if wgc == "wgcc" => ("wgc".to_owned(), true),
-                // `idd-push`: frames pushed by Rubylight's own virtual display driver.
-                // `amd`: AMD Direct Capture, the Radeon driver's presented surface.
+        let requested_capture = match config.get("capture", "").trim().to_ascii_lowercase() {
+            // Retired Vibepollo spelling: read as standard WGC even if bypassed before config load.
+            wgc if wgc == "wgcc" => "wgc".to_owned(),
+            // `idd-push`: frames pushed by Rubylight's own virtual display driver.
+            // `amd`: AMD Direct Capture, the Radeon driver's presented surface.
+            known
+                if matches!(
+                    known.as_str(),
+                    "" | "auto" | "wgc" | "ddx" | "dxgi" | "idd-push" | "amd"
+                ) =>
+            {
                 known
-                    if matches!(
-                        known.as_str(),
-                        "" | "auto" | "wgc" | "ddx" | "dxgi" | "idd-push" | "amd"
-                    ) =>
-                {
-                    (known, false)
-                }
-                other => {
-                    butterpollo_config::config::invalid("capture", &other);
-                    (String::new(), false)
-                }
-            };
+            }
+            other => {
+                butterpollo_config::config::invalid("capture", &other);
+                String::new()
+            }
+        };
         let capture = if requested_capture.is_empty() || requested_capture == "auto" {
             // Resolve Auto before opening capture so the normal WGC path,
             // including the service's user helper and DDX fallback, is used.
@@ -318,7 +307,6 @@ impl Policy {
             sync_limiter: sync,
             automatic_sync,
             capture,
-            constant_rate,
         })
     }
     /// The RTSS mode for the GPU the stream renders and encodes on (`nvidia`: an NVIDIA GPU).

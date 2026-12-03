@@ -200,7 +200,7 @@
   <Panel title="Override cascade: who decides a stream setting">
     <OverrideCascadeCards
       id="gallery-cascade"
-      groups={[{ id: 'stream', title: 'Stream and codec', keys: ['max_bitrate', 'fec_percentage', 'dd_hdr_option', 'packed_444'] }]}
+      groups={[{ id: 'stream', title: 'Stream and codec', keys: ['max_bitrate', 'fec_percentage', 'dd_hdr_option', 'hevc_mode'] }]}
       layers={[
         { id: 'pair', name: 'This game, this device', values: pairOverrides },
         { id: 'app', name: 'This game', values: { fec_percentage: 10 } },

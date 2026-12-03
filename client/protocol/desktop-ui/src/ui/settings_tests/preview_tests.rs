@@ -3,8 +3,8 @@
 //! for its words, gone with its row, and the screenshots that show them in every look.
 
 use super::*;
-use crate::config::{ReduceMotion, Theme, Upscaling, VideoScaling};
-use crate::ui::settings::{frame_pacing_choice, set_frame_pacing_choice, FramePacingChoice, Preview};
+use crate::config::{FramePacing, ReduceMotion, Theme, Upscaling, VideoScaling};
+use crate::ui::settings::Preview;
 
 /// The four rows with a card, with the section each is in.
 const CARDS: [(Preview, &str, &str); 4] = [
@@ -86,11 +86,11 @@ fn a_card_shows_the_new_value_in_the_frame_that_chose_it() {
     // Frame pacing: one choice over three keys, and the card names the choice.
     click_value(&mut f, "Frame pacing", Preview::FramePacing.caption(&Settings::default()));
     click_last(&mut f, "Balanced");
-    assert_eq!(frame_pacing_choice(&f.l.settings), FramePacingChoice::Balanced);
+    assert_eq!(f.l.settings.frame_pacing, FramePacing::Balanced);
     assert_eq!(card_words(&f, "Frame pacing")[0], "Balanced");
-    set_frame_pacing_choice(&mut f.l.settings, FramePacingChoice::HostTimes);
+    f.l.settings.frame_pacing = FramePacing::Smoothness;
     f.frame(Vec::new());
-    assert_eq!(card_words(&f, "Frame pacing")[0], "PC’s frame times");
+    assert_eq!(card_words(&f, "Frame pacing")[0], "Smoothest video (more delay)");
     // The sharpness of the row under Upscaling is the card's too: it changes no word, and the
     // picture's numbers follow it.
     let soft = Preview::Upscaling.picture(&Settings { upscaling: Upscaling::Fsr1, upscale_sharpness: 0, ..Settings::default() });
@@ -229,16 +229,13 @@ fn settings_preview_screenshots() {
     type Set = fn(&mut Settings);
     let values: [(&str, Set); 3] = [
         ("a", |s| {
-            (s.hdr, s.video_scaling, s.upscaling, s.upscale_sharpness) = (false, VideoScaling::Fit, Upscaling::Fsr1, 40);
-            set_frame_pacing_choice(s, FramePacingChoice::Balanced);
+            (s.hdr, s.video_scaling, s.upscaling, s.upscale_sharpness, s.frame_pacing) = (false, VideoScaling::Fit, Upscaling::Fsr1, 40, FramePacing::Balanced);
         }),
         ("b", |s| {
-            (s.hdr, s.video_scaling, s.upscaling) = (true, VideoScaling::Fill, Upscaling::Bilinear);
-            set_frame_pacing_choice(s, FramePacingChoice::Latency);
+            (s.hdr, s.video_scaling, s.upscaling, s.frame_pacing) = (true, VideoScaling::Fill, Upscaling::Bilinear, FramePacing::Latency);
         }),
         ("c", |s| {
-            (s.hdr, s.video_scaling, s.upscaling, s.upscale_sharpness) = (true, VideoScaling::Stretch, Upscaling::Sgsr1, 100);
-            set_frame_pacing_choice(s, FramePacingChoice::Smoothness);
+            (s.hdr, s.video_scaling, s.upscaling, s.upscale_sharpness, s.frame_pacing) = (true, VideoScaling::Stretch, Upscaling::Sgsr1, 100, FramePacing::Smoothness);
         }),
     ];
     const NORMAL: (f32, f32, f32) = (1280.0, 800.0, 1.5);

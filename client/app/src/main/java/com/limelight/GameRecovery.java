@@ -341,7 +341,7 @@ final class GameRecovery {
     void readRecoveryBudget(long now) {
         long[] trip = game.getIntent().getLongArrayExtra(EXTRA_TRIP_BUDGET);
         if (trip == null) {
-            game.recoveryAttempts = Math.max(0, Math.min(NightjarPolicyJni.recoveryMaxAttempts(),
+            game.recoveryAttempts = Math.max(0, Math.min(NightjarPolicyJni.RECOVERY_MAX_ATTEMPTS,
                     game.getIntent().getIntExtra(EXTRA_RECOVERY_ATTEMPTS, 0)));
             game.recoveryStartedAt = Math.max(0L, game.getIntent().getLongExtra(EXTRA_RECOVERY_STARTED, 0));
             return;
@@ -575,9 +575,8 @@ final class GameRecovery {
      */
     boolean videoStarted() {
         MediaCodecDecoderRenderer videoRenderer = game.decoderRenderer;
-        return NightjarPolicyJni.recoveryVideoStarted(
-                videoRenderer != null && videoRenderer.hasReceivedVideo(),
-                game.getIntent().getBooleanExtra(EXTRA_RECOVERY_VIDEO, false));
+        return (videoRenderer != null && videoRenderer.hasReceivedVideo())
+                || game.getIntent().getBooleanExtra(EXTRA_RECOVERY_VIDEO, false);
     }
 
     /**
@@ -625,7 +624,7 @@ final class GameRecovery {
         long delay;
         final long deadlineFrom;
         if (tripResume) {
-            delay = NightjarPolicyJni.recoveryTripResumeDelayMs();
+            delay = NightjarPolicyJni.RECOVERY_TRIP_RESUME_DELAY_MS;
             deadlineFrom = now;
             retry.putExtra(Game.EXTRA_TRIP_RESUME_STARTED, now);
         } else {
@@ -643,7 +642,7 @@ final class GameRecovery {
             retry.putExtra(EXTRA_RECOVERY_ATTEMPTS, game.recoveryAttempts)
                     .putExtra(EXTRA_RECOVERY_STARTED, game.recoveryStartedAt);
         }
-        final long windowMs = NightjarPolicyJni.recoveryWindowMs();
+        final long windowMs = NightjarPolicyJni.RECOVERY_WINDOW_MS;
         final String routeHost = game.getIntent().getStringExtra(Game.EXTRA_HOST);
         final int routePort = game.getIntent().getIntExtra(Game.EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT);
 
@@ -653,7 +652,7 @@ final class GameRecovery {
         if (game.spinner != null) game.spinner.dismiss();
         game.spinner = game.streamConnection.showConnecting(tripResume ?
                 game.getString(R.string.stream_reconnecting) :
-                game.getString(R.string.stream_recovery_attempt, game.recoveryAttempts, NightjarPolicyJni.recoveryMaxAttempts()));
+                game.getString(R.string.stream_recovery_attempt, game.recoveryAttempts, NightjarPolicyJni.RECOVERY_MAX_ATTEMPTS));
         retry.putExtra(Game.EXTRA_MICROPHONE_MUTED, game.getIntent().getBooleanExtra(Game.EXTRA_MICROPHONE_MUTED, false));
         pendingRecoveryIntent = retry;
         final int generation = game.foregroundGeneration;

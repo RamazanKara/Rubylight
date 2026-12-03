@@ -95,8 +95,8 @@ pub(super) async fn prepare(
             bitrate_kbps: settings.bitrate_kbps,
         },
         audio: AudioMode::request(settings.audio_channels as usize)?,
-        // NACK and RTX, on by default; `webrtc_rtx = false` leaves recovery to keyframes.
-        rtx: h.config.read().unwrap().webrtc_rtx(),
+        // NACK and RTX are always enabled for video recovery.
+        rtx: true,
     };
     let mut rtc = sdp::rtc_config(&spec)?.build(Instant::now());
     // `bind_socket` binds a single-family unicast socket on `local`, so advertise only addresses
@@ -203,7 +203,7 @@ fn start_live(
     let audio_layout = audio_layout(settings.audio_channels as u8, answered.audio_layout)
         .map_err(Rejected::Answer)?;
     let link = butterpollo_win_io::net::routed_link(peer);
-    let (configured_kbps, paced, loss_permille, bitrate_adaptation, cursor_shape_offered) = {
+    let (configured_kbps, bitrate_adaptation, cursor_shape_offered) = {
         let effective = butterpollo_stream::stream::effective_config(h, launch);
         let config = h.config.read().unwrap();
         let active_cfg = effective.as_ref().unwrap_or(&config);
@@ -213,8 +213,6 @@ fn start_live(
             butterpollo_stream::extensions::cursor_shape_for_launch(h, active_cfg, launch);
         (
             config.manual_pacing_kbps().unwrap_or(0),
-            config.webrtc_pacing(),
-            config.webrtc_loss_permille(),
             bitrate_adaptation,
             cursor_shape_offered,
         )
@@ -222,16 +220,12 @@ fn start_live(
     bridge.set_bitrate_adaptation(bitrate_adaptation);
     bridge.set_cursor_shape_offered(cursor_shape_offered);
     let options = TransportOptions {
-        pacing: if paced {
-            Pacing::Paced {
-                configured_kbps,
-                link_bps: link.bps,
-                wireless: link.wireless,
-            }
-        } else {
-            Pacing::Off
+        pacing: Pacing::Paced {
+            configured_kbps,
+            link_bps: link.bps,
+            wireless: link.wireless,
         },
-        loss_permille,
+        loss_permille: 0,
         ..TransportOptions::default()
     };
     // Before the transport, so the client's first frame has somewhere to go.

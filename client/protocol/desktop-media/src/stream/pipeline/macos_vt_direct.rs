@@ -276,9 +276,6 @@ impl VtDirect {
                 host_latency: own.host_latency,
                 early: 0,
                 first_block_us: 0,
-                race: Default::default(),
-                bands: Vec::new(),
-                race_seq: 0,
                 visible,
             };
             shared.queue(decoded);

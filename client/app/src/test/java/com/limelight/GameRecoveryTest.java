@@ -529,7 +529,7 @@ public class GameRecoveryTest {
             @Override public boolean hasEndedSession() { return false; }
         });
         long now = SystemClock.elapsedRealtime();
-        setBudget(game, NightjarPolicyJni.recoveryMaxAttempts(), now);
+        setBudget(game, NightjarPolicyJni.RECOVERY_MAX_ATTEMPTS, now);
         ReflectionHelpers.setField(game.streamRecovery, "connectedAt", now);
         try {
             game.connectionTerminated(-1);

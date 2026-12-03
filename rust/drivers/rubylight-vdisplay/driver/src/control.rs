@@ -9,11 +9,10 @@
 
 use rubylight_vdisplay_proto::control::{
     self, AddReply, AddRequest, CAP_FENCE_RING, CAP_FRAME_RING, CAP_HARDWARE_CURSOR, CAP_HDR,
-    CAP_IN_DRIVER_ENCODE, CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest,
-    ClearHardwareCursorRequest, INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest,
-    SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest, UpdateModesRequest,
+    CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest, ClearHardwareCursorRequest,
+    INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest, SetFenceRingRequest,
+    SetFrameRingRequest, SetHardwareCursorRequest, UpdateModesRequest,
 };
-use rubylight_vdisplay_proto::encode::{EncodeCtlRequest, SetEncodeRequest};
 use rubylight_vdisplay_proto::{PROTOCOL_VERSION, modes, ring};
 use wdk_sys::{NTSTATUS, WDFREQUEST};
 
@@ -55,8 +54,7 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                     | CAP_UPDATE_MODES
                     | CAP_SCOPED_CLEAR
                     | CAP_FENCE_RING
-                    | CAP_HARDWARE_CURSOR
-                    | CAP_IN_DRIVER_ENCODE,
+                    | CAP_HARDWARE_CURSOR,
                 driver_version: driver_version(),
             };
             reply_with(request, &reply.encode());
@@ -170,22 +168,6 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                 ClearHardwareCursorRequest::decode,
             ) {
                 Ok(r) => crate::monitor::clear_hardware_cursor(owner, r.session_id, r.generation),
-                Err(st) => st,
-            };
-            request.complete(st);
-        }
-        control::IOCTL_SET_ENCODE => {
-            match read(&request, SetEncodeRequest::SIZE, SetEncodeRequest::decode) {
-                Ok(r) => match crate::encode::set_encode(owner, &r) {
-                    Ok(reply) => reply_with(request, &reply.encode()),
-                    Err(st) => request.complete(st),
-                },
-                Err(st) => request.complete(st),
-            }
-        }
-        control::IOCTL_ENCODE_CTL => {
-            let st = match read(&request, EncodeCtlRequest::SIZE, EncodeCtlRequest::decode) {
-                Ok(r) => crate::encode::encode_ctl(owner, &r),
                 Err(st) => st,
             };
             request.complete(st);

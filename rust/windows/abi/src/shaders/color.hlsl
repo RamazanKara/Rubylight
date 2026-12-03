@@ -12,10 +12,6 @@ cbuffer Config : register(b0) {
     // `toneMapPeak` is log2 of the source's peak in nits (`method_b`).
     uint toneMap; uint sdrDesktop; float toneMapPeak;
 };
-float4 vertex(uint id : SV_VertexID) : SV_Position {
-    float2 p = float2((id << 1) & 2, id & 2);
-    return float4(p * float2(2, -2) + float2(-1, 1), 0, 1);
-}
 float3 srgb_linear(float3 rgb) { return lerp(pow((rgb + 0.055) / 1.055, 2.4), rgb / 12.92, step(rgb, 0.04045)); }
 float3 gamma(float3 rgb) { return lerp(1.055 * pow(max(rgb, 0), 1.0 / 2.4) - 0.055, rgb * 12.92, step(rgb, 0.0031308)); }
 // BT.2020's 10-bit SDR OETF (transfer_characteristics = 14), not sRGB or PQ.
@@ -340,11 +336,6 @@ float3 rgb_at(float2 target, bool menu) {
     if (menu) return menu_rgb(target);
     return nonlinear(target);
 }
-// A menu pixel shader leaves every sample not taken from the panel, `at`, to
-// the closed pass that drew the plane before it.
-void menu_clip(uint2 at) {
-    if (any(at < menuOrigin) || any(at >= menuOrigin + menuSize)) discard;
-}
 float3 weights() { return colorMatrix == 2 ? float3(0.2627, 0.6780, 0.0593) : colorMatrix == 0 ? float3(0.299, 0.587, 0.114) : float3(0.2126, 0.7152, 0.0722); }
 // The luma code of a pixel, and the chroma code of filtered nonlinear RGB.
 // Shared by the graphics and compute conversions, so both write the same codes.
@@ -473,20 +464,6 @@ float3 leftChroma(float2 at, bool menu, float3 l00, float3 l10, float3 l01, floa
     return chromaCodes(((chroma_sample_at(left, menu) + chroma_sample_at(left + float2(0, 1), menu)) +
                         2 * (l00 + l01) + l10 + l11) * 0.125);
 }
-float lumaPixel(float2 p, bool menu) {
-    if (menu) menu_clip(uint2(p));
-    return lumaCode(rgb_at(p - 0.5, menu));
-}
-float2 chromaPixel(float2 p, bool menu) {
-    float2 at = floor(p) * 2;
-    if (menu) menu_clip(uint2(at));
-    return chromaCode(leftChroma(at, menu, chroma_sample_at(at, menu), chroma_sample_at(at + float2(1, 0), menu),
-                                 chroma_sample_at(at + float2(0, 1), menu), chroma_sample_at(at + float2(1, 1), menu)));
-}
-float4 luma(float4 p : SV_Position) : SV_Target { return float4(lumaPixel(p.xy, false), 0, 0, 1); }
-float4 chroma(float4 p : SV_Position) : SV_Target { return float4(chromaPixel(p.xy, false), 0, 1); }
-float4 menu_luma(float4 p : SV_Position) : SV_Target { return float4(lumaPixel(p.xy, true), 0, 0, 1); }
-float4 menu_chroma(float4 p : SV_Position) : SV_Target { return float4(chromaPixel(p.xy, true), 0, 1); }
 // The same conversion on a compute queue, which keeps running while a game
 // fills the graphics queue. The two views address the luma and chroma planes.
 RWTexture2D<float> lumaPlane : register(u0);
@@ -576,44 +553,6 @@ float2 packedDetail(float2 value, float2 base) {
     float center = tenBit != 0 ? 512 : 128;
     return clamp(floor((round(value * unit) - round(base * unit)) * 0.5 + center + 0.5), 0, maximum) / unit;
 }
-float packedY(uint2 at, bool menu) {
-    uint2 size = packedSize();
-    if (at.y < size.y) {
-        if (menu) menu_clip(at);
-        return lumaCode(packedRgb(at, menu));
-    }
-    uint plane = at.x >= size.x / 2 ? 1 : 0;
-    uint2 pixel = uint2((at.x % (size.x / 2)) * 2 + 1, at.y - size.y);
-    if (menu) menu_clip(pixel);
-    float2 uv = chromaCode(packedRgb(pixel, menu));
-    if (padding == 2) uv = packedDetail(uv, chromaCode(packedRgb(pixel & ~uint2(1, 1), menu)));
-    return plane == 0 ? uv.x : uv.y;
-}
-// Version 2's two halves of the chroma plane: anchors, then the lower
-// left's half-differences. The entries keep the version test and its early
-// return, which fxc compiles to `ret` there but not in an inlined function.
-float2 packedUv2(float2 p, bool menu) {
-    uint2 size = packedSize();
-    uint2 at = uint2(uint(p.x) * 2, (uint(p.y) % (size.y / 2)) * 2);
-    if (menu) menu_clip(at);
-    float2 base = chromaCode(packedRgb(at, menu));
-    return uint(p.y) < size.y / 2 ? base : packedDetail(chromaCode(packedRgb(at + uint2(0, 1), menu)), base);
-}
-float2 packedUv1(float2 p, bool menu) {
-    uint2 at = uint2(uint(p.x) * 2, uint(p.y));
-    if (menu) menu_clip(at);
-    return chromaCode(packedRgb(at, menu));
-}
-float4 chroma_pack_y(float4 p : SV_Position) : SV_Target { return float4(packedY(uint2(p.xy), false), 0, 0, 1); }
-float4 chroma_pack_uv(float4 p : SV_Position) : SV_Target {
-    if (padding == 2) return float4(packedUv2(p.xy, false), 0, 1);
-    return float4(packedUv1(p.xy, false), 0, 1);
-}
-float4 menu_chroma_pack_y(float4 p : SV_Position) : SV_Target { return float4(packedY(uint2(p.xy), true), 0, 0, 1); }
-float4 menu_chroma_pack_uv(float4 p : SV_Position) : SV_Target {
-    if (padding == 2) return float4(packedUv2(p.xy, true), 0, 1);
-    return float4(packedUv1(p.xy, true), 0, 1);
-}
 // Version 2: one thread owns one complete 2x2 block, `id` in blocks, and
 // reuses the anchor for all three enhancement samples.
 void packedBlock(uint2 id, uint2 size, bool menu) {
@@ -694,42 +633,6 @@ float2 pyroBlock(float3 l00, float3 l10, float3 l01, float3 l11) {
     // In light for HDR, as `leftChroma`.
     return pyroChroma(chromaCodes((l00 + l10 + l01 + l11) * 0.25));
 }
-float pyroLumaPixel(float2 p, bool menu) {
-    if (menu) menu_clip(uint2(p));
-    return pyroLuma(rgb_at(p - 0.5, menu));
-}
-float2 pyro_chroma(float2 p, bool menu) {
-    if (padding != 0) {
-        if (menu) menu_clip(uint2(p));
-        return pyroChroma(rgb_at(p - 0.5, menu));
-    }
-    float2 at = floor(p)*2;
-    if (menu) menu_clip(uint2(at));
-    return pyroBlock(chroma_sample_at(at, menu), chroma_sample_at(at+float2(1,0), menu), chroma_sample_at(at+float2(0,1), menu), chroma_sample_at(at+float2(1,1), menu));
-}
-float4 pyro_y(float4 p : SV_Position) : SV_Target { return float4(pyroLumaPixel(p.xy, false),0,0,1); }
-float4 pyro_u(float4 p : SV_Position) : SV_Target { return float4(pyro_chroma(p.xy, false).x,0,0,1); }
-float4 pyro_v(float4 p : SV_Position) : SV_Target { return float4(pyro_chroma(p.xy, false).y,0,0,1); }
-float4 menu_pyro_y(float4 p : SV_Position) : SV_Target { return float4(pyroLumaPixel(p.xy, true),0,0,1); }
-float4 menu_pyro_u(float4 p : SV_Position) : SV_Target { return float4(pyro_chroma(p.xy, true).x,0,0,1); }
-float4 menu_pyro_v(float4 p : SV_Position) : SV_Target { return float4(pyro_chroma(p.xy, true).y,0,0,1); }
-struct Pyro444 {
-    float y : SV_Target0;
-    float u : SV_Target1;
-    float v : SV_Target2;
-};
-Pyro444 pyro444Pixel(float2 p, bool menu) {
-    if (menu) menu_clip(uint2(p));
-    float3 rgb = rgb_at(p - 0.5, menu);
-    float2 uv = pyroChroma(rgb);
-    Pyro444 result;
-    result.y = pyroLuma(rgb);
-    result.u = uv.x;
-    result.v = uv.y;
-    return result;
-}
-Pyro444 pyro_444(float4 p : SV_Position) { return pyro444Pixel(p.xy, false); }
-Pyro444 menu_pyro_444(float4 p : SV_Position) { return pyro444Pixel(p.xy, true); }
 // PyroWave's three planes on the compute queue, in one pass over 2x2 blocks,
 // beside a game that fills the graphics queue.
 RWTexture2D<float> pyroY : register(u2);
@@ -784,26 +687,10 @@ uint3 yuv444Codes(float3 rgb) {
     // or code * 64 / 65535 for ten bits. A UINT view takes the integer.
     return uint3(round(float3(lumaCode(rgb), chromaCode(rgb)) * (tenBit != 0 ? 65535.0 : 255.0)));
 }
-uint4 yuv444Ayuv(float2 p, bool menu) {
-    if (menu) menu_clip(uint2(p));
-    uint3 c = yuv444Codes(rgb_at(p - 0.5, menu));
-    return uint4(c.z, c.y, c.x, 0);
-}
-uint yuv444Plane(float2 p, bool menu) {
-    uint plane = min(uint(p.y) / targetSize.y, 2u);
-    float2 at = float2(p.x, p.y - plane * targetSize.y);
-    if (menu) menu_clip(uint2(at));
-    uint3 c = yuv444Codes(rgb_at(at - 0.5, menu));
-    return plane == 0 ? c.x : plane == 1 ? c.y : c.z;
-}
-uint4 yuv444_ayuv(float4 p : SV_Position) : SV_Target { return yuv444Ayuv(p.xy, false); }
-uint4 menu_yuv444_ayuv(float4 p : SV_Position) : SV_Target { return yuv444Ayuv(p.xy, true); }
-uint yuv444_planes(float4 p : SV_Position) : SV_Target { return yuv444Plane(p.xy, false); }
-uint menu_yuv444_planes(float4 p : SV_Position) : SV_Target { return yuv444Plane(p.xy, true); }
-// 8-bit native 4:4:4 on the D3D12 compute queue (Rubylight #150): writes a
-// DXGI_FORMAT_AYUV target through an R8G8B8A8_UINT UAV (V, U, Y, 0) with the
-// same codes as `yuv444_ayuv`. Reuses u0 (never bound beside `lumaPlane`),
-// keeping every non-root UAV inside feature level 11_0's u0-u7.
+// 8-bit native 4:4:4 (Rubylight #150): writes a
+// DXGI_FORMAT_AYUV target through an R8G8B8A8_UINT UAV (V, U, Y, 0).
+// Reuses u0 (never bound beside `lumaPlane`), keeping every non-root UAV
+// inside feature level 11_0's u0-u7.
 RWTexture2D<uint4> ayuvPlane : register(u0);
 uint4 yuv444AyuvPixel(uint2 at, bool menu) {
     uint3 c = yuv444Codes(rgb_at(float2(at), menu));
@@ -1316,25 +1203,4 @@ void frame_warp_bits_cs(uint3 id : SV_DispatchThreadID) {
         if (x < fwGrid.x && frameWarp[fwScoresAt + id.y * fwGrid.x + x] >= fwThreshold) word |= 1u << bit;
     }
     frameWarp[fwBitsAt + id.y * fwStride + id.x] = word;
-}
-// AMF's HLG input (`amf::vpe`, `hlg_prepass` in butterpollo_core::amf_vpe):
-// scene-linear BT.2020 light for a 1000-nit display, the inverse reference
-// OOTF at system gamma 1.2 that `hlg` applies before its OETF; AMF's video
-// converter applies the OETF, scaling and the YUV conversion. After
-// Foundation Sunshine's prepare_hlg_scene_cs
-// (src_assets/windows/assets/shaders/directx/prepare_hlg_scene_cs.hlsl,
-// AlkaidLab/foundation-sunshine PR #1216, commit 1add1ed), Copyright (c)
-// Foundation Sunshine authors, GPL-3.0. u2, shared with the PyroWave planes,
-// which hlg_scene_cs never binds: the D3D11 device runs at feature level 11_0,
-// whose compute shaders have u0-u7 only (u9 failed CreateComputeShader).
-RWTexture2D<float4> hlgScene : register(u2);
-[numthreads(16, 16, 1)]
-void hlg_scene_cs(uint3 id : SV_DispatchThreadID) {
-    if (any(id.xy >= sourceSize)) return;
-    float3 rgb = source.Load(int3(id.xy, 0)).rgb;
-    float3 light = pixel == 2 ? depq(rgb) * 125.0 : gamut2020(rgb);
-    float3 display = max(light, 0) * (80.0 / 1000.0);
-    float y = dot(display, float3(0.2627, 0.6780, 0.0593));
-    float3 scene = y > 0 ? display * pow(max(y, 1e-6), (1.0 - 1.2) / 1.2) : 0;
-    hlgScene[id.xy] = float4(scene, 1);
 }

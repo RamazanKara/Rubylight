@@ -165,21 +165,21 @@ public class SettingsHideTest {
     public void searchFindsADebugSettingAndALinkStillOpensDebug() {
         try (ActivityController<StreamSettings> controller = start()) {
             StreamSettings screen = controller.get();
-            StreamSettings.SettingsFragment results = search(screen, "decode time");
-            assertNotNull("found with the switch off", resultGroup(results, "checkbox_enable_post_stream_toast"));
-            result(results, "checkbox_enable_post_stream_toast").getOnPreferenceClickListener().onPreferenceClick(result(results, "checkbox_enable_post_stream_toast"));
+            StreamSettings.SettingsFragment results = search(screen, "Gyro");
+            assertNotNull("found with the switch off", resultGroup(results, "checkbox_show_gyro_diagnostics"));
+            result(results, "checkbox_show_gyro_diagnostics").getOnPreferenceClickListener().onPreferenceClick(result(results, "checkbox_show_gyro_diagnostics"));
             settle(screen);
             StreamSettings.SettingsFragment debug = (StreamSettings.SettingsFragment) shown(screen);
-            assertTrue("the result opens Debug", visible(debug).contains("checkbox_enable_post_stream_toast"));
+            assertTrue("the result opens Debug", visible(debug).contains("checkbox_show_gyro_diagnostics"));
             assertTrue("listed while it shows", screen.debugListed());
         }
-        Intent link = StreamSettings.intent(context(), null, "checkbox_enable_post_stream_toast");
+        Intent link = StreamSettings.intent(context(), null, "checkbox_show_gyro_diagnostics");
         ActivityController<StreamSettings> built = Robolectric.buildActivity(StreamSettings.class, link);
         built.get().devices = devices;
         built.get().savedPcReader = task -> { };
         try (ActivityController<StreamSettings> controller = built.setup()) {
             settle(controller.get());
-            assertTrue("a link into Debug opens it", visible((StreamSettings.SettingsFragment) shown(controller.get())).contains("checkbox_enable_post_stream_toast"));
+            assertTrue("a link into Debug opens it", visible((StreamSettings.SettingsFragment) shown(controller.get())).contains("checkbox_show_gyro_diagnostics"));
         }
     }
 
@@ -253,10 +253,6 @@ public class SettingsHideTest {
             new Row("performance_overlay_position", "streaming", NOTHING, (e, d) -> OverlayChoice.save(e, 1),
                     set("performance_overlay_position", "bottom_right")),
             new Row("list_resolution_screen2", "streaming", NOTHING, on("checkbox_dual_screen"), set("list_resolution_screen2", "1280x720")),
-            new Row("checkbox_covering_decoder_size", "streaming", NOTHING, set(com.limelight.ui.StreamOrientation.PREF, "rotate"),
-                    on("checkbox_covering_decoder_size")),
-            new Row("checkbox_tv_display_compatibility", "advanced", true, NOTHING, (e, d) -> d.television = true,
-                    on("checkbox_tv_display_compatibility")),
             new Row("game_info_igdb_client_secret", "advanced", NOTHING,
                     (e, d) -> gameInfoKeys().edit().putString(com.limelight.console.GameInfo.KEY_IGDB_ID, "id").commit(),
                     (e, d) -> gameInfoKeys().edit().putString(com.limelight.console.GameInfo.KEY_IGDB_SECRET, "secret").commit()));

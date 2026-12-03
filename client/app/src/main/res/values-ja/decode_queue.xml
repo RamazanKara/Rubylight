@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="title_decode_queue_frames">デコーダーキュー上限</string>
-    <string name="summary_decode_queue_frames">デコードが追いつかない時にフレーム破棄する前の最大バッファ数です。低い値は低速機器での遅延蓄積を防ぎます（直接ハードウェアデコーダーでは無視されます）。</string>
-    <string name="decode_queue_frames_3">3 フレーム</string>
-    <string name="decode_queue_frames_5">5 フレーム</string>
-    <string name="decode_queue_frames_8">8 フレーム</string>
-    <string name="decode_queue_frames_15">15 フレーム</string>
-</resources>

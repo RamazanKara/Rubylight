@@ -80,7 +80,6 @@ fn refusing(refuse: bool) -> RefusingThread {
         refuse,
         Polling {
             every: POLL,
-            fast: false,
             backoff: [
                 Duration::from_millis(80),
                 Duration::from_millis(160),
@@ -140,7 +139,6 @@ const DUALSENSE_ARRIVAL: Event = Event::Arrival {
 fn a_driver_that_refuses_the_handle_is_closed_and_opened_again_with_its_arrivals() {
     let poll = Polling {
         every: POLL,
-        fast: false,
         backoff: [
             Duration::from_millis(120),
             Duration::from_millis(240),
@@ -199,7 +197,6 @@ fn a_driver_that_refuses_the_handle_is_closed_and_opened_again_with_its_arrivals
 fn a_driver_that_keeps_refusing_the_handle_backs_off_and_is_named() {
     let poll = Polling {
         every: POLL,
-        fast: false,
         backoff: [
             Duration::from_millis(30),
             Duration::from_millis(60),
@@ -287,7 +284,6 @@ fn pads_the_driver_refused_open_again_without_input_with_every_arrival() {
 fn a_driver_that_refuses_every_reopen_is_left_alone_until_the_next_stream() {
     let poll = Polling {
         every: POLL,
-        fast: false,
         backoff: [
             Duration::from_millis(20),
             Duration::from_millis(30),
@@ -356,7 +352,6 @@ fn a_driver_that_refuses_every_reopen_is_left_alone_until_the_next_stream() {
 fn fresh_arrival_after_afk_disconnect_resets_slow_retry_backoff_immediately() {
     let poll = Polling {
         every: POLL,
-        fast: false,
         backoff: [
             Duration::from_millis(15),
             Duration::from_millis(20),
@@ -421,7 +416,6 @@ fn fresh_arrival_after_afk_disconnect_resets_slow_retry_backoff_immediately() {
 fn a_driver_that_will_not_open_after_a_refusal_is_tried_every_retry_without_stopping() {
     let poll = Polling {
         every: POLL,
-        fast: false,
         backoff: [
             Duration::from_millis(10),
             Duration::from_millis(15),
@@ -483,7 +477,6 @@ fn a_driver_that_will_not_open_after_a_refusal_is_tried_every_retry_without_stop
 fn refusals_back_off_then_stop_unless_pads_work_a_minute_in_between() {
     let poll = Polling {
         every: POLL,
-        fast: false,
         backoff: BACKOFF,
         reopen: REOPEN,
     };

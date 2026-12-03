@@ -227,24 +227,10 @@ impl Control {
         if !enabled {
             return Self::default();
         }
-        let ceiling = stream
-            .bitrate_kbps
-            .min(if maximum_kbps > 0 {
-                maximum_kbps
-            } else {
-                u32::MAX
-            })
-            .max(1);
-        let floor = if stream.codec == 3 {
-            let lowest = crate::link_rate::pyrowave_floor_kbps(stream);
-            if lowest >= ceiling {
-                (ceiling / 2).max(1)
-            } else {
-                lowest
-            }
-        } else {
-            FLOOR_KBPS.min(ceiling)
-        };
+        let bounds =
+            crate::adaptive_bitrate::BitrateBounds::for_stream(stream, maximum_kbps, false);
+        let ceiling = bounds.ceiling_kbps.max(1);
+        let floor = bounds.floor_kbps.max(1).min(ceiling);
         let budget = crate::adaptive_bitrate::WireBudget::of(stream);
         let period = crate::reconfigure::Mode::of(stream).period();
         let (min, max) = Self::bounds(&budget, floor, ceiling, 20, period);

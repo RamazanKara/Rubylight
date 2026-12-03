@@ -255,7 +255,7 @@ fn moonlight_qt_options_change_one_streams_settings_as_moonlight_qt_does() {
     assert_eq!(settings.packet_size, 8192, "the run's jumbo packet size");
     assert!(settings.hdr && !settings.vsync && settings.overlay);
     assert_eq!(settings.frame_pacing, FramePacing::Smoothness);
-    assert!(settings.experimental_packed_444 && settings.prefer_yuv444);
+    assert!(settings.prefer_yuv444);
     assert_eq!(settings.mouse_mode, MouseMode::Absolute);
     assert!(settings.capture_system_keys && !settings.system_keys_fullscreen_only);
     // A pacing already chosen that waits for the refresh stays; off is the lowest latency.

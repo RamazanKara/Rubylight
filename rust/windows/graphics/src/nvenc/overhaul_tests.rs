@@ -531,7 +531,7 @@ fn rate_control_hardens_ull_vbv_multipass_budget_and_in_place_reconfigure() -> R
     (uhd.width, uhd.height, uhd.fps) = (3840, 2160, 120);
     for api in ALL_APIS {
         reset_driver();
-        let mut over = open_session(&uhd, api, "nvenc_twopass = quarter_res\n", None)?;
+        let mut over = open_session(&uhd, api, "", None)?;
         let (init, cfg) = with_state(|d| d.initialized.unwrap());
         let rc = cfg.rcParams;
         assert_eq!(init.tuningInfo, rate_control::ULTRA_LOW_LATENCY_TUNING);
@@ -558,13 +558,6 @@ fn rate_control_hardens_ull_vbv_multipass_budget_and_in_place_reconfigure() -> R
         });
         assert_eq!(over.poll()?.len(), 1);
         drop(over);
-
-        reset_driver();
-        let cfg_str = "nvenc_twopass = quarter_res\nnvenc_frame_budget_guard = false\n";
-        let kept = open_session(&uhd, api, cfg_str, None)?;
-        let mp = with_state(|d| d.initialized.unwrap().1.rcParams.multiPass);
-        assert_eq!(mp, _NV_ENC_MULTI_PASS_NV_ENC_TWO_PASS_QUARTER_RESOLUTION);
-        drop(kept);
     }
     let mut cfg = NV_ENC_CONFIG {
         frameIntervalP: 1,
@@ -585,30 +578,25 @@ fn rate_control_hardens_ull_vbv_multipass_budget_and_in_place_reconfigure() -> R
 #[test]
 fn spatial_aq_strength_and_sdk_13_temporal_aq_are_strictly_gated() -> Result<()> {
     let stream = Negotiated::default();
-    let (v13, on_cfg) = (
-        ApiVersion(13, 0),
-        "nvenc_spatial_aq = true\nnvenc_temporal_aq = true\n",
-    );
+    let v13 = ApiVersion(13, 0);
     reset_driver();
     with_state(|d| d.preset_aq_strength = 7);
-    let on = open_session(&stream, v13, on_cfg, None)?;
+    let on = open_session(&stream, v13, "", None)?;
     let (_, cfg) = with_state(|d| d.initialized.unwrap());
     let rc = cfg.rcParams;
     assert_eq!((rc.enableAQ(), rc.aqStrength()), (1, 7));
     assert_eq!((rc.enableLookahead(), cfg.frameIntervalP), (0, 1));
-    assert_eq!(rc.enableTemporalAQ(), 1);
+    assert_eq!(rc.enableTemporalAQ(), 0);
     drop(on);
 
-    reset_driver();
-    with_state(|d| (d.preset_aq_strength, d.no_temporal_aq) = (7, true));
-    let off_cfg = "nvenc_spatial_aq = false\nnvenc_temporal_aq = true\n";
-    let off = open_session(&stream, v13, off_cfg, None)?;
-    let rc = with_state(|d| d.initialized.unwrap().1.rcParams);
-    assert_eq!(
-        (rc.enableAQ(), rc.aqStrength(), rc.enableTemporalAQ()),
-        (0, 0, 0)
-    );
-    drop(off);
+    assert_eq!(rate_control::spatial_aq_strength(false, 7), 0);
+    assert_eq!(rate_control::spatial_aq_strength(true, 99), 15);
+    assert!(butterpollo_media_policy::nvenc::temporal_aq_allowed(
+        true, true, 0, 1
+    ));
+    assert!(!butterpollo_media_policy::nvenc::temporal_aq_allowed(
+        true, false, 0, 1
+    ));
     Ok(())
 }
 
@@ -626,7 +614,7 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
     for api in ALL_APIS {
         reset_driver();
         with_state(|d| d.engines = 2);
-        let s = open_session(&h264, api, "nvenc_split_encode = forced\n", None)?;
+        let s = open_session(&h264, api, "stream_preset = lowest_latency\n", None)?;
         let (init, cfg) = with_state(|d| d.initialized.unwrap());
         assert_eq!(init.splitEncodeMode(), 0);
         // SAFETY: H.264 union member is active and plain data.
@@ -637,17 +625,6 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
         );
         assert_eq!(c.intraRefreshPeriod, recovery_tuning::INTRA_REFRESH_PERIOD);
         assert_eq!(c.intraRefreshCnt, recovery_tuning::INTRA_REFRESH_COUNT);
-        drop(s);
-
-        reset_driver();
-        with_state(|d| d.engines = 2);
-        let wp = "nvenc_weighted_prediction = true\nnvenc_split_encode = forced\n";
-        let s = open_session(&hevc, api, wp, None)?;
-        let init = with_state(|d| d.initialized.unwrap().0);
-        assert_eq!(
-            (init.enableWeightedPrediction(), init.splitEncodeMode()),
-            (1, 0)
-        );
         drop(s);
     }
     let mut bad = NV_ENC_INITIALIZE_PARAMS::default();
@@ -662,7 +639,15 @@ fn recovery_tuning_enforces_split_exclusions_dpb_rfi_and_intra_refresh() -> Resu
     assert!(recovery_tuning::verify_split_invariants(ApiVersion(12, 1), 1, &bad).is_err());
 
     reset_driver();
-    let sliced = open_session(&h264, ApiVersion(13, 0), "video_slice_delivery = 2\n", None)?;
+    let h264_uhd = Negotiated {
+        codec: 0,
+        width: 3840,
+        height: 2160,
+        intra_refresh: true,
+        references: 1,
+        ..Default::default()
+    };
+    let sliced = open_session(&h264_uhd, ApiVersion(13, 0), "", None)?;
     assert!(sliced.subframe);
     // SAFETY: H.264 union member is active.
     let ir = unsafe { with_state(|d| d.initialized.unwrap().1.encodeCodecConfig.h264Config) };

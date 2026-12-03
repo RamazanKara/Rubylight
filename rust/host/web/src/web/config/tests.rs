@@ -315,12 +315,10 @@ fn only_a_save_with_a_restart_bound_setting_asks_for_a_restart() {
             .as_bool()
             .unwrap()
     };
-    assert!(!restart(json!({"packed_444": false})));
-    // Under its earlier name too.
-    assert!(!restart(json!({"experimental_packed_444": false})));
+    assert!(!restart(json!({"phase_lock": false})));
     // HEVC support changes the codecs only the startup probe advertises.
     assert!(restart(json!({"hevc_mode": "1"})));
-    assert!(restart(json!({"packed_444": false, "av1_mode": "1"})));
+    assert!(restart(json!({"phase_lock": false, "av1_mode": "1"})));
     assert!(restart(json!({"sunshine_name": "Renamed host"})));
     // Read where they are used: the updater's next check, the console's language.
     assert!(!restart(json!({"updates": "install"})));
@@ -340,28 +338,19 @@ fn restart_keys_are_current_names_listed_once() {
     }
 }
 
-/// The console's save reaches the offered packed modes: turning full
-/// chroma off withdraws them before the save answers.
+/// The console's save reaches the offered packed modes: turning HEVC off
+/// withdraws its packed modes before the save answers.
 #[test]
-fn saving_full_chroma_off_withdraws_its_modes_at_once() {
+fn saving_hevc_off_withdraws_its_packed_modes_at_once() {
     use std::sync::atomic::Ordering;
     let fixture = Fixture::new();
     let host = &fixture.host;
-    host.config
-        .write()
-        .unwrap()
-        .values
-        .insert("packed_444".into(), "true".into());
     host.packed_modes
         .store(rubylight_protocol::packed444::ALL_MODES, Ordering::Release);
-    handle(
-        host,
-        "PATCH",
-        "/api/config",
-        &json!({"experimental_packed_444": false}),
-    )
-    .unwrap();
-    assert_eq!(host.packed_modes.load(Ordering::Acquire), 0);
+    handle(host, "PATCH", "/api/config", &json!({"hevc_mode": "1"})).unwrap();
+    let av1_only = rubylight_protocol::packed444::mode_bit(2, false)
+        | rubylight_protocol::packed444::mode_bit(2, true);
+    assert_eq!(host.packed_modes.load(Ordering::Acquire), av1_only);
 }
 
 #[test]
@@ -484,21 +473,21 @@ fn the_stream_preset_round_trips_without_saving_the_values_it_fills() {
     assert_eq!(shown["stream_preset"], "reference");
     // The preset's values are not written to the file, so changing the
     // preset later changes them; only the name is saved.
-    assert!(shown.get("amd_max_frame_size").is_none());
+    assert!(shown.get("amd_quality").is_none());
     let saved = Config::load(&host.config_path).unwrap();
     assert_eq!(saved.get("stream_preset", ""), "reference");
-    assert!(!saved.values.contains_key("amd_max_frame_size"));
+    assert!(!saved.values.contains_key("amd_quality"));
     // A manual value saves next to it and stays after the preset changes.
     handle(
         host,
         "PATCH",
         "/api/config",
-        &json!({"amd_max_frame_size": "2", "stream_preset": "lowest_latency"}),
+        &json!({"amd_quality": "quality", "stream_preset": "lowest_latency"}),
     )
     .unwrap();
     let saved = Config::load(&host.config_path).unwrap();
     assert_eq!(saved.get("stream_preset", ""), "lowest_latency");
-    assert_eq!(saved.get("amd_max_frame_size", ""), "2");
+    assert_eq!(saved.get("amd_quality", ""), "quality");
     // An unknown name is refused and the saved one stays.
     assert!(
         handle(
@@ -521,7 +510,7 @@ fn the_stream_preset_round_trips_without_saving_the_values_it_fills() {
     .unwrap();
     let saved = Config::load(&host.config_path).unwrap();
     assert!(!saved.values.contains_key("stream_preset"));
-    assert_eq!(saved.get("amd_max_frame_size", ""), "2");
+    assert_eq!(saved.get("amd_quality", ""), "quality");
 }
 
 #[test]
@@ -529,7 +518,7 @@ fn the_console_gets_settings_saved_under_an_earlier_name_under_the_current_one()
     let fixture = Fixture::new();
     std::fs::write(
         &fixture.host.config_path,
-        "rtss_path = D:\\RTSS\nnvenc_force_split_encode = forced\nrtx_hdr_peak_brightness = 1200\nfuture_setting_extra = kept\n",
+        "rtss_path = D:\\RTSS\nframe_limiter_auto_virtual_framegen = vrr\nrtx_hdr_peak_brightness = 1200\nfuture_setting_extra = kept\n",
     )
     .unwrap();
     let host = Host::load(
@@ -541,12 +530,12 @@ fn the_console_gets_settings_saved_under_an_earlier_name_under_the_current_one()
     let shown = handle(&host, "GET", "/api/config", &Value::Null).unwrap();
     assert_eq!(shown["hdr_peak_brightness"], 1200);
     assert_eq!(shown["rtss_install_path"], "D:\\RTSS");
-    assert_eq!(shown["nvenc_split_encode"], "forced");
+    assert_eq!(shown["virtual_display_refresh"], "vrr");
     assert_eq!(shown["future_setting_extra"], "kept");
     for old in [
         "rtx_hdr_peak_brightness",
         "rtss_path",
-        "nvenc_force_split_encode",
+        "frame_limiter_auto_virtual_framegen",
     ] {
         assert!(shown.get(old).is_none(), "{old}");
     }
@@ -554,28 +543,34 @@ fn the_console_gets_settings_saved_under_an_earlier_name_under_the_current_one()
     // current names, so changing the setting in the console changes it,
     // and a later reset cannot bring back the earlier value.
     let saved = std::fs::read_to_string(&host.config_path).unwrap();
-    assert!(saved.contains("nvenc_force_split_encode"), "{saved}");
+    assert!(
+        saved.contains("frame_limiter_auto_virtual_framegen"),
+        "{saved}"
+    );
     handle(
         &host,
         "PATCH",
         "/api/config",
-        &json!({"nvenc_split_encode": "disabled"}),
+        &json!({"virtual_display_refresh": "disabled"}),
     )
     .unwrap();
     let saved = std::fs::read_to_string(&host.config_path).unwrap();
-    assert!(!saved.contains("nvenc_force_split_encode"), "{saved}");
+    assert!(
+        !saved.contains("frame_limiter_auto_virtual_framegen"),
+        "{saved}"
+    );
     let reloaded = Config::load(&host.config_path).unwrap();
-    assert_eq!(reloaded.get("nvenc_split_encode", ""), "disabled");
+    assert_eq!(reloaded.get("virtual_display_refresh", ""), "disabled");
     assert_eq!(reloaded.integer("hdr_peak_brightness", 0), 1200);
     handle(
         &host,
         "PATCH",
         "/api/config",
-        &json!({"nvenc_split_encode": null}),
+        &json!({"virtual_display_refresh": null}),
     )
     .unwrap();
     let reset = Config::load(&host.config_path).unwrap();
-    assert!(!reset.values.contains_key("nvenc_split_encode"));
+    assert!(!reset.values.contains_key("virtual_display_refresh"));
 }
 
 #[test]
@@ -608,7 +603,7 @@ fn the_permanent_virtual_display_settings_are_dropped_without_a_warning() {
         &host,
         "PATCH",
         "/api/config",
-        &json!({"dd_virtual_display_permanent_count": 3, "nvenc_split_encode": "disabled"}),
+        &json!({"dd_virtual_display_permanent_count": 3, "nvenc_preset": 4}),
     )
     .unwrap();
     let saved = std::fs::read_to_string(&host.config_path).unwrap();
@@ -616,7 +611,7 @@ fn the_permanent_virtual_display_settings_are_dropped_without_a_warning() {
         assert!(!saved.contains(key), "{saved}");
     }
     assert!(saved.contains("future_setting_extra = kept"), "{saved}");
-    assert!(saved.contains("nvenc_split_encode = disabled"), "{saved}");
+    assert!(saved.contains("nvenc_preset = 4"), "{saved}");
 }
 
 #[test]

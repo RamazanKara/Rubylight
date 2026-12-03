@@ -98,10 +98,10 @@ final class HomeChrome {
         probe = GlassProbe.start(activity, tier, this::stepDown);
     }
 
-    /** The probe failed: run the lower tier now, and if that one is live too, probe it in turn. */
+    /** The probe failed: run the lower tier now. */
     private void stepDown(GlassTier lower) {
         host.setTier(lower);
-        probe = GlassProbe.continueAt(activity, lower, this::stepDown);
+        probe = null;
     }
 
     /**

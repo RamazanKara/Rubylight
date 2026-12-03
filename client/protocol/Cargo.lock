@@ -1415,7 +1415,7 @@ dependencies = [
  "if-addrs",
  "mio",
  "socket-pktinfo",
- "socket2 0.6.5",
+ "socket2",
 ]
 
 [[package]]
@@ -1527,7 +1527,7 @@ dependencies = [
  "rusty_enet",
  "serde",
  "serde_json",
- "socket2 0.5.10",
+ "socket2",
  "webpki-roots",
  "windows-sys 0.61.2",
  "zbus",
@@ -2285,7 +2285,7 @@ name = "rubylight-traverse"
 version = "0.1.0"
 dependencies = [
  "ring",
- "socket2 0.6.5",
+ "socket2",
 ]
 
 [[package]]
@@ -2586,18 +2586,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "612942246d0cc239cfd83af1dfd39be47f649208a3524e5e9da651910128e0ac"
 dependencies = [
  "libc",
- "socket2 0.6.5",
+ "socket2",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "socket2"
-version = "0.5.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e22376abed350d73dd1cd119b57ffccad95b4e585a7cda43e286245ce23c0678"
-dependencies = [
- "libc",
- "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2821,7 +2811,7 @@ dependencies = [
  "mio",
  "pin-project-lite",
  "signal-hook-registry",
- "socket2 0.6.5",
+ "socket2",
  "tokio-macros",
  "tracing",
  "windows-sys 0.61.2",

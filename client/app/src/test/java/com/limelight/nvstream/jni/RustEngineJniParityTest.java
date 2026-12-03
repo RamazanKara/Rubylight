@@ -277,7 +277,6 @@ public class RustEngineJniParityTest {
                 "com/limelight/console/HomeModel",
                 "com/limelight/console/GameDetailModel",
                 "com/limelight/pin/PinHasher",
-                "com/limelight/pin/PinThrottle",
                 "com/limelight/pin/PinStore",
                 "com/limelight/pin/PinGate",
                 "com/limelight/binding/audio/EchoCanceller",
@@ -359,28 +358,20 @@ public class RustEngineJniParityTest {
         assertEquals(javaNames, rustNames);
     }
 
-    @Test public void moonBridgePassesRustBridgeItsArgumentsInTheDeclaredOrder() throws IOException {
+    @Test public void moonBridgePassesNightjarJniItsArgumentsInTheDeclaredOrder() throws IOException {
         // The same swap that the types cannot catch, one call up: MoonBridge.startConnection hands
-        // its parameters to RustBridge.startConnection, which forwards them to NightjarJni.startConnection.
+        // its parameters directly to NightjarJni.startConnection.
         String nightjarJni = new String(Files.readAllBytes(new File(
                 "src/main/java/com/limelight/nvstream/jni/NightjarJni.java").toPath()), StandardCharsets.UTF_8);
-        String rustBridge = new String(Files.readAllBytes(new File(
-                "src/main/java/com/limelight/nvstream/jni/RustBridge.java").toPath()), StandardCharsets.UTF_8);
         String moonBridge = new String(Files.readAllBytes(new File(
                 "src/main/java/com/limelight/nvstream/jni/MoonBridge.java").toPath()), StandardCharsets.UTF_8);
         Matcher jniDecl = Pattern.compile("public static native int startConnection\\((.*?)\\);", Pattern.DOTALL)
                 .matcher(nightjarJni);
-        Matcher rustDecl = Pattern.compile("static int startConnection\\((.*?)\\)", Pattern.DOTALL)
-                .matcher(rustBridge);
-        Matcher rustCall = Pattern.compile("NightjarJni\\.startConnection\\((.*?)\\);", Pattern.DOTALL)
-                .matcher(rustBridge);
-        Matcher moonCall = Pattern.compile("RustBridge\\.startConnection\\((.*?)\\);", Pattern.DOTALL)
+        Matcher moonCall = Pattern.compile("NightjarJni\\.startConnection\\((.*?)\\);", Pattern.DOTALL)
                 .matcher(moonBridge);
         assertTrue(jniDecl.find());
-        assertTrue(rustDecl.find());
-        assertTrue(rustCall.find());
         assertTrue(moonCall.find());
-        // Passed under another name than RustBridge declares it.
+        // Passed under another name than NightjarJni declares it.
         Map<String, String> passedAs = new TreeMap<>();
         passedAs.put("packed444Requested", "packed444");
         passedAs.put("packedModes", "packed444Modes");
@@ -398,23 +389,12 @@ public class RustEngineJniParityTest {
             String[] words = parameter.trim().split("\\s+");
             jniDeclared.add(words[words.length - 1]);
         }
-        List<String> rustDeclared = new ArrayList<>();
-        for (String parameter : splitParameters(rustDecl.group(1))) {
-            String[] words = parameter.trim().split("\\s+");
-            rustDeclared.add(words[words.length - 1]);
-        }
-        List<String> rustPassed = new ArrayList<>();
-        for (String argument : splitParameters(rustCall.group(1))) {
-            rustPassed.add(argument.trim());
-        }
         List<String> moonPassed = new ArrayList<>();
         for (String argument : splitParameters(moonCall.group(1))) {
             String name = argument.trim();
             moonPassed.add(passedAs.containsKey(name) ? passedAs.get(name) : name);
         }
-        assertEquals(jniDeclared, rustDeclared);
-        assertEquals(jniDeclared, rustPassed);
-        assertEquals(rustDeclared, moonPassed);
+        assertEquals(jniDeclared, moonPassed);
     }
 
     /** The natives of the slim C library (libmoonlight-core): everything else streaming is RustBridge's. */

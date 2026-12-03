@@ -77,9 +77,9 @@ public class StreamMenuGlassTest {
     @Test
     public void theBlurWindowAsksForAnAndroidATierThatCanAffordItAndTheSystemSwitch() {
         assertTrue(MenuBlurWindow.allowed(Build.VERSION_CODES.S, GlassTier.LIVE, true));
-        assertTrue(MenuBlurWindow.allowed(34, GlassTier.LENS, true));
-        assertFalse("older than the call", MenuBlurWindow.allowed(Build.VERSION_CODES.R, GlassTier.LENS, true));
-        assertFalse("the system turned blur off", MenuBlurWindow.allowed(34, GlassTier.LENS, false));
+        assertTrue(MenuBlurWindow.allowed(34, GlassTier.LIVE, true));
+        assertFalse("older than the call", MenuBlurWindow.allowed(Build.VERSION_CODES.R, GlassTier.LIVE, true));
+        assertFalse("the system turned blur off", MenuBlurWindow.allowed(34, GlassTier.LIVE, false));
         assertFalse("the baked tier never adds a window", MenuBlurWindow.allowed(34, GlassTier.BAKED, true));
     }
 

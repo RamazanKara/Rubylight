@@ -224,7 +224,7 @@ fn automatic_pacing_respects_client_bitrate_changes_and_updated_fec_wire_demand(
         },
     );
     s.configure_automatic_pacing(true);
-    s.configure_fec(false, 20);
+    s.configure_fec(20);
     s.set_client_bitrate(40_000);
     s.idr.store(false, Ordering::Relaxed);
     let mode = s.stream_mode();
@@ -264,7 +264,7 @@ fn automatic_pacing_respects_client_bitrate_changes_and_updated_fec_wire_demand(
     // The real /bitrate writer retains ownership. The sender supplies a
     // refreshed wire budget when bitrate or FEC changes between frames.
     s.set_client_bitrate(80_000);
-    packetizer.fec_percent = s.configure_fec(false, 50);
+    packetizer.fec_percent = s.configure_fec(50);
     let needed = butterpollo_media_policy::network_pacing::video_wire_rate_bps(
         &packetizer,
         s.bitrate.load(Ordering::Acquire),
@@ -691,7 +691,7 @@ fn post_loss_caps_by_failed_rate_cuts_on_single_keyframe_and_skips_probes_at_low
             ..Default::default()
         },
     );
-    low.configure_fec(false, 5);
+    low.configure_fec(5);
     low.configure_adaptive_pacing_on_loss(true);
     low.configure_remembered_keyframe_loss(true, true);
     assert!(low.automatic_pacing_enabled());

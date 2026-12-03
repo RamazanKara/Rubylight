@@ -92,27 +92,6 @@ fn tuning(text: &str, codec: u8) -> Tuning {
     };
     Tuning::new(&Config::parse(text).unwrap(), &stream).unwrap()
 }
-/// Each codec's minimum QP counts on its own: 0, the default, leaves the
-/// encoder's minimum alone, and a value is clamped to the codec's range.
-#[test]
-fn a_minimum_qp_applies_to_its_own_codec_and_zero_is_off() {
-    let text = "nvenc_min_qp_h264 = 20\nnvenc_min_qp_hevc = 99\nnvenc_min_qp_av1 = 300\n";
-    assert_eq!(tuning(text, 0).min_qp, Some(20));
-    assert_eq!(tuning(text, 1).min_qp, Some(51));
-    assert_eq!(tuning(text, 2).min_qp, Some(255));
-    let off = "nvenc_min_qp_h264 = 0\nnvenc_min_qp_hevc = 0\n";
-    for codec in 0..=2 {
-        assert_eq!(tuning(off, codec).min_qp, None, "codec {codec}");
-        assert_eq!(tuning("", codec).min_qp, None, "codec {codec}");
-    }
-    // The retired switch off keeps nothing on; on keeps the old defaults.
-    assert_eq!(
-        tuning("nvenc_enable_min_qp = false\nnvenc_min_qp_hevc = 30\n", 1).min_qp,
-        None
-    );
-    assert_eq!(tuning("nvenc_enable_min_qp = true\n", 0).min_qp, Some(19));
-    assert_eq!(tuning("nvenc_enable_min_qp = true\n", 1).min_qp, Some(23));
-}
 #[test]
 fn defaults_stay_latency_first_with_spatial_aq_and_the_budget_guard_on() {
     let default = tuning("", 1);
@@ -125,92 +104,55 @@ fn defaults_stay_latency_first_with_spatial_aq_and_the_budget_guard_on() {
     assert!(default.frame_budget_guard);
     assert!(!default.temporal_aq && !default.cavlc && !default.filler);
     assert_eq!(default.min_qp, None);
-    let off = tuning(
-        "nvenc_spatial_aq = false\nnvenc_frame_budget_guard = false\n",
-        1,
-    );
-    assert!(!off.spatial_aq && !off.frame_budget_guard);
+    assert_eq!(default.vbv_increase, 0);
 }
 #[test]
-fn foundation_settings_parse_with_codec_bounds_and_fall_back_on_unknown_values() {
-    for (value, mode) in [
-        ("disabled", SPLIT_DISABLED),
-        ("false", SPLIT_DISABLED),
-        ("auto", 0),
-        ("driver_decides", 0),
-        ("enabled", 1),
-        ("forced", 1),
-        ("two_strips", 2),
-        ("three_strips", 3),
-        ("four_strips", 4),
-        ("sideways", 0),
-    ] {
-        assert_eq!(
-            tuning(&format!("nvenc_split_encode = {value}\n"), 1).split,
-            mode,
-            "{value}"
-        );
-    }
-    assert!(tuning("nvenc_split_encode = driver_decides\n", 1).split_driver_decides);
-    assert!(!tuning("nvenc_split_encode = auto\n", 1).split_driver_decides);
-    let vbr = "nvenc_rate_control = vbr\nnvenc_target_quality = 70\n";
+fn presets_and_nvenc_preset_clamp_cleanly() {
+    let latency = tuning("stream_preset = lowest_latency\n", 1);
+    assert_eq!(latency.split, 1);
+    assert_eq!(latency.vbv_increase, 0);
+    assert!(latency.lowest_latency);
+    let reference = tuning("stream_preset = reference\n", 1);
+    assert_eq!(reference.split, 0);
+    assert_eq!(reference.vbv_increase, 400);
+    assert!(!reference.lowest_latency);
+    assert_eq!(tuning("nvenc_preset = 9\n", 1).preset, 7);
+    assert_eq!(tuning("nvenc_preset = 0\n", 1).preset, 1);
+    assert_eq!(RateControl::Cbr.max_bitrate(20_000_000), 20_000_000);
     let vbr_at = |target_quality, peak_percent| RateControl::Vbr {
         target_quality,
         peak_percent,
     };
-    assert_eq!(tuning(vbr, 1).rate_control, vbr_at(51, 150));
-    assert_eq!(tuning(vbr, 2).rate_control, vbr_at(63, 150));
-    assert_eq!(
-        tuning("nvenc_rate_control = vbr\n", 0).rate_control,
-        vbr_at(0, 150)
-    );
-    for (value, percent) in [
-        ("1", 100),
-        ("1.25", 125),
-        ("2", 200),
-        ("3", 300),
-        ("4", 150),
-    ] {
-        assert_eq!(
-            tuning(
-                &format!("nvenc_rate_control = vbr\nnvenc_peak_bitrate_ratio = {value}\n"),
-                1
-            )
-            .rate_control,
-            vbr_at(0, percent),
-            "{value}"
-        );
-    }
-    // CBR has no peak of its own.
-    assert_eq!(
-        tuning("nvenc_peak_bitrate_ratio = 3\n", 1).rate_control,
-        RateControl::Cbr
-    );
     assert_eq!(vbr_at(0, 200).max_bitrate(20_000_000), 40_000_000);
-    assert_eq!(
-        tuning("nvenc_rate_control = cq\n", 0).rate_control,
-        RateControl::Cbr
-    );
-    assert_eq!(RateControl::Cbr.max_bitrate(20_000_000), 20_000_000);
     assert_eq!(vbr_at(0, 150).max_bitrate(20_000_000), 30_000_000);
     assert_eq!(vbr_at(0, 150).max_bitrate(u32::MAX), u32::MAX);
-    assert_eq!(tuning("nvenc_preset = 9\n", 1).preset, 7);
-    assert_eq!(tuning("nvenc_twopass = full_res\n", 1).multipass, 2);
-    assert_eq!(tuning("nvenc_twopass = disabled\n", 1).multipass, 0);
 }
 #[test]
 fn slice_delivery_follows_the_amf_setting_with_a_slice_per_block() {
     assert_eq!(tuning("", 1).slice_blocks, 0, "auto is off at 1080p");
-    let four = tuning("video_slice_delivery = 4\n", 0);
+    let four_stream = Negotiated {
+        codec: 0,
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    let four = Tuning::new(&Config::default(), &four_stream).unwrap();
     assert_eq!(four.slice_blocks, 4);
     assert_eq!(four.subframe_slices(1), 4);
     assert_eq!(four.subframe_slices(8), 8);
-    assert_eq!(
-        tuning("video_slice_delivery = 2\n", 1).subframe_slices(0),
-        2
-    );
     // AV1 returns tiles, which slice delivery does not stream.
-    assert_eq!(tuning("video_slice_delivery = 4\n", 2).slice_blocks, 0);
+    let av1_stream = Negotiated {
+        codec: 2,
+        width: 3840,
+        height: 2160,
+        ..Default::default()
+    };
+    assert_eq!(
+        Tuning::new(&Config::default(), &av1_stream)
+            .unwrap()
+            .slice_blocks,
+        0
+    );
 }
 #[test]
 fn a_fixed_slice_mode_is_set_only_where_it_cannot_block_split_encoding() {
@@ -219,7 +161,10 @@ fn a_fixed_slice_mode_is_set_only_where_it_cannot_block_split_encoding() {
     assert!(auto.slice_mode(4, ApiVersion(13, 0), auto.split));
     // Older drivers have no split encoding to protect.
     assert!(auto.slice_mode(1, ApiVersion(12, 1), auto.split));
-    let disabled = tuning("nvenc_split_encode = disabled\n", 1);
+    let disabled = Tuning {
+        split: SPLIT_DISABLED,
+        ..auto.clone()
+    };
     assert!(disabled.slice_mode(1, ApiVersion(13, 0), disabled.split));
     // A budget-forced auto session passes its effective mode 1.
     assert!(!auto.slice_mode(1, ApiVersion(13, 0), 1));

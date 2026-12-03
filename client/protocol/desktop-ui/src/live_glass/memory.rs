@@ -75,6 +75,7 @@ impl Memory {
     }
 
     /// Only in memory, starting from `stored`.
+    #[cfg(test)]
     pub fn in_memory(stored: Stored) -> Memory {
         Memory { path: None, stored }
     }

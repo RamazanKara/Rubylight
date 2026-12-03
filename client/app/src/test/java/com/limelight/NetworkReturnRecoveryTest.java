@@ -21,7 +21,7 @@ public class NetworkReturnRecoveryTest {
         assertFalse(NightjarPolicyJni.recoveryReconnectsAtOnce(true, true, false, true, 0));
         assertTrue(NightjarPolicyJni.recoveryReconnectsAtOnce(true, true, true, true, 0));
         assertTrue(NightjarPolicyJni.recoveryReconnectsAtOnce(true, false, false, true,
-                NightjarPolicyJni.recoveryPeerTimeoutMs()));
+                NightjarPolicyJni.RECOVERY_PEER_TIMEOUT_MS));
         assertFalse(NightjarPolicyJni.recoveryReconnectsAtOnce(true, false, false, true, 20000));
     }
 
@@ -56,7 +56,7 @@ public class NetworkReturnRecoveryTest {
         NightjarJni.ensureLibraryLoaded();
         long networkBack = 12025L;
         long routeBack = 19777L;
-        long deadline = networkBack + NightjarPolicyJni.recoveryWindowMs();
+        long deadline = networkBack + NightjarPolicyJni.RECOVERY_WINDOW_MS;
         long[] now = {networkBack};
         int[] probes = {0};
         List<String> infos = new ArrayList<>();
@@ -160,7 +160,7 @@ public class NetworkReturnRecoveryTest {
                 "pub const PEER_TIMEOUT_MS: u32 = ([\\d_]+);").matcher(rust("policy/src/recovery.rs"));
         assertTrue("PEER_TIMEOUT_MS in nightjar-policy", policy.find());
         assertEquals("nightjar-policy", engineMs, Integer.parseInt(policy.group(1).replace("_", "")));
-        assertEquals(engineMs, NightjarPolicyJni.recoveryPeerTimeoutMs());
+        assertEquals(engineMs, NightjarPolicyJni.RECOVERY_PEER_TIMEOUT_MS);
     }
 
     private static String rust(String path) throws java.io.IOException {

@@ -7,6 +7,9 @@ use nightjar_core::input::packets::{modifier, mouse_button};
 
 use crate::sdl::{self, Key, pad};
 
+/// Windows virtual key for Escape (forwarded when webOS maps USB Esc to Back).
+pub const VK_ESCAPE: u16 = 0x1B;
+
 /// The remote's keys as LG's SDL reports them (SDL_SCANCODE_WEBOS_*), and SDL's own AC Back.
 const SCANCODE_WEBOS_BACK: i32 = 482;
 /// Exit (a long press of Back on the Magic Remote).
@@ -80,6 +83,15 @@ pub fn is_exit_key(key: &Key) -> bool {
     keycode_position(key) == SCANCODE_WEBOS_EXIT || key.scancode == SCANCODE_WEBOS_EXIT
 }
 
+/// Nightjar's default keyboard chord to open the Control Center (`Ctrl+Alt+Shift+Tab`),
+/// matching Desktop and Android so keyboard-only TV users can always reach the menu.
+pub fn is_menu_chord(key: &Key) -> bool {
+    let all_mods = (key.modifiers & sdl::KMOD_CTRL != 0)
+        && (key.modifiers & sdl::KMOD_ALT != 0)
+        && (key.modifiers & sdl::KMOD_SHIFT != 0);
+    all_mods && (keycode_position(key) == 43 || key.scancode == 43)
+}
+
 fn nav_for_position(position: i32) -> Option<Nav> {
     Some(match position {
         SCANCODE_WEBOS_BACK | SCANCODE_AC_BACK | SCANCODE_WEBOS_EXIT | 41 => Nav::Back,
@@ -113,6 +125,19 @@ pub fn virtual_key_for(key: &Key) -> Option<u16> {
         return virtual_key(key.keycode & !SCANCODE_MASK).or_else(|| virtual_key(key.scancode));
     }
     virtual_key(key.scancode).or_else(|| virtual_key(keycode_position(key)))
+}
+
+/// A key the TV's on-screen keyboard also sends as text (letters, digits, space, signs) when
+/// pressed on a USB keyboard without Ctrl, Alt or the Windows key: while that keyboard is up
+/// during a stream its text reaches the PC, so the key itself would type it twice.
+pub fn types_text(key: &Key) -> bool {
+    if key.modifiers & (crate::sdl::KMOD_CTRL | crate::sdl::KMOD_ALT | crate::sdl::KMOD_GUI) != 0 {
+        return false;
+    }
+    matches!(
+        virtual_key_for(key),
+        Some(0x20 | 0x30..=0x39 | 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDE)
+    )
 }
 
 pub fn nav_for_button(button: u8, swap_face_buttons: bool) -> Option<Nav> {
@@ -174,7 +199,7 @@ fn virtual_key(scancode: i32) -> Option<u16> {
         30..=38 => 0x31 + (scancode - 30) as u16,
         39 => 0x30,
         40 => 0x0D,
-        41 => 0x1B,
+        41 => VK_ESCAPE,
         42 => 0x08,
         43 => 0x09,
         44 => 0x20,
@@ -294,5 +319,48 @@ mod tests {
         assert_eq!(triggers.pull(false, 25_000), None);
         assert_eq!(triggers.pull(false, 0), None);
         assert_eq!(triggers.pull(false, 25_000), Some(false));
+    }
+
+    fn key(scancode: i32, modifiers: u16) -> Key {
+        Key {
+            scancode,
+            keycode: 0,
+            modifiers,
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn only_plain_printable_keys_count_as_the_keyboards_text() {
+        // a, 1, space and minus type text; Enter, Backspace and Ctrl+C stay keys.
+        assert!(types_text(&key(4, 0)));
+        assert!(types_text(&key(30, crate::sdl::KMOD_SHIFT)));
+        assert!(types_text(&key(44, 0)));
+        assert!(types_text(&key(45, 0)));
+        assert!(!types_text(&key(40, 0)));
+        assert!(!types_text(&key(42, 0)));
+        assert!(!types_text(&key(6, crate::sdl::KMOD_CTRL)));
+    }
+
+    #[test]
+    fn menu_chord_matches_ctrl_alt_shift_tab_only() {
+        let mods = sdl::KMOD_CTRL | sdl::KMOD_ALT | sdl::KMOD_SHIFT;
+        assert!(is_menu_chord(&key(43, mods)));
+        // Keycode Tab (0x09) with unknown scancode also matches.
+        assert!(is_menu_chord(&Key { scancode: 0, keycode: 0x09, modifiers: mods, repeat: false }));
+        assert!(!is_menu_chord(&key(43, sdl::KMOD_CTRL | sdl::KMOD_ALT)));
+        assert!(!is_menu_chord(&key(43, sdl::KMOD_ALT)));
+        assert!(!is_menu_chord(&key(4, mods)));
+    }
+
+    #[test]
+    fn back_keys_are_distinct_from_raw_escape_and_exit() {
+        assert!(is_back_key(&key(SCANCODE_WEBOS_BACK, 0)));
+        assert!(is_back_key(&key(SCANCODE_AC_BACK, 0)));
+        assert!(!is_back_key(&key(41, 0)));
+        assert!(!is_back_key(&key(SCANCODE_WEBOS_EXIT, 0)));
+        assert!(is_exit_key(&key(SCANCODE_WEBOS_EXIT, 0)));
+        assert_eq!(virtual_key_for(&key(41, 0)), Some(VK_ESCAPE));
+        assert_eq!(virtual_key_for(&key(227, 0)), Some(0x5B));
     }
 }

@@ -219,25 +219,10 @@ impl Session {
             _exclusive: exclusive,
         };
         session.deliver()?;
-        // Attach hardware cursor only after the frame ring is created and delivered so an
-        // early `Session::new` failure never leaves the driver armed with an orphaned cursor.
-        if cursor::wants_hardware_cursor(session.control.caps(), config) {
-            match CursorChannel::attach(
-                &*session.control,
-                &session.remote,
-                session.monitor.session_id,
-                session.frame.raw(),
-            ) {
-                Ok(channel) => session.cursor = Some(channel),
-                Err(error) => {
-                    tracing::warn!(
-                        output = %name,
-                        error = %format!("{error:#}"),
-                        "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
-                    );
-                }
-            }
-        }
+        // Never arm hardware cursor separation during `Session::new`: Trackpad mode and
+        // classic clients rely on DWM's default software cursor composition (`nightjar#262`).
+        // `capture_worker::apply_cursor_policy` dynamically arms via `set_hardware_cursor(true)`
+        // only when a live consumer activates `client_cursor` (`0x5540`) or `frame_warp` (`0x5543`).
         tracing::info!(
             output = %name,
             width,
@@ -612,8 +597,7 @@ impl Session {
     pub(super) fn set_hardware_cursor(&mut self, enabled: bool) {
         if enabled {
             if self.cursor.is_some()
-                || (self.control.caps() & rubylight_vdisplay_proto::control::CAP_HARDWARE_CURSOR
-                    == 0)
+                || !cursor::driver_supports_hardware_cursor(self.control.caps())
             {
                 return;
             }

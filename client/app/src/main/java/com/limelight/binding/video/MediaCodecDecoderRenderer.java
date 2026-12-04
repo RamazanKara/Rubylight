@@ -58,8 +58,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     Activity activity;
     volatile MediaCodec videoDecoder;
     Thread rendererThread;
-    boolean adaptivePlayback, refFrameInvalidationHevc, refFrameInvalidationHevc10, refFrameInvalidationAv110, refFrameInvalidationActive, coveringRefused, wantVulkan, vulkanHdr10Plus, vulkanHandedBack, restartRecreates, refreshSlotsEnabled;
-    volatile boolean outputHasArrSupport;
+    boolean adaptivePlayback, refFrameInvalidationHevc, refFrameInvalidationHevc10, refFrameInvalidationAv110, refFrameInvalidationActive, coveringRefused, wantVulkan, vulkanHdr10Plus, vulkanHandedBack, restartRecreates, refreshSlotsEnabled, directHdr10Plus, directHdr10PlusProfileSupported, directHdr10PlusParamRefused, hdr10PlusProfileRefused;
+    volatile boolean outputHasArrSupport, directHdr10PlusParamApplied, directHdr10PlusOutputConfirmed;
     int videoFormat, consecutiveCrashCount, codecRecoveryThreadQuiescedFlags, pyroWaveUnavailableReason, requiredInputBufferSize, heldIndex, lastFrameNumber, hdrStaticInfoOutputs, numSpsIn, numPpsIn, numVpsIn;
     volatile int initialWidth, initialHeight, renderWidth, renderHeight, codecRecoveryAttempts, hangResetGeneration;
     Packed444 packing;
@@ -70,6 +70,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     volatile UpscalingPolicy upscalingPolicy;
     volatile VulkanRendererBridge vulkanRenderer;
     byte[] vulkanHdr10PlusNoted;
+    volatile byte[] directHdr10PlusNoted;
+    final Hdr10PlusSei.Scratch directHdr10PlusScratch = new Hdr10PlusSei.Scratch();
     CrashListener crashListener;
     PerfOverlayListener perfListener;
     AtomicInteger codecRecoveryType = new AtomicInteger(CR_RECOVERY_TYPE_NONE);
@@ -381,16 +383,19 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             coveringApplied = session.applyCoveringMax(selectedDecoderInfo, mimeType, coveringSize);
         }
+        hdr10PlusProfileRefused = false;
         boolean retryWithoutUpscaling = false;
         List<String> firstTryKeys = null;
         boolean vendorLowLatency = session.prepareVendorLowLatency(selectedDecoderInfo, mimeType);
         for (int tryNumber = 0;; tryNumber++) {
             LimeLog.info("Decoder configuration try: " + tryNumber);
             MediaFormat mediaFormat = createBaseMediaFormat(mimeType);
+            boolean hdr10PlusProfileApplied = MediaCodecSession.isHdr10PlusProfile(mediaFormat);
             boolean newFormat = lowLatencyOptions(mediaFormat, selectedDecoderInfo, tryNumber, prefs, vendorLowLatency);
             firstTryKeys = session.recordTryKeys(mediaFormat, selectedDecoderInfo, mimeType, tryNumber, vendorLowLatency, firstTryKeys);
             if (tryConfigureDecoder(selectedDecoderInfo, mediaFormat,
-                    !newFormat && upscaler == null && throwOnCodecError && !dolbyVision && !coveringApplied)) {
+                    !newFormat && upscaler == null && throwOnCodecError && !dolbyVision && !coveringApplied &&
+                            !(hdr10PlusProfileApplied && !hdr10PlusProfileRefused))) {
                 session.onConfigureTrySucceeded(selectedDecoderInfo, mimeType, mediaFormat, tryNumber, retryWithoutUpscaling, dolbyVision);
                 break;
             }
@@ -403,6 +408,13 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                     maxDecodeHeight = streamMax[1];
                     coveringApplied = false;
                     coveringRefused = true;
+                    tryNumber = -1;
+                    continue;
+                }
+                if (hdr10PlusProfileApplied && !hdr10PlusProfileRefused) {
+                    LimeLog.warning("Decoder " + selectedDecoderInfo.getName() +
+                            " refused HDR10+ profile; retrying without KEY_PROFILE");
+                    hdr10PlusProfileRefused = true;
                     tryNumber = -1;
                     continue;
                 }
@@ -649,9 +661,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
         ByteBuffer nextInputBuffer = decodeLoop.nextInputBuffer;
         String vividDecoder = vividSeiDropDecoder;
-        // Skip byte-by-byte HDR Vivid SEI scanning once the host confirms SDR (currentHdrMode == false).
-        boolean hdrPossible = !Boolean.FALSE.equals(currentHdrMode);
-        boolean hdr10PlusParse = vulkanHdr10Plus && Boolean.TRUE.equals(currentHdrMode);
+        // Snapshot currentHdrMode once per frame so Vivid SEI skipping and HDR10+ parsing agree.
+        Boolean hdrMode = currentHdrMode;
+        boolean hdrPossible = !Boolean.FALSE.equals(hdrMode);
+        boolean hdr10PlusParse = vulkanHdr10Plus && Boolean.TRUE.equals(hdrMode);
+        boolean directHdr10PlusParse = directHdr10Plus && Boolean.TRUE.equals(hdrMode);
         int queuedLength = rpuTrimmedLength >= 0 ? rpuTrimmedLength :
                 (direct != null ? HdrBitstream.queuedLength(dolbyVision, direct, decodeUnitLength) :
                         HdrBitstream.queuedLength(dolbyVision, decodeUnitData, decodeUnitLength));
@@ -679,6 +693,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             if (hdr10PlusParse) {
                 noteVulkanHdr10Plus(vulkan, timestampUs, direct != null ? direct : null, decodeUnitData, decodeUnitLength);
             }
+        } else if (directHdr10PlusParse) {
+            MediaCodecHdrControl.noteDirectHdr10Plus(this, direct, decodeUnitData, queuedLength);
         }
         holdForInputSpacing();
         return decodeLoop.finishQueueDecodeUnit(timestampUs, decodeUnitLength, frameNumber, frameType,

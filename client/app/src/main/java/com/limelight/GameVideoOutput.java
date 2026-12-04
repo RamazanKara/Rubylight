@@ -190,6 +190,7 @@ final class GameVideoOutput {
                 game.externalPresentation = presentation;
                 game.renderView = presentation.videoView();
                 presentation.setOnDismissListener(ignored -> {
+                    game.overlays.teardownExternalOverlay();
                     if (!game.isFinishing() && !game.isDestroyed() && !game.outputSwitchPending) returnVideoToDevice();
                 });
                 presentation.show();
@@ -244,6 +245,7 @@ final class GameVideoOutput {
     }
 
     void returnVideoToDevice() {
+        game.overlays.teardownExternalOverlay();
         if (game.outputSwitchPending || game.isFinishing() || game.isDestroyed()) return;
         game.outputSwitchPending = true;
         game.getIntent().removeExtra(EXTRA_OUTPUT_DISPLAY);

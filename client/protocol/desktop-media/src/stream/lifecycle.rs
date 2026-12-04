@@ -242,6 +242,13 @@ impl Streaming {
             presenter
         });
         phase::reset_display_timing();
+        let mouse_auto =
+            Self::automatic_mouse_for(&settings, &facts, &connecting.plan, connecting.host_id);
+        // A reconnect of a stream locked to the desktop pointer starts in it.
+        let absolute = settings.mouse_mode == MouseMode::Absolute
+            || mouse_auto.as_ref().is_some_and(|auto| {
+                auto.policy.locked() == Some(nightjar_policy::cursor_mode::Mode::Absolute)
+            });
         let reconnect_recovery = connecting.plan.recovery.is_some();
         let dvr = facts.stream_dvr.then(dvr::Dvr::default);
         let party_audio =
@@ -287,6 +294,8 @@ impl Streaming {
             macos_display_link: None,
             #[cfg(target_os = "macos")]
             macos_display_link_probed: false,
+            #[cfg(target_os = "macos")]
+            _macos_activity: macos_activity::LatencyActivity::begin(),
             #[cfg(windows)]
             enhancer: None,
             #[cfg(windows)]
@@ -331,6 +340,8 @@ impl Streaming {
             scan_waits: (0, 0),
             scan_tally: scan_sync::Tally::default(),
             scan_query: scan_sync::DrawQuery::new(),
+            #[cfg(windows)]
+            last_output_size: (0, 0),
             scan_settles: env_flag("NIGHTJAR_VRR_SETTLE") != Some(false),
             keeper: None,
             keeper_on: false,
@@ -341,6 +352,8 @@ impl Streaming {
             kms: None,
             overlay_mode: settings.overlay_mode,
             overlay_corner: settings.overlay_position,
+            overlay_opacity: settings.overlay_opacity,
+            overlay_opacity_kept: settings.overlay_opacity,
             overlay_kept: (settings.overlay, settings.overlay_mode, settings.overlay_position),
             overlay: Overlay::default(),
             hardware_poll: HardwarePoll::default(),
@@ -358,7 +371,8 @@ impl Streaming {
             network_moved: false,
             retry_now: false,
             host_id: connecting.host_id,
-            absolute: settings.mouse_mode == MouseMode::Absolute,
+            absolute,
+            mouse_auto,
             settings,
             microphone,
             cursor: cursor::Cursor::default(),
@@ -413,6 +427,7 @@ impl Streaming {
             plan: connecting.plan,
             controllers_off: Default::default(),
             export_statistics: false,
+            export_problem_report: false,
             settings_after: None,
             settings_asked: false,
             closes_app: false,
@@ -444,6 +459,7 @@ impl Streaming {
             last_counters: (0, 0, 0, 0, 0, 0, 0),
             last_video_bytes: 0,
             last_wire_bytes: 0,
+            last_audio_bytes: 0,
             host_average: HostAverage::default(),
             last_early: (0, 0),
             last_video: (0, 0, 0),
@@ -528,6 +544,7 @@ impl Streaming {
         #[cfg(target_os = "macos")]
         {
             self.metalfx = None;
+            self._macos_activity = None;
         }
         #[cfg(windows)]
         {

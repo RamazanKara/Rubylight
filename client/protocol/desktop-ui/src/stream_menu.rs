@@ -54,6 +54,8 @@ impl Page {
 /// What this stream offers now, as the menu's tiles need it.
 #[derive(Clone, Debug, Default)]
 pub struct Available {
+    /// An on-screen keyboard types into the PC (the TV's; the desktop has none).
+    pub keyboard: bool,
     /// The controller mouse, and whether it is on.
     pub mouse: Option<bool>,
     pub overlay: bool,
@@ -92,6 +94,9 @@ pub struct Available {
 /// The tiles for what is offered; app/overlay.rs draws More's rows for these same IDs.
 pub fn offers(a: &Available) -> Vec<Offer> {
     let mut offers = Vec::new();
+    if a.keyboard {
+        offers.push(Offer::action("keyboard"));
+    }
     if let Some(on) = a.mouse {
         offers.push(Offer::switch("controller_mouse", on));
     }
@@ -196,6 +201,7 @@ pub const ASSIGNABLE: [(&str, &str); 11] = [
 /// A grid tile's label.
 pub fn label(id: &str) -> &'static str {
     match id {
+        "keyboard" => tr("Keyboard"),
         "controller_mouse" => tr("Mouse"),
         "overlay" => tr("Overlay"),
         "shortcuts" => tr("Shortcuts"),
@@ -216,6 +222,7 @@ pub fn label(id: &str) -> &'static str {
 
 fn icon(id: &str) -> Icon {
     match id {
+        "keyboard" => Icon::Keyboard,
         "controller_mouse" => Icon::Mouse,
         "overlay" => Icon::Overlay,
         "shortcuts" => Icon::Keyboard,
@@ -607,8 +614,18 @@ pub enum Edited {
     Cancel,
 }
 
-/// Key caps in rows of this many.
+/// Key caps in rows of at most this many.
 const PICKER_COLUMNS: usize = 8;
+/// The space between key caps.
+const PICKER_GAP: f32 = 4.0;
+
+/// How many key caps fit in a row of `available` points, each `widest` wide plus its padding: at
+/// most [`PICKER_COLUMNS`], fewer where the menu is narrow for its text (a TV's larger interface),
+/// so a long cap such as Backspace never pushes its row past the menu's edge.
+fn picker_columns(available: f32, widest: f32, padding: f32) -> usize {
+    let per_cap = widest + padding + PICKER_GAP;
+    (((available + PICKER_GAP) / per_cap).floor() as usize).clamp(1, PICKER_COLUMNS)
+}
 
 /// The draft's keys the key picker has no cap for, in their order.
 fn extra_keys(keys: &[String]) -> Vec<String> {
@@ -626,14 +643,20 @@ pub fn editor(ui: &mut Ui, draft: &mut Draft, saved: &mut Shortcuts, focus_first
     let shown = if draft.keys.is_empty() { "—" } else { chord.as_str() };
     ui.label(RichText::new(shown).font(semibold(text::SECTION)).color(*ON_SURFACE));
     ui.add_space(space::S);
-    let width = ((ui.available_width() - 4.0 * (PICKER_COLUMNS as f32 - 1.0)) / PICKER_COLUMNS as f32).floor();
     let mut toggled = None;
     // Keys of an imported or older shortcut that the caps lack (F13) come first, picked, so they show and can be taken out.
     let extra = extra_keys(&draft.keys);
     let caps: Vec<&str> = extra.iter().map(String::as_str).chain(format::PICKER.iter().copied()).collect();
-    for row in caps.chunks(PICKER_COLUMNS) {
+    let widest = caps
+        .iter()
+        .map(|key| ui.painter().layout_no_wrap(format::key_label(key), regular(text::LABEL), *ON_SURFACE).size().x)
+        .fold(0.0, f32::max);
+    let available = ui.available_width();
+    let columns = picker_columns(available, widest, 2.0 * ui.spacing().button_padding.x);
+    let width = ((available - PICKER_GAP * (columns as f32 - 1.0)) / columns as f32).floor();
+    for row in caps.chunks(columns) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = PICKER_GAP;
             for key in row {
                 let picked = draft.keys.iter().any(|k| k == key);
                 let cap = egui::Button::new(RichText::new(format::key_label(key)).font(regular(text::LABEL))).selected(picked).min_size(vec2(width, 32.0));

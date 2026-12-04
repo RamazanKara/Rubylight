@@ -100,6 +100,45 @@ pub fn active_process() -> Option<u32> {
         (pid != 0 && pid != GetCurrentProcessId()).then_some(pid)
     }
 }
+/// For the active non-shell foreground window on the input desktop, returns
+/// `(pid, window_rect, monitor_rect, exclusive_fullscreen)` compared against
+/// `display` (the primary monitor when `display` is empty). Read-only; returns
+/// `None` if no active non-shell window exists or either rectangle cannot be read.
+pub fn foreground_geometry(display: &str) -> Option<(u32, [i32; 4], [i32; 4], bool)> {
+    crate::process_info::follow_input_desktop();
+    let monitor = crate::capture::display_rect(display)?;
+    // SAFETY: each call takes a window handle or no arguments, and writes only
+    // into live locals of the size passed. No window state is changed.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_invalid() || is_shell_or_desktop(window) || IsIconic(window).as_bool() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return None;
+        }
+        let mut frame = RECT::default();
+        let readable = DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut frame as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+            || GetWindowRect(window, &mut frame).is_ok();
+        if !readable {
+            return None;
+        }
+        Some((
+            pid,
+            [frame.left, frame.top, frame.right, frame.bottom],
+            monitor,
+            exclusive_fullscreen(),
+        ))
+    }
+}
 /// Whether `window` is the Windows desktop, shell, or a shell/taskbar window.
 fn is_shell_or_desktop(window: HWND) -> bool {
     let mut class = [0u16; 256];

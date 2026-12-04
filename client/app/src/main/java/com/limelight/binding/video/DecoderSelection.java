@@ -80,6 +80,11 @@ final class DecoderSelection {
 
     static MediaCodecInfo findHevcDecoder(PreferenceConfiguration prefs, boolean requestedHdr, boolean wantsSdr10,
                                           MediaCodecInfo avcDecoder) {
+        return findHevcDecoder(prefs, requestedHdr, wantsSdr10, avcDecoder, false);
+    }
+
+    static MediaCodecInfo findHevcDecoder(PreferenceConfiguration prefs, boolean requestedHdr, boolean wantsSdr10,
+                                          MediaCodecInfo avcDecoder, boolean preferHdr10Plus) {
         // Don't return anything if H.264 is forced
         if (prefs.videoFormat == PreferenceConfiguration.FormatOption.FORCE_H264) {
             return null;
@@ -90,10 +95,16 @@ final class DecoderSelection {
         // We need HEVC Main profile, so we could pass that constant to findProbableSafeDecoder, however
         // some decoders (at least Qualcomm's Snapdragon 805) don't properly report support
         // for even required levels of HEVC.
+        int firstHdrProfile = preferHdr10Plus ?
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus :
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10;
+        int secondHdrProfile = preferHdr10Plus ?
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10 :
+                MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus;
         MediaCodecInfo hevcDecoderInfo = requestedHdr ?
-                MediaCodecHelper.findProbableSafeDecoder("video/hevc", MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10) : null;
+                MediaCodecHelper.findProbableSafeDecoder("video/hevc", firstHdrProfile) : null;
         if (hevcDecoderInfo == null && requestedHdr) {
-            hevcDecoderInfo = MediaCodecHelper.findProbableSafeDecoder("video/hevc", MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus);
+            hevcDecoderInfo = MediaCodecHelper.findProbableSafeDecoder("video/hevc", secondHdrProfile);
         }
         if (hevcDecoderInfo == null && wantsSdr10) {
             hevcDecoderInfo = MediaCodecHelper.findProbableSafeDecoder("video/hevc", MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10);
@@ -140,16 +151,27 @@ final class DecoderSelection {
 
     static MediaCodecInfo findAv1Decoder(PreferenceConfiguration prefs, boolean requestedHdr, boolean wantsSdr10,
                                          MediaCodecInfo avcDecoder, MediaCodecInfo hevcDecoder) {
+        return findAv1Decoder(prefs, requestedHdr, wantsSdr10, avcDecoder, hevcDecoder, false);
+    }
+
+    static MediaCodecInfo findAv1Decoder(PreferenceConfiguration prefs, boolean requestedHdr, boolean wantsSdr10,
+                                         MediaCodecInfo avcDecoder, MediaCodecInfo hevcDecoder, boolean preferHdr10Plus) {
         if (prefs.videoFormat != PreferenceConfiguration.FormatOption.FORCE_AV1 &&
                 prefs.videoFormat != PreferenceConfiguration.FormatOption.AUTO &&
                 !(requestedHdr && prefs.videoFormat == PreferenceConfiguration.FormatOption.FORCE_PYROWAVE)) {
             return null;
         }
 
+        int firstHdrProfile = preferHdr10Plus ?
+                MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus :
+                MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10;
+        int secondHdrProfile = preferHdr10Plus ?
+                MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10 :
+                MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus;
         MediaCodecInfo decoderInfo = requestedHdr ?
-                MediaCodecHelper.findProbableSafeDecoder("video/av01", MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10) : null;
+                MediaCodecHelper.findProbableSafeDecoder("video/av01", firstHdrProfile) : null;
         if (decoderInfo == null && requestedHdr) {
-            decoderInfo = MediaCodecHelper.findProbableSafeDecoder("video/av01", MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus);
+            decoderInfo = MediaCodecHelper.findProbableSafeDecoder("video/av01", secondHdrProfile);
         }
         if (decoderInfo == null && wantsSdr10) {
             decoderInfo = MediaCodecHelper.findProbableSafeDecoder("video/av01", MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10);
@@ -188,6 +210,27 @@ final class DecoderSelection {
     /** The decoder lists a Main10 profile (HDR10 profiles included), the least 10-bit SDR needs. */
     static boolean reportsMain10(MediaCodecInfo decoder, String mime, PreferenceConfiguration prefs) {
         return (decoderVideoFormats(decoder, mime, false, true, false, prefs) & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0;
+    }
+
+    /** Whether {@code decoder} advertises {@code requiredProfile} for {@code mime}. */
+    static boolean supportsProfile(MediaCodecInfo decoder, String mime, int requiredProfile) {
+        if (decoder == null || mime == null) {
+            return false;
+        }
+        try {
+            MediaCodecInfo.CodecCapabilities caps = decoder.getCapabilitiesForType(mime);
+            if (caps == null || caps.profileLevels == null) {
+                return false;
+            }
+            for (MediaCodecInfo.CodecProfileLevel level : caps.profileLevels) {
+                if (level.profile == requiredProfile) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return false;
     }
 
     static int videoFormatsForProfiles(String mime, int[] profiles, boolean hdr, boolean yuv444) {

@@ -400,8 +400,9 @@ fn expected(feature: Feature) -> Availability {
         Feature::HardwareMetrics => Supported,
         // No PyroWave encoder: ServerCodecModeSupport has no PyroWave profile.
         Feature::PyroWave | Feature::PyroWaveRecords => Unsupported(None),
-        // The host has no cursor shape channel: it sends no CursorShapeVersion.
-        Feature::CursorShape => Unsupported(None),
+        // The host has no cursor shape channel: it sends no CursorShapeVersion, so neither
+        // shapes nor automatic mouse mode's cursor state.
+        Feature::CursorShape | Feature::AutomaticMouse => Unsupported(None),
         // File transfer is off; listed by the native API only when on.
         Feature::FileUpload | Feature::FileDownload => Unsupported(None),
         // The 3.0 extensions are defined but offered by nothing yet.

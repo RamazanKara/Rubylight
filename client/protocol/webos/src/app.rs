@@ -13,7 +13,8 @@ use egui::{Align2, Key, Modifiers, PointerButton, Pos2, vec2};
 use nightjar_core::hosts::manager::HostSnapshot;
 use nightjar_core::control::ClientMessage;
 use nightjar_core::session::Interrupt;
-use nightjar_desktop_config::config::{ClassicApps, Settings, Store};
+use nightjar_desktop_config::config::{ClassicApps, MouseMode, Settings, Store};
+use nightjar_desktop_config::stream_types::Display;
 use nightjar_core::http::NativeLibrary;
 use nightjar_desktop_ui::hosts_model::{
     Apps, Art, Host as UiHost, Hosts as UiHosts, Reach, merge_native,
@@ -61,6 +62,8 @@ pub fn send_event(tx: &Sender<Event>, event: Event) -> bool {
 /// What worker threads report to the main thread.
 pub enum Event {
     HostsChanged,
+    /// What the TV says of its panel, which "native" streams follow.
+    Panel(Display),
     Added { result: Result<String, String> },
     Paired { uuid: String, result: Result<(), String> },
     /// The PC's games and its server info (boxed: the info is large beside the other events).
@@ -158,6 +161,8 @@ enum MenuPage {
     Confirm(HostExit),
     /// The saved key shortcuts, to send one to the PC.
     Shortcuts,
+    /// A shortcut being added or changed (`Overlay::draft`).
+    Editor,
     /// The commands the PC offers, and one asked about before it runs.
     Commands,
     ConfirmCommand(usize),
@@ -189,6 +194,8 @@ struct Overlay {
     started: Instant,
     /// The bitrate before the Doctor's step down, for its Undo.
     doctor_undo_kbps: Option<u32>,
+    /// The shortcut the Editor page writes.
+    draft: stream_menu::Draft,
     health_drops: u64,
     /// The launch curtain while it is down: the PC's desktop stays hidden until the game is in front.
     curtain: Option<nightjar_policy::launch_curtain::Curtain>,
@@ -223,6 +230,7 @@ impl Default for Overlay {
             health: nightjar_policy::health::StreamHealth::default(),
             started: Instant::now(),
             doctor_undo_kbps: None,
+            draft: stream_menu::Draft::default(),
             health_drops: 0,
             curtain: None,
             curtain_native: false,
@@ -254,6 +262,14 @@ pub struct App<'a> {
     pads: Pads,
     /// The TV's on-screen keyboard for text fields.
     keyboard: Keyboard,
+    /// The TV's keyboard is up during a stream, its text going to the PC (the Keyboard tile).
+    stream_keyboard: bool,
+    /// Mouse mode snapshotted for the active stream (honouring PC/game overrides).
+    stream_mouse_mode: MouseMode,
+    /// Send system keys snapshotted for the active stream (honouring PC/game overrides).
+    stream_capture_system_keys: bool,
+    /// Currently applied SDL pointer/relative/Meta-key state so transitions stay idempotent.
+    applied_input_mode: StreamInputMode,
     tx: Sender<Event>,
     rx: Receiver<Event>,
     /// Input for the next egui frame.
@@ -293,6 +309,21 @@ impl<'a> App<'a> {
     pub fn new(sdl: &'a Sdl, multichannel: bool, egui: egui::Context) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let hosts = Hosts::open(tx.clone())?;
+        // The panel's size and rate arrive from a thread (`Event::Panel`); 4K60 until then.
+        let probe = sdl.panel_probe();
+        let panel_tx = tx.clone();
+        let _ = std::thread::Builder::new().name("panel".into()).spawn(move || {
+            let (panel, refresh_hz) = probe();
+            let display = crate::settings::tv_display(panel, refresh_hz);
+            logf!(
+                "panel {panel:?} at {refresh_hz:?} Hz: native streams {}x{}, automatic frame rate {}",
+                display.width,
+                display.height,
+                display.refresh_hz
+            );
+            send_event(&panel_tx, Event::Panel(display));
+        });
+        let display = crate::settings::tv_display(None, None);
         let dir = crate::paths::data_dir();
         // The TV app's own settings before the shared catalog: cleared, not carried over.
         let _ = std::fs::remove_file(dir.join("webos_settings.json"));
@@ -303,17 +334,12 @@ impl<'a> App<'a> {
             settings.ui_zoom = crate::settings::tv_zoom_percent();
             let _ = store.save_settings(&settings);
         }
-        let display = sdl.tv_display();
-        logf!(
-            "TV panel: {}x{} @ {:.0} Hz (reported: {})",
-            display.width,
-            display.height,
-            display.refresh_hz,
-            display.refresh_reported
-        );
         let mut launcher = Launcher::new(settings, store.profiles(), store.shortcuts(), display);
         // Settings leaves out what only the desktop app does with a stream.
         launcher.tv = true;
+        // Favourite and hidden games, as the desktop keeps them (favourites.json, hidden_games.json).
+        launcher.favourites = store.favourites();
+        launcher.hidden_games = store.hidden_games();
         // Every webOS TV that runs Nightjar shows HDR10: HDR's Auto turns it on, as on an HDR
         // monitor.
         launcher.hdr_display = true;
@@ -335,6 +361,10 @@ impl<'a> App<'a> {
             multichannel,
             pads: Pads::default(),
             keyboard: Keyboard::default(),
+            stream_keyboard: false,
+            stream_mouse_mode: MouseMode::Capture,
+            stream_capture_system_keys: true,
+            applied_input_mode: StreamInputMode::default(),
             tx,
             rx,
             input: Vec::new(),
@@ -391,6 +421,46 @@ impl<'a> App<'a> {
         self.running.is_some() && !self.overlay.open && !self.curtain_down()
     }
 
+    /// Synchronises SDL's pointer visibility, relative mouse mode, and webOS Meta-key policy
+    /// with whether input is currently going to the streamed game (pausing cleanly while the
+    /// Control Center, launch curtain, or on-screen keyboard is up, and restoring on stream end
+    /// or exit).
+    fn sync_stream_input_mode(&mut self) {
+        let keyboard_up = self.stream_keyboard_up();
+        let desired = StreamInputMode::for_state(
+            self.streaming_input() && !keyboard_up,
+            self.stream_mouse_mode,
+            self.stream_capture_system_keys,
+        );
+        let current = self.applied_input_mode;
+        if desired == current {
+            return;
+        }
+        // Leave relative mode before restoring the cursor surface so SDL redraws the normal cursor.
+        if !desired.relative_mouse && current.relative_mouse {
+            let _ = self.sdl.set_relative_mouse_mode(false);
+        }
+        if !desired.cursor_hidden && current.cursor_hidden {
+            self.sdl.show_cursor(true);
+        }
+        if desired.cursor_hidden && !current.cursor_hidden {
+            self.sdl.show_cursor(false);
+            self.sdl.hide_pointer();
+        }
+        if desired.relative_mouse && !current.relative_mouse
+            && !self.sdl.set_relative_mouse_mode(true)
+        {
+            logf!("SDL_SetRelativeMouseMode(true) failed: {}", self.sdl.error());
+        }
+        if desired.capture_meta != current.capture_meta {
+            self.sdl.hint(
+                "SDL_WEBOS_ACCESS_POLICY_KEYS_META",
+                if desired.capture_meta { "true" } else { "false" },
+            );
+        }
+        self.applied_input_mode = desired;
+    }
+
     fn curtain_down(&self) -> bool {
         self.overlay.curtain.as_ref().is_some_and(|c| c.down())
     }
@@ -413,6 +483,7 @@ impl<'a> App<'a> {
                 }
             });
         }
+        self.sync_stream_input_mode();
         self.dirty = true;
     }
 
@@ -670,12 +741,22 @@ impl<'a> App<'a> {
                 self.text_input(e.text(), key_text);
             }
             sdl::MOUSEMOTION => {
-                let (x, y, _, _) = e.motion();
+                let (x, y, xrel, yrel) = e.motion();
                 if self.streaming_input() {
-                    let (w, h) = self.window;
-                    self.with_input(|q| {
-                        let _ = q.send_mouse_position(x as i16, y as i16, w as i16, h as i16);
-                    });
+                    if self.stream_mouse_mode != MouseMode::Absolute {
+                        let dx = xrel.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                        let dy = yrel.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                        if dx != 0 || dy != 0 {
+                            self.with_input(|q| {
+                                let _ = q.send_mouse_move(dx, dy);
+                            });
+                        }
+                    } else {
+                        let (w, h) = self.window;
+                        self.with_input(|q| {
+                            let _ = q.send_mouse_position(x as i16, y as i16, w as i16, h as i16);
+                        });
+                    }
                 } else {
                     self.set_input_source(InputSource::None);
                     let at = self.point(x, y);
@@ -694,8 +775,11 @@ impl<'a> App<'a> {
                         } else {
                             self.held_mouse_buttons.remove(&button);
                         }
+                        let send_abs = self.stream_mouse_mode == MouseMode::Absolute;
                         self.with_input(|q| {
-                            let _ = q.send_mouse_position(x as i16, y as i16, w as i16, h as i16);
+                            if send_abs {
+                                let _ = q.send_mouse_position(x as i16, y as i16, w as i16, h as i16);
+                            }
                             let _ = q.send_mouse_button(button, down);
                         });
                     }
@@ -908,9 +992,46 @@ impl<'a> App<'a> {
             return;
         }
         if self.streaming_input() {
-            if input::is_back_key(&key) || input::is_exit_key(&key) {
-                // A held Back repeats; only its first press opens the Control Center.
+            if self.stream_keyboard_up() {
+                // Back closes the keyboard, not the stream: the Control Center stays shut.
+                if input::is_back_key(&key) {
+                    if down && !key.repeat {
+                        self.close_stream_keyboard();
+                    }
+                    return;
+                }
+                // Its text arrives as TEXTINPUT; Backspace, Enter and shortcuts stay keys.
+                if input::types_text(&key) {
+                    return;
+                }
+            }
+            if input::is_exit_key(&key) || input::is_menu_chord(&key) {
+                // Long-press Back (Exit) or Ctrl+Alt+Shift+Tab always opens the Control Center.
                 if down && !key.repeat {
+                    self.open_menu();
+                }
+                return;
+            }
+            if input::is_back_key(&key) {
+                if self.stream_capture_system_keys {
+                    // SDL-webOS delivers USB keyboard Esc and TV remote BACK identically as
+                    // SCANCODE_WEBOS_BACK / SCANCODE_AC_BACK with no device id on SDL_KeyboardEvent.
+                    // Forward as Esc when Send system keys is on; only send release if pressed
+                    // while streaming so closing the on-screen keyboard never leaks a stray Esc up.
+                    let send = if down {
+                        self.held_keys.insert(input::VK_ESCAPE);
+                        true
+                    } else {
+                        self.held_keys.remove(&input::VK_ESCAPE)
+                    };
+                    if send {
+                        let modifiers = input::modifiers(key.modifiers);
+                        self.with_input(|q| {
+                            let _ = q.send_keyboard(0x8000 | input::VK_ESCAPE, down, modifiers, 0);
+                        });
+                    }
+                } else if down && !key.repeat {
+                    // A held Back repeats; only its first press opens the Control Center.
                     self.open_menu();
                 }
                 return;
@@ -957,7 +1078,7 @@ impl<'a> App<'a> {
                     self.sdl.hide_pointer();
                     self.keyboard.arrowed();
                 }
-                if nav == Nav::Ok && !self.overlay.open {
+                if nav == Nav::Ok {
                     // OK on a text field opens the TV's keyboard; its release stays here too.
                     if down && !key.repeat && self.keyboard.open_on_ok(self.sdl) {
                         self.dirty = true;
@@ -1004,11 +1125,45 @@ impl<'a> App<'a> {
     /// keyboard layout and Shift applied), which replaces that press's own.
     fn text_input(&mut self, text: String, key_text: Option<usize>) {
         if self.streaming_input() {
+            if self.stream_keyboard_up() {
+                let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                self.with_input(|q| {
+                    let _ = q.send_text(&text);
+                });
+            }
             return;
         }
         if apply_text_input(&mut self.input, text, key_text) {
             self.dirty = true;
         }
+    }
+
+    /// Opens the TV's keyboard over the stream, its text typed on the PC.
+    fn open_stream_keyboard(&mut self) {
+        self.close_menu();
+        if !self.sdl.has_screen_keyboard() {
+            self.toast("This TV has no on-screen keyboard.".to_owned());
+            return;
+        }
+        self.sdl.start_text();
+        self.stream_keyboard = true;
+        self.sync_stream_input_mode();
+        self.toast("Type on the PC. BACK closes the keyboard.".to_owned());
+    }
+
+    fn close_stream_keyboard(&mut self) {
+        if std::mem::take(&mut self.stream_keyboard) {
+            self.sdl.stop_text();
+            self.sync_stream_input_mode();
+        }
+    }
+
+    /// Whether the stream's keyboard is still up: the TV can close it on its own (its close key).
+    fn stream_keyboard_up(&mut self) -> bool {
+        if self.stream_keyboard && !self.sdl.text_active() {
+            self.stream_keyboard = false;
+        }
+        self.stream_keyboard
     }
 
     fn nav(&mut self, key: Key) {
@@ -1254,9 +1409,44 @@ impl<'a> App<'a> {
             | Command::WakeAddresses { .. } => {
                 self.apply_record_command(command);
             }
-            Command::SaveProfile(_) | Command::SaveProfiles => {
+            // A profile's own settings page, as the desktop opens it (desktop/src/app/command.rs).
+            Command::ProfileSettings(id) => {
+                if let Some(profile) = self.launcher.profiles.entries.iter().find(|p| p.id == id) {
+                    let name = profile.name.clone();
+                    let overrides = profile.settings.clone();
+                    self.launcher.inherited_settings = self.launcher.settings.clone();
+                    self.launcher.edit_settings = overrides.apply(&self.launcher.inherited_settings);
+                    self.launcher.edit_overrides = overrides;
+                    self.launcher.inherited_from = Vec::new();
+                    self.launcher.edit_name = format!("{name} settings");
+                    self.launcher.go(Screen::ProfileSettings(id));
+                }
+            }
+            Command::SaveProfile(id) => {
+                // The page's changes go into the profile before it is written.
+                let overrides = self.launcher.edit_overrides.clone();
+                if let Some(profile) = self.launcher.profiles.entries.iter_mut().find(|p| p.id == id) {
+                    profile.settings = overrides;
+                }
+                self.command(Command::SaveProfiles);
+            }
+            Command::SaveProfiles => {
                 if let Err(e) = self.store.save_profiles(&self.launcher.profiles) {
                     logf!("saving profiles failed: {e}");
+                    self.launcher.message("Could not save profiles", e.to_string());
+                }
+            }
+            Command::ToggleFavourite(entry) => {
+                nightjar_policy::console::toggle_favourite(&mut self.launcher.favourites, entry);
+                if let Err(e) = self.store.save_favourites(&self.launcher.favourites) {
+                    logf!("saving favourites failed: {e}");
+                }
+            }
+            Command::SetHidden { games, hidden } => {
+                if nightjar_policy::console::set_hidden(&mut self.launcher.hidden_games, games, hidden)
+                    && let Err(e) = self.store.save_hidden_games(&self.launcher.hidden_games)
+                {
+                    logf!("saving hidden games failed: {e}");
                 }
             }
             Command::Shortcuts => self.launcher.open(Screen::Shortcuts),
@@ -1278,6 +1468,15 @@ impl<'a> App<'a> {
             | Command::PinPassed
             | Command::PinCancelled => {}
             Command::OpenWebUi(url) => self.launcher.message("Open on another device", url),
+            Command::Neural { host, game, app } => {
+                // The game page's frame generation row: its panel reads the PC from its own
+                // worker and wakes the loop when an answer lands.
+                let client = self.uuid_of(host).ok_or_else(|| "This PC is no longer known.".to_owned()).and_then(|uuid| self.hosts.client(&uuid));
+                match client {
+                    Ok(client) => self.launcher.neural.open(host, game, app, Arc::new(crate::hosts::NeuralClient(client)), Arc::new(crate::sdl::wake)),
+                    Err(error) => self.launcher.neural.fail(host, game, error),
+                }
+            }
             _ => self.unavailable(),
         }
     }
@@ -1407,8 +1606,13 @@ impl<'a> App<'a> {
             settings = overrides.apply(&settings);
         }
         let options = StreamOptions::from_settings(&settings, self.launcher.display, self.multichannel);
-        // The controllers play with this PC's and game's own Controller settings.
+        // Chosen on another device: the TV has no PyroWave decoder, and says so (below).
+        let pyrowave = settings.codec.is_pyrowave();
+        let (width, height, fps) = (options.width, options.height, options.fps);
+        // The controllers and mouse/keyboard modes follow this PC's and game's own settings.
         self.pads.configure(&settings);
+        self.stream_mouse_mode = settings.mouse_mode;
+        self.stream_capture_system_keys = settings.capture_system_keys;
         logf!(
             "launch {} on {}: {}x{}@{} {} kbps {}",
             app.name,
@@ -1449,6 +1653,20 @@ impl<'a> App<'a> {
             intent,
         };
         stream::start(self.hosts.client(&uuid), request, self.tx.clone(), interrupt);
+        // One toast shows at a time, so what the start has to say goes in one.
+        let mut notices = Vec::new();
+        if pyrowave {
+            logf!("codec: PyroWave needs a GPU decoder this TV lacks; this stream uses Automatic");
+            notices.push("PyroWave isn’t available on a TV: this stream uses Automatic.");
+        }
+        // Above 4K60 the TV's decoder may fall behind: said at every start, as Settings says it.
+        if nightjar_desktop_ui::ui::tv_stream::stream_may_fall_behind(width, height, fps) {
+            logf!("stream {width}x{height}@{fps} is above 4K60: the decoder may fall behind");
+            notices.push(nightjar_desktop_ui::ui::tv_stream::fall_behind_warning());
+        }
+        if !notices.is_empty() {
+            self.toast(notices.join(" "));
+        }
         self.dirty = true;
     }
 
@@ -1461,9 +1679,11 @@ impl<'a> App<'a> {
         // Prime trigger hysteresis before `release_stream_inputs` zeroes raw axes.
         self.overlay.triggers.prime(self.pads.triggers_held());
         self.release_stream_inputs();
+        self.close_stream_keyboard();
         self.overlay.open = true;
         self.overlay.page = MenuPage::Grid;
         self.overlay.focus_first = true;
+        self.sync_stream_input_mode();
         self.dirty = true;
         self.refresh_host_audio();
     }
@@ -1591,12 +1811,16 @@ impl<'a> App<'a> {
         self.overlay.center.closed();
         self.overlay.page = MenuPage::Grid;
         self.overlay.menu_focus = None;
+        self.sync_stream_input_mode();
         self.dirty = true;
     }
 
     fn menu_back(&mut self) {
         if self.overlay.page == MenuPage::Grid {
             self.close_menu();
+        } else if self.overlay.page == MenuPage::Editor {
+            self.overlay.page = MenuPage::Shortcuts;
+            self.overlay.focus_first = true;
         } else {
             self.overlay.page = MenuPage::Grid;
             self.overlay.focus_first = true;
@@ -1613,9 +1837,11 @@ impl<'a> App<'a> {
         let Some(running) = self.running.take() else {
             return;
         };
+        self.close_stream_keyboard();
         nightjar_desktop_ui::theme::set_over_video(&self.egui, false);
         self.guide_check_until = None;
         self.close_menu();
+        self.sync_stream_input_mode();
         self.overlay.sample = None;
         self.overlay.poor = false;
         self.pads.stop_motion(self.sdl);
@@ -1668,6 +1894,7 @@ impl<'a> App<'a> {
 
     fn menu_chosen(&mut self, chosen: Chosen) {
         match chosen {
+            Chosen::Tile("keyboard") => self.open_stream_keyboard(),
             Chosen::Tile("overlay") => {
                 self.launcher.settings.overlay = !self.launcher.settings.overlay;
                 let _ = self.store.save_settings(&self.launcher.settings);
@@ -1726,7 +1953,17 @@ impl<'a> App<'a> {
                     self.unavailable();
                 }
             }
-            Chosen::Shortcut(_) | Chosen::Add => self.unavailable(),
+            Chosen::Shortcut(index) => {
+                if let Some(keys) = self.launcher.shortcuts.data.get(index).map(|s| s.keys.clone()) {
+                    self.close_menu();
+                    self.send_shortcut(&keys);
+                }
+            }
+            Chosen::Add => {
+                self.overlay.draft = stream_menu::Draft::default();
+                self.overlay.page = MenuPage::Editor;
+                self.overlay.focus_first = true;
+            }
         }
     }
 
@@ -1809,6 +2046,7 @@ impl<'a> App<'a> {
         {
             self.release_shortcut();
         }
+        self.sync_stream_input_mode();
     }
 
     fn on_event(&mut self, event: Event) {
@@ -1823,6 +2061,7 @@ impl<'a> App<'a> {
         }
         match event {
             Event::HostsChanged => self.sync_model(),
+            Event::Panel(display) => self.launcher.display = display,
             Event::Added { result } => {
                 self.sync_model();
                 match result {
@@ -2055,8 +2294,9 @@ impl<'a> App<'a> {
                     self.overlay.curtain = Some(curtain);
                 }
                 self.running = Some(*running);
+                self.sync_stream_input_mode();
                 nightjar_desktop_ui::theme::set_over_video(&self.egui, true);
-                let hint = stream_controls_hint(self.pads.count());
+                let hint = stream_controls_hint(self.pads.count(), self.stream_capture_system_keys);
                 self.overlay.toast = Some((hint.to_owned(), Instant::now()));
                 self.dirty = true;
                 // Replay any control events that arrived before `StreamStarted` landed on the UI thread.
@@ -2287,6 +2527,7 @@ impl<'a> App<'a> {
             return;
         };
         self.overlay.curtain = None;
+        self.sync_stream_input_mode();
         if let Some(words) = lift.notice() {
             let text = match lift.reason() {
                 Some(reason) => format!("{} {reason}", words.en),
@@ -2634,6 +2875,7 @@ impl<'a> App<'a> {
             return;
         }
         let available = stream_menu::Available {
+            keyboard: self.sdl.has_screen_keyboard(),
             mouse: (self.pads.count() > 0).then(|| self.pads.mouse_active()),
             overlay: self.launcher.settings.overlay,
             shortcuts: true,
@@ -2654,6 +2896,10 @@ impl<'a> App<'a> {
             exits: self.exits(),
         };
         let shortcuts = &self.launcher.shortcuts;
+        // The editor works on a copy, kept when it saves or deletes.
+        let mut edited_shortcuts = (self.overlay.page == MenuPage::Editor).then(|| shortcuts.clone());
+        let mut draft = std::mem::take(&mut self.overlay.draft);
+        let mut editor_done = None;
         let gates = Gates {
             stream_dvr: available.dvr.is_some(),
             ..Gates::default()
@@ -2665,6 +2911,8 @@ impl<'a> App<'a> {
             MenuPage::Grid => title.clone(),
             MenuPage::Confirm(_) => "Quit the game?".to_owned(),
             MenuPage::Shortcuts => "Keyboard shortcuts".to_owned(),
+            MenuPage::Editor if draft.id.is_some() => "Edit shortcut".to_owned(),
+            MenuPage::Editor => "New shortcut".to_owned(),
             MenuPage::Commands | MenuPage::ConfirmCommand(_) => "PC commands".to_owned(),
             MenuPage::Doctor => "Stream Doctor".to_owned(),
         };
@@ -2890,9 +3138,24 @@ impl<'a> App<'a> {
                     }
                     MenuPage::Shortcuts => match stream_menu::shortcuts_page(ui, shortcuts, focus_first) {
                         Some(stream_menu::ShortcutChoice::Send(shortcut)) => send = Some(shortcut.keys.clone()),
-                        Some(_) => next = Some(MenuPage::Shortcuts),
+                        Some(stream_menu::ShortcutChoice::Edit(index)) => {
+                            draft = stream_menu::Draft::edit(&shortcuts.data[index]);
+                            next = Some(MenuPage::Editor);
+                        }
+                        Some(stream_menu::ShortcutChoice::Add) => {
+                            draft = stream_menu::Draft::default();
+                            next = Some(MenuPage::Editor);
+                        }
                         None => {}
                     },
+                    MenuPage::Editor => {
+                        if let Some(saved) = edited_shortcuts.as_mut() {
+                            match stream_menu::editor(ui, &mut draft, saved, focus_first) {
+                                stream_menu::Edited::Stay => {}
+                                done => editor_done = Some(done),
+                            }
+                        }
+                    }
                     MenuPage::Commands => {
                         let mut focused_first = false;
                         for (index, name) in commands.iter().enumerate() {
@@ -3009,6 +3272,20 @@ impl<'a> App<'a> {
         }
         if let Some(leave) = leave {
             self.menu_leave(leave);
+        }
+        self.overlay.draft = draft;
+        match editor_done {
+            Some(stream_menu::Edited::Changed) => {
+                if let Some(saved) = edited_shortcuts {
+                    self.launcher.shortcuts = saved;
+                    if let Err(e) = self.store.save_shortcuts(&self.launcher.shortcuts) {
+                        logf!("saving shortcuts failed: {e}");
+                    }
+                }
+                next = Some(MenuPage::Shortcuts);
+            }
+            Some(_) => next = Some(MenuPage::Shortcuts),
+            None => {}
         }
         if let Some(keys) = send {
             self.close_menu();
@@ -3153,6 +3430,8 @@ impl<'a> App<'a> {
             running.session.stop();
             running.media.unload();
         }
+        self.close_stream_keyboard();
+        self.sync_stream_input_mode();
         if let Some(connecting) = self.connecting.take() {
             connecting.interrupt.interrupt();
         }
@@ -3172,13 +3451,40 @@ impl<'a> App<'a> {
     }
 }
 
+/// SDL pointer, relative-mouse, and Meta-key state applied during streaming input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct StreamInputMode {
+    cursor_hidden: bool,
+    relative_mouse: bool,
+    capture_meta: bool,
+}
+
+impl StreamInputMode {
+    /// Computes the desired SDL input mode for whether input is actively reaching the stream.
+    fn for_state(active: bool, mouse_mode: MouseMode, capture_system_keys: bool) -> Self {
+        if !active {
+            return Self::default();
+        }
+        Self {
+            cursor_hidden: true,
+            relative_mouse: mouse_mode != MouseMode::Absolute,
+            capture_meta: capture_system_keys,
+        }
+    }
+}
+
 /// Onboarding toast text when a stream starts, naming the real Control Center chord
 /// (`Start + Back`, matching `shortcuts::stream_controls_mask()`) rather than the Quit chord.
-fn stream_controls_hint(pad_count: usize) -> &'static str {
-    if pad_count == 0 {
-        "BACK on the remote opens the Control Center."
-    } else {
-        "BACK on the remote, or Start + Back on the controller, opens the Control Center."
+fn stream_controls_hint(pad_count: usize, capture_system_keys: bool) -> &'static str {
+    match (pad_count > 0, capture_system_keys) {
+        (false, true) => "Hold BACK on the remote, or Ctrl+Alt+Shift+Tab, opens the Control Center.",
+        (true, true) => {
+            "Hold BACK on the remote, or Start + Back on the controller, opens the Control Center."
+        }
+        (false, false) => "BACK on the remote opens the Control Center.",
+        (true, false) => {
+            "BACK on the remote, or Start + Back on the controller, opens the Control Center."
+        }
     }
 }
 
@@ -3224,15 +3530,56 @@ mod tests {
 
     #[test]
     fn stream_controls_hint_names_start_plus_back_not_quit_combo() {
-        let with_pad = stream_controls_hint(1);
-        assert!(with_pad.contains("Start + Back"), "hint must name Start + Back: {with_pad}");
-        assert!(
-            !with_pad.contains("LB") && !with_pad.contains("RB"),
-            "hint must never tell users to press the Quit combo: {with_pad}"
+        for capture in [false, true] {
+            let with_pad = stream_controls_hint(1, capture);
+            assert!(with_pad.contains("Start + Back"), "hint must name Start + Back: {with_pad}");
+            assert!(
+                !with_pad.contains("LB") && !with_pad.contains("RB"),
+                "hint must never tell users to press the Quit combo: {with_pad}"
+            );
+            let remote_only = stream_controls_hint(0, capture);
+            assert!(remote_only.contains("BACK"));
+            assert!(!remote_only.contains("LB"));
+        }
+        assert!(stream_controls_hint(0, true).contains("Hold BACK"));
+        assert!(stream_controls_hint(0, true).contains("Ctrl+Alt+Shift+Tab"));
+        assert!(!stream_controls_hint(0, false).contains("Hold BACK"));
+    }
+
+    #[test]
+    fn stream_input_mode_hides_cursor_and_tracks_mouse_and_meta_capture() {
+        // Inactive (menu, Control Center, curtain, on-screen keyboard, or exit) restores all.
+        assert_eq!(
+            StreamInputMode::for_state(false, MouseMode::Capture, true),
+            StreamInputMode::default()
         );
-        let remote_only = stream_controls_hint(0);
-        assert!(remote_only.contains("BACK"));
-        assert!(!remote_only.contains("LB"));
+        // Active stream in Captured mode hides cursor, enables relative mode, and captures Meta.
+        assert_eq!(
+            StreamInputMode::for_state(true, MouseMode::Capture, true),
+            StreamInputMode {
+                cursor_hidden: true,
+                relative_mouse: true,
+                capture_meta: true,
+            }
+        );
+        // Active stream in Desktop pointer (Absolute) mode still hides TV cursor without relative warp.
+        assert_eq!(
+            StreamInputMode::for_state(true, MouseMode::Absolute, false),
+            StreamInputMode {
+                cursor_hidden: true,
+                relative_mouse: false,
+                capture_meta: false,
+            }
+        );
+        // Automatic mode (no host cursor-shape surface on webOS) falls back to Captured (relative).
+        assert_eq!(
+            StreamInputMode::for_state(true, MouseMode::Automatic, true),
+            StreamInputMode {
+                cursor_hidden: true,
+                relative_mouse: true,
+                capture_meta: true,
+            }
+        );
     }
 
     #[test]

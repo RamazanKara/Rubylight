@@ -105,8 +105,9 @@ public final class PcKeyboardOverlay extends LinearLayout {
         addView(keys, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
     }
 
-    private static float panelOpacity(int opacityPercent) {
-        return Math.max(0f, Math.min(1f, opacityPercent / 100f));
+    static float panelOpacity(int opacityPercent) {
+        float opacity = Math.max(0f, Math.min(1f, opacityPercent / 100f));
+        return opacity >= 0.99f ? 1f : opacity * 0.5f;
     }
 
     /** Updates the tray and key transparency when the cached overlay is re-shown. */

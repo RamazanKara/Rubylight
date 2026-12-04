@@ -465,6 +465,13 @@ fn the_refresh_is_read_at_the_check_interval_even_without_a_watcher() {
 fn the_display_is_in_hdr_by_its_color_space_not_its_frame_format() {
     assert_eq!(in_hdr(Some(description(true, 850.))), Some(true));
     assert_eq!(in_hdr(Some(description(false, 80.))), Some(false));
+    // Win11 ACM (Auto Color Management) reports linear scRGB SDR (G10 P709);
+    // it is still an SDR desktop, not HDR10 PQ.
+    let acm = Description {
+        color_space: DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709,
+        metadata: butterpollo_media_policy::hdr::Metadata::display(80., 0.001, 80.),
+    };
+    assert_eq!(in_hdr(Some(acm)), Some(false));
     // An output that cannot say is not assumed to be in HDR.
     assert_eq!(in_hdr(None), None);
 }

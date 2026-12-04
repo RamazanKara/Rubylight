@@ -244,7 +244,9 @@ public class HomeEmptyStateTest {
         Home home = open(savedTower());
         HostFeed feed = ReflectionHelpers.getField(home, "feed");
         assertTrue(feed.waiting());
-        assertTrue(feed.hosts().isEmpty());
+        assertEquals("saved paired PC is exposed immediately for cached greyed rendering", 1, feed.hosts().size());
+        assertEquals(ComputerDetails.State.OFFLINE, feed.hosts().get(0).state);
+        assertEquals(PairingManager.PairState.PAIRED, feed.hosts().get(0).pairState);
         ComputerDetails offline = savedTower();
         offline.state = ComputerDetails.State.OFFLINE;
         feed.update(offline);
@@ -258,6 +260,41 @@ public class HomeEmptyStateTest {
         unpaired.pairState = PairingManager.PairState.NOT_PAIRED;
         feed.update(unpaired);
         assertTrue(feed.hosts().isEmpty());
+    }
+
+    /** nightjar#7: saved paired PCs render cached greyed apps immediately on startup while reachability checks run. */
+    @Test
+    public void aSavedPcWithCachedGamesRendersGreyedAppsImmediatelyBeforeFirstAnswer() throws Exception {
+        rig.transport.reply("tower", "library", com.limelight.nativeapi.NativeApiFixtures.ok(
+                com.limelight.nativeapi.NativeApiFixtures.library("r1",
+                        com.limelight.nativeapi.NativeApiFixtures.game("steam:11", 11, "Portal", "steam:11", false))));
+        // Seed the cached library on disk from an earlier online session.
+        rig.repository.refresh(java.util.Collections.singletonList(nativeHost("tower", "Tower", true)));
+
+        Home home = open(savedTower());
+        // Let only the initial cached load run (well before the 10 s WAIT_LIMIT_MS timeout).
+        ExecutorService worker = ReflectionHelpers.getField(home, "worker");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        worker.submit(() -> { }).get(5, TimeUnit.SECONDS);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        HostFeed feed = ReflectionHelpers.getField(home, "feed");
+        assertTrue("background reachability check is still running", feed.waiting());
+        assertFalse("not hidden behind an empty screen", shows(home, R.id.console_empty));
+        assertTrue("cached host card is shown immediately", hasHostCard(home, "tower"));
+        HomeModel model = ReflectionHelpers.getField(home, "model");
+        assertFalse("cached games are populated immediately", model.library.isEmpty());
+        assertEquals("Portal", model.library.get(0).title);
+        assertTrue("cached games render greyed/away while host has not answered online",
+                OfflineLook.allAway(model.library.get(0).hostUuids, feed::host));
+
+        // Once the PC answers online, waiting ends and games un-grey.
+        feed.update(nativeHost("tower", "Tower", true));
+        settle(home);
+        assertFalse(feed.waiting());
+        assertFalse(shows(home, R.id.console_loading));
+        assertFalse("games are full-brightness once online",
+                OfflineLook.allAway(model.library.get(0).hostUuids, feed::host));
     }
 
     /** Whether Home has a card for the host: on a TV's shelves, or a phone's list. */

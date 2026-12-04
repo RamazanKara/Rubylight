@@ -181,4 +181,9 @@ abstract class AbstractSteamController2026Driver extends AbstractController {
         padActive[0] = false;
         padActive[1] = false;
     }
+
+    protected final void resetBatteryState() {
+        lastBatteryState = MoonBridge.LI_BATTERY_STATE_UNKNOWN;
+        lastBatteryPercent = MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN;
+    }
 }

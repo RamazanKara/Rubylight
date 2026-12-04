@@ -123,6 +123,7 @@ fn every_desktop_hotkey_is_an_action_with_its_default_chord() {
     let ctrl_alt_shift = SDL_Keymod(SDL_KMOD_LCTRL.0 | SDL_KMOD_LALT.0 | SDL_KMOD_LSHIFT.0);
     for (scancode, action) in [(SDL_SCANCODE_TAB, Action::StreamControls), (SDL_SCANCODE_H, Action::StreamShortcuts),
         (SDL_SCANCODE_Q, Action::Disconnect), (SDL_SCANCODE_Z, Action::Capture), (SDL_SCANCODE_M, Action::MouseMode),
+        (SDL_SCANCODE_A, Action::MouseModeLock),
         (SDL_SCANCODE_S, Action::Overlay), (SDL_SCANCODE_V, Action::SendClipboard), (SDL_SCANCODE_C, Action::FetchClipboard),
         (SDL_SCANCODE_X, Action::Fullscreen), (SDL_SCANCODE_D, Action::Minimize)] {
         assert_eq!(key_action(Scope::Stream, scancode, ctrl_alt_shift), Some(action), "{action:?}");
@@ -242,7 +243,7 @@ fn qwerty_keeps_every_name() {
     use_layout(&[]);
     assert_eq!(chord_for(Scope::Stream, Action::Capture).map(Chord::text).as_deref(), Some("Ctrl+Alt+Shift+Z"));
     for (action, key) in [(Action::StreamControls, "Tab"), (Action::StreamShortcuts, "H"), (Action::Disconnect, "Q"), (Action::Capture, "Z"), (Action::MouseMode, "M"),
-        (Action::Overlay, "S"), (Action::SendClipboard, "V"), (Action::FetchClipboard, "C"), (Action::Fullscreen, "X"), (Action::Minimize, "D")] {
+        (Action::MouseModeLock, "A"), (Action::Overlay, "S"), (Action::SendClipboard, "V"), (Action::FetchClipboard, "C"), (Action::Fullscreen, "X"), (Action::Minimize, "D")] {
         assert_eq!(stream_key(action), key, "{action:?}");
     }
     for (name, label) in [("SLASH", "SLASH"), ("SEMICOLON", "SEMICOLON"), ("1", "1"), ("F9", "F9"), ("NUMPAD_5", "Num 5"), ("ESC", "Esc")] {
@@ -274,6 +275,7 @@ fn azerty_names_every_letter_that_moved() {
     assert_eq!(stream_key(Action::Disconnect), "A");
     assert_eq!(stream_key(Action::Capture), "W");
     assert_eq!(stream_key(Action::MouseMode), ",");
+    assert_eq!(stream_key(Action::MouseModeLock), "Q", "the lock keeps QWERTY's A place");
     assert_eq!(Key::Vk(policy::key_code("SEMICOLON").unwrap()).cap(), "M");
     assert_eq!(stream_key(Action::StreamControls), "Tab", "keys that don't print keep their names");
     use_layout(&[]);

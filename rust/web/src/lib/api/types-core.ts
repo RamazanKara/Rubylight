@@ -310,7 +310,7 @@ export interface PendingPairing {
   webrtc?: boolean;
 }
 
-export type LibrarySource = 'steam' | 'epic' | 'battlenet' | 'ea' | 'ubisoft' | 'gog' | 'microsoft' | 'local';
+export type LibrarySource = 'steam' | 'epic' | 'battlenet' | 'ea' | 'ubisoft' | 'gog' | 'microsoft' | 'local' | 'rom';
 export interface DiscoveredGame {
   source: LibrarySource;
   id: string;

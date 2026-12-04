@@ -25,10 +25,11 @@ The text is JSON with these parts:
 | Field | Meaning |
 | --- | --- |
 | `format`, `version` | Always `nightjar-device-results`, and the format version (currently 1). |
-| `app` | Nightjar version and build number that produced the text. |
-| `device` | Manufacturer, model and codename, SoC maker and model (Android 12 and later), hardware and board names, Android version and API level, and the GPU name. |
+| `app` | Nightjar version and build number that produced the text (`build` is `null` on desktop builds). |
+| `device` | Manufacturer, model and codename, SoC maker and model (Android 12 and later), hardware and board names, Android version and API level (`null` on desktop), GPU name, and desktop `os` and `arch`. |
 | `decoderBenchmark.measured` | `false` when this app version has not measured this device yet. |
 | `decoderBenchmark.clip` | Size and frame rate of the test clip, for example `1920x1080@60`. |
+| `backend` | Desktop decode backend (`VAAPI`, `D3D11VA`, `VideoToolbox`, `Vulkan`, `NVDEC`, `V4L2 M2M`, or `software`). Omitted on Android. |
 | `medianDecodeMs` | Median time from queuing one frame to getting it back from the decoder, in milliseconds. Lower is better. A 120 FPS frame lasts 8.3 ms, so decode times near that leave no headroom. |
 | `featureLowLatency` | Whether the decoder advertises Android's standard low-latency mode; `null` if not recorded. |
 | `vendorLowLatencyKeys` | The vendor low-latency keys the decoder declares. They describe capabilities: with vendor or HEVC low-latency flags turned off, a stream leaves them unset. An empty list means the decoder declares none; `null` means unknown (Android 11 or older, or recorded by an older version). |
@@ -67,7 +68,7 @@ Measured values are median decode times in milliseconds from the decoder benchma
 
 <!-- device-results:start -->
 <!-- Generated from site/data/device-results.json by scripts/device-docs.mjs. Edit the data, not this table. -->
-| Device | SoC | Android | H.264 | HEVC | AV1 | Vendor keys declared | Notes |
+| Device | SoC / GPU | Android / OS | H.264 | HEVC | AV1 | Vendor keys / Backend | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Samsung Galaxy S25 Ultra | Snapdragon 8 Elite (SM8750) | 16 | 0.60 | 0.55 | 0.39 | picture order, output fence | Nightjar 0.7.13, 120 Hz. [#11](https://github.com/RamazanKara/nightjar/issues/11) |
 | OnePlus 13 | Snapdragon 8 Elite (SM8750) | 16 | 0.88 | 0.73 | 1.58 | picture order, output fence | Nightjar 0.7.6, 120 Hz. [#6](https://github.com/RamazanKara/nightjar/issues/6) |

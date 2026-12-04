@@ -13,9 +13,15 @@ public class StreamConfiguration {
     public static final int STREAM_CFG_REMOTE = 1;
     public static final int STREAM_CFG_AUTO = 2;
 
-    // Highest bitrate the client asks for, at setup or mid-stream. Each host clamps to its own
-    // ceiling and the client follows the bitrate it reports back.
+    // Highest bitrate the client asks for conventional hardware codecs (H.264/HEVC/AV1),
+    // staying safely inside NVENC's u32 averageBitRate bps ceiling.
     public static final int MAX_BITRATE_KBPS = 2000000;
+    // Highest bitrate the client asks for PyroWave (8 Gbps, e.g. 1440p240 or 4K120/240 over 10 GbE).
+    public static final int PYROWAVE_MAX_BITRATE_KBPS = 8000000;
+
+    public static int maxBitrateKbps(boolean pyrowave) {
+        return pyrowave ? PYROWAVE_MAX_BITRATE_KBPS : MAX_BITRATE_KBPS;
+    }
     
     private NvApp app;
     private int width, height;

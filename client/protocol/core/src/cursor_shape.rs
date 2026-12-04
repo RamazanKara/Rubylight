@@ -6,6 +6,9 @@
 //! cursor's image or visibility changes. Both sides keep the [`CACHE_ENTRIES`] most recently
 //! used ids. A v2 [`CursorShapeRequest`] with `want_position` set also opts into compact
 //! unreliable [`CursorPosition`] (`0x5542`) updates whenever the host moves or hides the pointer.
+//! With `want_state` as well (a [`STATE_SERVERINFO_VERSION`] host), `0x5542` carries a
+//! [`CursorState`] instead: visibility, the clip rect and whether the cursor is in the video, for
+//! a client that switches between relative and absolute input on its own.
 
 use alloc::vec::Vec;
 
@@ -25,6 +28,17 @@ pub const CURSOR_POSITION_BYTES: usize = 12;
 pub const CURSOR_POSITION_FLAG_VISIBLE: u8 = 1 << 0;
 /// Flag bit in a v2 [`CursorShapeRequest`]: bit 0 asks the host to stream [`CursorPosition`].
 pub const CURSOR_REQUEST_FLAG_WANT_POSITION: u8 = 1 << 0;
+/// Flag bit in a v2 [`CursorShapeRequest`]: bit 1 asks for [`CursorState`] in place of
+/// [`CursorPosition`]. It counts only with [`CURSOR_REQUEST_FLAG_WANT_POSITION`].
+pub const CURSOR_REQUEST_FLAG_WANT_STATE: u8 = 1 << 1;
+/// Encoded size of a [`CursorState`] (`0x5542` version 2).
+pub const CURSOR_STATE_BYTES: usize = 20;
+/// [`CursorState`] flag: the OS shows a cursor on the streamed display.
+pub const CURSOR_STATE_FLAG_VISIBLE: u8 = 1 << 0;
+/// [`CursorState`] flag: Windows confines the cursor; the clip fields are valid.
+pub const CURSOR_STATE_FLAG_CLIPPED: u8 = 1 << 1;
+/// [`CursorState`] flag: the cursor is in the video, because the host could not separate it.
+pub const CURSOR_STATE_FLAG_COMPOSITED: u8 = 1 << 2;
 /// Size of every [`CursorShape`]'s header, and of a whole `Hide`, `Default` or `Show`.
 pub const CURSOR_SHAPE_HEADER_BYTES: usize = 8;
 /// Size of a version 1 `Image`'s fields between the header and the pixels.
@@ -56,12 +70,18 @@ pub const MAX_SCALE: u16 = 400;
 /// Serverinfo element: the host sends shapes.
 pub const SERVERINFO_FIELD: &str = "CursorShapeVersion";
 /// The serverinfo value the hosts in this build speak. Version 2 accepts a request edge above
-/// [`LEGACY_MAX_EDGE`] and may send version 2 `Image`s carrying the original extent.
-pub const SERVERINFO_VERSION: u16 = 2;
+/// [`LEGACY_MAX_EDGE`] and may send version 2 `Image`s carrying the original extent; version 3
+/// sends a [`CursorState`] to a request with `want_state`.
+pub const SERVERINFO_VERSION: u16 = 3;
+/// The serverinfo value from which a host sends [`CursorState`].
+pub const STATE_SERVERINFO_VERSION: u16 = 3;
 
 const VERSION: u8 = 1;
 const VERSION_WITH_ORIGINAL: u8 = 2;
 const REQUEST_VERSION_V2: u8 = 2;
+const STATE_VERSION: u8 = 2;
+const STATE_FLAGS: u8 =
+    CURSOR_STATE_FLAG_VISIBLE | CURSOR_STATE_FLAG_CLIPPED | CURSOR_STATE_FLAG_COMPOSITED;
 const HIDE: u8 = 0;
 const DEFAULT: u8 = 1;
 const SHOW: u8 = 2;
@@ -77,6 +97,9 @@ pub struct CursorShapeRequest {
     pub max_edge: u16,
     /// Also stream unreliable host cursor positions (`0x5542`) when the host offers them.
     pub want_position: bool,
+    /// With `want_position`: send [`CursorState`] rather than [`CursorPosition`]. A host before
+    /// [`STATE_SERVERINFO_VERSION`] ignores it.
+    pub want_state: bool,
 }
 
 impl CursorShapeRequest {
@@ -86,13 +109,13 @@ impl CursorShapeRequest {
         [VERSION, u8::from(self.enabled), edge[0], edge[1]]
     }
 
-    /// Encodes as a version 2 5-byte request carrying `want_position`.
+    /// Encodes as a version 2 5-byte request carrying `want_position` and `want_state`.
     pub fn encode_v2(&self) -> [u8; CURSOR_SHAPE_REQUEST_V2_BYTES] {
         let edge = self.max_edge.to_le_bytes();
-        let flags = if self.enabled && self.want_position {
-            CURSOR_REQUEST_FLAG_WANT_POSITION
-        } else {
-            0
+        let flags = match (self.enabled && self.want_position, self.want_state) {
+            (true, true) => CURSOR_REQUEST_FLAG_WANT_POSITION | CURSOR_REQUEST_FLAG_WANT_STATE,
+            (true, false) => CURSOR_REQUEST_FLAG_WANT_POSITION,
+            (false, _) => 0,
         };
         [
             REQUEST_VERSION_V2,
@@ -122,14 +145,18 @@ impl CursorShapeRequest {
         }
         let enabled = data[1] == 1;
         let max_edge = u16::from_le_bytes([data[2], data[3]]);
-        let want_position = enabled
-            && data[0] >= REQUEST_VERSION_V2
-            && data.len() >= CURSOR_SHAPE_REQUEST_V2_BYTES
-            && (data[4] & CURSOR_REQUEST_FLAG_WANT_POSITION != 0);
+        let flags = if data[0] >= REQUEST_VERSION_V2 && data.len() >= CURSOR_SHAPE_REQUEST_V2_BYTES {
+            data[4]
+        } else {
+            0
+        };
+        let want_position = enabled && flags & CURSOR_REQUEST_FLAG_WANT_POSITION != 0;
+        let want_state = want_position && flags & CURSOR_REQUEST_FLAG_WANT_STATE != 0;
         (1..=MAX_EDGE).contains(&max_edge).then_some(Self {
             enabled,
             max_edge,
             want_position,
+            want_state,
         })
     }
 }
@@ -187,6 +214,86 @@ impl CursorPosition {
             y_norm: u16::from_le_bytes([data[4], data[5]]),
             seq: u32::from_le_bytes([data[8], data[9], data[10], data[11]]),
         })
+    }
+}
+
+/// Host to client (0x5542 version 2), only to a request with `want_state`: the complete state
+/// of the host cursor, so the newest message (by `seq`) always wins on its own. A change of
+/// position alone goes unreliable; a change of anything else goes unreliable and reliable with
+/// the same `seq`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CursorState {
+    /// The OS shows a cursor on the streamed display.
+    pub visible: bool,
+    /// The cursor is in the video, because the host could not separate it from the picture;
+    /// `visible` and the position then come from the OS rather than the capture.
+    pub composited: bool,
+    /// Hotspot X across the picture, as [`CursorPosition::x_norm`]; the last visible position
+    /// while hidden.
+    pub x_norm: u16,
+    /// Hotspot Y, likewise.
+    pub y_norm: u16,
+    /// While the OS confines the cursor: the hotspot range it allows, `[left, top, right,
+    /// bottom]`, inclusive and normalized like the position (a 1x1 lock has `left == right`).
+    pub clip: Option<[u16; 4]>,
+    /// One counter for every `0x5542` of the stream, reliable or not.
+    pub seq: u32,
+}
+
+impl CursorState {
+    pub fn encode(&self) -> [u8; CURSOR_STATE_BYTES] {
+        let mut out = [0u8; CURSOR_STATE_BYTES];
+        out[0] = STATE_VERSION;
+        out[1] = (if self.visible { CURSOR_STATE_FLAG_VISIBLE } else { 0 })
+            | (if self.clip.is_some() { CURSOR_STATE_FLAG_CLIPPED } else { 0 })
+            | (if self.composited { CURSOR_STATE_FLAG_COMPOSITED } else { 0 });
+        out[2..4].copy_from_slice(&self.x_norm.to_le_bytes());
+        out[4..6].copy_from_slice(&self.y_norm.to_le_bytes());
+        out[8..12].copy_from_slice(&self.seq.to_le_bytes());
+        if let Some(clip) = self.clip {
+            for (i, edge) in clip.iter().enumerate() {
+                out[12 + 2 * i..14 + 2 * i].copy_from_slice(&edge.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Parses a state. Shorter than [`CURSOR_STATE_BYTES`], a version below 2, a version 2 with
+    /// unknown flags or a non-zero reserved field, and a clip whose left or top lies past its
+    /// right or bottom reject it. Clip fields are ignored without the clipped flag; a later
+    /// version is read for these fields and the rest is ignored.
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if data.len() < CURSOR_STATE_BYTES || data[0] < STATE_VERSION {
+            return None;
+        }
+        let u16_at = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]);
+        let flags = data[1];
+        if data[0] == STATE_VERSION && (flags & !STATE_FLAGS != 0 || u16_at(6) != 0) {
+            return None;
+        }
+        let clip = if flags & CURSOR_STATE_FLAG_CLIPPED != 0 {
+            let [left, top, right, bottom] = [u16_at(12), u16_at(14), u16_at(16), u16_at(18)];
+            if left > right || top > bottom {
+                return None;
+            }
+            Some([left, top, right, bottom])
+        } else {
+            None
+        };
+        Some(Self {
+            visible: flags & CURSOR_STATE_FLAG_VISIBLE != 0,
+            composited: flags & CURSOR_STATE_FLAG_COMPOSITED != 0,
+            x_norm: u16_at(2),
+            y_norm: u16_at(4),
+            clip,
+            seq: u32::from_le_bytes([data[8], data[9], data[10], data[11]]),
+        })
+    }
+
+    /// Whether `other` differs in more than the position and `seq`: such a change is sent
+    /// reliably as well.
+    pub fn changes_more_than_position(&self, other: &Self) -> bool {
+        (self.visible, self.composited, self.clip) != (other.visible, other.composited, other.clip)
     }
 }
 
@@ -371,11 +478,19 @@ mod tests {
         assert_eq!(CURSOR_POSITION_MESSAGE_TYPE, 0x5542);
         assert_eq!(VERSION, 1);
         assert_eq!(VERSION_WITH_ORIGINAL, 2);
-        assert_eq!(SERVERINFO_VERSION, 2);
+        assert_eq!(SERVERINFO_VERSION, 3);
+        assert_eq!(STATE_SERVERINFO_VERSION, 3);
         assert_eq!(LEGACY_MAX_EDGE, 96);
         assert_eq!(CURSOR_SHAPE_REQUEST_BYTES, 4);
         assert_eq!(CURSOR_SHAPE_REQUEST_V2_BYTES, 5);
         assert_eq!(CURSOR_POSITION_BYTES, 12);
+        assert_eq!(CURSOR_STATE_BYTES, 20);
+        assert_eq!(STATE_VERSION, 2);
+        assert_eq!(CURSOR_REQUEST_FLAG_WANT_STATE, 2);
+        assert_eq!(
+            (CURSOR_STATE_FLAG_VISIBLE, CURSOR_STATE_FLAG_CLIPPED, CURSOR_STATE_FLAG_COMPOSITED),
+            (1, 2, 4)
+        );
         assert_eq!(MAX_EDGE, 127);
         assert_eq!(CURSOR_SHAPE_HEADER_BYTES, 8);
         assert_eq!(CURSOR_SHAPE_IMAGE_HEADER_BYTES, 12);
@@ -390,6 +505,7 @@ mod tests {
             enabled: true,
             max_edge: 96,
             want_position: false,
+            want_state: false,
         };
         assert_eq!(request.encode(), [1, 1, 96, 0]);
         assert_eq!(request.encode_bytes(), [1, 1, 96, 0]);
@@ -398,6 +514,7 @@ mod tests {
             enabled: true,
             max_edge: 64,
             want_position: true,
+            want_state: false,
         };
         assert_eq!(with_pos.encode_v2(), [2, 1, 64, 0, 1]);
         assert_eq!(with_pos.encode_bytes(), [2, 1, 64, 0, 1]);
@@ -405,26 +522,177 @@ mod tests {
             CursorShapeRequest::decode(&with_pos.encode_bytes()),
             Some(with_pos)
         );
+        let with_state = CursorShapeRequest {
+            want_state: true,
+            ..with_pos
+        };
+        assert_eq!(with_state.encode_bytes(), [2, 1, 64, 0, 3]);
+        assert_eq!(
+            CursorShapeRequest::decode(&with_state.encode_bytes()),
+            Some(with_state)
+        );
+        // State counts only with positions, and only in an enable.
+        assert_eq!(CursorShapeRequest::decode(&[2, 1, 64, 0, 2]), Some(request_at(64)));
+        let state_only = CursorShapeRequest {
+            want_position: false,
+            ..with_state
+        };
+        assert_eq!(state_only.encode_bytes(), [1, 1, 64, 0]);
         // A disabled v2 request clears want_position and encodes as v1.
         let stop = CursorShapeRequest {
             enabled: false,
             max_edge: 1,
             want_position: false,
+            want_state: false,
         };
         assert_eq!(CursorShapeRequest::decode(&stop.encode()), Some(stop));
         assert_eq!(CursorShapeRequest::decode(&[2, 0, 1, 0, 1]), Some(stop));
+        assert_eq!(CursorShapeRequest::decode(&[2, 0, 1, 0, 3]), Some(stop));
         assert_eq!(
             CursorShapeRequest::decode(&[1, 1, 127, 0]),
-            Some(CursorShapeRequest {
-                enabled: true,
-                max_edge: 127,
-                want_position: false,
-            })
+            Some(request_at(127))
         );
         for data in [[1, 1, 0, 0], [1, 1, 128, 0], [1, 2, 127, 0], [0, 1, 127, 0]] {
             assert_eq!(CursorShapeRequest::decode(&data), None, "{data:?}");
         }
         assert_eq!(CursorShapeRequest::decode(&[1, 1, 96]), None);
+    }
+
+    fn request_at(max_edge: u16) -> CursorShapeRequest {
+        CursorShapeRequest {
+            enabled: true,
+            max_edge,
+            want_position: false,
+            want_state: false,
+        }
+    }
+
+    #[test]
+    fn cursor_state_matches_the_documented_bytes() {
+        let state = CursorState {
+            visible: true,
+            composited: false,
+            x_norm: 0x1234,
+            y_norm: 0xABCD,
+            clip: Some([0x0010, 0x0020, 0x0030, 0x0040]),
+            seq: 0x0102_0304,
+        };
+        let wire = state.encode();
+        assert_eq!(
+            wire,
+            [
+                2, 0b011, 0x34, 0x12, 0xCD, 0xAB, 0, 0, 4, 3, 2, 1, 0x10, 0, 0x20, 0, 0x30, 0,
+                0x40, 0
+            ]
+        );
+        assert_eq!(CursorState::decode(&wire), Some(state));
+
+        // Hidden, composited, no clip: the clip fields stay zero.
+        let hidden = CursorState {
+            visible: false,
+            composited: true,
+            clip: None,
+            ..state
+        };
+        let wire = hidden.encode();
+        assert_eq!(wire[1], 0b100);
+        assert_eq!(wire[12..], [0; 8]);
+        assert_eq!(CursorState::decode(&wire), Some(hidden));
+
+        // A 1x1 lock is a clip whose edges meet.
+        let lock = CursorState {
+            clip: Some([500, 600, 500, 600]),
+            ..state
+        };
+        assert_eq!(CursorState::decode(&lock.encode()), Some(lock));
+    }
+
+    #[test]
+    fn cursor_state_refuses_what_the_document_refuses() {
+        let state = CursorState {
+            visible: true,
+            composited: false,
+            x_norm: 1,
+            y_norm: 2,
+            clip: Some([10, 20, 30, 40]),
+            seq: 7,
+        };
+        let wire = state.encode();
+        // Every cut short.
+        for len in 0..CURSOR_STATE_BYTES {
+            assert_eq!(CursorState::decode(&wire[..len]), None, "{len} bytes");
+        }
+        // Version 0 and 1 (a version 1 position is 12 bytes, but not even 20 of them pass).
+        for version in [0, 1] {
+            let mut bad = wire;
+            bad[0] = version;
+            assert_eq!(CursorState::decode(&bad), None, "version {version}");
+        }
+        // Unknown flags and a reserved field in version 2.
+        for flag in [0x08, 0x10, 0x80] {
+            let mut bad = wire;
+            bad[1] |= flag;
+            assert_eq!(CursorState::decode(&bad), None, "flag {flag:#x}");
+        }
+        for at in [6, 7] {
+            let mut bad = wire;
+            bad[at] = 1;
+            assert_eq!(CursorState::decode(&bad), None, "reserved byte {at}");
+        }
+        // A clip turned inside out, on either axis.
+        let flipped = CursorState {
+            clip: Some([31, 20, 30, 40]),
+            ..state
+        };
+        assert_eq!(CursorState::decode(&flipped.encode()), None);
+        let flipped = CursorState {
+            clip: Some([10, 41, 30, 40]),
+            ..state
+        };
+        assert_eq!(CursorState::decode(&flipped.encode()), None);
+        // Without the clipped flag the clip fields are ignored, even inside out.
+        let mut unclipped = wire;
+        unclipped[1] &= !CURSOR_STATE_FLAG_CLIPPED;
+        unclipped[12..14].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(
+            CursorState::decode(&unclipped),
+            Some(CursorState { clip: None, ..state })
+        );
+        // A later version: these fields are read, unknown flags and bytes after them ignored.
+        let mut later = wire.to_vec();
+        later[0] = 3;
+        later[1] |= 0x80;
+        later[6] = 9;
+        later.extend_from_slice(&[0xAA; 4]);
+        assert_eq!(CursorState::decode(&later), Some(state));
+    }
+
+    #[test]
+    fn a_state_change_beyond_the_position_is_reliable() {
+        let state = CursorState {
+            visible: true,
+            composited: false,
+            x_norm: 1,
+            y_norm: 2,
+            clip: None,
+            seq: 1,
+        };
+        let moved = CursorState {
+            x_norm: 9,
+            y_norm: 9,
+            seq: 2,
+            ..state
+        };
+        assert!(!state.changes_more_than_position(&moved));
+        for other in [
+            CursorState { visible: false, ..moved },
+            CursorState { composited: true, ..moved },
+            CursorState { clip: Some([0, 0, 9, 9]), ..moved },
+        ] {
+            assert!(state.changes_more_than_position(&other), "{other:?}");
+        }
+        let clipped = CursorState { clip: Some([0, 0, 9, 9]), ..state };
+        assert!(clipped.changes_more_than_position(&CursorState { clip: Some([0, 0, 9, 8]), ..clipped }));
     }
 
     #[test]

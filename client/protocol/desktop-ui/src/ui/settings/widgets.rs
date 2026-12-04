@@ -241,7 +241,8 @@ pub(in crate::ui) fn setting_row(
             || custom_reset.is_some_and(|(_, differs)| differs)
             || (custom_reset.is_none()
                 && keys.first().is_some_and(|key| {
-                    value_text(key, settings, &rows.display, rows.style) != value_text(key, rows.defaults, &rows.display, rows.style)
+                    value_text_for(key, settings, &rows.display, rows.style, rows.tv)
+                        != value_text_for(key, rows.defaults, &rows.display, rows.style, rows.tv)
                 }))
             || rows.layer.as_ref().is_some_and(|(_, overrides)| !keys.is_empty() && overrides.has(keys)));
     // A row whose own control had focus or was dragged when last drawn stays while that control still
@@ -277,7 +278,7 @@ pub(in crate::ui) fn setting_row(
             let inherited = *inherited;
             let own = overrides.has(keys);
             let state = if own {
-                (trf("Otherwise {}", &[&value_text(key, inherited, &rows.display, rows.style)]), *ACCENT_TEXT)
+                (trf("Otherwise {}", &[&value_text_for(key, inherited, &rows.display, rows.style, rows.tv)]), *ACCENT_TEXT)
             } else {
                 let from = rows.sources.iter().find(|(layer, _)| layer.has(keys)).map(|(_, from)| from.as_str());
                 (from.unwrap_or(tr("From main settings")).to_owned(), *ON_SURFACE_VARIANT)
@@ -320,8 +321,8 @@ pub(in crate::ui) fn setting_row(
             let (default, differs) = match custom_reset {
                 Some((default, differs)) => (tr(default).to_owned(), differs),
                 None => {
-                    let default = value_text(key, rows.defaults, &rows.display, rows.style);
-                    let differs = !second && value_text(key, settings, &rows.display, rows.style) != default;
+                    let default = value_text_for(key, rows.defaults, &rows.display, rows.style, rows.tv);
+                    let differs = !second && value_text_for(key, settings, &rows.display, rows.style, rows.tv) != default;
                     (default, differs)
                 }
             };

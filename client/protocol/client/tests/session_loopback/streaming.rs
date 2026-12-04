@@ -161,6 +161,24 @@ fn run_session(direct_submit: bool, packed_format: Option<u32>) {
         .video_receive_buffer()
         .expect("the video socket's receive buffer is known");
     assert!(buffer.asked > 0 && buffer.granted > 0, "{buffer:?}");
+    // Loopback RTSP ANNOUNCE emitted x-rl-video[0].recvBufKiB and the older/generic FakeHost
+    // ignored it cleanly without breaking the stream.
+    let sdp = host
+        .announce_sdp
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("ANNOUNCE SDP captured");
+    let recv_buf_line = sdp
+        .lines()
+        .map(str::trim_end)
+        .find(|line| line.starts_with("a=x-rl-video[0].recvBufKiB:"))
+        .expect("ANNOUNCE includes x-rl-video[0].recvBufKiB");
+    let announced_kib: u32 = recv_buf_line
+        .trim_start_matches("a=x-rl-video[0].recvBufKiB:")
+        .parse()
+        .expect("numeric recvBufKiB");
+    assert!(announced_kib > 0, "{recv_buf_line}");
 
     let stats = session.stats();
     assert!(stats.rtt.is_some());

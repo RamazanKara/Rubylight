@@ -33,4 +33,5 @@
     <string name="home_view_sort_playtime">Час у грі</string>
     <string name="home_view_order_ascending">За зростанням</string>
     <string name="home_view_order_descending">За спаданням</string>
+    <string name="home_view_sort_host_order">Порядок хоста</string>
 </resources>

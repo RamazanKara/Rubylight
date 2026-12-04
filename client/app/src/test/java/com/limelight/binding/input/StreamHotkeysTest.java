@@ -38,7 +38,7 @@ public class StreamHotkeysTest {
     }
 
     @Test
-    public void theDefaultsAreMoonlightsAndTheOldMenuAndCursorChordsStillWork() throws Exception {
+    public void theDefaultsAreMoonlightsAndTheOldCursorChordStillWorks() throws Exception {
         StreamHotkeys.Table table = table();
         assertEquals(StreamHotkeys.STREAM_MENU, id(table.at(CTRL_ALT_SHIFT, 0x09)));
         assertEquals(StreamHotkeys.QUIT, id(table.at(CTRL_ALT_SHIFT, 'Q')));
@@ -46,10 +46,14 @@ public class StreamHotkeysTest {
         assertEquals(StreamHotkeys.OVERLAY, id(table.at(CTRL_ALT_SHIFT, 'S')));
         assertEquals(StreamHotkeys.PC_KEYBOARD, id(table.at(CTRL_ALT_SHIFT, 'K')));
         assertEquals(StreamHotkeys.CURSOR, id(table.at(CTRL_ALT_SHIFT, 'P')));
-        StreamHotkeys.Match menu = table.at(CTRL_ALT_SHIFT, 'M');
-        assertEquals(StreamHotkeys.STREAM_MENU, id(menu));
-        assertEquals("Ctrl + Alt + Shift + M", menu.old.label);
-        assertEquals(StreamHotkeys.CURSOR, id(table.at(CTRL_ALT_SHIFT, 'C')));
+        // M is the mouse mode on both apps now, and A its lock: the menu's old M is gone.
+        StreamHotkeys.Match mouse = table.at(CTRL_ALT_SHIFT, 'M');
+        assertEquals(StreamHotkeys.MOUSE_MODE, id(mouse));
+        assertNull(mouse.old);
+        assertEquals(StreamHotkeys.MOUSE_MODE_LOCK, id(table.at(CTRL_ALT_SHIFT, 'A')));
+        StreamHotkeys.Match cursor = table.at(CTRL_ALT_SHIFT, 'C');
+        assertEquals(StreamHotkeys.CURSOR, id(cursor));
+        assertEquals("Ctrl + Alt + Shift + C", cursor.old.label);
         // The exact modifiers: Ctrl+Alt+Q or Ctrl+Alt+Shift+Win+Q goes to the PC.
         assertNull(table.at(0x06, 'Q'));
         assertNull(table.at(CTRL_ALT_SHIFT | 0x08, 'Q'));
@@ -62,7 +66,7 @@ public class StreamHotkeysTest {
         StreamHotkeys.Table table = table();
         assertEquals(StreamHotkeys.STREAM_MENU, id(table.at(0x02, 0x71)));
         assertNull(table.at(CTRL_ALT_SHIFT, 0x09));
-        assertNull(table.at(CTRL_ALT_SHIFT, 'M'));
+        assertEquals(StreamHotkeys.MOUSE_MODE, id(table.at(CTRL_ALT_SHIFT, 'M')));
 
         StreamHotkeys.turnOff(prefs, StreamHotkeys.QUIT);
         assertNull(table().at(CTRL_ALT_SHIFT, 'Q'));
@@ -125,10 +129,10 @@ public class StreamHotkeysTest {
 
     @Test
     public void anOldChordSaysOnceWhereItMoved() throws Exception {
-        StreamHotkeys.Match menu = table().at(CTRL_ALT_SHIFT, 'M');
-        assertTrue(menu.firstOldUse(prefs));
-        assertFalse(table().at(CTRL_ALT_SHIFT, 'M').firstOldUse(prefs));
-        assertFalse(table().at(CTRL_ALT_SHIFT, 0x09).firstOldUse(prefs));
+        StreamHotkeys.Match cursor = table().at(CTRL_ALT_SHIFT, 'C');
+        assertTrue(cursor.firstOldUse(prefs));
+        assertFalse(table().at(CTRL_ALT_SHIFT, 'C').firstOldUse(prefs));
+        assertFalse(table().at(CTRL_ALT_SHIFT, 'P').firstOldUse(prefs));
         // The notice's flag is no binding.
         assertTrue(StreamHotkeys.bindings(prefs).isEmpty());
     }

@@ -257,9 +257,10 @@ final class StreamMenuCatalog {
         List<Entry> entries = new ArrayList<>();
         // Off first, like the settings picker; a mode counts as chosen only while the overlay shows.
         entries.add(entry(Section.OVERLAY_STYLE, Item.OVERLAY_OFF, R.string.overlay_off, R.drawable.ic_check, !o.overlayShown));
-        String[] modes = {PerformanceOverlay.MODE_COMPACT, PerformanceOverlay.MODE_STATISTICS, PerformanceOverlay.MODE_DEBUG};
-        Item[] items = {Item.OVERLAY_COMPACT, Item.OVERLAY_STATISTICS, Item.OVERLAY_DEBUG};
-        int[] labels = {R.string.overlay_compact, R.string.overlay_statistics, R.string.overlay_debug};
+        String[] modes = {PerformanceOverlay.MODE_MICRO, PerformanceOverlay.MODE_COMPACT, PerformanceOverlay.MODE_STATISTICS,
+                PerformanceOverlay.MODE_DEBUG};
+        Item[] items = {Item.OVERLAY_MICRO, Item.OVERLAY_COMPACT, Item.OVERLAY_STATISTICS, Item.OVERLAY_DEBUG};
+        int[] labels = {R.string.overlay_micro, R.string.overlay_compact, R.string.overlay_statistics, R.string.overlay_debug};
         for (int i = 0; i < modes.length; i++) {
             entries.add(entry(Section.OVERLAY_STYLE, items[i], labels[i], R.drawable.ic_check,
                     o.overlayShown && modes[i].equals(o.overlayMode)));
@@ -273,10 +274,12 @@ final class StreamMenuCatalog {
             entries.add(entry(Section.OVERLAY_POSITION, positions[i], positionLabels[i], R.drawable.ic_check, corners[i] == current));
         }
         entries.add(action(Section.DIAGNOSTICS, Item.OVERLAY_COPY, R.string.overlay_copy, R.drawable.ic_copy));
+        entries.add(action(Section.DIAGNOSTICS, Item.STREAM_DIAGNOSTICS, R.string.stream_diagnostics, R.drawable.ic_file));
         entries.add(action(Section.DIAGNOSTICS, Item.STREAM_HEALTH, R.string.health_title, R.drawable.ic_pulse));
         if (o.canSendInput) {
             entries.add(action(Section.DIAGNOSTICS, Item.LATENCY_TEST, R.string.latency_test, R.drawable.ic_timer));
         }
+        entries.add(action(Section.DIAGNOSTICS, Item.PROBLEM_REPORT, R.string.report_problem, R.drawable.ic_help));
         return entries;
     }
 

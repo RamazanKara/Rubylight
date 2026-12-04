@@ -95,6 +95,7 @@ impl App {
         self.base_probe_retried = None;
         self.packed_probed = None;
         self.window_changed = true;
+        self.refresh_hdr_display();
         eprintln!(
             "nightjar: renderer switched to {} swapchain for stream",
             if sdl::renderer_linear(made) {

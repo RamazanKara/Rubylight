@@ -63,6 +63,9 @@ impl rusty_enet::Socket for LossySocket {
 pub type Notices = Arc<Mutex<Vec<(Instant, Vec<u8>)>>>;
 /// Frame Warp control messages the client got: message type and payload.
 pub type FrameWarpMessages = Arc<Mutex<Vec<(u16, Vec<u8>)>>>;
+/// Device-drawn cursor messages the client got (0x5541 and 0x5542), in arrival order: message
+/// type and payload.
+pub type CursorMessages = Arc<Mutex<Vec<(u16, Vec<u8>)>>>;
 
 pub struct Client {
     pub control_down: Arc<AtomicBool>,
@@ -90,6 +93,8 @@ pub struct Client {
     pub party_audio: Notices,
     /// Frame Warp messages (0x5544 to 0x5546) the host sent, with their types.
     pub frame_warp: FrameWarpMessages,
+    /// Cursor shapes (0x5541) and positions or states (0x5542) the host sent.
+    pub cursor: CursorMessages,
     /// Plain control messages for the worker to send, reliable.
     pub outbox: Arc<Mutex<Vec<Vec<u8>>>>,
     /// Sockets ENet and the video pings move to (`move_to`).
@@ -127,6 +132,7 @@ impl Client {
         let curtain = Notices::default();
         let party_audio = Notices::default();
         let frame_warp = FrameWarpMessages::default();
+        let cursor = CursorMessages::default();
         let outbox = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
         let control_move = Arc::<Mutex<Option<UdpSocket>>>::default();
         let video_move = Arc::<Mutex<Option<UdpSocket>>>::default();
@@ -168,6 +174,7 @@ impl Client {
         let worker_curtain = curtain.clone();
         let worker_party_audio = party_audio.clone();
         let worker_frame_warp = frame_warp.clone();
+        let worker_cursor = cursor.clone();
         let worker_rounds = rounds.clone();
         let worker_keyframe_heartbeat = keyframe_heartbeat.clone();
         let worker = thread::spawn(move || -> Result<()> {
@@ -244,6 +251,13 @@ impl Client {
                                 .lock()
                                 .unwrap()
                                 .push((kind, payload.clone()));
+                        }
+                        if matches!(
+                            kind,
+                            rubylight_protocol::cursor_shape::CURSOR_SHAPE_MESSAGE_TYPE
+                                | rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE
+                        ) {
+                            worker_cursor.lock().unwrap().push((kind, payload.clone()));
                         }
                         if kind == butterpollo_media_policy::link_notice::LINK_NOTICE_MESSAGE_TYPE {
                             worker_notices
@@ -324,6 +338,7 @@ impl Client {
             curtain,
             party_audio,
             frame_warp,
+            cursor,
             outbox,
             control_move,
             video_move,

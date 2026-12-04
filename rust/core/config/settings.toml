@@ -79,6 +79,7 @@ folded_groups = [
   "GOG options",
   "Playnite",
   "Game folders",
+  "ROM folders",
   "Covers",
   "Play together",
   "Lossless Scaling",
@@ -100,6 +101,7 @@ ea = "EA app options"
 ubisoft = "Ubisoft Connect options"
 gog = "GOG options"
 local = "Game folders"
+rom = "ROM folders"
 playnite = "Playnite"
 
 [[web.main_sections]]
@@ -391,6 +393,7 @@ keys = [
   "playnite_autosync_require_replacement",
   "library_local_folders",
   "library_local_exclude",
+  "library_rom_profiles",
   "steamgriddb_api_key",
   "nucleus_path",
   "nucleus_coop_players",
@@ -3489,6 +3492,19 @@ description = "Subfolders inside your Game folders to skip during scanning, by n
 inactive_hint = "Add at least one Game folder to use this setting."
 control = { kind = "list", placeholder = "Tools" }
 visible_when = { ref = "folders" }
+
+[[setting]]
+key = "library_rom_profiles"
+part = "library"
+type = "list"
+default = "[]"
+category = "library"
+group = "ROM folders"
+label = "ROM folder profiles"
+description = "Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate."
+details = "Each profile sets an emulator executable, arguments containing {rom}, a ROM folder, file extensions, and optional subfolder scanning. Common ROM tags are stripped for titles and SteamGridDB covers."
+control = { kind = "rom-profiles" }
+doc_default = "none"
 
 [[setting]]
 key = "steamgriddb_api_key"

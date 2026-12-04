@@ -110,3 +110,14 @@ Zero collision with `RUBYLIGHT_7_CONTROL_IDS = 0x5548..=0x554F`, `INPUT_DECK_VIR
 | **23** | RTSP `a=x-ss-audio-codec-offer:AC3\|EAC3`, `a=x-ss-audio-codec-accept:AC3\|EAC3`, response `X-SS-Audio-Codec` | Used ONLY when `a=x-rl-audio.codecs` is absent and channels in `{2, 6}`; case-insensitive response confirms Dolby (`32 ms`, unchunked `4096 + 64` B receive/RS cap, NO `assemble_frames()` / `ChunkHeader`). |
 | **25** | Control `0x5602` (unreliable ENet ch `0x08`, 992 B), `x-ml-general.featureFlags` bit `0x08`, PS cap `0x4000` (`type == 0x02`), Input `0x5500_0009` (20 B) | **Strict `0x5500_0009` length disambiguation:** `20 B` (`declared==16`) -> Vibepollo `ControllerSpeakerBinding` (ONLY with `ml_features & 0x08` + encrypted proto 13); `40 B` (`declared==36`) -> Foundation `Touchpad` (ONLY with `native_touchpad`). **`0x4000` scoping:** PS speaker ONLY on `type == 0x02`; `type == 0x04` keeps `LI_CCAP_STEAM_ATTRIBUTES`. Client NEVER emits `0x5500_0009`/`0x08`/`0x4000` if host offers `0x5533` in `a=x-rl-control` OR Foundation `x-ss-general.featureFlags & 0x10`. `0x5602` is right beside `0x5601`, bit-15 clear. |
 | **26** | Existing `0x5500_0008`, `0x5504`, `0x5505` | Reuses already-registered `STEAM_ATTRIBUTES_MAGIC` (`0x5500_0008`), `STEAM_HAPTIC_MESSAGE_TYPE` (`0x5504`), and `STEAM_SETTINGS_MESSAGE_TYPE` (`0x5505`) for physical Steam Controller (2026) (`28de:1302`/`1304`), preserving `0x40_0000` Switch 2 C-button vs `LEFT_GRIP_TOUCH_FLAG` guard. |
+
+## 9. Item 30: Automatic mouse mode
+
+[`30-automatic-mouse-mode.md`](30-automatic-mouse-mode.md) allocates **no control message id**. It extends the cursor shape extension (`0x5540`..`0x5542`, [`cursor-shape.md`](../../client/docs/protocol/cursor-shape.md)) to version 3:
+
+| Surface | Reservation | Notes |
+| --- | --- | --- |
+| `/serverinfo` `CursorShapeVersion` | value `3` (`cursor_shape::SERVERINFO_VERSION`) | A host that sends 3 also speaks 1 and 2. DESCRIBE is unchanged (`a=x-rl-control:0x5540,0x5542` under the existing rules). |
+| `0x5540` request, v2 `flags` | bit 1 `CURSOR_REQUEST_FLAG_WANT_STATE` | Valid only with bit 0 (positions); a version 2 host ignores it. Bits 2..7 stay 0. |
+| `0x5542` version 2 | 20-byte cursor state (`cursor_shape::CursorState`): `0 version = 2`, `1 flags` (bit 0 `VISIBLE`, bit 1 `CLIPPED`, bit 2 `COMPOSITED`), `2 x_norm u16`, `4 y_norm u16`, `6 reserved u16`, `8 seq u32`, `12..20` clip left/top/right/bottom `u16` (inclusive, normalized like positions) | Sent only to a client that set bit 1. Position-only changes go unreliable; changes of a flag or the clip go both unreliable and reliable with the same `seq`. `0x5542` keeps its id (`ids.rs`: "cursor position and state"). |
+| `HostCapabilities::Feature` | `AutomaticMouse` / Java `AUTOMATIC_MOUSE` | Proven by `CursorShapeVersion >= 3`. |

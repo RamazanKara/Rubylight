@@ -169,6 +169,8 @@ pub struct StreamConfig {
     /// The client's route to the host is Wi-Fi or cellular, so a Rubylight host paces for a
     /// wireless link from the first frame. False when wired, unknown or undeterminable.
     pub client_wireless: bool,
+    /// Granted OS UDP video receive buffer in KiB (`x-rl-video[0].recvBufKiB`); 0 when unknown.
+    pub recv_buf_kib: u32,
     /// CAPABILITY_* of the video decoder, with slices per frame in the top byte.
     pub video_capabilities: u32,
     /// CAPABILITY_* of the audio decoder.
@@ -223,6 +225,7 @@ impl Default for StreamConfig {
             pyrowave_link_mbps: 0,
             pyrowave_pace_mbps: 0,
             client_wireless: false,
+            recv_buf_kib: 0,
             video_capabilities: 0,
             audio_capabilities: 0,
             audio_passthrough: 0,
@@ -573,6 +576,12 @@ pub fn generate(p: &SdpParams<'_>) -> Sdp {
     // Only ever 1: a wired or unknown route sends nothing, never a 0.
     if c.client_wireless {
         a.add("x-rl-video[0].clientWireless", 1);
+    }
+    // Granted OS UDP video receive buffer in KiB, for Sunshine/Rubylight hosts to avoid
+    // bursting large keyframes past a constrained kernel socket buffer (e.g. 256 KiB on Android TV).
+    // Older and third-party hosts ignore unknown attributes; legacy GFE hosts never see x-rl-* lines.
+    if sunshine && c.recv_buf_kib > 0 {
+        a.add(rubylight_protocol::video_packet::RECV_BUF_KIB_ATTRIBUTE, c.recv_buf_kib);
     }
     // The 3.0 extensions, only when asked for and offered: a host without them never sees
     // the keys.

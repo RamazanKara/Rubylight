@@ -86,6 +86,7 @@ public class SettingsKeysTest {
             "checkbox_content_rate_frame_rate",
             "checkbox_back_opens_menu", "checkbox_back_as_guide",
             "checkbox_system_keys_fullscreen_only", "checkbox_roaming_metered",
+            MouseModeChoice.PREF,
             com.limelight.console.HomeSettings.PREF_KEY));
     // Stored settings that are read outside PreferenceConfiguration.
     private static final Set<String> READ_ELSEWHERE = new HashSet<>(Arrays.asList(
@@ -351,6 +352,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_mouse_nav_buttons", new Read(false, true, c -> c.mouseNavButtons));
         reads.put("checkbox_local_mouse_cursor", new Read(false, true, c -> c.localMouseCursor));
         reads.put("checkbox_absolute_mouse_mode", new Read(false, true, c -> c.absoluteMouseMode));
+        reads.put(MouseModeChoice.PREF, new Read("captured", "automatic", c -> c.mouseMode));
         reads.put("checkbox_input_only_any_host", new Read(false, true, c -> c.inputOnlyAnyHost));
         reads.put("checkbox_show_onscreen_controls", new Read(false, true, c -> c.onscreenController));
         reads.put("checkbox_osc_auto_hide", new Read(false, true, c -> c.oscAutoHideOnController));
@@ -380,6 +382,7 @@ public class SettingsKeysTest {
         reads.put("list_resolution_screen2", new Read("native", "1920x1080", c -> c.secondScreenResolution));
         reads.put("checkbox_enable_perf_overlay", new Read(false, true, c -> c.enablePerfOverlay));
         reads.put("performance_overlay_position", new Read("top_left", "bottom_right", c -> c.overlayPosition));
+        reads.put("performance_overlay_opacity", new Read(100, 60, c -> c.overlayOpacity));
         reads.put("checkbox_compact_overlay_device_info", new Read(false, true, c -> c.compactOverlayDeviceInfo));
         reads.put("checkbox_enable_pip", new Read(false, true, c -> c.enablePip));
         reads.put("checkbox_auto_reconnect", new Read(false, true, c -> c.autoReconnect));

@@ -523,10 +523,17 @@ impl Launcher {
     /// them in reading order. What the row's title leaves them is said to it next frame.
     pub(super) fn actions(&mut self, ui: &mut Ui, view: &View<'_>, commands: &mut Vec<Command>) {
         let mut used = 0.0;
-        if let Screen::Apps(id) = self.screen
-            && let Some(host) = view.hosts.get(id) {
-                used = self.apps_head(ui, host, commands);
+        match self.screen {
+            Screen::Apps(id) => {
+                if let Some(host) = view.hosts.get(id) {
+                    used = self.apps_head(ui, host, commands);
+                }
             }
+            Screen::AllGames => {
+                used = self.all_games_head(ui);
+            }
+            _ => {}
+        }
         if (used - self.header_width).abs() > 0.5 {
             self.header_width = used;
             ui.ctx().request_repaint();

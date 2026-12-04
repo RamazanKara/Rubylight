@@ -17,6 +17,31 @@ const VIDEO_ONLY_DROPPED_PROPERTY: &std::ffi::CStr = c"SDL.renderer.gpu.video_on
 #[cfg(target_os = "linux")]
 const READ_BACK_PROPERTY: &std::ffi::CStr = c"SDL.renderer.gpu.read_back";
 
+/// Whether Windows' D3D11 back buffer clear (`SDL_RenderClear`) can be skipped safely because the
+/// opaque video pass covers every pixel of `output` (saving a 66 MB/frame 4K `RGBA16F` clear on
+/// integrated GPUs). Never skips when there is no opaque video texture, when Frame Warp may leave
+/// shifted edges, when the picture is letterboxed/pillarboxed, or on a frame that must flush a
+/// resize/display change (`force_clear`).
+#[cfg(any(windows, test))]
+pub(super) fn skip_window_clear(
+    has_video: bool,
+    dst: &SDL_FRect,
+    output: (i32, i32),
+    warp_identity: bool,
+    force_clear: bool,
+) -> bool {
+    if !has_video || !warp_identity || force_clear || output.0 <= 0 || output.1 <= 0 {
+        return false;
+    }
+    if !(dst.x.is_finite() && dst.y.is_finite() && dst.w.is_finite() && dst.h.is_finite()) {
+        return false;
+    }
+    dst.x <= 0.0
+        && dst.y <= 0.0
+        && dst.x + dst.w >= output.0 as f32
+        && dst.y + dst.h >= output.1 as f32
+}
+
 impl Streaming {
     /// The current picture through AI enhancement at `output`, or None to draw the picture itself:
     /// a picture it does not read (software-decoded, PyroWave, packed), or the mode failed, which
@@ -124,7 +149,7 @@ impl Streaming {
     /// # Safety
     /// `renderer` is the live renderer of the presenting thread.
     #[cfg(target_os = "linux")]
-    pub(super) unsafe fn clear_window(&mut self, renderer: *mut SDL_Renderer, unscaled: bool) {
+    pub(super) unsafe fn clear_window(&mut self, renderer: *mut SDL_Renderer, unscaled: bool, _skip_clear: bool) {
         // SAFETY: caller guarantees `renderer` is the live renderer of the presenting thread.
         unsafe {
             let props = SDL_GetRendererProperties(renderer);
@@ -164,7 +189,16 @@ impl Streaming {
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub(super) unsafe fn clear_window(&mut self, renderer: *mut SDL_Renderer, _unscaled: bool) {
+    pub(super) unsafe fn clear_window(&mut self, renderer: *mut SDL_Renderer, _unscaled: bool, skip_clear: bool) {
+        // On Windows D3D11, skipping a redundant full-screen clear when the opaque video quad
+        // covers the entire viewport avoids writing 66 MB/frame to an RGBA16F 4K back buffer.
+        // macOS Metal (TBDR) keeps `SDL_RenderClear` so the pass uses `MTLLoadActionClear`.
+        #[cfg(windows)]
+        if skip_clear {
+            return;
+        }
+        #[cfg(not(windows))]
+        let _ = skip_clear;
         // SAFETY: caller guarantees `renderer` is live on the calling thread.
         unsafe {
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);

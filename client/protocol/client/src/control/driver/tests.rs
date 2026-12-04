@@ -398,6 +398,7 @@ fn a_connect_none_of_whose_datagrams_left_fails_with_the_error() {
         control_messages: Vec::new(),
         client_roaming: false,
         cursor_shape_large: false,
+        cursor_state: false,
     };
     inject_sends(Some(Err(UNREACHABLE)));
     let result = connect(config, caps, &[0; 16], SessionOptions::default());
@@ -773,6 +774,7 @@ fn control_connect_stops_promptly_on_interrupt() {
         control_messages: Vec::new(),
         client_roaming: false,
         cursor_shape_large: false,
+        cursor_state: false,
     };
     let trigger = interrupt.clone();
     std::thread::spawn(move || {

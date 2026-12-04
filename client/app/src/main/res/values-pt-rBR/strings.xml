@@ -176,7 +176,7 @@
     <string name="summary_native_touchpad">Envia gestos multitoque do touchpad direto ao Windows (rolagem e deslizes de 3/4 dedos). Volta ao movimento de mouse se não houver suporte.</string>
     <string name="stream_native_touchpad_fallback">Esta transmissão não aceita dedos do touchpad, então o touchpad move o mouse.</string>
     <string name="title_checkbox_absolute_mouse_mode">Modo do mouse</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Capturado prende o cursor para controle de câmera 3D em jogos. Ponteiro da área de trabalho se move livremente como um cursor normal.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">Automático captura o mouse quando um jogo o assume e oferece um ponteiro de desktop desenhado por este dispositivo quando o PC mostra o ponteiro; em PCs que não conseguem informar o ponteiro, fica em Capturado. Escolha Capturado ou Ponteiro de desktop para manter um só modo em todos os jogos.</string>
     <string name="title_checkbox_mouse_nav_buttons">Botões voltar/avançar do mouse</string>
     <string name="summary_checkbox_mouse_nav_buttons">Encaminha os botões laterais Voltar e Avançar do mouse para o PC. Deixe desativado se o botão direito acionar Voltar no seu dispositivo.</string>
     <string name="category_on_screen_controls_settings">Controles na tela</string>

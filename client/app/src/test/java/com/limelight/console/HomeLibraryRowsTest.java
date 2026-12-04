@@ -651,4 +651,40 @@ public class HomeLibraryRowsTest {
             NightjarJni.forceUnavailableForTest(null);
         }
     }
+
+    @Test
+    public void hostOrderPreservesHostRankingAndNotAddedDefaultsToIt() throws Exception {
+        tower(Collections.singletonList("library.unadded"),
+                game(1, "Zeta", "steam", true, 100L),
+                game(2, "Alpha", "steam", true, 500L),
+                found("Best Match", "gog", true),
+                found("Alpha Pick", "gog", true),
+                found("Third Pick", "gog", true));
+        HomeModel raw = model();
+        // Default Title A-Z keeps added games alphabetical, while Not added preserves host ranking.
+        assertEquals(Arrays.asList("Alpha", "Zeta"), titles(raw.row("shelf:store:steam").cards));
+        assertEquals(Arrays.asList("Best Match", "Alpha Pick", "Third Pick"), titles(raw.row("shelf:unadded").cards));
+        assertEquals(Arrays.asList("Best Match", "Alpha Pick", "Third Pick"),
+                titles(AllGamesActivity.cardsOf(raw, HomeModel.FILTER_UNADDED)));
+
+        // Last played sorts added games by recency without collapsing Not added to A-Z.
+        HomeModel byRecent = raw.sorted(NEWEST);
+        assertEquals(Arrays.asList("Alpha", "Zeta"), titles(byRecent.row("shelf:store:steam").cards));
+        assertEquals(Arrays.asList("Best Match", "Alpha Pick", "Third Pick"),
+                titles(AllGamesActivity.cardsOf(byRecent, HomeModel.FILTER_UNADDED)));
+
+        // Host order ascending keeps exact host ranking across added and unadded games.
+        HomeView hostAsc = new HomeView(HomeView.Layout.ROWS, HomeView.Group.STORE, HomeView.Size.MEDIUM,
+                HomeView.Sort.HOST_ORDER, HomeView.Order.ASCENDING);
+        HomeModel byHost = raw.sorted(hostAsc);
+        assertEquals(Arrays.asList("Zeta", "Alpha"), titles(byHost.row("shelf:store:steam").cards));
+        assertEquals(Arrays.asList("Best Match", "Alpha Pick", "Third Pick"),
+                titles(AllGamesActivity.cardsOf(byHost, HomeModel.FILTER_UNADDED)));
+
+        // Host order descending flips the ranking.
+        HomeModel byHostDesc = raw.sorted(hostAsc.with(HomeView.Order.DESCENDING));
+        assertEquals(Arrays.asList("Alpha", "Zeta"), titles(byHostDesc.row("shelf:store:steam").cards));
+        assertEquals(Arrays.asList("Third Pick", "Alpha Pick", "Best Match"),
+                titles(AllGamesActivity.cardsOf(byHostDesc, HomeModel.FILTER_UNADDED)));
+    }
 }

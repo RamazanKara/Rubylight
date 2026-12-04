@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">Leistungs-Overlay</string>
     <string name="stream_hotkey_action_stream_menu">Kontrollzentrum</string>
     <string name="stream_hotkey_action_cursor">Mauszeiger ein- oder ausblenden</string>
+    <string name="stream_hotkey_action_mouse_mode">Mausmodus wechseln</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">Mausmodus fixieren oder lösen</string>
     <string name="stream_hotkey_moved">%1$s ist jetzt %2$s</string>
     <string name="stream_hotkeys_unavailable">Stream-Tastenkürzel nicht verfügbar: %1$s</string>
 </resources>

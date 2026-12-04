@@ -292,6 +292,8 @@ final class ActionSheetRows {
         row.setAddStatesFromChildren(true);
         row.setBackground(new GlassControlDrawable(context, GlassControlDrawable.Kind.ROW, res.getDimension(R.dimen.nj_radius_control)));
         row.setPadding(spacing * 2, tv ? spacing : spacing * 3 / 2, spacing * 2, tv ? spacing / 4 : spacing / 2);
+        // The slider below reaches into this padding (its negative margins); unclipped, its thumb stays whole at either end.
+        row.setClipToPadding(false);
         LinearLayout line = new LinearLayout(context);
         line.setGravity(Gravity.CENTER_VERTICAL);
         TextView name = new TextView(context);

@@ -387,7 +387,7 @@ async fn library_discovery_and_import_require_authentication_and_validate_identi
         StatusCode::OK,
     )
     .await;
-    assert_eq!(discovery["sources"].as_array().unwrap().len(), 8);
+    assert_eq!(discovery["sources"].as_array().unwrap().len(), 9);
     assert!(
         discovery["sources"]
             .as_array()
@@ -395,6 +395,14 @@ async fn library_discovery_and_import_require_authentication_and_validate_identi
             .iter()
             .any(|source| source["source"] == "microsoft"),
         "the Microsoft Store and Xbox source is scanned"
+    );
+    assert!(
+        discovery["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|source| source["source"] == "rom"),
+        "the ROM folders source is scanned"
     );
     let state = |key: &str| {
         discovery["sources"]
@@ -408,6 +416,11 @@ async fn library_discovery_and_import_require_authentication_and_validate_identi
         state("local"),
         Some(json!("disabled")),
         "no game folders by default"
+    );
+    assert_eq!(
+        state("rom"),
+        Some(json!("disabled")),
+        "no ROM profiles by default"
     );
     assert_ne!(state("epic"), Some(json!("disabled")));
     assert_ne!(state("gog"), Some(json!("disabled")));

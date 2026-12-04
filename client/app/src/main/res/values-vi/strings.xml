@@ -176,7 +176,7 @@
     <string name="summary_native_touchpad">Gửi trực tiếp cử chỉ bàn di chuột đa ngón tới Windows (cuộn và vuốt 3/4 ngón). Sẽ chuyển về di chuột thường nếu không hỗ trợ.</string>
     <string name="stream_native_touchpad_fallback">Luồng này không nhận ngón tay bàn di chuột, nên bàn di chuột sẽ di chuyển chuột.</string>
     <string name="title_checkbox_absolute_mouse_mode">Chế độ chuột</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Đã chiếm khóa con trỏ để xoay camera 3D trong trò chơi. Con trỏ máy tính di chuyển tự do như con trỏ thông thường.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">“Tự động” bắt giữ chuột khi trò chơi chiếm chuột và cho bạn con trỏ desktop do thiết bị này vẽ khi PC hiện con trỏ; trên PC không báo được con trỏ, chế độ vẫn là “Bắt giữ”. Chọn “Bắt giữ” hoặc “Con trỏ desktop” để giữ một chế độ cho mọi trò chơi.</string>
     <string name="title_checkbox_mouse_nav_buttons">Nút lùi/tiến của chuột</string>
     <string name="summary_checkbox_mouse_nav_buttons">Chuyển tiếp các nút cạnh Quay lại và Tiến tới của chuột về PC. Hãy để tắt nếu nhấp chuột phải kích hoạt Quay lại trên thiết bị của bạn.</string>
     <string name="category_on_screen_controls_settings">Điều khiển trên màn hình</string>

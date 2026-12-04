@@ -547,7 +547,7 @@ fn a_pcs_page_view_steps_the_sort_chosen_for_home_and_its_list_follows() {
     let id = f.hosts.list[0].id;
     let left = |f: &Frames, name: &str| f.placed.iter().find(|(t, ..)| t == name).map(|p| p.1.left()).expect(name);
     assert!(left(&f, "App 1") < left(&f, "App 3"), "as the PC arranged them: {:?}", f.drawn);
-    f.l.open_menu(Dialog::ListView { host: id }, Anchor::Below(Rect::from_min_size(pos2(900.0, 80.0), vec2(48.0, 48.0))), "apps-view".into());
+    f.l.open_menu(Dialog::ListView { host: Some(id) }, Anchor::Below(Rect::from_min_size(pos2(900.0, 80.0), vec2(48.0, 48.0))), "apps-view".into());
     f.settle();
     for row in ["Sort by", "Order", "Title", "Ascending"] {
         assert!(shows(&f, row), "{row}: {:?}", f.drawn);
@@ -560,6 +560,22 @@ fn a_pcs_page_view_steps_the_sort_chosen_for_home_and_its_list_follows() {
     f.settle();
     assert!(shows(&f, "Descending"), "the row says the order now: {:?}", f.drawn);
     assert!(left(&f, "App 3") < left(&f, "App 1"), "Z to A: {:?}", f.drawn);
+}
+
+#[test]
+fn all_games_view_sort_cycles_to_host_order_and_flips_order() {
+    let mut f = home_with_games(3);
+    f.l.go(Screen::AllGames);
+    f.settle();
+    f.l.open_menu(Dialog::ListView { host: None }, Anchor::Below(Rect::from_min_size(pos2(900.0, 80.0), vec2(48.0, 48.0))), "all-games-view".into());
+    f.settle();
+    let sort_row = |f: &Frames| f.placed.iter().find(|(t, ..)| t == "Sort by").map(|p| p.1).expect("Sort by");
+    for expected in [HomeSort::LastPlayed, HomeSort::HostOrder] {
+        let at = sort_row(&f);
+        f.click_at(at.center(), egui::PointerButton::Primary);
+        assert_eq!(f.l.settings.home_sort, expected);
+    }
+    assert!(shows(&f, "Host order"), "{:?}", f.drawn);
 }
 
 /// A waiting Play holds while a dialog is open: no stream starts under it and no typed text goes.

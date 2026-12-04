@@ -101,6 +101,21 @@ pub(crate) fn is_store_client(pid: u32) -> bool {
     })
 }
 
+/// Whether `foreground_pid`'s active window is a small non-fullscreen splash or launcher
+/// (`< 85%` of `display`'s monitor area). Fails open (`false`) when geometry cannot be read,
+/// the foreground process changed, or Windows reports exclusive D3D fullscreen.
+pub(crate) fn is_small_foreground(display: &str, foreground_pid: u32) -> bool {
+    let Some((pid, window_rect, monitor_rect, exclusive)) =
+        butterpollo_win_graphics::foreground::foreground_geometry(display)
+    else {
+        return false;
+    };
+    if pid != foreground_pid || exclusive {
+        return false;
+    }
+    butterpollo_session::launch_curtain::window_is_small(window_rect, monitor_rect)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

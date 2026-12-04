@@ -240,7 +240,7 @@ When capture supports hardware cursor separation (Rubylight's virtual display dr
 {"type":"cursor-shape-request","enabled":true,"wantPosition":true}
 ```
 
-The host then streams binary frames over the `control` channel (with a 1 MiB SCTP send buffer): each frame starts with a 2-byte little-endian message type (`0x5541` for cursor shape with up to 96×96 RGBA pixels and a 32-entry LRU image cache, or `0x5542` for normalized live cursor position and visibility) followed by the same `rubylight_protocol::cursor_shape` payload used over Moonlight ([Control messages](control-messages.md#0x5540-0x5541-and-0x5542-cursor-shape-and-position)). Late-joining guests receive the current cursor shape immediately when they opt in. Clients that do not send `cursor-shape-request`, or streams without hardware cursor separation, keep the OS cursor in the video.
+The host then streams binary frames over the `control` channel (with a 1 MiB SCTP send buffer): each frame starts with a 2-byte little-endian message type (`0x5541` for cursor shape with up to 96×96 RGBA pixels and a 32-entry LRU image cache, or `0x5542` for normalized live cursor position and visibility) followed by the same `rubylight_protocol::cursor_shape` payload used over Moonlight ([Control messages](control-messages.md#0x5540-0x5541-and-0x5542-cursor-shape-position-and-state)). Late-joining guests receive the current cursor shape immediately when they opt in. Clients that do not send `cursor-shape-request`, or streams without hardware cursor separation, keep the OS cursor in the video.
 
 ### Gamepads
 

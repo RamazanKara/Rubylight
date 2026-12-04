@@ -224,19 +224,11 @@ final class GameStreamUiSetup {
         game.streamMenuHint = game.findViewById(R.id.streamMenuHint);
         game.streamMenuHint.getViewTreeObserver().addOnGlobalLayoutListener(() ->
                 game.overlays.placeStreamMenuHint());
-        game.performanceOverlayView = game.findViewById(R.id.performanceOverlay);
-        game.performanceOverlayScroll = game.findViewById(R.id.performanceOverlayScroll);
-        game.overlays.applyPassiveFrameRateCategory();
-        StreamGlass.dressHud(game.performanceOverlayScroll, game.streamMenuHint, game.notificationOverlayView);
-        // AdaptiveLayout disables clipChildren on android.R.id.content while streaming; clipToOutline keeps
-        // the ScrollView's HWUI RenderNode clipped to its rounded GlassPanelDrawable bounds (nightjar#238).
-        game.performanceOverlayScroll.setClipToOutline(true);
-        game.performanceOverlayScroll.setOnTouchListener((view, event) ->
-                !game.overlays.isDebugOverlay() && game.touchInput.onOverlayTouch(view, event));
+        StreamGlass.dressHud(game.streamMenuHint, game.notificationOverlayView);
         game.overlayMode = PerformanceOverlay.normalizeMode(PreferenceManager.getDefaultSharedPreferences(game)
                 .getString("performance_overlay_mode", PerformanceOverlay.MODE_COMPACT));
         game.overlayCorner = OverlayPlacement.Corner.parse(game.prefConfig.overlayPosition);
-        game.overlays.attachOverlayPlacement((android.view.ViewGroup) game.streamView.getParent());
+        game.overlays.bindPerformanceOverlay();
         game.overlays.updatePerformanceOverlay();
 
         game.inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(game);

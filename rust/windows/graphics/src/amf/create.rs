@@ -2,6 +2,15 @@
 //! properties set before Init, and the checks of what Init applied.
 use super::*;
 
+/// ISO/IEC 23001-8 / `AMF_COLOR_MATRIX_COEFFICIENTS_ENUM` value for
+/// `Negotiated::color_matrix()`: 6 = BT.601, 1 = BT.709, 9 = BT.2020 NCL.
+pub(super) fn matrix_coefficients(color_matrix: u8) -> i64 {
+    match color_matrix {
+        0 => 6,
+        2 => 9,
+        _ => 1,
+    }
+}
 /// The `ColorTransferChar` AMF writes into the VUI or sequence header
 /// (`AMF_COLOR_TRANSFER_CHARACTERISTIC_*`, the H.273 codes): ARIB STD-B67
 /// (18) for HLG and Dolby Vision 8.4, SMPTE ST 2084 (16) for other HDR, and
@@ -573,6 +582,18 @@ impl Encoder {
                         return Err(error);
                     }
                     tracing::warn!(error = %format!("{error:#}"), property = name, "AMF output colour property unavailable; driver colour defaults remain. Update the AMD driver or use another codec if colours look wrong");
+                }
+            }
+            // AMF's AV1 encoder uses `Av1InMatrixCoeff` / `Av1OutMatrixCoeff` (separate from
+            // `Av1Input*`/`Av1Output*`). Setting it explicitly ensures AV1 10-bit SDR bitstreams
+            // write exact sequence-header matrix coefficients instead of driver defaults.
+            if config.codec == 2 {
+                let matrix_coeff = matrix_coefficients(matrix);
+                if let Err(error) = e.property_raw("Av1InMatrixCoeff", int(matrix_coeff)) {
+                    tracing::debug!(error = %format!("{error:#}"), property = "Av1InMatrixCoeff", "AMF input colour property unavailable");
+                }
+                if let Err(error) = e.property_raw("Av1OutMatrixCoeff", int(matrix_coeff)) {
+                    tracing::warn!(error = %format!("{error:#}"), property = "Av1OutMatrixCoeff", "AMF output colour matrix property unavailable; driver colour defaults remain. Update the AMD driver or use another codec if colours look wrong");
                 }
             }
             let range = OutputRange::configure(config.codec, config.full_range(), |name, full| {

@@ -415,14 +415,17 @@ const fn hotkey(id: &'static str, on: On, keys: &'static [&'static str]) -> Hotk
 const NIGHTJAR: [&str; 3] = ["CTRL", "ALT", "SHIFT"];
 
 /// Every stream hotkey in the order the clients list them. Moonlight's meanings for Z, Q, M, S, X
-/// and D; Tab opens the stream menu on both clients. Android's M (menu) and C (cursor) of earlier
-/// releases stay there as old chords for one release.
+/// and D; Tab opens the stream menu on both clients. M switches the mouse mode on both, and in
+/// Automatic mouse mode locks the other mode; A locks the current mode or returns to automatic.
+/// Android's C (cursor) of earlier releases stays there as an old chord for one release; its old M
+/// (menu) gave way to the mouse mode.
 pub const HOTKEYS: &[Hotkey] = &[
     Hotkey { old: &[(Client::Android, &["CTRL", "ALT", "SHIFT", "M"])], ..hotkey("stream_menu", On::Both, &["CTRL", "ALT", "SHIFT", "TAB"]) },
     hotkey("help", On::Only(Client::Desktop), &["CTRL", "ALT", "SHIFT", "H"]),
     hotkey("quit", On::Both, &["CTRL", "ALT", "SHIFT", "Q"]),
     hotkey("capture", On::Both, &["CTRL", "ALT", "SHIFT", "Z"]),
-    hotkey("mouse_mode", On::Only(Client::Desktop), &["CTRL", "ALT", "SHIFT", "M"]),
+    hotkey("mouse_mode", On::Both, &["CTRL", "ALT", "SHIFT", "M"]),
+    hotkey("mouse_mode_lock", On::Both, &["CTRL", "ALT", "SHIFT", "A"]),
     hotkey("overlay", On::Both, &["CTRL", "ALT", "SHIFT", "S"]),
     hotkey("send_clipboard", On::Only(Client::Desktop), &["CTRL", "ALT", "SHIFT", "V"]),
     hotkey("fetch_clipboard", On::Only(Client::Desktop), &["CTRL", "ALT", "SHIFT", "C"]),

@@ -185,6 +185,31 @@ fn wireless_route_is_flagged_for_every_codec_and_never_sent_as_zero() {
 }
 
 #[test]
+fn granted_receive_buffer_kib_is_sent_for_sunshine_hosts_only_when_known() {
+    const RECV_BUF: &str = rubylight_protocol::video_packet::RECV_BUF_KIB_ATTRIBUTE;
+    const GFE: [i32; 4] = [7, 1, 431, 0];
+    for format in [
+        VIDEO_FORMAT_H264,
+        VIDEO_FORMAT_H265,
+        VIDEO_FORMAT_AV1_MAIN8,
+        VIDEO_FORMAT_PYROWAVE,
+    ] {
+        let config = StreamConfig { recv_buf_kib: 256, ..Default::default() };
+        let sdp = generate(&params(&config, SUNSHINE, "10.0.0.7", format)).text;
+        assert_eq!(attribute(&sdp, RECV_BUF), Some("a=x-rl-video[0].recvBufKiB:256"), "{format:#x}");
+
+        // Legacy GFE hosts never see x-rl-* attributes.
+        let gfe_sdp = generate(&params(&config, GFE, "10.0.0.7", format)).text;
+        assert_eq!(attribute(&gfe_sdp, RECV_BUF), None, "{format:#x}");
+
+        // Unknown (0) omits the attribute cleanly.
+        let unknown = StreamConfig { recv_buf_kib: 0, ..Default::default() };
+        let unknown_sdp = generate(&params(&unknown, SUNSHINE, "10.0.0.7", format)).text;
+        assert_eq!(attribute(&unknown_sdp, RECV_BUF), None, "{format:#x}");
+    }
+}
+
+#[test]
 fn hdr_format_and_audio_codec_are_sent_only_when_asked_for_and_offered() {
     use rubylight_protocol::audio_ext::{CODECS_ALL, CODEC_AC3, CODEC_PCM};
     use rubylight_protocol::hdr::{ALL, DV_101, DV_81, DV_84, HLG, PQ, PYROWAVE_HLG};

@@ -44,7 +44,8 @@ public class LibraryOrderTest {
             JSONObject game = games.getJSONObject(i);
             out.add(new LibraryOrder.Facts(game.getString("title"),
                     game.has("last_played") ? game.getLong("last_played") : null,
-                    game.has("playtime_minutes") ? game.getLong("playtime_minutes") : null));
+                    game.has("playtime_minutes") ? game.getLong("playtime_minutes") : null,
+                    game.has("host_order") ? game.getLong("host_order") : null));
         }
         return out;
     }
@@ -59,13 +60,15 @@ public class LibraryOrderTest {
     @Test
     public void sendsEachContractRequestAndReadsItsAnswer() throws Exception {
         List<Object[]> sorts = Arrays.asList(
-                new Object[] {HomeView.Sort.LAST_PLAYED, HomeView.Order.DESCENDING},
-                new Object[] {HomeView.Sort.PLAYTIME, HomeView.Order.ASCENDING},
-                new Object[] {HomeView.Sort.TITLE, HomeView.Order.ASCENDING});
-        for (int i = 0; i < sorts.size(); i++) {
-            JSONObject contract = cases().getJSONObject(i);
-            int[] order = LibraryOrder.of(gamesOf(contract.getJSONObject("request")), (HomeView.Sort) sorts.get(i)[0],
-                    (HomeView.Order) sorts.get(i)[1]);
+                new Object[] {0, HomeView.Sort.LAST_PLAYED, HomeView.Order.DESCENDING},
+                new Object[] {1, HomeView.Sort.PLAYTIME, HomeView.Order.ASCENDING},
+                new Object[] {2, HomeView.Sort.TITLE, HomeView.Order.ASCENDING},
+                new Object[] {5, HomeView.Sort.HOST_ORDER, HomeView.Order.ASCENDING},
+                new Object[] {6, HomeView.Sort.HOST_ORDER, HomeView.Order.DESCENDING});
+        for (Object[] entry : sorts) {
+            JSONObject contract = cases().getJSONObject((Integer) entry[0]);
+            int[] order = LibraryOrder.of(gamesOf(contract.getJSONObject("request")), (HomeView.Sort) entry[1],
+                    (HomeView.Order) entry[2]);
             assertArrayEquals(contract.getString("name"), orderOf(contract.getJSONObject("response")), order);
         }
     }
@@ -73,13 +76,14 @@ public class LibraryOrderTest {
     @Test
     public void asksForAPcsOwnListByItsName() throws Exception {
         List<Object[]> sorts = Arrays.asList(
-                new Object[] {HomeView.Sort.TITLE, HomeView.Order.ASCENDING},
-                new Object[] {HomeView.Sort.LAST_PLAYED, HomeView.Order.DESCENDING});
-        for (int i = 0; i < sorts.size(); i++) {
-            JSONObject contract = cases().getJSONObject(3 + i);
+                new Object[] {3, HomeView.Sort.TITLE, HomeView.Order.ASCENDING},
+                new Object[] {4, HomeView.Sort.LAST_PLAYED, HomeView.Order.DESCENDING},
+                new Object[] {7, HomeView.Sort.HOST_ORDER, HomeView.Order.DESCENDING});
+        for (Object[] entry : sorts) {
+            JSONObject contract = cases().getJSONObject((Integer) entry[0]);
             assertEquals(contract.getString("name"), "pc", contract.getJSONObject("request").getString("list"));
-            int[] order = LibraryOrder.ofPc(gamesOf(contract.getJSONObject("request")), (HomeView.Sort) sorts.get(i)[0],
-                    (HomeView.Order) sorts.get(i)[1]);
+            int[] order = LibraryOrder.ofPc(gamesOf(contract.getJSONObject("request")), (HomeView.Sort) entry[1],
+                    (HomeView.Order) entry[2]);
             assertArrayEquals(contract.getString("name"), orderOf(contract.getJSONObject("response")), order);
         }
     }

@@ -41,6 +41,10 @@ impl ConfigExt for Config {
             {
                 bail!("stream_preset must be lowest_latency, balanced or reference");
             }
+            if changed(crate::library::ROM_PROFILES_KEY) {
+                crate::library::parse_rom_profiles(&next.values[crate::library::ROM_PROFILES_KEY])
+                    .map_err(anyhow::Error::msg)?;
+            }
             if changed(crate::nucleus::mode::KEY) {
                 crate::nucleus::mode::parse(&next.values[crate::nucleus::mode::KEY])
                     .map_err(anyhow::Error::msg)?;
@@ -66,6 +70,9 @@ impl ConfigExt for Config {
         self.check_saved_with(keys, |key, value| {
             if key == "dvr_directory" {
                 check_dvr_directory(value)?;
+            }
+            if key == crate::library::ROM_PROFILES_KEY {
+                crate::library::parse_rom_profiles(value).map_err(anyhow::Error::msg)?;
             }
             if key == crate::steamgriddb::KEY_SETTING {
                 crate::steamgriddb::check_key(value).map_err(|message| anyhow::anyhow!(message))?;

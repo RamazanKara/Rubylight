@@ -2,7 +2,7 @@
 
 [Nightjar docs](../index.md) › [Engineering notes](../index.md#engineering-notes) · [Host feature support](../PARITY-MATRIX.md) · [Controls](../controls.md#touch-modes)
 
-Status: version 2. Nightjar implements the client side, and Rubylight 3.0 the host side; version 2's larger image edge and original extent came later. Any host can implement it; a client checks the advertisement, never the host name.
+Status: version 3. Nightjar implements the client side, and Rubylight 3.0 the host side; version 2's larger image edge and original extent came later, and version 3's cursor state (for automatic mouse mode) later still. Any host can implement it; a client checks the advertisement, never the host name.
 
 In Local cursor touch mode Nightjar draws the pointer on the phone, so it moves with no round trip to the PC. Without help from the host that pointer is always an arrow, and the PC's own cursor can still show in the video a frame or more behind it. This extension lets a host send its cursor image (arrow, I-beam, resize arrows, hand, a game's custom cursor) and whether it is visible, and leave the cursor out of the video while the client draws it.
 
@@ -22,10 +22,10 @@ The client keeps sending absolute mouse positions as it does today; this extensi
 **serverinfo** (`/serverinfo`, HTTP and HTTPS):
 
 ```xml
-<CursorShapeVersion>2</CursorShapeVersion>
+<CursorShapeVersion>3</CursorShapeVersion>
 ```
 
-The highest version of this document the host speaks, as a decimal integer. A host that sends any version also speaks version 1. A missing field, `0` or anything that is not a decimal number from 1 to 65535 means no support. Nightjar shows **Cursor shapes** among the host's features when the field is present and keeps it with the PC's other stored capabilities. Version 1 accepts a request max edge of at most 96; a client sends 96 to such a host. Version 2 accepts up to 127 and may send version 2 `IMAGE`s that carry the original extent of a cursor the host had to shrink.
+The highest version of this document the host speaks, as a decimal integer. A host that sends any version also speaks version 1. A missing field, `0` or anything that is not a decimal number from 1 to 65535 means no support. Nightjar shows **Cursor shapes** among the host's features when the field is present and keeps it with the PC's other stored capabilities. Version 1 accepts a request max edge of at most 96; a client sends 96 to such a host. Version 2 accepts up to 127 and may send version 2 `IMAGE`s that carry the original extent of a cursor the host had to shrink. Version 3 answers a request with `flags` bit 1 with [cursor state](#0x5542-version-2-cursor-state-host-to-client-20-bytes); Nightjar shows **Automatic mouse mode** among the host's features.
 
 **Per stream** (RTSP DESCRIBE answer, the same attribute hosts already use for client-to-host control messages):
 
@@ -46,7 +46,7 @@ Both messages travel on the encrypted control stream (`SS_ENC_CONTROL_V2`) as re
 | 0 | u8 | version | 1 (4 bytes) or 2 (5 bytes with `flags`) |
 | 1 | u8 | enabled | 1 = send shapes and leave the cursor out of the video; 0 = stop |
 | 2 | u16 | max edge | Largest width or height the client accepts, 1–127. Nightjar sends 96 unless the host advertised `CursorShapeVersion` 2, and then 127. |
-| 4 | u8 | flags (v2 only) | bit 0 = opt into unreliable `0x5542` cursor position sync (requires `0x5542` in `a=x-rl-control`) |
+| 4 | u8 | flags (v2 only) | bit 0 = opt into `0x5542` cursor position sync (requires `0x5542` in `a=x-rl-control`); bit 1 = with bit 0, ask for cursor state (`0x5542` version 2) instead, from a `CursorShapeVersion` 3 host, which a version 2 host ignores; other bits 0 |
 
 Every enable request starts a fresh session: both sides empty their shape cache, and the host sends the current shape (or `HIDE`) right away. Sending enable again therefore resynchronizes a client that lost track. A disable request ends the session; the host stops sending shapes and positions and draws the cursor into the video again. The host also ends the session when the stream ends.
 
@@ -62,6 +62,28 @@ Sent only while a v2 enable request set `flags` bit 0 and the host advertised `0
 | 4 | u16 | y_norm | Hotspot Y normalized to `0..=65535` across the streamed picture height |
 | 6 | u16 | reserved | 0 |
 | 8 | u32 | seq | Monotonically increasing sequence number; clients drop out-of-order packets |
+
+### `0x5542` version 2, cursor state, host to client (20 bytes)
+
+Sent instead of version 1 to a request with `flags` bits 0 and 1, by a `CursorShapeVersion` 3 host. It carries what a client needs to switch between relative and absolute input on its own ([automatic mouse mode](../controls.md#mouse-modes)). Every message is the cursor's complete state, so the newest one (by `seq`) is all a client needs.
+
+| Offset | Size | Field | Rule |
+| --- | --- | --- | --- |
+| 0 | u8 | version | 2 |
+| 1 | u8 | flags | bit 0 `VISIBLE`: the OS shows a cursor on the streamed display; bit 1 `CLIPPED`: the OS confines the cursor and the clip fields are valid; bit 2 `COMPOSITED`: the cursor is in the video, because the host could not separate it from the picture; other bits 0 |
+| 2 | u16 | x_norm | Hotspot X across the picture, as in version 1; while hidden, the last visible position |
+| 4 | u16 | y_norm | Hotspot Y, likewise |
+| 6 | u16 | reserved | 0 |
+| 8 | u32 | seq | One counter for every `0x5542` of the stream, however it was sent |
+| 12 | u16 | clip_left | With `CLIPPED`: the leftmost hotspot X the clip allows, normalized like `x_norm`; 0 otherwise |
+| 14 | u16 | clip_top | The topmost hotspot Y, likewise |
+| 16 | u16 | clip_right | The rightmost hotspot X, inclusive (a 1Ã—1 lock has `clip_left == clip_right`) |
+| 18 | u16 | clip_bottom | The bottommost hotspot Y, inclusive |
+
+- **Clip.** Windows' clip rect (`GetClipCursor`) when it is not the whole virtual screen, intersected with the streamed display and mapped like positions and absolute input, black bars included.
+- **`COMPOSITED`.** The capture could not separate the pointer for this frame (on a virtual display whose hardware cursor is not active, or a cursor the hardware cursor cannot take). `VISIBLE` and the position then come from the OS. A client draws no cursor of its own while it is set, because the video shows the PC's.
+- **Delivery.** A change of position alone goes unreliable and unsequenced, as version 1 does. A change of `VISIBLE`, `CLIPPED`, `COMPOSITED` or the clip goes twice with the same `seq`: unreliable, so that no shape image on the reliable channel holds it up, and reliable, so that it cannot be lost. The first state after an enable is sent both ways too. A state also goes again unreliable under the next `seq`, unchanged, when the PC holds its cursor against the client's mouse input: after that input, a newer frame shows a visible cursor that is not `COMPOSITED` where none of the client's latest absolute positions put it, or the input was relative. A cursor a game keeps putting back on one spot (re-centring) then still reaches the client as moves; an echo of the client's own position never goes again. A client applies a message only when its `seq` is newer than the last one it applied, and drops the other copy.
+- **Rules.** A receiver drops a message shorter than 20 bytes, a version below 2, a version 2 with unknown flag bits or a non-zero reserved field, and a clip whose left lies past its right or top past its bottom. Clip fields are ignored without `CLIPPED`. A later version is read for these fields and the rest is ignored.
 
 ### `0x5541` shape, host to client (8 bytes, or 20 or 24 + pixels for `IMAGE`)
 
@@ -108,7 +130,8 @@ Ids are opaque to the client. A host may derive them from a hash of the image or
 
 ## Client behavior (Nightjar)
 
-- Requests shapes only when the host advertises both the serverinfo field and `0x5540` for the stream, and only while the pointer is drawn locally: on Android in Local cursor touch mode, on the desktop in desktop-pointer mouse mode with the Debug setting **Local cursor** on (the default). It sends a max edge of 96, or 127 when the host advertised `CursorShapeVersion` 2, and `enabled = 0` when the user leaves that mode.
+- Requests shapes only when the host advertises both the serverinfo field and `0x5540` for the stream, and only while it draws the pointer: on Android in Local cursor touch mode or Automatic mouse mode with a mouse, on the desktop with the Debug setting **Local cursor** on (the default) in Desktop pointer mode (the pointer), Captured mode (a sprite at the `0x5542` position) and Automatic mouse mode. It sends a max edge of 96, or 127 when the host advertised `CursorShapeVersion` 2, and `enabled = 0` when the user leaves that mode.
+- In Automatic mouse mode it asks for cursor state (`flags` bits 0 and 1) once for the whole stream and keeps it while it switches between relative and absolute input. It tells the host's own cursor moves from the echo of the absolute positions it sent itself by keeping those positions until the host reports them back, so the host reports every move and needs no knowledge of the client's input.
 - Accepts `0x5541` only between its own enable and disable requests; anything else is dropped in the native layer.
 - Checks size bounds on the control stream's receive thread and does everything else on a background thread: full validation, conversion, scaling and caching by id. Video, audio and input paths are not touched.
 - On a message it cannot use, logs the reason, draws its own arrow and tells the user once per session that the PC's cursor shape could not be drawn.
@@ -119,3 +142,4 @@ Ids are opaque to the client. A host may derive them from a hash of the image or
 - Leave the cursor out of the captured video for the whole session (between enable and disable), and put it back afterwards.
 - Send the current state right after an enable request, then only on changes. Coalesce rapid changes; a cursor rarely needs more than 60 messages per second.
 - Never send `0x5541` to a client that has not enabled the session, and never send an image larger than the client's max edge. Send version 2 `IMAGE`s only to a client whose request asked for more than 96; a version 1 client rejects them.
+- Send `0x5542` version 2 only to a client whose request set `flags` bit 1, and never delay or debounce it: a client switches its input on it. Report every move of the cursor, the client's own included, and report a visible, separated cursor again where the PC holds it against the client's input, even where it did not move; a cursor that is in the video because it could not be separated is `COMPOSITED`, never hidden.

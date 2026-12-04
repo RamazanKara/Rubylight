@@ -71,23 +71,25 @@ pub(super) fn count_chips(
         if !meta.title_lower.contains(words) {
             continue;
         }
+        let added = entry.added();
         let installed = entry.installed();
         let store = entry.store();
         let mut collections: Option<Vec<String>> = None;
         for chip in chips.iter_mut() {
             let hit = match &chip.filter {
-                console::LibraryFilter::All => true,
-                console::LibraryFilter::Installed => installed,
-                console::LibraryFilter::NotInstalled => !installed,
-                console::LibraryFilter::Store(s) => store == Some(s.as_str()),
-                console::LibraryFilter::Games => store.is_some(),
-                console::LibraryFilter::Other => store.is_none(),
+                console::LibraryFilter::All => added,
+                console::LibraryFilter::Installed => added && installed,
+                console::LibraryFilter::NotInstalled => added && !installed,
+                console::LibraryFilter::Store(s) => added && store == Some(s.as_str()),
+                console::LibraryFilter::Games => added && store.is_some(),
+                console::LibraryFilter::Other => added && store.is_none(),
                 console::LibraryFilter::Collection(c) => {
-                    collections.get_or_insert_with(|| entry.collections()).iter().any(|col| col == c)
+                    added && collections.get_or_insert_with(|| entry.collections()).iter().any(|col| col == c)
                 }
                 console::LibraryFilter::NoCollection => {
-                    collections.get_or_insert_with(|| entry.collections()).is_empty()
+                    added && collections.get_or_insert_with(|| entry.collections()).is_empty()
                 }
+                console::LibraryFilter::Unadded => !added,
                 console::LibraryFilter::Hidden => false,
             };
             if hit {

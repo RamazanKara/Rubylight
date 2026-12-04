@@ -66,6 +66,10 @@ pub(crate) use chrome::{BACK_SIZE, PAGE_TITLE};
 use widgets::*;
 pub use launch_scene::settings_line;
 pub use settings::{pick_display_choice, DISPLAY_CHOICES};
+/// The TV's warning for a stream above what its decoder is known to keep up with.
+pub mod tv_stream {
+    pub use super::settings::{fall_behind_warning, stream_may_fall_behind};
+}
 pub(crate) use icons::Icon;
 use navigation::{destination_icon, page_area};
 pub use types::{

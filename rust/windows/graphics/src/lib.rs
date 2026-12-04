@@ -18,6 +18,7 @@ pub mod frame_pool;
 mod gpu_color;
 pub mod gpu_priority;
 pub mod gpu_probe;
+pub mod host_diag;
 pub mod image;
 pub mod nvenc;
 pub mod nvidia_enhance;

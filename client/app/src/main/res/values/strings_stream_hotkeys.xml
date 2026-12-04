@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">Performance overlay</string>
     <string name="stream_hotkey_action_stream_menu">Control Center</string>
     <string name="stream_hotkey_action_cursor">Show or hide the cursor</string>
+    <string name="stream_hotkey_action_mouse_mode">Switch mouse mode</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">Lock or unlock the mouse mode</string>
     <string name="stream_hotkey_moved">%1$s is now %2$s</string>
     <string name="stream_hotkeys_unavailable">Stream hotkeys are unavailable: %1$s</string>
 </resources>

@@ -5,6 +5,10 @@
     <string name="overlay_compact_screen_hz">écran %1$s Hz</string>
     <string name="overlay_compact_rtt">RTT %1$s ms</string>
     <string name="overlay_compact_loss">Perte %1$s %%</string>
+    <string name="overlay_micro">Micro</string>
+    <string name="overlay_micro_rtt">%1$sms</string>
+    <string name="overlay_micro_loss">%1$s %%</string>
+    <string name="overlay_opacity_section">Opacité</string>
     <string name="overlay_compact_waiting">En attente de la vidéo</string>
     <string name="link_notice_lowered">Le PC a réduit le débit à %1$s Mbit/s : réseau</string>
     <string name="link_notice_keep">Le PC a baissé le débit à %1$s Mbit/s. Pour garder votre débit, ouvrez le Centre de contrôle et activez « Garder mon débit ».</string>
@@ -85,4 +89,7 @@
     <string name="stream_shortcut_key_unsupported">%1$s ne peut pas faire partie d’un raccourci : touchez-la pour la retirer.</string>
     <string name="stream_shortcut_no_keyboard">Raccourci non envoyé : cet appareil n’a pas le droit d’envoyer le clavier au PC.</string>
     <string name="stream_shortcut_not_sent">Raccourci non envoyé : le stream n’accepte pas d’entrée pour l’instant.</string>
+    <string name="stream_diagnostics">Diagnostics du flux et de l’appareil</string>
+    <string name="diagnostics_copy">Copier les diagnostics</string>
+    <string name="diagnostics_copied">Diagnostics copiés</string>
 </resources>

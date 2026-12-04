@@ -503,6 +503,27 @@ impl Listener for Events {
                     bridge::int(pos.seq as i32),
                 ],
             ),
+            // Automatic mouse mode: flags (1 visible, 2 clipped, 4 composited), position, clip
+            // (inclusive, 0 without the clipped flag) and seq, normalized like the wire.
+            ControlEvent::CursorState(state) => {
+                let clip = state.clip.unwrap_or_default();
+                let flags = i32::from(state.visible)
+                    | if state.clip.is_some() { 2 } else { 0 }
+                    | if state.composited { 4 } else { 0 };
+                b.post(
+                    m.cursor_state,
+                    &[
+                        bridge::int(flags),
+                        bridge::int(i32::from(state.x_norm)),
+                        bridge::int(i32::from(state.y_norm)),
+                        bridge::int(i32::from(clip[0])),
+                        bridge::int(i32::from(clip[1])),
+                        bridge::int(i32::from(clip[2])),
+                        bridge::int(i32::from(clip[3])),
+                        bridge::int(state.seq as i32),
+                    ],
+                )
+            }
             ControlEvent::CursorShapeRejected(reason) => {
                 platform::warn(&format!("Dropping a cursor shape message: {reason}"));
             }

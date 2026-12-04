@@ -529,12 +529,15 @@ fn rebuild_congestion(
     let (enabled, shadow) = congestion_mode(c);
     s.rebuild_congestion(stream, enabled, max_bitrate_kbps(s, c), shadow);
 }
-/// The user's `max_bitrate`, within the 2 Gbps protocol limit (`rtsp::MAX_BITRATE_KBPS`);
+/// The user's `max_bitrate`, within the codec's protocol limit
+/// (`rtsp::max_bitrate_kbps_for`: 2 Gbps for hardware codecs, 8 Gbps for PyroWave);
 /// AMF and NVENC clamp further to the GPU driver's own ceiling.
-fn max_bitrate_kbps(_s: &Session, c: &Config) -> u32 {
+fn max_bitrate_kbps(s: &Session, c: &Config) -> u32 {
     c.integer("max_bitrate", 0).clamp(
         0,
-        i64::from(butterpollo_media_policy::rtsp::MAX_BITRATE_KBPS),
+        i64::from(butterpollo_media_policy::rtsp::max_bitrate_kbps_for(
+            s.config.codec,
+        )),
     ) as u32
 }
 /// The local address a client's datagrams arrived on, for logs.

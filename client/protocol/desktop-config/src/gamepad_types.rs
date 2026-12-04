@@ -416,3 +416,39 @@ pub fn host_buttons(buttons: u32, controller_identity: bool) -> u32 {
         buttons & !button::C
     }
 }
+
+#[cfg(test)]
+mod menu_combo_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_defaults_and_mutual_exclusion_between_menu_and_quit_combos() {
+        let default_menu = GamepadMenuCombo::default();
+        let default_quit = GamepadQuitCombo::default();
+        assert_eq!(default_menu, GamepadMenuCombo::StartSelect);
+        assert_eq!(default_quit, GamepadQuitCombo::StartSelectLbRb);
+
+        let default_menu_mask = menu_combo_mask(default_menu, default_quit);
+        let default_quit_mask = quit_mask(default_quit);
+        assert_eq!(default_menu_mask, crate::shortcuts::stream_controls_mask());
+        assert_ne!(default_menu_mask, 0);
+        assert_ne!(default_quit_mask, 0);
+        assert_ne!(default_menu_mask, default_quit_mask);
+
+        for quit in GamepadQuitCombo::ALL {
+            let qmask = quit_mask(quit);
+            assert_ne!(qmask, 0, "{quit:?}");
+            for menu in GamepadMenuCombo::ALL {
+                let mmask = menu_combo_mask(menu, quit);
+                if menu == GamepadMenuCombo::Unset {
+                    assert_eq!(mmask, 0, "Unset with {quit:?}");
+                } else if menu.quit() == Some(quit) {
+                    assert_eq!(mmask, 0, "conflict ({menu:?}, {quit:?}) must yield to quit");
+                } else {
+                    assert_ne!(mmask, 0, "non-conflict ({menu:?}, {quit:?}) must stay active");
+                    assert_ne!(mmask, qmask, "({menu:?}, {quit:?}) masks must stay distinct");
+                }
+            }
+        }
+    }
+}

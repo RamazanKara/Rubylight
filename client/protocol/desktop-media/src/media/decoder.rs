@@ -524,12 +524,12 @@ impl VideoDecoder {
                 eprintln!("nightjar: V4L2 M2M {} opened for {width}x{height}", video.name);
             }
             video.name.push_str(match hardware {
-                Hardware::D3d11(_) => " d3d11va",
-                Hardware::Vaapi => " vaapi",
+                Hardware::D3d11(_) => "_d3d11va",
+                Hardware::Vaapi => "_vaapi",
                 #[cfg(target_os = "macos")]
-                Hardware::VideoToolbox => " videotoolbox",
-                Hardware::Vulkan(_) => " vulkan",
-                Hardware::Cuda => " nvdec",
+                Hardware::VideoToolbox => "_videotoolbox",
+                Hardware::Vulkan(_) => "_vulkan",
+                Hardware::Cuda => "_nvdec",
                 Hardware::None | Hardware::V4l2m2m | Hardware::Auto(..) => "",
             });
             Ok(video)

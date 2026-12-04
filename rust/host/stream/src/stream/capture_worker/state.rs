@@ -490,4 +490,47 @@ mod tests {
         tracker.remove(&owner);
         assert_eq!(tracker.snapshot().1, None);
     }
+
+    #[test]
+    fn automatic_mouse_does_not_thrash_cursor_policy_and_coexists_with_trackpad_guest() {
+        let latest = Latest::new();
+        let owner = latest.subscribe(Weak::new()).unwrap();
+        let trackpad_guest = latest.subscribe(Weak::new()).unwrap();
+        let tracker = CursorPolicyTracker::default();
+
+        // Owner enables 0x5540 once in Automatic mouse mode (want_state = true):
+        // Desktop Pointer <-> Captured transitions never re-send 0x5540, so the
+        // desired CursorPolicy stays constant with zero revision churn.
+        let automatic_policy = CursorPolicy {
+            idd_hardware_cursor: true,
+            wgc_cursor_capture: false,
+        };
+        tracker.update(&owner, automatic_policy);
+        let (rev_after_enable, desired) = tracker.snapshot();
+        assert_eq!(desired, Some(automatic_policy));
+
+        // Repeated identical updates across Desktop Pointer <-> Captured frames do not bump revision.
+        for _ in 0..10 {
+            tracker.update(&owner, automatic_policy);
+        }
+        assert_eq!(tracker.snapshot().0, rev_after_enable);
+
+        // A Trackpad guest joins (`client_cursor == false`): tracker disarms VDD hardware cursor
+        // separation and enables WGC cursor capture so Trackpad keeps the OS cursor (`#262`),
+        // while the Automatic owner cleanly falls back to COMPOSITED via `note_frame(..., false)`.
+        tracker.update(
+            &trackpad_guest,
+            CursorPolicy {
+                idd_hardware_cursor: false,
+                wgc_cursor_capture: true,
+            },
+        );
+        assert_eq!(
+            tracker.snapshot().1,
+            Some(CursorPolicy {
+                idd_hardware_cursor: false,
+                wgc_cursor_capture: true,
+            })
+        );
+    }
 }

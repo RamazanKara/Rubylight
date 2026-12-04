@@ -148,6 +148,7 @@ public final class HomeViewSheet {
         // Play time only while some PC sends it, as Group by offers Collection only with collections.
         List<HomeView.Sort> sorts = new ArrayList<>(Arrays.asList(HomeView.Sort.TITLE, HomeView.Sort.LAST_PLAYED));
         if (playtime) sorts.add(HomeView.Sort.PLAYTIME);
+        sorts.add(HomeView.Sort.HOST_ORDER);
         LinearLayout row = sheet.addToggleRow(column);
         MaterialButton[] toggles = new MaterialButton[sorts.size()];
         Runnable mark = () -> {
@@ -183,12 +184,14 @@ public final class HomeViewSheet {
 
     private static int sortIcon(HomeView.Sort sort) {
         return sort == HomeView.Sort.TITLE ? R.drawable.ic_view_list
-                : sort == HomeView.Sort.LAST_PLAYED ? R.drawable.ic_refresh : R.drawable.ic_timer;
+                : sort == HomeView.Sort.LAST_PLAYED ? R.drawable.ic_refresh
+                : sort == HomeView.Sort.HOST_ORDER ? R.drawable.ic_library : R.drawable.ic_timer;
     }
 
     private static int sortLabel(HomeView.Sort sort) {
         return sort == HomeView.Sort.TITLE ? R.string.home_view_sort_title
-                : sort == HomeView.Sort.LAST_PLAYED ? R.string.home_view_sort_last_played : R.string.home_view_sort_playtime;
+                : sort == HomeView.Sort.LAST_PLAYED ? R.string.home_view_sort_last_played
+                : sort == HomeView.Sort.HOST_ORDER ? R.string.home_view_sort_host_order : R.string.home_view_sort_playtime;
     }
 
     /** One choice of the View sheet: a row of toggles of which exactly one is on; the row is returned. */

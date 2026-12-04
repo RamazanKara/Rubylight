@@ -335,6 +335,13 @@ fn select(
         client_link,
         pacing.follow_client_link,
     );
+    let base = network_pacing::apply_recv_buf_pace_cap(
+        base,
+        pacing.manual_pacing_kbps,
+        session.config.client_recv_buf_kib,
+        bitrate,
+        needed,
+    );
     let base = adapt(base, needed);
     let safe = network_pacing::rate_bps(0, bitrate, route.bps, true, needed);
     Pace {
@@ -361,6 +368,7 @@ pub(crate) fn report_selected_pacing(
             link_bps = route.bps,
             client_link_mbps = session.client_link_mbps(),
             client_wireless = session.config.client_wireless,
+            client_recv_buf_kib = session.config.client_recv_buf_kib,
             configured_kbps,
             "network pacing selected"
         );

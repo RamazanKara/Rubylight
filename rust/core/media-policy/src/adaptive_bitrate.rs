@@ -156,7 +156,7 @@ impl BitrateBounds {
     pub fn for_stream(stream: &Negotiated, max_kbps: u32, cap_at_rtsp_max: bool) -> Self {
         let mut ceiling = stream.bitrate_kbps;
         if cap_at_rtsp_max {
-            ceiling = ceiling.min(crate::rtsp::MAX_BITRATE_KBPS);
+            ceiling = ceiling.min(crate::rtsp::max_bitrate_kbps_for(stream.codec));
         }
         if max_kbps > 0 {
             ceiling = ceiling.min(max_kbps);

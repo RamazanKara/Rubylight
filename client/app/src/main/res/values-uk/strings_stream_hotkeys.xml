@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">Оверлей продуктивності</string>
     <string name="stream_hotkey_action_stream_menu">Центр керування</string>
     <string name="stream_hotkey_action_cursor">Показати або сховати курсор</string>
+    <string name="stream_hotkey_action_mouse_mode">Перемкнути режим миші</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">Закріпити або відкріпити режим миші</string>
     <string name="stream_hotkey_moved">%1$s тепер %2$s</string>
     <string name="stream_hotkeys_unavailable">Гарячі клавіші трансляції недоступні: %1$s</string>
 </resources>

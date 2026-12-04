@@ -86,9 +86,12 @@ final class GamePcKeyboardInput {
         hideKeyboardOverlay();
         if (systemKeyboardBeforeMenu) owner.closeSystemKeyboard();
         else owner.hideSystemKeyboard();
+        int liveOpacity = com.limelight.preferences.PreferenceConfiguration.readPcKeyboardOpacity(
+                game, game.prefConfig.pcKeyboardOpacity);
+        game.prefConfig.pcKeyboardOpacity = liveOpacity;
         if (game.pcKeyboard == null) {
             game.pcKeyboard = new PcKeyboardOverlay(game, game.prefConfig.pcKeyboardLayout, game.prefConfig.pcKeyboardSize,
-                    game.prefConfig.pcKeyboardOpacity, owner::sendPcKeyboardKey, this::hidePcKeyboard);
+                    liveOpacity, owner::sendPcKeyboardKey, this::hidePcKeyboard);
             game.pcKeyboard.setHaptics(game.prefConfig.vibrateOsc);
             ViewCompat.setOnApplyWindowInsetsListener(game.pcKeyboard, (view, windowInsets) -> {
                 androidx.core.graphics.Insets safe = windowInsets.getInsets(
@@ -101,7 +104,7 @@ final class GamePcKeyboardInput {
                             FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM));
             ViewCompat.requestApplyInsets(game.pcKeyboard);
         } else {
-            game.pcKeyboard.setOpacityPercent(game.prefConfig.pcKeyboardOpacity);
+            game.pcKeyboard.setOpacityPercent(liveOpacity);
             game.pcKeyboard.setVisibility(View.VISIBLE);
             game.pcKeyboard.bringToFront();
         }

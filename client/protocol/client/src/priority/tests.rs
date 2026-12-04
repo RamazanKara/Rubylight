@@ -144,6 +144,43 @@ fn windows_raises_decoding_highest_and_the_rest_above_normal() {
 }
 
 #[test]
+fn macos_raises_stream_and_decode_to_user_interactive_qos() {
+    assert_eq!(macos_thread_qos(ThreadLevel::Normal), None);
+    assert_eq!(
+        macos_thread_qos(ThreadLevel::Stream),
+        Some((
+            MACOS_QOS_CLASS_USER_INTERACTIVE,
+            MACOS_STREAM_RELATIVE_PRIORITY
+        ))
+    );
+    assert_eq!(
+        macos_thread_qos(ThreadLevel::Decode),
+        Some((
+            MACOS_QOS_CLASS_USER_INTERACTIVE,
+            MACOS_DECODE_RELATIVE_PRIORITY
+        ))
+    );
+    assert!(
+        (-15..=0).contains(&MACOS_STREAM_RELATIVE_PRIORITY)
+            && (-15..=0).contains(&MACOS_DECODE_RELATIVE_PRIORITY),
+        "pthread_set_qos_class_self_np requires relative_priority in [-15, 0]"
+    );
+}
+
+#[test]
+fn macos_maps_socket_priorities_to_net_service_types() {
+    assert_eq!(
+        macos_net_service_type(AUDIO_PRIORITY),
+        MACOS_NET_SERVICE_TYPE_VO
+    );
+    assert_eq!(
+        macos_net_service_type(VIDEO_PRIORITY),
+        MACOS_NET_SERVICE_TYPE_VI
+    );
+    assert_eq!(macos_net_service_type(0), MACOS_NET_SERVICE_TYPE_BE);
+}
+
+#[test]
 fn the_switch_follows_the_setting_unless_set_to_0_or_1() {
     for setting in [false, true] {
         assert_eq!(switch_on(None, setting), setting);
@@ -445,7 +482,7 @@ fn only_windows_marks_through_a_flow() {
     assert!(open_control_flow(|m| panic!("{m}")).is_none());
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 pub(crate) fn read_option<S: std::os::fd::AsRawFd>(socket: &S, level: i32, name: i32) -> i32 {
     let mut value: i32 = -1;
     let mut length = std::mem::size_of::<i32>() as libc::socklen_t;
@@ -526,4 +563,79 @@ fn a_tcp_socket_takes_the_stream_priority_only_on_request() {
     let raised = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     prioritize_socket(&raised, Qos::BestEffort, true).unwrap();
     assert_eq!(read_priority(&raised), 6);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_macos_thread_takes_its_user_interactive_qos() {
+    let levels = std::thread::spawn(|| {
+        assert_eq!(raise_current_thread(ThreadLevel::Normal).unwrap(), None);
+        let stream_raised = raise_current_thread(ThreadLevel::Stream).unwrap().unwrap();
+        let stream = macos_thread::current().unwrap();
+        let decode_raised = raise_current_thread(ThreadLevel::Decode).unwrap().unwrap();
+        let decode = macos_thread::current().unwrap();
+        (stream_raised, stream, decode_raised, decode)
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        levels.0,
+        Raised {
+            by: RaisedBy::Os,
+            value: MACOS_STREAM_RELATIVE_PRIORITY,
+        }
+    );
+    assert_eq!(
+        levels.1,
+        (
+            MACOS_QOS_CLASS_USER_INTERACTIVE,
+            MACOS_STREAM_RELATIVE_PRIORITY
+        )
+    );
+    assert_eq!(
+        levels.2,
+        Raised {
+            by: RaisedBy::Os,
+            value: MACOS_DECODE_RELATIVE_PRIORITY,
+        }
+    );
+    assert_eq!(
+        levels.3,
+        (
+            MACOS_QOS_CLASS_USER_INTERACTIVE,
+            MACOS_DECODE_RELATIVE_PRIORITY
+        )
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_sockets_take_net_service_type_and_tos() {
+    let audio = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    mark_media_socket(&audio, Qos::Audio, false).unwrap();
+    prioritize_socket(&audio, Qos::Audio, false).unwrap();
+    assert_eq!(
+        read_option(&audio, libc::SOL_SOCKET, MACOS_SO_NET_SERVICE_TYPE),
+        MACOS_NET_SERVICE_TYPE_VO
+    );
+
+    let video = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    mark_media_socket(&video, Qos::Video, false).unwrap();
+    prioritize_socket(&video, Qos::Video, false).unwrap();
+    assert_eq!(
+        read_option(&video, libc::SOL_SOCKET, MACOS_SO_NET_SERVICE_TYPE),
+        MACOS_NET_SERVICE_TYPE_VI
+    );
+
+    let control = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    mark_control_socket(&control, false, true).unwrap();
+    assert_eq!(
+        read_option(&control, libc::SOL_SOCKET, MACOS_SO_NET_SERVICE_TYPE),
+        MACOS_NET_SERVICE_TYPE_VO
+    );
+    mark_control_socket(&control, false, false).unwrap();
+    assert_eq!(
+        read_option(&control, libc::SOL_SOCKET, MACOS_SO_NET_SERVICE_TYPE),
+        MACOS_NET_SERVICE_TYPE_BE
+    );
 }

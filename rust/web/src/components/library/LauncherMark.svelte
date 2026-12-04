@@ -57,6 +57,11 @@
     <circle cx="7.3" cy="12" r="2" />
     <circle cx="12" cy="12" r="2" />
     <circle cx="16.7" cy="12" r="2" />
+  {:else if source === 'rom'}
+    <!-- A game cartridge outline for ROM folders. -->
+    <path d="M5 4h11l3 3v13H5z" />
+    <path d="M8 4v5h8V4" />
+    <rect x="8" y="13" width="8" height="4" rx="1" />
   {:else if source === 'playnite'}
     <!-- A play button in a rounded tile. -->
     <rect x="3" y="3" width="18" height="18" rx="4.5" />

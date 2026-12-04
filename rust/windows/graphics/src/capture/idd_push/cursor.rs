@@ -44,15 +44,12 @@ pub(crate) fn next_generation() -> u32 {
     }
 }
 
-/// Whether `idd-push` should opt into hardware cursor separation for `config` on a driver
-/// advertising `caps`. Delegates consumer gating to
-/// [`butterpollo_media_policy::capture_policy::idd_hardware_cursor`].
-pub(super) fn wants_hardware_cursor(
-    caps: u32,
-    config: &butterpollo_config::config::Config,
-) -> bool {
-    (caps & CAP_HARDWARE_CURSOR != 0)
-        && butterpollo_media_policy::capture_policy::idd_hardware_cursor(config)
+/// Whether the installed `rubylight-vdisplay` driver advertises hardware cursor separation
+/// (`CAP_HARDWARE_CURSOR`). Consumer opt-in (`client_cursor` `0x5540` / `frame_warp` `0x5543`)
+/// is enforced dynamically via [`super::Session::set_hardware_cursor`] so Trackpad streams
+/// never arm hardware cursor separation at capture open (`nightjar#262`).
+pub(super) const fn driver_supports_hardware_cursor(caps: u32) -> bool {
+    caps & CAP_HARDWARE_CURSOR != 0
 }
 
 /// Drops per-cursor HDR white level (`sdr_white_nits`) when the captured desktop surface
@@ -409,13 +406,27 @@ impl CursorChannel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use butterpollo_config::config::Config;
 
     #[test]
     fn hardware_cursor_opt_in_requires_driver_capability() {
-        let default_cfg = Config::default();
-        assert!(wants_hardware_cursor(CAP_HARDWARE_CURSOR, &default_cfg));
-        assert!(!wants_hardware_cursor(0, &default_cfg));
+        assert!(driver_supports_hardware_cursor(CAP_HARDWARE_CURSOR));
+        assert!(!driver_supports_hardware_cursor(0));
+    }
+
+    #[test]
+    fn idd_push_session_new_does_not_eagerly_arm_hardware_cursor() {
+        // `#262`: `Session::new` must start with `cursor: None` and leave DWM software cursor
+        // composition untouched until `set_hardware_cursor(true)` is explicitly requested by a
+        // `client_cursor` (`0x5540`) or `frame_warp` (`0x5543`) consumer.
+        let src = include_str!("../idd_push.rs");
+        let new_fn = &src[src.find("pub(super) fn new(").expect("Session::new")
+            ..src
+                .find("pub(super) fn frame_signal(")
+                .expect("Session::frame_signal")];
+        assert!(
+            !new_fn.contains("CursorChannel::attach"),
+            "Session::new must not attach CursorChannel before apply_cursor_policy runs"
+        );
     }
 
     #[test]

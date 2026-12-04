@@ -18,7 +18,7 @@ use rubylight_protocol::launch_curtain::{CurtainState, Phase, flags};
 use std::{
     collections::BTreeSet,
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
@@ -41,6 +41,9 @@ struct Active {
     owner: String,
     /// The launched app's generation (`RunningApp::generation`).
     generation: String,
+    /// The streamed display, if prepared, used to compare foreground window coverage.
+    /// Held weakly so the curtain never extends a virtual display's lifetime after teardown.
+    display: Option<Weak<crate::display_session::Ready>>,
     started: Instant,
     curtain: Curtain,
 }
@@ -75,12 +78,27 @@ impl Tracker {
     /// `launch_id`, by `owner`, started `generation`'s app: its curtain begins, replacing any
     /// other. `bypass` for a launch with no game window to wait for, lifted from the start.
     pub fn begin(&self, launch_id: &str, owner: &str, generation: String, bypass: bool) {
+        self.begin_with_display(launch_id, owner, generation, bypass, None);
+    }
+
+    /// Like [`Self::begin`], also remembering the streamed display so the curtain can hold briefly
+    /// while a small splash/launcher transitions to fullscreen on that monitor.
+    pub fn begin_with_display(
+        &self,
+        launch_id: &str,
+        owner: &str,
+        generation: String,
+        bypass: bool,
+        display: Option<Weak<crate::display_session::Ready>>,
+    ) {
+        let curtain = Curtain::new(bypass);
         *self.locked() = Some(Active {
             launch_id: launch_id.to_owned(),
             owner: device(owner).to_owned(),
             generation,
+            display: curtain.active().then_some(display).flatten(),
             started: Instant::now(),
-            curtain: Curtain::new(bypass),
+            curtain,
         });
         self.bump();
         tracing::info!(launch = launch_id, bypass, "launch curtain begins");
@@ -124,14 +142,27 @@ impl Tracker {
         }
     }
 
-    /// The curtain still up for an app of `generation`, and when it began.
-    fn waiting(&self) -> Option<(String, Instant)> {
+    /// The curtain still up for an app of `generation`, when it began, and the streamed display
+    /// device name (empty for the primary monitor).
+    fn waiting(&self) -> Option<(String, Instant, String)> {
         self.locked().as_ref().and_then(|active| {
-            active
-                .curtain
-                .active()
-                .then(|| (active.generation.clone(), active.started))
+            active.curtain.active().then(|| {
+                let display = active
+                    .display
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .map(|d| d.capture_target().0)
+                    .unwrap_or_default();
+                (active.generation.clone(), active.started, display)
+            })
         })
+    }
+
+    #[cfg(test)]
+    fn set_started(&self, started: Instant) {
+        if let Some(active) = self.locked().as_mut() {
+            active.started = started;
+        }
     }
 
     /// Hands `look` to the curtain if it still follows `generation`'s app.
@@ -143,6 +174,9 @@ impl Tracker {
         let before = active.curtain.state().phase;
         if active.curtain.look(look) {
             let after = active.curtain.state().phase;
+            if !active.curtain.active() {
+                active.display = None;
+            }
             if after != before {
                 tracing::info!(
                     launch = %active.launch_id,
@@ -154,6 +188,8 @@ impl Tracker {
             }
             drop(inner);
             self.bump();
+        } else if !active.curtain.active() {
+            active.display = None;
         }
     }
 
@@ -165,6 +201,7 @@ impl Tracker {
             return Err(DismissRefused::NotOwner);
         }
         let changed = active.curtain.dismiss(active.started.elapsed());
+        active.display = None;
         if changed {
             tracing::info!(launch = %active.launch_id, "launch curtain dismissed by the device");
         }
@@ -219,11 +256,26 @@ pub fn begin_for(h: &Shared, launch: &crate::state::Launch, resume: bool) {
     {
         return;
     }
-    h.curtain.begin(
+    #[cfg(any(test, feature = "test-support"))]
+    let native = h.reconnect_fixture.is_none();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let native = true;
+    let display = native
+        .then(|| {
+            launch
+                .preparation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|prep| Arc::downgrade(&prep.prepared().display))
+        })
+        .flatten();
+    h.curtain.begin_with_display(
         &launch.id,
         &launch.client.uuid,
         generation,
         resume || !waits,
+        display,
     );
 }
 
@@ -239,6 +291,7 @@ pub fn tick(h: &Shared) {
         |snapshot| snapshot.candidate_pids().unwrap_or_default(),
         crate::launch_focus::game_windows,
         crate::launch_focus::is_store_client,
+        crate::launch_focus::is_small_foreground,
         butterpollo_win_io::input::secure_desktop_shown,
     );
 }
@@ -249,9 +302,10 @@ fn look(
     pids_fn: impl FnOnce(&crate::process::FocusSnapshot) -> BTreeSet<u32>,
     read: impl FnOnce(&BTreeSet<u32>) -> (Vec<(u32, bool)>, Option<u32>),
     store_client: impl Fn(u32) -> bool,
+    small_foreground: impl FnOnce(&str, u32) -> bool,
     secure_desktop: impl FnOnce() -> bool,
 ) {
-    let Some((generation, started)) = h.curtain.waiting() else {
+    let Some((generation, started, display)) = h.curtain.waiting() else {
         return;
     };
     // None: the launched app no longer runs, or another replaced it.
@@ -279,6 +333,11 @@ fn look(
             read(&pids)
         };
         look.window = curtain_window(&windows, foreground, &store_client);
+        if look.window == butterpollo_session::launch_curtain::GameWindow::Front
+            && let Some(fg_pid) = foreground
+        {
+            look.small_foreground = small_foreground(&display, fg_pid);
+        }
     }
     look.secure_desktop = look.app_running && secure_desktop();
     look.launcher = seen

@@ -672,8 +672,9 @@ fn up_and_down_cross_between_the_chips_and_the_rows() {
 }
 
 /// On a TV (`Launcher::tv`, the webOS app) Settings leaves out what only the desktop app does with
-/// a stream: Display & image, Mouse & keyboard and Debug have no entry, and a section the TV keeps
-/// draws its rows without the desktop's own (Streaming without Reconnect automatically).
+/// a stream: Display & image, Advanced and Debug have no entry, Mouse & keyboard keeps only Mouse
+/// mode and Send system keys, and a section the TV keeps draws its rows without the desktop's own
+/// (Streaming without Reconnect automatically).
 #[test]
 fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
     let mut f = settings_with(Settings::default());
@@ -683,12 +684,59 @@ fn a_tv_leaves_out_the_settings_only_the_desktop_uses() {
     f.l.tv = true;
     f.settle();
     let entries = rail_entries(&f);
-    for gone in ["Display & image", "Mouse & keyboard", "Advanced", "Debug"] {
+    for gone in ["Display & image", "Advanced", "Debug"] {
         assert!(!entries.contains(&gone), "{gone} is listed: {entries:?}");
     }
-    assert!(entries.contains(&"Controller") && entries.contains(&"Streaming"), "{entries:?}");
+    assert!(
+        entries.contains(&"Mouse & keyboard")
+            && entries.contains(&"Controller")
+            && entries.contains(&"Streaming"),
+        "{entries:?}"
+    );
     let keys = setting_keys(&f);
     assert!(!keys.contains(&"auto_reconnect") && keys.contains(&"overlay"), "{keys:?}");
+    in_section(&mut f, "Mouse & keyboard");
+    open_folds(&mut f);
+    let mk_keys = setting_keys(&f);
+    assert!(
+        mk_keys.contains(&"mouse_mode") && mk_keys.contains(&"capture_system_keys"),
+        "TV Mouse & keyboard should show mouse_mode and capture_system_keys: {mk_keys:?}"
+    );
+    for desktop_only in ["clipboard_sync", "mouse_speed", "mouse_nav_buttons", "right_alt_as_meta"] {
+        assert!(!mk_keys.contains(&desktop_only), "{desktop_only} should stay hidden on TV: {mk_keys:?}");
+    }
+}
+
+/// On a TV (webOS), Mouse mode hides Automatic, maps stored Automatic to Captured for display,
+/// and offers only Captured and Desktop pointer (matching runtime fallback).
+#[test]
+fn tv_mouse_mode_hides_automatic_and_displays_captured() {
+    use crate::config::MouseMode;
+    let mut f = settings_with(Settings { mouse_mode: MouseMode::Automatic, ..Settings::default() });
+    in_section(&mut f, "Mouse & keyboard");
+    assert!(shows(&f, "Automatic"), "desktop shows Automatic: {:?}", f.drawn);
+
+    f.l.tv = true;
+    f.settle();
+    assert!(shows(&f, "Captured"), "TV maps stored Automatic to Captured: {:?}", f.drawn);
+    assert!(!shows(&f, "Automatic"), "TV must not show Automatic as selected: {:?}", f.drawn);
+    assert_eq!(f.l.settings.mouse_mode, MouseMode::Automatic, "display mapping alone does not overwrite stored setting");
+
+    // Opening the Mouse mode combo on TV lists only Captured and Desktop pointer.
+    click_text(&mut f, "Captured");
+    assert!(shows(&f, "Desktop pointer"), "TV combo offers Desktop pointer: {:?}", f.drawn);
+    assert!(!shows(&f, "Automatic"), "TV combo must not offer Automatic: {:?}", f.drawn);
+
+    // Selecting Desktop pointer persists MouseMode::Absolute.
+    click_text(&mut f, "Desktop pointer");
+    assert_eq!(f.l.settings.mouse_mode, MouseMode::Absolute);
+    assert!(shows(&f, "Reset"), "non-default Absolute shows Reset on TV: {:?}", f.drawn);
+
+    // Selecting Captured on TV matches the effective TV default (no bogus Reset button).
+    click_text(&mut f, "Desktop pointer");
+    click_text(&mut f, "Captured");
+    assert_eq!(f.l.settings.mouse_mode, MouseMode::Capture);
+    assert!(!shows(&f, "Reset"), "Captured matches TV effective default without Reset: {:?}", f.drawn);
 }
 
 /// Main settings like `settings_with`, with the AccessKit tree on.

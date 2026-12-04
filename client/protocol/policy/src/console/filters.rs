@@ -19,6 +19,7 @@ pub enum LibraryFilter {
     NoCollection,
     Games,
     Other,
+    Unadded,
     Hidden,
 }
 
@@ -33,20 +34,23 @@ impl LibraryFilter {
             Self::NoCollection => "filter:no_collection".into(),
             Self::Games => "filter:games".into(),
             Self::Other => "filter:other".into(),
+            Self::Unadded => "filter:unadded".into(),
             Self::Hidden => "filter:hidden".into(),
         }
     }
 
     pub fn matches(&self, entry: &Entry) -> bool {
         match self {
-            Self::All | Self::Hidden => true,
-            Self::Installed => entry.installed(),
-            Self::NotInstalled => !entry.installed(),
-            Self::Store(s) => entry.store().is_some_and(|st| st == s),
-            Self::Collection(c) => entry.collections().iter().any(|col| col == c),
-            Self::NoCollection => entry.collections().is_empty(),
-            Self::Games => entry.store().is_some(),
-            Self::Other => entry.store().is_none(),
+            Self::Hidden => true,
+            Self::Unadded => !entry.added(),
+            Self::All => entry.added(),
+            Self::Installed => entry.added() && entry.installed(),
+            Self::NotInstalled => entry.added() && !entry.installed(),
+            Self::Store(s) => entry.added() && entry.store().is_some_and(|st| st == s),
+            Self::Collection(c) => entry.added() && entry.collections().iter().any(|col| col == c),
+            Self::NoCollection => entry.added() && entry.collections().is_empty(),
+            Self::Games => entry.added() && entry.store().is_some(),
+            Self::Other => entry.added() && entry.store().is_none(),
         }
     }
 }
@@ -60,6 +64,7 @@ pub enum HomeFilterKey {
     NotInstalled,
     Store { id: String },
     Collection { name: String },
+    Unadded,
     Hidden,
 }
 
@@ -71,6 +76,7 @@ impl HomeFilterKey {
             Self::NotInstalled => LibraryFilter::NotInstalled,
             Self::Store { id } => LibraryFilter::Store(id.clone()),
             Self::Collection { name } => LibraryFilter::Collection(name.clone()),
+            Self::Unadded => LibraryFilter::Unadded,
             Self::Hidden => LibraryFilter::Hidden,
         }
     }
@@ -164,18 +170,23 @@ pub fn store_name(key: &str, name: &str) -> String {
 }
 
 /// Filter chips offered for the non-hidden `entries` slice (`All`, `Installed`/`NotInstalled`,
-/// individual stores, collections). Empty when `entries` is empty.
+/// individual stores, collections, `Unadded`). Empty when `entries` is empty.
 pub fn library_filters(entries: &[Entry]) -> Vec<FilterChip> {
     if entries.is_empty() {
         return Vec::new();
     }
-    let mut chips = vec![FilterChip {
-        filter: LibraryFilter::All,
-        store_name: None,
-        count: entries.len(),
-    }];
-    let installed_count = entries.iter().filter(|e| e.installed()).count();
-    let not_installed_count = entries.len() - installed_count;
+    let added: Vec<&Entry> = entries.iter().filter(|e| e.added()).collect();
+    let unadded_count = entries.len() - added.len();
+    let mut chips = Vec::new();
+    if !added.is_empty() {
+        chips.push(FilterChip {
+            filter: LibraryFilter::All,
+            store_name: None,
+            count: added.len(),
+        });
+    }
+    let installed_count = added.iter().filter(|e| e.installed()).count();
+    let not_installed_count = added.len() - installed_count;
     if installed_count > 0 && not_installed_count > 0 {
         chips.push(FilterChip {
             filter: LibraryFilter::Installed,
@@ -194,7 +205,7 @@ pub fn library_filters(entries: &[Entry]) -> Vec<FilterChip> {
     let mut stores: BTreeMap<String, (String, usize)> = BTreeMap::new();
     let mut no_store = 0usize;
     let mut collections: BTreeMap<String, usize> = BTreeMap::new();
-    for entry in entries {
+    for entry in &added {
         if let Some(s) = entry.store() {
             let name = entry
                 .store_name()
@@ -238,7 +249,7 @@ pub fn library_filters(entries: &[Entry]) -> Vec<FilterChip> {
         }
     }
     if !collections.is_empty() {
-        let without_collections = entries
+        let without_collections = added
             .iter()
             .filter(|e| e.collections().is_empty())
             .count();
@@ -256,6 +267,13 @@ pub fn library_filters(entries: &[Entry]) -> Vec<FilterChip> {
                 count: without_collections,
             });
         }
+    }
+    if unadded_count > 0 {
+        chips.push(FilterChip {
+            filter: LibraryFilter::Unadded,
+            store_name: None,
+            count: unadded_count,
+        });
     }
     chips
 }
@@ -285,14 +303,38 @@ pub fn shown_group(group: HomeGroup, entries: &[Entry]) -> HomeGroup {
     }
 }
 
-/// Which `HomeSort` options are offered for `entries`: Title and LastPlayed always;
+/// Which `HomeSort` options are offered for `entries`: Title, LastPlayed, and HostOrder always;
 /// Playtime only when some PC reports playtime.
 pub fn offered_sorts(entries: &[Entry]) -> Vec<HomeSort> {
     let mut out = vec![HomeSort::Title, HomeSort::LastPlayed];
     if entries.iter().any(|e| e.playtime_minutes().is_some()) {
         out.push(HomeSort::Playtime);
     }
+    out.push(HomeSort::HostOrder);
     out
+}
+
+/// Effective sort for a library filter: `"Not added"` defaults to [`HomeSort::HostOrder`]
+/// ascending (preserving the host's fit ranking) whenever the active sort is the default Title A-Z
+/// or a play-history sort that unadded games lack; an explicit override or explicit Title
+/// descending / HostOrder choice is preserved.
+pub fn effective_sort_for_filter(
+    filter: &LibraryFilter,
+    sort: Sort,
+    explicit_override: Option<Sort>,
+) -> Sort {
+    if let Some(chosen) = explicit_override {
+        return chosen;
+    }
+    if *filter == LibraryFilter::Unadded
+        && (sort == Sort::default() || matches!(sort.by, HomeSort::LastPlayed | HomeSort::Playtime))
+    {
+        return Sort {
+            by: HomeSort::HostOrder,
+            order: HomeOrder::Ascending,
+        };
+    }
+    sort
 }
 
 pub fn sort_entries<'a>(entries: &mut Vec<&'a Entry>, sort: Sort, played: Played<'_>) {
@@ -302,6 +344,7 @@ pub fn sort_entries<'a>(entries: &mut Vec<&'a Entry>, sort: Sort, played: Played
             title: entry.title.clone(),
             last_played: last_played(entry, played.sources, played.recents),
             playtime_minutes: entry.playtime_minutes(),
+            host_order: entry.host_order(),
         })
         .collect();
     let order = library_order::order(&keys, sort.by.key(), sort.order.direction());
@@ -309,15 +352,17 @@ pub fn sort_entries<'a>(entries: &mut Vec<&'a Entry>, sort: Sort, played: Played
     *entries = sorted;
 }
 
-/// Filters `pool` by `filter` and sorts using `sort` + `played`.
+/// Filters `pool` by `filter` and sorts using `sort` + `played` (applying
+/// [`effective_sort_for_filter`] so `"Not added"` keeps host order by default).
 pub fn filtered<'a>(
     pool: &'a [Entry],
     filter: &LibraryFilter,
     sort: Sort,
     played: Played<'_>,
 ) -> Vec<&'a Entry> {
+    let effective = effective_sort_for_filter(filter, sort, None);
     let mut out: Vec<&'a Entry> = pool.iter().filter(|e| filter.matches(e)).collect();
-    sort_entries(&mut out, sort, played);
+    sort_entries(&mut out, effective, played);
     out
 }
 
@@ -647,11 +692,12 @@ pub fn project_home(
         shown
     };
     let played = Played { sources, recents };
+    let effective_sort = effective_sort_for_filter(&active_filter, sort, None);
     let mut visible: Vec<&Entry> = pool
         .iter()
         .filter(|e| active_filter.matches(e) && matches_query(e))
         .collect();
-    sort_entries(&mut visible, sort, played);
+    sort_entries(&mut visible, effective_sort, played);
 
     let chips: Vec<ProjectedChip> = raw_chips
         .into_iter()
@@ -661,6 +707,7 @@ pub fn project_home(
                 LibraryFilter::Installed => "Installed".into(),
                 LibraryFilter::NotInstalled => "Not installed".into(),
                 LibraryFilter::Hidden => "Hidden".into(),
+                LibraryFilter::Unadded => "Not added".into(),
                 LibraryFilter::Other => "Other".into(),
                 LibraryFilter::NoCollection => "No collection".into(),
                 LibraryFilter::Games => "Games".into(),

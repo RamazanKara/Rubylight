@@ -350,9 +350,9 @@ pub enum Dialog {
     PairingHelp,
     /// Home's View, under its button: layout, grouping and card size, each changed in place.
     HomeView,
-    /// A PC's page's View, under its button: the sort and order chosen for Home, which the PC's
-    /// list follows, each changed in place.
-    ListView { host: u64 },
+    /// A PC's page or All games View, under its button: the sort and order chosen for Home,
+    /// which the list follows, each changed in place (`host: None` for All games).
+    ListView { host: Option<u64> },
     /// Home or PCs in the top bar would leave a page whose transfers still run, which cancels
     /// them: asked first.
     ConfirmLeave { to: Screen },

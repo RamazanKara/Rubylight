@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>捕获</item>
         <item>桌面指针</item>
+        <item>自动</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>主页</item>

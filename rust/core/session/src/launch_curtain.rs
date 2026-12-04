@@ -29,8 +29,34 @@ pub const HEARTBEAT: Duration = Duration::from_secs(2);
 /// Looks in a row with the game's window in front before the curtain lifts: a window that
 /// was in front for a quarter of a second has drawn its first pictures.
 pub const READY_LOOKS: u8 = 2;
+/// How long the curtain holds after a small non-fullscreen game window (splash/launcher) first
+/// takes the front, giving the game time to open its fullscreen window before lifting anyway.
+pub const SETTLE_GRACE: Duration = Duration::from_secs(7);
+/// Minimum percentage of the streamed monitor's area a foreground game window must cover to be
+/// treated as fullscreen / borderless-fullscreen rather than a small splash or launcher.
+pub const FULLSCREEN_AREA_PERCENT: u64 = 85;
 /// The launcher id of Windows' own prompt.
 pub const WINDOWS: &str = "windows";
+
+/// Whether `window_rect` (`[left, top, right, bottom]`) covers less than
+/// [`FULLSCREEN_AREA_PERCENT`] of `monitor_rect` (`[left, top, right, bottom]`).
+/// Returns `false` (fail-open) if `monitor_rect` has non-positive area.
+pub fn window_is_small(window_rect: [i32; 4], monitor_rect: [i32; 4]) -> bool {
+    let mon_w = i64::from(monitor_rect[2]).saturating_sub(i64::from(monitor_rect[0]));
+    let mon_h = i64::from(monitor_rect[3]).saturating_sub(i64::from(monitor_rect[1]));
+    if mon_w <= 0 || mon_h <= 0 {
+        return false;
+    }
+    let mon_area = (mon_w as u128).saturating_mul(mon_h as u128);
+    let inter_l = i64::from(window_rect[0]).max(i64::from(monitor_rect[0]));
+    let inter_t = i64::from(window_rect[1]).max(i64::from(monitor_rect[1]));
+    let inter_r = i64::from(window_rect[2]).min(i64::from(monitor_rect[2]));
+    let inter_b = i64::from(window_rect[3]).min(i64::from(monitor_rect[3]));
+    let inter_w = (inter_r - inter_l).max(0) as u128;
+    let inter_h = (inter_b - inter_t).max(0) as u128;
+    let inter_area = inter_w.saturating_mul(inter_h);
+    inter_area.saturating_mul(100) < mon_area.saturating_mul(u128::from(FULLSCREEN_AREA_PERCENT))
+}
 
 /// What the reasons say, in plain words.
 pub const REASON_TIMED_OUT: &str = "The game is still starting.";
@@ -62,6 +88,10 @@ pub struct Look {
     /// Whether the game's own process or window has shown up.
     pub game_up: bool,
     pub window: GameWindow,
+    /// Whether the game's foreground window is a small non-fullscreen splash or launcher
+    /// (`< FULLSCREEN_AREA_PERCENT` of the streamed monitor). When true, the curtain holds
+    /// for up to [`SETTLE_GRACE`] so the game can transition to fullscreen before lifting.
+    pub small_foreground: bool,
     /// A launcher's prompt in place of the game (`launcher_prompt::Watch`).
     pub launcher: Option<LauncherNotice>,
     /// Whether Windows shows its secure desktop (a UAC prompt).
@@ -77,6 +107,8 @@ pub struct Curtain {
     /// When the last frame was made, since the launch.
     sent_at: Duration,
     front_looks: u8,
+    /// When a small non-fullscreen foreground game window was first seen, bounding [`SETTLE_GRACE`].
+    small_front_since: Option<Duration>,
     /// When Windows' prompt was first seen.
     uac_since: Option<u64>,
     /// When the launcher prompt shown was first seen.
@@ -106,6 +138,7 @@ impl Curtain {
             state,
             sent_at: Duration::ZERO,
             front_looks: 0,
+            small_front_since: None,
             uac_since: None,
             prompt_since: 0,
         }
@@ -136,11 +169,19 @@ impl Curtain {
         if !look.secure_desktop {
             self.uac_since = None;
         }
-        self.front_looks = if look.window == GameWindow::Front && !look.secure_desktop {
-            self.front_looks.saturating_add(1)
-        } else {
-            0
-        };
+        let holding_small =
+            if look.window == GameWindow::Front && !look.secure_desktop && look.small_foreground {
+                let since = *self.small_front_since.get_or_insert(look.elapsed);
+                look.elapsed.saturating_sub(since) < SETTLE_GRACE
+            } else {
+                false
+            };
+        self.front_looks =
+            if look.window == GameWindow::Front && !look.secure_desktop && !holding_small {
+                self.front_looks.saturating_add(1)
+            } else {
+                0
+            };
         if !look.app_running {
             next.phase = Phase::Failed;
             next.reason = REASON_APP_ENDED.into();
@@ -156,18 +197,18 @@ impl Curtain {
             next.launcher = WINDOWS.into();
         } else if self.front_looks >= READY_LOOKS {
             next.phase = Phase::Ready;
-        } else if look.window == GameWindow::Front {
-            // In front, not yet for long enough: one look more.
-            next.phase = match self.state.phase {
-                Phase::FocusingWindow => Phase::FocusingWindow,
-                _ => Phase::WaitingWindow,
-            };
         } else if let Some(notice) = &look.launcher {
             self.prompt_since = notice.since_unix_ms;
             next.phase = Phase::AttentionNeeded;
             next.prompt = prompt_kind(notice.kind);
             next.launcher = clip(&notice.launcher, MAX_LAUNCHER_BYTES).into();
             next.title = clip(&notice.window_title, MAX_TITLE_BYTES).into();
+        } else if look.window == GameWindow::Front {
+            // In front, either settling from a small splash or waiting for READY_LOOKS.
+            next.phase = match self.state.phase {
+                Phase::FocusingWindow => Phase::FocusingWindow,
+                _ => Phase::WaitingWindow,
+            };
         } else if matches!(
             look.window,
             GameWindow::Minimized | GameWindow::BehindClient

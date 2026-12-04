@@ -30,6 +30,7 @@ import com.limelight.computers.HostActions;
 import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.ui.ActionSheet;
 import com.limelight.ui.GlassForm;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.ui.NightjarActivity;
@@ -87,9 +88,13 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
     private TextView focusTitle;
     private volatile ConsoleRepository repository;
     private CoverLoaders covers;
+    private HomeModel unsortedModel = HomeModel.empty();
     private HomeModel model = HomeModel.empty();
     /** Home's View, whose Sort by and Order All games follows. */
     private HomeView view = HomeView.defaults(false);
+    /** Explicit sort chosen while on Not added, overriding its default Host order. */
+    private HomeView unaddedSortOverride;
+    private ActionSheet sortSheet;
     private String filter = HomeModel.FILTER_ALL;
     private String filterSignature;
     private String refreshedSignature;
@@ -255,6 +260,8 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         tools = findViewById(R.id.all_games_tools);
         GlassForm form = GlassForm.of(this);
         View bar = findViewById(R.id.shell_bar);
+        View sortButton = findViewById(R.id.all_games_sort);
+        if (sortButton != null) sortButton.setOnClickListener(v -> showSortSheet());
         if (form == GlassForm.PHONE) {
             ViewGroup row = (ViewGroup) topRow;
             ViewGroup glass = findViewById(R.id.all_games_tabs);
@@ -271,7 +278,31 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         }
         HomeChrome.styleTabs(this, form);
         HomeChrome.keepRingUnclipped(bar, findViewById(R.id.shell_bar_items));
-        ShellBar.linkTopRow(this, R.id.all_games_pc, R.id.all_games_search);
+        ShellBar.linkTopRow(this, R.id.all_games_pc, R.id.all_games_sort, R.id.all_games_search);
+    }
+
+    private void showSortSheet() {
+        if (sortSheet != null) return;
+        View anchor = findViewById(R.id.all_games_sort);
+        ActionSheet sheet = GlassForm.of(this) == GlassForm.PHONE || anchor == null
+                ? new ActionSheet(this, getString(R.string.home_view_sort))
+                : ActionSheet.under(this, getString(R.string.home_view_sort), anchor);
+        sortSheet = sheet;
+        boolean forUnadded = HomeModel.FILTER_UNADDED.equals(filter);
+        HomeViewSheet.addSortChoices(this, sheet, null,
+                () -> forUnadded ? HomeModel.effectiveSortForFilter(filter, view, unaddedSortOverride) : view,
+                next -> {
+                    if (forUnadded) {
+                        unaddedSortOverride = next;
+                    } else {
+                        view = next;
+                        view.save(PreferenceManager.getDefaultSharedPreferences(this));
+                        model = unsortedModel.sorted(view);
+                    }
+                    bindGrid(false);
+                }, model.hasPlaytime());
+        sheet.setOnClosed(() -> sortSheet = null);
+        sheet.show();
     }
 
     boolean isSearching() {
@@ -337,6 +368,10 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
 
     @Override
     protected void onDestroy() {
+        if (sortSheet != null) {
+            sortSheet.dismiss();
+            sortSheet = null;
+        }
         handler.removeCallbacksAndMessages(null);
         if (factFilter != null) factFilter.destroy();
         hostActions.destroy();
@@ -378,10 +413,12 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         if (refresh) loading.setVisibility(View.VISIBLE);
         worker.execute(() -> {
             try {
-                show(mine, HomeModel.of(repo.cached(hosts), online, HomeModel.launchDenied(hosts), hostFilter).sorted(view), !refresh);
+                HomeModel cached = HomeModel.of(repo.cached(hosts), online, HomeModel.launchDenied(hosts), hostFilter);
+                show(mine, cached, cached.sorted(view), !refresh);
                 if (refresh) {
                     ConsoleSnapshot fresh = repo.refresh(hosts);
-                    show(mine, HomeModel.of(fresh, online, HomeModel.launchDenied(hosts), hostFilter).sorted(view), true);
+                    HomeModel freshModel = HomeModel.of(fresh, online, HomeModel.launchDenied(hosts), hostFilter);
+                    show(mine, freshModel, freshModel.sorted(view), true);
                     redrawAtNextPoll(mine);
                 }
             } catch (InterruptedException e) {
@@ -391,7 +428,7 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
             } catch (RuntimeException e) {
                 LimeLog.warning("All games could not load: " + e);
                 clearRefreshedSignature(mine);
-                show(mine, HomeModel.empty(), true);
+                show(mine, HomeModel.empty(), HomeModel.empty(), true);
                 redrawAtNextPoll(mine);
             }
         });
@@ -419,9 +456,10 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         return online;
     }
 
-    private void show(int mine, HomeModel next, boolean done) {
+    private void show(int mine, HomeModel raw, HomeModel next, boolean done) {
         runOnUiThread(() -> {
             if (mine != generation || isFinishing() || isDestroyed()) return;
+            unsortedModel = raw;
             model = next;
             if (done) {
                 loaded = true;
@@ -545,8 +583,12 @@ public class AllGamesActivity extends NightjarActivity implements HostFeed.Liste
         String before = list.hasFocus() ? focusedKey : null;
         int at = focusedAt;
         String query = searchBar == null ? "" : searchBar.query();
+        List<HomeModel.GameCard> filtered = HomeModel.FILTER_UNADDED.equals(filter) && unaddedSortOverride != null
+                ? (query.trim().isEmpty() ? model.cardsUnder(filter, unaddedSortOverride)
+                        : HomeSearch.matches(model.cardsUnder(filter, unaddedSortOverride), query))
+                : cardsOf(model, filter, query);
         List<ShelfAdapter.Item> items = new ArrayList<>();
-        for (HomeModel.GameCard card : factFilter.withFacts(cardsOf(model, filter, query))) {
+        for (HomeModel.GameCard card : factFilter.withFacts(filtered)) {
             items.add(new ShelfAdapter.Item(card.key, card, null));
         }
         adapter.setItems(SHELF, items);

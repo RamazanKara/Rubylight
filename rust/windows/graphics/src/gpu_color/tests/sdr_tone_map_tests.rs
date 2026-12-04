@@ -141,8 +141,10 @@ fn gpu_sdr_clips_at_sdr_white_when_off_or_on_an_sdr_desktop() -> Result<()> {
     let row = 32 * image.width as usize;
     assert!(output[row + 32].abs_diff(488) <= 1, "{}", output[row + 32]);
     assert!(output[row + 96].abs_diff(940) <= 1, "{}", output[row + 96]);
-    // An SDR desktop keeps those codes with the tone mapping on. The compute
-    // converter takes `sdrDesktop` as given, whatever this PC's display runs.
+    // An SDR FP16 desktop (Win11 ACM / 10-bit SDR) places SDR white at 1.0 scRGB
+    // regardless of stale HDR-slider nits (e.g. 400 nits) or the 100-nit fallback.
+    // With `sdrDesktop == 1`, the shader skips dividing by `sdrWhiteScale`, so
+    // linear 1.0 stays full SDR white (940 in 10-bit limited range).
     let on = butterpollo_media_policy::rtsp::Negotiated {
         sdr_tone_map: true,
         ..config
@@ -162,9 +164,25 @@ fn gpu_sdr_clips_at_sdr_white_when_off_or_on_an_sdr_desktop() -> Result<()> {
     )?;
     converted.wait()?;
     let output = readback_compute(&queue, &converted.texture)?;
-    assert!(output[row + 32].abs_diff(488) <= 1, "{}", output[row + 32]);
+    assert!(output[row + 32].abs_diff(940) <= 1, "{}", output[row + 32]);
     assert!(output[row + 96].abs_diff(940) <= 1, "{}", output[row + 96]);
     Ok(())
+}
+
+#[test]
+fn effective_luminance_pins_sdr_white_to_80_nits_on_sdr_fp16_desktop() {
+    // Win11 ACM / 10-bit SDR FP16 desktop (`sdr_desktop == true`) on an SDR stream
+    // must ignore stale HDR slider values (e.g. 320 nits) and the 100-nit fallback.
+    assert_eq!(effective_luminance(false, true, [320.0, 1.0]), [80.0, 1.0]);
+    assert_eq!(effective_luminance(false, true, [100.0, 1.0]), [80.0, 1.0]);
+    // HDR desktops streamed to SDR (without tone-mapping) still divide by SDR white.
+    assert_eq!(
+        effective_luminance(false, false, [320.0, 1.0]),
+        [320.0, 1.0]
+    );
+    // HDR streams keep their configured luminance even if the display reports SDR.
+    assert_eq!(effective_luminance(true, true, [240.0, 1.5]), [240.0, 1.5]);
+    assert_eq!(effective_luminance(true, false, [240.0, 1.5]), [240.0, 1.5]);
 }
 
 #[test]

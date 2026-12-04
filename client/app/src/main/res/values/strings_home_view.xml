@@ -33,6 +33,7 @@
     <string name="home_view_sort_title">Title</string>
     <string name="home_view_sort_last_played">Last played</string>
     <string name="home_view_sort_playtime">Play time</string>
+    <string name="home_view_sort_host_order">Host order</string>
     <string name="home_view_order_ascending">Ascending</string>
     <string name="home_view_order_descending">Descending</string>
 </resources>

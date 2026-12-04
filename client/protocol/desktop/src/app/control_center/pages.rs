@@ -15,6 +15,7 @@ use super::*;
 pub(super) struct Host<'a> {
     pub(super) ctx: &'a egui::Context,
     pub(super) window: *mut SDL_Window,
+    pub(super) renderer_name: &'a str,
     pub(super) s: &'a mut Streaming,
     pub(super) pads: &'a mut Gamepads,
     pub(super) shortcuts: &'a mut shortcuts::Shortcuts,
@@ -250,7 +251,7 @@ impl Host<'_> {
     /// Draws the wide Obsidian Ruby live Bitrate slider card; returns true if `change_rates` should run.
     fn bitrate_card(&mut self, ui: &mut egui::Ui) -> bool {
         use glyphs::Icon;
-        use nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider_bar;
+        use nightjar_desktop_ui::stream_overlay_widgets::bitrate_slider_bar_for;
         let s = &mut *self.s;
         let controls = s.menu_controls();
         let http = s.facts.runtime_bitrate && controls.http_bitrate;
@@ -258,15 +259,18 @@ impl Host<'_> {
         if !http && !rate_change {
             return false;
         }
+        let max_kbps = nightjar_policy::bitrate::max_bitrate_kbps(
+            s.facts.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_PYROWAVE != 0,
+        );
         self.slider_drawn = true;
         let mut apply = false;
         cards::wide(ui, Icon::Gauge, tr("Bitrate"), None, |ui| {
-            if http && bitrate_slider_bar(ui, &mut s.bitrate_kbps, !s.adaptive_bitrate && !s.bitrate_busy) {
+            if http && bitrate_slider_bar_for(ui, &mut s.bitrate_kbps, max_kbps, !s.adaptive_bitrate && !s.bitrate_busy) {
                 s.set_bitrate();
             }
             if let Some(rates) = s.rate_change.as_mut().filter(|_| rate_change) {
                 let (busy, locked) = (rates.menu_busy(), rates.bitrate_locked());
-                apply |= bitrate_slider_bar(ui, &mut rates.menu_kbps, !busy && !locked);
+                apply |= bitrate_slider_bar_for(ui, &mut rates.menu_kbps, max_kbps, !busy && !locked);
             }
         });
         apply
@@ -424,6 +428,10 @@ impl Host<'_> {
                     });
                 });
                 if s.overlay_visible {
+                    cards::stacked(ui, Icon::Overlay, tr("Overlay opacity"), |ui, _| {
+                        theme::slider(ui, &mut s.overlay_opacity, nightjar_policy::overlay::OPACITY, 5.0,
+                            theme::percent, |rail| rail.step_by(5.0), |field| field.suffix("%"));
+                    });
                     cards::stacked(ui, Icon::Corner, tr("Overlay position"), |ui, width| {
                         Combo::from_id_salt("stream-overlay-corner").width(width).selected_text(tr(s.overlay_corner.label())).show_ui(ui, |ui| {
                             for corner in config::OverlayCorner::ALL {
@@ -533,7 +541,41 @@ impl Host<'_> {
             }
             // The page is theirs alone: who waits to join and the guests show without a fold to open.
             "guests" => show_guests_section(ui, s),
-            "export_statistics" => if menu_style::action(ui, Icon::Download, tr("Export statistics (last hour)"), None).clicked() { s.export_statistics = true; },
+            "export_statistics" => {
+                if menu_style::action(ui, Icon::ClipboardDown, tr("Copy stats"), None).clicked() {
+                    let report = s.overlay_copy_text();
+                    if !report.is_empty() {
+                        s.copy_report(&report);
+                    }
+                }
+                let renderer_name = self.renderer_name;
+                menu_style::fold(ui, "stream-diagnostics", Icon::Pulse, tr("Stream & device diagnostics"), |ui| {
+                    let diag = s.diagnostics_text(VERSION, renderer_name);
+                    let mut view = diag.as_str();
+                    egui::ScrollArea::vertical()
+                        .id_salt("stream-diagnostics-scroll")
+                        .max_height(210.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut view)
+                                    .font(egui::TextStyle::Monospace)
+                                    .desired_width(f32::INFINITY)
+                                    .interactive(true)
+                                    .lock_focus(false),
+                            );
+                        });
+                    ui.add_space(theme::space::XS);
+                    if menu_style::button(ui, tr("Copy diagnostics")).clicked() {
+                        s.copy_report(&s.diagnostics_text(VERSION, renderer_name));
+                    }
+                });
+                if menu_style::action(ui, Icon::Download, tr("Export statistics (last hour)"), None).clicked() {
+                    s.export_statistics = true;
+                }
+                if menu_style::action(ui, Icon::File, tr("Report a problem"), None).clicked() {
+                    s.export_problem_report = true;
+                }
+            }
             "help" => {
                 if menu_style::action(ui, Icon::Help, tr("Shortcuts & help"), Some(shortcuts::Action::StreamShortcuts)).clicked() {
                     s.shortcut_sheet = Some(stream::Sheet::FromMenu);

@@ -84,7 +84,9 @@ def main():
         (f"{app_dir}/{appinfo['main']}", args.binary.read_bytes(), 0o755),
         (f"{app_dir}/appinfo.json", (json.dumps(appinfo, indent=4) + "\n").encode(), 0o644),
     ]
-    for icon in sorted({appinfo["icon"], appinfo["largeIcon"]}):
+    # The icons and, where appinfo names one, the splash webOS shows while the app starts.
+    images = {appinfo["icon"], appinfo["largeIcon"]} | ({appinfo["splashBackground"]} if "splashBackground" in appinfo else set())
+    for icon in sorted(images):
         files.append((f"{app_dir}/{icon}", (args.package_dir / icon).read_bytes(), 0o644))
     for lib in args.lib:
         files.append((f"{app_dir}/lib/{lib.name}", lib.read_bytes(), 0o755))

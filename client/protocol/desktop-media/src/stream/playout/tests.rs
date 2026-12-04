@@ -256,7 +256,11 @@ fn an_outage_longer_than_concealment_falls_back_to_silence_and_starts_again() {
     for _ in 0..30 {
         concealed += playout.starve(480).len() / 2;
     }
-    assert_eq!(concealed, 4800, "100 ms concealed, then silence");
+    assert_eq!(
+        concealed,
+        48 * CONCEAL_MS,
+        "{CONCEAL_MS} ms concealed, then silence"
+    );
     assert_eq!(
         playout.packet(Some(&source[1]), 0),
         Fed::Play {
@@ -597,4 +601,235 @@ fn single_starve_or_concealment_immediately_restores_base_lead() {
         }
     );
     assert_eq!(playout.lead, 480);
+}
+
+#[test]
+fn dropped_packets_still_advance_opus_decoder_state() {
+    let source = packets(20);
+    let mut reference = playout(480);
+    let mut dropped_overflow = playout(480);
+    let mut played_after_starve = playout(480);
+    let mut dropped_owed = playout(480);
+    let mut skipped_without_decode = playout(480);
+
+    // Prime all decoders identically through packet 9.
+    for (idx, pkt) in source.iter().enumerate().take(10) {
+        let q = if idx == 0 { 0 } else { 480 };
+        assert!(matches!(reference.packet(Some(pkt), q), Fed::Play { .. }));
+        assert!(matches!(dropped_overflow.packet(Some(pkt), q), Fed::Play { .. }));
+        assert!(matches!(played_after_starve.packet(Some(pkt), q), Fed::Play { .. }));
+        assert!(matches!(dropped_owed.packet(Some(pkt), q), Fed::Play { .. }));
+        assert!(matches!(
+            skipped_without_decode.packet(Some(pkt), q),
+            Fed::Play { .. }
+        ));
+    }
+
+    // Overflow drop packets 10..14 on `dropped_overflow`, while `reference` plays them normally.
+    // On `dropped_owed`, starve for 4 packets then drop packets 10..14 as owed (still decoded),
+    // comparing against `played_after_starve` (identical starve + played 10..14) and
+    // `skipped_without_decode` (identical starve, skipping decode of 10..14).
+    assert_eq!(played_after_starve.starve(4 * 240).len(), 4 * 240 * 2);
+    played_after_starve.owed = 0;
+    assert_eq!(dropped_owed.starve(4 * 240).len(), 4 * 240 * 2);
+    assert_eq!(skipped_without_decode.starve(4 * 240).len(), 4 * 240 * 2);
+    skipped_without_decode.owed = 0;
+    for pkt in &source[10..14] {
+        assert!(matches!(reference.packet(Some(pkt), 480), Fed::Play { .. }));
+        assert!(matches!(played_after_starve.packet(Some(pkt), 480), Fed::Play { .. }));
+        assert_eq!(
+            dropped_overflow.packet(Some(pkt), dropped_overflow.max_queued + 1),
+            Fed::Dropped
+        );
+        assert!(dropped_overflow.pcm().is_empty());
+        assert_eq!(dropped_owed.packet(Some(pkt), 480), Fed::Dropped);
+        assert!(dropped_owed.pcm().is_empty());
+    }
+
+    // Packet 14 plays on all decoders.
+    assert!(matches!(reference.packet(Some(&source[14]), 480), Fed::Play { .. }));
+    assert!(matches!(dropped_overflow.packet(Some(&source[14]), 480), Fed::Play { .. }));
+    assert!(matches!(played_after_starve.packet(Some(&source[14]), 480), Fed::Play { .. }));
+    assert!(matches!(dropped_owed.packet(Some(&source[14]), 480), Fed::Play { .. }));
+    assert!(matches!(
+        skipped_without_decode.packet(Some(&source[14]), 480),
+        Fed::Play { .. }
+    ));
+
+    let max_diff = |a: &[f32], b: &[f32]| -> f32 {
+        a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max)
+    };
+
+    let diff_overflow = max_diff(reference.pcm(), dropped_overflow.pcm());
+    assert!(
+        diff_overflow < 1e-6,
+        "overflow drop diverged Opus state (max diff {diff_overflow})"
+    );
+    let diff_owed = max_diff(played_after_starve.pcm(), dropped_owed.pcm());
+    assert!(
+        diff_owed < 1e-6,
+        "owed drop diverged Opus state (max diff {diff_owed})"
+    );
+    let diff_skipped = max_diff(played_after_starve.pcm(), skipped_without_decode.pcm());
+    assert!(
+        diff_skipped > 0.01,
+        "sanity check: skipping decode must measurably diverge Opus state (max diff {diff_skipped})"
+    );
+}
+
+#[test]
+fn opus_plc_is_capped_and_fades_smoothly_to_silence() {
+    let source = packets(6);
+    let mut playout = playout(240);
+    for (idx, pkt) in source.iter().enumerate() {
+        let q = if idx == 0 { 0 } else { 480 };
+        assert!(matches!(playout.packet(Some(pkt), q), Fed::Play { .. }));
+    }
+
+    // Pull concealment one 5 ms packet at a time until capped.
+    let mut blocks: Vec<Vec<f32>> = Vec::new();
+    for _ in 0..20 {
+        let pcm = playout.starve(240);
+        if pcm.is_empty() {
+            break;
+        }
+        blocks.push(pcm.to_vec());
+    }
+    let expected_blocks = CONCEAL_MS / 5;
+    assert_eq!(blocks.len(), expected_blocks, "PLC capped at {CONCEAL_MS} ms");
+
+    let rms = |s: &[f32]| -> f32 {
+        (s.iter().map(|v| v * v).sum::<f32>() / s.len().max(1) as f32).sqrt()
+    };
+    let first_rms = rms(&blocks[0]);
+    let last_rms = rms(blocks.last().unwrap());
+    assert!(first_rms > 0.1, "first 5 ms PLC block retains tone ({first_rms})");
+    assert!(
+        last_rms < first_rms * 0.25,
+        "final PLC block fades smoothly out (first={first_rms}, last={last_rms})"
+    );
+    let final_sample = blocks.last().unwrap().last().copied().unwrap().abs();
+    assert!(
+        final_sample < 0.02,
+        "final concealed sample reaches near-silence ({final_sample})"
+    );
+
+    // Consecutive lost packets delivered via packet(None, ...) also fade to silence past CONCEAL_MS.
+    let mut lost_playout = playout;
+    lost_playout.stop();
+    for (idx, pkt) in source.iter().enumerate() {
+        let q = if idx == 0 { 0 } else { 480 };
+        assert!(matches!(lost_playout.packet(Some(pkt), q), Fed::Play { .. }));
+    }
+    let mut last_lost_rms = 1.0f32;
+    for _ in 0..(CONCEAL_MS / 5 + 2) {
+        assert!(matches!(lost_playout.packet(None, 480), Fed::Play { .. }));
+        last_lost_rms = rms(lost_playout.pcm());
+    }
+    assert_eq!(
+        last_lost_rms, 0.0,
+        "consecutive lost packets silence completely past CONCEAL_MS"
+    );
+}
+
+#[test]
+fn periodic_bursts_hold_grown_cushion_and_decay_slowly_without_sawtooth() {
+    // Periodic 18 ms jitter bursts every 3 s for 45 s (between the old 1 s BURSTS_MS and
+    // 2 s TRIM_AFTER_MS that used to sawtooth), followed by 35 s of clean arrivals.
+    let held = |pair: usize| match pair {
+        p if (200..4700).contains(&p) && p % 300 == 0 => 18,
+        _ => 0,
+    };
+    let run = drift(80, 0.0, 480, held, true);
+    let after_settle = run
+        .starved
+        .iter()
+        .filter(|&&ms| (8_000..47_000).contains(&ms))
+        .count();
+    assert_eq!(
+        after_settle, 0,
+        "grown cushion absorbs 3 s periodic bursts without sawtooth starves: {:?}",
+        run.starved
+    );
+    assert_eq!(run.full, 0);
+    assert!(
+        run.late_min <= 480 + 2 * 240,
+        "cushion steps back down after bursts stop (late_min={})",
+        run.late_min
+    );
+
+    // Directly verify hysteresis timing: after growing lead above base_lead, hold across
+    // CUSHION_HOLD_MS of clean arrivals before stepping down one packet per CUSHION_STEP_MS.
+    let mut playout = Playout::new(AudioDecoder::Pcm { channels: 2 }, 5, 480);
+    assert!(matches!(playout.packet(Some(&pcm_tone(0)), 0), Fed::Play { .. }));
+    // First starve + owed drop + resumed packet starts the burst window.
+    assert!(!playout.starve(240).is_empty());
+    assert_eq!(playout.packet(Some(&pcm_tone(1)), 240), Fed::Dropped);
+    assert!(matches!(playout.packet(Some(&pcm_tone(2)), 240), Fed::Play { .. }));
+    // Second starve within BURSTS_MS activates bursts and grows lead by 2 packets (+480 -> 960).
+    assert!(!playout.starve(480).is_empty());
+    assert!(playout.bursts);
+    assert_eq!(playout.lead, 960);
+    assert!(matches!(playout.packet(Some(&pcm_tone(3)), 480), Fed::Play { .. }));
+    assert!(matches!(playout.packet(Some(&pcm_tone(4)), 720), Fed::Play { .. }));
+
+    // Clear burst mode after BURSTS_MS of clean packets; cushion must stay at 960.
+    let mut n = 5usize;
+    while playout.bursts {
+        assert_eq!(
+            playout.packet(Some(&pcm_tone(n)), 960),
+            Fed::Play {
+                lead: 0,
+                underrun: false,
+            }
+        );
+        n += 1;
+    }
+    assert!(!playout.bursts);
+    assert_eq!(playout.lead, 960);
+    // The packet that cleared burst mode counted as the first 5 ms of clean delivery.
+    let remaining_hold = (48 * CUSHION_HOLD_MS - playout.clean_samples) / 240;
+    assert!(remaining_hold >= CUSHION_HOLD_MS / 5 - 1);
+
+    // Across the rest of CUSHION_HOLD_MS - 5 ms of clean packets, cushion stays held at 960.
+    for _ in 0..(remaining_hold - 1) {
+        assert_eq!(
+            playout.packet(Some(&pcm_tone(n)), 960),
+            Fed::Play {
+                lead: 0,
+                underrun: false,
+            }
+        );
+        n += 1;
+    }
+    assert_eq!(playout.lead, 960, "cushion held for full CUSHION_HOLD_MS");
+
+    // One more clean packet hits CUSHION_HOLD_MS -> steps down by exactly 1 packet (960 -> 720).
+    assert!(matches!(playout.packet(Some(&pcm_tone(n)), 960), Fed::Play { .. }));
+    n += 1;
+    assert_eq!(playout.lead, 720);
+
+    // Next step-down waits CUSHION_STEP_MS (720 -> 480).
+    for _ in 0..(CUSHION_STEP_MS / 5 - 1) {
+        assert!(matches!(playout.packet(Some(&pcm_tone(n)), 720), Fed::Play { .. }));
+        n += 1;
+    }
+    assert_eq!(playout.lead, 720);
+    assert!(matches!(playout.packet(Some(&pcm_tone(n)), 720), Fed::Play { .. }));
+    assert_eq!(playout.lead, 480);
+}
+
+#[test]
+fn set_device_frames_updates_cushion_for_hotplugged_device() {
+    let mut playout = Playout::new(AudioDecoder::Pcm { channels: 2 }, 5, 256);
+    assert_eq!(playout.base_lead, 480);
+    assert_eq!(playout.lead, 480);
+
+    // Switching to a Bluetooth / CoreAudio output with a 1024-frame period raises base_lead,
+    // min_lead, max_queued, and active lead immediately.
+    playout.set_device_frames(1024);
+    assert_eq!(playout.base_lead, 1024);
+    assert_eq!(playout.min_lead, 1024);
+    assert_eq!(playout.lead, 1024);
+    assert!(playout.max_queued >= 2 * 1024 + 240);
 }

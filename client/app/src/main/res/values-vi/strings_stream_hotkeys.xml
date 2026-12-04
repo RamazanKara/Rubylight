@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">Lớp phủ hiệu năng</string>
     <string name="stream_hotkey_action_stream_menu">Trung tâm điều khiển</string>
     <string name="stream_hotkey_action_cursor">Hiện hoặc ẩn con trỏ</string>
+    <string name="stream_hotkey_action_mouse_mode">Chuyển chế độ chuột</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">Khóa hoặc mở khóa chế độ chuột</string>
     <string name="stream_hotkey_moved">%1$s giờ là %2$s</string>
     <string name="stream_hotkeys_unavailable">Không dùng được phím tắt luồng: %1$s</string>
 </resources>

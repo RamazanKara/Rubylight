@@ -39,10 +39,22 @@ final class GameStreamLoops {
 
     InputManager.InputDeviceListener pcKeyboardDeviceListener() {
         return new InputManager.InputDeviceListener() {
-            // A keyboard plugged in or switched to another layout changes what the host should type.
-            @Override public void onInputDeviceAdded(int deviceId) { game.keyboardInput.reportKeyboardLayout(); }
-            @Override public void onInputDeviceChanged(int deviceId) { game.keyboardInput.reportKeyboardLayout(); }
-            @Override public void onInputDeviceRemoved(int deviceId) { game.runOnUiThread(game.keyboardInput::releasePcKeyboardPads); }
+            // A keyboard plugged in or switched to another layout changes what the host should type;
+            // a mouse plugged in or removed toggles Automatic mouse mode so touch Trackpad keeps host cursor compositing.
+            @Override public void onInputDeviceAdded(int deviceId) {
+                game.keyboardInput.reportKeyboardLayout();
+                game.runOnUiThread(game.touchInput::onInputDevicesChanged);
+            }
+            @Override public void onInputDeviceChanged(int deviceId) {
+                game.keyboardInput.reportKeyboardLayout();
+                game.runOnUiThread(game.touchInput::onInputDevicesChanged);
+            }
+            @Override public void onInputDeviceRemoved(int deviceId) {
+                game.runOnUiThread(() -> {
+                    game.keyboardInput.releasePcKeyboardPads();
+                    game.touchInput.onInputDevicesChanged();
+                });
+            }
         };
     }
 

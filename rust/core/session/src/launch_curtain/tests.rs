@@ -265,3 +265,165 @@ fn launch_curtain_clips_long_prompt_titles_for_the_wire() {
     let wire = curtain.state().encode().expect("clipped to fit");
     assert!(rubylight_protocol::launch_curtain::CurtainState::decode(&wire).is_some());
 }
+
+#[test]
+fn window_is_small_checks_coverage_against_streamed_monitor_at_85_percent() {
+    let monitor = [0, 0, 1920, 1080];
+    // Borderless / fullscreen covers 100% -> not small.
+    assert!(!window_is_small([0, 0, 1920, 1080], monitor));
+    // Maximized window with taskbar (1920x1000 = 92.6%) -> not small.
+    assert!(!window_is_small([0, 0, 1920, 1000], monitor));
+    // Exactly 85% coverage (1920x918) -> not small.
+    assert!(!window_is_small([0, 0, 1920, 918], monitor));
+    // Small splash (800x450 = 17.4%) and 720p windowed (1280x720 = 44.4%) -> small.
+    assert!(window_is_small([560, 315, 1360, 765], monitor));
+    assert!(window_is_small([320, 180, 1600, 900], monitor));
+    // Slightly below 85% (1920x917) -> small.
+    assert!(window_is_small([0, 0, 1920, 917], monitor));
+    // Window completely on another monitor -> 0% intersection -> small.
+    assert!(window_is_small([1920, 0, 3840, 1080], monitor));
+    // Non-positive monitor rect fails open (not small).
+    assert!(!window_is_small([0, 0, 800, 600], [0, 0, 0, 0]));
+    // Non-zero origin monitor (secondary display at x=1920).
+    assert!(!window_is_small(
+        [1920, 0, 3840, 1080],
+        [1920, 0, 3840, 1080]
+    ));
+    assert!(window_is_small(
+        [2200, 200, 3000, 700],
+        [1920, 0, 3840, 1080]
+    ));
+}
+
+#[test]
+fn launch_curtain_holds_for_small_splash_until_fullscreen_transition() {
+    let mut curtain = Curtain::new(false);
+    // Small splash takes foreground from t=1.0s to t=3.5s: curtain holds.
+    let mut t = 1.0;
+    while t <= 3.5 {
+        curtain.look(&Look {
+            game_up: true,
+            window: GameWindow::Front,
+            small_foreground: true,
+            ..at(t)
+        });
+        assert!(curtain.active(), "splash lifted curtain early at {t}s");
+        assert_eq!(curtain.state().phase, Phase::WaitingWindow);
+        assert!(curtain.state().has(flags::FIRST_FRAME_SEEN));
+        t += 0.25;
+    }
+    // Game transitions to fullscreen at t=3.75s: needs READY_LOOKS (2) looks to lift.
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: false,
+        ..at(3.75)
+    });
+    assert!(curtain.active(), "first fullscreen look confirms paint");
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: false,
+        ..at(4.0)
+    }));
+    assert_eq!(curtain.state().phase, Phase::Ready);
+    assert!(!curtain.active());
+}
+
+#[test]
+fn launch_curtain_lifts_windowed_game_after_settle_grace_expires() {
+    let mut curtain = Curtain::new(false);
+    let start = 2.0;
+    let grace = SETTLE_GRACE.as_secs_f32();
+    // Hold throughout the bounded settle grace while the window remains small.
+    let mut t = start;
+    while t < start + grace - 0.01 {
+        curtain.look(&Look {
+            game_up: true,
+            window: GameWindow::Front,
+            small_foreground: true,
+            ..at(t)
+        });
+        assert!(curtain.active(), "lifted before settle grace at {t}s");
+        t += 0.25;
+    }
+    // Once settle grace expires, READY_LOOKS lifts cleanly for a windowed game.
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(start + grace)
+    });
+    assert!(curtain.active());
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(start + grace + 0.25)
+    }));
+    assert_eq!(curtain.state().phase, Phase::Ready);
+    assert!(!curtain.active());
+}
+
+#[test]
+fn launch_curtain_honors_attention_needed_dismissed_and_timeout_during_settle_grace() {
+    // 1. AttentionNeeded (launcher prompt and UAC) interrupts settle grace immediately.
+    let mut curtain = Curtain::new(false);
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(1.0)
+    });
+    assert_eq!(curtain.state().phase, Phase::WaitingWindow);
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        launcher: Some(notice(LauncherKind::SignIn)),
+        ..at(1.5)
+    }));
+    assert_eq!(curtain.state().phase, Phase::AttentionNeeded);
+    assert_eq!(curtain.state().prompt, PromptKind::SignIn);
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        secure_desktop: true,
+        ..at(2.0)
+    }));
+    assert_eq!(curtain.state().phase, Phase::AttentionNeeded);
+    assert_eq!(curtain.state().prompt, PromptKind::Uac);
+
+    // 2. Dismissed lifts immediately during settle grace.
+    let mut curtain = Curtain::new(false);
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(1.0)
+    });
+    assert!(curtain.active());
+    assert!(curtain.dismiss(Duration::from_secs(2)));
+    assert_eq!(curtain.state().phase, Phase::Dismissed);
+    assert!(!curtain.active());
+
+    // 3. TIMEOUT still bounds the curtain even if settle grace starts near 45s.
+    let mut curtain = Curtain::new(false);
+    curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(43.0)
+    });
+    assert!(curtain.active());
+    assert!(curtain.look(&Look {
+        game_up: true,
+        window: GameWindow::Front,
+        small_foreground: true,
+        ..at(45.0)
+    }));
+    assert_eq!(curtain.state().phase, Phase::TimedOut);
+    assert_eq!(curtain.state().reason, REASON_TIMED_OUT);
+    assert!(!curtain.active());
+}

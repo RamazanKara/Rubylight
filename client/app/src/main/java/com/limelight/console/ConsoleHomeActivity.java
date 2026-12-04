@@ -704,15 +704,16 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
             if (capsule != null) capsule.show(model);
             focus.submitKeepingFocus(model);
             if (search != null) search.onModel();
-            // Keep loading visible while Home is empty and still waiting for hosts or settling, so it never flashes blank black.
-            boolean waiting = model.isEmpty() && ((noHosts && feed.waiting()) || !settled);
-            if (waiting) {
+            // Keep loading visible while Home is empty and still waiting for hosts or settling, so it never flashes blank black,
+            // or while background reachability checks for saved paired PCs are still in flight (with cached greyed apps already rendered).
+            boolean waitingEmpty = model.isEmpty() && ((noHosts && feed.waiting()) || !settled);
+            if (waitingEmpty || feed.waiting()) {
                 loading.setVisibility(View.VISIBLE);
             } else if (done) {
                 loading.setVisibility(View.GONE);
             }
             // Show the empty state whenever Home settles with nothing to display, including when paired hosts are offline/unreachable without cached games.
-            boolean showEmpty = model.isEmpty() && settled && !waiting;
+            boolean showEmpty = model.isEmpty() && settled && !waitingEmpty;
             if (showEmpty) {
                 TextView emptyTitle = empty.findViewById(R.id.console_empty_title);
                 TextView emptyBody = empty.findViewById(R.id.console_empty_body);

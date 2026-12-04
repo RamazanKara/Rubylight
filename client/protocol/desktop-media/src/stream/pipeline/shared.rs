@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nightjar_core::control::ControlEvent;
@@ -119,6 +119,14 @@ pub struct Counters {
     pub audio_concealed: AtomicU64,
     /// Output channels, 0 without an audio device.
     pub audio_channels: AtomicU64,
+    /// Active audio codec (`rubylight_protocol::audio_ext::CODEC_*`, 0 while unknown).
+    pub audio_codec: AtomicU8,
+    /// Active audio sample rate in Hz (e.g. 48000).
+    pub audio_sample_rate: AtomicU32,
+    /// Active audio sample bit depth (16 for s16le PCM, 32 for f32 decoded Opus; 0 while unknown).
+    pub audio_bit_depth: AtomicU8,
+    /// Cumulative received audio payload bytes (wire packets handed to the audio renderer).
+    pub audio_bytes: AtomicU64,
 }
 
 impl Counters {

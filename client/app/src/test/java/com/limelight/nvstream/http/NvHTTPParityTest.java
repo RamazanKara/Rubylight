@@ -195,7 +195,13 @@ public class NvHTTPParityTest {
         assertTrue(copy.encoderBitrateSupported);
         assertEquals(30000, copy.encoderBitrateKbps);
         assertEquals(38988, copy.initialEncoderBitrateKbps);
-        for (String value : new String[] {"", "0", "-1", "2000001", "invalid"}) {
+        NvHTTP.readClientCapabilities(details, "<root status_code=\"200\">" +
+                "<RustHostEncoderBitrateKbps>8000000</RustHostEncoderBitrateKbps>" +
+                "<RustHostInitialEncoderBitrateKbps>8000000</RustHostInitialEncoderBitrateKbps></root>");
+        assertTrue(details.encoderBitrateSupported);
+        assertEquals(8000000, details.encoderBitrateKbps);
+        assertEquals(8000000, details.initialEncoderBitrateKbps);
+        for (String value : new String[] {"", "0", "-1", "8000001", "invalid"}) {
             NvHTTP.readClientCapabilities(details, "<root status_code=\"200\">" +
                     "<RustHostEncoderBitrateKbps>" + value + "</RustHostEncoderBitrateKbps>" +
                     "<RustHostInitialEncoderBitrateKbps>" + value + "</RustHostInitialEncoderBitrateKbps></root>");
@@ -473,7 +479,7 @@ public class NvHTTPParityTest {
             NvHTTP http = server.newClient();
             assertEquals(20000, http.setBitrate(30000));
             assertThrows(IllegalArgumentException.class, () -> http.setBitrate(0));
-            assertThrows(IllegalArgumentException.class, () -> http.setBitrate(2000001));
+            assertThrows(IllegalArgumentException.class, () -> http.setBitrate(8000001));
         }
     }
 

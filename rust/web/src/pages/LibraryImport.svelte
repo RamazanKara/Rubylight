@@ -29,7 +29,11 @@
   const scanned = $derived((catalog?.sources ?? []).filter(launcher => launcher.state !== 'disabled'));
   function sourceState(launcher: LibraryDiscovery['sources'][number]): string {
     const count = catalog?.games.filter(game => game.source === launcher.source).length ?? 0;
-    if (launcher.state === 'disabled') return launcher.source === 'local' ? 'No game folders chosen' : 'Turned off in Library settings';
+    if (launcher.state === 'disabled') {
+      if (launcher.source === 'local') return 'No game folders chosen';
+      if (launcher.source === 'rom') return 'No ROM folders configured';
+      return 'Turned off in Library settings';
+    }
     if (launcher.state === 'error') return 'Scan incomplete';
     if (launcher.state === 'unavailable') return 'Launcher not found';
     return count ? count + ' installed' : 'No installed games';
@@ -82,7 +86,7 @@
 <PageHeader title="Add games" subtitle="Choose games installed on this PC. Their launchers will open when you play.">
   {#snippet actions()}<Button href="/library/new">Add manually</Button>{/snippet}
 </PageHeader>
-<Panel title="Installed games" description="Steam, Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Microsoft Store and Xbox PC games, and the game folders you choose.">
+<Panel title="Installed games" description="Steam, Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Microsoft Store and Xbox PC games, plus the game folders and ROM folders you choose.">
   {#snippet actions()}<Button onclick={scan} disabled={scanning || importing} busy={scanning}>Scan again</Button>{/snippet}
   <div class="filters">
     <label><span class="label">Search games</span><span class="search"><span class="search-icon"><Icon name="search" size={16} /></span><input class="input" type="search" placeholder="Find an installed game…" bind:value={search} /></span></label>

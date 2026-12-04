@@ -105,7 +105,7 @@ pub fn start_bitrate(settings: &Settings, w: u32, h: u32, fps: u32, pyrowave: bo
     } else if settings.bitrate_kbps == 0 {
         config::default_bitrate_kbps(w, h, fps)
     } else {
-        settings.bitrate_kbps
+        settings.bitrate_kbps.min(nightjar_policy::bitrate::MAX_BITRATE_KBPS)
     }
 }
 

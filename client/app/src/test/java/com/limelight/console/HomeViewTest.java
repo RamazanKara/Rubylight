@@ -57,6 +57,11 @@ public class HomeViewTest {
         assertEquals(HomeView.Sort.PLAYTIME, back.sort);
         assertEquals(HomeView.Order.DESCENDING, back.order);
         assertFalse(back.byTitle());
+        // Host order persists and reads back by name.
+        read.with(HomeView.Sort.HOST_ORDER).with(HomeView.Order.ASCENDING).save(prefs);
+        assertEquals("host_order", prefs.getString(HomeView.KEY_SORT, null));
+        assertEquals(HomeView.Sort.HOST_ORDER, HomeView.read(prefs, false).sort);
+        assertFalse(HomeView.read(prefs, false).byTitle());
         // A value this version does not know keeps the default.
         prefs.edit().putString(HomeView.KEY_SORT, "rating").commit();
         assertEquals(HomeView.Sort.TITLE, HomeView.read(prefs, false).sort);

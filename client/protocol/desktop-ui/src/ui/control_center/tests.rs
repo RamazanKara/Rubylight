@@ -14,6 +14,7 @@ use nightjar_policy::control_center::Gates;
 /// A stream that offers everything the desktop can offer.
 fn everything() -> Available {
     Available {
+        keyboard: false,
         mouse: Some(false),
         overlay: true,
         shortcuts: true,

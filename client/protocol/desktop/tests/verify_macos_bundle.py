@@ -39,6 +39,10 @@ def main():
         subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         contents = app / "Contents"
         info = plistlib.loads((contents / "Info.plist").read_bytes())
+        icns_path = contents / "Resources" / info["CFBundleIconFile"]
+        icns = icns_path.read_bytes()
+        if not icns.startswith(b"icns") or b"ic10" not in icns:
+            raise ValueError(f"{icns_path.name} is missing the icns header or 1024px ic10 entry")
         binary = contents / "MacOS" / info["CFBundleExecutable"]
         frameworks = contents / "Frameworks"
         for item in [binary, *frameworks.glob("*.dylib")]:

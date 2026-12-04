@@ -620,13 +620,17 @@ fn runtime_bitrate_returns_the_applied_budget_and_rejects_invalid_replies() {
         .unwrap();
     assert_eq!(client.set_bitrate(90_000).unwrap(), 80_000);
     assert_eq!(client.set_bitrate(30_000).unwrap(), 30_000);
-    for bitrate in [0, 2_000_001, u32::MAX] {
+    assert_eq!(client.set_bitrate(8_000_000).unwrap(), 80_000);
+    host.state.lock().unwrap().bitrate_reply = Some("8000000".into());
+    assert_eq!(client.set_bitrate(8_000_000).unwrap(), 8_000_000);
+    host.state.lock().unwrap().bitrate_reply = None;
+    for bitrate in [0, 8_000_001, u32::MAX] {
         assert!(matches!(
             client.set_bitrate(bitrate),
             Err(HttpError::InvalidArgument(_))
         ));
     }
-    for reply in ["0", "-1", "2000001", "invalid"] {
+    for reply in ["0", "-1", "8000001", "invalid"] {
         host.state.lock().unwrap().bitrate_reply = Some(reply.into());
         assert!(matches!(
             client.set_bitrate(20_000),

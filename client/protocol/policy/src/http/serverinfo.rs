@@ -310,7 +310,8 @@ fn depth_two_fields(root: &Element) -> (Option<u32>, Vec<String>, Option<u32>, O
     let mut commands = Vec::new();
     let mut encoder = None;
     let mut initial = None;
-    let bitrate = |text: String| unsigned(Some(text.trim()), 2_000_000) as u32;
+    let bitrate =
+        |text: String| unsigned(Some(text.trim()), u64::from(crate::pyrowave::MAX_RUNTIME_KBPS)) as u32;
     for field in root.elements() {
         match field.name.as_str() {
             "Permission" => {

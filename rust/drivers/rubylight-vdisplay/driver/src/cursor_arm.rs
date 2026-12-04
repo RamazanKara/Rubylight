@@ -45,6 +45,16 @@ pub const fn is_path_inactive_status(status: i32) -> bool {
     )
 }
 
+/// Cursor dimension bound (`MaxX` / `MaxY`) passed to `IddCxMonitorSetupHardwareCursor` when
+/// disarming hardware cursor separation back to DWM software composition (`nightjar#262`).
+///
+/// Must be strictly positive (`1`): Windows IddCx validates `MaxX > 0 && MaxY > 0` and rejects
+/// `0` with `STATUS_INVALID_PARAMETER`, which would leave the previously armed `256x256`
+/// hardware cursor active while the host stopped reading it. Combined with `AlphaCursorSupport = 0`
+/// and `IDDCX_XOR_CURSOR_SUPPORT_NONE`, a `1x1` cap forces every OS cursor (`>= 32x32`) onto
+/// DWM software composition.
+pub const DISARM_CURSOR_MAX_DIM: u32 = 1;
+
 /// Whether an initial `IddCxMonitorQueryHardwareCursor*` result needs an explicit retry
 /// with a distinct `LastShapeId` because Windows reported the cursor visible without a
 /// shape payload before any shape has ever been published (`shape_seq == 0`).
@@ -256,5 +266,12 @@ mod tests {
         assert!(!needs_initial_shape_refresh(true, true, 0));
         assert!(!needs_initial_shape_refresh(false, false, 0));
         assert!(!needs_initial_shape_refresh(true, false, 1));
+    }
+
+    #[test]
+    fn disarm_cursor_bounds_are_nonzero_and_smaller_than_os_cursors() {
+        // `#262`: 0 triggers STATUS_INVALID_PARAMETER in IddCx; 1 satisfies validation while
+        // forcing every standard OS cursor (>= 32x32) onto DWM software composition.
+        assert_eq!(DISARM_CURSOR_MAX_DIM, 1);
     }
 }

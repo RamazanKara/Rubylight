@@ -230,6 +230,8 @@ public final class NightjarJni {
 
     public static native int getPhaseLockLeadUs();
 
+    public static native boolean getAudioStreamStats(long[] out);
+
     public static native long sessionNowUs();
 
     public static native boolean hostSupportsControlMessage(int messageType);
@@ -291,6 +293,8 @@ public final class NightjarJni {
     public static native int presentClockContentRate();
 
     public static native boolean sendCursorShapeRequest(boolean enabled);
+
+    public static native boolean sendCursorStateRequest(boolean enabled);
 
     public static native boolean sendControllerAudio(int kind, byte[] payload);
 

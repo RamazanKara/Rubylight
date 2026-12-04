@@ -164,6 +164,9 @@ pub struct HeldAnchor {
     /// The refresh the last picture's hold aimed it at, and the next picture's, until its present.
     aimed: Option<u32>,
     pending: Option<u32>,
+    /// Whether `pending` was pushed past the grid turn by the conservative `margin` (`first > ahead`):
+    /// landing at `aimed` then does not prove compositor offset disappeared.
+    pending_late: bool,
     /// Refreshes the display showed the last picture after the refresh its hold aimed it at, 0 or 1
     /// (the composed pipeline's own refresh; a bigger difference is a stall, which moves the grid by
     /// at most this one refresh). A display whose composition lands a refresh later than aimed would
@@ -180,6 +183,8 @@ pub struct HeldAnchor {
     /// calibrates `compose_offset` and `late` even when `DXGI_FRAME_STATISTICS` lags behind
     /// `self.picture` (e.g. windowed DWM at `held=2` where `P_{k-1}` finishes during `P_k`'s hold).
     recent: [(u32, Option<u32>); 8],
+    /// Parallel to `recent`: whether the matching entry's `aimed` was shifted by `first > ahead`.
+    recent_late: [bool; 8],
     recent_len: u8,
     /// Since when pictures came a refresh early for their turn, in the clock's ticks.
     early_since: Option<u64>,
@@ -189,6 +194,7 @@ impl HeldAnchor {
     /// A picture went out as the swap chain's present `count`.
     pub fn presented(&mut self, count: u32) {
         let aimed = self.pending.take();
+        let late_aim = std::mem::take(&mut self.pending_late);
         (self.picture, self.shown_at, self.aimed) = (count, None, aimed);
         if count == 0 {
             return;
@@ -199,9 +205,12 @@ impl HeldAnchor {
         }
         if len == self.recent.len() {
             self.recent.copy_within(1.., 0);
+            self.recent_late.copy_within(1.., 0);
             self.recent[len - 1] = (count, aimed);
+            self.recent_late[len - 1] = late_aim;
         } else {
             self.recent[len] = (count, aimed);
+            self.recent_late[len] = late_aim;
             self.recent_len += 1;
         }
     }
@@ -235,24 +244,31 @@ impl HeldAnchor {
         if self.shown_at.is_some() { return self.shown_at; }
         let len = usize::from(self.recent_len);
         let recent = self.recent;
+        let recent_late = self.recent_late;
         let mut matched = None;
         let mut keep = 0usize;
-        for entry in recent[..len].iter().copied() {
+        for (entry, late_aim) in recent[..len].iter().copied().zip(recent_late[..len].iter().copied()) {
             if entry.0 == present_count {
-                matched = Some(entry.1);
+                matched = Some((entry.1, late_aim));
             }
             if (present_count.wrapping_sub(entry.0) as i32) < 0 {
                 self.recent[keep] = entry;
+                self.recent_late[keep] = late_aim;
                 keep += 1;
             }
         }
         self.recent_len = keep as u8;
-        if let Some(aimed_c) = matched {
-            let raw_diff = aimed_c.map_or(0, |aimed| (present_refresh.wrapping_sub(aimed) as i32).clamp(0, 1) as u32);
+        // Only calibrate from entries with an explicit aim: unaimed entries carry no compositor
+        // offset signal, and a slightly late `first > ahead` frame whose conservative margin
+        // already shifted `aimed` forward must not wipe a locked `compose_offset` on `raw_diff == 0`.
+        if let Some((Some(aimed_c), late_aim)) = matched {
+            let raw_diff = (present_refresh.wrapping_sub(aimed_c) as i32).clamp(0, 1) as u32;
             if raw_diff == 0 {
-                self.compose_offset = 0;
-                self.prev_late = false;
-                self.late = 0;
+                if !late_aim {
+                    self.compose_offset = 0;
+                    self.prev_late = false;
+                    self.late = 0;
+                }
             } else if self.prev_late || self.compose_offset > 0 {
                 self.compose_offset = raw_diff;
                 self.late = 0;
@@ -277,9 +293,15 @@ impl HeldAnchor {
         // statistics cover, or from the latest one they name when they are stale, never from the one
         // it missed (that made the next turn a refresh early and the one after it a refresh short,
         // once a miss; holds of 3 and 1 in turn, the residual 3% at 60 fps).
-        let next = sync_refresh.wrapping_add(1);
-        Some(aimed.map_or(next, |aimed| {
-            if (aimed.wrapping_sub(sync_refresh) as i32) > 0 { aimed } else if stale { sync_refresh } else { next }
+        //
+        // Translate display-refresh counters into aim-grid coordinates (`- compose_offset`) so both
+        // the ahead comparison and fallback match `self.aimed` and `present_refresh - compose_offset`:
+        // when `compose_offset == 1` and `sync_refresh == self.aimed`, the picture is still due on
+        // display refresh `aimed + 1` and must not be pushed forward by +1 refresh.
+        let sync_aim = sync_refresh.wrapping_sub(self.compose_offset);
+        let next_aim = sync_refresh.wrapping_add(1).wrapping_sub(self.compose_offset);
+        Some(aimed.map_or(next_aim, |aimed| {
+            if (aimed.wrapping_sub(sync_aim) as i32) > 0 { aimed } else if stale { sync_aim } else { next_aim }
         }))
     }
 
@@ -311,7 +333,7 @@ impl HeldAnchor {
     pub fn hold(&mut self, now: u64, sync_ticks: u64, sync_refresh: u32, last: Option<u32>, held: u32, period: u64, margin: u64,
         guard: u64, early_spare: u64, early_for: u64) -> u64 {
         let Some(last) = last.filter(|_| held > 1 && period > 0) else {
-            (self.pending, self.early_since) = (None, None);
+            (self.pending, self.pending_late, self.early_since) = (None, false, None);
             return 0;
         };
         let (period, margin) = (period.min(i64::MAX as u64) as i64, margin.min(i64::MAX as u64) as i64);
@@ -336,6 +358,7 @@ impl HeldAnchor {
         }
         // The refresh it shows at: its turn, or the first whose deadline it still makes.
         let first = (now as i64 + margin - sync_ticks as i64 + period - 1).div_euclid(period);
+        self.pending_late = first > ahead;
         self.pending = Some(sync_refresh.wrapping_add(ahead.max(first) as u32));
         wait(ahead).clamp(0, i64::from(held + 1) * period) as u64
     }

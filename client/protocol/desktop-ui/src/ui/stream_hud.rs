@@ -26,12 +26,22 @@ pub fn inks() -> (Color32, Color32) {
     }
 }
 
+/// The round of the Micro capsule: a pill at its height.
+pub const MICRO_RADIUS: f32 = 8.0;
+
 /// The HUD surface at `rect`: Smoked Obsidian fill and 1 px hairline, nothing sampled or cast.
 pub fn surface(rect: Rect, radius: f32) -> Shape {
+    surface_at(rect, radius, 1.0)
+}
+
+/// [`surface`] with its fill and rim at `alpha` (0 to 1) of their own: the overlay's opacity.
+/// High contrast keeps its solid black fill and 2 px rim at full opacity to preserve its >= 7:1
+/// contrast floor.
+pub fn surface_at(rect: Rect, radius: f32, alpha: f32) -> Shape {
     let (fill, rim, width) = if crate::theme::high_contrast() {
         (ob::GLASS_SOLID_FILL, ob::GLASS_SOLID_RIM, 2.0)
     } else {
-        (ob::SURFACE_HUD_FILL, ob::SURFACE_HUD_RIM, 1.0)
+        (ob::SURFACE_HUD_FILL.gamma_multiply(alpha), ob::SURFACE_HUD_RIM.gamma_multiply(alpha), 1.0)
     };
     Shape::Vec(vec![
         Shape::rect_filled(rect, radius, fill),
@@ -41,9 +51,14 @@ pub fn surface(rect: Rect, radius: f32) -> Shape {
 
 /// What `add` lays out on the HUD surface, painted under it once its size is known.
 pub fn capsule<R>(ui: &mut Ui, margin: Margin, radius: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    capsule_at(ui, margin, radius, 1.0, add)
+}
+
+/// [`capsule`] on a surface at `alpha` of its own.
+fn capsule_at<R>(ui: &mut Ui, margin: Margin, radius: f32, alpha: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let place = ui.painter().add(Shape::Noop);
     let frame = egui::Frame::new().inner_margin(margin).show(ui, add);
-    ui.painter().set(place, surface(frame.response.rect, radius));
+    ui.painter().set(place, surface_at(frame.response.rect, radius, alpha));
     frame.inner
 }
 
@@ -52,23 +67,53 @@ pub fn capsule<R>(ui: &mut Ui, margin: Margin, radius: f32, add: impl FnOnce(&mu
 pub enum Stats<'a> {
     /// One line: the health mark in its colour, the line, and a notice under it.
     Compact { mark: &'a str, health: [u8; 3], text: &'a str, notice: Option<&'a str> },
+    /// Compact's numbers without their labels: smaller, monospaced so the width holds as digits change.
+    Micro { mark: &'a str, health: [u8; 3], text: &'a str, notice: Option<&'a str> },
     /// The stream's name over a grid of what is measured.
     Lines { title: &'a str, lines: &'a [(String, String)] },
 }
 
 /// The statistics capsule in its corner. It takes no pointer and sits under the Control Center.
 pub fn stats(ctx: &Context, anchor: Align2, offset: Vec2, stats: Stats<'_>) -> Rect {
+    stats_at(ctx, anchor, offset, stats, 1.0, 1.0)
+}
+
+/// [`stats`] at the overlay's opacity: the surface at `panel_alpha` of its own, the inks at
+/// `text_alpha` (`nightjar_policy::overlay::{panel_alpha, text_alpha}`). High contrast keeps full
+/// opacity on both panel and text so its >= 7:1 contrast floor holds even at minimum overlay opacity.
+pub fn stats_at(ctx: &Context, anchor: Align2, offset: Vec2, stats: Stats<'_>, panel_alpha: f32, text_alpha: f32) -> Rect {
+    let (panel_alpha, text_alpha) = if crate::theme::high_contrast() {
+        (1.0, 1.0)
+    } else {
+        (panel_alpha, text_alpha)
+    };
     let (ink, quiet) = inks();
+    let (ink, quiet) = (ink.gamma_multiply(text_alpha), quiet.gamma_multiply(text_alpha));
+    let micro = matches!(stats, Stats::Micro { .. });
+    let (margin, radius) = if micro { (Margin::symmetric(7, 3), MICRO_RADIUS) } else { (Margin::symmetric(14, 10), CAPSULE_RADIUS) };
     egui::Area::new(Id::unique("overlay"))
         .order(Order::Background)
         .interactable(false)
         .fade_in(false)
         .anchor(anchor, offset)
         .show(ctx, |ui| {
-            capsule(ui, Margin::symmetric(14, 10), CAPSULE_RADIUS, |ui| match stats {
+            capsule_at(ui, margin, radius, panel_alpha, |ui| match stats {
+                Stats::Micro { mark, health: [r, g, b], text: line, notice } => {
+                    let mono = egui::FontId::monospace(text::CAPTION - 1.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let mark_ink = Color32::from_rgb(r, g, b).gamma_multiply(text_alpha);
+                        ui.label(RichText::new(mark).font(mono.clone()).color(mark_ink));
+                        let line = if line.is_empty() { tr("Waiting for video") } else { line };
+                        ui.label(RichText::new(line).font(mono).color(ink));
+                    });
+                    if let Some(notice) = notice {
+                        ui.label(RichText::new(notice).font(regular(text::CAPTION)).color(quiet));
+                    }
+                }
                 Stats::Compact { mark, health: [r, g, b], text: line, notice } => {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(mark).font(semibold(text::LABEL)).color(Color32::from_rgb(r, g, b)));
+                        ui.label(RichText::new(mark).font(semibold(text::LABEL)).color(Color32::from_rgb(r, g, b).gamma_multiply(text_alpha)));
                         let line = if line.is_empty() { tr("Waiting for video") } else { line };
                         ui.label(RichText::new(line).font(regular(text::LABEL)).color(ink));
                     });
@@ -242,6 +287,96 @@ mod tests {
             let rim = canvas.pixel(rect.center().x as usize, rect.top() as usize + 1);
             assert!(rim[..3].iter().all(|c| *c > 0.5), "the {name} has its rim: {rim:?}");
         }
+    }
+
+    fn contrast_ratio(fg: Color32, bg: [f32; 4]) -> f32 {
+        fn linear(c: f32) -> f32 {
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        }
+        let l1 = 0.2126 * linear(f32::from(fg.r()) / 255.0)
+            + 0.7152 * linear(f32::from(fg.g()) / 255.0)
+            + 0.0722 * linear(f32::from(fg.b()) / 255.0);
+        let l2 = 0.2126 * linear(bg[0]) + 0.7152 * linear(bg[1]) + 0.0722 * linear(bg[2]);
+        let (hi, lo) = if l1 > l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// High contrast keeps its solid black panel, 2 px rim, pure white text, and >= 7:1 contrast
+    /// floor over a white frame even when overlay opacity is turned down to 20%.
+    #[test]
+    fn high_contrast_hud_preserves_contrast_floor_at_minimum_opacity() {
+        let min_panel = nightjar_policy::overlay::panel_alpha(*nightjar_policy::overlay::OPACITY.start());
+        let min_text = nightjar_policy::overlay::text_alpha(*nightjar_policy::overlay::OPACITY.start());
+
+        // Non-high-contrast does fade when overlay opacity is lowered.
+        theme::own_look(Look::Night);
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(120.0, 32.0));
+        let Shape::Vec(night_shapes) = surface_at(rect, CAPSULE_RADIUS, min_panel) else { panic!("fill and rim") };
+        let Shape::Rect(night_fill) = &night_shapes[0] else { panic!("rect fill") };
+        assert!(night_fill.fill.a() < ob::SURFACE_HUD_FILL.a(), "Night HUD fades at minimum opacity");
+
+        // High contrast stays opaque on surface_at directly and through stats_at for Micro/Compact/Lines.
+        theme::own_look(Look::HighContrast);
+        let Shape::Vec(hc_shapes) = surface_at(rect, CAPSULE_RADIUS, min_panel) else { panic!("fill and rim") };
+        let Shape::Rect(hc_fill) = &hc_shapes[0] else { panic!("rect fill") };
+        let Shape::Rect(hc_rim) = &hc_shapes[1] else { panic!("rect rim") };
+        assert_eq!(hc_fill.fill, ob::GLASS_SOLID_FILL, "High Contrast fill ignores opacity reduction");
+        assert_eq!(hc_rim.stroke.color, ob::GLASS_SOLID_RIM, "High Contrast rim ignores opacity reduction");
+
+        let lines = vec![("Video".to_owned(), "2560x1440 · 120 FPS".to_owned())];
+        for kind in 0..3 {
+            let ctx = Context::default();
+            theme::apply(&ctx);
+            theme::set_over_video(&ctx, true);
+            let mut capsule_rect = Rect::NOTHING;
+            let (mut shapes, mut textures) = (Vec::new(), egui::TexturesDelta::default());
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 200.0))), ..Default::default() };
+                let output = ctx.run_ui(input, |ui| {
+                    let ctx = ui.ctx().clone();
+                    ui.painter().rect_filled(ctx.content_rect(), 0, Color32::WHITE);
+                    let what = match kind {
+                        0 => Stats::Micro { mark: "●", health: [0x69, 0xdb, 0x7c], text: "120 · 8ms · 0%", notice: None },
+                        1 => Stats::Compact { mark: "●", health: [0x69, 0xdb, 0x7c], text: "120 FPS · 8 ms RTT · 0% loss", notice: None },
+                        _ => Stats::Lines { title: "Stream", lines: &lines },
+                    };
+                    capsule_rect = stats_at(&ctx, Align2::LEFT_TOP, egui::vec2(16.0, 16.0), what, min_panel, min_text);
+                });
+                textures.append(output.textures_delta);
+                shapes = output.shapes;
+            }
+            let mut inks = Vec::new();
+            fn walk(shape: &Shape, out: &mut Vec<(String, Color32)>) {
+                match shape {
+                    Shape::Vec(list) => list.iter().for_each(|shape| walk(shape, out)),
+                    Shape::Text(text) => {
+                        let ink = text.override_text_color.or_else(|| text.galley.job.sections.first().map(|section| section.format.color)).unwrap_or(text.fallback_color);
+                        out.push((text.galley.text().to_owned(), ink));
+                    }
+                    _ => {}
+                }
+            }
+            shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut inks));
+            let primitives = ctx.tessellate(shapes, 1.0);
+            let mut canvas = crate::shot::Canvas::new(640, 200);
+            canvas.update_textures(&textures);
+            canvas.paint(&primitives, 1.0);
+            textures.clear();
+
+            // Sample inside the capsule's left padding (past the 2 px rim) over the white background.
+            let inside = canvas.pixel(capsule_rect.left() as usize + 3, capsule_rect.center().y as usize);
+            assert!(inside[..3].iter().all(|c| *c < 0.004), "mode {kind} stays solid black over white frame: {inside:?}");
+            let rim = canvas.pixel(capsule_rect.center().x as usize, capsule_rect.top() as usize + 1);
+            assert!(rim[..3].iter().all(|c| *c > 0.5), "mode {kind} keeps its 2 px rim: {rim:?}");
+            for (text, ink) in &inks {
+                if text == "●" || text == "Stream" {
+                    continue;
+                }
+                assert_eq!(*ink, Color32::WHITE, "mode {kind} ‘{text}’ keeps full-opacity white ink");
+                assert!(contrast_ratio(*ink, inside) >= 7.0, "mode {kind} ‘{text}’ preserves >= 7:1 contrast");
+            }
+        }
+        theme::own_palette();
     }
 
     /// The HUD is shapes only: nothing samples the picture and nothing is cast around it.

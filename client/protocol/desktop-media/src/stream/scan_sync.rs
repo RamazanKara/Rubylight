@@ -238,6 +238,34 @@ pub fn wait_budget_ns(due_us: u64, frame_us: u64, now_us: u64) -> u64 {
     due_us.saturating_add(frame_us).saturating_sub(now_us).saturating_mul(1000)
 }
 
+/// How long `VrrSync::Scan` may wait inside [`finish_drawing`] (ns) before presenting anyway.
+///
+/// `finish_drawing` exists only to overlap GPU completion with a wait we already owe (the rest of
+/// an active scan `left_ns`, or a previous tearing flip still on its way `flip_wait_ns`). Letting
+/// it run up to the full `DRAWING_LIMIT_NS` (33 ms) stalls the CPU past the end of the scan and
+/// burns the next frame's budget (on integrated GPUs where `DecodeBridge::wait_on_renderer()`
+/// orders the draw behind a cross-device decode fence, eating a 16.7 ms 60 fps budget and forcing
+/// `ScanWait::Latch` / sync-interval-1 presents).
+///
+/// Returns `0` when there is nothing to wait for, when `scan_wait` would already choose
+/// `ScanWait::Latch` (sync interval 1 latches on the GPU without tearing, so blocking on the CPU
+/// first only risks missing the vblank), or when `budget_ns` has no room left after `landing_ns`.
+pub fn drawing_limit_ns(
+    left_ns: Option<u64>,
+    flip_wait_ns: Option<u64>,
+    budget_ns: Option<u64>,
+    landing_ns: u64,
+) -> u64 {
+    if let (Some(left), Some(budget)) = (left_ns, budget_ns)
+        && scan_wait(left, budget, landing_ns) == ScanWait::Latch
+    {
+        return 0;
+    }
+    let Some(wait_cap) = left_ns.or(flip_wait_ns) else { return 0 };
+    let budget_cap = budget_ns.map_or(DRAWING_LIMIT_NS, |budget| budget.saturating_sub(landing_ns));
+    wait_cap.min(budget_cap).min(DRAWING_LIMIT_NS)
+}
+
 /// How a wait for a scan under way ended (`wait_out`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Waited {
@@ -541,12 +569,16 @@ pub unsafe fn finish_drawing(renderer: *mut sdl3_sys::everything::SDL_Renderer, 
                 return None;
             }
             if done != 0 { return Some(begun.elapsed()); }
-            if begun.elapsed() >= limit { return None; }
+            let elapsed = begun.elapsed();
+            if elapsed >= limit { return None; }
             polls += 1;
             if polls < 4 {
                 std::thread::yield_now();
             } else {
-                SDL_DelayNS(250_000);
+                let remaining_ns = limit.saturating_sub(elapsed).as_nanos().min(250_000) as u64;
+                if remaining_ns > 0 {
+                    SDL_DelayNS(remaining_ns);
+                }
             }
         }
     }

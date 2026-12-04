@@ -419,6 +419,7 @@ pub(crate) fn connect(
     );
     config.frame_warp = frame_warp.clone();
     config.cursor_shape_large = plan.info.capabilities.cursor_shape_large();
+    config.cursor_state = plan.info.capabilities.cursor_state();
     let session = Session::start(
         &host,
         config,
@@ -617,6 +618,18 @@ pub(crate) fn connect(
         codec_fallback: None,
         app_name: plan.app.name.clone(),
         host_name: plan.host_name.clone(),
+        host_diagnostics: HostDiagnostics {
+            version: plan
+                .native
+                .as_ref()
+                .map(|n| n.capabilities.host.version.clone())
+                .filter(|s| !s.is_empty())
+                .or_else(|| plan.info.app_version.clone().filter(|s| !s.is_empty())),
+            os: plan.native.as_ref().and_then(|n| n.capabilities.host.os.clone()),
+            gpu: plan.native.as_ref().and_then(|n| n.capabilities.host.gpu.clone()),
+            gpu_driver: plan.native.as_ref().and_then(|n| n.capabilities.host.gpu_driver.clone()),
+            git_commit: plan.native.as_ref().and_then(|n| n.capabilities.host.git_commit.clone()),
+        },
     };
     let reported = plan.info.server_codec_mode_support;
     if let Some((log, notice)) = pyrowave_fallback(

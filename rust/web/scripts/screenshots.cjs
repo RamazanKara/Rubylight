@@ -87,7 +87,7 @@ const replies = {
   '/api/library/discovery': { status: true,
     sources: [['steam', 'Steam', 'available'], ['epic', 'Epic Games', 'available'], ['battlenet', 'Battle.net', 'available'],
       ['microsoft', 'Microsoft Store and Xbox', 'available'], ['ea', 'EA app', 'unavailable'], ['ubisoft', 'Ubisoft Connect', 'available'],
-      ['gog', 'GOG', 'error'], ['local', 'Game folders', 'disabled']]
+      ['gog', 'GOG', 'error'], ['local', 'Game folders', 'disabled'], ['rom', 'ROM folders', 'disabled']]
       .map(([source, name, state]) => ({ source, name, state, errors: state === 'error' ? ['GOG Galaxy’s game list could not be read.'] : [] })),
     games: [
       ['steam', '620', 'Skybound', true], ['steam', '546560', 'Starfall Vanguard', false], ['steam', '617830', 'Night Courier', false],

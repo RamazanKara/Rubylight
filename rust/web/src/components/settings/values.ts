@@ -16,6 +16,7 @@ import {
   type Setting,
 } from '../../lib/settings-types';
 import { readFolders, storedFolders } from '../../lib/shared-folders';
+import { readRomProfiles, storedRomProfiles } from '../../lib/rom-profiles';
 
 /** Keys GET /api/config adds that are not settings. They are never sent back. */
 export const NOT_SETTINGS: ReadonlySet<string> = new Set(['status', 'platform', 'version']);
@@ -241,6 +242,10 @@ export function normalise(setting: Setting, value: ConfigValue | undefined): Con
       const read = readFolders(value);
       return read.problem ? toText(value) : read.folders;
     }
+    case 'rom-profiles': {
+      const read = readRomProfiles(value);
+      return read.problem ? toText(value) : (read.profiles as unknown as ConfigValue);
+    }
     case 'json':
       return value === undefined ? null : value;
     default:
@@ -368,6 +373,10 @@ export function describeDefault(setting: Setting): DefaultText {
       const n = readFolders(value).folders.length;
       return word(n === 0 ? 'None' : n === 1 ? '1 folder' : `${n} folders`);
     }
+    case 'rom-profiles': {
+      const n = readRomProfiles(value).profiles.length;
+      return word(n === 0 ? 'None' : n === 1 ? '1 profile' : `${n} profiles`);
+    }
     case 'json':
       if (value === null || value === '') return word('Not set');
       if (Array.isArray(value)) return word(value.length ? `${value.length} entries` : 'None');
@@ -439,6 +448,8 @@ export function patchValue(setting: Setting | undefined, value: ConfigValue | un
       );
     case 'folders':
       return listValue(storedFolders(readFolders(value).folders), setting.default);
+    case 'rom-profiles':
+      return listValue(storedRomProfiles(readRomProfiles(value).profiles), setting.default);
     case 'json':
       return value === '' ? null : value;
     default:

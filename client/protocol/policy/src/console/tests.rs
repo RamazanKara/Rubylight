@@ -471,3 +471,79 @@ fn multi_host_entry_cover_prefers_online_classic_sunshine_without_art_version() 
     assert!(selected.has_cover);
     assert!(selected.online);
 }
+
+#[test]
+fn host_order_preserves_copy_index_and_unadded_defaults_to_it() {
+    let lib = Library {
+        revision: "r1".into(),
+        games: vec![
+            game("i1", 1, "Zeta", Some("steam:1"), Some(("steam", "Steam")), Some(true), false),
+            game("i2", 2, "Alpha", Some("steam:2"), Some(("steam", "Steam")), Some(true), false),
+            game("", 0, "Best Fit", Some("gog:1"), Some(("gog", "GOG")), Some(true), false),
+            game("", 0, "Alpha Fit", Some("gog:2"), Some(("gog", "GOG")), Some(true), false),
+            game("", 0, "Third Fit", Some("gog:3"), Some(("gog", "GOG")), Some(true), false),
+        ],
+    };
+    let extra = vec![
+        GameExtra { added: true, ..Default::default() },
+        GameExtra { added: true, ..Default::default() },
+        GameExtra { added: false, ..Default::default() },
+        GameExtra { added: false, ..Default::default() },
+        GameExtra { added: false, ..Default::default() },
+    ];
+    let src = source(1, "pc-a", "A", true, &lib);
+    let merged = merge_rich_library(&[RichSource { source: src, extra: Some(&extra) }]);
+
+    // Host order preserves the original Copy.index even though merged entries are alphabetical.
+    let by_host: Vec<&str> = filtered(
+        &merged,
+        &LibraryFilter::All,
+        Sort { by: HomeSort::HostOrder, order: HomeOrder::Ascending },
+        Played::default(),
+    )
+    .into_iter()
+    .map(|e| e.title.as_str())
+    .collect();
+    assert_eq!(by_host, ["Zeta", "Alpha"]);
+
+    let by_host_desc: Vec<&str> = filtered(
+        &merged,
+        &LibraryFilter::All,
+        Sort { by: HomeSort::HostOrder, order: HomeOrder::Descending },
+        Played::default(),
+    )
+    .into_iter()
+    .map(|e| e.title.as_str())
+    .collect();
+    assert_eq!(by_host_desc, ["Alpha", "Zeta"]);
+
+    // "Not added" defaults to HostOrder ascending under default Title A-Z and under LastPlayed.
+    for sort in [
+        Sort::default(),
+        Sort { by: HomeSort::LastPlayed, order: HomeOrder::Descending },
+    ] {
+        let unadded: Vec<&str> = filtered(&merged, &LibraryFilter::Unadded, sort, Played::default())
+            .into_iter()
+            .map(|e| e.title.as_str())
+            .collect();
+        assert_eq!(unadded, ["Best Fit", "Alpha Fit", "Third Fit"]);
+    }
+
+    // HostOrder descending flips "Not added".
+    let unadded_desc: Vec<&str> = filtered(
+        &merged,
+        &LibraryFilter::Unadded,
+        Sort { by: HomeSort::HostOrder, order: HomeOrder::Descending },
+        Played::default(),
+    )
+    .into_iter()
+    .map(|e| e.title.as_str())
+    .collect();
+    assert_eq!(unadded_desc, ["Third Fit", "Alpha Fit", "Best Fit"]);
+
+    // HomeSort wire round-trip and offered_sorts include HostOrder.
+    assert_eq!(HomeSort::from_wire("host_order"), HomeSort::HostOrder);
+    assert!(offered_sorts(&merged).contains(&HomeSort::HostOrder));
+    let chips = library_filters(&merged);
+    assert!(chips.iter().any(|c| c.filter == LibraryFilter::Unadded && c.count == 3));
+}

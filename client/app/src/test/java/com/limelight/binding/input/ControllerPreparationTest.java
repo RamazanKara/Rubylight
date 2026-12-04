@@ -692,6 +692,17 @@ public class ControllerPreparationTest {
             assertEquals("SC26 must still be counted in gcmap despite kernel boot mouse InputDevice",
                     1, ControllerDeviceClassifier.getAttachedControllerMask(activity.get()));
 
+            // An idle wireless puck (28de:1304) must NOT inflate gcmap before a controller links.
+            android.hardware.usb.UsbDevice puck = org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice.class);
+            ReflectionHelpers.setField(puck, "mName", "/dev/bus/usb/001/100");
+            ReflectionHelpers.setField(puck, "mVendorId", com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID);
+            ReflectionHelpers.setField(puck, "mProductId", com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_PUCK);
+            ReflectionHelpers.setField(puck, "mConfigurations", new android.hardware.usb.UsbConfiguration[0]);
+            ReflectionHelpers.setField(puck, "mInterfaces", new android.hardware.usb.UsbInterface[]{vendorIf});
+            usbManager(activity.get()).addOrUpdateUsbDevice(puck, true);
+            assertEquals("Idle wireless puck must not add a phantom slot to gcmap",
+                    1, ControllerDeviceClassifier.getAttachedControllerMask(activity.get()));
+
             // 1. Default Steam mode: sends 0x5500_0008 before LI_CTYPE_STEAM arrival and keeps 0x4000 & 0x40_0000.
             byte[] fakeAttrs = new byte[com.limelight.binding.input.driver.SteamController2026Driver.STEAM_ATTRIBUTES_BYTES];
             fakeAttrs[12] = 0x01; // non-zero valid_mask
@@ -770,6 +781,79 @@ public class ControllerPreparationTest {
                         connPs.events.contains("input 0 " + ControllerPacket.A_FLAG));
             } finally {
                 handlerPs.destroy();
+            }
+        }
+    }
+
+    @Test public void linkedPuckDoesNotCutShortWiredSc26HandoverWait() throws Exception {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            android.hardware.usb.UsbEndpoint epIn = ReflectionHelpers.callConstructor(
+                    android.hardware.usb.UsbEndpoint.class,
+                    ReflectionHelpers.ClassParameter.from(int.class, 0x81),
+                    ReflectionHelpers.ClassParameter.from(int.class, android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_INT),
+                    ReflectionHelpers.ClassParameter.from(int.class, 64),
+                    ReflectionHelpers.ClassParameter.from(int.class, 1));
+            android.hardware.usb.UsbInterface vendorIf = ReflectionHelpers.callConstructor(
+                    android.hardware.usb.UsbInterface.class,
+                    ReflectionHelpers.ClassParameter.from(int.class, 2),
+                    ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    ReflectionHelpers.ClassParameter.from(String.class, "sc26"),
+                    ReflectionHelpers.ClassParameter.from(int.class, android.hardware.usb.UsbConstants.USB_CLASS_HID),
+                    ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    ReflectionHelpers.ClassParameter.from(int.class, 0));
+            ReflectionHelpers.callInstanceMethod(vendorIf, "setEndpoints",
+                    ReflectionHelpers.ClassParameter.from(android.os.Parcelable[].class, new android.os.Parcelable[]{epIn}));
+
+            android.hardware.usb.UsbDevice wiredUsb = org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice.class);
+            ReflectionHelpers.setField(wiredUsb, "mName", "/dev/bus/usb/001/110");
+            ReflectionHelpers.setField(wiredUsb, "mVendorId", com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID);
+            ReflectionHelpers.setField(wiredUsb, "mProductId", com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_USB);
+            ReflectionHelpers.setField(wiredUsb, "mConfigurations", new android.hardware.usb.UsbConfiguration[0]);
+            ReflectionHelpers.setField(wiredUsb, "mInterfaces", new android.hardware.usb.UsbInterface[]{vendorIf});
+
+            android.hardware.usb.UsbDevice puckUsb = org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDevice.class);
+            ReflectionHelpers.setField(puckUsb, "mName", "/dev/bus/usb/001/111");
+            ReflectionHelpers.setField(puckUsb, "mVendorId", com.limelight.binding.input.driver.SteamController2026Driver.VALVE_VENDOR_ID);
+            ReflectionHelpers.setField(puckUsb, "mProductId", com.limelight.binding.input.driver.SteamController2026Driver.PRODUCT_ID_PUCK);
+            ReflectionHelpers.setField(puckUsb, "mConfigurations", new android.hardware.usb.UsbConfiguration[0]);
+            ReflectionHelpers.setField(puckUsb, "mInterfaces", new android.hardware.usb.UsbInterface[]{vendorIf});
+
+            // Both the wired 0x1302 and the wireless 0x1304 puck are attached and permitted.
+            usbManager(activity.get()).addOrUpdateUsbDevice(wiredUsb, true);
+            usbManager(activity.get()).addOrUpdateUsbDevice(puckUsb, true);
+
+            android.hardware.usb.UsbDeviceConnection usbConn = org.robolectric.shadow.api.Shadow.newInstanceOf(android.hardware.usb.UsbDeviceConnection.class);
+            com.limelight.binding.input.driver.SteamController2026Driver puckDriver =
+                    new com.limelight.binding.input.driver.SteamController2026Driver(puckUsb, usbConn, 71, null);
+            com.limelight.binding.input.driver.SteamController2026Driver wiredDriver =
+                    new com.limelight.binding.input.driver.SteamController2026Driver(wiredUsb, usbConn, 72, null);
+
+            Connection conn = new Connection(73);
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.multiController = true;
+            ControllerHandler handler = new ControllerHandler(activity.get(), conn, null, prefs);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                // Only the linked puck has handed over so far; the wired 0x1302 is still initializing.
+                handler.deviceAdded(puckDriver);
+                Future<String> prepared = pool.submit(handler::prepareControllersForLaunch);
+
+                // Must STILL be waiting for the wired 0x1302 instead of counting the puck toward handedOverSc26.
+                try {
+                    String premature = prepared.get(150, TimeUnit.MILLISECONDS);
+                    fail("prepareControllersForLaunch exited early with only puck handed over: " + premature);
+                } catch (TimeoutException expected) {
+                    // Expected: still waiting for the wired 0x1302.
+                }
+
+                // Hand over the wired 0x1302; prepareControllersForLaunch should now finish with both pads.
+                handler.deviceAdded(wiredDriver);
+                String result = prepared.get(2, TimeUnit.SECONDS);
+                String[] parts = result.split(",");
+                assertEquals("both puck and wired SC26 must be prepared: " + result, 2, parts.length);
+            } finally {
+                pool.shutdownNow();
+                handler.destroy();
             }
         }
     }

@@ -224,6 +224,83 @@ public class GameMouseInputTest {
         }
     }
 
+    /**
+     * Automatic mouse mode through the mouse events, with the real policy: a desktop pointer while the PC shows its
+     * cursor, the first motion after a hide already relative, and the return to absolute held until the button that
+     * was down is up (docs/designs/30-automatic-mouse-mode.md §5.2).
+     */
+    @Test
+    public void automaticMouseModeSendsTheFirstMotionAfterAHideAsRelativeAndWaitsForTheButtons() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        prefs.mouseSpeed = 100;
+        float[] axes = {0f, 0f};
+        ReflectionHelpers.setField(game, "conn", connection);
+        ReflectionHelpers.setField(game, "prefConfig", prefs);
+        ReflectionHelpers.setField(game, "inputCaptureProvider", new InputCaptureProvider() {
+            @Override public boolean isCapturingActive() { return true; }
+            @Override public boolean eventHasRelativeMouseAxes(MotionEvent event) { return true; }
+            @Override public float getRelativeAxisX(MotionEvent event) { return axes[0]; }
+            @Override public float getRelativeAxisY(MotionEvent event) { return axes[1]; }
+        });
+        ReflectionHelpers.setField(game, "grabbedInput", true);
+        ReflectionHelpers.setField(game, "connected", true);
+        android.view.View streamView = new android.view.View(game);
+        streamView.layout(0, 0, 1920, 1080);
+        com.limelight.ui.LocalCursorView cursorView = new com.limelight.ui.LocalCursorView(game);
+        com.limelight.binding.input.touch.TrackpadPointer pointer =
+                new com.limelight.binding.input.touch.TrackpadPointer(connection, streamView, cursorView, false, null, null);
+        pointer.setReferenceSize(1920, 1080);
+        com.limelight.binding.input.AutomaticMouse automatic = new com.limelight.binding.input.AutomaticMouse(1920, 1080);
+        pointer.setAutomaticMouse(automatic, null);
+        ReflectionHelpers.setField(game, "trackpadPointer", pointer);
+        GameMouseInput mouse = new GameMouseInput(game);
+        int visible = com.limelight.binding.input.AutomaticMouse.VISIBLE;
+        try {
+            pointer.onCursorState(visible, 32768, 32768, 0, 0, 0, 0);
+            axes[0] = 40f;
+            axes[1] = -20f;
+            mouseEvent(mouse, MotionEvent.ACTION_MOVE, 0);
+            assertEquals("A desktop pointer while the PC shows its cursor", 1, connection.positions.size());
+            assertTrue(connection.moves.isEmpty());
+
+            pointer.onCursorState(0, 32768, 32768, 0, 0, 0, 0);
+            mouseEvent(mouse, MotionEvent.ACTION_MOVE, 0);
+            assertEquals("The motion that switches is already relative", 1, connection.moves.size());
+            assertArrayEquals(new int[] {40, -20}, connection.moves.get(0));
+            assertEquals(1, connection.positions.size());
+
+            axes[0] = 0f;
+            axes[1] = 0f;
+            mouseEvent(mouse, MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.BUTTON_PRIMARY);
+            pointer.onCursorState(visible, 16384, 16384, 0, 0, 0, 0);
+            assertEquals(com.limelight.binding.input.AutomaticMouse.MODE_RELATIVE,
+                    com.limelight.binding.input.AutomaticMouse.mode(pointer.mouseDecision()));
+            mouseEvent(mouse, MotionEvent.ACTION_BUTTON_RELEASE, 0);
+            assertEquals("Absolute again once the button is up", com.limelight.binding.input.AutomaticMouse.MODE_ABSOLUTE,
+                    com.limelight.binding.input.AutomaticMouse.mode(pointer.mouseDecision()));
+            assertEquals(1, connection.positions.size());
+        } finally {
+            pointer.setAutomaticMouse(null, null);
+            automatic.close();
+        }
+    }
+
+    private static void mouseEvent(GameMouseInput mouse, int action, int buttons) {
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties()};
+        props[0].id = 0;
+        props[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+        MotionEvent event = MotionEvent.obtain(1000, 1000, action, 1, props, coords,
+                0, buttons, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE_RELATIVE, 0);
+        try {
+            mouse.handleMouseOrStylusEvent(null, event, InputDevice.SOURCE_MOUSE_RELATIVE, null);
+        } finally {
+            event.recycle();
+        }
+    }
+
     @Test
     public void trackpadSwapAxisAndSensitivityApplyToCompositeMouseRelativeEvents() {
         int composite = InputDevice.SOURCE_MOUSE_RELATIVE | InputDevice.SOURCE_TOUCHPAD;
@@ -263,6 +340,33 @@ public class GameMouseInputTest {
         } finally {
             move.recycle();
         }
+    }
+
+    @Test
+    public void externalMouseClassifierRejectsCompositeTouchscreensStylusesGamepadsAndLizardMode() {
+        // Real external USB/Bluetooth mouse is accepted.
+        assertTrue(GameMouseInput.isExternalMouseCandidate(false, true, InputDevice.SOURCE_MOUSE, false));
+        assertTrue(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_MOUSE | InputDevice.SOURCE_KEYBOARD, false));
+
+        // Virtual and internal devices are rejected.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(true, true, InputDevice.SOURCE_MOUSE, false));
+        assertFalse(GameMouseInput.isExternalMouseCandidate(false, false, InputDevice.SOURCE_MOUSE, false));
+
+        // Samsung One UI composite touchscreen (`sec_touchpad`: SOURCE_TOUCHSCREEN | SOURCE_KEYBOARD | SOURCE_MOUSE).
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_MOUSE, false));
+        // Samsung S-Pen / Bluetooth stylus advertising SOURCE_MOUSE.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_STYLUS | InputDevice.SOURCE_MOUSE, false));
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_BLUETOOTH_STYLUS | InputDevice.SOURCE_MOUSE, false));
+        // DualSense / DS4 gamepad touchpad advertising SOURCE_MOUSE alongside gamepad/joystick.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK | InputDevice.SOURCE_MOUSE, false));
+        // Steam Controller lizard-mode mouse.
+        assertFalse(GameMouseInput.isExternalMouseCandidate(
+                false, true, InputDevice.SOURCE_MOUSE, true));
     }
 
     private static class RecordingConnection extends NvConnection {

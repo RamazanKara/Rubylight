@@ -157,9 +157,10 @@ public final class HdrFormatPolicy {
     }
 
     /**
-     * Whether the Vulkan renderer takes the HDR10+ metadata out of each frame and hands it to its
-     * output window: only for a screen that reports HDR10+ and a PQ stream (HDR10+ describes PQ
-     * pictures only, and HLG streams carry none). Any host's HDR10+ SEI or metadata OBU counts.
+     * Whether the stream can pass HDR10+ dynamic metadata to the display (directly through a
+     * MediaCodec surface decoder or via the Vulkan renderer): only for a screen that reports HDR10+
+     * and a PQ stream (HDR10+ describes PQ pictures only, and HLG streams carry none). Any host's
+     * HDR10+ SEI or metadata OBU counts.
      * @param transfer the stream's MediaFormat colour transfer (transfer())
      */
     public static boolean passesHdr10Plus(int[] displayTypes, int transfer) {
@@ -280,7 +281,7 @@ public final class HdrFormatPolicy {
         return overlayWord(format, dolbyVisionDecoding, false);
     }
 
-    /** As above; hdr10Plus: the stream's HDR10+ metadata reaches the screen through the Vulkan renderer. */
+    /** As above; hdr10Plus: the stream's HDR10+ metadata reaches the screen (direct MediaCodec or Vulkan). */
     public static String overlayWord(int format, boolean dolbyVisionDecoding, boolean hdr10Plus) {
         return NightjarPolicyJni.hdrFormatText(
                 NightjarPolicyJni.TEXT_OP_OVERLAY_WORD, format, dolbyVisionDecoding, hdr10Plus);

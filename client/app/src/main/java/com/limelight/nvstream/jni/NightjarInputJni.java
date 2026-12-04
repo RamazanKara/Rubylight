@@ -381,4 +381,49 @@ public final class NightjarInputJni {
     public static native boolean evaluateBatteryUpdate(
             boolean sendControllers, int status, float capacity,
             int lastStatus, float lastCapacity, int[] out);
+
+    // --- 7. Automatic mouse mode (policy_input/cursor_mode.rs, nightjar_policy::cursor_mode) ---
+    // Positions are normalized like 0x5542 (0..65535 across the stream); points come back packed as
+    // (x << 16 | y), or -1 for none. Decisions are packed ints: mode = d & 3 (0 fallback, 1 absolute,
+    // 2 relative), source = (d >> 2) & 3 (0 fallback, 1 automatic, 2 locked), bit 4 draws the local
+    // cursor, bit 5 the sprite. Every nowMs is SystemClock.uptimeMillis().
+
+    public static native long cursorModeCreate(int streamWidth, int streamHeight);
+
+    public static native void cursorModeDestroy(long handle);
+
+    public static native void cursorModeSetPicture(long handle, int width, int height);
+
+    public static native int cursorModeUnavailable(long handle, long nowMs);
+
+    public static native long cursorModeState(long handle, long nowMs, int flags, int x, int y,
+            int clipLeft, int clipTop, int clipRight, int clipBottom, int localX, int localY, long tolerance);
+
+    public static native boolean cursorModeLocalMotion(long handle, long nowMs);
+
+    public static native void cursorModeNoteSent(long handle, int x, int y);
+
+    public static native int cursorModeButtonsHeld(long handle, long nowMs, boolean held);
+
+    public static native boolean cursorModeFlipAndLock(long handle, long nowMs);
+
+    public static native boolean cursorModeToggleLock(long handle, long nowMs);
+
+    public static native int cursorModeLocked(long handle);
+
+    public static native void cursorModeRestoreLock(long handle, int locked);
+
+    public static native int cursorModeUpdate(long handle, long nowMs);
+
+    public static native int cursorModeDecision(long handle);
+
+    public static native long cursorModeNextUpdate(long handle);
+
+    public static native boolean cursorModeAwaitingRelative(long handle, long nowMs);
+
+    public static native long cursorModeWarpTarget(long handle);
+
+    public static native boolean cursorModeConfinement(long handle, long nowMs, int[] out);
+
+    public static native long cursorModeEchoTolerance(int width, int height, float streamPixelsPerViewPixel);
 }

@@ -176,7 +176,7 @@
     <string name="summary_native_touchpad">멀티핑거 터치패드 제스처(스크롤 및 3/4손가락 스와이프)를 Windows로 직접 전달합니다. 지원되지 않으면 일반 마우스 이동으로 대체됩니다.</string>
     <string name="stream_native_touchpad_fallback">이 스트림은 터치패드 손가락을 받지 않으므로 터치패드가 마우스를 움직입니다.</string>
     <string name="title_checkbox_absolute_mouse_mode">마우스 모드</string>
-    <string name="summary_checkbox_absolute_mouse_mode">캡처는 3D 게임 시점 조작을 위해 커서를 고정합니다. 데스크톱 포인터는 일반 바탕화면 커서처럼 자유롭게 움직입니다.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">‘자동’은 게임이 마우스를 가져가면 캡처하고 PC가 포인터를 표시하면 이 기기가 그리는 데스크톱 포인터를 제공하며, 포인터를 알려 줄 수 없는 PC에서는 ‘캡처’로 유지됩니다. 모든 게임에서 한 가지 모드를 쓰려면 ‘캡처’나 ‘데스크톱 포인터’를 선택하세요.</string>
     <string name="title_checkbox_mouse_nav_buttons">마우스 뒤로/앞으로 버튼</string>
     <string name="summary_checkbox_mouse_nav_buttons">마우스 측면 뒤로/앞으로 버튼을 PC로 전달합니다. 기기에서 오른쪽 클릭이 뒤로 가기로 동작하면 꺼 두세요.</string>
     <string name="category_on_screen_controls_settings">화면 컨트롤</string>

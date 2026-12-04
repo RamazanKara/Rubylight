@@ -18,10 +18,10 @@ use crate::hosts_model::{Host, Reach};
 use crate::strings::{tr, trf};
 
 pub use policy::{
-    classic_app, classic_library, entry_key_of, fit_row, library_filters, neighbour,
-    offered_groups, offered_sorts, recheck_running, saved_classic_app, shown_group, store_name,
-    stream_summary, Copy, Detail, EndAction, Entry, FilterChip, GameState, LibraryFilter,
-    Playing, Recently, RowKind, Running, Starred, CLASSIC_REVISION,
+    classic_app, classic_library, effective_sort_for_filter, entry_key_of, fit_row,
+    library_filters, neighbour, offered_groups, offered_sorts, recheck_running, saved_classic_app,
+    shown_group, store_name, stream_summary, Copy, Detail, EndAction, Entry, FilterChip, GameState,
+    LibraryFilter, Playing, Recently, RowKind, Running, Starred, CLASSIC_REVISION,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -475,7 +475,7 @@ pub fn pc_list<'a, 'e>(apps: Vec<&'a nightjar_policy::http::App>, host: u64, ent
         .iter()
         .map(|app| {
             let (last_played, playtime_minutes) = played.get(&(app.id as u32)).copied().unwrap_or_default();
-            nightjar_policy::library_order::Facts { title: app.name.clone(), last_played, playtime_minutes }
+            nightjar_policy::library_order::Facts { title: app.name.clone(), last_played, playtime_minutes, host_order: None }
         })
         .collect();
     nightjar_policy::library_order::pc_order(&facts, sort.by.key(), sort.order.direction()).into_iter().map(|at| apps[at]).collect()

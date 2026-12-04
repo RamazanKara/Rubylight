@@ -140,8 +140,22 @@ impl Streaming {
             // The video texture's picture goes into the window's target as it is, by the plane
             // pass or SDL, not through an upscaler or AI enhancement.
             let unscaled = !self.texture.texture.is_null() && !use_upscaler && !ai;
+            #[cfg(windows)]
+            let skip_clear = {
+                let output_changed = self.last_output_size != (w, h);
+                if output_changed {
+                    self.last_output_size = (w, h);
+                    self.texture.release_back_buffers();
+                }
+                let has_video = !self.texture.texture.is_null()
+                    && self.facts.role != AppRole::InputOnly
+                    && !self.mic_only();
+                flip::skip_window_clear(has_video, &dst, (w, h), self.texture.warp.is_identity(), output_changed)
+            };
+            #[cfg(not(windows))]
+            let skip_clear = false;
             // The plane pass draws only a picture the display places one texel to one pixel.
-            self.clear_window(renderer, unscaled && present::draws_one_to_one(&dst, input));
+            self.clear_window(renderer, unscaled && present::draws_one_to_one(&dst, input), skip_clear);
             #[cfg(windows)]
             if !unscaled { self.texture.release_back_buffers(); }
             if !self.texture.texture.is_null() {
@@ -315,6 +329,11 @@ impl Streaming {
         };
         let device_lost = crate::render_device::after_present_lost(present_failed, &self.plan.device);
         if device_lost { self.note_render_device_lost(crate::render_device::lost_reason().into()); } else if !refused && !present_failed { self.texture.mark_d3d11_flushed(); #[cfg(target_os = "linux")] if !skips || !self.no_wait_present { phase::note_external_present(); } }
+        #[cfg(windows)]
+        if present_failed {
+            self.texture.release_back_buffers();
+            self.last_output_size = (0, 0);
+        }
         self.flip_guard.last_flip_us = Some(issued_us);
         self.flip_guard.last_flip_latched = latched;
         if latched { self.scan_tally.latched += 1; }

@@ -650,9 +650,11 @@ impl Direct {
         unsafe {
             let properties = SDL_GetRendererProperties(renderer);
             let swapchain_raw = SDL_GetPointerProperty(properties, SDL_PROP_RENDERER_D3D11_SWAPCHAIN_POINTER, std::ptr::null_mut());
-            // SDL's clear has to land before the picture (it runs SDL's queue, including any
-            // ResizeBuffers). Acquire the back-buffer RTV only after SDL_FlushRenderer and drop it
-            // immediately after ExecuteCommandList so ResizeBuffers always sees zero references.
+            // Never cache the back-buffer RTV across frames or flushes: DXGI `ResizeBuffers`
+            // (which SDL3 may run inside `SDL_PollEvent` on resize, HDR, fullscreen, or DPI
+            // transitions, or inside `SDL_FlushRenderer`) fails with `DXGI_ERROR_INVALID_CALL`
+            // while any COM reference to buffer 0 survives. Acquire transiently after flush and
+            // drop immediately after `draw_warped`.
             if !SDL_FlushRenderer(renderer) { return Err(format!("SDL_FlushRenderer: {}", crate::sdl::error())); }
             let swapchain = windows::Win32::Graphics::Dxgi::IDXGISwapChain::from_raw_borrowed(&swapchain_raw).ok_or("the renderer has no swap chain")?;
             let buffer = swapchain.GetBuffer::<ID3D11Texture2D>(0).map_err(|e| format!("the back buffer: {e}"))?;
@@ -878,6 +880,102 @@ mod tests {
             assert!(pass.views.is_none(), "bridge id change clears cached views");
             let _ = pass.facts.of(&tex);
             assert_eq!(pass.facts.queries, 3, "bridge id change clears cached facts");
+        }
+    }
+
+    #[test]
+    fn direct_draw_retains_no_back_buffer_references_after_return() {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0};
+
+        // SAFETY: Plain D3D11 WARP calls on this thread.
+        unsafe {
+            let mut device = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_FLAG(0),
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+            .unwrap();
+            let device = device.unwrap();
+            let mut pass = Direct::new(&device).unwrap();
+
+            let mut src = None;
+            device
+                .CreateTexture2D(
+                    &D3D11_TEXTURE2D_DESC {
+                        Width: 16,
+                        Height: 16,
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Format: DXGI_FORMAT_NV12,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Usage: D3D11_USAGE_DEFAULT,
+                        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                        ..Default::default()
+                    },
+                    None,
+                    Some(&mut src),
+                )
+                .unwrap();
+            let src = src.unwrap();
+
+            let mut back_buffer = None;
+            device
+                .CreateTexture2D(
+                    &D3D11_TEXTURE2D_DESC {
+                        Width: 16,
+                        Height: 16,
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        Format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Usage: D3D11_USAGE_DEFAULT,
+                        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+                        ..Default::default()
+                    },
+                    None,
+                    Some(&mut back_buffer),
+                )
+                .unwrap();
+            let back_buffer = back_buffer.unwrap();
+
+            let mut rtv = None;
+            device.CreateRenderTargetView(&back_buffer, None, Some(&mut rtv)).unwrap();
+            let rtv = rtv.unwrap();
+
+            let picture = Picture {
+                texture: src.as_raw(),
+                slice: 0,
+                size: (16, 16),
+                ten_bit: false,
+                full_range: false,
+                matrix: 0,
+                transfer: Transfer::Sdr,
+                centred_chroma: false,
+            };
+            let output = Output { linear: true, color_scale: 1.0, headroom: 1.0 };
+            pass.draw(&rtv, [0.0, 0.0, 16.0, 16.0], &picture, output, Tone::default(), |f| f()).unwrap();
+            drop(rtv);
+            pass.context.Flush();
+
+            // Check COM refcount on `back_buffer` via AddRef/Release: only our local handle
+            // should remain (refcount == 1) so DXGI `ResizeBuffers` can never fail.
+            let unk: windows::core::IUnknown = back_buffer.cast().unwrap();
+            let refs_after_add = (unk.vtable().AddRef)(unk.as_raw());
+            let refs_after_release = (unk.vtable().Release)(unk.as_raw());
+            drop(unk);
+            assert_eq!(refs_after_add, 3, "local back_buffer + unk + temporary AddRef");
+            assert_eq!(
+                refs_after_release, 2,
+                "Direct must not retain any COM reference to the render target after draw()"
+            );
         }
     }
 }

@@ -662,3 +662,111 @@ fn an_app_library_another_program_writes_is_listed_and_kept_by_the_next_sync() {
     f.host.reload_apps();
     assert_eq!(f.host.apps.read().unwrap().len(), before);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn rom_profiles_config_and_library_api_round_trip_and_sync() {
+    let f = Fixture::new();
+    let root = f.host.directory.join("rom-test");
+    let emu_dir = root.join("emu");
+    let rom_dir = root.join("roms");
+    std::fs::create_dir_all(&emu_dir).unwrap();
+    std::fs::create_dir_all(&rom_dir).unwrap();
+    let emu = emu_dir.join("emu.exe");
+    std::fs::write(&emu, b"mz").unwrap();
+    let rom = rom_dir.join("Chrono Trigger (USA) [!].sfc");
+    std::fs::write(&rom, b"rom").unwrap();
+
+    // Invalid profile is rejected by PATCH /api/config without persisting.
+    let bad = super::super::config::handle(
+        &f.host,
+        "PATCH",
+        "/api/config",
+        &json!({
+            "library_rom_profiles": [{
+                "id": "snes",
+                "name": "SNES",
+                "emulator": emu,
+                "args": "--fullscreen",
+                "rom_dir": rom_dir,
+                "extensions": [".sfc"],
+                "recursive": false
+            }]
+        }),
+    );
+    assert!(bad.is_err(), "args missing {{rom}} must be rejected");
+
+    // Valid profile saves cleanly and round-trips through GET /api/config.
+    let saved = super::super::config::handle(
+        &f.host,
+        "PATCH",
+        "/api/config",
+        &json!({
+            "library_rom_profiles": [{
+                "id": "snes-1",
+                "name": "SNES",
+                "emulator": emu,
+                "args": "-f {rom}",
+                "rom_dir": rom_dir,
+                "extensions": ["sfc"],
+                "recursive": false
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(saved["status"], true);
+    let got = super::super::config::handle(&f.host, "GET", "/api/config", &json!({})).unwrap();
+    assert_eq!(got["library_rom_profiles"][0]["id"], "snes-1");
+
+    // GET /api/library/discovery returns the rom source and discovered game.
+    let resp = super::library(&f.host, &axum::http::Method::GET, "discovery", &json!({})).await;
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let discovery: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let rom_source = discovery["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["source"] == "rom")
+        .unwrap();
+    assert_eq!(rom_source["state"], "available");
+    let rom_games: Vec<&serde_json::Value> = discovery["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|g| g["source"] == "rom")
+        .collect();
+    assert_eq!(rom_games.len(), 1);
+    assert_eq!(rom_games[0]["name"], "Chrono Trigger");
+
+    // POST /api/library/sync adds the discovered ROM into the library.
+    let sync_resp = super::library(&f.host, &axum::http::Method::POST, "sync", &json!({})).await;
+    assert_eq!(sync_resp.status(), axum::http::StatusCode::OK);
+    let sync_body = axum::body::to_bytes(sync_resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let sync_json: serde_json::Value = serde_json::from_slice(&sync_body).unwrap();
+    assert_eq!(sync_json["status"], true);
+    assert!(sync_json["added"].as_u64().unwrap() >= 1);
+    assert!(
+        f.host
+            .apps
+            .read()
+            .unwrap()
+            .iter()
+            .any(|app| app.name == "Chrono Trigger"
+                && app.extra.get("launcher-source").and_then(|v| v.as_str()) == Some("rom"))
+    );
+
+    // Clearing library_rom_profiles removes the config key.
+    super::super::config::handle(
+        &f.host,
+        "PATCH",
+        "/api/config",
+        &json!({ "library_rom_profiles": null }),
+    )
+    .unwrap();
+    let after = super::super::config::handle(&f.host, "GET", "/api/config", &json!({})).unwrap();
+    assert!(after.get("library_rom_profiles").is_none());
+}

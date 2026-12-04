@@ -241,6 +241,11 @@ impl Entry {
     pub fn game_id(&self) -> Option<&str> {
         self.copies.iter().find_map(|c| c.game_id.as_deref())
     }
+
+    /// 0-based position in the preferred host's library response, preserving host-side ranking.
+    pub fn host_order(&self) -> Option<u64> {
+        (!self.copies.is_empty()).then(|| self.best().index as u64)
+    }
 }
 
 /// Merged library snapshot split into `all`, `shown`, and `hidden`.

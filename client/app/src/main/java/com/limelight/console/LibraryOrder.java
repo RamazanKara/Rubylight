@@ -18,16 +18,22 @@ import java.util.Locale;
 public final class LibraryOrder {
     private LibraryOrder() { }
 
-    /** What the order reads of one game: its title, and when and how long its PCs say it was played (null: none says). */
+    /** What the order reads of one game: its title, play history, and 0-based host order (null when unknown). */
     public static final class Facts {
         final String title;
         final Long lastPlayed;
         final Long playtimeMinutes;
+        final Long hostOrder;
 
         public Facts(String title, Long lastPlayed, Long playtimeMinutes) {
+            this(title, lastPlayed, playtimeMinutes, null);
+        }
+
+        public Facts(String title, Long lastPlayed, Long playtimeMinutes, Long hostOrder) {
             this.title = title;
             this.lastPlayed = lastPlayed;
             this.playtimeMinutes = playtimeMinutes;
+            this.hostOrder = hostOrder;
         }
     }
 
@@ -71,6 +77,7 @@ public final class LibraryOrder {
                 JSONObject facts = new JSONObject().put("title", game.title == null ? "" : game.title);
                 if (game.lastPlayed != null) facts.put("last_played", game.lastPlayed.longValue());
                 if (game.playtimeMinutes != null) facts.put("playtime_minutes", game.playtimeMinutes.longValue());
+                if (game.hostOrder != null) facts.put("host_order", game.hostOrder.longValue());
                 list.put(facts);
             }
             JSONObject request = new JSONObject().put("key", sort.name().toLowerCase(Locale.ROOT))

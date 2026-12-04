@@ -25,8 +25,8 @@ use windows::Win32::System::Memory::{FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFil
 use windows::Win32::System::Threading::{INFINITE, SetEvent, WaitForMultipleObjects};
 
 use crate::cursor_arm::{
-    ArmControl, ArmSnapshot, CommitDecision, is_path_inactive_status, is_v3_unsupported,
-    needs_initial_shape_refresh,
+    ArmControl, ArmSnapshot, CommitDecision, DISARM_CURSOR_MAX_DIM, is_path_inactive_status,
+    is_v3_unsupported, needs_initial_shape_refresh,
 };
 use crate::monitor::Monitor;
 use crate::worker::{OwnedHandle, OwnedView};
@@ -243,15 +243,17 @@ impl Drop for HardwareCursor {
 /// so DWM draws the OS cursor directly into the swap chain again. Never call with any monitor
 /// mutex held or during `EvtDeviceD0Exit`.
 pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
-    monitor.note_cursor_ddi_disarmed();
     let Some(_ddi) = monitor.ddi() else {
+        monitor.note_cursor_ddi_disarmed();
         return;
     };
     let Some(object) = monitor.object() else {
+        monitor.note_cursor_ddi_disarmed();
         return;
     };
     // SAFETY: called after IddCx loaded the driver.
     if !unsafe { wdk_iddcx::setup_hardware_cursor_available() } {
+        monitor.note_cursor_ddi_disarmed();
         return;
     }
     let in_args = iddcx::IDARG_IN_SETUP_HWCURSOR {
@@ -259,16 +261,25 @@ pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
             Size: core::mem::size_of::<iddcx::IDDCX_CURSOR_CAPS>() as u32,
             ColorXorCursorSupport: iddcx::IDDCX_XOR_CURSOR_SUPPORT::IDDCX_XOR_CURSOR_SUPPORT_NONE,
             AlphaCursorSupport: 0,
-            // Zero bounds and zero supported formats disarm hardware cursor separation cleanly
-            // so IddCx does not retain a 1bpp monochrome cursor on software fallback.
-            MaxX: 0,
-            MaxY: 0,
+            // Non-zero bounds satisfy IddCx validation (`0` returns `STATUS_INVALID_PARAMETER`
+            // and leaves the previous `256x256` caps armed!), while `1x1` + zero alpha/XOR
+            // forces all OS cursors (`>= 32x32`) onto DWM software composition (`nightjar#262`).
+            MaxX: DISARM_CURSOR_MAX_DIM,
+            MaxY: DISARM_CURSOR_MAX_DIM,
         },
         hNewCursorDataAvailable: iddcx_event.as_raw().0,
     };
     // SAFETY: `object` arrived and `_ddi` prevents departure until this call returns;
     // `iddcx_event` lives on `Monitor` past departure.
     let st = unsafe { wdk_iddcx::IddCxMonitorSetupHardwareCursor(object, &in_args) };
+    if wdk_iddcx::nt_success(st) {
+        monitor.note_cursor_ddi_disarmed();
+    } else {
+        monitor
+            .stats
+            .hardware_cursor_active
+            .store(false, Ordering::Release);
+    }
     dbglog!(
         "[rlvd] hardware cursor disarmed on target {} -> {st:#x}",
         monitor.target_id()

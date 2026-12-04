@@ -135,6 +135,10 @@ impl RestoreBackend for HostRestoreBackend {
 }
 
 fn restore(directory: &Path) -> Result<()> {
+    restore_inner(directory, false)
+}
+
+fn restore_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
     let file = path(directory);
     if !file.exists() {
         return Ok(());
@@ -142,25 +146,37 @@ fn restore(directory: &Path) -> Result<()> {
     let _com = crate::os_helpers::ComGuard::new()?;
     let policy = Policy::new()?;
     let all = all_endpoints();
-    restore_with(
+    restore_with_logging(
         directory,
         &all,
         microphone_owns_recording(directory),
         &HostRestoreBackend(policy),
+        quiet_retry,
     )
 }
 
+#[cfg(test)]
 fn restore_with(
     directory: &Path,
     all: &[Endpoint],
     mic_owns_recording: bool,
     backend: &dyn RestoreBackend,
 ) -> Result<()> {
+    restore_with_logging(directory, all, mic_owns_recording, backend, false)
+}
+
+fn restore_with_logging(
+    directory: &Path,
+    all: &[Endpoint],
+    mic_owns_recording: bool,
+    backend: &dyn RestoreBackend,
+    quiet_retry: bool,
+) -> Result<()> {
     let file = path(directory);
     if !file.exists() {
         return Ok(());
     }
-    let journal: Journal = serde_json::from_slice(&std::fs::read(&file)?)?;
+    let mut journal: Journal = serde_json::from_slice(&std::fs::read(&file)?)?;
     if !journal.pending() {
         return Ok(());
     }
@@ -202,13 +218,23 @@ fn restore_with(
             match backend.set_default(&target, ROLES[index]) {
                 Ok(()) => attempted.push((index, target)),
                 Err(error) => {
-                    tracing::warn!(
-                        direction,
-                        role,
-                        device = %device_name(all, Some(&target)),
-                        error = %format!("{error:#}"),
-                        "audio default could not be restored"
-                    );
+                    if quiet_retry {
+                        tracing::debug!(
+                            direction,
+                            role,
+                            device = %device_name(all, Some(&target)),
+                            error = %format!("{error:#}"),
+                            "audio default could not be restored yet"
+                        );
+                    } else {
+                        tracing::warn!(
+                            direction,
+                            role,
+                            device = %device_name(all, Some(&target)),
+                            error = %format!("{error:#}"),
+                            "audio default could not be restored"
+                        );
+                    }
                     failed.get_or_insert(error.context("restoring the previous audio endpoint"));
                 }
             }
@@ -220,13 +246,23 @@ fn restore_with(
                         let role = butterpollo_media_policy::audio_defaults::ROLE_NAMES[index];
                         let actual = after[index].as_deref();
                         if actual.is_none() || actual.is_some_and(switchable) {
-                            tracing::warn!(
-                                direction,
-                                role,
-                                target = %device_name(all, Some(&target)),
-                                actual = %device_name(all, actual),
-                                "Windows kept the host audio endpoint after restore; will retry when the previous device becomes active"
-                            );
+                            if quiet_retry {
+                                tracing::debug!(
+                                    direction,
+                                    role,
+                                    target = %device_name(all, Some(&target)),
+                                    actual = %device_name(all, actual),
+                                    "Windows kept the host audio endpoint after restore; still waiting for the previous device"
+                                );
+                            } else {
+                                tracing::warn!(
+                                    direction,
+                                    role,
+                                    target = %device_name(all, Some(&target)),
+                                    actual = %device_name(all, actual),
+                                    "Windows kept the host audio endpoint after restore; will retry when the previous device becomes active"
+                                );
+                            }
                             failed.get_or_insert_with(|| {
                                 anyhow::anyhow!(
                                     "Windows kept the host audio endpoint ({direction} {role}) after restore"
@@ -245,44 +281,79 @@ fn restore_with(
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(
-                        direction,
-                        error = %format!("{error:#}"),
-                        "could not verify restored audio defaults"
-                    );
+                    if quiet_retry {
+                        tracing::debug!(
+                            direction,
+                            error = %format!("{error:#}"),
+                            "could not verify restored audio defaults"
+                        );
+                    } else {
+                        tracing::warn!(
+                            direction,
+                            error = %format!("{error:#}"),
+                            "could not verify restored audio defaults"
+                        );
+                    }
                     failed.get_or_insert(error.context("verifying restored audio defaults"));
                 }
             }
         }
     }
-    let playback = backend
-        .defaults_for(eRender)
-        .map(|d| device_names(all, &d))
-        .unwrap_or_default();
-    let recording = backend
-        .defaults_for(eCapture)
-        .map(|d| device_names(all, &d))
-        .unwrap_or_default();
-    tracing::info!(
-        restored,
-        playback = %playback,
-        recording = %recording,
-        "audio defaults after the stream (console | multimedia | communications)"
-    );
+    let mut journal_dirty = false;
     if let Some(format) = &journal.format {
         match backend.format(&format.id) {
+            Ok(current) if current == format.before => {
+                // Already in the original format (including when before == applied):
+                // skip set_format so Windows does not emit property-change notifications
+                // and clear the format entry even if default-device restore still fails.
+                journal.format = None;
+                journal_dirty = true;
+            }
             Ok(current) if current == format.applied => {
-                if let Err(error) = backend.set_format(&format.id, &format.before) {
-                    failed.get_or_insert(error);
+                match backend.set_format(&format.id, &format.before) {
+                    Ok(()) => {
+                        journal.format = None;
+                        journal_dirty = true;
+                    }
+                    Err(error) => {
+                        failed.get_or_insert(error);
+                    }
                 }
             }
-            Ok(_) => {}
+            Ok(_) => {
+                // Format was changed externally away from what this host applied; leave it
+                // untouched and stop tracking format restore on retries.
+                journal.format = None;
+                journal_dirty = true;
+            }
             Err(error) => {
                 failed.get_or_insert(error);
             }
         }
     }
+    if !quiet_retry || restored > 0 || failed.is_none() {
+        let playback = backend
+            .defaults_for(eRender)
+            .map(|d| device_names(all, &d))
+            .unwrap_or_default();
+        let recording = backend
+            .defaults_for(eCapture)
+            .map(|d| device_names(all, &d))
+            .unwrap_or_default();
+        tracing::info!(
+            restored,
+            playback = %playback,
+            recording = %recording,
+            "audio defaults after the stream (console | multimedia | communications)"
+        );
+    }
     if let Some(error) = failed {
+        if journal_dirty && let Err(save_error) = save(directory, &journal) {
+            tracing::warn!(
+                error = %format!("{save_error:#}"),
+                "could not persist updated audio recovery journal"
+            );
+        }
         return Err(error);
     }
     save(directory, &Journal::default())
@@ -314,13 +385,21 @@ fn originals(
     })
 }
 pub fn recover(directory: &Path) -> Result<()> {
+    recover_inner(directory, false)
+}
+
+pub(super) fn recover_quiet(directory: &Path) -> Result<()> {
+    recover_inner(directory, true)
+}
+
+fn recover_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
     let active = ACTIVE
         .try_lock()
         .map_err(|_| anyhow::anyhow!("audio routing is busy"))?;
     if active.is_some() {
         bail!("audio routing is in use");
     }
-    let route_res = restore(directory);
+    let route_res = restore_inner(directory, quiet_retry);
     let party_res = crate::audio_party_route::recover(directory);
     route_res.and(party_res)
 }

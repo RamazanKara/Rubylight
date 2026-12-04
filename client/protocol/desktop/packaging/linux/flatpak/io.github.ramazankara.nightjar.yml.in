@@ -6,6 +6,7 @@
 # The settings live in ~/.var/app/io.github.ramazankara.nightjar/config/nightjar, apart from a
 # native install's ~/.config/nightjar.
 id: io.github.ramazankara.nightjar
+default-branch: stable
 runtime: org.freedesktop.Platform
 # build-bundle.sh, check-bundle.sh and tools/hw/nuc-gamescope/flatpak.sh read the branch from here.
 runtime-version: '25.08'

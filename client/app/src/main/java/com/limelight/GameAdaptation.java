@@ -303,11 +303,13 @@ final class GameAdaptation {
         int bitrateKbps = game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate;
         input.setText(BigDecimal.valueOf(bitrateKbps, 3).stripTrailingZeros().toPlainString());
         input.selectAll();
+        boolean pyrowave = game.decoderRenderer != null
+                && (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
         AlertDialog bitrateDialog = new NavigationDialogBuilder(game).setTitle(R.string.stream_bitrate)
                 .setMessage(R.string.stream_bitrate_help).setView(fields)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, null).create();
-        fields.addView(BitrateSlider.create(game, input, bitrateKbps));
+        fields.addView(BitrateSlider.create(game, input, bitrateKbps, pyrowave));
         fields.addView(field);
         game.menuActions.showStreamDialog(bitrateDialog);
         bitrateDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
@@ -315,7 +317,7 @@ final class GameAdaptation {
             try {
                 kbps = new BigDecimal(input.getText().toString().trim().replace(',', '.'))
                         .movePointRight(3).intValueExact();
-                if (kbps < 500 || kbps > StreamConfiguration.MAX_BITRATE_KBPS) {
+                if (kbps < 500 || kbps > StreamConfiguration.maxBitrateKbps(pyrowave)) {
                     throw new NumberFormatException();
                 }
             } catch (NumberFormatException | ArithmeticException e) {

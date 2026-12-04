@@ -226,11 +226,13 @@ fn handle_rate_change(h: &Shared, p: &mut ControlPeer, s: &Arc<Session>, payload
     if let Some(encoder_kbps) = decision.bitrate_kbps {
         // Asked and applied in the client's unit: the encoder's
         // share of it is no cap.
+        let reason =
+            butterpollo_media_policy::stream_policy::runtime_bitrate_cap_reason(s.config.codec);
         butterpollo_media_policy::stream_policy::report_bitrate(
             &s.launch.warnings,
             request.bitrate_kbps,
             decision.result.bitrate_kbps,
-            "max_bitrate and the 2 Gbps runtime cap",
+            &reason,
         );
         s.set_client_bitrate(encoder_kbps);
     }

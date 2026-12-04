@@ -98,10 +98,13 @@ pub enum ClientMessage {
     RateChange(RateChangeRequest),
     /// Asks the host to send its cursor image (0x5541) and leave it out of the video, or to
     /// stop. When `want_position` is set (on a host announcing `0x5542`), sends a v2 request so
-    /// the host also streams normalized cursor positions (`0x5542`).
+    /// the host also streams normalized cursor positions (`0x5542`); with `want_state` as well,
+    /// on a host with `CursorShapeVersion` 3, `0x5542` carries the cursor's whole state
+    /// ([`ControlEvent::CursorState`](super::events::ControlEvent)) for automatic mouse mode.
     CursorShapeRequest {
         enabled: bool,
         want_position: bool,
+        want_state: bool,
     },
     /// Asks the host to say when one of its text fields takes or loses focus (0x553B), or
     /// to stop.
@@ -210,11 +213,13 @@ impl ClientMessage {
             Self::CursorShapeRequest {
                 enabled,
                 want_position,
+                want_state,
             } => {
                 let bytes = rubylight_protocol::cursor_shape::CursorShapeRequest {
                     enabled: *enabled,
                     max_edge: CURSOR_SHAPE_REQUEST_MAX_EDGE,
                     want_position: *want_position,
+                    want_state: *want_state,
                 }
                 .encode_bytes();
                 out.extend_from_slice(&bytes);
@@ -322,6 +327,7 @@ impl ClientMessage {
             Self::CursorShapeRequest {
                 enabled: true,
                 want_position: true,
+                ..
             } => Some(ptype::CURSOR_POSITION),
             Self::CursorShapeRequest { .. } => Some(ptype::CURSOR_SHAPE_REQUEST),
             // A host before 7.0 announced 0x5543 to 0x5546 but not the meta, and took a request
@@ -426,6 +432,7 @@ mod tests {
             ClientMessage::CursorShapeRequest {
                 enabled: true,
                 want_position: false,
+                want_state: false,
             }
             .payload(),
             [1, 1, 96, 0]
@@ -434,14 +441,25 @@ mod tests {
             ClientMessage::CursorShapeRequest {
                 enabled: true,
                 want_position: true,
+                want_state: false,
             }
             .payload(),
             [2, 1, 96, 0, 1]
         );
         assert_eq!(
             ClientMessage::CursorShapeRequest {
+                enabled: true,
+                want_position: true,
+                want_state: true,
+            }
+            .payload(),
+            [2, 1, 96, 0, 3]
+        );
+        assert_eq!(
+            ClientMessage::CursorShapeRequest {
                 enabled: false,
                 want_position: false,
+                want_state: false,
             }
             .payload(),
             [1, 0, 96, 0]

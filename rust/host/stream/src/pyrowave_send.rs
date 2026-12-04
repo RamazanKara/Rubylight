@@ -321,7 +321,10 @@ impl Sender {
                 let bitrate = current.bitrate.load(Ordering::Relaxed);
                 let kbps = if current.config.configured_bitrate_kbps > 0 {
                     (u64::from(current.config.configured_bitrate_kbps) * u64::from(bitrate)
-                        / u64::from(current.config.bitrate_kbps.max(1))).min(2_000_000) as u32
+                        / u64::from(current.config.bitrate_kbps.max(1)))
+                    .min(u64::from(
+                        butterpollo_media_policy::rtsp::PYROWAVE_MAX_BITRATE_KBPS,
+                    )) as u32
                 } else { bitrate };
                 let now = Instant::now();
                 // The framing pass kept the frame's records for the observer.

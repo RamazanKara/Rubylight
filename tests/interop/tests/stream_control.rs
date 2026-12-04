@@ -7,7 +7,9 @@ use butterpollo_media_policy::{
     statistical_fec::{FEC_REPORT_MESSAGE_TYPE, FecReport},
 };
 use butterpollo_stream::stream::reconnect_harness::{CLOSED, Harness, until};
-use common::{LOADED, MOVED, Recorder, device, stream, stream_asking, stream_with};
+use common::{
+    LOADED, MOVED, Recorder, device, stream, stream_asking, stream_configured, stream_with,
+};
 use nightjar_core::{
     control::{ControlEvent, ptype},
     http::{Availability, Feature, LaunchRequest},
@@ -129,6 +131,7 @@ async fn nightjar_receives_the_cursor_it_draws() -> Result<()> {
     stream.send(ClientMessage::CursorShapeRequest {
         enabled: true,
         want_position: true,
+        want_state: false,
     })?;
     until("the host leaves the pointer out", LOADED, || {
         session.client_cursor.active()
@@ -203,6 +206,108 @@ async fn nightjar_receives_the_cursor_it_draws() -> Result<()> {
     stream.send(ClientMessage::CursorShapeRequest {
         enabled: false,
         want_position: false,
+        want_state: false,
+    })?;
+    until("the pointer back in the video", LOADED, || {
+        !session.client_cursor.active()
+    })
+    .await;
+    stream.stop();
+    until("sessions released", LOADED, || {
+        h.h.sessions.lock().unwrap().idle()
+    })
+    .await;
+    h.finish().await
+}
+
+/// Automatic mouse mode's cursor state (0x5542 version 2): the host's serverinfo proves it,
+/// Nightjar's request with state gets complete states, and a change the host sends twice
+/// (unreliable and reliable, one seq) reaches Nightjar once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nightjar_receives_the_cursor_state_automatic_mouse_mode_follows() -> Result<()> {
+    use butterpollo_input_policy::client_cursor::Pointer;
+    use nightjar_core::control::ClientMessage;
+    let h = Harness::configured(10_000, 1, "capture=ddx\n").await?;
+    let client = device(&h, u32::MAX, &[])?;
+    let capabilities = client.server_info(true)?.capabilities;
+    assert!(capabilities.cursor_state());
+    let (_launch, session, stream, recorder) =
+        stream_configured(&h, &client, LaunchRequest::default(), |config| {
+            config.cursor_shape_large = capabilities.cursor_shape_large();
+            config.cursor_state = capabilities.cursor_state();
+        })
+        .await?;
+    stream.send(ClientMessage::CursorShapeRequest {
+        enabled: true,
+        want_position: true,
+        want_state: true,
+    })?;
+    until("the host sends cursor state", LOADED, || {
+        session.client_cursor.state_session()
+    })
+    .await;
+    let states = || {
+        recorder.seen(|s| {
+            s.events
+                .iter()
+                .filter_map(|e| match e {
+                    ControlEvent::CursorState(state) => Some(*state),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    // The fixture's capture notes nothing; the test notes the frames as the stream does.
+    let arrow: Arc<[u8]> = [0, 0, 0, 255].repeat(8 * 8).into();
+    session.client_cursor.note_frame(
+        Some(Pointer {
+            width: 8,
+            height: 8,
+            hotspot: [1, 2],
+            logic: false,
+            pixels: &arrow,
+        }),
+        "fake",
+        Some([960, 540]),
+        (1920, 1080),
+        true,
+        Some(std::time::Instant::now()),
+    );
+    until("the visible state at Nightjar", LOADED, || {
+        states().iter().any(|state| {
+            state.visible && !state.composited && state.x_norm > 32_000 && state.x_norm < 33_500
+        })
+    })
+    .await;
+    // The capture loses separation: the cursor is in the video, a change sent both ways. Its
+    // visibility and position are this PC's own cursor's, which the harness's injector reads
+    // and which may move meanwhile.
+    session.client_cursor.note_frame(
+        None,
+        "fake",
+        None,
+        (1920, 1080),
+        false,
+        Some(std::time::Instant::now()),
+    );
+    until("the composited state at Nightjar", LOADED, || {
+        states().iter().any(|state| state.composited)
+    })
+    .await;
+    // Both copies have long arrived on loopback: Nightjar applied each state once, in order.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let seen = states();
+    assert!(
+        seen.windows(2).all(|pair| pair[0].seq < pair[1].seq),
+        "{seen:?}"
+    );
+    // A state client never hears version 1 positions.
+    assert!(!recorder.saw(|e| matches!(e, ControlEvent::CursorPosition(_))));
+
+    stream.send(ClientMessage::CursorShapeRequest {
+        enabled: false,
+        want_position: false,
+        want_state: false,
     })?;
     until("the pointer back in the video", LOADED, || {
         !session.client_cursor.active()

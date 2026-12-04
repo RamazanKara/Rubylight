@@ -180,6 +180,9 @@ pub enum SdrReason {
     /// Straight to the display (KMS), the renderer is not made for an HDR stream: the display
     /// leaves SDR for HDR streams only ([`kms_hdr_stream_only`]).
     KmsWithoutHdrStream,
+    /// The renderer is not made for an HDR stream: Wayland and gamescope keep SDR swapchains
+    /// for the launcher and SDR streams so SDR streams do not hold a display in HDR (`nightjar#216`).
+    SdrStream,
 }
 
 impl SdrReason {
@@ -193,36 +196,32 @@ impl SdrReason {
             Self::PqWithoutHdrStream => "only HDR10 is offered, and PQ output is used for HDR streams only",
             Self::KmsHdrOff => "HDR straight to the display is off for this Vulkan driver; the Automatic or OpenGL renderer shows HDR on video planes",
             Self::KmsWithoutHdrStream => "straight to the display, HDR output is used for HDR streams only, as on video planes",
+            Self::SdrStream => "HDR output is used for HDR streams only",
         }
     }
 }
 
 /// The output to try. SDL's window HDR state (`window_hdr`) is what a desktop compositor says;
 /// gamescope's Xwayland window never has one, so there the swapchain's colour spaces decide.
-/// A hidden Wayland window has none yet either: `plan` passes on a display's HDR when a stream asks for it.
-/// For an HDR stream (`hdr_stream`: the renderer is made at its start, the host sends HDR10), PQ
-/// first, as moonlight-qt's colour space hint asks for the stream's own: the compositor gets
-/// BT.2020 PQ, which it can scan out, instead of fp16 it has to convert, and a frame of only the
-/// picture is one pass into a 10-bit image (`stream::present::VideoOnly`). Under gamescope too,
-/// unless [`scrgb_first`] masks `hdr_stream`: headless gamescope on an Iris Plus 655 drew a 4K
-/// picture in 1.94 ms as PQ and 2.16 ms as scRGB (rust/PERFORMANCE.md, November 12; what
-/// gamescope then does with either was not measured). Its DRM backend decides that in
-/// `CDRMBackend::Present`: with HDR output on and no AMD plane colour properties in the kernel
-/// (`AMD_PLANE_CTM`, `AMD_PLANE_BLEND_TF`), only a single HDR10 PQ layer is scanned out and every
-/// scRGB frame is composited; with them, either can be scanned out. Otherwise
-/// scRGB, as before: the launcher and SDR streams keep drawing straight into the swapchain, which
-/// PQ's present pass rules out. A desktop offering HDR10 alone stays SDR without an HDR stream;
-/// gamescope offering HDR10 alone presents PQ whatever is drawn.
+/// Only an HDR stream (`hdr_stream`) uses an HDR swapchain: the launcher and SDR streams stay on
+/// SDR (just like macOS and Linux KMS) so SDR streams never keep a Wayland or gamescope display
+/// in HDR (`nightjar#216`).
+/// For an HDR stream, `prefer_pq` picks HDR10 PQ first (desktop default, or gamescope with
+/// `NIGHTJAR_GAMESCOPE_PQ=1`), falling back to scRGB when PQ is not offered or `prefer_pq` is
+/// false (gamescope's default [`scrgb_first`] or after PQ failed this run).
 #[cfg(any(not(target_os = "macos"), test, feature = "test-support"))]
-pub fn choose(gpu: bool, gamescope: bool, window_hdr: bool, hdr_stream: bool, offered: Offered) -> Result<Output, SdrReason> {
+pub fn choose(gpu: bool, gamescope: bool, window_hdr: bool, hdr_stream: bool, prefer_pq: bool, offered: Offered) -> Result<Output, SdrReason> {
     if !gpu {
         return Err(SdrReason::NoGpuRenderer);
+    }
+    if !hdr_stream {
+        return Err(SdrReason::SdrStream);
     }
     if !window_hdr && !gamescope {
         return Err(SdrReason::DisplayNotHdr);
     }
     if gamescope {
-        return if offered.hdr10 && hdr_stream {
+        return if offered.hdr10 && prefer_pq {
             Ok(Output::Pq)
         } else if offered.scrgb {
             Ok(Output::Scrgb)
@@ -232,7 +231,7 @@ pub fn choose(gpu: bool, gamescope: bool, window_hdr: bool, hdr_stream: bool, of
             Err(SdrReason::NotOffered)
         };
     }
-    if offered.hdr10 && hdr_stream {
+    if offered.hdr10 && prefer_pq {
         Ok(Output::Pq)
     } else if offered.scrgb {
         Ok(Output::Scrgb)
@@ -364,17 +363,14 @@ pub struct Plan {
     pub rebuild: bool,
 }
 
-/// `display_hdr`: a display of the compositor has HDR on. A Wayland window is told its state only
-/// once it is mapped, and mapping it takes this first renderer's frame. So where a saved setting
-/// asks for HDR (`hdr_asked`) the scRGB renderer stays, and SDL's own report for the window turns
-/// its HDR on when it arrives (`SDL_EVENT_WINDOW_HDR_STATE_CHANGED`) or leaves it off on an SDR
-/// display. Without an HDR setting the SDR swapchain stays: fp16 would serve no stream. A desktop's
-/// PQ, only for an HDR stream's renderer (`hdr_stream`, [`choose`]), is made again with the PQ
-/// present, the window's HDR state still the compositor's to report. Gamescope's PQ, for an HDR
-/// stream or where HDR10 is all it offers, is made again too, after Nightjar set the window's state.
+/// `display_hdr`: a display of the compositor has HDR on. Only an HDR stream (`hdr_stream`)
+/// requests an HDR swapchain; SDR streams and the launcher stay on SDR (`SdrReason::SdrStream`)
+/// so Wayland and gamescope never keep an scRGB HDR swapchain when streaming SDR (`nightjar#216`).
+/// `prefer_pq` chooses HDR10 PQ ahead of scRGB when offered (desktop default, or gamescope with
+/// `NIGHTJAR_GAMESCOPE_PQ=1`).
 #[cfg(any(not(target_os = "macos"), test, feature = "test-support"))]
-pub fn plan(gamescope: bool, window_hdr: bool, display_hdr: bool, hdr_asked: bool, hdr_stream: bool, offered: Offered) -> Plan {
-    let decision = choose(true, gamescope, window_hdr || (display_hdr && (hdr_asked || hdr_stream)), hdr_stream, offered);
+pub fn plan(gamescope: bool, window_hdr: bool, display_hdr: bool, hdr_stream: bool, prefer_pq: bool, offered: Offered) -> Plan {
+    let decision = choose(true, gamescope, window_hdr || (display_hdr && hdr_stream), hdr_stream, prefer_pq, offered);
     match decision {
         Ok(output) if !gamescope => Plan { decision, set_window_hdr: false, rebuild: output == Output::Pq },
         Ok(output) => Plan { decision, set_window_hdr: !window_hdr, rebuild: output == Output::Pq || !window_hdr },
@@ -540,6 +536,9 @@ pub enum RendererSwitch {
     /// setting asked for HDR, and an SDR swapchain stays SDR; or made for scRGB on a desktop that
     /// offers the HDR10 PQ an HDR stream gets.
     ForHdr,
+    /// The GPU renderer again, for SDR: an SDR stream must step back from a previous HDR swapchain
+    /// (scRGB or PQ) so Wayland and gamescope do not stay in HDR mode (`nightjar#216`).
+    ForSdr,
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -548,6 +547,7 @@ impl RendererSwitch {
         match self {
             Self::ToGpu(why) => why,
             Self::ForHdr => "HDR",
+            Self::ForSdr => "SDR",
         }
     }
 }
@@ -556,14 +556,19 @@ impl RendererSwitch {
 /// saved setting needs the GPU renderer (VAAPI pictures reach it as DMA-BUFs, `dmabuf`), so a
 /// setting turned on later switches here instead of needing a restart. `need`: what in the stream's
 /// settings needs the GPU renderer; `hdr`: it asks for HDR; `display_hdr`: a display has HDR on;
-/// `busy`: a stream or a launch may use the renderer's device. Only ever towards the GPU renderer:
-/// an SDR stream after it keeps it. HDR alone with no display's HDR on keeps OpenGL: the stream is
-/// refused either way, and the zero-copy path stays for the next SDR stream. The Renderer setting
-/// at OpenGL (`choice`) never switches: the stream's check refuses it, naming the setting.
+/// `busy`: a stream or a launch may use the renderer's device. On the GPU renderer, an SDR stream
+/// steps back from an HDR swapchain (`RendererSwitch::ForSdr`) so Wayland and gamescope leave HDR
+/// (`nightjar#216`), matching macOS and Linux KMS. HDR alone with no display's HDR on keeps OpenGL:
+/// the stream is refused either way, and the zero-copy path stays for the next SDR stream. The
+/// Renderer setting at OpenGL (`choice`) never switches: the stream's check refuses it, naming the
+/// setting.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn renderer_switch(choice: Renderer, now: RendererNow, need: Option<&'static str>, hdr: bool, display_hdr: bool, busy: bool) -> Option<RendererSwitch> {
     if busy || choice == Renderer::OpenGl || now.gpu_failed {
         return None;
+    }
+    if now.gpu && !hdr && now.hdr_swapchain {
+        return Some(RendererSwitch::ForSdr);
     }
     if now.gpu && now.hdr_unreachable {
         return None;

@@ -114,6 +114,48 @@ pub(super) fn cursor_in_stream(
     Some((x as f32, y as f32))
 }
 
+/// The virtual screen, the rectangle around every display.
+pub(super) fn virtual_screen() -> RECT {
+    // SAFETY: GetSystemMetrics takes an index and touches no memory of ours.
+    unsafe {
+        let (left, top) = (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+        );
+        RECT {
+            left,
+            top,
+            right: left + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            bottom: top + GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        }
+    }
+}
+
+/// Whether `ClipCursor` confines the cursor: `clip` (from `GetClipCursor`) is not the whole
+/// virtual screen `screen`, which is what Windows reports for an unclipped cursor.
+pub(super) fn confines(clip: RECT, screen: RECT) -> bool {
+    !(clip.left <= screen.left
+        && clip.top <= screen.top
+        && clip.right >= screen.right
+        && clip.bottom >= screen.bottom)
+}
+
+/// Windows' cursor as fractions of the stream, for a client that follows it (automatic mouse
+/// mode, `butterpollo_input_policy::client_cursor::OsCursor`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OsCursorReading {
+    /// Windows shows a cursor: `CURSOR_SHOWING` or `CURSOR_SUPPRESSED` (touch or pen input
+    /// hides it for a moment), with an image.
+    pub showing: bool,
+    /// Its hotspot as fractions of the whole stream, bars included; None off the streamed
+    /// display.
+    pub position: Option<(f64, f64)>,
+    /// The range `ClipCursor` confines the hotspot to, as the inclusive top-left and
+    /// bottom-right points across the stream (`display_policy::clip_in_stream`); None while
+    /// it is not confined.
+    pub clip: Option<[(f64, f64); 2]>,
+}
+
 impl Injector {
     /// The stream's size, so absolute input skips the bars around a display of
     /// another shape, as the encoder adds them.
@@ -159,6 +201,45 @@ impl Injector {
             return None;
         }
         cursor_in_stream(point, rect, self.picture())
+    }
+    /// Windows' cursor on the stream's display, read on the control thread once a pass for a
+    /// client that follows it: whether it shows, where its hotspot is and its clip, all in
+    /// physical pixels (the process is per-monitor DPI aware). None before the display is
+    /// known, or when Windows refuses a read (another input desktop, such as UAC's): the
+    /// caller keeps the last reading.
+    pub fn os_cursor(&mut self) -> Option<OsCursorReading> {
+        self.settle_lookup(false);
+        let rect = self.rect?;
+        let mut info = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `info` is a live CURSORINFO with its `cbSize` set, for the call to fill.
+        unsafe { GetCursorInfo(&mut info) }.ok()?;
+        let mut clip = RECT::default();
+        // SAFETY: `clip` is a live RECT for the call to write.
+        unsafe { GetClipCursor(&mut clip) }.ok()?;
+        // Read again only after the display's rectangle was (`refresh`, `found`).
+        let screen = *self.virtual_screen.get_or_insert_with(virtual_screen);
+        let showing = info.flags.0 & (CURSOR_SHOWING.0 | CURSOR_SUPPRESSED.0) != 0
+            && !info.hCursor.0.is_null();
+        let position = cursor_in_stream(info.ptScreenPos, rect, self.picture())
+            .map(|(x, y)| (f64::from(x), f64::from(y)));
+        let clip = if confines(clip, screen) {
+            let stream = self.stream.unwrap_or((0, 0));
+            butterpollo_media_policy::display_policy::clip_in_stream(
+                (clip.left, clip.top, clip.right, clip.bottom),
+                (rect.left, rect.top, rect.right, rect.bottom),
+                stream,
+            )
+        } else {
+            None
+        };
+        Some(OsCursorReading {
+            showing,
+            position,
+            clip,
+        })
     }
     /// Map absolute input onto `output` from now on: the stream's display can
     /// be created, recreated or renamed after input began.
@@ -245,6 +326,8 @@ impl Injector {
                 self.rect = Some(rect);
                 self.output = output;
                 self.rect_read = std::time::Instant::now();
+                // Displays came or went: `os_cursor` reads the virtual screen again.
+                self.virtual_screen = None;
             }
             Err(error) => tracing::debug!(%error, output, "input display unavailable"),
         }

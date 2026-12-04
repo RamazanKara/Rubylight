@@ -22,6 +22,7 @@ import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
+import com.limelight.preferences.HdrFormatChoice;
 import com.limelight.preferences.PreferenceConfiguration;
 
 /**
@@ -107,17 +108,21 @@ final class MediaCodecSession {
                     MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt;
             videoFormat.setInteger(MediaFormat.KEY_PROFILE, dvProfile);
             if (av1) {
+                // Per AOSP MediaCodec::extractCSD (stops at the first missing csd-N) and AndroidX
+                // Media3 (#2830, #3153), AV1-based Dolby Vision Profile 10 delivers Sequence Header
+                // and RPU OBUs in-band with keyframes without csd-0/csd-2; forwarding synthetic
+                // av1C in csd-0 to the underlying AV1 decoder causes c2.dolby.vision.decoder to
+                // fail (nightjar#249).
                 int maxAdvertised = MediaCodecDiscovery.maxDolbyVisionLevel(r.dolbyVisionAv1Decoder, dvProfile);
-                int levelFlag = dolbyVisionLevelFlag(r.initialWidth, r.initialHeight, r.refreshRate, maxAdvertised);
-                if (levelFlag != 0) {
-                    videoFormat.setInteger(MediaFormat.KEY_LEVEL, levelFlag);
+                if (maxAdvertised > 0) {
+                    int levelFlag = dolbyVisionLevelFlag(r.initialWidth, r.initialHeight, r.refreshRate, maxAdvertised);
+                    if (levelFlag != 0) {
+                        videoFormat.setInteger(MediaFormat.KEY_LEVEL, levelFlag);
+                    }
                 }
-                videoFormat.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(
-                        buildAv1ConfigRecord(r.initialWidth, r.initialHeight, r.refreshRate)));
-                int levelNumber = dolbyVisionLevelNumber(levelFlag);
-                videoFormat.setByteBuffer("csd-2", java.nio.ByteBuffer.wrap(
-                        buildDolbyVisionConfigRecord(10, levelNumber, 1)));
             }
+        } else if (shouldRequestHdr10PlusProfile(mimeType)) {
+            videoFormat.setInteger(MediaFormat.KEY_PROFILE, hdr10PlusProfileForMime(mimeType));
         }
 
         // Avoid setting KEY_FRAME_RATE on Lollipop and earlier to reduce compatibility risk
@@ -183,78 +188,45 @@ final class MediaCodecSession {
         return flag;
     }
 
-    /** Converts a {@link MediaCodecInfo.CodecProfileLevel} Dolby Vision level bitmask to its 1-based spec level number. */
-    static int dolbyVisionLevelNumber(int levelFlag) {
-        if (levelFlag <= 0) {
-            return 9;
+    static int hdr10PlusProfileForMime(String mimeType) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return 0;
         }
-        return Integer.numberOfTrailingZeros(levelFlag) + 1;
+        if ("video/hevc".equals(mimeType)) {
+            return MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus;
+        }
+        if ("video/av01".equals(mimeType)) {
+            return MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus;
+        }
+        return 0;
     }
 
-    /**
-     * Picks the lowest AV1 Annex A.3 {@code seq_level_idx} (4.0 through 6.2) covering
-     * {@code width x height @ fps}.
-     */
-    static int av1SeqLevelIdx(int width, int height, int fps) {
-        int w = Math.max(1, width);
-        int h = Math.max(1, height);
-        int f = Math.max(1, fps);
-        long pixels = (long) w * h;
-        long pixelsPerSec = pixels * f;
-        if (w <= 6144 && h <= 3456 && pixels <= 2_359_296L && pixelsPerSec <= 70_778_880L) {
-            return 8; // 4.0
+    static boolean isHdr10PlusProfile(MediaFormat format) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || format == null ||
+                !format.containsKey(MediaFormat.KEY_PROFILE)) {
+            return false;
         }
-        if (w <= 6144 && h <= 3456 && pixels <= 2_359_296L && pixelsPerSec <= 141_557_760L) {
-            return 9; // 4.1
-        }
-        if (w <= 8192 && h <= 4352 && pixels <= 8_912_896L && pixelsPerSec <= 267_386_880L) {
-            return 12; // 5.0
-        }
-        if (w <= 8192 && h <= 4352 && pixels <= 8_912_896L && pixelsPerSec <= 534_773_760L) {
-            return 13; // 5.1
-        }
-        if (w <= 8192 && h <= 4352 && pixels <= 8_912_896L && pixelsPerSec <= 1_069_547_520L) {
-            return 14; // 5.2
-        }
-        if (w <= 16384 && h <= 8704 && pixels <= 35_651_584L && pixelsPerSec <= 1_069_547_520L) {
-            return 16; // 6.0
-        }
-        if (w <= 16384 && h <= 8704 && pixels <= 35_651_584L && pixelsPerSec <= 2_139_095_040L) {
-            return 17; // 6.1
-        }
-        return 18; // 6.2
+        int profile = format.getInteger(MediaFormat.KEY_PROFILE);
+        return profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus ||
+                profile == MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10Plus;
     }
 
-    /**
-     * Builds the 4-byte ISO BMFF {@code av1C} ({@code AV1CodecConfigurationRecord}) for AV1 Main
-     * 10-bit 4:2:0, passed in {@code csd-0} alongside {@code csd-2} ({@code dvvC}) for Dolby Vision
-     * Profile 10.1 so AOSP {@code MediaCodec} submits codec config and maps {@code kKeyAV1C} +
-     * {@code kKeyDVVC} instead of stopping at a missing {@code csd-0} (nightjar#249).
-     */
-    static byte[] buildAv1ConfigRecord(int width, int height, int fps) {
-        int levelIdx = av1SeqLevelIdx(width, height, fps) & 0x1F;
-        return new byte[] {
-                (byte) 0x81, // marker=1, version=1
-                (byte) levelIdx, // seq_profile=0 (Main), seq_level_idx_0
-                0x4C, // seq_tier_0=0, high_bitdepth=1, twelve_bit=0, monochrome=0, chroma_subsampling_x/y=1, csp=0
-                0x00, // reserved=0, initial_presentation_delay_present=0
-        };
-    }
-
-    /**
-     * Builds the 24-byte {@code dvvC} ({@code DOVIDecoderConfigurationRecord}) expected by Android
-     * {@code video/dolby-vision} wrappers (e.g. {@code c2.dolby.vision.decoder} for AV1 Profile 10.1,
-     * nightjar#249).
-     */
-    static byte[] buildDolbyVisionConfigRecord(int dvProfile, int dvLevel, int blSignalCompatId) {
-        byte[] record = new byte[24];
-        int level = Math.max(1, Math.min(63, dvLevel));
-        record[0] = 1; // dv_version_major
-        record[1] = 0; // dv_version_minor
-        record[2] = (byte) (((dvProfile & 0x7F) << 1) | ((level >> 5) & 0x01));
-        record[3] = (byte) (((level & 0x1F) << 3) | 0x05); // rpu_present=1, el_present=0, bl_present=1
-        record[4] = (byte) ((blSignalCompatId & 0x0F) << 4);
-        return record;
+    private boolean shouldRequestHdr10PlusProfile(String mimeType) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || r.hdr10PlusProfileRefused ||
+                r.packing != null || r.codecSelector.sdr10 || Boolean.FALSE.equals(r.currentHdrMode) ||
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) == 0 ||
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_YUV444) != 0 ||
+                (r.prefs != null && r.prefs.hdrFormat == HdrFormatChoice.HDR10)) {
+            return false;
+        }
+        int profile = hdr10PlusProfileForMime(mimeType);
+        if (profile == 0) {
+            return false;
+        }
+        if (!HdrFormatPolicy.passesHdr10Plus(HdrPolicy.displayHdrTypes(r.outputDisplay), r.getStreamTransfer())) {
+            return false;
+        }
+        return DecoderSelection.supportsProfile(r.decoderFor(r.videoFormat), mimeType, profile);
     }
 
     boolean configureAndStartDecoder(MediaFormat format) {
@@ -305,6 +277,8 @@ final class MediaCodecSession {
                 r.upscaler == null ? r.renderTarget : r.upscaler.getInputSurface();
         // Register MediaCodec.Callback BEFORE configure()/start() when async mode is active.
         r.asyncMode.registerCallback(r.videoDecoder);
+        String mimeType = format.getString(MediaFormat.KEY_MIME);
+        boolean dolbyVision = HdrFormatPolicy.MIME_DOLBY_VISION.equals(mimeType);
         try {
             r.videoDecoder.configure(format, surface, null, 0);
         } catch (IllegalArgumentException e) {
@@ -317,16 +291,44 @@ final class MediaCodecSession {
             throw e;
         }
         r.videoDecoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT);
-        r.videoDecoder.start();
+        // Set dolbyVisionActive BEFORE start() so an immediate async MediaCodec.Callback.onError
+        // triggers dvRuntimeFallback cleanly instead of retrying the broken DV decoder (nightjar#249).
+        r.dolbyVisionActive = dolbyVision;
+        try {
+            r.videoDecoder.start();
+        } catch (RuntimeException e) {
+            r.dolbyVisionActive = false;
+            throw e;
+        }
 
         r.configuredFormat = format;
+        boolean directSurface = r.vulkanRenderer == null && r.upscaler == null && r.packing == null;
+        int hdr10PlusProfile = hdr10PlusProfileForMime(mimeType);
+        boolean directHdr10Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                directSurface && !dolbyVision && hdr10PlusProfile != 0 &&
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0 &&
+                (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_YUV444) == 0 &&
+                !r.codecSelector.sdr10 &&
+                (r.prefs == null || r.prefs.hdrFormat != HdrFormatChoice.HDR10) &&
+                HdrFormatPolicy.passesHdr10Plus(HdrPolicy.displayHdrTypes(r.outputDisplay), r.getStreamTransfer());
+        r.directHdr10Plus = directHdr10Plus;
+        r.directHdr10PlusProfileSupported = directHdr10Plus &&
+                DecoderSelection.supportsProfile(r.decoderFor(r.videoFormat), mimeType, hdr10PlusProfile);
+        r.directHdr10PlusNoted = null;
+        r.directHdr10PlusParamApplied = false;
+        r.directHdr10PlusParamRefused = false;
+        r.directHdr10PlusOutputConfirmed = false;
         r.reconfigure.publishReconfigureLimits();
 
         // After reconfiguration, we must resubmit CSD buffers
         r.decodeLoop.clearCsdOnConfigure();
         r.compositorWatch.resetWindow();
 
-        setFrameRenderedListener();
+        try {
+            setFrameRenderedListener();
+        } catch (IllegalStateException e) {
+            LimeLog.warning("Frame rendered listener unavailable: " + e);
+        }
 
         reassertLowLatencyParameters(format);
 
@@ -410,6 +412,9 @@ final class MediaCodecSession {
             }
         } finally {
             if (!configured && r.videoDecoder != null) {
+                r.dolbyVisionActive = false;
+                r.directHdr10Plus = false;
+                r.directHdr10PlusProfileSupported = false;
                 r.reconfigure.reconfigureLimits = null;
                 r.videoDecoder.release();
                 r.videoDecoder = null;

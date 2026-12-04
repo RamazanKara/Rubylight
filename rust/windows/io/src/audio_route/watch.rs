@@ -11,9 +11,9 @@
 
 use super::{
     has_pending_playback, hooks,
-    microphone::{microphone_pending, recover_microphone},
-    notify::EndpointWatch,
-    recover,
+    microphone::{microphone_pending, recover_microphone_quiet},
+    notify::{EndpointWatch, NotifyFilter},
+    recover_quiet,
 };
 use anyhow::Result;
 use std::{
@@ -44,11 +44,16 @@ const SETTLE_SCHEDULE: &[Duration] = &[
 /// Safety-net poll while a restore is pending in case Windows missed an endpoint
 /// event or a stream was active when the endpoint returned.
 const SAFETY_POLL: Duration = Duration::from_secs(30);
+/// Notification filter for [`PendingRestoreWatch`]: ignore property-value
+/// changes (format/volume tweaks) and only wake on endpoint arrivals, device
+/// state changes, or default-device switches.
+const RESTORE_NOTIFY_FILTER: NotifyFilter = NotifyFilter::EndpointChanges;
 
 struct WatchSignal {
     pending: AtomicBool,
     transition_fired: AtomicBool,
     event_fired: AtomicBool,
+    resolved_fired: AtomicBool,
     stop: AtomicBool,
     thread: Mutex<Option<Thread>>,
 }
@@ -59,6 +64,7 @@ impl WatchSignal {
             pending: AtomicBool::new(initially_pending),
             transition_fired: AtomicBool::new(initially_pending),
             event_fired: AtomicBool::new(false),
+            resolved_fired: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             thread: Mutex::new(None),
         }
@@ -77,6 +83,7 @@ impl WatchSignal {
     }
 
     fn notify_resolved(&self) {
+        self.resolved_fired.store(true, Ordering::Release);
         self.unpark();
     }
 
@@ -119,7 +126,7 @@ fn has_pending_restore(directory: &Path) -> bool {
 
 fn try_recover_once(directory: &Path) -> bool {
     if has_pending_playback(directory) {
-        match recover(directory) {
+        match recover_quiet(directory) {
             Ok(()) => {
                 let _ = hooks::mark_audio(false);
             }
@@ -135,7 +142,7 @@ fn try_recover_once(directory: &Path) -> bool {
         .map(|pending| pending.is_some())
         .unwrap_or(false);
     if mic_pending {
-        match recover_microphone(directory) {
+        match recover_microphone_quiet(directory) {
             Ok(()) => {
                 let _ = hooks::mark_microphone(false);
             }
@@ -201,7 +208,7 @@ impl PendingRestoreWatch {
                     WatchTimings::default(),
                     || has_pending_restore(&directory),
                     || try_recover_once(&directory),
-                    EndpointWatch::new,
+                    |wake| EndpointWatch::new_filtered(wake, RESTORE_NOTIFY_FILTER),
                 );
             });
         let join = match join {
@@ -233,6 +240,52 @@ impl Drop for PendingRestoreWatch {
     }
 }
 
+/// Park until `deadline` elapses or `should_wake()` becomes `true`.
+///
+/// Checking `Instant::now()` on every wake ensures a pre-armed thread park
+/// token (e.g. an `unpark()` that fired while `try_recover()` was running) or
+/// a spurious wakeup from `thread::park_timeout` cannot bypass backoff waits.
+fn park_until(deadline: Instant, mut should_wake: impl FnMut() -> bool) {
+    loop {
+        if should_wake() {
+            return;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        thread::park_timeout(deadline.saturating_duration_since(now));
+    }
+}
+
+/// Coalesce bursty endpoint events until `debounce` elapses quietly, bounded by
+/// `4 * debounce`. Uses actual elapsed time (`Instant::now()`) so a pre-armed
+/// park token cannot collapse the debounce window to 0 ms.
+fn debounce_events(signal: &WatchSignal, debounce: Duration) {
+    if debounce.is_zero() {
+        return;
+    }
+    let start = Instant::now();
+    let debounce_cap = start + debounce.saturating_mul(4);
+    let mut quiet_deadline = start + debounce;
+    loop {
+        if signal.stop.load(Ordering::Acquire) || signal.resolved_fired.load(Ordering::Acquire) {
+            return;
+        }
+        let now = Instant::now();
+        if now >= debounce_cap {
+            return;
+        }
+        if signal.event_fired.swap(false, Ordering::AcqRel) {
+            quiet_deadline = (now + debounce).min(debounce_cap);
+        }
+        if now >= quiet_deadline {
+            return;
+        }
+        thread::park_timeout(quiet_deadline.saturating_duration_since(now));
+    }
+}
+
 fn run_watch_loop<W>(
     signal: &Arc<WatchSignal>,
     timings: WatchTimings,
@@ -242,7 +295,6 @@ fn run_watch_loop<W>(
 ) {
     let mut registration: Option<W> = None;
     let mut settle_index: usize = 0;
-    let mut next_settle_deadline: Option<Instant> = None;
     let mut was_pending = false;
 
     while !signal.stop.load(Ordering::Acquire) {
@@ -250,18 +302,19 @@ fn run_watch_loop<W>(
         if !pending {
             registration = None;
             settle_index = 0;
-            next_settle_deadline = None;
             was_pending = false;
             signal.transition_fired.store(false, Ordering::Release);
             signal.event_fired.store(false, Ordering::Release);
-            thread::park();
+            signal.resolved_fired.store(false, Ordering::Release);
+            if !signal.pending.load(Ordering::Acquire) && !signal.stop.load(Ordering::Acquire) {
+                thread::park();
+            }
             continue;
         }
         signal.pending.store(true, Ordering::Release);
         if !was_pending {
             was_pending = true;
             settle_index = 0;
-            next_settle_deadline = None;
         }
 
         if registration.is_none() {
@@ -279,80 +332,48 @@ fn run_watch_loop<W>(
             }
         }
 
+        signal.resolved_fired.store(false, Ordering::Release);
+
         if signal.transition_fired.swap(false, Ordering::AcqRel) {
             settle_index = 0;
-            next_settle_deadline = None;
         }
 
         if signal.event_fired.swap(false, Ordering::AcqRel) {
             // Coalesce bursty HDMI/driver endpoint events before calling Policy.
-            // Do NOT blindly overwrite `event_fired` after `park_timeout`: if a
+            // Do NOT blindly overwrite `event_fired` past `debounce_cap`: if a
             // new event arrives late in the coalesce window or past the cap, it
             // stays armed for the next pass instead of being dropped.
-            if !timings.debounce.is_zero() {
-                let debounce_cap = Instant::now() + timings.debounce.saturating_mul(4);
-                loop {
-                    thread::park_timeout(timings.debounce);
-                    if signal.stop.load(Ordering::Acquire) {
-                        break;
-                    }
-                    if Instant::now() >= debounce_cap
-                        || !signal.event_fired.swap(false, Ordering::AcqRel)
-                    {
-                        break;
-                    }
-                }
-            }
+            debounce_events(signal, timings.debounce);
             if signal.stop.load(Ordering::Acquire) {
                 break;
             }
             settle_index = 0;
-            next_settle_deadline = None;
         }
 
         if try_recover() {
             tracing::info!("deferred audio default restore completed");
             signal.pending.store(false, Ordering::Release);
             signal.transition_fired.store(false, Ordering::Release);
+            signal.resolved_fired.store(false, Ordering::Release);
             registration = None;
             settle_index = 0;
-            next_settle_deadline = None;
             was_pending = false;
             continue;
         }
 
-        let wait = match next_settle_deadline {
-            None => {
-                if let Some(&delay) = timings.settle_schedule.get(settle_index) {
-                    next_settle_deadline = Some(Instant::now() + delay);
-                    delay
-                } else {
-                    timings.safety_poll
-                }
-            }
-            Some(deadline) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    settle_index = settle_index.saturating_add(1);
-                    if let Some(&delay) = timings.settle_schedule.get(settle_index) {
-                        next_settle_deadline = Some(now + delay);
-                        delay
-                    } else {
-                        next_settle_deadline = None;
-                        timings.safety_poll
-                    }
-                } else {
-                    deadline - now
-                }
-            }
+        let delay = if let Some(&delay) = timings.settle_schedule.get(settle_index) {
+            settle_index = settle_index.saturating_add(1);
+            delay
+        } else {
+            timings.safety_poll
         };
-
-        if !signal.event_fired.load(Ordering::Acquire)
-            && !signal.transition_fired.load(Ordering::Acquire)
-            && !signal.stop.load(Ordering::Acquire)
-        {
-            thread::park_timeout(wait);
-        }
+        let wait_deadline = Instant::now() + delay;
+        park_until(wait_deadline, || {
+            signal.event_fired.load(Ordering::Acquire)
+                || signal.transition_fired.load(Ordering::Acquire)
+                || signal.resolved_fired.load(Ordering::Acquire)
+                || signal.stop.load(Ordering::Acquire)
+        });
     }
     drop(registration);
 }
@@ -606,5 +627,233 @@ mod tests {
 
         signal.stop();
         join.join().unwrap();
+    }
+
+    #[test]
+    fn property_value_changed_does_not_wake_pending_restore_watch() {
+        use super::super::notify::EndpointEvents;
+        use std::{cell::RefCell, rc::Rc, sync::mpsc};
+        use windows::{
+            Win32::{
+                Foundation::PROPERTYKEY,
+                Media::Audio::{DEVICE_STATE_ACTIVE, IMMNotificationClient},
+            },
+            core::w,
+        };
+
+        struct LocalEvents {
+            client: Rc<RefCell<Option<IMMNotificationClient>>>,
+        }
+        impl EndpointEvents for LocalEvents {
+            fn register(&self, client: &IMMNotificationClient) -> Result<()> {
+                *self.client.borrow_mut() = Some(client.clone());
+                Ok(())
+            }
+            fn unregister(&self, _client: &IMMNotificationClient) -> Result<()> {
+                *self.client.borrow_mut() = None;
+                Ok(())
+            }
+        }
+
+        let signal = Arc::new(WatchSignal::new(false));
+        let recover_attempts = Arc::new(AtomicUsize::new(0));
+        let allow_success = Arc::new(AtomicBool::new(false));
+        let (wake_tx, wake_rx) = mpsc::channel();
+
+        let t_signal = signal.clone();
+        let t_attempts = recover_attempts.clone();
+        let t_allow = allow_success.clone();
+
+        let join = thread::spawn(move || {
+            const SCHEDULE: &[Duration] = &[Duration::from_secs(10)];
+            *t_signal.thread.lock().unwrap() = Some(thread::current());
+            let pending_flag = Arc::new(AtomicBool::new(true));
+            let p_check = pending_flag.clone();
+            run_watch_loop(
+                &t_signal,
+                WatchTimings {
+                    debounce: Duration::from_millis(10),
+                    settle_schedule: SCHEDULE,
+                    safety_poll: Duration::from_secs(30),
+                },
+                move || p_check.load(Ordering::Acquire),
+                move || {
+                    t_attempts.fetch_add(1, Ordering::AcqRel);
+                    let ok = t_allow.load(Ordering::Acquire);
+                    if ok {
+                        pending_flag.store(false, Ordering::Release);
+                    }
+                    ok
+                },
+                move |wake| {
+                    let _ = wake_tx.send(wake);
+                    Ok(())
+                },
+            );
+        });
+
+        signal.arm();
+        let wake = wake_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("watcher did not register EndpointWatch");
+        let held = Rc::new(RefCell::new(None));
+        let watch = EndpointWatch::register_filtered(
+            Box::new(LocalEvents {
+                client: held.clone(),
+            }),
+            wake,
+            RESTORE_NOTIFY_FILTER,
+        )
+        .unwrap();
+        let client = held.borrow().clone().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while recover_attempts.load(Ordering::Acquire) < 1 {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        // Fire a burst of OnPropertyValueChanged callbacks (as Windows emits
+        // when format/volume changes on Steam Streaming Speakers): must NOT wake.
+        let id = w!("{0.0.0.00000000}.{steam}");
+        for _ in 0..10 {
+            // SAFETY: `id` is a static NUL-terminated string and `client` is live.
+            unsafe {
+                client
+                    .OnPropertyValueChanged(id, PROPERTYKEY::default())
+                    .unwrap();
+            }
+        }
+        thread::sleep(Duration::from_millis(60));
+        assert_eq!(
+            recover_attempts.load(Ordering::Acquire),
+            1,
+            "OnPropertyValueChanged must not wake PendingRestoreWatch"
+        );
+
+        // Device state change (e.g. headset/TV becomes active) DOES wake and recover.
+        allow_success.store(true, Ordering::Release);
+        // SAFETY: `id` is a static NUL-terminated string and `client` is live.
+        unsafe {
+            client
+                .OnDeviceStateChanged(id, DEVICE_STATE_ACTIVE)
+                .unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while signal.pending.load(Ordering::Acquire) {
+            assert!(
+                Instant::now() < deadline,
+                "OnDeviceStateChanged did not wake PendingRestoreWatch"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(recover_attempts.load(Ordering::Acquire), 2);
+
+        drop(client);
+        drop(watch);
+        signal.stop();
+        join.join().unwrap();
+    }
+
+    #[test]
+    fn pre_armed_unpark_token_does_not_bypass_debounce_or_settle_backoff() {
+        let signal = Arc::new(WatchSignal::new(false));
+        let timestamps: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+        let wake_slot: Arc<Mutex<Option<super::super::notify::Wake>>> = Arc::new(Mutex::new(None));
+
+        let t_signal = signal.clone();
+        let t_timestamps = timestamps.clone();
+        let t_wake = wake_slot.clone();
+
+        let debounce = Duration::from_millis(45);
+        let join = thread::spawn(move || {
+            const SCHEDULE: &[Duration] = &[
+                Duration::from_millis(50),
+                Duration::from_millis(100),
+                Duration::from_millis(200),
+            ];
+            *t_signal.thread.lock().unwrap() = Some(thread::current());
+            let fire_during_first = Arc::new(AtomicBool::new(true));
+            let wake_in_recover = t_wake.clone();
+            run_watch_loop(
+                &t_signal,
+                WatchTimings {
+                    debounce,
+                    settle_schedule: SCHEDULE,
+                    safety_poll: Duration::from_secs(30),
+                },
+                || true,
+                move || {
+                    t_timestamps.lock().unwrap().push(Instant::now());
+                    // Simulate an endpoint event arriving *during* try_recover() on
+                    // attempt 1, leaving the thread's park token pre-armed when the
+                    // next loop iteration enters debounce.
+                    if fire_during_first.swap(false, Ordering::AcqRel)
+                        && let Some(wake) = wake_in_recover.lock().unwrap().clone()
+                    {
+                        wake();
+                    }
+                    false
+                },
+                move |wake| {
+                    *t_wake.lock().unwrap() = Some(wake);
+                    Ok(())
+                },
+            );
+        });
+
+        signal.arm();
+        // Wait for attempt 1 + debounced attempt 2.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while timestamps.lock().unwrap().len() < 2 {
+            assert!(Instant::now() < deadline, "debounced retry did not run");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        // Attempt 2 must have waited at least the debounce window despite the
+        // pre-armed park token left by wake() firing inside attempt 1.
+        let gap_1_to_2 = {
+            let ts = timestamps.lock().unwrap();
+            ts[1].saturating_duration_since(ts[0])
+        };
+        assert!(
+            gap_1_to_2 >= Duration::from_millis(35),
+            "pre-armed park token collapsed debounce window to {gap_1_to_2:?}"
+        );
+
+        // Now bombard the thread with stray unpark() tokens for 180 ms while
+        // SETTLE_SCHEDULE is [50ms, 100ms, 200ms] (so after attempt 2, attempt 3
+        // is at +50ms, attempt 4 is at +150ms, attempt 5 is at +350ms).
+        // Without elapsed-time enforcement, stray unparks would spin dozens of times.
+        let start_bombard = Instant::now();
+        while start_bombard.elapsed() < Duration::from_millis(180) {
+            signal.unpark();
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let ts = timestamps.lock().unwrap().clone();
+        signal.stop();
+        join.join().unwrap();
+
+        assert!(
+            ts.len() <= 5,
+            "stray unpark tokens bypassed SETTLE_SCHEDULE backoff: {} attempts in ~225ms ({ts:?})",
+            ts.len()
+        );
+        // Verify consecutive settle gaps after attempt 2 respect backoff (>= 35ms, >= 75ms).
+        if ts.len() >= 3 {
+            let gap_2_to_3 = ts[2].saturating_duration_since(ts[1]);
+            assert!(
+                gap_2_to_3 >= Duration::from_millis(35),
+                "first settle wait was cut short to {gap_2_to_3:?}"
+            );
+        }
+        if ts.len() >= 4 {
+            let gap_3_to_4 = ts[3].saturating_duration_since(ts[2]);
+            assert!(
+                gap_3_to_4 >= Duration::from_millis(75),
+                "second settle wait was cut short to {gap_3_to_4:?}"
+            );
+        }
     }
 }

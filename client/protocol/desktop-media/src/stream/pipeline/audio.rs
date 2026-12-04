@@ -114,6 +114,26 @@ pub fn audio_renderer(
     }
 }
 
+/// How many 48 kHz frames the SDL stream's bound output device pulls at once (0 when unknown).
+///
+/// # Safety
+/// `stream` must be a live, non-null `SDL_AudioStream`.
+unsafe fn sdl_device_frames(stream: *mut SDL_AudioStream) -> usize {
+    // SAFETY: caller guarantees `stream` is live; `device` and `device_frames` are valid out-pointers.
+    unsafe {
+        let mut device = std::mem::zeroed::<SDL_AudioSpec>();
+        let mut device_frames = 0;
+        if !SDL_GetAudioDeviceFormat(
+            SDL_GetAudioStreamDevice(stream),
+            &mut device,
+            &mut device_frames,
+        ) {
+            return 0;
+        }
+        device_frames.max(0) as usize * 48000 / device.freq.max(1) as usize
+    }
+}
+
 /// Opus or PCM to an SDL audio stream, with the queue kept short. What runs dry between packets
 /// is concealed from SDL's request callback (see [`Playout`]).
 pub struct Audio {
@@ -194,6 +214,12 @@ impl Audio {
                 return;
             }
             self.opened_device_id = device_id;
+            let device_frames = sdl_device_frames(self.stream);
+            {
+                let mut guard = lock(&playout);
+                guard.set_device_frames(device_frames);
+                guard.stop();
+            }
             self.callback = Arc::into_raw(playout);
             if !SDL_SetAudioStreamGetCallback(self.stream, Some(conceal), self.callback as *mut c_void) {
                 eprintln!("nightjar: late audio plays silence, not concealment ({})", crate::sdl::error());
@@ -226,6 +252,15 @@ impl Audio {
         let detached = !self.stream.is_null()
             && unsafe { SDL_GetAudioStreamDevice(self.stream).0 == 0 };
         if !self.stream.is_null() && !named && !detached {
+            // SDL3 migrates `SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK` transparently on OS default
+            // output or format changes (e.g. macOS speakers <-> Bluetooth), which can change
+            // the device period without detaching the stream.
+            if let Some(playout) = self.playout.as_ref() {
+                let _locked = StreamLock::new(self.stream);
+                // SAFETY: `self.stream` was checked non-null above.
+                let device_frames = unsafe { sdl_device_frames(self.stream) };
+                lock(playout).set_device_frames(device_frames);
+            }
             return;
         }
         let wanted = if named {
@@ -234,6 +269,12 @@ impl Audio {
             SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK
         };
         if !self.stream.is_null() && !detached && wanted == self.opened_device_id {
+            if let Some(playout) = self.playout.as_ref() {
+                let _locked = StreamLock::new(self.stream);
+                // SAFETY: `self.stream` was checked non-null above.
+                let device_frames = unsafe { sdl_device_frames(self.stream) };
+                lock(playout).set_device_frames(device_frames);
+            }
             return;
         }
         eprintln!("nightjar: audio output devices changed; reopening playback stream");
@@ -393,6 +434,12 @@ impl AudioRenderer for Audio {
             self.shared.notify(Notice::PassthroughOpus);
         }
         let channels = decoder.channels();
+        let sample_rate = if setup.opus.sample_rate > 0 { setup.opus.sample_rate } else { 48_000 };
+        let bit_depth = if setup.codec == CODEC_PCM { 16 } else { 32 };
+        self.shared.counters.audio_codec.store(setup.codec, Ordering::Relaxed);
+        self.shared.counters.audio_sample_rate.store(sample_rate, Ordering::Relaxed);
+        self.shared.counters.audio_bit_depth.store(bit_depth, Ordering::Relaxed);
+        self.shared.counters.audio_bytes.store(0, Ordering::Relaxed);
         self.channels = channels;
         self.last_device_gen = self.shared.audio_devices_changed.load(Ordering::Acquire);
         #[cfg(windows)]
@@ -428,15 +475,10 @@ impl AudioRenderer for Audio {
             }
             self.opened_device_id = device_id;
             // How much the device takes at once: the cushion led with must cover it.
-            let mut device = std::mem::zeroed::<SDL_AudioSpec>();
-            let mut device_frames = 0;
-            if !SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(self.stream), &mut device, &mut device_frames) {
-                device_frames = 0;
-            }
             let playout = Arc::new(Mutex::new(Playout::new(
                 decoder,
                 setup.packet_duration_ms,
-                device_frames.max(0) as usize * 48000 / device.freq.max(1) as usize,
+                sdl_device_frames(self.stream),
             )));
             self.playout = Some(playout.clone());
             self.callback = Arc::into_raw(playout);
@@ -454,6 +496,9 @@ impl AudioRenderer for Audio {
     }
 
     fn play(&mut self, packet: Option<&[u8]>) {
+        if let Some(bytes) = packet {
+            self.shared.counters.audio_bytes.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        }
         self.maybe_reopen_on_hotplug();
         let Some(playout) = self.playout.as_ref() else {
             return;

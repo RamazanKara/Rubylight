@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>擷取</item>
         <item>桌面指標</item>
+        <item>自動</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>首頁</item>

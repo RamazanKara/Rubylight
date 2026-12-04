@@ -30,6 +30,7 @@ test('each launcher’s Options opens its own group on All settings › Games', 
   }
   assert.equal(sources.optionsHref('epic'), '/settings/games#epic-games-options');
   assert.equal(sources.optionsHref('local'), '/settings/games#game-folders');
+  assert.equal(sources.optionsHref('rom'), '/settings/games#rom-folders');
   assert.equal(sources.optionsHref('playnite'), '/settings/games#playnite');
   // Every launcher syncs by itself under the shared Library sync switch.
   const keys = new Set(schema.settings.map((setting) => setting.key));
@@ -42,8 +43,8 @@ test('each launcher’s switch saves the setting its options group shows', () =>
   const byKey = new Map(schema.settings.map((setting) => [setting.key, setting]));
   for (const launcher of sources.LAUNCHER_ORDER) {
     const key = sources.LAUNCHER_KEYS[launcher];
-    if (launcher === 'local') {
-      assert.equal(key, null, 'game folders are on while there are folders');
+    if (launcher === 'local' || launcher === 'rom') {
+      assert.equal(key, null, `${launcher} is on while configured`);
       continue;
     }
     const setting = byKey.get(key);

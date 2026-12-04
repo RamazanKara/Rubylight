@@ -78,7 +78,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["capture_system_keys", "system_keys_fullscreen_only"], &["right_alt_as_meta"]],
     &[&["audio"], &["play_audio_on_host"], &["microphone"], &["mic_input_device"], &["mic_echo_cancel"], &["mic_noise_suppression"], &["mic_auto_gain"], &["mic_gain"],
         &["audio_output_device"], &["mute_audio"], &["audio_passthrough"]],
-    &[&["overlay", "overlay_mode"], &["overlay_position"], &["auto_reconnect"],
+    &[&["overlay", "overlay_mode"], &["overlay_position"], &["overlay_opacity"], &["auto_reconnect"],
         &["client_roaming", "roaming_metered"], &["network_grace_ms"], &["jumbo_frames"], &["internet_play"], &["hide_connection_warnings"],
         &["compact_overlay_device_info"], &["dual_screen"], &["second_screen_width", "second_screen_height"], &["input_only_any_host"], &["wake_relay"]],
     &[&["theme"], &["language"], &["open_on_start", "console_home"], &["quick_resume"], &["check_updates"], &["windowed_launcher"], &["home_card_size"],
@@ -131,7 +131,20 @@ mod view;
 mod video_sections;
 mod widgets;
 
+/// The codec name a TV shows for a PyroWave saved on another device, for the tests.
+#[cfg(test)]
+pub(super) fn tv_codec_name_for_test(codec: crate::config::CodecPreference) -> String {
+    video_sections::tv_codec_name(codec)
+}
+
+/// The TV's note under Send system keys, for the tests.
+#[cfg(test)]
+pub(super) fn system_keys_note_for_test() -> &'static str {
+    tv::system_keys_note()
+}
+
 pub use choices::{pick_display_choice, FullscreenMode, DISPLAY_CHOICES};
+pub use tv::{fall_behind_warning, stream_may_fall_behind};
 #[cfg(test)]
 pub(crate) use choices::closest_fullscreen_mode;
 pub(crate) use view::{
@@ -148,12 +161,12 @@ pub(super) use choices::{
 use super::settings_previews::{self, Mark, Picture};
 pub(super) use rows::{
     network_test_pc, set_start_screen, set_vibration_choice,
-    set_vsync_choice, start_screen, test_pcs, value_text, vibration_choice, vibration_name,
-    vsync_choice, vsync_name, Rows, VIBRATION_CHOICES, VSYNC_CHOICES,
+    set_vsync_choice, start_screen, test_pcs, value_text_for, vibration_choice,
+    vibration_name, vsync_choice, vsync_name, Rows, VIBRATION_CHOICES, VSYNC_CHOICES,
 };
 #[cfg(test)]
 pub(super) use rows::{
-    main_row, Vibration, VsyncChoice, ACTION_ROWS, ANDROID_KEYS, DESKTOP_MAIN, MAIN_KEYS,
+    main_row, value_text, Vibration, VsyncChoice, ACTION_ROWS, ANDROID_KEYS, DESKTOP_MAIN, MAIN_KEYS,
 };
 pub(super) use view::SettingsView;
 pub(super) use widgets::setting_row;
@@ -690,7 +703,8 @@ impl Launcher {
                 s.hdr,
                 s.renderer == crate::config::Renderer::Auto,
             );
-            let gpu_decoder_error = if s.codec.is_pyrowave() {
+            // A TV has no GPU decoder to ask (its PyroWave streams as Automatic).
+            let gpu_decoder_error = if s.codec.is_pyrowave() && !self.tv {
                 run_gpu_probe(ui, probe_device, gpu_mode, ten_bit, auto_renderer)
             } else {
                 None

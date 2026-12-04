@@ -297,4 +297,41 @@ public class ConnectingScreenTest {
             setTouchMode(false);
         }
     }
+
+    /** nightjar#7: Cancel button's focus ring/halo must not be clipped by its parent containers in portrait or TV landscape. */
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    public void cancelButtonContainersDisableClippingInPortrait() {
+        assertCancelAncestorsUnclipped();
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    public void cancelButtonContainersDisableClippingOnTvLandscape() {
+        assertCancelAncestorsUnclipped();
+    }
+
+    private void assertCancelAncestorsUnclipped() {
+        ActivityController<Stream> controller = Robolectric.buildActivity(Stream.class).setup();
+        try {
+            ConnectingScreen screen = ConnectingScreen.show(controller.get(), "Racing Game", "PC", "Connecting", null, () -> { });
+            android.app.Dialog dialog = screen.dialog();
+            ShadowLooper.idleMainLooper();
+            View cancel = dialog.findViewById(R.id.conn_cancel);
+            View host = dialog.findViewById(R.id.conn_host);
+            assertNotNull(cancel);
+            assertNotNull(host);
+            android.view.ViewParent parent = cancel.getParent();
+            while (parent instanceof android.view.ViewGroup) {
+                android.view.ViewGroup group = (android.view.ViewGroup) parent;
+                assertFalse(group.getClass().getSimpleName() + " must not clip children", group.getClipChildren());
+                assertFalse(group.getClass().getSimpleName() + " must not clip to padding", group.getClipToPadding());
+                if (group == host) break;
+                parent = group.getParent();
+            }
+            screen.dismiss();
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }

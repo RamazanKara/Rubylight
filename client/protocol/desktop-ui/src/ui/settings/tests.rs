@@ -56,6 +56,24 @@ fn every_listed_row_names_a_setting_and_says_its_value() {
     assert_eq!(value(Settings::default(), "align_video_top"), "Center");
     assert_eq!(value(Settings::default(), "vrr"), "On");
     assert_eq!(value(Settings { vrr: false, ..Settings::default() }, "vrr"), "Off");
+    assert_eq!(value(Settings::default(), "mouse_mode"), "Automatic");
+    assert_eq!(
+        value_text_for("mouse_mode", &Settings::default(), &display, crate::glyphs::Style::Xbox, true),
+        "Captured",
+        "TV display mapping turns Automatic into Captured in value summaries"
+    );
+    assert_eq!(
+        tv::effective_tv_mouse_mode(true, MouseMode::Automatic),
+        MouseMode::Capture
+    );
+    assert_eq!(
+        tv::effective_tv_mouse_mode(true, MouseMode::Absolute),
+        MouseMode::Absolute
+    );
+    assert_eq!(
+        tv::effective_tv_mouse_mode(false, MouseMode::Automatic),
+        MouseMode::Automatic
+    );
 }
 
 /// "Startup screen" saves both of its keys, and each choice reads back as itself.

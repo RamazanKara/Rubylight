@@ -254,6 +254,17 @@ fn the_granted_receive_buffer_is_read_back() {
     let expected = asked;
     assert_eq!(buffer.granted, expected);
     assert_eq!(bind(0), None, "the default is not read");
+
+    // Pre-ANNOUNCE probe reads the same OS-granted buffer without binding a port.
+    let probed = probe_udp_recv_buffer((Ipv4Addr::LOCALHOST, 0).into(), asked)
+        .expect("probe returns granted buffer");
+    assert_eq!(probed.asked, asked);
+    assert_eq!(probed.granted, expected);
+    assert_eq!(probed.granted_kib(), (expected / 1024) as u32);
+    assert_eq!(probe_udp_recv_buffer((Ipv4Addr::LOCALHOST, 0).into(), 0), None);
+    assert_eq!(ReceiveBuffer { asked: 2816 * 1024, granted: 256 * 1024 }.granted_kib(), 256);
+    assert_eq!(ReceiveBuffer { asked: 2816 * 1024, granted: 0 }.granted_kib(), 0);
+    assert_eq!(ReceiveBuffer { asked: 2816 * 1024, granted: 512 }.granted_kib(), 1);
 }
 
 #[test]

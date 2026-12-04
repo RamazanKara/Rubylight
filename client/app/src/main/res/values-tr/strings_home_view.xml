@@ -31,4 +31,5 @@
     <string name="home_view_sort_playtime">Oynama süresi</string>
     <string name="home_view_order_ascending">Artan</string>
     <string name="home_view_order_descending">Azalan</string>
+    <string name="home_view_sort_host_order">Ana bilgisayar sırası</string>
 </resources>

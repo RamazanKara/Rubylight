@@ -99,7 +99,13 @@ pub(in crate::ui) fn menu_combo_name(combo: crate::config::GamepadMenuCombo, sty
 
 /// What a row shows for its value, as its control says it: the default beside a Reset, and the
 /// value a PC's or game's own setting stands in for.
+#[cfg(test)]
 pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, style: crate::glyphs::Style) -> String {
+    value_text_for(key, s, display, style, false)
+}
+
+/// Like [`value_text`], applying TV display fallbacks when `tv` is true.
+pub(in crate::ui) fn value_text_for(key: &str, s: &Settings, display: &Display, style: crate::glyphs::Style, tv: bool) -> String {
     match key {
         "open_on_start" | "console_home" => start_screen_name(start_screen(s), None),
         "simple_smoothness" => tr(simple_smoothness_name(s.simple_smoothness)).to_owned(),
@@ -144,7 +150,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "virtual_display_scale" => format!("{}%", s.virtual_display_scale),
         "virtual_display_dpi" => display_scale_name(s.virtual_display_dpi),
         "frame_pacing" => tr(s.frame_pacing.label()).to_owned(),
-        "mouse_mode" => mouse_name(s.mouse_mode).to_owned(),
+        "mouse_mode" => mouse_name(super::tv::effective_tv_mouse_mode(tv, s.mouse_mode)).to_owned(),
         "mouse_speed" => format!("{}%", s.mouse_speed),
         "mouse_emulation_sensitivity" => format!("{}%", s.mouse_emulation_sensitivity),
         "deadzone" => format!("{}%", s.deadzone),
@@ -167,6 +173,7 @@ pub(in crate::ui) fn value_text(key: &str, s: &Settings, display: &Display, styl
         "overlay" | "overlay_mode" if s.overlay => tr(s.overlay_mode.label()).to_owned(),
         "overlay" | "overlay_mode" => tr("Off").to_owned(),
         "overlay_position" => tr(s.overlay_position.label()).to_owned(),
+        "overlay_opacity" => format!("{}%", s.overlay_opacity),
         "second_screen_width" | "second_screen_height" if s.second_screen_width == 0 => tr("Second screen’s own size").to_owned(),
         "second_screen_width" | "second_screen_height" => format!("{}x{}", s.second_screen_width, s.second_screen_height),
         "network_grace_ms" => network_grace_name(nightjar_policy::recovery::network_grace_choice_s(s.network_grace_ms)),
@@ -206,7 +213,7 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
     ("controller", &["controllers", "controller_button_mapping", "controller_test", "seekbar_deadzone", "seekbar_trigger_deadzone", "list_rumble_feel"]),
     ("input", &["touch_mode", "checkbox_absolute_mouse_mode", "checkbox_show_onscreen_controls"]),
     ("audio", &["list_audio_config", "checkbox_host_audio", "checkbox_enable_mic", "checkbox_mic_button"]),
-    ("streaming", &["checkbox_enable_perf_overlay", "performance_overlay_position", "network_tests"]),
+    ("streaming", &["checkbox_enable_perf_overlay", "performance_overlay_position", "performance_overlay_opacity", "network_tests"]),
     ("app", &["theme", "list_languages", "list_open_on_start", "help", "report_problem", "check_updates_now"]),
     ("advanced", &["checkbox_phone_performance_hints", "gpu_driver"]),
     ("debug", &["list_fec_choice"]),
@@ -258,6 +265,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("audio_passthrough", "checkbox_audio_passthrough"),
     // Streaming
     ("overlay", "checkbox_enable_perf_overlay"), ("overlay_position", "performance_overlay_position"),
+    ("overlay_opacity", "performance_overlay_opacity"),
     ("auto_reconnect", "checkbox_auto_reconnect"), ("connection_test", "network_tests"), ("client_roaming", "checkbox_client_roaming"),
     ("network_grace_ms", "list_network_grace"),
     ("jumbo_frames", "jumbo_frames"), ("internet_play", "checkbox_internet_play"),

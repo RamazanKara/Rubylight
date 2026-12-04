@@ -39,7 +39,8 @@ pub use store::*;
 #[serde(default)]
 pub struct Settings {
     /// Schema migration marker for `settings.json` (1 = one-time `auto_reconnect` and `ui_zoom`
-    /// default migrations applied).
+    /// default migrations applied; 2 = one-time `mouse_mode` Capture -> Automatic default
+    /// migration applied).
     pub settings_version: u32,
     /// 0x0 is the display's native resolution.
     pub width: u32,
@@ -106,6 +107,9 @@ pub struct Settings {
     pub overlay: bool,
     pub overlay_mode: OverlayMode,
     pub overlay_position: OverlayCorner,
+    /// How opaque the performance overlay is, in percent (`OVERLAY_OPACITY`, Android's
+    /// `performance_overlay_opacity`); 100 is how it always looked.
+    pub overlay_opacity: u32,
     /// Append this device's battery percentage and local clock time to the compact performance overlay.
     pub compact_overlay_device_info: bool,
     pub mouse_mode: MouseMode,
@@ -440,6 +444,7 @@ pub(super) mod labels {
     pub const PREFER_DETAIL: &str = en("Prefer detail");
     pub const SAVE_POWER: &str = en("Save power");
     pub const AI_ENHANCEMENT: &str = en("AI enhancement");
+    pub const MICRO: &str = en("Micro");
     pub const COMPACT: &str = en("Compact");
     pub const STATISTICS: &str = en("Statistics");
     pub const DEBUG: &str = en("Debug");
@@ -461,6 +466,7 @@ pub(super) mod labels {
     pub const TITLE: &str = en("Title");
     pub const LAST_PLAYED: &str = en("Last played");
     pub const PLAY_TIME: &str = en("Play time");
+    pub const HOST_ORDER: &str = en("Host order");
     pub const ASCENDING: &str = en("Ascending");
     pub const DESCENDING: &str = en("Descending");
     pub const SMALL: &str = en("Small");

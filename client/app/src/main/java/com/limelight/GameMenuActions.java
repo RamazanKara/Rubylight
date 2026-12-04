@@ -218,6 +218,8 @@ final class GameMenuActions {
         options.appName = game.app.getAppName();
         options.cover = game.streamConnection.connectingCover();
         options.bitrateKbps = game.currentBitrate == 0 ? game.prefConfig.bitrate : game.currentBitrate;
+        options.bitratePyroWave = game.decoderRenderer != null
+                && (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
         options.bitrateChange = game.adaptation::applyBitrateFromMenu;
         options.bitrateWaiting = game.adaptation.bitrateWaiting();
         options.canSendInput = game.conn.canSendInput();
@@ -249,6 +251,8 @@ final class GameMenuActions {
         options.overlayShown = game.prefConfig.enablePerfOverlay;
         options.overlayMode = game.overlayMode;
         options.overlayPosition = game.overlayCorner.key;
+        options.overlayOpacity = game.prefConfig.overlayOpacity;
+        options.overlayOpacityChange = game.overlays::setPerformanceOverlayOpacity;
         options.localOutput = game.externalPresentation == null;
         options.mouseConnected = game.touchInput.hasExternalMouse();
         options.controllerMouseAvailable = game.controllerHandler != null && game.controllerHandler.hasControllers();
@@ -371,12 +375,20 @@ final class GameMenuActions {
             case OVERLAY_TOP_RIGHT: action = () -> game.overlays.setPerformanceOverlayPosition(com.limelight.ui.OverlayPlacement.Corner.TOP_RIGHT); break;
             case OVERLAY_BOTTOM_LEFT: action = () -> game.overlays.setPerformanceOverlayPosition(com.limelight.ui.OverlayPlacement.Corner.BOTTOM_LEFT); break;
             case OVERLAY_BOTTOM_RIGHT: action = () -> game.overlays.setPerformanceOverlayPosition(com.limelight.ui.OverlayPlacement.Corner.BOTTOM_RIGHT); break;
+            case OVERLAY_MICRO: action = () -> game.overlays.showPerformanceOverlay(PerformanceOverlay.MODE_MICRO); break;
             case OVERLAY_COMPACT: action = () -> game.overlays.showPerformanceOverlay(PerformanceOverlay.MODE_COMPACT); break;
             case OVERLAY_STATISTICS: action = () -> game.overlays.showPerformanceOverlay(PerformanceOverlay.MODE_STATISTICS); break;
             case OVERLAY_DEBUG: action = () -> game.overlays.showPerformanceOverlay(PerformanceOverlay.MODE_DEBUG); break;
             case OVERLAY_COPY: action = game.overlays::copyPerformanceStats; break;
+            case STREAM_DIAGNOSTICS: action = game.overlays::showStreamDiagnostics; break;
             case STREAM_HEALTH: action = doctor::show; break;
             case LATENCY_TEST: action = hostActions::runLatencyTest; break;
+            case PROBLEM_REPORT:
+                action = () -> {
+                    com.limelight.utils.ProblemReport.setStreamDiagnostics(game.overlays.buildStreamDiagnosticsText());
+                    com.limelight.utils.ProblemReport.show(game);
+                };
+                break;
             default: break;
         }
         // Like every menu action, it runs once the menu has closed and the stream has focus again.

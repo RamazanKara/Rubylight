@@ -16,7 +16,7 @@ pub(super) fn display_scale<'de, D: serde::Deserializer<'de>>(deserializer: D) -
 impl Settings {
     /// What every load does to settings saved by an earlier version. Idempotent.
     pub(crate) fn migrate(&mut self) {
-        self.settings_version = self.settings_version.max(1);
+        self.settings_version = self.settings_version.max(2);
         normalize_values(&mut SettingsValues(self));
     }
 }
@@ -41,6 +41,19 @@ pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_js
             values.insert("ui_zoom".to_owned(), 0.into());
         }
         values.insert("settings_version".to_owned(), 1.into());
+    }
+    if version < 2 {
+        // Captured was the default before Automatic: a saved Captured becomes Automatic once.
+        // Desktop pointer stays, and so does a PC's, game's or profile's own mouse mode.
+        if values
+            .get("mouse_mode_automatic_default_on")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+            && values.get("mouse_mode").and_then(serde_json::Value::as_str) == Some("Capture")
+        {
+            values.insert("mouse_mode".to_owned(), "Automatic".into());
+        }
+        values.insert("settings_version".to_owned(), 2.into());
     }
     fold_sharp_color(values);
     fold_lower_bitrate(values);

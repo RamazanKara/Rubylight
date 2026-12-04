@@ -246,6 +246,239 @@ fn hlg_and_dolby_vision_8_4_signal_arib_std_b67() {
     assert_eq!(transfer_characteristic(&stream(1, true, 4, 4)), 16);
     assert_eq!(transfer_characteristic(&stream(0, false, 0, 0)), 6);
     assert_eq!(transfer_characteristic(&stream(0, false, 0, 2)), 1);
+    let mut sdr10_bt2020 = stream(2, false, 0, 4);
+    sdr10_bt2020.sdr_10bit = true;
+    assert_eq!(transfer_characteristic(&sdr10_bt2020), 14);
+}
+#[test]
+fn av1_matrix_coefficients_match_iso_23001_8_codes() {
+    assert_eq!(matrix_coefficients(0), 6); // BT.601
+    assert_eq!(matrix_coefficients(1), 1); // BT.709
+    assert_eq!(matrix_coefficients(2), 9); // BT.2020 NCL
+}
+#[test]
+#[ignore = "requires AMD AMF, independent FFprobe and FFmpeg"]
+fn av1_10bit_sdr_color_metadata_and_brightness_are_preserved() -> Result<()> {
+    use crate::capture::{ComGuard, Pixel};
+    use std::{os::windows::process::CommandExt, process::Command};
+    let _com = ComGuard::new()?;
+    let gpu = Device::new("")?;
+    let ffprobe =
+        std::env::var_os("BUTTERPOLLO_TEST_FFPROBE").context("set BUTTERPOLLO_TEST_FFPROBE")?;
+    let ffmpeg =
+        std::env::var_os("BUTTERPOLLO_TEST_FFMPEG").context("set BUTTERPOLLO_TEST_FFMPEG")?;
+    let directory = tempfile::tempdir()?;
+    let (width, height) = (1920u32, 1080u32);
+    // Three equal vertical bands: black (0), mid-grey (~0.5 sRGB / 0.214 linear), white (1.0).
+    let bgra_pixels: Vec<u8> = (0..width * height)
+        .flat_map(|index| {
+            let v = [0u8, 128, 255][(index % width * 3 / width) as usize];
+            [v, v, v, 255]
+        })
+        .collect();
+    let bgra_source = GpuImage::upload(
+        &gpu,
+        &Image {
+            width,
+            height,
+            stride: width as usize * 4,
+            bytes: bgra_pixels,
+            captured: Instant::now(),
+            pixel: Pixel::Bgra8,
+        },
+    )?;
+    let fp16_pixels: Vec<u8> = (0..width * height)
+        .flat_map(|index| {
+            let value = half::f16::from_f32(
+                [0.0f32, 0.214_041_14, 1.0][(index % width * 3 / width) as usize],
+            );
+            [value, value, value, half::f16::ONE]
+        })
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    let fp16_source = GpuImage::upload(
+        &gpu,
+        &Image {
+            width,
+            height,
+            stride: width as usize * 8,
+            bytes: fp16_pixels,
+            captured: Instant::now(),
+            pixel: Pixel::RgbaF16,
+        },
+    )?;
+    let options = butterpollo_config::config::Config::default();
+    let decode_white_luma = |bitstream: &std::path::Path| -> Result<(u16, u16, u16)> {
+        let raw = output_within(
+            Command::new(&ffmpeg)
+                .args(["-hide_banner", "-nostdin", "-v", "error", "-f", "obu", "-i"])
+                .arg(bitstream)
+                .args([
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "yuv420p10le",
+                    "-",
+                ])
+                .creation_flags(0x08000000),
+        )?;
+        assert!(
+            raw.status.success(),
+            "ffmpeg decode failed: {}",
+            String::from_utf8_lossy(&raw.stderr)
+        );
+        let y_bytes = width as usize * height as usize * 2;
+        assert!(
+            raw.stdout.len() >= y_bytes,
+            "decoded Y plane too short: {} < {y_bytes}",
+            raw.stdout.len()
+        );
+        let sample = |band: usize| -> u16 {
+            let x = band * (width as usize / 3) + (width as usize / 6);
+            let y = height as usize / 2;
+            let offset = (y * width as usize + x) * 2;
+            u16::from_le_bytes([raw.stdout[offset], raw.stdout[offset + 1]])
+        };
+        Ok((sample(0), sample(1), sample(2)))
+    };
+
+    // Test BT.709 limited (2), BT.709 full (3), and BT.2020 limited (4) AV1 10-bit SDR.
+    for csc_mode in [2u8, 3, 4] {
+        let full_range = csc_mode & 1 != 0;
+        let bt2020 = (csc_mode >> 1) == 2;
+        let expected_white = if full_range { 1023u16 } else { 940u16 };
+        let expected_black = if full_range { 0u16 } else { 64u16 };
+        for compute in [false, true] {
+            let config = butterpollo_media_policy::rtsp::Negotiated {
+                width,
+                height,
+                codec: 2,
+                hdr: false,
+                sdr_10bit: true,
+                csc_mode,
+                fps: 60,
+                bitrate_kbps: 40000,
+                ..Default::default()
+            };
+            let queue = compute
+                .then(|| crate::compute::Compute::for_device(&gpu.device))
+                .transpose()?;
+            let mut encoder = Encoder::new_gpu(&config, gpu.clone(), &options, queue)?;
+            let mut output = encoder.encode_gpu(&bgra_source, true, config.bitrate_kbps)?;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while encoder.pending() {
+                output.extend(encoder.poll()?);
+                if Instant::now() >= deadline {
+                    bail!("AV1 10-bit SDR probe output timed out");
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let name = format!("av1-10bit-sdr-csc{csc_mode}-compute{compute}-bgra");
+            let frame = output
+                .first()
+                .with_context(|| format!("{name}: no output"))?;
+            assert!(frame.idr, "{name}");
+            let bitstream = directory.path().join(format!("{name}.obu"));
+            std::fs::write(&bitstream, &frame.bytes)?;
+            let probed = output_within(
+                Command::new(&ffprobe)
+                    .args(["-v", "error", "-f", "obu", "-i"])
+                    .arg(&bitstream)
+                    .args(["-show_frames", "-of", "json"])
+                    .creation_flags(0x08000000),
+            )?;
+            assert!(
+                probed.status.success(),
+                "{}",
+                String::from_utf8_lossy(&probed.stderr)
+            );
+            let probed: serde_json::Value = serde_json::from_slice(&probed.stdout)?;
+            let first = &probed["frames"][0];
+            assert_eq!(first["pix_fmt"], "yuv420p10le", "{name}: {first}");
+            assert_eq!(
+                first["color_range"],
+                if full_range { "pc" } else { "tv" },
+                "{name}: {first}"
+            );
+            assert_eq!(
+                first["color_primaries"],
+                if bt2020 { "bt2020" } else { "bt709" },
+                "{name}: {first}"
+            );
+            assert_eq!(
+                first["color_transfer"],
+                if bt2020 { "bt2020-10" } else { "bt709" },
+                "{name}: {first}"
+            );
+            assert_eq!(
+                first["color_space"],
+                if bt2020 { "bt2020nc" } else { "bt709" },
+                "{name}: {first}"
+            );
+            let (bgra_black, bgra_mid, bgra_white) = decode_white_luma(&bitstream)?;
+            assert!(
+                bgra_black.abs_diff(expected_black) <= 16,
+                "{name}: black={bgra_black}, expected~{expected_black}"
+            );
+            assert!(
+                bgra_white.abs_diff(expected_white) <= 16,
+                "{name}: white={bgra_white}, expected~{expected_white}"
+            );
+            assert!(
+                bgra_mid > bgra_black + 200 && bgra_mid < bgra_white - 200,
+                "{name}: mid={bgra_mid} out of expected range ({bgra_black}..{bgra_white})"
+            );
+
+            // When this host's desktop is in SDR (`display_in_hdr() == Some(false)`),
+            // verify an FP16 SDR capture (Win11 ACM) keeps full SDR brightness even
+            // when a stale HDR-slider white level (320 nits) or the 100-nit fallback
+            // is supplied via `set_luminance`.
+            if fp16_source.gpu.display_in_hdr() == Some(false) {
+                for stale_nits in [100.0f32, 320.0] {
+                    let queue = compute
+                        .then(|| crate::compute::Compute::for_device(&gpu.device))
+                        .transpose()?;
+                    let mut fp16_encoder = Encoder::new_gpu(&config, gpu.clone(), &options, queue)?;
+                    fp16_encoder.luminance = [stale_nits, 1.0];
+                    let mut fp16_output =
+                        fp16_encoder.encode_gpu(&fp16_source, true, config.bitrate_kbps)?;
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while fp16_encoder.pending() {
+                        fp16_output.extend(fp16_encoder.poll()?);
+                        if Instant::now() >= deadline {
+                            bail!("AV1 10-bit SDR FP16 probe output timed out");
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    let fp16_name = format!(
+                        "av1-10bit-sdr-csc{csc_mode}-compute{compute}-fp16-nits{}",
+                        stale_nits as u32
+                    );
+                    let fp16_frame = fp16_output
+                        .first()
+                        .with_context(|| format!("{fp16_name}: no output"))?;
+                    let fp16_bitstream = directory.path().join(format!("{fp16_name}.obu"));
+                    std::fs::write(&fp16_bitstream, &fp16_frame.bytes)?;
+                    let (fp16_black, fp16_mid, fp16_white) = decode_white_luma(&fp16_bitstream)?;
+                    assert!(
+                        fp16_black.abs_diff(expected_black) <= 16,
+                        "{fp16_name}: black={fp16_black}, expected~{expected_black}"
+                    );
+                    assert!(
+                        fp16_white.abs_diff(expected_white) <= 16,
+                        "{fp16_name}: white={fp16_white}, expected~{expected_white} (darkened by stale sdrWhiteScale?)"
+                    );
+                    assert!(
+                        fp16_mid.abs_diff(bgra_mid) <= 24,
+                        "{fp16_name}: mid={fp16_mid} diverged from BGRA8 mid={bgra_mid}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
 #[test]
 #[ignore = "requires AMD AMF and an independent FFprobe"]

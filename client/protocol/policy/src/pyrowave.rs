@@ -10,8 +10,9 @@ use serde_json::Value;
 use crate::stats::{known, Stats};
 use crate::trace::{Args, Subject};
 
-/// The highest bitrate a runtime request may ask for (`StreamConfiguration.MAX_BITRATE_KBPS`).
-pub const MAX_RUNTIME_KBPS: u32 = 2_000_000;
+/// The highest bitrate a runtime request may ask for for PyroWave (8 Gbps).
+/// Standard hardware codecs (H.264/HEVC/AV1) stay capped at [`crate::bitrate::MAX_BITRATE_KBPS`] (2 Gbps).
+pub const MAX_RUNTIME_KBPS: u32 = 8_000_000;
 
 /// Lowers PyroWave's bitrate on congestion or heat and raises it slowly after a healthy stretch.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,7 +97,7 @@ impl BitrateController {
             };
             self.congested_samples = self.congested_samples.saturating_add(1);
             if self.congested_samples >= 2 && since_change >= if congested { 3000 } else { 15000 } {
-                let target = floor.max(self.current_kbps * 85 / 100);
+                let target = floor.max((u64::from(self.current_kbps) * 85 / 100) as u32);
                 return (target < self.current_kbps && target > 0).then_some(target);
             }
         } else {
@@ -115,7 +116,7 @@ impl BitrateController {
                 Some(since) => {
                     if now_ms.saturating_sub(since) >= 20_000 && since_change >= 20_000 {
                         let step = 250.max(self.current_kbps / 50);
-                        let target = self.ceiling_kbps.min(self.current_kbps + step);
+                        let target = self.ceiling_kbps.min(self.current_kbps.saturating_add(step));
                         return (target > self.current_kbps).then_some(target);
                     }
                 }
@@ -195,7 +196,7 @@ pub fn start_kbps(
     if automatic {
         default_kbps(width, height, fps, link_mbps)
     } else {
-        configured
+        configured.min(MAX_RUNTIME_KBPS)
     }
 }
 
@@ -372,7 +373,7 @@ mod tests {
         assert_eq!(minimum_kbps(3840, 2160, u32::MAX), u32::MAX);
         assert!(minimum_kbps(3840, 2160, 1_000_000) > MAX_RUNTIME_KBPS);
         assert_eq!(default_kbps(3840, 2160, u32::MAX, 0), MAX_RUNTIME_KBPS);
-        assert_eq!(default_kbps(3840, 2160, 120, u32::MAX), MAX_RUNTIME_KBPS);
+        assert_eq!(default_kbps(3840, 2160, 360, u32::MAX), MAX_RUNTIME_KBPS);
         assert_eq!(start_kbps(20_000, true, 3840, 2160, u32::MAX, 0), MAX_RUNTIME_KBPS);
     }
 
@@ -407,8 +408,12 @@ mod tests {
         assert_eq!(default_kbps(3840, 2160, 60, 1000), 900_000);
         assert_eq!(default_kbps(1920, 1080, 60, 300), 270_000);
         assert_eq!(default_kbps(1920, 1080, 60, 100), 186_624);
-        assert_eq!(default_kbps(3840, 2160, 120, 10_000), MAX_RUNTIME_KBPS);
-        // 10G at 4K60 gets the full clean target, 1G at 1440p120 about 900 Mbps.
+        // 10G at 4K120 (3.185 Gbps), 1440p240 (2.831 Gbps), and 4K240 (6.37 Gbps) get their full
+        // clean targets within the 8 Gbps PyroWave ceiling; 4K60 gets 1.59 Gbps, 1G 1440p120 900 Mbps.
+        assert_eq!(default_kbps(3840, 2160, 120, 10_000), 3_185_050);
+        assert_eq!(default_kbps(2560, 1440, 240, 10_000), 2_831_156);
+        assert_eq!(default_kbps(3840, 2160, 240, 10_000), 6_370_100);
+        assert_eq!(default_kbps(3840, 2160, 360, 10_000), MAX_RUNTIME_KBPS);
         assert_eq!(default_kbps(3840, 2160, 60, 10_000), 1_592_525);
         assert_eq!(default_kbps(2560, 1440, 120, 1000), 900_000);
     }
@@ -466,5 +471,28 @@ mod tests {
         };
         let raised = (61..=120).find_map(|second| controller.sample(&healthy(second)));
         assert!(raised.is_some_and(|kbps| kbps > 10_000), "{raised:?}");
+    }
+
+    #[test]
+    fn high_bitrate_controller_operates_at_5_to_8_gbps_without_overflow() {
+        let mut controller = BitrateController::new(8_000_000, 8_000_000, 240, 0);
+        // Two congested samples past 3 s cooldown cut by 15% without u32 multiplication overflow.
+        assert_eq!(controller.sample(&Stats { loss_percent: Some(5.0), ..tick(2) }), None);
+        let cut = controller
+            .sample(&Stats { loss_percent: Some(5.0), ..tick(3) })
+            .expect("8 Gbps cut");
+        assert_eq!(cut, 6_800_000);
+        controller.applied(cut, cut, 3_000);
+
+        // 20 healthy seconds step back up by 2% cleanly.
+        let healthy = |second| Stats {
+            loss_percent: Some(0.0),
+            queue_ms: Some(0.0),
+            decode_ms: Some(1.0),
+            jitter_ms: Some(0.5),
+            ..tick(second)
+        };
+        let raised = (4..=30).find_map(|second| controller.sample(&healthy(second)));
+        assert_eq!(raised, Some(6_800_000 + 6_800_000 / 50));
     }
 }

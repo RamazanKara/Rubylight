@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 mod index;
 mod local;
 mod microsoft;
+mod rom;
 mod stores;
 mod sync;
 

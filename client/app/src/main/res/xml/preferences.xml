@@ -292,7 +292,7 @@
     <PreferenceCategory android:key="category_input_main">
         <Preference android:key="touch_mode"
             android:title="@string/stream_touch_mode" android:persistent="false" />
-        <!-- Captured or Desktop pointer: the switch checkbox_absolute_mouse_mode, drawn as the two-value choice. -->
+        <!-- Mouse mode, Captured, Desktop pointer or Automatic (MouseModeChoice): list_mouse_mode with the older switch checkbox_absolute_mouse_mode. -->
         <Preference android:key="checkbox_absolute_mouse_mode" android:title="@string/title_checkbox_absolute_mouse_mode"
             android:dialogMessage="@string/summary_checkbox_absolute_mouse_mode" android:persistent="false" />
         <com.limelight.preferences.MaterialSwitchPreference
@@ -862,6 +862,15 @@
             android:entries="@array/overlay_position_names"
             android:entryValues="@array/overlay_position_values"
             android:defaultValue="top_left" />
+        <com.limelight.preferences.SeekBarPreference
+            android:key="performance_overlay_opacity"
+            android:defaultValue="100"
+            android:max="100"
+            seekbar:min="20"
+            seekbar:step="5"
+            android:dialogMessage="@string/hint_overlay_opacity"
+            android:text="@string/suffix_seekbar_deadzone"
+            android:title="@string/title_overlay_opacity"/>
         <Preference
             android:key="network_tests"
             android:title="@string/network_tests_title"

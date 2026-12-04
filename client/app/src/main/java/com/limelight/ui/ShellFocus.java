@@ -50,6 +50,18 @@ public final class ShellFocus {
         return current != null && current.requestFocus();
     }
 
+    /**
+     * Sets an explicit {@code nextFocusDown} target on every tab in {@code R.id.shell_bar_items} so TV/handheld
+     * D-pad Down from the top tab bar lands directly on {@code targetId} (e.g. {@code R.id.fragmentView}).
+     */
+    public static void setTabsNextFocusDown(Activity activity, int targetId) {
+        ViewGroup items = activity.findViewById(R.id.shell_bar_items);
+        if (items == null) return;
+        for (int i = 0; i < items.getChildCount(); i++) {
+            items.getChildAt(i).setNextFocusDownId(targetId);
+        }
+    }
+
     /** The bar's tab for the screen shown: selected and on screen, else null. */
     static View currentTab(View bar) {
         LinearLayout items = bar.findViewById(R.id.shell_bar_items);

@@ -164,6 +164,16 @@ async fn capabilities_list_the_features_and_the_callers_permissions() {
         capabilities.host.unique_id,
         s.host().paired.read().unwrap().unique_id
     );
+    #[cfg(windows)]
+    assert!(
+        capabilities
+            .host
+            .os
+            .as_deref()
+            .is_some_and(|s| s.contains("Windows")),
+        "Windows host /capabilities should report host OS: {:?}",
+        capabilities.host.os
+    );
     // Radeon features appear when the host started its Radeon worker (see native_tests/radeon.rs).
     assert_eq!(
         capabilities.features,

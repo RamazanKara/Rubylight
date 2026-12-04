@@ -169,6 +169,11 @@ public final class HomeModel {
         public boolean notAdded() {
             return source != null && !source.added;
         }
+
+        /** 0-based position in the host's library response, or null when unknown. */
+        public Long hostOrder() {
+            return source == null ? null : (long) source.hostOrder;
+        }
     }
 
     /**
@@ -277,6 +282,27 @@ public final class HomeModel {
             if (matches(filter, card)) cards.add(card);
         }
         return cards;
+    }
+
+    /** The cards under {@code filter} sorted by {@code sortView} (used for per-filter sort overrides in All games). */
+    List<GameCard> cardsUnder(String filter, HomeView sortView) {
+        List<GameCard> cards = cardsUnder(filter);
+        if (sortView == null || cards.size() <= 1) return cards;
+        return order(cards, sortView);
+    }
+
+    /**
+     * Effective sort for {@code filter}: "Not added" defaults to {@link HomeView.Sort#HOST_ORDER} ascending
+     * whenever the active sort is the default Title A-Z or a play-history sort that unadded games lack; an explicit
+     * override or explicit Title descending / Host order choice is preserved.
+     */
+    public static HomeView effectiveSortForFilter(String filter, HomeView view, HomeView explicitOverride) {
+        if (explicitOverride != null) return explicitOverride;
+        if (FILTER_UNADDED.equals(filter)
+                && (view.byTitle() || view.sort == HomeView.Sort.LAST_PLAYED || view.sort == HomeView.Sort.PLAYTIME)) {
+            return view.with(HomeView.Sort.HOST_ORDER).with(HomeView.Order.ASCENDING);
+        }
+        return view;
     }
 
     public static final class HostCard {
@@ -436,23 +462,52 @@ public final class HomeModel {
         // Play time chosen while no PC sends any sorts by title, as Collection chosen without collections shows stores.
         if (view.sort == HomeView.Sort.PLAYTIME && !hasPlaytime()) view = view.with(HomeView.Sort.TITLE);
         if (view.byTitle()) return this;
+        HomeView unaddedView = effectiveSortForFilter(FILTER_UNADDED, view, null);
         List<Row> sortedRows = new ArrayList<>(rows.size());
         for (Row row : rows) {
-            sortedRows.add(row.kind == RowKind.RECENT ? row : new Row(row.key, row.kind, row.store, row.storeName,
-                    HomeRows.installedFirst(order(row.all, view)), row.filter, row.capped));
+            if (row.kind == RowKind.RECENT) {
+                sortedRows.add(row);
+            } else if (row.kind == RowKind.UNADDED) {
+                List<GameCard> ordered = unaddedView.sort == HomeView.Sort.HOST_ORDER
+                        && unaddedView.order == HomeView.Order.ASCENDING
+                        ? HomeRows.hostOrderFirst(row.all) : order(row.all, unaddedView);
+                sortedRows.add(new Row(row.key, row.kind, row.store, row.storeName,
+                        HomeRows.installedFirst(ordered), row.filter, row.capped));
+            } else {
+                sortedRows.add(new Row(row.key, row.kind, row.store, row.storeName,
+                        HomeRows.installedFirst(order(row.all, view)), row.filter, row.capped));
+            }
         }
         Map<String, List<GameCard>> sortedGroups = new HashMap<>();
         for (Map.Entry<String, List<GameCard>> part : grouped.entrySet()) {
             sortedGroups.put(part.getKey(), order(part.getValue(), view));
         }
-        return new HomeModel(favourites, continuePlaying, order(library, view), hosts, sortedRows, order(allGames, view),
+        List<GameCard> sortedAll;
+        if (unaddedView.equals(view)) {
+            sortedAll = order(allGames, view);
+        } else {
+            List<GameCard> regular = new ArrayList<>();
+            List<GameCard> unadded = new ArrayList<>();
+            for (GameCard card : allGames) {
+                if (card.notAdded() && !card.hidden()) unadded.add(card);
+                else regular.add(card);
+            }
+            sortedAll = new ArrayList<>(allGames.size());
+            sortedAll.addAll(order(regular, view));
+            sortedAll.addAll(unaddedView.sort == HomeView.Sort.HOST_ORDER
+                    && unaddedView.order == HomeView.Order.ASCENDING
+                    ? HomeRows.hostOrderFirst(unadded) : order(unadded, unaddedView));
+        }
+        return new HomeModel(favourites, continuePlaying, order(library, view), hosts, sortedRows, sortedAll,
                 filters, sortedGroups, hostFilter);
     }
 
     /** {@code cards} in {@code view}'s order; as they are when the shared code cannot answer. */
     private static List<GameCard> order(List<GameCard> cards, HomeView view) {
         List<LibraryOrder.Facts> facts = new ArrayList<>(cards.size());
-        for (GameCard card : cards) facts.add(new LibraryOrder.Facts(card.title, card.lastPlayed, card.playtimeMinutes()));
+        for (GameCard card : cards) {
+            facts.add(new LibraryOrder.Facts(card.title, card.lastPlayed, card.playtimeMinutes(), card.hostOrder()));
+        }
         int[] places = LibraryOrder.of(facts, view.sort, view.order);
         if (places == null) return cards;
         List<GameCard> sorted = new ArrayList<>(cards.size());

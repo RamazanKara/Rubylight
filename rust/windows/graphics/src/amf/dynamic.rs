@@ -2,7 +2,8 @@
 //! (`butterpollo_media_policy::hdr_dynamic`; HDR Vivid alone on HLG streams) before
 //! each frame's first slice, and a Dolby Vision profile 8.1 or 8.4 RPU
 //! (`butterpollo_media_policy::dovi`) after its last; on AV1, a profile 10.1 RPU
-//! metadata OBU goes before the frame too, after the HDR10+ one. The
+//! metadata OBU (`0x003B`) goes before the frame in place of the HDR10+ T.35 OBU
+//! (`0x003C`). The
 //! conversion's statistics pass (`compute_hdr_stats.rs` behind the compute
 //! conversion, `gpu_color/hdr_stats.rs` behind the D3D11 one) measures each
 //! frame once it went to the encoder; the newest finished sample is smoothed
@@ -79,10 +80,16 @@ pub(crate) fn wanted(
     }
     let codec = Codec::from_video_format(config.codec)?;
     let hlg = config.hlg();
+    let dolby_vision = dovi::negotiated(config).is_some();
     let wanted = Wanted {
         codec,
-        t35: options.hdr_dynamic_metadata() && !(hlg && codec == Codec::Av1),
-        dolby_vision: dovi::negotiated(config).is_some(),
+        // AV1 carries HDR10+ (`0x003C`) and Dolby Vision Profile 10.1 (`0x003B`) as
+        // ITU-T T.35 metadata OBUs in the same slot before the frame OBU. Omit the
+        // redundant HDR10+ OBU when AV1 Dolby Vision is active so strict AV1 DV
+        // decoders (e.g. Android `c2.dolby.vision.decoder`, nightjar#249) receive
+        // only the Dolby Vision RPU T.35 OBU.
+        t35: options.hdr_dynamic_metadata() && !(codec == Codec::Av1 && (hlg || dolby_vision)),
+        dolby_vision,
         hlg,
         full_range: config.full_range(),
     };
@@ -414,10 +421,17 @@ impl Dynamic {
             report: Report::default(),
         }
     }
+    /// Whether ITU-T T.35 HDR10+/HDR Vivid units should be spliced before the
+    /// frame. On AV1 with an active Dolby Vision profile (`self.dovi.is_some()`),
+    /// the Dolby Vision RPU T.35 OBU (`0x003B`) replaces the redundant HDR10+
+    /// T.35 OBU (`0x003C`) in the pre-frame metadata slot (nightjar#249).
+    fn emit_t35(&self) -> bool {
+        self.wanted.t35 && !(self.writer.codec() == Codec::Av1 && self.dovi.is_some())
+    }
     /// Upper bound on bytes this stream's dynamic metadata adds to a frame,
     /// so buffers allocated before splicing avoid reallocating.
     pub(crate) fn headroom(&self) -> usize {
-        let t35 = if self.wanted.t35 {
+        let t35 = if self.emit_t35() {
             self.writer.units().len()
         } else {
             0
@@ -458,7 +472,7 @@ impl Dynamic {
         }
         self.report.frames += 1;
         let codec = self.writer.codec();
-        let t35 = if self.wanted.t35 {
+        let t35 = if self.emit_t35() {
             self.writer.units()
         } else {
             &[]
@@ -481,20 +495,11 @@ impl Dynamic {
                 crate::frame_pool::copy_spliced(slice, slice.len(), &[], &suffix)
             }
         } else if let Some(at) = hdr_dynamic::insert_offset(codec, slice) {
-            let out = if av1_rpu.is_empty() {
-                crate::frame_pool::copy_spliced(slice, at, t35, &suffix)
-            } else if t35.is_empty() {
-                crate::frame_pool::copy_spliced(slice, at, &av1_rpu, &suffix)
-            } else {
-                let total = slice.len() + t35.len() + av1_rpu.len();
-                let mut out = crate::frame_pool::take(total);
-                out.extend_from_slice(&slice[..at]);
-                out.extend_from_slice(t35);
-                out.extend_from_slice(&av1_rpu);
-                out.extend_from_slice(&slice[at..]);
-                out
-            };
-            self.added += (t35.len() + av1_rpu.len()) as u64;
+            // On AV1 Dolby Vision (`av1_rpu` non-empty), `emit_t35()` is always
+            // false so only the Dolby Vision RPU T.35 OBU (`0x003B`) is spliced.
+            let prefix = if av1_rpu.is_empty() { t35 } else { &av1_rpu };
+            let out = crate::frame_pool::copy_spliced(slice, at, prefix, &suffix);
+            self.added += prefix.len() as u64;
             self.report.spliced += 1;
             self.report.stand_in += u64::from(!t35.is_empty() && !self.writer.measured());
             self.report.splice.add(started);
@@ -612,20 +617,21 @@ impl Dynamic {
         }
         self.report.frames += 1;
         let codec = self.writer.codec();
-        let t35 = if self.wanted.t35 {
+        let t35 = if self.emit_t35() {
             self.writer.units()
         } else {
             &[]
         };
-        // AV1 carries the RPU in a metadata OBU before the frame; HEVC's NAL
-        // unit ends the access unit (`last_unit`).
+        // AV1 carries the RPU in a metadata OBU before the frame (replacing
+        // HDR10+ T.35); HEVC's NAL unit ends the access unit (`last_unit`).
         let rpu = if codec == Codec::Av1 {
             std::mem::take(&mut self.rpu)
         } else {
             self.added = self.rpu.len() as u64;
             Vec::new()
         };
-        if t35.is_empty() && rpu.is_empty() {
+        let prefix = if rpu.is_empty() { t35 } else { &rpu };
+        if prefix.is_empty() {
             return bytes;
         }
         let Some(at) = hdr_dynamic::insert_offset(codec, &bytes) else {
@@ -645,11 +651,10 @@ impl Dynamic {
         // arrives in.
         let len = bytes.len();
         let mut spliced = bytes;
-        spliced.resize(len + t35.len() + rpu.len(), 0);
-        spliced.copy_within(at..len, at + t35.len() + rpu.len());
-        spliced[at..at + t35.len()].copy_from_slice(t35);
-        spliced[at + t35.len()..at + t35.len() + rpu.len()].copy_from_slice(&rpu);
-        self.added += (t35.len() + rpu.len()) as u64;
+        spliced.resize(len + prefix.len(), 0);
+        spliced.copy_within(at..len, at + prefix.len());
+        spliced[at..at + prefix.len()].copy_from_slice(prefix);
+        self.added += prefix.len() as u64;
         self.report.spliced += 1;
         self.report.stand_in += u64::from(!t35.is_empty() && !self.writer.measured());
         self.report.splice.add(started);
@@ -694,7 +699,7 @@ impl Drop for Dynamic {
         }
         tracing::info!(
             codec = ?self.writer.codec(),
-            hdr10_plus = self.wanted.t35 && !self.wanted.hlg,
+            hdr10_plus = self.emit_t35() && !self.wanted.hlg,
             dolby_vision = self.dovi.is_some(),
             hlg = self.wanted.hlg,
             frames = r.frames,

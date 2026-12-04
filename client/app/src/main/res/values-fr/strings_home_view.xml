@@ -32,4 +32,5 @@
     <string name="home_view_sort_playtime">Temps de jeu</string>
     <string name="home_view_order_ascending">Croissant</string>
     <string name="home_view_order_descending">Décroissant</string>
+    <string name="home_view_sort_host_order">Ordre de l’hôte</string>
 </resources>

@@ -373,6 +373,13 @@ fn pace_with(
         client,
         pacing.follow_client_link,
     );
+    let base = network_pacing::apply_recv_buf_pace_cap(
+        base,
+        pacing.manual_pacing_kbps,
+        current.config.client_recv_buf_kib,
+        kbps,
+        needed,
+    );
     let paced = current.video_pacing_bps(base, needed);
     let safe = network_pacing::pyrowave_route_rate_bps(
         0,

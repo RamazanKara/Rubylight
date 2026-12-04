@@ -282,6 +282,8 @@ sdl_api! {
         game_controller_set_sensor_enabled = b"SDL_GameControllerSetSensorEnabled\0": fn(*mut GameController, c_int, c_int) -> c_int;
         game_controller_get_num_touchpads = b"SDL_GameControllerGetNumTouchpads\0": fn(*mut GameController) -> c_int;
         webos_cursor_visibility = b"SDL_webOSCursorVisibility\0": fn(c_int) -> c_int;
+        set_relative_mouse_mode = b"SDL_SetRelativeMouseMode\0": fn(c_int) -> c_int;
+        show_cursor = b"SDL_ShowCursor\0": fn(c_int) -> c_int;
         webos_get_refresh_rate = b"SDL_webOSGetRefreshRate\0": fn(*mut c_int) -> c_int;
         webos_get_panel_resolution = b"SDL_webOSGetPanelResolution\0": fn(*mut c_int, *mut c_int) -> c_int;
         has_screen_keyboard_support = b"SDL_HasScreenKeyboardSupport\0": fn() -> c_int;
@@ -375,11 +377,51 @@ impl Sdl {
         unsafe { (self.set_hint)(name.as_ptr(), value.as_ptr()) };
     }
 
-    /// Hides the Magic Remote's pointer (LG's SDL extension), as arrow keys should.
+    /// Hides the Magic Remote's pointer (LG's SDL extension), as arrow keys and streams should.
     pub fn hide_pointer(&self) {
         if let Some(f) = self.webos_cursor_visibility {
             // SAFETY: SDL_webOSCursorVisibility(SDL_bool) on the main thread.
             unsafe { f(0) };
+        }
+    }
+
+    /// Switches SDL relative mouse mode (locks/warps pointer and reports `xrel`/`yrel` deltas).
+    /// Returns `true` when SDL accepted the mode change.
+    pub fn set_relative_mouse_mode(&self, enabled: bool) -> bool {
+        // SAFETY: SDL_SetRelativeMouseMode(SDL_bool) on the main thread after SDL_Init.
+        self.set_relative_mouse_mode
+            .is_some_and(|f| unsafe { f(c_int::from(enabled)) } == 0)
+    }
+
+    /// Shows (`true`) or hides (`false`) the SDL pointer cursor (SDL-webOS attaches a 1×1
+    /// transparent Wayland cursor surface when hidden and restores the default cursor when shown).
+    pub fn show_cursor(&self, show: bool) {
+        if let Some(f) = self.show_cursor {
+            // SAFETY: SDL_ShowCursor(int) on the main thread after SDL_Init.
+            unsafe { f(c_int::from(show)) };
+        }
+    }
+
+    /// The panel's size in pixels and refresh rate in Hz, each where the TV tells: SDL-webOS asks
+    /// the panel controller and the SoC's output rate. Each is a Luna call that waits, with no
+    /// timeout, for the TV's answer (6 s once), so the probe runs on a thread of its own.
+    pub fn panel_probe(&self) -> impl FnOnce() -> (Option<(u32, u32)>, Option<u32>) + Send + 'static {
+        let (resolution, refresh) = (self.webos_get_panel_resolution, self.webos_get_refresh_rate);
+        move || {
+            let panel = resolution.and_then(|f| {
+                let (mut width, mut height): (c_int, c_int) = (0, 0);
+                // SAFETY: SDL_webOSGetPanelResolution(int *, int *) writes two ints; its Luna
+                // call waits on its own mutex and condition, from any thread.
+                let ok = unsafe { f(&mut width, &mut height) } != 0;
+                (ok && width > 0 && height > 0).then_some((width as u32, height as u32))
+            });
+            let rate = refresh.and_then(|f| {
+                let mut rate: c_int = 0;
+                // SAFETY: SDL_webOSGetRefreshRate(int *) writes one int; as above.
+                let ok = unsafe { f(&mut rate) } != 0;
+                (ok && rate > 0).then_some(rate as u32)
+            });
+            (panel, rate)
         }
     }
 
@@ -435,29 +477,6 @@ impl Sdl {
     /// Clears the [`wake`] hook before `SDL_Quit` so no worker pushes after SDL tears down.
     pub fn disable_wake(&self) {
         *WAKE_PUSH.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    }
-
-    /// Probes the TV panel's real resolution and refresh rate via SDL-webOS, falling back to
-    /// [`crate::settings::TV_DISPLAY`] when either query is unavailable.
-    pub fn tv_display(&self) -> nightjar_desktop_config::stream_types::Display {
-        let mut display = crate::settings::TV_DISPLAY;
-        if let Some(f) = self.webos_get_panel_resolution {
-            let (mut w, mut h): (c_int, c_int) = (0, 0);
-            // SAFETY: SDL_webOSGetPanelResolution writes two ints and returns SDL_TRUE on success.
-            if unsafe { f(&mut w, &mut h) } != 0 && w >= 640 && h >= 360 {
-                display.width = w as u32;
-                display.height = h as u32;
-            }
-        }
-        if let Some(f) = self.webos_get_refresh_rate {
-            let mut rate: c_int = 0;
-            // SAFETY: SDL_webOSGetRefreshRate writes one int and returns SDL_TRUE on success.
-            if unsafe { f(&mut rate) } != 0 && (24..=240).contains(&rate) {
-                display.refresh_hz = rate as f32;
-                display.refresh_reported = true;
-            }
-        }
-        display
     }
 }
 

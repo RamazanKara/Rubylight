@@ -43,12 +43,20 @@ pub enum WindowMode {
     Space,
 }
 
+/// Saved by name. A build from before `Automatic` cannot read that value: its settings loader
+/// leaves out only this key (`store::keep_readable_settings`), which then reads as its default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MouseMode {
     /// The pointer is captured and moves relatively, for games.
     Capture,
     /// The local pointer is the host's pointer, for the desktop.
     Absolute,
+    /// Desktop pointer while the PC shows its cursor free, Captured while a game hides, locks or
+    /// keeps re-centring it (`nightjar_policy::cursor_mode`); Captured on a PC that cannot report
+    /// its cursor (`Feature::AutomaticMouse`). A value written by a newer Nightjar reads as this
+    /// too. Keep it last: serde wants the catch-all there.
+    #[serde(other)]
+    Automatic,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -456,6 +464,8 @@ impl Upscaling {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OverlayMode {
+    /// Compact's three numbers without their labels, in smaller text: for an overlay that stays on.
+    Micro,
     /// Six lines of stream measurements, with the host's CPU and GPU when it offers them.
     #[serde(alias = "expanded")]
     Statistics,
@@ -471,10 +481,16 @@ pub enum OverlayMode {
 }
 
 impl OverlayMode {
-    pub const ALL: [Self; 3] = [Self::Compact, Self::Statistics, Self::Debug];
+    /// Micro or Compact: one line behind the health mark, without the host's hardware readings.
+    pub fn one_line(self) -> bool {
+        matches!(self, Self::Micro | Self::Compact)
+    }
+
+    pub const ALL: [Self; 4] = [Self::Micro, Self::Compact, Self::Statistics, Self::Debug];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Micro => labels::MICRO,
             Self::Compact => labels::COMPACT,
             Self::Statistics => labels::STATISTICS,
             Self::Debug => labels::DEBUG,
@@ -592,6 +608,7 @@ impl HomeEnumLabel for HomeSort {
             Self::Title => labels::TITLE,
             Self::LastPlayed => labels::LAST_PLAYED,
             Self::Playtime => labels::PLAY_TIME,
+            Self::HostOrder => labels::HOST_ORDER,
         }
     }
 }
@@ -731,5 +748,21 @@ impl From<ErrorCorrection> for rubylight_protocol::fec_report::FecChoice {
             ErrorCorrection::Auto => Self::Auto,
             ErrorCorrection::Percent(percentage) => Self::Fixed(percentage),
         }
+    }
+}
+
+#[cfg(test)]
+mod mouse_mode_tests {
+    use super::MouseMode;
+
+    /// The three modes keep their saved names; a value from a newer Nightjar reads as Automatic,
+    /// so it does not cost the setting.
+    #[test]
+    fn mouse_modes_keep_their_names_and_a_newer_value_reads_as_automatic() {
+        for (mode, name) in [(MouseMode::Capture, "\"Capture\""), (MouseMode::Absolute, "\"Absolute\""), (MouseMode::Automatic, "\"Automatic\"")] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), name);
+            assert_eq!(serde_json::from_str::<MouseMode>(name).unwrap(), mode);
+        }
+        assert_eq!(serde_json::from_str::<MouseMode>("\"Touchpad\"").unwrap(), MouseMode::Automatic);
     }
 }

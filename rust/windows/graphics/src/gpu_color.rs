@@ -125,6 +125,7 @@ pub(crate) struct Converter {
     lock: ID3D11Multithread,
     compute: ID3D11ComputeShader,
     constants: ID3D11Buffer,
+    luminance: [f32; 2],
     values: [u32; 20],
     dirty: bool,
     width: u32,
@@ -196,10 +197,28 @@ pub(crate) fn frame_constants(
     luminance: [f32; 2],
 ) -> [u32; 20] {
     let source = (image.width, image.height, image.pixel);
-    let mut values = constants(config, source, luminance, image.cursor.as_ref());
-    values[18] = sdr_desktop(image.pixel, image.gpu.display_in_hdr());
+    let sdr = sdr_desktop(image.pixel, image.gpu.display_in_hdr());
+    let effective = effective_luminance(config.hdr, sdr != 0, luminance);
+    let mut values = constants(config, source, effective, image.cursor.as_ref());
+    values[18] = sdr;
     values[19] = source_peak(config.sdr_tone_map && !config.hdr, image);
     values
+}
+/// On an SDR FP16 desktop (Win11 ACM / 10-bit SDR, `Pixel::RgbaF16` with
+/// `display_in_hdr() == Some(false)`), DWM already places SDR white at `1.0`
+/// scRGB (`80.0` nits), independent of Windows' HDR SDR-content brightness
+/// slider or the `100.0`-nit unavailable fallback. Keep `sdrWhiteScale` at
+/// `1.0` (`80.0 / 80.0`) for SDR streams so the desktop is never darkened.
+pub(crate) fn effective_luminance(
+    hdr_stream: bool,
+    sdr_desktop: bool,
+    luminance: [f32; 2],
+) -> [f32; 2] {
+    if !hdr_stream && sdr_desktop {
+        [80.0, luminance[1]]
+    } else {
+        luminance
+    }
 }
 /// `cbuffer Config`'s `toneMapPeak`: log2 of the tone mapping's source peak,
 /// the display's reported `maximum_nits` within `hdr_peak_brightness`'s 400
@@ -301,6 +320,7 @@ fn prepare_source_views(
     values: &mut [u32; 20],
     dirty: &mut bool,
     image: &GpuImage,
+    luminance: [f32; 2],
 ) -> Result<[Option<ID3D11ShaderResourceView>; 2]> {
     // A fence-ring image orders graphics-queue readers only when they need it.
     image.order_d3d11()?;
@@ -316,6 +336,11 @@ fn prepare_source_views(
         values[18] = sdr;
         *dirty = true;
     }
+    set_luminance_values(
+        values,
+        dirty,
+        effective_luminance(values[5] != 0, sdr != 0, luminance),
+    );
     // `toneMap` and `hdr`, as `constants` set them.
     let peak = source_peak(values[17] != 0 && values[5] == 0, image);
     if values[19] != peak {
@@ -369,6 +394,7 @@ impl Converter {
                 lock: windows::core::Interface::cast(&gpu.context)?,
                 compute: compute.context("no compute shader")?,
                 constants: constants.unwrap(),
+                luminance: [100., 1.],
                 values,
                 dirty: false,
                 width: config.coded_size().0,
@@ -381,7 +407,9 @@ impl Converter {
         }
     }
     pub fn set_luminance(&mut self, luminance: [f32; 2]) {
-        set_luminance_values(&mut self.values, &mut self.dirty, luminance);
+        self.luminance = luminance;
+        let effective = effective_luminance(self.values[5] != 0, self.values[18] != 0, luminance);
+        set_luminance_values(&mut self.values, &mut self.dirty, effective);
     }
     /// Draw `overlay` over the next conversions, or stop with `None`.
     pub fn set_overlay(&mut self, overlay: Option<&crate::overlay::Overlay>) {
@@ -464,6 +492,7 @@ impl Converter {
             &mut self.values,
             &mut self.dirty,
             image,
+            self.luminance,
         )
     }
     pub fn convert(&mut self, image: &GpuImage) -> Result<Arc<ID3D11Texture2D>> {

@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>Erfasst</item>
         <item>Desktop-Zeiger</item>
+        <item>Automatisch</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>Start</item>

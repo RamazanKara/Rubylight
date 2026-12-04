@@ -81,8 +81,23 @@ fn runtime_bitrate_honours_the_host_ceiling() {
     );
     assert_eq!(
         runtime_bitrate_kbps_for(&Config::default(), 3, 2_500_000),
-        2_000_000
+        2_500_000
     );
+    assert_eq!(
+        runtime_bitrate_kbps_for(&Config::default(), 3, 5_000_000),
+        5_000_000
+    );
+    assert_eq!(
+        runtime_bitrate_kbps_for(&Config::default(), 3, 9_000_000),
+        crate::rtsp::PYROWAVE_MAX_BITRATE_KBPS
+    );
+    for hw_codec in [0u8, 1, 2] {
+        assert_eq!(
+            runtime_bitrate_kbps_for(&Config::default(), hw_codec, 5_000_000),
+            crate::rtsp::MAX_BITRATE_KBPS,
+            "hardware codec {hw_codec} must stay capped at 2 Gbps"
+        );
+    }
     let capped = Config::parse("max_bitrate=25000\n").unwrap();
     assert_eq!(runtime_bitrate_kbps(&capped, 80_000), 25_000);
     assert_eq!(runtime_bitrate_kbps(&capped, 10_000), 10_000);
@@ -91,6 +106,81 @@ fn runtime_bitrate_honours_the_host_ceiling() {
         runtime_bitrate_kbps_for(&pyrowave_capped, 3, 900_000),
         750_000
     );
+    for hw_codec in [0u8, 1, 2] {
+        assert_eq!(
+            runtime_bitrate_cap_reason(hw_codec),
+            "max_bitrate and the 2 Gbps runtime cap"
+        );
+    }
+    assert_eq!(
+        runtime_bitrate_cap_reason(3),
+        "max_bitrate and the 8 Gbps runtime cap"
+    );
+}
+
+#[test]
+fn pyrowave_5_to_8_gbps_u64_bps_math_and_hw_codec_cap() {
+    let config = Config::default();
+    for requested in [2_831_156u32, 5_000_000, 8_000_000] {
+        let mut pyro = Negotiated {
+            width: 2560,
+            height: 1440,
+            fps: 240,
+            rate_millihz: 240_000,
+            codec: 3,
+            pyrowave_records: true,
+            bitrate_kbps: 100_000,
+            configured_bitrate_kbps: requested,
+            packet_size: 8192,
+            ..Default::default()
+        };
+        apply(&mut pyro, 240_000, &config);
+        // PyroWave deducts audio*1.5 + 500 Kbps; at 5–8 Gbps encoder_kbps stays > 4.99 Gbps.
+        assert!(
+            pyro.bitrate_kbps > requested - 2_000 && pyro.bitrate_kbps <= requested,
+            "requested {requested}, got {}",
+            pyro.bitrate_kbps
+        );
+        // Round-trip runtime_encoder_kbps / runtime_client_kbps without u32 overflow.
+        assert_eq!(
+            runtime_client_kbps(&pyro, pyro.bitrate_kbps),
+            requested,
+            "round-trip at {requested} kbps"
+        );
+        let explained = explain_bitrate(&pyro, &config, 0);
+        assert_eq!(explained.link_ceiling_kbps, pyro.bitrate_kbps);
+        // Wire-rate and pacing bps math must exceed u32::MAX cleanly in u64 (5–8 Gbps > 4.29 Gbps).
+        let period = Duration::from_secs_f64(1.0 / 240.0);
+        let wire_bps = crate::network_pacing::pyrowave_wire_rate_bps(
+            pyro.bitrate_kbps,
+            pyro.packet_size,
+            true,
+            period,
+        );
+        assert_eq!(wire_bps, u64::from(pyro.bitrate_kbps) * 1000);
+        if requested >= 5_000_000 {
+            assert!(wire_bps > u64::from(u32::MAX));
+        }
+        let budget_bytes = crate::pyrowave::budget(pyro.bitrate_kbps, period, 8192, true, 20);
+        assert!(
+            budget_bytes > 1_000_000,
+            "budget at {requested} kbps: {budget_bytes}"
+        );
+        let bounds = crate::adaptive_bitrate::BitrateBounds::for_stream(&pyro, 0, true);
+        assert_eq!(bounds.ceiling_kbps, pyro.bitrate_kbps);
+    }
+
+    // Hardware codecs (H.264/HEVC/AV1) remain capped at 2_000_000 Kbps even if configured higher.
+    for hw_codec in [0u8, 1, 2] {
+        let mut hw = Negotiated {
+            codec: hw_codec,
+            bitrate_kbps: 100_000,
+            configured_bitrate_kbps: 5_000_000,
+            ..Default::default()
+        };
+        apply(&mut hw, 60_000, &config);
+        assert_eq!(hw.bitrate_kbps, crate::rtsp::MAX_BITRATE_KBPS);
+    }
 }
 #[test]
 fn pacing_defaults_to_arrival_and_keeps_the_grid_option() {

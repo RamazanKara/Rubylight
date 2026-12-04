@@ -19,6 +19,7 @@ fn with_input_wakes_control_thread_and_flushes_immediately() {
         control_messages: Vec::new(),
         client_roaming: false,
         cursor_shape_large: false,
+        cursor_state: false,
     };
     let config = DriverConfig {
         connect_timeout: Duration::from_secs(2),

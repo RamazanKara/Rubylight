@@ -699,3 +699,47 @@ fn a_key_changed_during_a_pass_ends_it() {
     }
     assert!(!fake.paths().iter().any(|path| path.contains("Two")));
 }
+
+#[test]
+fn rom_titles_with_disc_or_region_tags_fall_back_to_cleaned_steamgriddb_query() {
+    let f = Fixture::new();
+    with_key(&f);
+    add(
+        &f,
+        json!({"name": "Final Fantasy VII (Disc 1)", "uuid": "ff7"}),
+    );
+    let fake = Fake::new(|url| {
+        if url.contains("/search/autocomplete/Final%20Fantasy%20VII%20%28Disc%201%29") {
+            return reply(200, r#"{"success":true,"data":[]}"#);
+        }
+        if url.contains("/search/autocomplete/Final%20Fantasy%20VII") {
+            return reply(
+                200,
+                r#"{"success":true,"data":[{"id":77,"name":"Final Fantasy VII"}]}"#,
+            );
+        }
+        if url.contains("/grids/game/77?") {
+            return reply(
+                200,
+                &format!(
+                    r#"{{"success":true,"data":[{{"id":1,"score":5,"url":"{CDN}/ff7.png"}}]}}"#
+                ),
+            );
+        }
+        if url == format!("{CDN}/ff7.png") {
+            return Ok(Reply {
+                status: 200,
+                retry_after: None,
+                content_type: Some("image/png".into()),
+                body: png(),
+            });
+        }
+        reply(404, "")
+    });
+    watch_with(&f.host, &fake);
+    assert!(
+        image(&f, "ff7").ends_with("sgdb_ff7.png"),
+        "fallback query fetched cover: {:?}",
+        fake.paths()
+    );
+}

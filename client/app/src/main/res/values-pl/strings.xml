@@ -176,7 +176,7 @@
     <string name="summary_native_touchpad">Wysyłaj wielopalcowe gesty touchpada bezpośrednio do Windows (przewijanie i przesunięcia 3/4 palcami). W razie braku wsparcia przełącza się na ruch myszy.</string>
     <string name="stream_native_touchpad_fallback">Ten stream nie przyjmuje palców touchpada, więc touchpad porusza myszą.</string>
     <string name="title_checkbox_absolute_mouse_mode">Tryb myszy</string>
-    <string name="summary_checkbox_absolute_mouse_mode">Przechwycony blokuje kursor do obracania kamery 3D w grach. Wskaźnik pulpitu porusza się swobodnie jak zwykły kursor.</string>
+    <string name="summary_checkbox_absolute_mouse_mode">„Automatycznie” przechwytuje mysz, gdy gra ją przejmuje, i daje wskaźnik pulpitu rysowany przez to urządzenie, gdy komputer pokazuje swój wskaźnik; na komputerach, które nie potrafią zgłosić wskaźnika, pozostaje „Przechwytywanie”. Wybierz „Przechwytywanie” lub „Wskaźnik pulpitu”, aby zachować jeden tryb we wszystkich grach.</string>
     <string name="title_checkbox_mouse_nav_buttons">Przyciski myszy wstecz/dalej</string>
     <string name="summary_checkbox_mouse_nav_buttons">Przekazuj boczne przyciski myszy Wstecz i Dalej do komputera. Zostaw wyłączone, jeśli prawy przycisk wywołuje Wstecz na twoim urządzeniu.</string>
     <string name="category_on_screen_controls_settings">Sterowanie ekranowe</string>

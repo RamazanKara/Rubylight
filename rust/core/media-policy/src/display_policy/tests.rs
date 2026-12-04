@@ -447,6 +447,70 @@ fn touch_on_a_letterboxed_stream_lands_on_the_picture_not_the_bars() {
     assert_eq!(picture((1920, 1080), (0, 0)), None);
 }
 #[test]
+fn a_cursor_clip_maps_onto_the_stream_inclusive_and_clamped_to_the_display() {
+    // A 1920x1080 display right of a 2560-wide primary one, streamed at its own size.
+    let display = (2560, 0, 4480, 1080);
+    let stream = (1920, 1080);
+    let close = |got: [(f64, f64); 2], want: [(f64, f64); 2]| {
+        for (g, w) in got.iter().zip(want) {
+            assert!(
+                (g.0 - w.0).abs() < 1e-9 && (g.1 - w.1).abs() < 1e-9,
+                "{got:?} != {want:?}"
+            );
+        }
+    };
+    let clip = |rect| clip_in_stream(rect, display, stream).unwrap();
+    // The whole display: its first and last pixels.
+    close(clip(display), [(0., 0.), (1919. / 1920., 1079. / 1080.)]);
+    // An RTS window's client area.
+    close(
+        clip((2560 + 480, 270, 2560 + 1440, 810)),
+        [(0.25, 0.25), (1439. / 1920., 809. / 1080.)],
+    );
+    // A 1x1 lock: both points the same.
+    let [a, b] = clip((2560 + 960, 540, 2560 + 961, 541));
+    assert_eq!(a, b);
+    close([a, b], [(0.5, 0.5), (0.5, 0.5)]);
+    // An empty clip is the same lock.
+    assert_eq!(clip((2560 + 960, 540, 2560 + 960, 540)), [a, b]);
+    // Partly off the display (across both monitors): it ends at the display's edge.
+    close(
+        clip((2000, -100, 2560 + 960, 540)),
+        [(0., 0.), (959. / 1920., 539. / 1080.)],
+    );
+    // Wholly off it (on the primary): it collapses onto the nearest edge.
+    let [a, b] = clip((100, 100, 500, 400));
+    assert_eq!(a, (0., 100. / 1080.));
+    assert_eq!(b, (0., 399. / 1080.));
+    // No stream size: the display fills it.
+    assert_eq!(
+        clip_in_stream(display, display, (0, 0)),
+        Some(clip(display))
+    );
+    // A display with no area has no clip.
+    assert_eq!(clip_in_stream(display, (0, 0, 0, 1080), stream), None);
+}
+#[test]
+fn a_cursor_clip_on_a_letterboxed_display_lands_on_the_picture() {
+    // A 16:9 display on a 4:3 iPad stream: bars above and below, picture (0, 256, 2732, 1536).
+    let display = (0, 0, 2560, 1440);
+    let stream = (2732, 2048);
+    let [top_left, bottom_right] = clip_in_stream(display, display, stream).unwrap();
+    assert_eq!(top_left, (0., 256. / 2048.));
+    assert!((bottom_right.0 - 2559. / 2560.).abs() < 1e-9);
+    assert!((bottom_right.1 - (256. + 1439. / 1440. * 1536.) / 2048.).abs() < 1e-9);
+    // Back through absolute input's mapping: the clip's corners are the display's.
+    let back = stream_to_picture(top_left, stream, (0, 256, 2732, 1536));
+    assert_eq!(back, (0., 0.));
+    // A 1x1 lock in the middle of the display, the middle of the stream.
+    let [a, b] = clip_in_stream((1280, 720, 1281, 721), display, stream).unwrap();
+    assert_eq!(a, b);
+    assert!(
+        (a.0 - 0.5).abs() < 1e-9 && (a.1 - 0.5).abs() < 1e-9,
+        "{a:?}"
+    );
+}
+#[test]
 fn device_display_modes_parse_like_vibepollo() {
     use crate::framegen::Rate;
     assert_eq!(

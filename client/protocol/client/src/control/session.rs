@@ -113,6 +113,8 @@ pub struct ControlSession {
     hdr_metadata: HdrMetadata,
     cursor_shapes: bool,
     cursor_positions: bool,
+    /// With `cursor_positions`: `0x5542` carries a `CursorState` (version 2), not a position.
+    cursor_states: bool,
     cursor_position_seq: Option<u32>,
     clock_sync_sequence: u32,
     /// Frame Warp's shared state, fed the host's model, tags and mask while requested.
@@ -156,6 +158,7 @@ impl ControlSession {
             hdr_metadata: HdrMetadata::default(),
             cursor_shapes: false,
             cursor_positions: false,
+            cursor_states: false,
             cursor_position_seq: None,
             clock_sync_sequence: 0,
             frame_warp: None,
@@ -208,7 +211,7 @@ impl ControlSession {
     }
 
     /// Checks and queues a message.
-    pub fn send(&mut self, message: ClientMessage) -> Result<(), SendError> {
+    pub fn send(&mut self, mut message: ClientMessage) -> Result<(), SendError> {
         if self.is_stopped() {
             return Err(SendError::Stopped);
         }
@@ -231,8 +234,13 @@ impl ControlSession {
         if let ClientMessage::CursorShapeRequest {
             enabled,
             want_position,
-        } = message
+            want_state,
+        } = &mut message
         {
+            let (enabled, want_position) = (*enabled, *want_position);
+            // A host before CursorShapeVersion 3 sends positions, not state: ask it for those.
+            *want_state &= enabled && want_position && self.caps.cursor_state;
+            let want_state = *want_state;
             if enabled
                 && want_position
                 && !self
@@ -247,6 +255,7 @@ impl ControlSession {
             // packets from before a disable/re-enable cannot overwrite newer host positions.
             self.cursor_shapes = enabled;
             self.cursor_positions = enabled && want_position;
+            self.cursor_states = want_state;
         }
         if let ClientMessage::FrameWarpRequest(request) = message {
             // As for cursor shapes: accepted from just before an enable goes out.
@@ -256,6 +265,7 @@ impl ControlSession {
             if matches!(message, ClientMessage::CursorShapeRequest { .. }) {
                 self.cursor_shapes = false;
                 self.cursor_positions = false;
+                self.cursor_states = false;
             }
             if matches!(message, ClientMessage::FrameWarpRequest(_)) {
                 self.frame_warp_on = false;
@@ -299,6 +309,7 @@ impl ControlSession {
         if let ClientMessage::CursorShapeRequest {
             enabled,
             want_position,
+            want_state,
         } = message
         {
             // A version 1 host accepts at most 96 pixels a side; only a host that advertised
@@ -313,6 +324,7 @@ impl ControlSession {
                     enabled: *enabled,
                     max_edge,
                     want_position: *want_position,
+                    want_state: *want_state,
                 }
                 .encode_bytes(),
             );
@@ -524,15 +536,24 @@ impl ControlSession {
                 Some(events::cursor_shape(p))
             }
             ptype::CURSOR_POSITION if extensions && self.cursor_positions => {
-                events::cursor_position(p).filter(|ev| {
-                    let ControlEvent::CursorPosition(pos) = ev else {
-                        return false;
+                let event = if self.cursor_states {
+                    events::cursor_state(p)
+                } else {
+                    events::cursor_position(p)
+                };
+                // One seq for both forms: a state's reliable copy and its unreliable one carry
+                // the same seq, so whichever arrives second is dropped here.
+                event.filter(|ev| {
+                    let seq = match ev {
+                        ControlEvent::CursorPosition(pos) => pos.seq,
+                        ControlEvent::CursorState(state) => state.seq,
+                        _ => return false,
                     };
                     let newer = self.cursor_position_seq.is_none_or(|prev| {
-                        pos.seq.wrapping_sub(prev).wrapping_sub(1) < u32::MAX / 2
+                        seq.wrapping_sub(prev).wrapping_sub(1) < u32::MAX / 2
                     });
                     if newer {
-                        self.cursor_position_seq = Some(pos.seq);
+                        self.cursor_position_seq = Some(seq);
                     }
                     newer
                 })

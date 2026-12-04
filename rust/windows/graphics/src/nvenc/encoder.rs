@@ -926,4 +926,84 @@ mod repeat_dynamic_tests {
             assert!(!encoder.matches_capture_device(&other_image));
         }
     }
+
+    #[test]
+    fn av1_dolby_vision_omits_redundant_hdr10_plus_t35_obu() {
+        use crate::encoder::{Encoded, Unit};
+        let options = Config::default(); // hdr_dynamic_metadata = true by default
+        let av1_tu = || {
+            // Temporal delimiter (0x12, 0x00), sequence header (0x0A, 0x01, 0x00), frame OBU.
+            vec![0x12, 0x00, 0x0A, 0x01, 0x00, 0x32, 0x01, 0x42]
+        };
+
+        let make_frame = |bytes| Encoded {
+            bytes,
+            framing: None,
+            unit: Unit::Whole,
+            idr: true,
+            after_invalidation: false,
+            frame_cap_bytes: Some(5000),
+            reencoded: false,
+            frame_cap_target: None,
+            latency: None,
+            presentation: None,
+        };
+
+        // 1. AV1 Dolby Vision Profile 10.1 (`hdr_format = 16`): keeps Dolby Vision T.35
+        // OBU (0x003B) and omits redundant HDR10+ T.35 OBU (0x003C).
+        let dv_config = Negotiated {
+            width: 1920,
+            height: 1080,
+            codec: 2, // AV1
+            hdr: true,
+            hdr_format: rubylight_protocol::hdr::DV_101,
+            ..Negotiated::default()
+        };
+        let dv_wanted = crate::amf::dynamic::wanted(&dv_config, &options)
+            .expect("AV1 Dolby Vision enables dynamic metadata");
+        assert!(dv_wanted.dolby_vision);
+        assert!(!dv_wanted.t35);
+        let mut dv_dynamic = Dynamic::with(dv_wanted, true);
+        let mut dv_frame = make_frame(av1_tu());
+        super::splice(Some(&mut dv_dynamic), &mut dv_frame);
+        assert!(
+            dv_frame.bytes.windows(3).any(|w| w == [0xB5, 0x00, 0x3B]),
+            "AV1 DV frame must carry Dolby Vision RPU T.35 OBU (0x003B)"
+        );
+        assert!(
+            !dv_frame.bytes.windows(3).any(|w| w == [0xB5, 0x00, 0x3C]),
+            "AV1 DV frame must not carry redundant HDR10+ T.35 OBU (0x003C)"
+        );
+
+        // 2. Non-DV AV1 HDR10 (`hdr_format = 1`): preserves HDR10+ T.35 OBU (0x003C).
+        let hdr10_config = Negotiated {
+            width: 1920,
+            height: 1080,
+            codec: 2, // AV1
+            hdr: true,
+            hdr_format: rubylight_protocol::hdr::PQ,
+            ..Negotiated::default()
+        };
+        let hdr10_wanted = crate::amf::dynamic::wanted(&hdr10_config, &options)
+            .expect("AV1 HDR10 enables HDR10+ dynamic metadata");
+        assert!(!hdr10_wanted.dolby_vision);
+        assert!(hdr10_wanted.t35);
+        let mut hdr10_dynamic = Dynamic::with(hdr10_wanted, true);
+        let mut hdr10_frame = make_frame(av1_tu());
+        super::splice(Some(&mut hdr10_dynamic), &mut hdr10_frame);
+        assert!(
+            hdr10_frame
+                .bytes
+                .windows(3)
+                .any(|w| w == [0xB5, 0x00, 0x3C]),
+            "non-DV AV1 HDR frame must keep HDR10+ T.35 OBU (0x003C)"
+        );
+        assert!(
+            !hdr10_frame
+                .bytes
+                .windows(3)
+                .any(|w| w == [0xB5, 0x00, 0x3B]),
+            "non-DV AV1 HDR frame must not carry Dolby Vision T.35 OBU (0x003B)"
+        );
+    }
 }

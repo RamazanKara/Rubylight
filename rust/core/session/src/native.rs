@@ -274,7 +274,12 @@ impl Scan {
                 && self
                     .folders
                     .as_ref()
-                    .is_some_and(|settings| !settings.reads_local(id)));
+                    .is_some_and(|settings| !settings.reads_local(id)))
+            || (source == Source::Rom.key()
+                && self
+                    .folders
+                    .as_ref()
+                    .is_some_and(|settings| !settings.reads_rom(id)));
         (!unread).then(|| self.contains(game_id))
     }
     pub fn from_games(games: &[crate::library::Game]) -> Self {

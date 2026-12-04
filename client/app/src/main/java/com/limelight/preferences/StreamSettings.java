@@ -65,7 +65,7 @@ public class StreamSettings extends NightjarActivity {
     static final String SHARP_COLOR_KEY = "sharp_color";
     /** Controllers: Off, One player or A player each (ControllersChoice). */
     static final String CONTROLLERS_KEY = "controllers";
-    /** Mouse mode, the switch drawn as Captured or Desktop pointer. */
+    /** Mouse mode: the row of the older Desktop pointer switch, drawn as Captured, Desktop pointer or Automatic (MouseModeChoice). */
     static final String MOUSE_MODE_KEY = "checkbox_absolute_mouse_mode";
     /** The main Display arrangement (HostDisplayChoice); a PC's own wins. */
     static final String HOST_DISPLAY_KEY = "host_display_location";

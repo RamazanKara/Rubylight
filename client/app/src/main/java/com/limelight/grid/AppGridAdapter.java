@@ -222,7 +222,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
         if (this.lastPlayed.equals(lastPlayed) && this.playtimeMinutes.equals(playtimeMinutes)) return;
         this.lastPlayed = lastPlayed;
         this.playtimeMinutes = playtimeMinutes;
-        if (sort != HomeView.Sort.TITLE) notifyDataSetChanged();
+        if (sort != HomeView.Sort.TITLE && sort != HomeView.Sort.HOST_ORDER) notifyDataSetChanged();
     }
 
     /** Whether this PC says how long any app of its list was played: the list can be sorted by play time. */
@@ -245,7 +245,7 @@ public class AppGridAdapter extends GenericGridAdapter<AppView.AppObject> {
      */
     private void sortList(List<AppView.AppObject> list) {
         sortByHost(list);
-        if (sort == HomeView.Sort.TITLE && order == HomeView.Order.ASCENDING) return;
+        if ((sort == HomeView.Sort.TITLE || sort == HomeView.Sort.HOST_ORDER) && order == HomeView.Order.ASCENDING) return;
         List<LibraryOrder.Facts> facts = new ArrayList<>(list.size());
         for (AppView.AppObject app : list) {
             int id = app.app.getAppId();

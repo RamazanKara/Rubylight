@@ -286,7 +286,7 @@ fn direct_pad(rules: Option<Rules>, held: (u32, u32)) -> bool {
 
 /// Window events that act as a barrier: no direct motion, key, click or controller event after
 /// them may pass until the main loop has drained the event and updated focus/capture state.
-fn is_barrier(kind: SDL_EventType) -> bool {
+pub(super) fn is_barrier(kind: SDL_EventType) -> bool {
     matches!(kind, SDL_EVENT_WINDOW_FOCUS_LOST | SDL_EVENT_WINDOW_MINIMIZED | SDL_EVENT_WINDOW_HIDDEN)
 }
 
@@ -937,6 +937,8 @@ impl DirectMotion {
     pub fn take_sent_down(&self) -> (HashSet<u16>, HashSet<u8>) { take_sent_down_from(&self.shared.sent_down) }
     pub fn is_sent_key_down(&self, code: u16) -> bool { lock(&self.shared.sent_down).keys.contains(&code) }
     pub fn is_sent_button_down(&self, button: u8) -> bool { lock(&self.shared.sent_down).buttons.contains(&button) }
+    /// Whether the filter sent a press that is still down, its event perhaps not handled yet.
+    pub fn any_sent_button_down(&self) -> bool { !lock(&self.shared.sent_down).buttons.is_empty() }
     pub fn clear_sent_key(&self, code: u16) { lock(&self.shared.sent_down).keys.remove(&code); }
     pub fn clear_sent_button(&self, button: u8) { lock(&self.shared.sent_down).buttons.remove(&button); }
 }

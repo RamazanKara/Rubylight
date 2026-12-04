@@ -52,18 +52,33 @@ pub(super) fn microphone_owns_recording(directory: &Path) -> bool {
 }
 
 fn restore_microphone(directory: &Path) -> Result<()> {
+    restore_microphone_inner(directory, false)
+}
+
+fn restore_microphone_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
     let policy = Policy::new()?;
-    restore_microphone_with(
+    restore_microphone_with_logging(
         directory,
         || defaults_for(eCapture),
         |id, role| policy.set_default(id, role),
+        quiet_retry,
     )
 }
 
+#[cfg(test)]
 pub(super) fn restore_microphone_with(
     directory: &Path,
     read_defaults: impl Fn() -> Result<[Option<String>; 3]>,
     set_default: impl Fn(&str, ERole) -> Result<()>,
+) -> Result<()> {
+    restore_microphone_with_logging(directory, read_defaults, set_default, false)
+}
+
+fn restore_microphone_with_logging(
+    directory: &Path,
+    read_defaults: impl Fn() -> Result<[Option<String>; 3]>,
+    set_default: impl Fn(&str, ERole) -> Result<()>,
+    quiet_retry: bool,
 ) -> Result<()> {
     use butterpollo_media_policy::audio_defaults::MicrophoneDefaults;
     let Some(journal) = microphone_pending(directory)? else {
@@ -89,12 +104,21 @@ pub(super) fn restore_microphone_with(
                     if actual.is_none()
                         || actual.is_some_and(|id| id.eq_ignore_ascii_case(&journal.applied))
                     {
-                        tracing::warn!(
-                            role,
-                            target = %target,
-                            actual = ?actual,
-                            "Windows kept the host microphone endpoint after restore; will retry when the previous device becomes active"
-                        );
+                        if quiet_retry {
+                            tracing::debug!(
+                                role,
+                                target = %target,
+                                actual = ?actual,
+                                "Windows kept the host microphone endpoint after restore; still waiting for the previous device"
+                            );
+                        } else {
+                            tracing::warn!(
+                                role,
+                                target = %target,
+                                actual = ?actual,
+                                "Windows kept the host microphone endpoint after restore; will retry when the previous device becomes active"
+                            );
+                        }
                         failed.get_or_insert_with(|| {
                             anyhow::anyhow!(
                                 "Windows kept the host microphone endpoint ({role}) after restore"
@@ -196,6 +220,14 @@ impl Drop for MicrophoneRoute {
 }
 
 pub fn recover_microphone(directory: &Path) -> Result<()> {
+    recover_microphone_inner(directory, false)
+}
+
+pub(super) fn recover_microphone_quiet(directory: &Path) -> Result<()> {
+    recover_microphone_inner(directory, true)
+}
+
+fn recover_microphone_inner(directory: &Path, quiet_retry: bool) -> Result<()> {
     let _active = ACTIVE
         .try_lock()
         .map_err(|_| anyhow::anyhow!("audio routing is busy"))?;
@@ -203,7 +235,7 @@ pub fn recover_microphone(directory: &Path) -> Result<()> {
         bail!("microphone routing is in use");
     }
     let _com = crate::os_helpers::ComGuard::new()?;
-    restore_microphone(directory)
+    restore_microphone_inner(directory, quiet_retry)
 }
 
 // Serializes Steam Streaming Microphone driver installations without holding

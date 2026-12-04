@@ -403,7 +403,7 @@ impl Launcher {
             let r = round_button(ui, rect, Icon::Sliders, tr("View"));
             self.focus_item(&r, "apps-view", false);
             if r.clicked() {
-                self.open_menu(Dialog::ListView { host: host.id }, Anchor::Below(r.rect), "apps-view".into());
+                self.open_menu(Dialog::ListView { host: Some(host.id) }, Anchor::Below(r.rect), "apps-view".into());
             }
         }
         let rect = Rect::from_min_size(pos2(slot.right() - ACTION_H, top), Vec2::splat(ACTION_H));
@@ -413,6 +413,19 @@ impl Launcher {
             commands.push(Command::Refresh(host.id));
         }
         running + kept + if running > 0.0 { ACTIONS_GAP } else { 0.0 }
+    }
+
+    /// The right of the All games page: the round View button that changes sort and order in place.
+    pub(super) fn all_games_head(&mut self, ui: &mut Ui) -> f32 {
+        let slot = ui.available_rect_before_wrap();
+        let top = ui.min_rect().center().y - ACTION_H / 2.0;
+        let rect = Rect::from_min_size(pos2(slot.right() - ACTION_H, top), Vec2::splat(ACTION_H));
+        let r = round_button(ui, rect, Icon::Sliders, tr("View"));
+        self.focus_item(&r, "all-games-view", false);
+        if r.clicked() {
+            self.open_menu(Dialog::ListView { host: None }, Anchor::Below(r.rect), "all-games-view".into());
+        }
+        ACTION_H
     }
 
     /// What a running game offers at the right of its PC's page, `kept` from its edge: its name, Resume
@@ -582,6 +595,7 @@ impl Launcher {
                     console::LibraryFilter::Other => tr("Other apps").to_owned(),
                     console::LibraryFilter::Collection(name) => chip.store_name.clone().unwrap_or_else(|| name.clone()),
                     console::LibraryFilter::NoCollection => tr("No collection").to_owned(),
+                    console::LibraryFilter::Unadded => tr("Not added").to_owned(),
                     console::LibraryFilter::Hidden => tr("Hidden").to_owned(),
                 };
                 let selected = chip.filter == self.library_filter;

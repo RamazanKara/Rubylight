@@ -110,6 +110,8 @@ public final class ConsoleSnapshot {
         public final String heroPath;
         public final String logoPath;
         public final String landscapePath;
+        /** 0-based position in the host's library response, preserving host-side ranking. */
+        public final int hostOrder;
 
         Source(String hostUuid, String hostName, int appId, String installId, String title, String gameId,
                boolean running, String coverPath, String coverVersion, Boolean installed, String appUuid,
@@ -141,6 +143,16 @@ public final class ConsoleSnapshot {
                boolean hdrSupported, String storeSource, String storeName, String storeId, boolean added,
                Long lastPlayed, Integer playtimeMinutes, Boolean launchable, List<String> collections,
                boolean hidden, String heroPath, String logoPath, String landscapePath) {
+            this(hostUuid, hostName, appId, installId, title, gameId, running, coverPath, coverVersion, installed,
+                    appUuid, hdrSupported, storeSource, storeName, storeId, added, lastPlayed, playtimeMinutes,
+                    launchable, collections, hidden, heroPath, logoPath, landscapePath, 0);
+        }
+
+        Source(String hostUuid, String hostName, int appId, String installId, String title, String gameId,
+               boolean running, String coverPath, String coverVersion, Boolean installed, String appUuid,
+               boolean hdrSupported, String storeSource, String storeName, String storeId, boolean added,
+               Long lastPlayed, Integer playtimeMinutes, Boolean launchable, List<String> collections,
+               boolean hidden, String heroPath, String logoPath, String landscapePath, int hostOrder) {
             this.hostUuid = hostUuid;
             this.hostName = hostName;
             this.appId = appId;
@@ -165,6 +177,7 @@ public final class ConsoleSnapshot {
             this.heroPath = heroPath;
             this.logoPath = logoPath;
             this.landscapePath = landscapePath;
+            this.hostOrder = hostOrder;
         }
 
         /**
@@ -493,6 +506,7 @@ public final class ConsoleSnapshot {
                 int appId = c.optInt("app_id", 0);
                 boolean hdrSupported = isClassic && classicApps != null
                         && isClassicHdrSupported(classicApps.get(hostUid), rawId, appId);
+                int copyIndex = c.optInt("index", 0);
                 Source s = new Source(
                         hostUid,
                         c.optString("host_name", ""),
@@ -517,9 +531,10 @@ public final class ConsoleSnapshot {
                         hidden,
                         c.isNull("hero_path") ? null : c.optString("hero_path", null),
                         c.isNull("logo_path") ? null : c.optString("logo_path", null),
-                        c.isNull("landscape_path") ? null : c.optString("landscape_path", null));
+                        c.isNull("landscape_path") ? null : c.optString("landscape_path", null),
+                        copyIndex);
                 srcs.add(s);
-                sourceOrder.put(s, c.optInt("index", 0));
+                sourceOrder.put(s, copyIndex);
                 byHost.computeIfAbsent(hostUid, key -> new ArrayList<>()).add(s);
             }
             if (!srcs.isEmpty()) {

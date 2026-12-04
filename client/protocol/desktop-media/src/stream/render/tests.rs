@@ -149,3 +149,29 @@ fn a_packed_or_pyrowave_setup_gives_the_pictures_size() {
     assert_eq!(setup_size(&packed), (1920, 1080));
     assert_eq!(setup_size(&session::VideoSetup { logical_width: 0, logical_height: 0, chroma_packing: 0, width: 2560, height: 1440, ..packed }), (2560, 1440));
 }
+
+#[test]
+fn full_viewport_video_skips_redundant_clear_and_letterboxed_or_warped_keeps_it() {
+    use super::flip::skip_window_clear;
+
+    // Exact 4K fit covers the entire viewport -> skip 66 MB RGBA16F clear.
+    let full_4k = SDL_FRect { x: 0.0, y: 0.0, w: 3840.0, h: 2160.0 };
+    assert!(skip_window_clear(true, &full_4k, (3840, 2160), true, false));
+
+    // Fill scaling overhanging past viewport edges also covers every pixel.
+    let fill_crop = SDL_FRect { x: -320.0, y: 0.0, w: 4480.0, h: 2160.0 };
+    assert!(skip_window_clear(true, &fill_crop, (3840, 2160), true, false));
+
+    // Letterboxed or pillarboxed picture exposes border pixels -> must clear.
+    let letterboxed = SDL_FRect { x: 0.0, y: 140.0, w: 3840.0, h: 1880.0 };
+    assert!(!skip_window_clear(true, &letterboxed, (3840, 2160), true, false));
+    let pillarboxed = SDL_FRect { x: 240.0, y: 0.0, w: 3360.0, h: 2160.0 };
+    assert!(!skip_window_clear(true, &pillarboxed, (3840, 2160), true, false));
+
+    // Missing opaque video, active Frame Warp, forced resize/display flush, or invalid dimensions -> must clear.
+    assert!(!skip_window_clear(false, &full_4k, (3840, 2160), true, false));
+    assert!(!skip_window_clear(true, &full_4k, (3840, 2160), false, false));
+    assert!(!skip_window_clear(true, &full_4k, (3840, 2160), true, true));
+    assert!(!skip_window_clear(true, &full_4k, (0, 2160), true, false));
+    assert!(!skip_window_clear(true, &SDL_FRect { x: f32::NAN, ..full_4k }, (3840, 2160), true, false));
+}

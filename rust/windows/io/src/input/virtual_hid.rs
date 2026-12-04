@@ -471,7 +471,7 @@ static SAVED_MOUSE_KEYS: Mutex<Option<MOUSEKEYS>> = Mutex::new(None);
 /// Pure decision helper for whether Windows may be suppressing the OS cursor after a
 /// `SendInput` mouse move (`CURSOR_SUPPRESSED` or no physical/virtual mouse present).
 pub(super) const fn should_wake_suppressed_cursor(cursor_flags: u32, mouse_present: bool) -> bool {
-    cursor_flags == CURSOR_SUPPRESSED.0 || !mouse_present
+    (cursor_flags & CURSOR_SUPPRESSED.0) != 0 || !mouse_present
 }
 
 /// Whether `inputs` contains at least one mouse move (`MOUSEEVENTF_MOVE`).
@@ -543,6 +543,8 @@ fn enable_mouse_keys_fallback_in(
     }
     let prior = mk;
     mk.dwFlags |= MKF_MOUSEKEYSON | MKF_AVAILABLE;
+    mk.iMaxSpeed = mk.iMaxSpeed.max(10);
+    mk.iTimeToMaxSpeed = mk.iTimeToMaxSpeed.max(1000);
     if set_mouse_keys(&mut mk) {
         if guard.is_none() {
             *guard = Some(prior);
@@ -619,8 +621,7 @@ pub(super) fn wake_suppressed_cursor_if_needed() {
     }
     if MOUSE.ready() {
         let _ = MOUSE.with(|mouse| mouse.motion(0, 0));
-    }
-    if !mouse_present {
+    } else {
         enable_mouse_keys_fallback();
     }
 }
@@ -859,6 +860,10 @@ mod tests {
         assert!(!should_wake_suppressed_cursor(0, true));
         assert!(!should_wake_suppressed_cursor(CURSOR_SHOWING.0, true));
         assert!(should_wake_suppressed_cursor(CURSOR_SUPPRESSED.0, true));
+        assert!(should_wake_suppressed_cursor(
+            CURSOR_SHOWING.0 | CURSOR_SUPPRESSED.0,
+            true
+        ));
         assert!(should_wake_suppressed_cursor(CURSOR_SHOWING.0, false));
         assert!(should_wake_suppressed_cursor(CURSOR_SUPPRESSED.0, false));
 
@@ -981,5 +986,30 @@ mod tests {
             "Windows Mouse Keys must be restored OFF after concurrent stream exit"
         );
         assert!(saved.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn mouse_keys_fallback_populates_valid_nonzero_speed_fields() {
+        let saved = Mutex::new(None);
+        let users = AtomicUsize::new(1);
+        let mut applied = MOUSEKEYS::default();
+        enable_mouse_keys_fallback_in(
+            &saved,
+            &users,
+            |mk| {
+                mk.dwFlags = 0;
+                mk.iMaxSpeed = 0;
+                mk.iTimeToMaxSpeed = 0;
+                true
+            },
+            |mk| {
+                applied = *mk;
+                true
+            },
+        );
+        assert_ne!(applied.dwFlags & MKF_MOUSEKEYSON, 0);
+        assert_ne!(applied.dwFlags & MKF_AVAILABLE, 0);
+        assert!(applied.iMaxSpeed >= 10);
+        assert!(applied.iTimeToMaxSpeed >= 1000);
     }
 }

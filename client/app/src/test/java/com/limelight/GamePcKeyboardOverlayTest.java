@@ -418,4 +418,33 @@ public class GamePcKeyboardOverlayTest {
         assertEquals(2, connection.keys.size());
         assertEquals(0x8000 | keyboard.focus().focused().vk, connection.keys.get(0)[0]);
     }
+
+    /** Rubylight #145: re-showing the PC keyboard reads live opacity from SharedPreferences instead of stale startup prefConfig. */
+    @Test
+    public void reShowingPcKeyboardReadsLiveOpacityPreference() {
+        Game game = pcKeyboardGame(new RecordingConnection());
+        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
+                .putInt("seekbar_pc_keyboard_opacity", 90).commit();
+        game.prefConfig.pcKeyboardOpacity = 90;
+
+        ReflectionHelpers.callInstanceMethod(game.keyboardInput, "togglePcKeyboard");
+        PcKeyboardOverlay overlay = ReflectionHelpers.getField(game, "pcKeyboard");
+        com.limelight.ui.GlassPanelDrawable bg = (com.limelight.ui.GlassPanelDrawable) overlay.getBackground();
+        int alphaAt90 = android.graphics.Color.alpha(ReflectionHelpers.<Integer>callInstanceMethod(bg, "fillColor"));
+
+        // Close, change the saved setting (leaving stale startup prefConfig at 90), then re-open.
+        ReflectionHelpers.callInstanceMethod(game.keyboardInput, "togglePcKeyboard");
+        android.preference.PreferenceManager.getDefaultSharedPreferences(game).edit()
+                .putInt("seekbar_pc_keyboard_opacity", 40).commit();
+        game.prefConfig.pcKeyboardOpacity = 90;
+
+        ReflectionHelpers.callInstanceMethod(game.keyboardInput, "togglePcKeyboard");
+        assertEquals(40, game.prefConfig.pcKeyboardOpacity);
+        Object keys = ReflectionHelpers.getField(overlay, "keys");
+        float keyOpacity = ReflectionHelpers.callInstanceMethod(keys, "keyOpacity");
+        assertEquals(0.4f, keyOpacity, 0.001f);
+        int alphaAt40 = android.graphics.Color.alpha(ReflectionHelpers.<Integer>callInstanceMethod(bg, "fillColor"));
+        assertTrue("tray backdrop becomes noticeably more transparent at 40% (" + alphaAt40 + " < " + alphaAt90 + ")",
+                alphaAt40 < alphaAt90);
+    }
 }

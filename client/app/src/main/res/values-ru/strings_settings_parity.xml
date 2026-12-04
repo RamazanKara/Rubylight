@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>Захват</item>
         <item>Указатель рабочего стола</item>
+        <item>Автоматически</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>Главная</item>

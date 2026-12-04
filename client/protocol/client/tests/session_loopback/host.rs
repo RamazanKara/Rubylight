@@ -165,6 +165,8 @@ pub(crate) struct FakeHost {
     pub(crate) media: Arc<Mutex<MediaState>>,
     /// Raw payloads of `0x5547` transport feedback messages the control stream received.
     pub(crate) feedback_reports: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// Last RTSP ANNOUNCE SDP body received from the client.
+    pub(crate) announce_sdp: Arc<Mutex<Option<String>>>,
 }
 
 impl FakeHost {
@@ -248,6 +250,8 @@ fn start_host_options(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let rtsp_port = listener.local_addr().unwrap().port();
     let rtsp_media = media.clone();
+    let announce_sdp = Arc::new(Mutex::new(None));
+    let rtsp_announce = announce_sdp.clone();
     thread::spawn(move || {
         for socket in listener.incoming() {
             let mut socket = socket.unwrap();
@@ -315,13 +319,16 @@ fn start_host_options(
                         headers.push(("X-SS-Ping-Payload", "0123456789abcdef".into()));
                     }
                 }
-                "ANNOUNCE" if dolby_ss.is_some() => {
-                    let sdp = String::from_utf8_lossy(&request.body);
-                    let accepted = sdp
-                        .lines()
-                        .any(|line| line.trim_end() == "a=x-ss-audio-codec-accept:AC3");
-                    let codec = dolby_ss.filter(|_| accepted).unwrap_or("Opus");
-                    headers.push(("X-SS-Audio-Codec", codec.into()));
+                "ANNOUNCE" => {
+                    let sdp = String::from_utf8_lossy(&request.body).into_owned();
+                    *rtsp_announce.lock().unwrap() = Some(sdp.clone());
+                    if let Some(confirm) = dolby_ss {
+                        let accepted = sdp
+                            .lines()
+                            .any(|line| line.trim_end() == "a=x-ss-audio-codec-accept:AC3");
+                        let codec = if accepted { confirm } else { "Opus" };
+                        headers.push(("X-SS-Audio-Codec", codec.into()));
+                    }
                 }
                 _ => {}
             }
@@ -501,5 +508,6 @@ fn start_host_options(
         silent,
         media,
         feedback_reports,
+        announce_sdp,
     }
 }

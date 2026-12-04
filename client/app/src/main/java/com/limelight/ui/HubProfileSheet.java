@@ -102,7 +102,7 @@ public final class HubProfileSheet {
         }
 
         int bitrateKbps = stream.optInt("bitrate_kbps", 0);
-        if (bitrateKbps >= 500 && bitrateKbps <= StreamConfiguration.MAX_BITRATE_KBPS) {
+        if (bitrateKbps >= 500 && bitrateKbps <= StreamConfiguration.PYROWAVE_MAX_BITRATE_KBPS) {
             target.bitrate = bitrateKbps;
             applied = true;
         }

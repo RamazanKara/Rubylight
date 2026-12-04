@@ -280,6 +280,11 @@ pub(super) fn apply_input(
     let batch =
         crate::couch_menu::apply_batch(&mut p.couch, p.injector.as_mut(), &mut p.inputs, injecting);
     let injected = Instant::now();
+    // Automatic mouse mode: record injected mouse input with the post-injection timestamp so only
+    // a genuinely post-injection capture sample can prove the PC held the cursor against it.
+    if s.client_cursor.state_session() {
+        s.client_cursor.note_mouse_input(&p.inputs, injected);
+    }
     p.inject_max = p.inject_max.max(injected - injecting);
     if measured && let Some(received) = received {
         s.stats

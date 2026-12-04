@@ -295,7 +295,11 @@ fn a_pyrowave_stream_above_500_mbps_keeps_its_ceiling() {
     assert_eq!(lr.ceiling_kbps(), 1_200_000);
     assert_eq!(
         LinkRate::new(true, &pyrowave(3_000_000), 0, 20).ceiling_kbps(),
-        2_000_000
+        3_000_000
+    );
+    assert_eq!(
+        LinkRate::new(true, &pyrowave(9_000_000), 0, 20).ceiling_kbps(),
+        crate::rtsp::PYROWAVE_MAX_BITRATE_KBPS
     );
     assert_eq!(
         LinkRate::new(true, &stream(1_200_000), 0, 20).ceiling_kbps(),
@@ -303,7 +307,7 @@ fn a_pyrowave_stream_above_500_mbps_keeps_its_ceiling() {
     );
     assert_eq!(
         LinkRate::new(true, &stream(3_000_000), 0, 20).ceiling_kbps(),
-        2_000_000
+        crate::rtsp::MAX_BITRATE_KBPS
     );
     let mut rig = Rig::with(lr, 1_200_000);
     rig.clean(1_000);

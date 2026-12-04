@@ -161,6 +161,7 @@ final class MediaCodecFramePresenter {
         LimeLog.info("Output format changed");
         r.outputFormat = format;
         LimeLog.info("New output format: " + r.outputFormat);
+        MediaCodecHdrControl.checkOutputHdr10Plus(r, format);
         r.vulkanHelper.checkUpscalingOutputFormat();
         checkFullRangeOutputFormat();
         r.reconfigure.updateShownSize();

@@ -1,26 +1,32 @@
 //! Socket and thread priorities, as moonlight-common-c and Nightjar's `latency.c` set them.
 //!
-//! Three socket layers, all Linux and Android only (elsewhere they do nothing) except the
+//! Three socket layers, on Linux, Android and macOS (elsewhere they do nothing) except the
 //! control socket's marking, which Windows gets through qWAVE, and the thread priorities, which
-//! Windows gets through `SetThreadPriority` ([`thread_level`]):
+//! Windows gets through `SetThreadPriority` and macOS gets through `pthread_set_qos_class_self_np`
+//! ([`thread_level`]):
 //!
 //! - Socket QoS (`setSocketQos` in `PlatformSockets.c`) is always on: the audio and microphone
-//!   sockets get `SO_PRIORITY` 6 and the video socket 5, a local queue hint. They also get DSCP
+//!   sockets get `SO_PRIORITY` 6 (`NET_SERVICE_TYPE_VO` via `SO_NET_SERVICE_TYPE` on macOS) and
+//!   the video socket 5 (`NET_SERVICE_TYPE_VI` on macOS), a local queue hint. They also get DSCP
 //!   marking ([`media_tos`]): Expedited Forwarding for audio and microphone, AF41 for video. A
 //!   socket the OS refuses it stays unmarked.
 //! - The control socket is always marked the way ENet's `ENET_SOCKOPT_QOS` does: `SO_PRIORITY`
-//!   6 and DSCP Expedited Forwarding with ECT(1) (`IP_TOS` or `IPV6_TCLASS`); on Windows a
-//!   qWAVE control flow, DSCP 56 ([`ControlFlow`]). Routes that drop marked packets are
-//!   handled by [`should_drop_control_marking`].
-//! - "Prioritize stream traffic" (`AndroidNetworkPriority`) adds `SO_PRIORITY` 6 to the other
-//!   sockets of the stream (the RTSP connection) and raises the receive, audio decode and
-//!   control threads to nice -4.
+//!   6 (`NET_SERVICE_TYPE_VO` on macOS) and DSCP Expedited Forwarding with ECT(1) (`IP_TOS` or
+//!   `IPV6_TCLASS`); on Windows a qWAVE control flow, DSCP 56 ([`ControlFlow`]). Routes that drop
+//!   marked packets are handled by [`should_drop_control_marking`].
+//! - "Prioritize stream traffic" (`AndroidNetworkPriority`) adds `SO_PRIORITY` 6
+//!   (`NET_SERVICE_TYPE_VO` on macOS) to the other sockets of the stream (the RTSP connection)
+//!   and raises the receive, audio decode and control threads to nice -4 (Windows:
+//!   `THREAD_PRIORITY_ABOVE_NORMAL`; macOS: `QOS_CLASS_USER_INTERACTIVE`).
 //! - The queued video decode thread is always raised to nice -8 (`THREAD_PRIORITY_URGENT_DISPLAY`),
 //!   or -4 when that is refused, as the PyroWave submission thread is. With direct submission
 //!   the receive thread runs the decoder, so it gets that level instead of -4 when "prioritize
 //!   stream traffic" is on.
 //! - Windows raises the same threads with "prioritize stream traffic" on: the decoding thread
 //!   to `THREAD_PRIORITY_HIGHEST`, the others to `THREAD_PRIORITY_ABOVE_NORMAL`.
+//! - macOS raises both [`ThreadLevel::Stream`] and [`ThreadLevel::Decode`] threads to
+//!   `QOS_CLASS_USER_INTERACTIVE` via `pthread_set_qos_class_self_np` so stream and audio threads
+//!   stay on performance cores and out of efficiency-core throttling.
 //! - A Linux process that may not lower its nice value (Flatpak, an unprivileged desktop) asks
 //!   the desktop portal and then RealtimeKit over D-Bus instead ([`raise_current_thread`]).
 //! - The decode priority switch ([`decode_priority_switch`]) turns the direct submission level
@@ -55,6 +61,24 @@ pub const AUDIO_TOS: i32 = 46 << 2;
 pub const VIDEO_TOS: i32 = 34 << 2;
 /// Connect attempts lost in a row before the control socket's marking is taken off.
 pub const CONTROL_MARKING_LOST_LIMIT: u32 = 3;
+/// macOS `SO_NET_SERVICE_TYPE` (`<sys/socket.h>`).
+pub const MACOS_SO_NET_SERVICE_TYPE: i32 = 0x1116;
+/// macOS `NET_SERVICE_TYPE_BE` (best effort).
+pub const MACOS_NET_SERVICE_TYPE_BE: i32 = 0;
+/// macOS `NET_SERVICE_TYPE_VI` (interactive video).
+pub const MACOS_NET_SERVICE_TYPE_VI: i32 = 3;
+/// macOS `NET_SERVICE_TYPE_VO` (interactive voice: audio, microphone and control).
+pub const MACOS_NET_SERVICE_TYPE_VO: i32 = 4;
+
+/// Maps a [`socket_priority`] / [`mark_control_socket`] priority value to macOS
+/// `SO_NET_SERVICE_TYPE`.
+pub fn macos_net_service_type(priority: i32) -> i32 {
+    match priority {
+        AUDIO_PRIORITY => MACOS_NET_SERVICE_TYPE_VO,
+        VIDEO_PRIORITY => MACOS_NET_SERVICE_TYPE_VI,
+        _ => MACOS_NET_SERVICE_TYPE_BE,
+    }
+}
 
 /// `SOCK_QOS_TYPE_*`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +179,34 @@ impl<S: std::os::fd::AsRawFd> PriorityTarget for S {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "macos")]
+impl<S: std::os::fd::AsRawFd> PriorityTarget for S {
+    fn set_priority(&self, value: i32) -> io::Result<()> {
+        set_int_option(
+            self.as_raw_fd(),
+            libc::SOL_SOCKET,
+            MACOS_SO_NET_SERVICE_TYPE,
+            macos_net_service_type(value),
+        )
+    }
+
+    fn set_tos(&self, ipv6: bool, value: i32) -> io::Result<()> {
+        if ipv6 {
+            let result = set_int_option(
+                self.as_raw_fd(),
+                libc::IPPROTO_IPV6,
+                libc::IPV6_TCLASS,
+                value,
+            );
+            let _ = set_int_option(self.as_raw_fd(), libc::IPPROTO_IP, libc::IP_TOS, value);
+            result
+        } else {
+            set_int_option(self.as_raw_fd(), libc::IPPROTO_IP, libc::IP_TOS, value)
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 fn set_int_option(
     fd: std::os::fd::RawFd,
     level: libc::c_int,
@@ -178,7 +229,7 @@ fn set_int_option(
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
 impl<S> PriorityTarget for S {
     fn set_priority(&self, _value: i32) -> io::Result<()> {
         Ok(())
@@ -242,6 +293,13 @@ pub const DECODE_PRIORITY_PROPERTY: &str = "debug.nightjar.decode_priority";
 pub const WINDOWS_STREAM_PRIORITY: i32 = 1;
 /// `THREAD_PRIORITY_HIGHEST`: the Windows level of [`ThreadLevel::Decode`].
 pub const WINDOWS_DECODE_PRIORITY: i32 = 2;
+/// `QOS_CLASS_USER_INTERACTIVE` (`<sys/qos.h>`): keeps macOS stream and audio threads on
+/// performance cores and out of efficiency-core / App Nap throttling.
+pub const MACOS_QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+/// Relative priority within [`MACOS_QOS_CLASS_USER_INTERACTIVE`] for [`ThreadLevel::Stream`].
+pub const MACOS_STREAM_RELATIVE_PRIORITY: i32 = -2;
+/// Relative priority within [`MACOS_QOS_CLASS_USER_INTERACTIVE`] for [`ThreadLevel::Decode`].
+pub const MACOS_DECODE_RELATIVE_PRIORITY: i32 = 0;
 
 /// A session thread, as far as its priority goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,10 +403,27 @@ pub fn windows_thread_priority(level: ThreadLevel) -> Option<i32> {
     }
 }
 
+/// The `(qos_class, relative_priority)` pair for macOS `pthread_set_qos_class_self_np`, or `None`
+/// to leave the thread alone.
+pub fn macos_thread_qos(level: ThreadLevel) -> Option<(u32, i32)> {
+    match level {
+        ThreadLevel::Normal => None,
+        ThreadLevel::Stream => Some((
+            MACOS_QOS_CLASS_USER_INTERACTIVE,
+            MACOS_STREAM_RELATIVE_PRIORITY,
+        )),
+        ThreadLevel::Decode => Some((
+            MACOS_QOS_CLASS_USER_INTERACTIVE,
+            MACOS_DECODE_RELATIVE_PRIORITY,
+        )),
+    }
+}
+
 /// What raised a thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RaisedBy {
-    /// `setpriority` on Linux and Android, `SetThreadPriority` on Windows.
+    /// `setpriority` on Linux and Android, `SetThreadPriority` on Windows,
+    /// `pthread_set_qos_class_self_np` on macOS.
     Os,
     /// xdg-desktop-portal's `org.freedesktop.portal.Realtime` on the session bus, which works
     /// inside Flatpak.
@@ -361,6 +436,7 @@ impl std::fmt::Display for RaisedBy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             RaisedBy::Os if cfg!(windows) => "SetThreadPriority",
+            RaisedBy::Os if cfg!(target_os = "macos") => "pthread_set_qos_class_self_np",
             RaisedBy::Os => "setpriority",
             RaisedBy::Portal => "the desktop portal",
             RaisedBy::RealtimeKit => "RealtimeKit",
@@ -368,7 +444,8 @@ impl std::fmt::Display for RaisedBy {
     }
 }
 
-/// A raised thread: by what, and to which nice value (Windows: thread priority).
+/// A raised thread: by what, and to which nice value (Windows: thread priority; macOS: QoS
+/// relative priority within `QOS_CLASS_USER_INTERACTIVE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Raised {
     pub by: RaisedBy,
@@ -377,7 +454,13 @@ pub struct Raised {
 
 impl std::fmt::Display for Raised {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let kind = if cfg!(windows) { "priority" } else { "nice" };
+        let kind = if cfg!(windows) {
+            "priority"
+        } else if cfg!(target_os = "macos") && self.by == RaisedBy::Os {
+            "QoS relative priority"
+        } else {
+            "nice"
+        };
         write!(f, "{kind} {} by {}", self.value, self.by)
     }
 }
@@ -387,7 +470,8 @@ impl std::fmt::Display for Raised {
 /// lower its nice value (a Flatpak, any unprivileged desktop) asks the desktop portal and then
 /// RealtimeKit instead ([`raise_nice_with`]). On Windows a relative `SetThreadPriority`, which
 /// needs no undoing when the thread ends (MMCSS would, and it throttles the other network traffic
-/// while a task is registered). Called once per thread, as it starts.
+/// while a task is registered). On macOS `pthread_set_qos_class_self_np` moves the thread into
+/// `QOS_CLASS_USER_INTERACTIVE`. Called once per thread, as it starts.
 pub fn raise_current_thread(level: ThreadLevel) -> io::Result<Option<Raised>> {
     #[cfg(windows)]
     let result = match windows_thread_priority(level) {
@@ -399,7 +483,19 @@ pub fn raise_current_thread(level: ThreadLevel) -> io::Result<Option<Raised>> {
             })
         }),
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let result = match macos_thread_qos(level) {
+        None => Ok(None),
+        Some((qos_class, relative_priority)) => {
+            macos_thread::set_current(qos_class, relative_priority).map(|()| {
+                Some(Raised {
+                    by: RaisedBy::Os,
+                    value: relative_priority,
+                })
+            })
+        }
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
     let result = {
         let (nice, fallback) = match level {
             ThreadLevel::Normal => return Ok(None),
@@ -451,7 +547,7 @@ const SERVICE_BUDGET: Duration = Duration::from_millis(500);
 /// Tries `set_nice(nice)`, then `set_nice(fallback)`, then, only when the kernel refused for lack
 /// of privilege (EPERM, EACCES), `ask(nice)` ([`ask_services`] behind a [`Broker`] on Linux).
 /// The error lists every reason.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn raise_nice_with(
     nice: i32,
     fallback: Option<i32>,
@@ -619,7 +715,12 @@ fn current_thread_id() -> u64 {
     unsafe { libc::syscall(libc::SYS_gettid) as u64 }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    windows,
+    target_os = "macos"
+)))]
 fn current_thread_id() -> u64 {
     0
 }
@@ -658,6 +759,53 @@ mod windows_thread {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod macos_thread {
+    use std::io;
+
+    unsafe extern "C" {
+        fn pthread_set_qos_class_self_np(
+            qos_class: libc::c_uint,
+            relative_priority: libc::c_int,
+        ) -> libc::c_int;
+        #[cfg(test)]
+        fn pthread_get_qos_class_np(
+            pthread: libc::pthread_t,
+            qos_class: *mut libc::c_uint,
+            relative_priority: *mut libc::c_int,
+        ) -> libc::c_int;
+    }
+
+    pub(super) fn set_current(qos_class: u32, relative_priority: i32) -> io::Result<()> {
+        // SAFETY: sets QoS class on the calling thread only; no pointers are passed.
+        let result = unsafe { pthread_set_qos_class_self_np(qos_class, relative_priority) };
+        if result == 0 {
+            Ok(())
+        } else if result > 0 {
+            Err(io::Error::from_raw_os_error(result))
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn current() -> io::Result<(u32, i32)> {
+        let mut qos_class: libc::c_uint = 0;
+        let mut relative_priority: libc::c_int = 0;
+        // SAFETY: `pthread_self()` is always valid and both out-pointers are valid stack locals.
+        let result = unsafe {
+            pthread_get_qos_class_np(libc::pthread_self(), &mut qos_class, &mut relative_priority)
+        };
+        if result == 0 {
+            Ok((qos_class, relative_priority))
+        } else if result > 0 {
+            Err(io::Error::from_raw_os_error(result))
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn set_thread_nice(nice: i32) -> io::Result<()> {
     let result = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) };
@@ -668,7 +816,12 @@ fn set_thread_nice(nice: i32) -> io::Result<()> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    windows,
+    target_os = "macos"
+)))]
 fn set_thread_nice(_nice: i32) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

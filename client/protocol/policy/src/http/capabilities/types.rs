@@ -41,6 +41,9 @@ pub enum Feature {
     HostTiming,
     WebUi,
     CursorShape,
+    /// Automatic mouse mode (`CursorShapeVersion` 3): the host reports its cursor's state, so the
+    /// client switches between captured and desktop-pointer input on its own.
+    AutomaticMouse,
     /// Frame Warp (0x5543 to 0x5546 and 0x5549, `FrameWarpProtocol` 2): the host learns each
     /// game's camera response and tags frames, so the client can shift pictures by input still in
     /// flight. A host that lists only the older `FrameWarpVersion` runs a Frame Warp this client no
@@ -146,7 +149,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    pub const ALL: [Feature; 61] = [
+    pub const ALL: [Feature; 62] = [
         Feature::Permissions,
         Feature::OtpPairing,
         Feature::Clipboard,
@@ -172,6 +175,7 @@ impl Feature {
         Feature::HostTiming,
         Feature::WebUi,
         Feature::CursorShape,
+        Feature::AutomaticMouse,
         Feature::FrameWarp,
         Feature::NativeApi,
         Feature::Sleep,

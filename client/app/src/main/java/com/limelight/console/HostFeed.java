@@ -177,8 +177,10 @@ public final class HostFeed {
 
     void update(ComputerDetails details) {
         if (waitsForFirstAnswer(details) && !doneWaiting) {
-            boolean added = unanswered.put(details.uuid, details) == null;
-            if (hosts.remove(details.uuid) != null || added) {
+            unanswered.put(details.uuid, details);
+            ComputerDetails shown = asPaired(details);
+            if (shown != null) {
+                hosts.put(details.uuid, shown);
                 listener.onHostsChanged();
             }
             return;

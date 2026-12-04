@@ -22,6 +22,11 @@ pub const SERVERINFO_FIELD: &str = "MaxVideoPacket";
 pub const DESCRIBE_ATTRIBUTE: &str = "x-rl-max-packet-size";
 /// ANNOUNCE attribute: Moonlight's video packet size, which a client may raise to the offer.
 pub const ANNOUNCE_ATTRIBUTE: &str = "x-nv-video[0].packetSize";
+/// ANNOUNCE attribute: usable OS UDP video receive buffer granted to the client, in KiB.
+/// Additive and backward-compatible: older or third-party hosts ignore it, while Rubylight
+/// uses small values (e.g. 256 KiB on constrained Android TV kernels) to cap keyframe bursts
+/// and packet pacing without adding latency to healthy large-buffer clients.
+pub const RECV_BUF_KIB_ATTRIBUTE: &str = "x-rl-video[0].recvBufKiB";
 
 /// The largest video packet a path whose interface MTU is `mtu` bytes offers, or 0 unless that is
 /// above 1500 bytes. A 1500-byte path (Wi-Fi, a tunnel, a failed lookup's fallback) offers nothing:

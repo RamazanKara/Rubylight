@@ -68,6 +68,11 @@ fn a_pyrowave_stream_at_the_automatic_bitrate_starts_at_pyrowaves_default() {
     assert_eq!(start_bitrate(&chosen(1_500_000), 3840, 2160, 60, true, 1000), 1_500_000);
     assert_eq!(start_bitrate(&chosen(20_000), 1920, 1080, 60, true, 0), 20_000);
     assert_eq!(start_bitrate(&chosen(20_000), 1920, 1080, 60, false, 0), 20_000);
+    // PyroWave accepts up to 8 Gbps; switching to a standard hardware codec clamps back to 2 Gbps.
+    assert_eq!(start_bitrate(&chosen(2_831_156), 2560, 1440, 240, true, 10_000), 2_831_156);
+    assert_eq!(start_bitrate(&chosen(8_000_000), 3840, 2160, 240, true, 10_000), 8_000_000);
+    assert_eq!(start_bitrate(&chosen(9_500_000), 3840, 2160, 240, true, 10_000), 8_000_000);
+    assert_eq!(start_bitrate(&chosen(5_000_000), 3840, 2160, 120, false, 10_000), 2_000_000);
 }
 
 // A default over gigabit broke a first PyroWave stream on ordinary Ethernet and Wi-Fi: the
@@ -135,8 +140,8 @@ fn a_pyrowave_link_notice_names_the_mode_the_rate_and_the_link() {
 }
 
 // The low-bitrate notice follows the bitrate actually sent, after this client's cap and the
-// host's, not the setting: a 100 Mbps limit at 1080p60 and the automatic 4K240 default (held at
-// the 2 Gbps runtime maximum) both land below the mode's level.
+// host's, not the setting: a 100 Mbps limit at 1080p60 and an 8K240 default (held at the
+// 8 Gbps PyroWave runtime maximum) both land below the mode's level, while 4K240 now fits.
 #[test]
 fn the_pyrowave_minimum_notice_follows_the_bitrate_actually_sent() {
     let automatic = Settings::default();
@@ -145,8 +150,11 @@ fn the_pyrowave_minimum_notice_follows_the_bitrate_actually_sent() {
     let notice = pyrowave_minimum_notice(capped, 1920, 1080, 60).expect("100 Mbps is below 187");
     assert!(notice.contains("187 Mbps or more at 1920x1080, 60 fps"), "{notice}");
     let automatic_4k = start_bitrate(&Settings::default(), 3840, 2160, 240, true, 0);
-    assert_eq!(automatic_4k, 2_000_000);
-    assert!(pyrowave_minimum_notice(automatic_4k, 3840, 2160, 240).is_some());
+    assert_eq!(automatic_4k, 2_985_984);
+    assert_eq!(pyrowave_minimum_notice(automatic_4k, 3840, 2160, 240), None);
+    let automatic_8k = start_bitrate(&Settings::default(), 7680, 4320, 240, true, 0);
+    assert_eq!(automatic_8k, nightjar_policy::pyrowave::MAX_RUNTIME_KBPS);
+    assert!(pyrowave_minimum_notice(automatic_8k, 7680, 4320, 240).is_some());
     // At the level itself there is nothing to warn about, whatever the setting says.
     assert_eq!(pyrowave_minimum_notice(186_624, 1920, 1080, 60), None);
 }

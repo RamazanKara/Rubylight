@@ -150,6 +150,7 @@ float3 method_b(float3 rgb) {
     return pow(max(sdr, 0), 1.0 / 2.4);
 }
 float pointer_white_scale() {
+    if (sdrDesktop != 0) return 1.0;
     uint nits = pointerMode >> 16;
     return nits != 0 ? (float(nits) / 80.0) : sdrWhiteScale;
 }
@@ -198,8 +199,12 @@ float3 load(int2 p) {
     // Rec.709 values until gamut mapping; clipping to sRGB here would lose
     // wide-gamut colors that are still inside BT.2020. A tone-mapped stream
     // keeps scRGB here and converts after resizing (`sample_source`).
+    // On an SDR desktop (`sdrDesktop != 0`, e.g. Win11 ACM / 10-bit SDR FP16),
+    // DWM already places SDR white at 1.0 scRGB regardless of Windows' HDR
+    // SDR-content brightness slider or the 100-nit fallback, so dividing by
+    // `sdrWhiteScale` would darken the image.
     if (hdr == 0 && pixel == 1 && !tone_mapped()) {
-        rgb /= sdrWhiteScale;
+        if (sdrDesktop == 0) rgb /= sdrWhiteScale;
         if (colorMatrix != 2) rgb = gamma(saturate(rgb));
     }
     return rgb;

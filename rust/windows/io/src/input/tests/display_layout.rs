@@ -173,6 +173,134 @@ fn the_cursor_maps_onto_the_stream_bars_included() {
     assert_eq!(cursor_in_stream(POINT { x: 2560, y: 0 }, empty, None), None);
 }
 
+/// `GetClipCursor` gives the whole virtual screen for a cursor no one confines; anything
+/// smaller is a clip, as `window_placement::release_clip` reads it.
+#[test]
+fn a_clip_is_anything_smaller_than_the_virtual_screen() {
+    // A 2560x1440 primary and a 1920x1080 display left of it.
+    let screen = RECT {
+        left: -1920,
+        top: 0,
+        right: 2560,
+        bottom: 1440,
+    };
+    assert!(!confines(screen, screen));
+    // Windows may report a little more than the screen.
+    assert!(!confines(
+        RECT {
+            left: -1921,
+            top: -1,
+            right: 2561,
+            bottom: 1441,
+        },
+        screen
+    ));
+    // A game confined to the primary display, an RTS window, a 1x1 lock.
+    for clip in [
+        RECT {
+            left: 0,
+            top: 0,
+            right: 2560,
+            bottom: 1440,
+        },
+        RECT {
+            left: 100,
+            top: 100,
+            right: 900,
+            bottom: 700,
+        },
+        RECT {
+            left: 1280,
+            top: 720,
+            right: 1281,
+            bottom: 721,
+        },
+    ] {
+        assert!(confines(clip, screen), "{clip:?}");
+    }
+}
+
+/// Windows' cursor is read without changing anything: none before the display is known, and
+/// then fractions of the stream (a position only on the display, a clip only while confined).
+#[test]
+fn windows_cursor_is_read_onto_the_stream() {
+    let Some((mut injector, _)) = on_first_display() else {
+        return;
+    };
+    injector.lookup = None;
+    assert_eq!(injector.os_cursor(), None, "no display yet");
+    injector.resolve_rect();
+    if injector.display().is_none() {
+        return;
+    }
+    injector.set_stream_size(1280, 720);
+    // A machine without an interactive desktop refuses the read.
+    let Some(reading) = injector.os_cursor() else {
+        return;
+    };
+    let on_stream = |(x, y): (f64, f64)| (0. ..=1.).contains(&x) && (0. ..=1.).contains(&y);
+    assert!(reading.position.is_none_or(on_stream), "{reading:?}");
+    if let Some([top_left, bottom_right]) = reading.clip {
+        assert!(on_stream(top_left), "{reading:?}");
+        assert!(on_stream(bottom_right), "{reading:?}");
+        assert!(top_left.0 <= bottom_right.0 && top_left.1 <= bottom_right.1);
+    }
+    // The virtual screen is read once and kept: a kept one larger than every display makes
+    // the unconfined cursor's clip (the real virtual screen) read as a clip.
+    assert!(injector.virtual_screen.is_some());
+    if reading.clip.is_none() {
+        injector.virtual_screen = Some(RECT {
+            left: -100_000,
+            top: -100_000,
+            right: 100_000,
+            bottom: 100_000,
+        });
+        let Some(kept) = injector.os_cursor() else {
+            return;
+        };
+        assert!(kept.clip.is_some(), "{kept:?}");
+        // Forgotten with the display's rectangle, it is read again.
+        injector.virtual_screen = None;
+        let Some(again) = injector.os_cursor() else {
+            return;
+        };
+        assert_eq!(again.clip, None, "{again:?}");
+    }
+}
+
+/// What one `os_cursor` costs the control thread on this PC, in a release build:
+/// `cargo test --release -p butterpollo-win-io --lib -- --ignored --nocapture os_cursor_cost`.
+#[test]
+#[ignore = "reads this PC's cursor; timing"]
+fn os_cursor_cost() {
+    const READS: usize = 10_000;
+    let (mut injector, name) = on_first_display().expect("a display");
+    injector.set_stream_size(1920, 1080);
+    injector.display().expect("the display's rectangle");
+    injector.os_cursor().expect("Windows' cursor");
+    let mut read = 0;
+    let all = std::time::Instant::now();
+    let mut took: Vec<std::time::Duration> = (0..READS)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            read += usize::from(std::hint::black_box(injector.os_cursor()).is_some());
+            start.elapsed()
+        })
+        .collect();
+    let all = all.elapsed();
+    assert_eq!(read, READS, "every read succeeds");
+    took.sort_unstable();
+    let micros = |d: std::time::Duration| d.as_secs_f64() * 1e6;
+    println!(
+        "os_cursor on {name}, {READS} reads: average {:.2} us (whole loop), min {:.2} us, median {:.2} us, p99 {:.2} us, max {:.2} us",
+        micros(all) / READS as f64,
+        micros(took[0]),
+        micros(took[READS / 2]),
+        micros(took[READS * 99 / 100]),
+        micros(took[READS - 1]),
+    );
+}
+
 #[test]
 fn a_capped_stream_maps_absolute_input_onto_the_whole_display() {
     let at = |stream: (u32, u32)| {

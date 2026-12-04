@@ -322,13 +322,17 @@ impl Streaming {
             None => Wait::For(Duration::from_millis(if self.controller_mouse_active || self.guide_waiting || self.audio_status.0.iter().any(|flags| *flags != 0) { 20 } else if self.overlay_visible { 250 } else { 500 })),
         };
         // A hide from the PC waiting out its delay, a held shortcut's release, the launch
-        // curtain's quiet watch and an idle overlay fallback wake the loop when due.
+        // curtain's quiet watch, an idle overlay fallback and the end of automatic mouse mode's
+        // recentring window wake the loop when due.
         let now = Instant::now();
         let overlay_wake = self
             .overlay_redraw_at
             .filter(|_| self.overlay_visible)
             .map(|due| due.saturating_duration_since(now));
-        let wake = [self.cursor.hide_in(now), self.shortcut_release_in(now), self.curtain_wake_in(now), overlay_wake].into_iter().flatten().min();
+        let wake = [self.cursor.hide_in(now), self.shortcut_release_in(now), self.curtain_wake_in(now), overlay_wake, self.mouse_update_in()]
+            .into_iter()
+            .flatten()
+            .min();
         match (wait, wake) {
             (Wait::For(wait), Some(wake)) => Wait::For(wait.min(wake)),
             (wait, _) => wait,

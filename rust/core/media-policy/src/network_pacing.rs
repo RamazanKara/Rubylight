@@ -103,6 +103,70 @@ pub fn rate_bps_following_client(
     }
 }
 
+/// Granted client UDP receive buffers at or above this size (2 MiB) are large
+/// enough for normal burst pacing and receive zero throttling or added latency.
+pub const SMALL_RECV_BUF_THRESHOLD_KIB: u32 = 2048;
+
+/// Receive-thread scheduling window over which a constrained client socket
+/// buffer (`< SMALL_RECV_BUF_THRESHOLD_KIB`) must absorb a paced burst without
+/// overflowing (at 75% buffer fill). At 2048 KiB this meets the 800 Mbps wired
+/// ceiling smoothly (`2048 KiB * 0.75 * 8 / 16 ms = 786 Mbps`); at 256 KiB
+/// (typical constrained Android TV `SO_RCVBUF`, nightjar#268) it shapes bursts
+/// to ~98 Mbps so 500 KB keyframes cannot overflow the 256 KiB kernel buffer.
+pub const RECV_BUF_DRAIN_WINDOW: Duration = Duration::from_millis(16);
+
+/// Maximum burst-pacing rate in bps for a client that reported a small granted
+/// UDP receive buffer (`x-rl-video[0].recvBufKiB`), or `None` when unknown (`0`)
+/// or healthy (`>= SMALL_RECV_BUF_THRESHOLD_KIB`). Never drops below the
+/// stream's own steady-state wire demand (with 12.5% headroom / 1.1x encoder
+/// bitrate floor) so ordinary P-frames never queue on the host.
+pub fn recv_buf_pace_cap_bps(recv_buf_kib: u32, stream_kbps: u32, needed_bps: u64) -> Option<u64> {
+    if recv_buf_kib == 0 || recv_buf_kib >= SMALL_RECV_BUF_THRESHOLD_KIB {
+        return None;
+    }
+    let buf_bytes = u64::from(recv_buf_kib).saturating_mul(1024);
+    let window_ms = RECV_BUF_DRAIN_WINDOW.as_millis().max(1) as u64;
+    // 75% of buf_bytes in bits per second over RECV_BUF_DRAIN_WINDOW:
+    // buf_bytes * 8 * (3 / 4) * 1000 / window_ms = buf_bytes * 6000 / window_ms.
+    let budget_bps = buf_bytes.saturating_mul(6_000) / window_ms;
+    let floor_bps = needed_bps
+        .saturating_add(needed_bps / 8)
+        .max(u64::from(stream_kbps).saturating_mul(1100))
+        .max(1_000_000);
+    Some(budget_bps.max(floor_bps))
+}
+
+/// Applies [`recv_buf_pace_cap_bps`] to `pace_bps` unless the user set an
+/// explicit `configured_kbps` manual pacing override. Healthy large-buffer
+/// clients (`recv_buf_kib == 0 || >= 2048`) are returned completely untouched.
+pub fn apply_recv_buf_pace_cap(
+    pace_bps: u64,
+    configured_kbps: i64,
+    recv_buf_kib: u32,
+    stream_kbps: u32,
+    needed_bps: u64,
+) -> u64 {
+    if configured_kbps > 0 {
+        return pace_bps;
+    }
+    match recv_buf_pace_cap_bps(recv_buf_kib, stream_kbps, needed_bps) {
+        Some(cap) => pace_bps.min(cap).max(1),
+        None => pace_bps,
+    }
+}
+
+/// Caps a single segmented UDP send batch to at most 1/8 of a constrained
+/// client's granted `SO_RCVBUF` so one burst cannot consume a large share of
+/// the kernel receive queue instantaneously. Leaves healthy large-buffer and
+/// unknown clients completely untouched.
+pub fn recv_buf_batch_cap(recv_buf_kib: u32, maximum: usize) -> usize {
+    if recv_buf_kib == 0 || recv_buf_kib >= SMALL_RECV_BUF_THRESHOLD_KIB {
+        return maximum;
+    }
+    let limit = (recv_buf_kib as usize).saturating_mul(1024) / 8;
+    maximum.min(limit.max(1024))
+}
+
 /// Multiple of stream encoder bitrate used as the burst-pacing ceiling when a
 /// wireless client reports no link speed (`client_link_mbps == 0`), keeping
 /// clean Wi-Fi sessions from ratcheting up to wired port speeds.

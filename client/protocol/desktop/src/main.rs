@@ -215,6 +215,8 @@ struct App {
     launcher_window_mode: WindowMode,
     /// The window changed since the last launcher frame: it needs one, whatever egui paints.
     window_changed: bool,
+    /// `launcher.hdr_display` was refreshed for the current visit to `Screen::Settings`.
+    hdr_probed_for_settings: bool,
     /// A save failed this run and the player was told: the one notice a run gives for it.
     save_failed_told: bool,
 }
@@ -442,8 +444,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
     gui.set_refresh(display.refresh_hz);
     shortcuts::set_hotkeys(store.hotkeys());
     let mut launcher = Launcher::new(settings.clone(), profiles, store.shortcuts(), display);
-    launcher.hdr_display = sdl::any_display_hdr();
-    launcher.hdr_display_probe = Some(sdl::any_display_hdr);
+    launcher.hdr_display = sdl::display_hdr_capable(window, renderer);
     launcher.profiles.screen = screen_of(window);
     // SAFETY: a live window.
     launcher.fullscreen_modes = fullscreen_modes(unsafe { SDL_GetDisplayForWindow(window) });
@@ -680,6 +681,7 @@ fn run(launch: Option<cli::Launch>, started: open_play::Started, link: Option<St
         title_bar: *theme::NIGHT,
         launcher_window_mode: launcher_mode,
         window_changed: true,
+        hdr_probed_for_settings: false,
         save_failed_told,
     };
     match identity {

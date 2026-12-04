@@ -36,18 +36,30 @@ pub(super) fn draw_controls_sections(
         &mut open_controllers,
     );
     rows.section(ui, en("Mouse & keyboard"));
-    setting_row(ui, s, rows, &["mouse_mode"], "Mouse mode", "Captured locks the cursor for 3D camera look in games. Desktop pointer moves freely like a normal desktop cursor.", |ui, s| {
-        Combo::from_id_salt("mouse")
-            .selected_text(mouse_name(s.mouse_mode))
+    let tv = rows.tv;
+    setting_row(ui, s, rows, &["mouse_mode"], "Mouse mode", "Automatic captures the mouse when a game takes it and gives you a desktop pointer drawn by this device when the PC shows its pointer; on PCs that can’t report their pointer it stays Captured. Pick Captured or Desktop pointer to keep one mode for every game.", |ui, s| {
+        // On a TV (webOS), Automatic falls back to Captured at runtime: show Captured or Desktop pointer only.
+        let current = super::tv::effective_tv_mouse_mode(tv, s.mouse_mode);
+        let mut choice = current;
+        let response = Combo::from_id_salt("mouse")
+            .selected_text(mouse_name(current))
             .show_ui(ui, |ui| {
-                for mode in [MouseMode::Capture, MouseMode::Absolute] {
-                    ui.selectable_value(&mut s.mouse_mode, mode, mouse_name(mode));
+                for mode in [MouseMode::Automatic, MouseMode::Capture, MouseMode::Absolute] {
+                    if tv && mode == MouseMode::Automatic {
+                        continue;
+                    }
+                    ui.selectable_value(&mut choice, mode, mouse_name(mode));
                 }
             })
-            .response
+            .response;
+        if choice != current {
+            s.mouse_mode = choice;
+        }
+        response
     });
     rows.group(en("Touch & mouse"));
-    if s.mouse_mode != MouseMode::Capture {
+    // Automatic moves the PC's pointer as Captured does while a game holds it.
+    if s.mouse_mode == MouseMode::Absolute {
         unused_with(rows, mouse_name(s.mouse_mode));
     }
     setting_row(ui, s, rows, &["mouse_speed"], "Mouse speed", "Mouse sensitivity when using Captured mouse mode.", |ui, s| slider(ui, &mut s.mouse_speed, 25..=400, 5.0, percent, |rail| rail, |field| field.suffix("%")));
@@ -81,11 +93,20 @@ pub(super) fn draw_controls_sections(
             shortcuts
         });
     }
+    if rows.tv {
+        rows.note(super::tv::system_keys_note().to_owned(), *ON_SURFACE_VARIANT);
+    }
+    let tv = rows.tv;
     setting_row(ui, s, rows, &["capture_system_keys", "system_keys_fullscreen_only"], "Send system keys", "Send system shortcuts like Alt+Tab and Windows key to the PC instead of this device. In full screen only captures them when full screen.", |ui, s| {
-        let current = SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only);
+        let saved = SystemKeys::from_saved(s.capture_system_keys, s.system_keys_fullscreen_only);
+        // A TV app is always full screen: treat a synced FullScreen choice as Always.
+        let current = if tv && saved == SystemKeys::FullScreen { SystemKeys::Always } else { saved };
         let mut choice = current;
         let response = Combo::from_id_salt("system-keys").selected_text(tr(system_keys_name(current))).show_ui(ui, |ui| {
             for each in SystemKeys::ALL {
+                if tv && each == SystemKeys::FullScreen {
+                    continue;
+                }
                 ui.selectable_value(&mut choice, each, tr(system_keys_name(each)));
             }
         }).response;
@@ -204,6 +225,10 @@ pub(super) fn draw_controls_sections(
                 ui.selectable_value(&mut s.overlay_position, corner, tr(corner.label()));
             }
         }).response
+    });
+    rows.unused(s.overlay, || trf("Not used without {}", &[&tr("Performance overlay")]));
+    setting_row(ui, s, rows, &["overlay_opacity"], "Overlay opacity", "Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. 100% keeps the usual look.", |ui, s| {
+        slider(ui, &mut s.overlay_opacity, nightjar_policy::overlay::OPACITY, 5.0, percent, |rail| rail.step_by(5.0), |field| field.suffix("%"))
     });
     rows.always();
     // A PC's own page tests that PC; the main settings test the paired one chosen. Every

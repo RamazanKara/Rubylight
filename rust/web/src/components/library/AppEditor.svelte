@@ -75,7 +75,7 @@
   const launcher = $derived(app ? launcherOf(app) : null);
   const launcherName = $derived(launcher ? LAUNCHER_NAMES[launcher] : '');
   /** The launcher that starts the game through its own command; a game folder's program starts itself. */
-  const startedBy = $derived(launcher && launcher !== 'local' ? launcherName : '');
+  const startedBy = $derived(launcher && launcher !== 'local' && launcher !== 'rom' ? launcherName : '');
   /** The sync that added this app and still owns it, by its launcher's name: saving makes the app the user's. */
   const syncName = $derived.by(() => {
     const sync = String(app?.['synced-by'] ?? '');

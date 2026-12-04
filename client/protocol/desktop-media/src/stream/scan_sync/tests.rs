@@ -296,3 +296,40 @@ fn finish_drawing_returns_none_without_a_renderer() {
     let mut cache = DrawQuery::new();
     assert_eq!(unsafe { finish_drawing(std::ptr::null_mut(), std::time::Duration::from_millis(1), &mut cache) }, None);
 }
+
+#[test]
+fn drawing_limit_caps_gpu_wait_to_scan_window_and_frame_budget() {
+    // 60 fps on 120 Hz VRR (16.67 ms frame, 8.33 ms scan, 2 ms tearing landing):
+    // Active scan with 4.5 ms left and 14 ms budget caps finish_drawing to 4.5 ms, never 33 ms.
+    assert_eq!(
+        drawing_limit_ns(Some(4_500_000), None, Some(14_000_000), TEAR_LANDING_NS),
+        4_500_000
+    );
+    // When scan + landing already exceeds the frame budget (`ScanWait::Latch`), skip finish_drawing
+    // completely (0) so sync-interval-1 Present(1) is submitted before the vblank.
+    assert_eq!(
+        drawing_limit_ns(Some(7_000_000), None, Some(8_000_000), TEAR_LANDING_NS),
+        0
+    );
+    // Idle display with previous flip still on its way: bounded by both flip_wait and budget - landing.
+    assert_eq!(
+        drawing_limit_ns(None, Some(6_000_000), Some(14_000_000), TEAR_LANDING_NS),
+        6_000_000
+    );
+    assert_eq!(
+        drawing_limit_ns(None, Some(6_000_000), Some(5_000_000), TEAR_LANDING_NS),
+        3_000_000
+    );
+    assert_eq!(
+        drawing_limit_ns(None, Some(6_000_000), Some(1_500_000), TEAR_LANDING_NS),
+        0
+    );
+    // Idle display with no flip on its way: nothing to wait for.
+    assert_eq!(drawing_limit_ns(None, None, Some(16_000_000), TEAR_LANDING_NS), 0);
+    // Unknown due time still caps to the scan window and DRAWING_LIMIT_NS.
+    assert_eq!(drawing_limit_ns(Some(5_000_000), None, None, TEAR_LANDING_NS), 5_000_000);
+    assert_eq!(
+        drawing_limit_ns(Some(DRAWING_LIMIT_NS + 5_000_000), None, None, TEAR_LANDING_NS),
+        DRAWING_LIMIT_NS
+    );
+}

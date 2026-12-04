@@ -21,7 +21,7 @@
 
 <div align="center">
 
-**[Download 7.2.0](https://github.com/RamazanKara/Rubylight/releases/tag/v7.2.0)** · [Get started](#get-started-in-three-steps) · [What you get](#what-you-get) · [Why Rubylight](#engineered-for-latency-and-smoothness) · [Nightjar](#nightjar-the-client-built-alongside-it) · [Documentation](docs/README.md) · [Release notes](rust/RELEASE_NOTES.md) · [Website](https://ramazankara.github.io/Rubylight/)
+**[Download 7.3.0](https://github.com/RamazanKara/Rubylight/releases/tag/v7.3.0)** · [Get started](#get-started-in-three-steps) · [What you get](#what-you-get) · [Why Rubylight](#engineered-for-latency-and-smoothness) · [Nightjar](#nightjar-the-client-built-alongside-it) · [Documentation](docs/README.md) · [Release notes](rust/RELEASE_NOTES.md) · [Website](https://ramazankara.github.io/Rubylight/)
 
 </div>
 
@@ -268,7 +268,7 @@ Rubylight speaks the Moonlight protocol and preserves its protocol version, so u
 
 ## Get started in three steps
 
-1. **Install.** Download and run `rubylight-setup-7.2.0.exe` from the [release](https://github.com/RamazanKara/Rubylight/releases/tag/v7.2.0). It sets up the Windows service, virtual display driver and virtual gamepad driver. To try Rubylight without installing, extract `rubylight-7.2.0-windows-x64.zip` and run **Start Rubylight.exe**.
+1. **Install.** Download and run `rubylight-setup-7.3.0.exe` from the [release](https://github.com/RamazanKara/Rubylight/releases/tag/v7.3.0). It sets up the Windows service, virtual display driver and virtual gamepad driver. To try Rubylight without installing, extract `rubylight-7.3.0-windows-x64.zip` and run **Start Rubylight.exe**.
 2. **Pair.** Open **https://localhost:47990** on the PC and create the console account. Nightjar scans the QR code on **Home**; for Moonlight, enter the PIN it shows on the console's **Devices** page.
 3. **Play.** Start **Desktop** or a game from your device, then scale resolution, frame rate, bitrate and HDR to match your screen and network.
 
@@ -380,6 +380,7 @@ Rubylight is licensed under **GPL-3.0**. Everyone who helped, with their GitHub 
 - Nightjar desktop predicts the display mode of Windows' Fullscreen by the rule of **SDL's** `SDL_GetClosestFullscreenDisplayMode`, by **Sam Lantinga and the SDL contributors** (zlib).
 - Nightjar's SGSR 1 upscaler is **Qualcomm's** [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonGameStudios/snapdragon-gsr) (BSD-3-Clause).
 - Nightjar's per-controller gyroscope mapping and motion readings are ported from **jvanderv42's** [Nightjar fork](https://github.com/jvanderv42/nightjar) (GPL-3.0).
+- Nightjar's automatic mouse mode switches between captured and desktop pointer input with **jtsorlinis's** state machine from [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt/pull/30) (GPL-3.0).
 - The virtual mouse and its Automatic / Virtual mouse / Injection choice follow **the Foundation Sunshine authors'** virtual mouse, and device touchpads use their touchpad packets; the virtual precision touchpad's reports follow **Bingxing Wang's (imbushuo)** [mac-precision-touchpad](https://github.com/imbushuo/mac-precision-touchpad) (MIT).
 - Rubylight's virtual display driver, zero-copy in-driver virtual display encoding pool and AU ring consumer are based on **Enrico Bühler's (unom)** pf-vdisplay driver and AU transport from [punktfunk](https://git.unom.io/unom/punktfunk) (MIT OR Apache-2.0).
 - Rubylight's virtual gamepad driver is adapted from **Chase Payne's** [Nonary/libvirtualgamepad](https://github.com/Nonary/libvirtualgamepad) (MIT), including **jlobue10's** Steam Controller (2026) profile.

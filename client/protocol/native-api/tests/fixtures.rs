@@ -56,6 +56,27 @@ fn capabilities_round_trip() {
         .any(|f| f == feature::FILES_UPLOAD));
     assert!(capabilities.permissions.file_upload && !capabilities.permissions.file_download);
     assert!(!capabilities.permissions.usb && !capabilities.permissions.shared_folders);
+    assert!(capabilities.host.os.is_none());
+    assert!(capabilities.host.gpu.is_none());
+    assert!(capabilities.host.gpu_driver.is_none());
+    assert!(capabilities.host.git_commit.is_none());
+}
+
+#[test]
+fn capabilities_host_diagnostics_fields_are_additive_and_optional() {
+    let mut value: Json = serde_json::from_str(&fixture("capabilities")).unwrap();
+    let host = value["host"].as_object_mut().unwrap();
+    host.insert("os".into(), json!("Windows 11 24H2 (26100.3476)"));
+    host.insert("gpu".into(), json!("AMD Radeon RX 9070 XT"));
+    host.insert("gpu_driver".into(), json!("32.0.12033.1030"));
+    host.insert("git_commit".into(), json!("abc1234"));
+    let parsed: Capabilities = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(parsed.host.os.as_deref(), Some("Windows 11 24H2 (26100.3476)"));
+    assert_eq!(parsed.host.gpu.as_deref(), Some("AMD Radeon RX 9070 XT"));
+    assert_eq!(parsed.host.gpu_driver.as_deref(), Some("32.0.12033.1030"));
+    assert_eq!(parsed.host.git_commit.as_deref(), Some("abc1234"));
+    let round_tripped: Json = serde_json::to_value(&parsed).unwrap();
+    assert_eq!(round_tripped, value);
 }
 
 #[test]

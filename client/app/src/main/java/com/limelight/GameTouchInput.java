@@ -6,6 +6,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Toast;
 
+import com.limelight.binding.input.AutomaticMouse;
 import com.limelight.binding.input.MouseDeltaAccumulator;
 import com.limelight.binding.input.TouchArrivalWatch;
 import com.limelight.binding.input.touch.FingerTapGesture;
@@ -14,6 +15,7 @@ import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.MouseModeChoice;
 import com.limelight.ui.HostCursorShapes;
 import com.limelight.ui.NavigationDialogBuilder;
 
@@ -31,6 +33,12 @@ final class GameTouchInput {
     private final GameMouseInput mouseInput;
     private final GamePhysicalTouchpad physicalTouchpad;
     private final GameFingerTouchHandler fingerTouch;
+    // Set once a physical mouse/touchpad event arrives (covers built-in/DeX pointers where
+    // InputDevice.isExternal() may be false), cleared only when an attached external mouse is removed.
+    private boolean physicalMouseSeen;
+    // Tracks whether an external USB/Bluetooth mouse was attached so unrelated device hotplug
+    // (e.g. a Bluetooth controller waking/sleeping) does not clear physicalMouseSeen for built-in/DeX touchpads.
+    private boolean hadExternalMouse;
 
     private int desktopHeldButtons;
     private MouseDeltaAccumulator desktopDeltaX = new MouseDeltaAccumulator();
@@ -47,7 +55,52 @@ final class GameTouchInput {
 
     // A USB or Bluetooth mouse, not a touchscreen or a virtual device.
     boolean hasExternalMouse() {
-        return mouseInput.hasExternalMouse();
+        boolean present = mouseInput.hasExternalMouse();
+        if (present) {
+            hadExternalMouse = true;
+        }
+        return present;
+    }
+
+    /** Whether a physical mouse or touchpad is attached or has sent input this stream. */
+    boolean physicalMouseAvailable() {
+        return physicalMouseSeen || hasExternalMouse();
+    }
+
+    /** Called when a physical mouse/touchpad event arrives; engages Automatic mouse mode or Local mouse cursor lazily if needed. */
+    void notePhysicalMouseUsed() {
+        hasExternalMouse();
+        if (physicalMouseSeen) return;
+        physicalMouseSeen = true;
+        fingerTouch.syncMouseLocalCursor();
+        if ((game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC && game.automaticMouse == null)
+                || game.prefConfig.localMouseCursor) {
+            updateHostCursorShapes();
+        }
+    }
+
+    /** Called on the UI thread when input devices are added, changed, or removed. */
+    void onInputDevicesChanged() {
+        boolean externalMouse = hasExternalMouse();
+        boolean externalMouseRemoved = hadExternalMouse && !externalMouse;
+        hadExternalMouse = externalMouse;
+        if (externalMouseRemoved) {
+            physicalMouseSeen = false;
+        }
+        boolean automaticMode = game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC;
+        boolean localMouse = game.prefConfig.localMouseCursor;
+        if (!automaticMode && !localMouse) return;
+        if (externalMouse) {
+            fingerTouch.syncMouseLocalCursor();
+            if ((automaticMode && game.automaticMouse == null) || localMouse) {
+                updateHostCursorShapes();
+            }
+        } else if (externalMouseRemoved
+                && (game.automaticMouse != null
+                    || (localMouse && game.trackpadPointer != null && game.trackpadPointer.isMouseLocalCursor()))) {
+            fingerTouch.syncMouseLocalCursor();
+            updateHostCursorShapes();
+        }
     }
 
     // The same as Ctrl+Alt+Shift+C: show or hide this device's cursor, capturing input if needed.
@@ -90,9 +143,16 @@ final class GameTouchInput {
 
     /**
      * Asks a host that offers cursor shapes for them while the Local cursor is in use, and stops
-     * them when it is not. Without host support the Local cursor stays Nightjar's arrow.
+     * them when it is not. Without host support the Local cursor stays Nightjar's arrow. In
+     * automatic mouse mode the cursor state request asks for the shapes too, once for the stream.
      */
     void updateHostCursorShapes() {
+        if (!automaticMouseWanted() && game.automaticMouse != null) {
+            stopAutomaticMouseOnUiThread();
+        }
+        boolean automatic = startAutomaticMouse();
+        updateMouseStatus();
+        if (automatic) return;
         ComputerDetails details = game.conn != null ? game.conn.getHostDetails() : null;
         boolean wanted = game.connected && game.trackpadPointer != null && game.trackpadPointer.isLocalCursor() && details != null &&
                 details.caps.has(HostCapabilities.Feature.CURSOR_SHAPE) &&
@@ -118,10 +178,167 @@ final class GameTouchInput {
     }
 
     void stopHostCursorShapes() {
+        stopAutomaticMouse();
         HostCursorShapes shapes = game.hostCursorShapes;
         if (shapes == null) return;
         game.hostCursorShapes = null;
         game.runOnUiThread(shapes::close);
+    }
+
+    /** Whether the PC can run automatic mouse mode on this stream: it reports its cursor's state, over 0x5540 and 0x5542. */
+    private boolean automaticMouseOffered() {
+        ComputerDetails details = game.conn != null ? game.conn.getHostDetails() : null;
+        return details != null && details.caps.has(HostCapabilities.Feature.AUTOMATIC_MOUSE) &&
+                MoonBridge.hostSupportsControlMessage(MoonBridge.CONTROL_MESSAGE_CURSOR_SHAPE_REQUEST) &&
+                MoonBridge.hostSupportsControlMessage(MoonBridge.CONTROL_MESSAGE_CURSOR_POSITION);
+    }
+
+    /**
+     * Automatic mouse mode (docs/designs/30-automatic-mouse-mode.md §5.2) for a physical mouse: the Mouse mode is
+     * Automatic (never on a device without pointer capture, MouseModeChoice.offered), a physical mouse/touchpad is
+     * attached or has been used (so touch-only Trackpad mode keeps host OS cursor compositing active, nightjar#262),
+     * the PC offers it, and the stream takes input here, with the pointer on this screen.
+     */
+    private boolean automaticMouseWanted() {
+        boolean inputOnly = game.app != null && game.app.getRole() == NvApp.Role.INPUT_ONLY;
+        return game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC &&
+                physicalMouseAvailable() &&
+                game.connected && game.trackpadPointer != null && game.externalPresentation == null && !inputOnly &&
+                game.conn != null && game.conn.canSendInput() && automaticMouseOffered();
+    }
+
+    /**
+     * Starts automatic mouse mode once for the stream: one request for shapes, positions and the cursor state, kept
+     * while the mode switches, and the lock carried over from a reconnect. False when it does not apply.
+     */
+    private boolean startAutomaticMouse() {
+        if (game.automaticMouse != null) return true;
+        if (!automaticMouseWanted()) return false;
+        HostCursorShapes previous = game.hostCursorShapes;
+        if (previous != null) {
+            game.hostCursorShapes = null;
+            previous.close();
+        }
+        AutomaticMouse mouse = new AutomaticMouse(game.prefConfig.width, game.prefConfig.height);
+        mouse.restoreLock(game.getIntent().getIntExtra(Game.EXTRA_MOUSE_MODE_LOCK, 0));
+        HostCursorShapes shapes = new HostCursorShapes(game.getResources(), game.findViewById(R.id.localCursor), game.trackpadPointer,
+                () -> game.messages.alert(R.string.stream_cursor_shape_rejected, Toast.LENGTH_LONG), true);
+        game.trackpadPointer.setAutomaticMouse(mouse, this::updateMouseStatus);
+        // Both before the request: the PC's first state and shapes may come straight back.
+        game.hostCursorShapes = shapes;
+        game.automaticMouse = mouse;
+        if (MoonBridge.sendCursorStateRequest(true)) {
+            LimeLog.info("Automatic mouse mode: cursor state requested");
+            return true;
+        }
+        LimeLog.warning("Automatic mouse mode: the cursor state request could not be sent; the mouse stays captured");
+        game.automaticMouse = null;
+        game.hostCursorShapes = null;
+        game.trackpadPointer.setAutomaticMouse(null, null);
+        shapes.close();
+        mouse.close();
+        return false;
+    }
+
+    /** UI thread: ends automatic mouse mode synchronously before re-evaluating local-cursor shapes. */
+    private void stopAutomaticMouseOnUiThread() {
+        AutomaticMouse mouse = game.automaticMouse;
+        if (mouse == null) return;
+        game.automaticMouse = null;
+        MoonBridge.sendCursorStateRequest(false);
+        HostCursorShapes shapes = game.hostCursorShapes;
+        if (shapes != null) {
+            game.hostCursorShapes = null;
+            shapes.close();
+        }
+        if (game.trackpadPointer != null) game.trackpadPointer.setAutomaticMouse(null, null);
+        mouse.close();
+    }
+
+    private void stopAutomaticMouse() {
+        AutomaticMouse mouse = game.automaticMouse;
+        if (mouse == null) return;
+        game.automaticMouse = null;
+        MoonBridge.sendCursorStateRequest(false);
+        game.runOnUiThread(() -> {
+            if (game.trackpadPointer != null) game.trackpadPointer.setAutomaticMouse(null, null);
+            mouse.close();
+            if (game.messages.status("mouse", null) && game.performanceOverlayView != null) {
+                game.overlays.updatePerformanceOverlay();
+            }
+        });
+    }
+
+    /** UI thread: the PC's cursor state for automatic mouse mode (MoonBridge.bridgeClCursorState). */
+    void onCursorState(int flags, int xNorm, int yNorm, int clipLeft, int clipTop, int clipRight, int clipBottom) {
+        if (game.automaticMouse == null || game.trackpadPointer == null) return;
+        game.trackpadPointer.onCursorState(flags, xNorm, yNorm, clipLeft, clipTop, clipRight, clipBottom);
+    }
+
+    /** Whether the mouse mode hotkeys are Nightjar's now: automatic mouse mode runs and has the PC's state. */
+    boolean mouseModeHotkeysAvailable() {
+        return game.automaticMouse != null && game.trackpadPointer != null &&
+                AutomaticMouse.mode(game.trackpadPointer.mouseDecision()) != AutomaticMouse.MODE_FALLBACK;
+    }
+
+    /** The mouse mode hotkey: the other mode, locked for the stream. */
+    void flipMouseMode() {
+        if (game.automaticMouse == null || game.trackpadPointer == null || !game.trackpadPointer.flipAndLockMouseMode()) return;
+        rememberMouseModeLock();
+        game.messages.alert(lockedToast(game.trackpadPointer.mouseDecision()), Toast.LENGTH_SHORT);
+    }
+
+    /** The lock hotkey: the current mode locked for the stream, or automatic again. */
+    void toggleMouseModeLock() {
+        if (game.automaticMouse == null || game.trackpadPointer == null || !game.trackpadPointer.toggleMouseModeLock()) return;
+        rememberMouseModeLock();
+        int decision = game.trackpadPointer.mouseDecision();
+        game.messages.alert(AutomaticMouse.source(decision) == AutomaticMouse.SOURCE_LOCKED ? lockedToast(decision) :
+                R.string.stream_mouse_mode_automatic, Toast.LENGTH_SHORT);
+    }
+
+    private static int lockedToast(int decision) {
+        return AutomaticMouse.mode(decision) == AutomaticMouse.MODE_ABSOLUTE ?
+                R.string.stream_mouse_mode_desktop_locked : R.string.stream_mouse_mode_captured_locked;
+    }
+
+    // A lock lasts for the stream, its automatic reconnects included: they start from this screen's intent.
+    private void rememberMouseModeLock() {
+        AutomaticMouse mouse = game.automaticMouse;
+        if (mouse != null) game.getIntent().putExtra(Game.EXTRA_MOUSE_MODE_LOCK, mouse.locked());
+    }
+
+    /**
+     * The overlay's Mouse line, while the Mouse mode is Automatic: what the mouse is now and why. Runs on the UI
+     * thread whenever automatic mouse mode decides anew.
+     */
+    void updateMouseStatus() {
+        String text = null;
+        if (game.connected && game.prefConfig.mouseMode == MouseModeChoice.AUTOMATIC) {
+            int status = mouseStatus();
+            if (status != 0) text = game.getString(status);
+        }
+        if (game.messages.status("mouse", text) && game.performanceOverlayView != null) {
+            game.overlays.updatePerformanceOverlay();
+        }
+    }
+
+    private int mouseStatus() {
+        if (game.automaticMouse == null || game.trackpadPointer == null) {
+            // Captured on a PC that can't report its cursor; nothing to say when no mouse is in use
+            // or where automatic mode does not apply.
+            return (!physicalMouseAvailable() || automaticMouseOffered()) ? 0 : R.string.stream_mouse_status_unsupported;
+        }
+        int decision = game.trackpadPointer.mouseDecision();
+        boolean locked = AutomaticMouse.source(decision) == AutomaticMouse.SOURCE_LOCKED;
+        switch (AutomaticMouse.mode(decision)) {
+            case AutomaticMouse.MODE_ABSOLUTE:
+                return locked ? R.string.stream_mouse_status_desktop_locked : R.string.stream_mouse_status_automatic_desktop;
+            case AutomaticMouse.MODE_RELATIVE:
+                return locked ? R.string.stream_mouse_status_captured_locked : R.string.stream_mouse_status_automatic_captured;
+            default:
+                return R.string.stream_mouse_status_waiting;
+        }
     }
 
     /** The finger touch mode in effect; external displays and tests change the switches directly. */
@@ -422,7 +639,8 @@ final class GameTouchInput {
 
     // Fingers beside the per-game touch controls reach the stream as one gesture of their own.
     boolean onTouchControlsPassthrough(View view, MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && game.overlays.isDebugOverlay() &&
+        if (game.externalPresentation == null && event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && game.overlays.isDebugOverlay() &&
                 game.performanceOverlayScroll.getVisibility() == View.VISIBLE) {
             float x = event.getX() + game.gameTouchControls.getX(), y = event.getY() + game.gameTouchControls.getY();
             if (x >= game.performanceOverlayScroll.getX() && x < game.performanceOverlayScroll.getX() + game.performanceOverlayScroll.getWidth() &&

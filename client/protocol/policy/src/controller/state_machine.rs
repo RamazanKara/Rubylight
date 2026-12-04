@@ -130,14 +130,18 @@ pub const MENU_START_SELECT_MASK: u32 = button::PLAY | button::BACK;
 /// or unknown value); `start_select` is [`MENU_START_SELECT_MASK`]; `unset` is 0, no combo; the
 /// others are the quit combo's values, and 0 when the same as the quit combo, which then leaves.
 pub fn menu_combo_mask(menu: &str, quit: &str) -> u32 {
-    match menu {
+    let mask = match menu {
         "unset" => 0,
-        _ if menu == quit => 0,
         "start_select" => MENU_START_SELECT_MASK,
         _ => match quit_combo_mask(menu) {
             0 => MENU_COMBO_MASK,
             mask => mask,
         },
+    };
+    if mask != 0 && mask == quit_combo_mask(quit) {
+        0
+    } else {
+        mask
     }
 }
 

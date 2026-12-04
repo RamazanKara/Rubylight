@@ -6,13 +6,22 @@ Nightjar for Linux runs on the Steam Deck and other Linux handhelds as a Flatpak
 
 ## Install
 
-Every Nightjar release carries `nightjar-desktop-X-x86_64.flatpak` (X is the version), and `nightjar-desktop-X-aarch64.flatpak` for ARM handhelds, on the [releases page](https://github.com/RamazanKara/nightjar/releases), listed in its `SHA256SUMS` file.
+### Automatic updates via Nightjar's Flatpak repository (recommended)
+
+Each stable Nightjar release publishes a Flatpak OSTree repository on GitHub Pages (`x86_64` and `aarch64`), so **Discover** and `flatpak update` automatically notify and update Nightjar without re-downloading `.flatpak` bundles by hand.
 
 1. Switch to Desktop Mode (Steam button → Power → Switch to Desktop).
-2. Download the `.flatpak` file, open Konsole in the download folder and run:
+2. Open Konsole and add Nightjar's Flatpak repository once, then install Nightjar:
 
    ```sh
-   flatpak install --user nightjar-desktop-X-x86_64.flatpak
+   flatpak remote-add --user --if-not-exists --no-gpg-verify nightjar https://ramazankara.github.io/nightjar/flatpak/repo/
+   flatpak install --user nightjar io.github.ramazankara.nightjar
+   ```
+
+   If the repository is GPG-signed with a release key, you can also open or pass the `.flatpakref` directly:
+
+   ```sh
+   flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref
    ```
 
    Flatpak fetches the freedesktop runtime from Flathub the first time.
@@ -22,15 +31,27 @@ Every Nightjar release carries `nightjar-desktop-X-x86_64.flatpak` (X is the ver
    flatpak install --user flathub org.freedesktop.Platform.VulkanLayer.gamescope//25.08
    ```
 
-To update, install the next release's `.flatpak` over the old one with `--reinstall` (without it Flatpak stops at "already installed"):
+Future releases update automatically through **Discover** or `flatpak update --user`.
 
-```sh
-flatpak install --user --reinstall nightjar-desktop-X-x86_64.flatpak
-```
+### Manual `.flatpak` bundle install (offline fallback)
 
-Settings and paired PCs stay. They live in `~/.var/app/io.github.ramazankara.nightjar/config/nightjar`.
+Every Nightjar release also carries `nightjar-desktop-X-x86_64.flatpak` (X is the version), and `nightjar-desktop-X-aarch64.flatpak` for ARM handhelds, on the [releases page](https://github.com/RamazanKara/nightjar/releases), listed in its `SHA256SUMS` file.
 
-Nightjar is not on Flathub: Flathub builds every app whose source is public from that source on its own servers, and this bundle repackages the release archive instead.
+1. Download the `.flatpak` file, open Konsole in the download folder and run:
+
+   ```sh
+   flatpak install --user nightjar-desktop-X-x86_64.flatpak
+   ```
+
+2. To update a manual bundle install, install the next release's `.flatpak` over the old one with `--reinstall` (without it Flatpak stops at "already installed"):
+
+   ```sh
+   flatpak install --user --reinstall nightjar-desktop-X-x86_64.flatpak
+   ```
+
+Settings and paired PCs stay across updates. They live in `~/.var/app/io.github.ramazankara.nightjar/config/nightjar`.
+
+Nightjar's self-hosted Flatpak repository provides Discover updates today; Flathub itself builds every app from source on its own servers and remains a future distribution step.
 
 ## Add a Non-Steam Game
 

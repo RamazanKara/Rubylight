@@ -221,6 +221,13 @@ pub(super) fn draw_video_sections(
     } else {
         trf("{} fps", &[&s.fps])
     };
+    // A TV streams at its panel's size and rate; above 4K60 it says the decoder may not keep up.
+    if rows.tv {
+        let (w, h, fps, _) = stream_mode(s, display);
+        if super::tv::stream_may_fall_behind(w, h, fps) {
+            rows.note(super::tv::fall_behind_warning().to_owned(), *WARN);
+        }
+    }
     let mut chose = None;
     setting_row(ui, s, rows, &["fps"], "Frame rate", "Stream frame rate (FPS). Higher looks smoother but needs more bandwidth and decoding power.", |ui, s| {
         Combo::from_id_salt("fps")
@@ -257,17 +264,18 @@ pub(super) fn draw_video_sections(
         r
     });
     if !automatic {
+        let max_mbps = nightjar_policy::bitrate::max_bitrate_kbps(s.codec.is_pyrowave()) as f32 / 1000.0;
         let mut mbps = bitrate as f32 / 1000.0;
         // A chosen bitrate below PyroWave's minimum stays; the row says what it costs.
         if let Some(warning) = pyrowave_bitrate_warning(s, w, h, fps) {
             rows.note(warning, *WARN);
         }
         setting_row(ui, s, rows, &["bitrate_kbps"], "Bitrate", "Video bandwidth per second. Higher looks sharper; lower it if the stream stutters or drops frames.", |ui, s| {
-            let r = log_slider(ui, &mut mbps, 0.5..=2000.0, 0.5, mbps_text,
+            let r = log_slider(ui, &mut mbps, 0.5..=max_mbps, 0.5, mbps_text,
                 |rail| rail.logarithmic(true).step_by(0.5),
                 |field| field.suffix(" Mbps").max_decimals(1).speed(0.5));
             if r.changed() {
-                s.bitrate_kbps = (mbps * 1000.0) as u32;
+                s.bitrate_kbps = (mbps * 1000.0).round() as u32;
             }
             r
         });
@@ -294,16 +302,20 @@ pub(super) fn draw_video_sections(
             }).response
         });
     }
+    // A TV decodes in its video hardware, which has no PyroWave: it is left off the list, and a
+    // PyroWave saved on another device reads as the Automatic the TV streams with.
+    let tv = rows.tv;
     setting_row(ui, s, rows, &["codec"], "Video codec", "Video compression format. Leave on Automatic unless video stalls; try H.264 for widest compatibility.", |ui, s| {
+        let shown = if tv && s.codec.is_pyrowave() { tv_codec_name(s.codec) } else { codec_name(s.codec).to_owned() };
         Combo::from_id_salt("codec")
-            .selected_text(codec_name(s.codec))
+            .selected_text(shown)
             .show_ui(ui, |ui| {
                 for codec in [CodecPreference::Auto, CodecPreference::H264, CodecPreference::Hevc, CodecPreference::Av1] {
                     ui.selectable_value(&mut s.codec, codec, codec_name(codec));
                 }
                 // A Mac decodes PyroWave on the processor where the GPU decoder cannot.
-                let menu_error = if cfg!(target_os = "macos") { None } else { gpu_probe(ui) };
-                if menu_error.is_none() {
+                let menu_error = if tv || cfg!(target_os = "macos") { None } else { gpu_probe(ui) };
+                if !tv && menu_error.is_none() {
                     for codec in [CodecPreference::PyroWave, CodecPreference::PyroWave444] {
                         ui.selectable_value(&mut s.codec, codec, codec_name(codec));
                     }
@@ -608,4 +620,10 @@ pub(super) fn window_modes(macos: bool, layered: bool) -> &'static [WindowMode] 
 /// differs from what SDL started with).
 pub(super) fn needs_own_space_restart(macos: bool, layered: bool, mode: WindowMode, fullscreen_spaces: bool) -> bool {
     macos && !layered && (mode == WindowMode::Space) != fullscreen_spaces
+}
+
+/// The codec a TV shows for a PyroWave chosen on another device: the Automatic it streams with.
+pub(super) fn tv_codec_name(codec: CodecPreference) -> String {
+    debug_assert!(codec.is_pyrowave());
+    format!("{} ({})", codec_name(CodecPreference::Auto), tr("PyroWave isn’t available on a TV"))
 }

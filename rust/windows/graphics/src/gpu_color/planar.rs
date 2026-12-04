@@ -179,13 +179,13 @@ impl PlanarConverter {
     }
 
     pub fn convert(&mut self, image: &GpuImage, luminance: [f32; 2]) -> Result<()> {
-        set_luminance_values(&mut self.values, &mut self.dirty, luminance);
         let source = prepare_source_views(
             &self.gpu,
             &mut self.sources,
             &mut self.values,
             &mut self.dirty,
             image,
+            luminance,
         )?;
         let menu = self
             .menu

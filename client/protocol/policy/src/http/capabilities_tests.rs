@@ -679,6 +679,7 @@ fn large_cursor_requests_need_cursor_shape_version_2() {
     assert!(!v1.cursor_shape_large());
     assert_eq!(v1.native_features() & 4, 0);
     assert!(v1.has(Feature::CursorShape), "version 1 still sends shapes");
+    assert!(!v2.has(Feature::AutomaticMouse) && !v2.cursor_state());
 }
 
 #[test]
@@ -696,4 +697,20 @@ fn one_byte_server_commands_match_rubylight_hosts() {
     .unwrap();
     assert!(!apollo.one_byte_server_commands());
     assert!(!HostCapabilities::UNKNOWN.one_byte_server_commands());
+}
+
+#[test]
+fn automatic_mouse_needs_cursor_shape_version_3() {
+    let xml =
+        include_str!("../../../../app/src/test/resources/protocol/rubylight-30-serverinfo.xml");
+    let v3 = xml.replace(
+        "<CursorShapeVersion>2</CursorShapeVersion>",
+        "<CursorShapeVersion>3</CursorShapeVersion>",
+    );
+    let v3 = HostCapabilities::from_server_info_xml(&v3).unwrap();
+    assert!(v3.has(Feature::AutomaticMouse));
+    assert!(v3.cursor_state() && v3.cursor_shape_large());
+    assert_eq!(v3.native_features() & 0b1100, 0b1100);
+    let restored = HostCapabilities::from_versioned_json(&v3.to_versioned_json().unwrap());
+    assert!(restored.has(Feature::AutomaticMouse), "kept with the PC's stored capabilities");
 }

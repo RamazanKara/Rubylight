@@ -209,9 +209,10 @@ public class HostStreamProfileTest {
         assertEquals(10500, HostStreamProfile.parseBitrateMbps("10,5"));
         assertEquals(500, HostStreamProfile.parseBitrateMbps(" 0.5 "));
         assertEquals(1600000, HostStreamProfile.parseBitrateMbps("1600"));
+        assertEquals(8000000, HostStreamProfile.parseBitrateMbps("8000"));
         assertEquals("10", HostStreamProfile.formatBitrateMbps(10000));
         assertEquals("12.345", HostStreamProfile.formatBitrateMbps(12345));
-        for (String value : new String[] {"0.4", "2000.001", "1.0005", "NaN", ""}) {
+        for (String value : new String[] {"0.4", "8000.001", "1.0005", "NaN", ""}) {
             assertThrows(value, IllegalArgumentException.class, () -> HostStreamProfile.parseBitrateMbps(value));
         }
     }
@@ -230,10 +231,12 @@ public class HostStreamProfileTest {
                 "0,720,6000,10000,100,AUTO,false,false,false,false",
                 "1280,16385,6000,10000,100,AUTO,false,false,false,false",
                 "1280,720,6000,499,100,AUTO,false,false,false,false",
-                "1280,720,6000,2000001,100,AUTO,false,false,false,false",
+                "1280,720,6000,8000001,100,AUTO,false,false,false,false",
+                "v2;bitrate=8000001",
                 "1280,720,6000,10000,201,AUTO,false,false,false,false"}) {
             assertThrows(IllegalArgumentException.class, () -> HostStreamProfile.deserialize(value));
         }
+        assertEquals(Integer.valueOf(8000000), HostStreamProfile.deserialize("v2;bitrate=8000000").bitrate);
     }
 
     @Test

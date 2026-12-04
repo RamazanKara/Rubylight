@@ -281,7 +281,10 @@ final class PcViewChrome {
         }
         view.findViewById(R.id.pcFragmentContainer).setVisibility(empty ? View.GONE : View.VISIBLE);
         view.findViewById(R.id.manuallyAddPc).setVisibility(empty ? View.GONE : View.VISIBLE);
-        if (form != GlassForm.PHONE) ShellBar.linkTopRow(view, R.id.manuallyAddPc);
+        if (form != GlassForm.PHONE) {
+            ShellBar.linkTopRow(view, R.id.manuallyAddPc);
+            com.limelight.ui.ShellFocus.setTabsNextFocusDown(view, empty ? R.id.discovery_add : R.id.fragmentView);
+        }
         placeListFooter();
         boolean filled = listWasEmpty && !empty;
         listWasEmpty = empty;

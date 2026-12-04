@@ -454,3 +454,63 @@ fn chosen_menu_combo_arms_and_closes_a_steered_menu() {
     let (_, keys, count) = states.steer_menu_with_triggers(6, 0, 0.0, 0.0, mask);
     assert!(!keys[..count].contains(&keycode::BUTTON_MODE), "{:?}", &keys[..count]);
 }
+
+#[test]
+fn android_menu_and_quit_combos_are_mutually_exclusive() {
+    let quit_combos = [
+        "select_lb_rb_y",
+        "start_lb_rb_a",
+        "start_lb_rb_b",
+        "lb_rb_x_y",
+        "lb_rb_a_b",
+    ];
+    let menu_combos = [
+        "start_select",
+        "start_select_lb_rb",
+        "select_lb_rb_y",
+        "start_lb_rb_a",
+        "start_lb_rb_b",
+        "lb_rb_x_y",
+        "lb_rb_a_b",
+    ];
+
+    // Android defaults: Start+Select+LB+RB opens the Control Center and quit is off.
+    assert_eq!(menu_combo_mask("start_select_lb_rb", "off"), MENU_COMBO_MASK);
+    assert_eq!(quit_combo_mask("off"), 0);
+
+    // Inactive/invalid quit strings never suppress the menu combo, even if both strings match.
+    for inactive_quit in ["", "off", "start_select_lb_rb", "unknown"] {
+        assert_eq!(quit_combo_mask(inactive_quit), 0, "quit={inactive_quit}");
+        assert_eq!(
+            menu_combo_mask("start_select_lb_rb", inactive_quit),
+            MENU_COMBO_MASK,
+            "quit={inactive_quit}"
+        );
+        assert_eq!(
+            menu_combo_mask(inactive_quit, inactive_quit),
+            MENU_COMBO_MASK,
+            "matching inactive quit={inactive_quit} must fall back to default menu combo"
+        );
+    }
+
+    // For every active quit combo, a conflicting menu combo yields to quit (0), while every other
+    // menu combo remains active and distinct from the quit combo.
+    for quit in quit_combos {
+        let qmask = quit_combo_mask(quit);
+        assert_ne!(qmask, 0, "quit={quit}");
+        assert_eq!(
+            menu_combo_mask("unset", quit),
+            0,
+            "unset stays off alongside quit={quit}"
+        );
+        for menu in menu_combos {
+            let mmask = menu_combo_mask(menu, quit);
+            if menu == quit {
+                assert_eq!(mmask, 0, "conflict ({menu}, {quit}) must let quit win");
+            } else {
+                assert_ne!(mmask, 0, "non-conflict ({menu}, {quit}) stays active");
+                assert_ne!(mmask, qmask, "({menu}, {quit}) masks must stay distinct");
+            }
+        }
+    }
+}

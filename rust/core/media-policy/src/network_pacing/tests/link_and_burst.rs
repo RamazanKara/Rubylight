@@ -609,3 +609,55 @@ fn sub_500us_high_bitrate_batches_keep_full_pace_across_500us_timer_wakes() {
     pacer.sent(after_idle, payload, packets, false, bps);
     assert_eq!(pacer.due(), after_idle);
 }
+
+#[test]
+fn small_recv_buf_shapes_pacing_burst_and_keyframe_cap_while_large_buffers_stay_untouched() {
+    let period = Duration::from_nanos(16_666_667);
+    let stream_kbps = 40_000;
+    let needed_bps = 52_000_000;
+    let wired_base = 800_000_000;
+
+    // Healthy large-buffer clients (>= 2 MiB) and unknown (0) receive zero throttling.
+    for healthy_kib in [0, SMALL_RECV_BUF_THRESHOLD_KIB, 2816, 4096] {
+        assert_eq!(
+            recv_buf_pace_cap_bps(healthy_kib, stream_kbps, needed_bps),
+            None,
+            "recv_buf_kib={healthy_kib}"
+        );
+        assert_eq!(
+            apply_recv_buf_pace_cap(wired_base, 0, healthy_kib, stream_kbps, needed_bps),
+            wired_base
+        );
+        assert_eq!(recv_buf_batch_cap(healthy_kib, 64 * 1024), 64 * 1024);
+    }
+
+    // Constrained Android TV box (nightjar#268: 256 KiB granted SO_RCVBUF, 40 Mbps @ 60 fps):
+    // paces around 98.3 Mbps instead of 290–800 Mbps, caps batch to 32 KiB, and shrinks
+    // recovery keyframes well below the 500+ KB bursts that overflowed the 256 KiB buffer.
+    let shaped = apply_recv_buf_pace_cap(wired_base, 0, 256, stream_kbps, needed_bps);
+    assert_eq!(shaped, 98_304_000);
+    let shaped_adaptive = apply_recv_buf_pace_cap(290_000_000, 0, 256, stream_kbps, needed_bps);
+    assert_eq!(shaped_adaptive, 98_304_000);
+    assert_eq!(recv_buf_batch_cap(256, 64 * 1024), 32 * 1024);
+    assert_eq!(recv_buf_batch_cap(128, 64 * 1024), 16 * 1024);
+
+    let keyframe_healthy = recovery_frame_cap(wired_base, stream_kbps, period, 20, 1392, false);
+    let keyframe_256k = recovery_frame_cap(shaped, stream_kbps, period, 20, 1392, false);
+    assert!(
+        keyframe_256k < keyframe_healthy && keyframe_256k < 350_000,
+        "healthy={keyframe_healthy}, shaped={keyframe_256k}"
+    );
+
+    // Explicit manual packet_pacing override stays respected.
+    assert_eq!(
+        apply_recv_buf_pace_cap(250_000_000, 250_000, 256, stream_kbps, needed_bps),
+        250_000_000
+    );
+
+    // High-bitrate stream into a small buffer never drops below its own wire demand + headroom.
+    let high_stream_cap = apply_recv_buf_pace_cap(wired_base, 0, 256, 120_000, 150_000_000);
+    assert!(
+        high_stream_cap >= 150_000_000 + 150_000_000 / 8,
+        "got {high_stream_cap}"
+    );
+}

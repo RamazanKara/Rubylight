@@ -149,10 +149,12 @@ pub(super) fn draw_advanced_sections(
     });
     rows.always();
     rows.group("");
-    if s.mouse_mode != MouseMode::Absolute {
-        unused_with(rows, mouse_name(s.mouse_mode));
+    // Automatic draws the PC's cursor here as well, and without it (or on TV) stays Captured.
+    let mouse_mode = super::tv::effective_tv_mouse_mode(rows.tv, s.mouse_mode);
+    if mouse_mode == MouseMode::Capture {
+        unused_with(rows, mouse_name(mouse_mode));
     }
-    setting_row(ui, s, rows, &["cursor_shapes"], "Local cursor", "Render the mouse cursor locally in Desktop pointer mode for zero cursor lag.", |ui, s| {
+    setting_row(ui, s, rows, &["cursor_shapes"], "Local cursor", "Render the mouse cursor locally in Desktop pointer and Automatic modes for zero cursor lag.", |ui, s| {
         toggle(ui, &mut s.cursor_shapes)
     });
     rows.group(en("Diagnostics"));

@@ -423,8 +423,9 @@ pub fn blend_title_bar(window: *mut SDL_Window, background: [u8; 3], text: [u8; 
     let _ = (window, background, text);
 }
 
-/// The window's icon from straight RGBA pixels (Windows uses the executable's).
-#[cfg(not(windows))]
+/// The window's icon from straight RGBA pixels (Windows uses the executable's `.ico`; macOS
+/// uses `Nightjar.icns` from the app bundle).
+#[cfg(target_os = "linux")]
 pub fn set_icon(window: *mut SDL_Window, rgba: &[u8], size: i32) {
     // SAFETY: the surface borrows `rgba` only for the call.
     unsafe {

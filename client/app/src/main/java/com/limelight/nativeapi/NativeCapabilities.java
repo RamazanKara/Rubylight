@@ -43,6 +43,14 @@ public final class NativeCapabilities {
     public final int apiVersion;
     public final String hostName;
     public final String hostVersion;
+    /** Optional host OS description advertised by Native API v1 (null on older/third-party hosts). */
+    public final String hostOs;
+    /** Optional primary host GPU model advertised by Native API v1 (null on older/third-party hosts). */
+    public final String hostGpu;
+    /** Optional host GPU driver version advertised by Native API v1 (null on older/third-party hosts). */
+    public final String hostGpuDriver;
+    /** Optional short host git commit hash advertised by Native API v1 (null on older/third-party hosts). */
+    public final String hostGitCommit;
     public final List<String> features;
     public final boolean list;
     public final boolean view;
@@ -57,9 +65,22 @@ public final class NativeCapabilities {
     NativeCapabilities(int apiVersion, String hostName, String hostVersion, List<String> features,
                        boolean list, boolean view, boolean launch, boolean hostControl, boolean usb,
                        boolean pairingApprove) {
+        this(apiVersion, hostName, hostVersion, null, null, null, null, features,
+                list, view, launch, hostControl, usb, pairingApprove);
+    }
+
+    NativeCapabilities(int apiVersion, String hostName, String hostVersion,
+                       String hostOs, String hostGpu, String hostGpuDriver, String hostGitCommit,
+                       List<String> features,
+                       boolean list, boolean view, boolean launch, boolean hostControl, boolean usb,
+                       boolean pairingApprove) {
         this.apiVersion = apiVersion;
         this.hostName = hostName;
         this.hostVersion = hostVersion;
+        this.hostOs = hostOs;
+        this.hostGpu = hostGpu;
+        this.hostGpuDriver = hostGpuDriver;
+        this.hostGitCommit = hostGitCommit;
         this.features = Collections.unmodifiableList(features);
         this.list = list;
         this.view = view;
@@ -119,6 +140,45 @@ public final class NativeCapabilities {
         return features.contains(feature);
     }
 
+    private static String optNonEmpty(Json.Obj obj, String key) {
+        if (obj == null) return null;
+        String value = obj.optString(key, null);
+        return (value == null || value.trim().isEmpty()) ? null : value.trim();
+    }
+
+    /**
+     * Parses cached `/capabilities` JSON for optional host metadata, returning {@code null} when absent or invalid.
+     * Falls back to direct JSON parsing of the {@code host} object when the native JNI parser is unavailable.
+     */
+    public static NativeCapabilities parseOptional(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return parse(raw);
+        } catch (UnsatisfiedLinkError | NoClassDefFoundError ignored) {
+            try {
+                Json.Obj src = Json.parseObject(raw);
+                Json.Obj host = src.optObject("host");
+                if (host == null) return null;
+                return new NativeCapabilities(
+                        src.optInt("api_version", 0),
+                        optNonEmpty(host, "name"),
+                        optNonEmpty(host, "version"),
+                        optNonEmpty(host, "os"),
+                        optNonEmpty(host, "gpu"),
+                        optNonEmpty(host, "gpu_driver"),
+                        optNonEmpty(host, "git_commit"),
+                        Collections.emptyList(),
+                        false, false, false, false, false, false);
+            } catch (Json.SyntaxException ignoredJson) {
+                return null;
+            }
+        } catch (Json.SyntaxException ignored) {
+            return null;
+        }
+    }
+
     static NativeCapabilities parse(String raw) {
         Json.Obj env = Json.parseObject(NightjarConsoleJni.parseCapabilitiesLenient(raw));
         Json.Obj ok = env.optObject("ok");
@@ -136,8 +196,13 @@ public final class NativeCapabilities {
             if (!feature.isEmpty()) features.add(feature);
         }
         return new NativeCapabilities(ok.optInt("api_version", 0),
-                host == null ? null : host.optString("name", null),
-                host == null ? null : host.optString("version", null), features,
+                optNonEmpty(host, "name"),
+                optNonEmpty(host, "version"),
+                optNonEmpty(host, "os"),
+                optNonEmpty(host, "gpu"),
+                optNonEmpty(host, "gpu_driver"),
+                optNonEmpty(host, "git_commit"),
+                features,
                 permissions.optBoolean("list"), permissions.optBoolean("view"), permissions.optBoolean("launch"),
                 permissions.optBoolean("host_control"), permissions.optBoolean("usb"),
                 permissions.optBoolean("pairing_approve"));

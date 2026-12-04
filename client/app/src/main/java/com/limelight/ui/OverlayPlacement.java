@@ -127,7 +127,7 @@ public final class OverlayPlacement {
      * showing all change where it goes. {@code corner} is read on each placement, so a new choice only
      * needs a layout; {@code onPlaced} may be null.
      */
-    public static void attach(View overlay, ViewGroup parent, Obstacles obstacles, Supplier<Corner> corner, OnPlaced onPlaced) {
+    public static Runnable attach(View overlay, ViewGroup parent, Obstacles obstacles, Supplier<Corner> corner, OnPlaced onPlaced) {
         float density = parent.getResources().getDisplayMetrics().density;
         int wideMargin = Math.round(12 * density);
         int tightMargin = Math.round(8 * density);
@@ -139,11 +139,20 @@ public final class OverlayPlacement {
             Spot spot = place(overlay, parent, obstacles, margin, corner.get());
             if (spot != null && onPlaced != null) onPlaced.placed(spot);
         };
-        parent.getViewTreeObserver().addOnGlobalLayoutListener(listener);
+        ViewTreeObserver observer = parent.getViewTreeObserver();
+        observer.addOnGlobalLayoutListener(listener);
+        return () -> {
+            ViewTreeObserver current = parent.getViewTreeObserver();
+            if (current.isAlive()) {
+                current.removeOnGlobalLayoutListener(listener);
+            } else if (observer.isAlive()) {
+                observer.removeOnGlobalLayoutListener(listener);
+            }
+        };
     }
 
-    public static void attach(View overlay, ViewGroup parent, Obstacles obstacles) {
-        attach(overlay, parent, obstacles, () -> Corner.TOP_LEFT, null);
+    public static Runnable attach(View overlay, ViewGroup parent, Obstacles obstacles) {
+        return attach(overlay, parent, obstacles, () -> Corner.TOP_LEFT, null);
     }
 
     /** Places the overlay now, top left unless something covers it; returns the spot it took. */

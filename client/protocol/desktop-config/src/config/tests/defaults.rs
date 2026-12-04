@@ -169,7 +169,7 @@ fn the_old_default_zoom_moves_to_auto_once() {
     std::fs::write(dir.join("settings.json"), r#"{"ui_zoom":100}"#).unwrap();
     let mut old = store.settings();
     assert_eq!(old.ui_zoom, 0, "the old default 100 % becomes Auto");
-    assert_eq!(old.settings_version, 1);
+    assert_eq!(old.settings_version, 2);
     old.ui_zoom = 100;
     store.save_settings(&old).unwrap();
     assert_eq!(store.settings().ui_zoom, 100, "a 100 % chosen after the migration is kept");
@@ -181,7 +181,27 @@ fn the_old_default_zoom_moves_to_auto_once() {
     assert_eq!(store.settings().ui_zoom, 100, "a previously migrated 100 % choice stays");
 
     assert_eq!(Settings::default().ui_zoom, 0, "new installs start on Auto");
-    assert_eq!(Settings::default().settings_version, 1, "and do not migrate their choice later");
+    assert_eq!(Settings::default().settings_version, 2, "and do not migrate their choice later");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_old_default_captured_mouse_mode_moves_to_automatic_once() {
+    let dir = std::env::temp_dir().join(format!("nightjar-mouse-mode-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::at(dir.clone()).unwrap();
+    std::fs::write(dir.join("settings.json"), r#"{"settings_version":1,"mouse_mode":"Capture"}"#).unwrap();
+    let mut old = store.settings();
+    assert_eq!(old.mouse_mode, MouseMode::Automatic, "the old default Captured becomes Automatic");
+    assert_eq!(old.settings_version, 2);
+    old.mouse_mode = MouseMode::Capture;
+    store.save_settings(&old).unwrap();
+    assert_eq!(store.settings().mouse_mode, MouseMode::Capture, "a Capture chosen after migration is kept");
+
+    std::fs::write(dir.join("settings.json"), r#"{"settings_version":1,"mouse_mode":"Absolute"}"#).unwrap();
+    assert_eq!(store.settings().mouse_mode, MouseMode::Absolute, "Desktop pointer stays");
+
+    assert_eq!(Settings::default().mouse_mode, MouseMode::Automatic, "new installs start on Automatic");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -374,7 +394,7 @@ fn files_round_trip() {
     // A settings file from an older version keeps the new fields' defaults.
     std::fs::write(dir.join("settings.json"), r#"{"fps": 90}"#).unwrap();
     assert_eq!(store.settings().fps, 90);
-    assert_eq!(store.settings().settings_version, 1);
+    assert_eq!(store.settings().settings_version, 2);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

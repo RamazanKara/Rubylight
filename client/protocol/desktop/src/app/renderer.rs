@@ -238,7 +238,7 @@ impl App {
         let busy = self.streaming.is_some() || self.attempts.is_busy() || self.probe.is_some() || !self.ending_probes.is_empty()
             || self.pending_replace.is_some() || self.teardowns_busy();
         let Some(switch) = handheld::renderer_switch(state.choice, now, need, settings.hdr && !planes, display_hdr && !planes, busy) else { return };
-        if let Err(error) = self.rebuild_renderer(true, settings.hdr, display_hdr, vulkan_video, switch.reason()) {
+        if let Err(error) = self.rebuild_renderer(true, settings.hdr && !planes, display_hdr && !planes, vulkan_video, switch.reason()) {
             // A busy device refuses this stream only; the next one asks again.
             self.gpu_failure = Some(self.renderer_state.rebuild_refused(&error));
         }
@@ -512,6 +512,7 @@ impl App {
         self.base_probe_retried = None;
         self.packed_probed = None;
         self.window_changed = true;
+        self.refresh_hdr_display();
         let to = sdl::renderer_name(made);
         #[cfg(target_os = "linux")]
         {
@@ -712,6 +713,7 @@ impl App {
         self.base_probe_retried = None;
         self.packed_probed = None;
         self.window_changed = true;
+        self.refresh_hdr_display();
         let gpu = gpu_adapters::renderer_gpu(device).unwrap_or_else(|| "an unknown GPU".to_owned());
         eprintln!("nightjar: renderer {} made again on {gpu}, tearing {}", sdl::renderer_name(made), self.launcher.tearing_supported);
         // If a running stream was ended by this device loss, reconnect on the fresh renderer now.

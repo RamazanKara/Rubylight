@@ -490,13 +490,30 @@ fn lookup(h: &Shared, http: &dyn Http, key: &str, app: &Wanted) -> Lookup {
             Answer::Stop { app_failed } => return Lookup::Stop { app_failed },
         }
     }
-    let Some(search) = sgdb::search_url(&app.name) else {
-        return Lookup::Missing;
+    let lookup_by_name = |query: &str| -> Result<Option<u64>, bool> {
+        let Some(search) = sgdb::search_url(query) else {
+            return Ok(None);
+        };
+        match ask(h, http, key, query, &search) {
+            Answer::Body(body) => Ok(sgdb::matching_game(&body, query)),
+            Answer::NotFound | Answer::Refused => Ok(None),
+            Answer::Stop { app_failed } => Err(app_failed),
+        }
     };
-    let game = match ask(h, http, key, &app.name, &search) {
-        Answer::Body(body) => sgdb::matching_game(&body, &app.name),
-        Answer::NotFound | Answer::Refused => None,
-        Answer::Stop { app_failed } => return Lookup::Stop { app_failed },
+    let game = match lookup_by_name(&app.name) {
+        Ok(Some(id)) => Some(id),
+        Ok(None) => {
+            let cleaned = butterpollo_session::library::clean_rom_artwork_query(&app.name);
+            if cleaned.is_empty() || cleaned.eq_ignore_ascii_case(app.name.trim()) {
+                None
+            } else {
+                match lookup_by_name(&cleaned) {
+                    Ok(id) => id,
+                    Err(app_failed) => return Lookup::Stop { app_failed },
+                }
+            }
+        }
+        Err(app_failed) => return Lookup::Stop { app_failed },
     };
     let Some(game) = game else {
         return Lookup::Missing;

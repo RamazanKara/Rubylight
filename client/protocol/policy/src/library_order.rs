@@ -14,6 +14,8 @@ pub enum SortKey {
     Title,
     LastPlayed,
     Playtime,
+    /// The order the host sent the games in (e.g. ranked suggestions).
+    HostOrder,
 }
 
 /// Which way: ascending is A to Z, oldest first and least played first.
@@ -35,6 +37,9 @@ pub struct Facts {
     /// Minutes, `0` for never played, `None` when no PC says.
     #[serde(default)]
     pub playtime_minutes: Option<u64>,
+    /// 0-based position in the host's library response, `None` when unknown.
+    #[serde(default)]
+    pub host_order: Option<u64>,
 }
 
 /// The places of `games` in the order `key` and `direction` give. A game no PC says anything about
@@ -47,6 +52,10 @@ pub fn order(games: &[Facts], key: SortKey, direction: Direction) -> Vec<usize> 
             SortKey::Title => titles[a].cmp(&titles[b]),
             SortKey::LastPlayed => games[a].last_played.unwrap_or(0).cmp(&games[b].last_played.unwrap_or(0)),
             SortKey::Playtime => games[a].playtime_minutes.unwrap_or(0).cmp(&games[b].playtime_minutes.unwrap_or(0)),
+            SortKey::HostOrder => games[a]
+                .host_order
+                .unwrap_or(u64::MAX)
+                .cmp(&games[b].host_order.unwrap_or(u64::MAX)),
         };
         let by_key = match direction {
             Direction::Ascending => by_key,
@@ -58,11 +67,21 @@ pub fn order(games: &[Facts], key: SortKey, direction: Direction) -> Vec<usize> 
 }
 
 /// The places of one PC's own list of apps, given in the PC's order, under the sort chosen for Home.
-/// Title, A to Z, is the choice nobody made yet: the list stays as the PC arranged it. Any other
-/// choice sorts it as [`order`] does. Play time chosen while this PC says none for any app goes by
-/// title, as Home does while no PC sends any.
+/// Title, A to Z, is the choice nobody made yet: the list stays as the PC arranged it. Host order
+/// keeps the PC's order (ascending) or flips it (descending). Any other choice sorts it as [`order`]
+/// does. Play time chosen while this PC says none for any app goes by title, as Home does while no
+/// PC sends any.
 pub fn pc_order(apps: &[Facts], key: SortKey, direction: Direction) -> Vec<usize> {
     let key = if key == SortKey::Playtime && apps.iter().all(|app| app.playtime_minutes.is_none()) { SortKey::Title } else { key };
+    if key == SortKey::HostOrder {
+        if apps.iter().any(|app| app.host_order.is_some()) {
+            return order(apps, key, direction);
+        }
+        return match direction {
+            Direction::Ascending => (0..apps.len()).collect(),
+            Direction::Descending => (0..apps.len()).rev().collect(),
+        };
+    }
     if key == SortKey::Title && direction == Direction::Ascending {
         return (0..apps.len()).collect();
     }
@@ -118,7 +137,21 @@ mod tests {
     use super::*;
 
     fn game(title: &str, last_played: Option<u64>, playtime_minutes: Option<u64>) -> Facts {
-        Facts { title: title.to_owned(), last_played, playtime_minutes }
+        Facts {
+            title: title.to_owned(),
+            last_played,
+            playtime_minutes,
+            host_order: None,
+        }
+    }
+
+    fn ranked(title: &str, host_order: Option<u64>) -> Facts {
+        Facts {
+            title: title.to_owned(),
+            last_played: None,
+            playtime_minutes: None,
+            host_order,
+        }
     }
 
     fn games() -> Vec<Facts> {
@@ -196,5 +229,24 @@ mod tests {
         assert_eq!(defaults, serde_json::json!({"ok":{"order":[1,0]}}), "title, ascending");
         let refused: serde_json::Value = serde_json::from_str(&json::call(r#"{"key":"size","games":[]}"#)).unwrap();
         assert_eq!(refused["error"], "invalid");
+    }
+
+    #[test]
+    fn host_order_keeps_ranking_flips_on_descending_and_breaks_ties_by_title() {
+        let items = [
+            ranked("Alpha", Some(2)),
+            ranked("Zeta", Some(0)),
+            ranked("Beta", Some(0)),
+            ranked("Unknown", None),
+            ranked("Gamma", Some(1)),
+        ];
+        assert_eq!(order(&items, SortKey::HostOrder, Direction::Ascending), [2, 1, 4, 0, 3]);
+        assert_eq!(order(&items, SortKey::HostOrder, Direction::Descending), [3, 0, 4, 2, 1]);
+    }
+
+    #[test]
+    fn a_pcs_list_respects_host_order_both_ways() {
+        assert_eq!(pc_order(&games(), SortKey::HostOrder, Direction::Ascending), [0, 1, 2, 3, 4]);
+        assert_eq!(pc_order(&games(), SortKey::HostOrder, Direction::Descending), [4, 3, 2, 1, 0]);
     }
 }

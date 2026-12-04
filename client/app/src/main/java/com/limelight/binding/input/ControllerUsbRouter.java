@@ -403,8 +403,9 @@ final class ControllerUsbRouter {
         int count;
         int[] keys;
         synchronized (context) {
+            int steerButtons = chordButtonMask(context, buttons);
             count = NightjarInputJni.usbSteerMenuStep(
-                    handler.usbInputStateHandle, controllerId, buttons, leftTrigger, rightTrigger,
+                    handler.usbInputStateHandle, controllerId, steerButtons, leftTrigger, rightTrigger,
                     handler.menuComboMask, context.steerKeysOut);
             if (context.steerKeysOut[0] != 0) {
                 context.menuComboPending = false;

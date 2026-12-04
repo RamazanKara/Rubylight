@@ -5,6 +5,10 @@
     <string name="overlay_compact_screen_hz">%1$s Hz ekran</string>
     <string name="overlay_compact_rtt">%1$s ms RTT</string>
     <string name="overlay_compact_loss">%%%1$s kayıp</string>
+    <string name="overlay_micro">Mikro</string>
+    <string name="overlay_micro_rtt">%1$sms</string>
+    <string name="overlay_micro_loss">%%%1$s</string>
+    <string name="overlay_opacity_section">Opaklık</string>
     <string name="overlay_compact_waiting">Video bekleniyor</string>
     <string name="link_notice_lowered">Bilgisayar bit hızını %1$s Mbps’ye düşürdü: ağ</string>
     <string name="link_notice_keep">PC bit hızını %1$s Mbps’ye düşürdü. Bit hızınızı korumak için Kontrol Merkezini açın ve “Bit hızımı koru”yu açın.</string>
@@ -85,4 +89,7 @@
     <string name="stream_shortcut_key_unsupported">%1$s bir kısayolda kullanılamaz: çıkarmak için dokunun.</string>
     <string name="stream_shortcut_no_keyboard">Kısayol gönderilmedi: bu cihazın bilgisayara klavye girişi gönderme izni yok.</string>
     <string name="stream_shortcut_not_sent">Kısayol gönderilmedi: yayın şu anda giriş kabul etmiyor.</string>
+    <string name="stream_diagnostics">Akış ve cihaz tanılaması</string>
+    <string name="diagnostics_copy">Tanılamayı kopyala</string>
+    <string name="diagnostics_copied">Tanılama kopyalandı</string>
 </resources>

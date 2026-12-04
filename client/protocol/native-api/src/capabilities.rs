@@ -17,6 +17,19 @@ pub struct HostInfo {
     pub name: String,
     pub version: String,
     pub unique_id: String,
+    /// Host operating system description (e.g. `"Windows 11 24H2 (26100.3476)"`).
+    /// Omitted by older or third-party hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    /// Primary hardware GPU adapter name. Omitted by older or third-party hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<String>,
+    /// Primary GPU driver version string. Omitted by older or third-party hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_driver: Option<String>,
+    /// Optional host build git commit hash. Omitted when unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_commit: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

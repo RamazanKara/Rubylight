@@ -176,7 +176,7 @@
     <string name="summary_native_touchpad">將多指觸控板手勢（捲動及三指/四指滑動）直接傳送給 Windows。不支援時會回退為滑鼠移動。</string>
     <string name="stream_native_touchpad_fallback">此串流不接受觸控板手指，因此觸控板會移動滑鼠。</string>
     <string name="title_checkbox_absolute_mouse_mode">滑鼠模式</string>
-    <string name="summary_checkbox_absolute_mouse_mode">已擷取會鎖定游標以進行 3D 遊戲視角控制。桌面指標則像一般桌面游標一樣自由移動。</string>
+    <string name="summary_checkbox_absolute_mouse_mode">「自動」會在遊戲占用滑鼠時擷取滑鼠，並在電腦顯示指標時提供由本裝置繪製的桌面指標；在無法回報指標的電腦上則維持「擷取」。選擇「擷取」或「桌面指標」可讓所有遊戲使用同一種模式。</string>
     <string name="title_checkbox_mouse_nav_buttons">滑鼠上一頁/下一頁按鈕</string>
     <string name="summary_checkbox_mouse_nav_buttons">將滑鼠側面的上一頁與下一頁按鍵轉送至電腦。若裝置上右鍵會觸發返回，請保持關閉。</string>
     <string name="category_on_screen_controls_settings">螢幕控制按鈕</string>

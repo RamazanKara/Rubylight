@@ -95,7 +95,10 @@ final class MediaCodecCodecSelector {
             LimeLog.warning("No AVC decoder found");
         }
 
-        selectHevcAndAv1Decoders(prefs, requestedHdr, false);
+        boolean preferHdr10Plus = requestedHdr && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                prefs.hdrFormat != HdrFormatChoice.HDR10 &&
+                HdrPolicy.hasHdr10Plus(HdrPolicy.displayHdrTypes(outputDisplay));
+        selectHevcAndAv1Decoders(prefs, requestedHdr, false, preferHdr10Plus);
         if (requestedHdr) {
             r.dolbyVisionDecoder = MediaCodecHelper.findDolbyVisionDecoder(
                     MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvheSt);
@@ -112,7 +115,7 @@ final class MediaCodecCodecSelector {
             // report Main10. Everything 8-bit keeps exactly the decoders chosen with the setting off.
             MediaCodecInfo baseHevc = r.hevcDecoder;
             MediaCodecInfo baseAv1 = r.av1Decoder;
-            selectHevcAndAv1Decoders(prefs, requestedHdr, true);
+            selectHevcAndAv1Decoders(prefs, requestedHdr, true, false);
             r.hevcDecoder10 = DecoderSelection.reportsMain10(r.hevcDecoder, "video/hevc", prefs) ? r.hevcDecoder : null;
             r.av1Decoder10 = DecoderSelection.reportsMain10(r.av1Decoder, "video/av01", prefs) ? r.av1Decoder : null;
             r.hevcDecoder = baseHevc;
@@ -229,15 +232,16 @@ final class MediaCodecCodecSelector {
         return sdr10 && (format & MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0;
     }
 
-    private void selectHevcAndAv1Decoders(PreferenceConfiguration prefs, boolean requestedHdr, boolean wantsSdr10) {
-        r.hevcDecoder = DecoderSelection.findHevcDecoder(prefs, requestedHdr, wantsSdr10, r.avcDecoder);
+    private void selectHevcAndAv1Decoders(PreferenceConfiguration prefs, boolean requestedHdr, boolean wantsSdr10,
+                                          boolean preferHdr10Plus) {
+        r.hevcDecoder = DecoderSelection.findHevcDecoder(prefs, requestedHdr, wantsSdr10, r.avcDecoder, preferHdr10Plus);
         if (r.hevcDecoder != null) {
             LimeLog.info("Selected HEVC decoder: " + r.hevcDecoder.getName());
         } else {
             LimeLog.info("No HEVC decoder found");
         }
 
-        r.av1Decoder = DecoderSelection.findAv1Decoder(prefs, requestedHdr, wantsSdr10, r.avcDecoder, r.hevcDecoder);
+        r.av1Decoder = DecoderSelection.findAv1Decoder(prefs, requestedHdr, wantsSdr10, r.avcDecoder, r.hevcDecoder, preferHdr10Plus);
         if (r.av1Decoder != null) {
             LimeLog.info("Selected AV1 decoder: " + r.av1Decoder.getName());
         } else {

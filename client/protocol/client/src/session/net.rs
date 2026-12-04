@@ -229,6 +229,15 @@ impl ReceiveBuffer {
         self.granted < self.asked
     }
 
+    /// Usable granted receive buffer in KiB, rounded down conservatively (at least 1 when nonzero).
+    pub fn granted_kib(&self) -> u32 {
+        if self.granted == 0 {
+            0
+        } else {
+            (self.granted / 1024).clamp(1, u32::MAX as usize) as u32
+        }
+    }
+
     /// The log line for a socket that carries `what`; a short one says how to raise the cap.
     pub fn describe(&self, what: &str) -> String {
         let kib = |bytes: usize| bytes.div_ceil(1024);
@@ -281,6 +290,41 @@ pub fn bind_udp(
 
 static TOS_REFUSED: AtomicBool = AtomicBool::new(false);
 
+fn set_recv_buffer_stepped(socket: &Socket, buffer_size: usize) {
+    let mut size = buffer_size;
+    while size != 0 {
+        if socket.set_recv_buffer_size(size).is_ok() || size <= RCV_BUFFER_SIZE_MIN {
+            break;
+        }
+        size = if size - RCV_BUFFER_SIZE_STEP <= RCV_BUFFER_SIZE_MIN {
+            RCV_BUFFER_SIZE_MIN
+        } else {
+            size - RCV_BUFFER_SIZE_STEP
+        };
+    }
+}
+
+/// Probes the OS-granted UDP receive buffer for `local`'s address family without binding a port,
+/// so the client can announce `x-rl-video[0].recvBufKiB` in RTSP ANNOUNCE before binding the
+/// media socket. Returns `None` if `buffer_size` is 0 or the socket/option query fails.
+pub fn probe_udp_recv_buffer(local: SocketAddr, buffer_size: usize) -> Option<ReceiveBuffer> {
+    if buffer_size == 0 {
+        return None;
+    }
+    let socket = Socket::new(
+        Domain::for_address(local),
+        Type::DGRAM,
+        Some(Protocol::UDP),
+    )
+    .ok()?;
+    set_recv_buffer_stepped(&socket, buffer_size);
+    let granted = granted_receive_buffer(&socket).ok()?;
+    Some(ReceiveBuffer {
+        asked: buffer_size,
+        granted,
+    })
+}
+
 /// [`bind_udp`], returning the receive buffer the OS granted instead of warning about it (None
 /// with `buffer_size` 0, or when it cannot be read back, which `warn` hears).
 pub fn bind_udp_sized(
@@ -309,17 +353,7 @@ pub fn bind_udp_sized(
     if let Err(e) = priority::prioritize_socket(&socket, qos, network_priority) {
         warn(&format!("Could not set the {qos:?} socket priority: {e}"));
     }
-    let mut size = buffer_size;
-    while size != 0 {
-        if socket.set_recv_buffer_size(size).is_ok() || size <= RCV_BUFFER_SIZE_MIN {
-            break;
-        }
-        size = if size - RCV_BUFFER_SIZE_STEP <= RCV_BUFFER_SIZE_MIN {
-            RCV_BUFFER_SIZE_MIN
-        } else {
-            size - RCV_BUFFER_SIZE_STEP
-        };
-    }
+    set_recv_buffer_stepped(&socket, buffer_size);
     let buffer = match buffer_size {
         0 => None,
         asked => match granted_receive_buffer(&socket) {

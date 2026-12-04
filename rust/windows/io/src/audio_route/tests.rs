@@ -1613,3 +1613,191 @@ fn restore_microphone_keeps_journal_when_windows_ignores_set_default() -> Result
     );
     Ok(())
 }
+
+struct FormatTrackingRestoreBackend {
+    playback: Mutex<[Option<String>; 3]>,
+    missing: Mutex<Vec<String>>,
+    current_format: Mutex<Vec<u8>>,
+    fail_set_format: Mutex<bool>,
+    format_reads: std::sync::atomic::AtomicUsize,
+    set_format_calls: Mutex<Vec<(String, Vec<u8>)>>,
+}
+
+impl RestoreBackend for FormatTrackingRestoreBackend {
+    fn defaults_for(&self, flow: EDataFlow) -> Result<[Option<String>; 3]> {
+        Ok(if flow == eRender {
+            self.playback.lock().unwrap().clone()
+        } else {
+            Default::default()
+        })
+    }
+    fn set_default(&self, id: &str, role: ERole) -> Result<()> {
+        if self.missing.lock().unwrap().iter().any(|m| m == id) {
+            bail!("Element not found. (0x80070490)");
+        }
+        let index = ROLES.iter().position(|r| *r == role).unwrap();
+        self.playback.lock().unwrap()[index] = Some(id.to_owned());
+        Ok(())
+    }
+    fn format(&self, _id: &str) -> Result<Vec<u8>> {
+        self.format_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.current_format.lock().unwrap().clone())
+    }
+    fn set_format(&self, id: &str, format: &[u8]) -> Result<()> {
+        self.set_format_calls
+            .lock()
+            .unwrap()
+            .push((id.to_owned(), format.to_vec()));
+        if *self.fail_set_format.lock().unwrap() {
+            bail!("format switch rejected");
+        }
+        *self.current_format.lock().unwrap() = format.to_vec();
+        Ok(())
+    }
+}
+
+#[test]
+fn restore_skips_noop_format_and_clears_journal_format_on_partial_failure() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let all = vec![
+        Endpoint {
+            id: "{usb-headset}".into(),
+            name: "Headset (USB)".into(),
+            description: "Headset".into(),
+            adapter: "USB Audio".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        steam_endpoint("{steam}"),
+    ];
+    let stereo_48k = virtual_format(2, Sample::Pcm24In32, false);
+    let journal = Journal {
+        before: std::array::from_fn(|_| Some("{usb-headset}".into())),
+        applied: "{steam}".into(),
+        format: Some(FormatChange {
+            id: "{steam}".into(),
+            before: stereo_48k.clone(),
+            applied: stereo_48k.clone(),
+        }),
+        capture_before: Default::default(),
+    };
+    save(dir.path(), &journal)?;
+
+    let backend = FormatTrackingRestoreBackend {
+        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
+        missing: Mutex::new(vec!["{usb-headset}".into()]),
+        current_format: Mutex::new(stereo_48k),
+        fail_set_format: Mutex::new(false),
+        format_reads: std::sync::atomic::AtomicUsize::new(0),
+        set_format_calls: Mutex::new(Vec::new()),
+    };
+
+    // Attempt 1: default restore fails with Element not found, but format is
+    // already equal to `before` (before == applied) -> must skip `set_format`
+    // and persist `journal.format = None` so retries never poke Steam Speakers.
+    let err = restore_with(dir.path(), &all, false, &backend).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("restoring the previous audio endpoint")
+    );
+    assert!(
+        backend.set_format_calls.lock().unwrap().is_empty(),
+        "no-op format restore must not call set_format"
+    );
+    assert_eq!(
+        backend
+            .format_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    let persisted: Journal = serde_json::from_slice(&std::fs::read(path(dir.path()))?)?;
+    assert!(
+        persisted.format.is_none(),
+        "journal.format must be cleared on disk even when default restore fails"
+    );
+    assert_eq!(persisted.applied, "{steam}");
+    assert_eq!(persisted.before, journal.before);
+
+    // Attempt 2: journal.format is already None -> does not even query format.
+    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+    assert!(backend.set_format_calls.lock().unwrap().is_empty());
+    assert_eq!(
+        backend
+            .format_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+
+    // USB headset returns -> restores defaults and clears journal completely.
+    backend.missing.lock().unwrap().clear();
+    restore_with(dir.path(), &all, false, &backend)?;
+    assert!(!has_pending_playback(dir.path()));
+    assert!(backend.set_format_calls.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn restore_persists_cleared_format_after_successful_set_format_and_keeps_on_set_format_error()
+-> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let all = vec![
+        Endpoint {
+            id: "{hdmi-tv}".into(),
+            name: "LG TV".into(),
+            description: "LG TV".into(),
+            adapter: "AMD HDMI".into(),
+            default: false,
+            virtual_sink: false,
+        },
+        steam_endpoint("{steam}"),
+    ];
+    let stereo = virtual_format(2, Sample::Pcm16, false);
+    let surround = virtual_format(6, Sample::Float32, false);
+    let journal = Journal {
+        before: std::array::from_fn(|_| Some("{hdmi-tv}".into())),
+        applied: "{steam}".into(),
+        format: Some(FormatChange {
+            id: "{steam}".into(),
+            before: stereo.clone(),
+            applied: surround.clone(),
+        }),
+        capture_before: Default::default(),
+    };
+    save(dir.path(), &journal)?;
+
+    let backend = FormatTrackingRestoreBackend {
+        playback: Mutex::new(std::array::from_fn(|_| Some("{steam}".into()))),
+        missing: Mutex::new(vec!["{hdmi-tv}".into()]),
+        current_format: Mutex::new(surround),
+        fail_set_format: Mutex::new(true),
+        format_reads: std::sync::atomic::AtomicUsize::new(0),
+        set_format_calls: Mutex::new(Vec::new()),
+    };
+
+    // Attempt 1: set_format itself fails -> journal.format stays pending for retry.
+    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+    assert_eq!(backend.set_format_calls.lock().unwrap().len(), 1);
+    let persisted: Journal = serde_json::from_slice(&std::fs::read(path(dir.path()))?)?;
+    assert!(
+        persisted.format.is_some(),
+        "failed set_format must keep journal.format pending"
+    );
+
+    // Attempt 2: set_format succeeds while default device is still missing ->
+    // format is restored once and cleared on disk so later retries never touch it.
+    *backend.fail_set_format.lock().unwrap() = false;
+    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+    assert_eq!(backend.set_format_calls.lock().unwrap().len(), 2);
+    assert_eq!(*backend.current_format.lock().unwrap(), stereo);
+    let persisted: Journal = serde_json::from_slice(&std::fs::read(path(dir.path()))?)?;
+    assert!(
+        persisted.format.is_none(),
+        "succeeded set_format must clear journal.format on disk despite default failure"
+    );
+
+    // Attempt 3: still missing default device -> set_format is NOT called again.
+    assert!(restore_with(dir.path(), &all, false, &backend).is_err());
+    assert_eq!(backend.set_format_calls.lock().unwrap().len(), 2);
+    Ok(())
+}

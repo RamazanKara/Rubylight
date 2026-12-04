@@ -661,28 +661,52 @@ public class MediaCodecAsyncAndFixesTest {
     }
 
     @Test
-    public void av1DolbyVisionBaseFormatIncludesLevelAndDvvcRecord() {
+    public void av1DolbyVisionBaseFormatOmitsCsdAndClampsAdvertisedLevel() {
         renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
         renderer.videoFormat = MoonBridge.VIDEO_FORMAT_AV1_MAIN10;
         renderer.initialWidth = 2560;
         renderer.initialHeight = 1600;
         renderer.refreshRate = 165;
 
+        // Without an advertised max level, AV1 Dolby Vision Profile 10 sets KEY_PROFILE only
+        // and omits synthetic csd-0/csd-2 (Media3 #2830/#3153, nightjar#249).
+        MediaFormat unadvertised = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
+        assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110,
+                unadvertised.getInteger(MediaFormat.KEY_PROFILE));
+        assertFalse("AV1 DV must omit KEY_LEVEL when decoder advertises no level",
+                unadvertised.containsKey(MediaFormat.KEY_LEVEL));
+        assertFalse("AV1 DV must not attach synthetic av1C in csd-0", unadvertised.containsKey("csd-0"));
+        assertFalse("AV1 DV must not attach orphaned dvvC in csd-2", unadvertised.containsKey("csd-2"));
+
+        // With an advertised max level, KEY_LEVEL is populated and clamped to maxAdvertised.
+        MediaCodecInfo.CodecProfileLevel uhd120 = new MediaCodecInfo.CodecProfileLevel();
+        uhd120.profile = MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110;
+        uhd120.level = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120;
+        renderer.dolbyVisionAv1Decoder = MediaCodecInfoBuilder.newBuilder()
+                .setName("c2.dolby.vision.decoder")
+                .setIsHardwareAccelerated(true)
+                .setIsSoftwareOnly(false)
+                .setCapabilities(MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
+                        .setMediaFormat(MediaFormat.createVideoFormat(HdrFormatPolicy.MIME_DOLBY_VISION, 3840, 2160))
+                        .setProfileLevels(new MediaCodecInfo.CodecProfileLevel[] {uhd120})
+                        .setColorFormats(new int[] {MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible})
+                        .build())
+                .build();
         MediaFormat format = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
         assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionProfileDvav110,
                 format.getInteger(MediaFormat.KEY_PROFILE));
         assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd120,
                 format.getInteger(MediaFormat.KEY_LEVEL));
-        java.nio.ByteBuffer csd2 = format.getByteBuffer("csd-2");
-        assertNotNull("AV1 Dolby Vision must attach dvvC in csd-2", csd2);
-        assertEquals(24, csd2.remaining());
-        byte[] dvvc = new byte[24];
-        csd2.get(dvvc);
-        assertEquals(1, dvvc[0]); // version major 1
-        assertEquals(0, dvvc[1]); // version minor 0
-        assertEquals((10 << 1), dvvc[2] & 0xFF); // profile 10, level high bit 0
-        assertEquals(((10 & 0x1F) << 3) | 0x05, dvvc[3] & 0xFF); // level 10, rpu=1, el=0, bl=1
-        assertEquals(0x10, dvvc[4] & 0xFF); // bl_signal_compatibility_id = 1 (HDR10)
+        assertFalse(format.containsKey("csd-0"));
+        assertFalse(format.containsKey("csd-2"));
+
+        // A lower advertised max level clamps KEY_LEVEL to the decoder's ceiling.
+        uhd120.level = MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60;
+        MediaFormat clamped = renderer.session.createBaseMediaFormat(HdrFormatPolicy.MIME_DOLBY_VISION);
+        assertEquals(MediaCodecInfo.CodecProfileLevel.DolbyVisionLevelUhd60,
+                clamped.getInteger(MediaFormat.KEY_LEVEL));
+        assertFalse(clamped.containsKey("csd-0"));
+        assertFalse(clamped.containsKey("csd-2"));
     }
 
     @Test

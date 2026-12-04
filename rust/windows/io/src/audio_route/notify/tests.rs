@@ -80,6 +80,47 @@ fn every_endpoint_callback_wakes_the_upkeep() {
 }
 
 #[test]
+fn endpoint_changes_filter_ignores_property_value_and_removal_callbacks() {
+    let fake = Rc::new(Fake::default());
+    let (count, wake) = counter();
+    let watch = EndpointWatch::register_filtered(
+        Box::new(Source(fake.clone())),
+        wake,
+        NotifyFilter::EndpointChanges,
+    )
+    .unwrap();
+    let client = fake.held.lock().unwrap().clone().unwrap();
+    let id = w!("{0.0.0.00000000}.{fake}");
+    // SAFETY: `id` is a static NUL-terminated string and `client` is the live
+    // listener the fake holds.
+    unsafe {
+        client
+            .OnPropertyValueChanged(id, PROPERTYKEY::default())
+            .unwrap();
+        client.OnDeviceRemoved(id).unwrap();
+    }
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "OnPropertyValueChanged and OnDeviceRemoved must not wake EndpointChanges listeners"
+    );
+    // SAFETY: `id` is a static NUL-terminated string and `client` is the live
+    // listener the fake holds.
+    unsafe {
+        client
+            .OnDefaultDeviceChanged(eRender, eConsole, id)
+            .unwrap();
+        client
+            .OnDeviceStateChanged(id, DEVICE_STATE_ACTIVE)
+            .unwrap();
+        client.OnDeviceAdded(id).unwrap();
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 3);
+    drop(client);
+    drop(watch);
+}
+
+#[test]
 fn dropping_the_watch_unregisters_and_releases_the_listener() {
     let fake = Rc::new(Fake::default());
     let (count, wake) = counter();

@@ -586,8 +586,10 @@ pub(crate) fn open_window_and_renderer(
         SDL_SetRenderVSync(renderer, 1);
         (window, renderer, SDL_RegisterEvents(1))
     };
-    // Windows windows take the executable's icon (build.rs) in every size the shell asks for.
-    #[cfg(not(windows))]
+    // Windows uses the executable's embedded .ico (build.rs) and macOS uses Nightjar.icns from
+    // the app bundle; calling SDL_SetWindowIcon on macOS overwrites the Retina Dock icon with a
+    // 64x64 bitmap (nightjar#270).
+    #[cfg(target_os = "linux")]
     sdl::set_icon(window, &theme::logo_rgba(64), 64);
     sdl::exclude_from_capture_if_asked(window);
     // Before the window shows, so its first frame already has the dark bar; again when the palette changes.

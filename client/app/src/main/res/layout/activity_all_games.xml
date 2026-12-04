@@ -37,6 +37,12 @@
                             android:importantForAccessibility="no" />
                     </LinearLayout>
                 </com.limelight.ui.GlassSurface>
+                <com.limelight.ui.GlassSurface android:id="@+id/all_games_sort" android:layout_width="@dimen/glass_capsule" android:layout_height="@dimen/glass_capsule"
+                    android:layout_marginStart="8dp" android:focusable="true" android:clickable="true" android:defaultFocusHighlightEnabled="false"
+                    android:contentDescription="@string/home_view_sort">
+                    <ImageView android:layout_width="22dp" android:layout_height="22dp" android:layout_gravity="center"
+                        android:src="@drawable/ic_glass_grid" android:importantForAccessibility="no" />
+                </com.limelight.ui.GlassSurface>
                 <com.limelight.ui.GlassSurface android:id="@+id/all_games_search" android:layout_width="@dimen/glass_capsule" android:layout_height="@dimen/glass_capsule"
                     android:layout_marginStart="8dp" android:focusable="true" android:clickable="true" android:defaultFocusHighlightEnabled="false"
                     android:contentDescription="@string/library_search">

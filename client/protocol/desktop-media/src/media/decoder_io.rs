@@ -96,7 +96,14 @@ pub(super) fn refused_by(hardware: AVPixelFormat, format: AVPixelFormat) -> bool
 
 /// A refused decoder's name: its codec, with the backend that refused it.
 pub(super) fn refused_name(name: &str, hardware: Hardware) -> String {
-    let codec = name.rsplit_once(' ').map_or(name, |(codec, _)| codec);
+    let codec = name
+        .strip_suffix("_d3d11va")
+        .or_else(|| name.strip_suffix("_vaapi"))
+        .or_else(|| name.strip_suffix("_videotoolbox"))
+        .or_else(|| name.strip_suffix("_vulkan"))
+        .or_else(|| name.strip_suffix("_nvdec"))
+        .or_else(|| name.rsplit_once(' ').map(|(codec, _)| codec))
+        .unwrap_or(name);
     format!("{codec} (software, {} refused)", hardware.label())
 }
 

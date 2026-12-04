@@ -1,5 +1,6 @@
 //! Stream network recovery, microphone routing, input capture, clipboard, menu, and accessors.
 
+use super::mouse_mode::{self, CursorMode};
 use super::*;
 
 impl Streaming {
@@ -134,6 +135,16 @@ impl Streaming {
         } else {
             None
         };
+        // A mouse mode locked with its hotkeys holds for the stream, its automatic reconnects too.
+        if automatic {
+            mouse_mode::carry_lock(
+                self.host_id,
+                self.plan.app.id,
+                self.mouse_auto
+                    .as_ref()
+                    .and_then(|auto| auto.policy.locked()),
+            );
+        }
         Some(plan)
     }
 
@@ -369,13 +380,12 @@ impl Streaming {
 
     /// Whether this stream captures the mouse and keyboard: not a view-only remote monitor, and
     /// not Microphone only, which sends nothing but the microphone.
-    fn takes_input(&self) -> bool {
+    pub(super) fn takes_input(&self) -> bool {
         self.facts.role != AppRole::RemoteMonitor && !self.plan.mic_only
     }
 
-    /// Synchronizes the host cursor shape/position request (`0x5540`) with the current input
-    /// capture, mouse mode, and KMS direct-scanout state.
-    pub(super) fn sync_cursor_mode(&mut self, window: *mut SDL_Window) {
+    /// What the cursor request (`0x5540`) depends on now.
+    pub(super) fn cursor_ask(&self, window: *mut SDL_Window) -> mouse_mode::CursorAsk {
         let sdl_cursor_shows = if crate::kms::active() {
             // SAFETY: a live window; its renderer, if any, lives as long.
             let renderer = unsafe { SDL_GetRenderer(window) };
@@ -384,34 +394,80 @@ impl Streaming {
         } else {
             true
         };
-        let mode = cursor_mode_asked(
-            self.captured,
-            self.absolute,
-            self.settings.cursor_shapes,
-            self.facts.cursor_shapes,
-            self.facts.cursor_position,
+        mouse_mode::CursorAsk {
+            captured: self.captured,
+            absolute: self.absolute,
+            setting: self.settings.cursor_shapes,
+            host_shapes: self.facts.cursor_shapes,
+            host_position: self.facts.cursor_position,
             sdl_cursor_shows,
-            self.kms_engaged(),
-        );
-        let cursor_shapes = mode != CursorMode::Off;
+            kms_engaged: self.kms_engaged(),
+            automatic: self.mouse_auto.is_some(),
+        }
+    }
+
+    /// The cursor request this stream would send now, and what it would ask.
+    fn cursor_request(&self, window: *mut SDL_Window) -> (mouse_mode::CursorAsk, CursorRequest) {
+        let ask = self.cursor_ask(window);
+        let mode = mouse_mode::cursor_mode_asked(ask);
+        let automatic = mode == CursorMode::Automatic;
         let overlay_mode = mode == CursorMode::OverlaySprite;
-        let want_position = overlay_mode && self.facts.cursor_position;
-        if (cursor_shapes != self.cursor.enabled
-            || overlay_mode != self.cursor.overlay_mode
-            || want_position != self.cursor.want_position)
+        let request = CursorRequest {
+            enabled: mode != CursorMode::Off,
+            overlay_mode,
+            want_position: (overlay_mode || automatic) && self.facts.cursor_position,
+            automatic,
+        };
+        (ask, request)
+    }
+
+    /// What the cursor last asked of the PC.
+    fn cursor_asked(&self) -> CursorRequest {
+        CursorRequest {
+            enabled: self.cursor.enabled,
+            overlay_mode: self.cursor.overlay_mode,
+            want_position: self.cursor.want_position,
+            automatic: self.cursor.automatic,
+        }
+    }
+
+    /// Whether the cursor request would change now: automatic mouse mode follows video planes
+    /// that engage or give up during the stream.
+    pub(super) fn cursor_request_changed(&self, window: *mut SDL_Window) -> bool {
+        self.cursor_request(window).1 != self.cursor_asked()
+    }
+
+    /// Synchronizes the host cursor shape/position request (`0x5540`) with the current input
+    /// capture, mouse mode, and KMS direct-scanout state. In automatic mouse mode it asks once,
+    /// for shapes, positions and state, and keeps that across its switches.
+    pub(super) fn sync_cursor_mode(&mut self, window: *mut SDL_Window) {
+        let (ask, request) = self.cursor_request(window);
+        self.note_automatic_blocked(mouse_mode::automatic_blocked(ask));
+        if request != self.cursor_asked()
             && self
                 .session
                 .send(ClientMessage::CursorShapeRequest {
-                    enabled: cursor_shapes,
-                    want_position,
+                    enabled: request.enabled,
+                    want_position: request.want_position,
+                    want_state: request.automatic,
                 })
                 .is_ok()
         {
+            let was_automatic = self.cursor.automatic;
             self.cursor.clear();
-            self.cursor.enabled = cursor_shapes;
-            self.cursor.overlay_mode = overlay_mode;
-            self.cursor.want_position = want_position;
+            self.cursor.enabled = request.enabled;
+            self.cursor.overlay_mode = request.overlay_mode;
+            self.cursor.want_position = request.want_position;
+            self.cursor.automatic = request.automatic;
             self.needs_redraw = true;
+            if was_automatic && !request.automatic {
+                let absolute = self.absolute;
+                self.automatic_mouse_ended();
+                if self.absolute != absolute {
+                    // Back to Captured: what it asks for itself.
+                    self.sync_cursor_mode(window);
+                }
+            }
         }
     }
 
@@ -420,15 +476,22 @@ impl Streaming {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input();
         self.captured = on;
+        // Automatic mouse mode: motion held for a click from before is stale now.
+        if let Some(auto) = self.mouse_auto.as_mut() {
+            auto.after_clicks.clear();
+        }
         self.sync_cursor_mode(window);
         // SAFETY: a live window.
         unsafe {
             if self.absolute {
                 SDL_SetWindowRelativeMouseMode(window, false);
-                if on && !self.cursor.enabled {
-                    SDL_HideCursor();
-                } else {
-                    SDL_ShowCursor();
+                // Automatic mouse mode shows the OS cursor as the PC's state says, below.
+                if !self.cursor.automatic {
+                    if on && !self.cursor.enabled {
+                        SDL_HideCursor();
+                    } else {
+                        SDL_ShowCursor();
+                    }
                 }
             } else {
                 SDL_SetWindowRelativeMouseMode(window, on);
@@ -444,6 +507,13 @@ impl Streaming {
             on && !self.absolute && self.focused,
             self.settings.mouse_speed,
         );
+        // Automatic mouse mode: its confinement goes with the capture, and its cursors follow.
+        self.sync_confinement(window);
+        self.sync_automatic_cursor();
+        if on {
+            // Taken back in desktop pointer: the PC's cursor comes to the pointer.
+            self.pointer_to_pc(window);
+        }
     }
 
     pub fn raise_all_keys(&mut self) {
@@ -459,6 +529,11 @@ impl Streaming {
                 q,
             );
         });
+        // Every button is up now: automatic mouse mode no longer holds a return to absolute
+        // input for one (the next pass applies it, `follow_mouse`).
+        if let Some(auto) = self.mouse_auto.as_mut() {
+            auto.policy.set_buttons_held(recovery::now_ms(), false);
+        }
     }
 
     pub fn clipboard(&mut self, send: bool) {
@@ -778,6 +853,14 @@ impl Streaming {
         Some(change)
     }
 
+    /// The overlay opacity the user chose in the Control Center since the settings last kept it.
+    pub fn take_overlay_opacity_change(&mut self) -> Option<u32> {
+        (self.overlay_opacity != self.overlay_opacity_kept).then(|| {
+            self.overlay_opacity_kept = self.overlay_opacity;
+            self.overlay_opacity
+        })
+    }
+
     /// Whether the stream has shown its first picture.
     pub fn has_picture(&self) -> bool {
         self.first_frame
@@ -890,92 +973,15 @@ fn release_held_inputs(
     }
 }
 
+/// The cursor request (`0x5540`) as sent, or as it would be sent now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CursorMode {
-    Off,
-    /// Desktop pointer (absolute) mode: SDL draws the OS cursor.
-    OsCursor,
-    /// Captured mouse (relative) mode: SDL hides the OS cursor for aiming, and Nightjar draws
-    /// the host cursor (`0x5541`) at its synced position (`0x5542`) as an overlay sprite.
-    OverlaySprite,
-}
-
-/// How to ask the host for cursor shapes (Local cursor): OS cursor in Desktop pointer mode (when
-/// SDL's cursor can reach the display), or an overlay sprite in Captured mouse mode when the host
-/// also streams cursor positions (`0x5542`) and KMS direct scanout is not bypassing the renderer.
-/// Otherwise the host keeps the cursor in the video.
-fn cursor_mode_asked(
-    captured: bool,
-    absolute: bool,
-    setting: bool,
-    host_shapes: bool,
-    host_position: bool,
-    sdl_cursor_shows: bool,
-    kms_engaged: bool,
-) -> CursorMode {
-    if !captured || !setting || !host_shapes {
-        return CursorMode::Off;
-    }
-    if absolute {
-        if sdl_cursor_shows {
-            CursorMode::OsCursor
-        } else {
-            CursorMode::Off
-        }
-    } else if host_position && !kms_engaged {
-        CursorMode::OverlaySprite
-    } else {
-        CursorMode::Off
-    }
-}
-
-#[cfg(test)]
-mod cursor_shapes_tests {
-    use super::{CursorMode, cursor_mode_asked};
-
-    #[test]
-    fn the_host_keeps_its_cursor_when_sdl_cannot_show_one() {
-        assert_eq!(
-            cursor_mode_asked(true, true, true, true, true, true, false),
-            CursorMode::OsCursor,
-            "Local cursor in Desktop pointer mode"
-        );
-        assert_eq!(
-            cursor_mode_asked(true, true, true, true, true, false, false),
-            CursorMode::Off,
-            "straight to the display on the GPU renderer"
-        );
-        assert_eq!(
-            cursor_mode_asked(true, false, true, true, true, true, false),
-            CursorMode::OverlaySprite,
-            "Captured mouse mode with 0x5542 position sync"
-        );
-        assert_eq!(
-            cursor_mode_asked(true, false, true, true, true, true, true),
-            CursorMode::Off,
-            "KMS direct scanout bypasses draw_overlay so host must keep cursor in video"
-        );
-        assert_eq!(
-            cursor_mode_asked(true, false, true, true, false, true, false),
-            CursorMode::Off,
-            "Captured mouse mode on older host without 0x5542"
-        );
-        assert_eq!(
-            cursor_mode_asked(true, true, false, true, true, true, false),
-            CursorMode::Off,
-            "Local cursor off"
-        );
-        assert_eq!(
-            cursor_mode_asked(true, true, true, false, true, true, false),
-            CursorMode::Off,
-            "a host without cursor shapes"
-        );
-        assert_eq!(
-            cursor_mode_asked(false, true, true, true, true, true, false),
-            CursorMode::Off,
-            "input not captured"
-        );
-    }
+struct CursorRequest {
+    enabled: bool,
+    /// The sprite draws the PC's cursor (Captured with positions).
+    overlay_mode: bool,
+    want_position: bool,
+    /// Automatic mouse mode: positions and state, in both of its modes.
+    automatic: bool,
 }
 
 #[cfg(test)]

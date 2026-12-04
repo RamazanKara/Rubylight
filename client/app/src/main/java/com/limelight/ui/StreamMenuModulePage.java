@@ -251,7 +251,7 @@ final class StreamMenuModulePage {
     private void addBitrateSlider(Options o) {
         if (bitrateSlider != null || o.bitrateKbps <= 0 || o.bitrateChange == null) return;
         TextView[] shown = new TextView[1];
-        bitrateSlider = BitrateSlider.inline(context, o.bitrateKbps, text -> {
+        bitrateSlider = BitrateSlider.inline(context, o.bitrateKbps, o.bitratePyroWave, text -> {
             if (shown[0] != null) shown[0].setText(text);
             if (bitrateRow != null) bitrateRow.setValue(text);
         }, o.bitrateChange);

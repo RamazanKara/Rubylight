@@ -314,6 +314,11 @@ impl Streaming {
         if let Some(line) = &frame_warp_line {
             lines.push(("Frame Warp".into(), line.clone()));
         }
+        // With the Automatic mouse mode setting: the mode it is in, locked, or why it is not.
+        let mouse_line = self.mouse_overlay_line();
+        if let Some(line) = mouse_line {
+            lines.push(("Mouse".into(), line.into()));
+        }
         lines.extend(host_lines(&w));
         if w.latency_n > 0 {
             lines.push((
@@ -325,28 +330,22 @@ impl Streaming {
             ));
         }
         let channels = c.audio_channels.load(Ordering::Relaxed);
-        let mut audio = match channels {
-            0 => "no output device".to_owned(),
-            2 => "stereo".to_owned(),
-            6 => "5.1".to_owned(),
-            8 => "7.1".to_owned(),
-            n => format!("{n} channels"),
-        };
-        if channels > 0 {
-            audio.push_str(&format!(
-                ", {:.0} ms buffered",
-                c.audio_queued_us.load(Ordering::Relaxed) as f64 / 1000.0
-            ));
-        }
-        if now.4 > last.4 {
-            audio.push_str(&format!(", {} packets dropped to stay in sync", now.4 - last.4));
-        }
-        if now.5 > last.5 {
-            audio.push_str(&format!(", {} underruns", now.5 - last.5));
-        }
-        if now.6 > last.6 {
-            audio.push_str(&format!(", {} packets concealed", now.6 - last.6));
-        }
+        let audio_bytes = c.audio_bytes.load(Ordering::Relaxed);
+        let audio_delta = audio_bytes.saturating_sub(self.last_audio_bytes);
+        self.last_audio_bytes = audio_bytes;
+        let audio_kbps = (audio_delta > 0 && secs > 0.0)
+            .then(|| ((audio_delta as f64 * 8.0) / (secs * 1000.0)).round() as u32);
+        let audio = format_audio_line(
+            c.audio_codec.load(Ordering::Relaxed),
+            audio_kbps,
+            channels,
+            c.audio_sample_rate.load(Ordering::Relaxed),
+            c.audio_bit_depth.load(Ordering::Relaxed),
+            c.audio_queued_us.load(Ordering::Relaxed),
+            now.4.saturating_sub(last.4),
+            now.5.saturating_sub(last.5),
+            now.6.saturating_sub(last.6),
+        );
         lines.push(("Audio".into(), audio));
         lines.push(("Bitrate".into(), format!("{:.1} Mbps{}", f64::from(self.facts.bitrate_kbps) / 1000.0,
             if self.adaptive_bitrate || self.client_hint_active() { ", automatic" } else { "" })));
@@ -380,8 +379,9 @@ impl Streaming {
         lines.extend(overlay::wire(&measures));
         let mut statistics = overlay::statistics(&lines[0].1, &measures);
         statistics.extend(frame_warp_line.map(|line| ("Frame Warp".to_owned(), line)));
+        statistics.extend(mouse_line.map(|line| ("Mouse".to_owned(), line.to_owned())));
         let now_ms = self.started.elapsed().as_millis() as u64;
-        let wanted = self.overlay_visible && self.overlay_mode != OverlayMode::Compact && self.facts.role != AppRole::InputOnly;
+        let wanted = self.overlay_visible && !self.overlay_mode.one_line() && self.facts.role != AppRole::InputOnly;
         if let Some(generation) = self.hardware_poll.due(now_ms, wanted) {
             self.request_hardware(generation);
         }
@@ -396,6 +396,7 @@ impl Streaming {
             lines,
             statistics,
             compact: overlay::compact(&measures),
+            micro: overlay::micro(&measures),
             notice: self.link_notice.as_ref().map(link_notice_line),
         };
         let timing = std::mem::take(&mut *lock(&self.shared.decode_window));
@@ -662,5 +663,236 @@ mod early_tests {
         for part in ["3600 frames to the decoder", "40 skipped for a newer frame", "12 dropped over the decoder queue", "5 replaced"] {
             assert!(video.contains(part), "{video}");
         }
+    }
+}
+
+/// Formats the Debug overlay & Copy stats Audio line with codec, live bitrate, channels,
+/// sample rate, bit depth, buffer depth, and drop/underrun/concealment counters.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn format_audio_line(
+    codec: u8,
+    bitrate_kbps: Option<u32>,
+    channels: u64,
+    sample_rate_hz: u32,
+    bit_depth: u8,
+    queued_us: u64,
+    dropped: u64,
+    underruns: u64,
+    concealed: u64,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if codec != 0 {
+        parts.push(nightjar_core::audio::passthrough::codec_name(codec).to_owned());
+    }
+    if let Some(kbps) = bitrate_kbps.filter(|&k| k > 0) {
+        parts.push(format!("{kbps} kbps"));
+    }
+    let ch = match channels {
+        0 => "no output device".to_owned(),
+        2 => "stereo".to_owned(),
+        6 => "5.1".to_owned(),
+        8 => "7.1".to_owned(),
+        n => format!("{n} ch"),
+    };
+    parts.push(ch);
+    if sample_rate_hz > 0 {
+        if sample_rate_hz.is_multiple_of(1000) {
+            parts.push(format!("{} kHz", sample_rate_hz / 1000));
+        } else {
+            parts.push(format!("{:.1} kHz", f64::from(sample_rate_hz) / 1000.0));
+        }
+    }
+    if bit_depth > 0 {
+        if bit_depth == 32 && codec == rubylight_protocol::audio_ext::CODEC_OPUS {
+            parts.push("32-bit float".to_owned());
+        } else {
+            parts.push(format!("{bit_depth}-bit"));
+        }
+    }
+    let mut audio = parts.join(" · ");
+    if channels > 0 {
+        audio.push_str(&format!(", {:.0} ms buffered", queued_us as f64 / 1000.0));
+    }
+    if dropped > 0 {
+        audio.push_str(&format!(", {dropped} packets dropped to stay in sync"));
+    }
+    if underruns > 0 {
+        audio.push_str(&format!(", {underruns} underruns"));
+    }
+    if concealed > 0 {
+        audio.push_str(&format!(", {concealed} packets concealed"));
+    }
+    audio
+}
+
+/// Client-side platform and graphics details for the Stream & device diagnostics view.
+pub struct ClientDiagnostics<'a> {
+    pub version: &'a str,
+    pub os: &'a str,
+    pub arch: &'a str,
+    pub renderer: &'a str,
+    pub decoder: &'a str,
+    pub display: Option<String>,
+}
+
+/// Formats a copyable plain-text Stream & device diagnostics snapshot covering client hardware,
+/// optional host platform/GPU/driver metadata, and live stream/audio metrics.
+pub fn format_diagnostics_report(
+    client: &ClientDiagnostics<'_>,
+    app_name: &str,
+    host_name: &str,
+    host: &HostDiagnostics,
+    overlay_lines: &[(String, String)],
+) -> String {
+    let mut out = String::new();
+    out.push_str("Client\n");
+    out.push_str(&format!("  Nightjar: {} ({} {})\n", client.version, client.os, client.arch));
+    if !client.renderer.is_empty() {
+        out.push_str(&format!("  Renderer: {}\n", client.renderer));
+    }
+    if !client.decoder.is_empty() {
+        out.push_str(&format!("  Decoder: {}\n", client.decoder));
+    }
+    if let Some(display) = &client.display
+        && !display.is_empty()
+    {
+        out.push_str(&format!("  Display: {display}\n"));
+    }
+    out.push_str("\nHost\n");
+    if !host_name.is_empty() {
+        out.push_str(&format!("  PC: {host_name}\n"));
+    }
+    if let Some(version) = host.version.as_deref().filter(|s| !s.is_empty()) {
+        match host.git_commit.as_deref().filter(|s| !s.is_empty()) {
+            Some(sha) => out.push_str(&format!("  Version: {version} ({sha})\n")),
+            None => out.push_str(&format!("  Version: {version}\n")),
+        }
+    }
+    if let Some(os) = host.os.as_deref().filter(|s| !s.is_empty()) {
+        out.push_str(&format!("  OS: {os}\n"));
+    }
+    if let Some(gpu) = host.gpu.as_deref().filter(|s| !s.is_empty()) {
+        out.push_str(&format!("  GPU: {gpu}\n"));
+    }
+    if let Some(driver) = host.gpu_driver.as_deref().filter(|s| !s.is_empty()) {
+        out.push_str(&format!("  Driver: {driver}\n"));
+    }
+    out.push_str("\nStream\n");
+    if !app_name.is_empty() {
+        out.push_str(&format!("  App: {app_name}\n"));
+    }
+    for (label, value) in overlay_lines {
+        out.push_str(&format!("  {label}: {value}\n"));
+    }
+    out
+}
+
+impl Streaming {
+    /// Formats the Debug overlay lines as plain text for Copy performance stats.
+    pub fn overlay_copy_text(&self) -> String {
+        if self.overlay.lines.is_empty() {
+            return String::new();
+        }
+        let mut out = format!("{} · {}\n", self.facts.app_name, self.facts.host_name);
+        for (label, value) in &self.overlay.lines {
+            out.push_str(&format!("{label}: {value}\n"));
+        }
+        out
+    }
+
+    /// Formats the selectable Stream & device diagnostics text shown in Control Center and
+    /// embedded in in-stream problem reports.
+    pub fn diagnostics_text(&self, client_version: &str, client_renderer: &str) -> String {
+        let decoder = lock(&self.shared.decoder_name).clone();
+        let display = self.plan.display.reported_refresh_hz().map(|hz| {
+            format!(
+                "{}×{} @ {:.2} Hz",
+                self.plan.display.width, self.plan.display.height, hz
+            )
+        });
+        let client = ClientDiagnostics {
+            version: client_version,
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
+            renderer: client_renderer,
+            decoder: &decoder,
+            display,
+        };
+        format_diagnostics_report(
+            &client,
+            &self.facts.app_name,
+            &self.facts.host_name,
+            &self.facts.host_diagnostics,
+            &self.overlay.lines,
+        )
+    }
+}
+
+#[cfg(test)]
+mod audio_and_diagnostics_tests {
+    use super::*;
+    use rubylight_protocol::audio_ext::{CODEC_OPUS, CODEC_PCM};
+
+    #[test]
+    fn audio_line_surfaces_codec_bitrate_channels_sample_rate_and_bit_depth() {
+        let opus = format_audio_line(CODEC_OPUS, Some(128), 2, 48_000, 32, 20_000, 0, 0, 0);
+        assert_eq!(opus, "Opus · 128 kbps · stereo · 48 kHz · 32-bit float, 20 ms buffered");
+
+        let pcm = format_audio_line(CODEC_PCM, Some(1536), 6, 48_000, 16, 15_000, 2, 1, 3);
+        assert!(pcm.contains("PCM · 1536 kbps · 5.1 · 48 kHz · 16-bit, 15 ms buffered"), "{pcm}");
+        assert!(pcm.contains("2 packets dropped to stay in sync"), "{pcm}");
+        assert!(pcm.contains("1 underruns"), "{pcm}");
+        assert!(pcm.contains("3 packets concealed"), "{pcm}");
+
+        let muted = format_audio_line(CODEC_OPUS, None, 0, 48_000, 32, 0, 0, 0, 0);
+        assert_eq!(muted, "Opus · no output device · 48 kHz · 32-bit float");
+    }
+
+    #[test]
+    fn diagnostics_report_includes_host_metadata_and_degrades_gracefully_for_older_hosts() {
+        let client = ClientDiagnostics {
+            version: "7.2.0",
+            os: "windows",
+            arch: "x86_64",
+            renderer: "direct3d11",
+            decoder: "Direct3D 11",
+            display: Some("2560×1440 @ 120.00 Hz".into()),
+        };
+        let full_host = HostDiagnostics {
+            version: Some("7.2.0".into()),
+            os: Some("Windows 11 Pro 24H2 (build 26100)".into()),
+            gpu: Some("AMD Radeon RX 9070 XT".into()),
+            gpu_driver: Some("32.0.13031.3015".into()),
+            git_commit: Some("abc1234".into()),
+        };
+        let lines = vec![
+            ("Stream".into(), "2560×1440 · 120 FPS · HEVC".into()),
+            ("Audio".into(), "Opus · 128 kbps · stereo · 48 kHz · 32-bit float, 18 ms buffered".into()),
+        ];
+        let full = format_diagnostics_report(&client, "Hades II", "Desk PC", &full_host, &lines);
+        for expected in [
+            "Nightjar: 7.2.0 (windows x86_64)",
+            "Renderer: direct3d11",
+            "Decoder: Direct3D 11",
+            "Display: 2560×1440 @ 120.00 Hz",
+            "Version: 7.2.0 (abc1234)",
+            "OS: Windows 11 Pro 24H2 (build 26100)",
+            "GPU: AMD Radeon RX 9070 XT",
+            "Driver: 32.0.13031.3015",
+            "Audio: Opus · 128 kbps · stereo · 48 kHz · 32-bit float, 18 ms buffered",
+        ] {
+            assert!(full.contains(expected), "missing {expected:?} in:\n{full}");
+        }
+
+        // Older or third-party host with only app_version and no Native API host diagnostics.
+        let legacy_host = HostDiagnostics {
+            version: Some("7.1.431.-1".into()),
+            ..Default::default()
+        };
+        let legacy = format_diagnostics_report(&client, "Desktop", "Legacy PC", &legacy_host, &lines);
+        assert!(legacy.contains("Version: 7.1.431.-1"), "{legacy}");
+        assert!(!legacy.contains("OS:"), "{legacy}");
+        assert!(!legacy.contains("GPU:"), "{legacy}");
+        assert!(!legacy.contains("Driver:"), "{legacy}");
     }
 }

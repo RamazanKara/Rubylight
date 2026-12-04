@@ -255,3 +255,201 @@ fn a_refused_controller_takes_a_freed_slot() {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }
+
+/// An idle Steam Controller (2026) wireless puck (`28DE:1304`) must never consume Player 1 or
+/// announce a phantom gamepad; a real SDL gamepad gets Player 1 (`0x1`), and when a Steam
+/// Controller links through the puck mid-stream it takes Player 2 (`0x3`) and announces cleanly
+/// (nightjar#279).
+#[test]
+fn idle_sc26_puck_yields_player_one_to_real_gamepad_and_announces_on_link() {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    use crate::config::Settings;
+    use crate::steam_controller_2026::{HidBackend, HidDevice, HidDeviceInfo, Sc26Manager};
+    use nightjar_core::control::HostCapabilities;
+    use nightjar_core::input::packets::magic;
+    use nightjar_policy::sc26_hid::{
+        HID_VENDOR_USAGE_PAGE, INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE,
+        SC26_BLE_PRODUCT_ID, SC26_PUCK_PRODUCT_ID, SC26_USB_PRODUCT_ID, VALVE_VENDOR_ID,
+        WIRELESS_EVENT_DISCONNECT, WIRELESS_EVENT_REPORT_ID, sc26_btn,
+    };
+    use rubylight_protocol::steam_controller::LI_CTYPE_STEAM;
+
+    #[derive(Default)]
+    struct MockState {
+        devices: Vec<HidDeviceInfo>,
+        reports: VecDeque<Vec<u8>>,
+    }
+    struct MockDev(Arc<Mutex<MockState>>);
+    impl HidDevice for MockDev {
+        fn read_timeout(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+            let Some(pkt) = self.0.lock().unwrap().reports.pop_front() else {
+                return Ok(0);
+            };
+            let n = pkt.len().min(buf.len());
+            buf[..n].copy_from_slice(&pkt[..n]);
+            Ok(n)
+        }
+        fn write_output(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn send_feature_report(&mut self, report: &[u8]) -> Result<usize, String> {
+            Ok(report.len())
+        }
+        fn get_feature_report(&mut self, _buf: &mut [u8]) -> Result<usize, String> {
+            Ok(0)
+        }
+    }
+    struct MockBackend(Arc<Mutex<MockState>>);
+    impl HidBackend for MockBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            self.0.lock().unwrap().devices.clone()
+        }
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            Ok(Box::new(MockDev(Arc::clone(&self.0))))
+        }
+    }
+
+    let drain_pkts = |q: &mut InputQueue| -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        q.poll(std::time::Instant::now(), false, &mut out);
+        out.into_iter().map(|p| p.data).collect()
+    };
+    let pkt_magic = |pkt: &[u8]| u32::from_le_bytes([pkt[4], pkt[5], pkt[6], pkt[7]]);
+
+    let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+    // SAFETY: SDL calls on this test's thread; the virtual joystick is detached before teardown.
+    unsafe {
+        assert!(SDL_Init(SDL_INIT_GAMEPAD), "{}", crate::sdl::error());
+        let each = Settings::default();
+        let puck_state = Arc::new(Mutex::new(MockState {
+            devices: vec![HidDeviceInfo {
+                path: "/dev/hidraw-puck".into(),
+                vid: VALVE_VENDOR_ID,
+                pid: SC26_PUCK_PRODUCT_ID,
+                usage_page: HID_VENDOR_USAGE_PAGE,
+                interface_number: 2,
+                busid: Some("1-1".into()),
+            }],
+            reports: VecDeque::new(),
+        }));
+        let mut pads = Gamepads {
+            sc26: Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&puck_state)))),
+            ..Default::default()
+        };
+        let mut queue = InputQueue::new(&HostCapabilities {
+            app_version: [7, 1, 431, -1],
+            ..Default::default()
+        });
+        let _ = drain_pkts(&mut queue);
+
+        // 1. Idle puck alone: launch_mask == 0, active_mask == 0, announce_all announces 0 pads.
+        pads.prepare_sc26_announce();
+        assert!(!pads.has_sc26());
+        assert_eq!(pads.launch_mask(&each), 0);
+        assert_eq!(pads.active_mask(), 0);
+        assert!(pads.launch_controllers(&each).is_empty());
+        pads.announce_all(&mut queue);
+        assert!(
+            drain_pkts(&mut queue).is_empty(),
+            "idle puck alone must not send any controller arrival"
+        );
+
+        // 2. Attach a real SDL gamepad alongside the idle puck: real gamepad gets Player 1 (0x1).
+        let mut desc: SDL_VirtualJoystickDesc = std::mem::zeroed();
+        desc.version = std::mem::size_of::<SDL_VirtualJoystickDesc>() as u32;
+        desc.r#type = SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT.0 as u16;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT.0 as u16;
+        desc.button_mask = (1u32 << SDL_GAMEPAD_BUTTON_COUNT.0) - 1;
+        desc.axis_mask = (1u32 << SDL_GAMEPAD_AXIS_COUNT.0) - 1;
+        desc.name = c"GameSir Xbox Controller".as_ptr();
+        let pad_id = SDL_AttachVirtualJoystick(&desc);
+        assert!(pad_id.0 != 0, "{}", crate::sdl::error());
+        pads.added(pad_id).unwrap();
+        assert_eq!(pads.pads[0].index, 0);
+        assert_eq!(pads.pads[0].sent_as, 0);
+        assert_eq!(pads.launch_mask(&each), 0x1);
+        assert_eq!(pads.active_mask(), 0x1);
+        pads.announce_all(&mut queue);
+        let arrivals: Vec<_> = drain_pkts(&mut queue)
+            .into_iter()
+            .filter(|p| pkt_magic(p) == magic::CONTROLLER_ARRIVAL)
+            .collect();
+        assert_eq!(arrivals.len(), 1);
+        assert_eq!(arrivals[0][8], 0, "only real gamepad at Player 1 arrives");
+
+        // 3. Steam Controller links on the idle puck mid-stream: gets Player 2 (0x3) and announces.
+        let mut r45 = vec![0u8; INPUT_REPORT_WIRELESS_SIZE];
+        r45[0] = INPUT_REPORT_WIRELESS_ID;
+        r45[2..6].copy_from_slice(&sc26_btn::A.to_le_bytes());
+        puck_state.lock().unwrap().reports.push_back(r45);
+        let _ = pads.poll_sc26(Some(&mut queue), true);
+        assert!(pads.has_sc26());
+        assert_eq!(pads.active_mask(), 0x3);
+        assert_eq!(pads.launch_mask(&each), 0x3);
+        let linked_arrivals: Vec<_> = drain_pkts(&mut queue)
+            .into_iter()
+            .filter(|p| pkt_magic(p) == magic::CONTROLLER_ARRIVAL)
+            .collect();
+        assert_eq!(linked_arrivals.len(), 1);
+        assert_eq!(linked_arrivals[0][8], 1, "linked SC26 takes Player 2");
+        assert_eq!(linked_arrivals[0][9], LI_CTYPE_STEAM);
+
+        // 4. Wireless disconnect returns puck to idle and leaves real gamepad at Player 1 (0x1).
+        puck_state
+            .lock()
+            .unwrap()
+            .reports
+            .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]);
+        let _ = pads.poll_sc26(Some(&mut queue), true);
+        assert!(!pads.has_sc26());
+        assert_eq!(pads.active_mask(), 0x1);
+        assert_eq!(pads.launch_mask(&each), 0x1);
+
+        // 5. Wired 0x1302 and BLE 0x1303 are still immediately linked and announced at startup.
+        for (pid, path, iface) in [
+            (SC26_USB_PRODUCT_ID, "/dev/hidraw-usb", 2),
+            (SC26_BLE_PRODUCT_ID, "ble://sc26", -1),
+        ] {
+            let st = Arc::new(Mutex::new(MockState {
+                devices: vec![HidDeviceInfo {
+                    path: path.into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: iface,
+                    busid: None,
+                }],
+                reports: VecDeque::new(),
+            }));
+            let mut immediate = Gamepads {
+                sc26: Sc26Manager::with_backend(Arc::new(MockBackend(st))),
+                ..Default::default()
+            };
+            let mut q = InputQueue::new(&HostCapabilities {
+                app_version: [7, 1, 431, -1],
+                ..Default::default()
+            });
+            let _ = drain_pkts(&mut q);
+            immediate.prepare_sc26_announce();
+            assert!(immediate.has_sc26());
+            assert_eq!(immediate.launch_mask(&each), 0x1);
+            assert_eq!(immediate.active_mask(), 0x1);
+            immediate.announce_all(&mut q);
+            let immediate_arrivals: Vec<_> = drain_pkts(&mut q)
+                .into_iter()
+                .filter(|p| pkt_magic(p) == magic::CONTROLLER_ARRIVAL)
+                .collect();
+            assert_eq!(immediate_arrivals.len(), 1);
+            assert_eq!(immediate_arrivals[0][8], 0);
+            assert_eq!(immediate_arrivals[0][9], LI_CTYPE_STEAM);
+            immediate.close_all();
+        }
+
+        pads.close_all();
+        SDL_DetachVirtualJoystick(pad_id);
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+}

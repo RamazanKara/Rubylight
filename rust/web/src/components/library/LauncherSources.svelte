@@ -12,8 +12,9 @@
     ubisoft: 'library_ubisoft_enabled',
     gog: 'library_gog_enabled',
     microsoft: 'library_microsoft_enabled',
-    // Game folders are on when there are folders to read.
+    // Game folders and ROM folders are on when configured.
     local: null,
+    rom: null,
   };
   /** A launcher's own sync switch of earlier releases, kept as an override of the shared Library sync one (`library_auto_sync`) where it differed. */
   export const AUTO_SYNC_KEYS: Record<LibrarySource, string> = {
@@ -25,9 +26,10 @@
     gog: 'gog_auto_sync',
     microsoft: 'microsoft_auto_sync',
     local: 'library_local_auto_sync',
+    rom: 'library_rom_auto_sync',
   };
-  /** Shown order: the big launchers first, game folders last. */
-  export const LAUNCHER_ORDER: LibrarySource[] = ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local'];
+  /** Shown order: the big launchers first, game folders and ROM folders last. */
+  export const LAUNCHER_ORDER: LibrarySource[] = ['steam', 'epic', 'battlenet', 'microsoft', 'ea', 'ubisoft', 'gog', 'local', 'rom'];
   /** All settings › Games, where the games' settings are. */
   export const GAMES_SETTINGS = '/settings/games';
   /** A launcher's options: its own group on All settings › Games, as Steam's. */
@@ -43,7 +45,9 @@
     const mine = games.filter((game) => game.source === source.source);
     const added = mine.filter((game) => game.already_added).length;
     if (source.state === 'disabled') {
-      return { text: source.source === 'local' ? 'No game folders chosen' : 'Off', tone: 'muted' };
+      if (source.source === 'local') return { text: 'No game folders chosen', tone: 'muted' };
+      if (source.source === 'rom') return { text: 'No ROM folders configured', tone: 'muted' };
+      return { text: 'Off', tone: 'muted' };
     }
     if (notInstalled(source, games)) return { text: 'Not installed on this PC', tone: 'muted' };
     if (source.state === 'error') {
@@ -64,9 +68,11 @@
   import Icon from '../Icon.svelte';
   import Panel from '../Panel.svelte';
   import Switch from '../settings/Switch.svelte';
+  import RomProfilesControl from '../settings/RomProfilesControl.svelte';
   import LauncherMark from './LauncherMark.svelte';
-  import { api, type Config, type PlayniteStatus } from '../../lib/api';
+  import { api, type Config, type ConfigValue, type PlayniteStatus } from '../../lib/api';
   import { failed, notify } from '../../lib/feedback.svelte';
+  import { hasRomProfileErrors, newRomProfile, readRomProfiles, storedRomProfiles, type RomProfile } from '../../lib/rom-profiles';
   import { link } from '../../lib/router.svelte';
   import { counted, removedGames, restoreMessage, toggled } from './selection.svelte';
 
@@ -134,6 +140,40 @@
       failed('Saving the launcher setting failed', reason);
     } finally {
       saving = null;
+    }
+  }
+
+  // Manage generic ROM-folder emulator profiles directly from the Library page.
+  let romOpen = $state(false);
+  let romSaving = $state(false);
+  let romDraft = $state<ConfigValue>([]);
+  const romDraftList = $derived(readRomProfiles(romDraft));
+  const romInvalid = $derived(hasRomProfileErrors(romDraftList.profiles));
+
+  function openRomProfiles() {
+    const read = readRomProfiles(config.library_rom_profiles);
+    if (read.problem) {
+      romDraft = config.library_rom_profiles ?? '';
+    } else {
+      romDraft = (read.profiles.length ? read.profiles : [newRomProfile()]) as unknown as ConfigValue;
+    }
+    romOpen = true;
+  }
+
+  async function saveRomProfiles() {
+    if (romInvalid || romSaving) return;
+    romSaving = true;
+    try {
+      const cleaned: RomProfile[] = storedRomProfiles(romDraftList.profiles);
+      const nextValue: ConfigValue = cleaned.length > 0 ? (cleaned as unknown as ConfigValue) : null;
+      await api.config.patch({ library_rom_profiles: nextValue });
+      config = { ...config, library_rom_profiles: nextValue };
+      romOpen = false;
+      await syncAll(true);
+    } catch (reason) {
+      failed('Saving ROM folder profiles failed', reason);
+    } finally {
+      romSaving = false;
     }
   }
 
@@ -285,6 +325,8 @@
                 onchange={(on) => toggle(key, on)}
               />
             </label>
+          {:else if source.source === 'rom'}
+            <Button size="sm" onclick={openRomProfiles}>Manage profiles</Button>
           {:else}
             <a class="choose" href={optionsHref(source.source)} use:link>Choose folders</a>
           {/if}
@@ -355,6 +397,27 @@
     <Button disabled={restoring} onclick={() => (restoreOpen = false)}>Cancel</Button>
     <Button variant="primary" busy={restoring} disabled={restoreKeys.length === 0} onclick={restore}>
       Restore {counted(restoreKeys.length, 'game')}
+    </Button>
+  {/snippet}
+</Dialog>
+
+<Dialog
+  bind:open={romOpen}
+  title="ROM folder profiles"
+  description="Configure emulator profiles to scan ROM folders into your library. Playnite sync remains separate."
+  dismissible={!romSaving}
+>
+  <div class="rom-dialog-body">
+    <RomProfilesControl
+      id="library-rom-profiles"
+      value={romDraft}
+      onchange={(next) => (romDraft = next)}
+    />
+  </div>
+  {#snippet actions()}
+    <Button disabled={romSaving} onclick={() => (romOpen = false)}>Cancel</Button>
+    <Button variant="primary" busy={romSaving} disabled={romInvalid} onclick={saveRomProfiles}>
+      Save &amp; rescan
     </Button>
   {/snippet}
 </Dialog>
@@ -488,5 +551,9 @@
   .check input {
     margin: 0;
     accent-color: var(--ink-2);
+  }
+  .rom-dialog-body {
+    max-height: 60vh;
+    overflow-y: auto;
   }
 </style>

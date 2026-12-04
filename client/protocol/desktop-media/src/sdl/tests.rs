@@ -250,3 +250,22 @@ mod swapchain_answer_tests {
         assert_eq!(answers.get(SWAPCHAIN_ANSWERS_KEPT, state(1920)), Some(true));
     }
 }
+
+#[test]
+fn display_hdr_capable_unifies_sdl_window_kms_and_gamescope_signals() {
+    // Plain SDR desktop: false.
+    assert!(!resolve_display_hdr_capable(false, false, false, false, None));
+    // Standard display HDR (Windows, macOS, Wayland color-management): true.
+    assert!(resolve_display_hdr_capable(true, false, false, false, None));
+    // Wayland frog color-management (only window HDR enabled): true.
+    assert!(resolve_display_hdr_capable(false, true, false, false, None));
+    // Linux tty / KMS HDR TV (`nightjar#276`): SDL reports no display HDR, KMS connector+EDID says HDR -> true.
+    assert!(resolve_display_hdr_capable(false, false, true, false, None));
+    // Linux tty / KMS SDR monitor: false.
+    assert!(!resolve_display_hdr_capable(false, false, false, false, None));
+    // Gamescope with GPU renderer: trusts WSI offer (OLED/HDR TV = true, LCD/SDR = false).
+    assert!(resolve_display_hdr_capable(false, false, false, true, Some(true)));
+    assert!(!resolve_display_hdr_capable(false, false, false, true, Some(false)));
+    // Gamescope before GPU renderer (OpenGL): defaults to true so HDR Auto can upgrade to GPU.
+    assert!(resolve_display_hdr_capable(false, false, false, true, None));
+}

@@ -63,8 +63,10 @@ final class GameRateChangeControl {
         String[] bitrateText = {BigDecimal.valueOf(bitrateKbps, 3).stripTrailingZeros().toPlainString()};
         com.google.android.material.textfield.TextInputLayout bitrateField = rateChangeField(
                 game.getString(R.string.stream_bitrate), bitrateText[0], density);
+        boolean pyrowave = game.decoderRenderer != null
+                && (game.decoderRenderer.getActiveVideoFormat() & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0;
         final AlertDialog[] opened = new AlertDialog[1];
-        com.limelight.ui.StepSlider bitrateSlider = BitrateSlider.create(game, bitrateField.getEditText(), bitrateKbps);
+        com.limelight.ui.StepSlider bitrateSlider = BitrateSlider.create(game, bitrateField.getEditText(), bitrateKbps, pyrowave);
         fields.addView(bitrateSlider);
         fields.addView(bitrateField);
         if (askingStream == stream) {
@@ -114,7 +116,7 @@ final class GameRateChangeControl {
             }
             bitrateField.setError(null);
             if (fpsField != null) fpsField.setError(null);
-            int kbps = parseRateChange(bitrateField, bitrateText[0], 500, StreamConfiguration.MAX_BITRATE_KBPS,
+            int kbps = parseRateChange(bitrateField, bitrateText[0], 500, StreamConfiguration.maxBitrateKbps(pyrowave),
                     R.string.stream_bitrate_invalid);
             int millihz = fpsField == null ? 0 : parseRateChange(fpsField, fpsText, 10_000, 500_000,
                     R.string.stream_rate_change_fps_invalid);

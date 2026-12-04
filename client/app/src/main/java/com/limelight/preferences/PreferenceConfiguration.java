@@ -122,6 +122,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public volatile String overlayPosition = "top_left";
     /** Append this device's battery percentage and local clock time to the compact performance overlay. */
     public volatile boolean compactOverlayDeviceInfo;
+    /** How opaque the performance overlay is, in percent (20 to 100); 100 is how it always looked. */
+    public volatile int overlayOpacity = com.limelight.binding.video.PerformanceOverlay.OPACITY_DEFAULT;
     /** Runtime flag: whether packed 4:4:4 fallback may be tried for this stream (mirrors enableYuv444 unless disabled on retry/negotiation). */
     public boolean packed444;
     /** Shifts each picture by the camera turn the host has not drawn yet (docs/frame-warp.md). */
@@ -185,7 +187,10 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean fingerTapOnCancel;
     public MoonBridge.AudioConfiguration audioConfiguration;
     public int framePacing;
+    /** Desktop pointer: the Mouse mode is {@link MouseModeChoice#DESKTOP}. */
     public boolean absoluteMouseMode;
+    /** Mouse mode ({@link MouseModeChoice}): Captured, Desktop pointer or Automatic. */
+    public int mouseMode;
     public boolean enableAudioFx;
     public boolean muteAudio;
     public boolean dualScreen;
@@ -517,6 +522,15 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public static boolean jumboFrames(Context context) {
         return PreferenceManager.getDefaultSharedPreferences(context)
                 .getBoolean(JUMBO_FRAMES_PREF_STRING, false);
+    }
+
+    /** Reads the live PC keyboard opacity setting (30–100%), falling back to {@code fallback} if unset. */
+    public static int readPcKeyboardOpacity(Context context, int fallback) {
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        int raw = prefs.contains(PC_KEYBOARD_OPACITY_PREF_STRING)
+                ? prefs.getInt(PC_KEYBOARD_OPACITY_PREF_STRING, fallback)
+                : fallback;
+        return Math.max(30, Math.min(100, raw));
     }
 
     public static PreferenceConfiguration readPreferences(Context context) {

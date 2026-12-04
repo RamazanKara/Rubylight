@@ -114,6 +114,22 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getPhaseLockL
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getAudioStreamStats(
+    env: JNIEnv,
+    _: JClass,
+    out: JLongArray,
+) -> jboolean {
+    if out.is_null() || env.get_array_length(&out).unwrap_or(0) < 5 {
+        return JNI_FALSE;
+    }
+    let stats = crate::renderers::audio_stream_stats();
+    if stats[0] == 0 {
+        return JNI_FALSE;
+    }
+    jbool(env.set_long_array_region(&out, 0, &stats).is_ok())
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_hostSupportsControlMessage(
     _: JNIEnv,
     _: JClass,
@@ -403,6 +419,29 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendCursorSha
     jbool(engine::send(ClientMessage::CursorShapeRequest {
         enabled,
         want_position,
+        want_state: false,
+    }))
+}
+
+/// Automatic mouse mode's request: shapes, positions and cursor state (0x5542 version 2) for the
+/// whole stream, or stop. False without a host that announced 0x5540 and 0x5542; the session
+/// asks for state only from a host with `CursorShapeVersion` 3.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_sendCursorStateRequest(
+    _: JNIEnv,
+    _: JClass,
+    enabled: jboolean,
+) -> jboolean {
+    let enabled = enabled == JNI_TRUE;
+    if enabled
+        && !engine::host_supports(rubylight_protocol::cursor_shape::CURSOR_POSITION_MESSAGE_TYPE)
+    {
+        return JNI_FALSE;
+    }
+    jbool(engine::send(ClientMessage::CursorShapeRequest {
+        enabled,
+        want_position: enabled,
+        want_state: enabled,
     }))
 }
 

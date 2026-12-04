@@ -159,7 +159,11 @@ impl Gamepads {
         }
         let before_drain = self.sc26.count();
         let mut drained = self.sc26.drain_reports(self.motion);
-        let drain_removed_any = self.sc26.count() != before_drain;
+        let after_drain = self.sc26.count();
+        let drain_removed_any = after_drain < before_drain || !drained.removed_slots.is_empty();
+        if drained.linked_any || after_drain > before_drain {
+            self.assign_slots();
+        }
         if !scan_cancelled.is_empty() {
             drained.cancelled_touches.extend(scan_cancelled);
         }

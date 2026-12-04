@@ -5,6 +5,10 @@
     <string name="overlay_compact_screen_hz">экран %1$s Гц</string>
     <string name="overlay_compact_rtt">RTT %1$s мс</string>
     <string name="overlay_compact_loss">Потери %1$s%%</string>
+    <string name="overlay_micro">Микро</string>
+    <string name="overlay_micro_rtt">%1$sмс</string>
+    <string name="overlay_micro_loss">%1$s%%</string>
+    <string name="overlay_opacity_section">Непрозрачность</string>
     <string name="overlay_compact_waiting">Ожидание видео</string>
     <string name="link_notice_lowered">ПК снизил битрейт до %1$s Мбит/с: сеть</string>
     <string name="link_notice_keep">ПК снизил битрейт до %1$s Мбит/с. Чтобы сохранить свой битрейт, откройте Центр управления и включите «Сохранять мой битрейт».</string>
@@ -85,4 +89,7 @@
     <string name="stream_shortcut_key_unsupported">%1$s нельзя использовать в сочетании: нажмите, чтобы убрать.</string>
     <string name="stream_shortcut_no_keyboard">Сочетание не отправлено: этому устройству нельзя отправлять ввод с клавиатуры на ПК.</string>
     <string name="stream_shortcut_not_sent">Сочетание не отправлено: трансляция сейчас не принимает ввод.</string>
+    <string name="stream_diagnostics">Диагностика потока и устройства</string>
+    <string name="diagnostics_copy">Копировать диагностику</string>
+    <string name="diagnostics_copied">Диагностика скопирована</string>
 </resources>

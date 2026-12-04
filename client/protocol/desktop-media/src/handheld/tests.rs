@@ -88,18 +88,21 @@ fn gamescope_takes_scrgb_first_a_desktop_hdr_stream_pq_and_sdr_says_why() {
     let both = Offered { scrgb: true, hdr10: true };
     let pq_only = Offered { scrgb: false, hdr10: true };
     let scrgb_only = Offered { scrgb: true, hdr10: false };
-    assert_eq!(choose(true, true, false, true, both), Ok(Output::Pq), "gamescope's HDR stream presents as HDR10 PQ too");
-    assert_eq!(choose(true, true, false, false, both), Ok(Output::Scrgb), "gamescope's launcher and SDR streams keep scRGB");
-    assert_eq!(choose(true, true, false, true, scrgb_only), Ok(Output::Scrgb), "gamescope without HDR10: scRGB");
-    assert_eq!(choose(true, true, false, false, pq_only), Ok(Output::Pq), "gamescope offering only HDR10");
-    assert_eq!(choose(true, false, true, true, both), Ok(Output::Pq), "a desktop HDR stream presents as HDR10 PQ");
-    assert_eq!(choose(true, false, true, true, pq_only), Ok(Output::Pq));
-    assert_eq!(choose(true, false, true, true, scrgb_only), Ok(Output::Scrgb), "no HDR10: scRGB");
-    assert_eq!(choose(true, false, true, false, both), Ok(Output::Scrgb), "SDR settings keep scRGB on an HDR window");
-    assert_eq!(choose(true, false, true, false, pq_only), Err(SdrReason::PqWithoutHdrStream), "PQ is for HDR streams");
-    assert_eq!(choose(true, true, false, true, Offered::default()), Err(SdrReason::NotOffered), "gamescope without --hdr-enabled");
-    assert_eq!(choose(true, false, false, true, both), Err(SdrReason::DisplayNotHdr), "a desktop with HDR off");
-    assert_eq!(choose(false, true, true, true, both), Err(SdrReason::NoGpuRenderer));
+    assert_eq!(choose(true, true, false, true, true, both), Ok(Output::Pq), "gamescope's HDR stream with PQ opt-in");
+    assert_eq!(choose(true, true, false, true, false, both), Ok(Output::Scrgb), "gamescope's HDR stream defaults to scRGB");
+    assert_eq!(choose(true, true, false, true, true, scrgb_only), Ok(Output::Scrgb), "gamescope without HDR10: scRGB");
+    assert_eq!(choose(true, true, false, true, false, pq_only), Ok(Output::Pq), "gamescope HDR stream offering only HDR10");
+    assert_eq!(choose(true, true, false, false, false, both), Err(SdrReason::SdrStream), "gamescope SDR stream steps back to SDR");
+    assert_eq!(choose(true, true, false, false, false, pq_only), Err(SdrReason::SdrStream), "gamescope SDR stream stays SDR even on PQ-only");
+    assert_eq!(choose(true, false, true, true, true, both), Ok(Output::Pq), "a desktop HDR stream presents as HDR10 PQ");
+    assert_eq!(choose(true, false, true, true, true, pq_only), Ok(Output::Pq));
+    assert_eq!(choose(true, false, true, true, true, scrgb_only), Ok(Output::Scrgb), "no HDR10: scRGB");
+    assert_eq!(choose(true, false, true, true, false, both), Ok(Output::Scrgb), "desktop HDR stream after PQ failed falls back to scRGB");
+    assert_eq!(choose(true, false, true, true, false, pq_only), Err(SdrReason::PqWithoutHdrStream), "PQ-only desktop after PQ failed");
+    assert_eq!(choose(true, false, true, false, false, both), Err(SdrReason::SdrStream), "Wayland SDR stream never keeps scRGB");
+    assert_eq!(choose(true, true, false, true, true, Offered::default()), Err(SdrReason::NotOffered), "gamescope without --hdr-enabled");
+    assert_eq!(choose(true, false, false, true, true, both), Err(SdrReason::DisplayNotHdr), "a desktop with HDR off");
+    assert_eq!(choose(false, true, true, true, true, both), Err(SdrReason::NoGpuRenderer));
 }
 
 #[test]
@@ -123,9 +126,11 @@ fn a_desktop_renderer_without_pq_is_made_again_for_an_hdr_stream_once() {
     assert!(!scrgb_first(false, None) && !scrgb_first(false, Some("0".as_ref())) && !scrgb_first(false, Some("1".as_ref())), "a desktop's PQ has its own switches");
     let scrgb = RendererNow { gpu: true, hdr_swapchain: true, made_for_hdr: false, gpu_failed: false, pq_unused: true, hdr_unreachable: false };
     assert_eq!(renderer_switch(Renderer::Auto, scrgb, Some("HDR"), true, true, false), Some(RendererSwitch::ForHdr));
-    assert_eq!(renderer_switch(Renderer::Auto, scrgb, None, false, true, false), None, "an SDR stream keeps scRGB");
+    assert_eq!(renderer_switch(Renderer::Auto, scrgb, None, false, true, false), Some(RendererSwitch::ForSdr), "an SDR stream steps back from scRGB");
+    assert_eq!(RendererSwitch::ForSdr.reason(), "SDR");
     let tried = RendererNow { made_for_hdr: true, ..scrgb };
     assert_eq!(renderer_switch(Renderer::Auto, tried, Some("HDR"), true, true, false), None, "PQ fell back to scRGB once: no second try");
+    assert_eq!(renderer_switch(Renderer::Auto, tried, None, false, true, false), Some(RendererSwitch::ForSdr), "an SDR stream steps back after an HDR stream");
     let sdr_after_pq = RendererNow { hdr_swapchain: false, pq_unused: false, hdr_unreachable: true, ..scrgb };
     assert_eq!(renderer_switch(Renderer::Auto, sdr_after_pq, Some("HDR"), true, true, false), None,
         "PQ failed and no scRGB: making the renderer again would land on SDR again");
@@ -143,17 +148,19 @@ fn pq_that_failed_once_is_not_tried_again_this_run() {
     assert_eq!(renderer_switch(Renderer::Auto, sdr, Some("HDR"), true, true, false), Some(RendererSwitch::ForHdr), "an SDR swapchain still needs HDR");
 }
 
-/// A saved HDR setting no longer makes the launcher and SDR streams present through PQ's pass:
-/// PQ is made only for an HDR stream's renderer.
+/// HDR swapchains (both PQ and scRGB) are made only for HDR streams; the launcher and SDR streams
+/// stay SDR on Wayland and gamescope (`nightjar#216`), matching macOS and Linux KMS.
 #[test]
-fn pq_is_made_only_for_an_hdr_streams_renderer() {
+fn hdr_swapchains_are_made_only_for_hdr_streams() {
     let both = Offered { scrgb: true, hdr10: true };
     let pq_only = Offered { scrgb: false, hdr10: true };
-    assert_eq!(plan(false, true, true, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "start with a saved HDR setting");
+    assert_eq!(plan(false, true, true, false, false, both), Plan { decision: Err(SdrReason::SdrStream), set_window_hdr: false, rebuild: false }, "Wayland launcher/SDR stays SDR");
     assert_eq!(plan(false, true, true, true, true, both), Plan { decision: Ok(Output::Pq), set_window_hdr: false, rebuild: true }, "the HDR stream's switch");
-    assert_eq!(plan(false, true, true, true, false, pq_only).decision, Err(SdrReason::PqWithoutHdrStream), "HDR10 alone waits for the HDR stream");
+    assert_eq!(plan(false, true, true, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "HDR stream after PQ failed falls back to scRGB");
+    assert_eq!(plan(false, true, true, false, false, pq_only).decision, Err(SdrReason::SdrStream), "HDR10 alone waits for the HDR stream");
     assert_eq!(plan(false, true, true, true, true, pq_only).decision, Ok(Output::Pq));
-    assert_eq!(plan(true, false, false, false, true, pq_only).decision, Ok(Output::Pq), "gamescope as before");
+    assert_eq!(plan(true, false, false, false, false, both), Plan { decision: Err(SdrReason::SdrStream), set_window_hdr: false, rebuild: false }, "gamescope SDR stream stays SDR");
+    assert_eq!(plan(true, false, false, true, true, pq_only).decision, Ok(Output::Pq), "gamescope HDR stream with PQ");
 }
 
 #[test]
@@ -162,7 +169,7 @@ fn a_second_renderer_does_not_take_nightjars_own_hdr_state_for_the_compositors()
     assert!(!window_hdr_reported(true, true), "set by the first renderer under gamescope");
     assert!(!window_hdr_reported(false, false));
     let both = Offered { scrgb: true, hdr10: true };
-    // The second attempt under gamescope plans as the first did: set the state and rebuild.
+    // The second attempt under gamescope for an HDR stream plans as the first did: set the state and rebuild.
     let second = plan(true, window_hdr_reported(true, true), false, true, false, both);
     assert_eq!(second, Plan { decision: Ok(Output::Scrgb), set_window_hdr: true, rebuild: true });
 }
@@ -171,37 +178,36 @@ fn a_second_renderer_does_not_take_nightjars_own_hdr_state_for_the_compositors()
 fn the_renderer_is_made_again_for_pq_or_a_window_hdr_state_nightjar_sets() {
     let both = Offered { scrgb: true, hdr10: true };
     let pq_only = Offered { scrgb: false, hdr10: true };
-    assert_eq!(plan(true, false, false, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: true, rebuild: true }, "gamescope scRGB");
-    assert_eq!(plan(true, false, false, true, false, pq_only), Plan { decision: Ok(Output::Pq), set_window_hdr: true, rebuild: true }, "gamescope PQ");
+    assert_eq!(plan(true, false, false, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: true, rebuild: true }, "gamescope HDR scRGB");
+    assert_eq!(plan(true, false, false, true, false, pq_only), Plan { decision: Ok(Output::Pq), set_window_hdr: true, rebuild: true }, "gamescope HDR PQ-only");
     assert_eq!(plan(true, false, false, true, true, both), Plan { decision: Ok(Output::Pq), set_window_hdr: true, rebuild: true }, "gamescope's HDR stream: PQ, the window's state set first");
-    assert_eq!(plan(false, true, false, false, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "a desktop's HDR keeps the renderer");
+    assert_eq!(plan(false, true, false, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "desktop HDR stream scRGB fallback keeps renderer");
     assert_eq!(plan(false, true, false, true, true, both), Plan { decision: Ok(Output::Pq), set_window_hdr: false, rebuild: true }, "a desktop HDR stream's PQ");
-    assert_eq!(plan(false, true, false, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "an HDR setting alone keeps scRGB");
-    assert_eq!(plan(true, false, false, false, false, Offered::default()), Plan { decision: Err(SdrReason::NotOffered), set_window_hdr: false, rebuild: false });
-    assert_eq!(plan(false, true, false, false, false, pq_only).decision, Err(SdrReason::PqWithoutHdrStream));
+    assert_eq!(plan(true, false, false, true, false, Offered::default()), Plan { decision: Err(SdrReason::NotOffered), set_window_hdr: false, rebuild: false });
+    assert_eq!(plan(false, true, false, true, false, pq_only).decision, Err(SdrReason::PqWithoutHdrStream));
 }
 
 // nightjar#80: KDE on Bazzite offers both colour spaces, but a hidden Wayland window has no HDR
-// state yet when the renderer is made, so HDR was refused until the end of the program.
+// state yet when the renderer is made for an HDR stream, so `display_hdr` carries it until SDL reports.
 #[test]
-fn a_wayland_display_with_hdr_keeps_the_scrgb_renderer_before_the_window_is_told() {
+fn a_wayland_display_with_hdr_keeps_the_hdr_renderer_before_the_window_is_told() {
     let both = Offered { scrgb: true, hdr10: true };
     let pq_only = Offered { scrgb: false, hdr10: true };
     let scrgb_only = Offered { scrgb: true, hdr10: false };
-    assert_eq!(plan(false, false, true, true, false, scrgb_only), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "SDL's own report sets the state");
-    assert_eq!(plan(false, false, true, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "scRGB at start, as before PQ");
+    assert_eq!(plan(false, false, true, true, true, scrgb_only), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "SDL's own report sets the state");
+    assert_eq!(plan(false, false, true, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false }, "scRGB fallback when PQ failed");
     assert_eq!(plan(false, false, true, true, true, both), Plan { decision: Ok(Output::Pq), set_window_hdr: false, rebuild: true }, "PQ follows SDL's report as scRGB does");
-    assert_eq!(plan(false, false, false, true, false, both).decision, Err(SdrReason::DisplayNotHdr), "no display with HDR stays on the SDR swapchain");
+    assert_eq!(plan(false, false, false, true, true, both).decision, Err(SdrReason::DisplayNotHdr), "no display with HDR stays on the SDR swapchain");
     assert_eq!(plan(false, false, true, true, true, pq_only).decision, Ok(Output::Pq));
-    assert_eq!(plan(true, false, true, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: true, rebuild: true }, "gamescope as before");
+    assert_eq!(plan(true, false, true, true, false, both), Plan { decision: Ok(Output::Scrgb), set_window_hdr: true, rebuild: true }, "gamescope HDR stream as before");
 }
 
 #[test]
-fn sdr_settings_keep_the_sdr_swapchain_while_another_display_has_hdr() {
+fn sdr_streams_always_use_sdr_swapchain_even_when_display_or_window_is_hdr() {
     let both = Offered { scrgb: true, hdr10: true };
-    assert_eq!(plan(false, false, true, false, false, both).decision, Err(SdrReason::DisplayNotHdr), "no added fp16 for SDR streams");
-    assert_eq!(plan(false, true, true, false, false, both).decision, Ok(Output::Scrgb), "a window the compositor calls HDR, as before");
-    assert_eq!(plan(true, false, true, false, false, both).decision, Ok(Output::Scrgb), "gamescope, as before");
+    assert_eq!(plan(false, false, true, false, false, both).decision, Err(SdrReason::SdrStream), "no added fp16 for SDR streams");
+    assert_eq!(plan(false, true, true, false, false, both).decision, Err(SdrReason::SdrStream), "SDR stream on HDR Wayland window steps back to SDR");
+    assert_eq!(plan(true, false, true, false, false, both).decision, Err(SdrReason::SdrStream), "SDR stream under gamescope steps back to SDR");
 }
 
 #[test]
@@ -424,10 +430,10 @@ fn kms_hdr_renderer_goes_back_to_sdr_after_the_stream() {
 #[test]
 fn kms_keeps_hdr_output_for_hdr_streams_only() {
     let scrgb = Offered { scrgb: true, hdr10: true };
-    let launcher = plan(false, false, true, true, false, scrgb);
-    assert_eq!(launcher.decision, Ok(Output::Scrgb), "a desktop's launcher with HDR asked");
-    let launcher = kms_hdr_stream_only(launcher, false);
-    assert_eq!(launcher, Plan { decision: Err(SdrReason::KmsWithoutHdrStream), set_window_hdr: false, rebuild: false });
+    let launcher = plan(false, false, true, false, false, scrgb);
+    assert_eq!(launcher.decision, Err(SdrReason::SdrStream), "launcher stays SDR everywhere");
+    let hdr_plan = Plan { decision: Ok(Output::Scrgb), set_window_hdr: false, rebuild: false };
+    assert_eq!(kms_hdr_stream_only(hdr_plan, false), Plan { decision: Err(SdrReason::KmsWithoutHdrStream), set_window_hdr: false, rebuild: false });
     let stream = plan(false, false, true, true, true, scrgb);
     assert_eq!(kms_hdr_stream_only(stream, true), stream, "an HDR stream keeps PQ");
     let fallback = plan(false, false, true, true, false, scrgb);
@@ -466,6 +472,13 @@ fn gamescope_hdr_defaults_to_scrgb_with_pq_fallback_and_opt_in() {
         plan(true, false, false, true, !pq_opt_in_scrgb_first, both).decision,
         Ok(Output::Pq),
         "NIGHTJAR_GAMESCOPE_PQ=1 opts into PQ under gamescope"
+    );
+
+    // SDR streams under gamescope never keep scRGB or PQ (`nightjar#216`).
+    assert_eq!(
+        plan(true, false, false, false, false, both).decision,
+        Err(SdrReason::SdrStream),
+        "gamescope SDR stream uses SDR swapchain"
     );
 
     // Physical desktop HDR (!gamescope) stays untouched and still picks PQ for HDR streams.

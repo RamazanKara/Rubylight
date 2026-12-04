@@ -465,16 +465,25 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         )
     };
     let coop = h.nucleus.unavailable().is_none();
-    // Both `install_supported` (Win32 token + canonicalize, cached after first check) and
-    // `stream_neural::offered` (DXGI vendor check, cached) run off the Tokio worker.
-    let (update, neural) = {
+    // `install_supported` (Win32 token + canonicalize), `stream_neural::offered` (DXGI vendor
+    // check), and `host_diag::cached` (OS + primary GPU/driver) are all cached after first check
+    // and run off the Tokio worker.
+    let (update, neural, sys) = {
         let h = h.clone();
         tokio::task::spawn_blocking(move || {
-            (updater::install_supported(&h), stream_neural::offered(&h))
+            (
+                updater::install_supported(&h),
+                stream_neural::offered(&h),
+                butterpollo_win_graphics::host_diag::cached().clone(),
+            )
         })
         .await
-        .unwrap_or((false, true))
+        .unwrap_or((false, true, Default::default()))
     };
+    let git_commit = option_env!("RUBYLIGHT_GIT_SHA")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     Capabilities {
         api_version: native_api::API_VERSION,
         host: HostInfo {
@@ -486,6 +495,10 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
                 .unwrap_or_else(PoisonError::into_inner)
                 .unique_id
                 .clone(),
+            os: sys.os,
+            gpu: sys.gpu,
+            gpu_driver: sys.gpu_driver,
+            git_commit,
         },
         features: [
             feature::LIBRARY,

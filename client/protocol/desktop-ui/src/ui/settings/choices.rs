@@ -249,6 +249,7 @@ pub(super) fn mouse_name(mode: MouseMode) -> &'static str {
     match mode {
         MouseMode::Capture => tr("Captured"),
         MouseMode::Absolute => tr("Desktop pointer"),
+        MouseMode::Automatic => tr("Automatic"),
     }
 }
 

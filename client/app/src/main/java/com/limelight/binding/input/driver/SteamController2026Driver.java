@@ -108,6 +108,10 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     public static final int INPUT_PAYLOAD_WIRELESS_SIZE = 45;
     public static final byte BATTERY_REPORT_ID = 0x43;
     public static final int BATTERY_REPORT_SIZE = 15;
+    public static final byte WIRELESS_EVENT_REPORT_ID = 0x46;
+    public static final byte WIRELESS_EVENT_ALT_REPORT_ID = 0x79;
+    public static final byte WIRELESS_EVENT_DISCONNECT = 1;
+    public static final byte WIRELESS_EVENT_CONNECT = 2;
     public static final byte HAPTIC_RUMBLE_ID = (byte) 0x80;
     public static final int HAPTIC_RUMBLE_REPORT_SIZE = 10;
     static final long RUMBLE_REFRESH_MS = 100L;
@@ -224,11 +228,13 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     private Thread inputThread;
     private Thread outputThread;
     private volatile boolean stopped;
+    private volatile boolean linked;
     private boolean started;
     private boolean closed;
     private boolean added;
     private boolean readLoopActive;
     private boolean closeOnReadExit;
+    private boolean restoreLizardOnClose;
     private short rumbleLow;
     private short rumbleHigh;
     private boolean rumblePending;
@@ -241,10 +247,28 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
                 device.getDeviceName(), FULL_CAPABILITIES);
         this.device = device;
         this.connection = connection;
+        this.linked = !isPuckDevice(device.getVendorId(), device.getProductId());
     }
 
     public int getUsbDeviceId() {
         return device.getDeviceId();
+    }
+
+    public static boolean isPuckDevice(int vendorId, int productId) {
+        return vendorId == VALVE_VENDOR_ID && productId == PRODUCT_ID_PUCK;
+    }
+
+    public boolean isPuck() {
+        return isPuckDevice(getVendorId(), getProductId());
+    }
+
+    public boolean isLinked() {
+        return linked;
+    }
+
+    /** True while an open wireless puck receiver remains active even if no controller is linked. */
+    boolean isPuckStillOpen() {
+        return isPuck() && !stopped;
     }
 
     public static boolean isSc26Device(int vendorId, int productId) {
@@ -734,12 +758,15 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             }
         }
 
-        // Disable lizard mode and capture firmware attributes on the USB worker before arrival.
-        sendFeatureReport(buildFeatureRequest(CMD_CLEAR_DIGITAL_MAPPINGS));
-        sendFeatureReport(buildFeatureRequest(CMD_SET_SETTINGS_VALUES, SETTING_LIZARD_MODE, (byte) 0, (byte) 0));
-        byte[] probed = queryAttributes((byte) 0);
-        if (hasValidAttributes(probed)) {
-            cachedAttributes = probed;
+        boolean puck = isPuck();
+        if (!puck) {
+            // Disable lizard mode and capture firmware attributes on the USB worker before arrival.
+            sendFeatureReport(buildFeatureRequest(CMD_CLEAR_DIGITAL_MAPPINGS));
+            sendFeatureReport(buildFeatureRequest(CMD_SET_SETTINGS_VALUES, SETTING_LIZARD_MODE, (byte) 0, (byte) 0));
+            byte[] probed = queryAttributes((byte) 0);
+            if (hasValidAttributes(probed)) {
+                cachedAttributes = probed;
+            }
         }
 
         boolean abortStart = false;
@@ -748,17 +775,23 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
                 abortStart = true;
             } else {
                 started = true;
-                added = true;
+                linked = !puck;
+                added = !puck;
+                restoreLizardOnClose = !puck;
                 readLoopActive = true;
                 outputThread = new Thread(this::outputLoop, "SC26-OUT-" + getControllerId());
                 inputThread = new Thread(this::readLoop, "SC26-HID-" + getControllerId());
                 outputThread.start();
                 inputThread.start();
-                notifyDeviceAdded();
+                if (!puck) {
+                    notifyDeviceAdded();
+                }
             }
         }
         if (abortStart) {
-            restoreLizardMode();
+            if (!puck) {
+                restoreLizardMode();
+            }
             closeUsbConnection();
             return false;
         }
@@ -774,6 +807,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
         Thread reader;
         Thread writer;
         boolean wasAdded;
+        boolean shouldRestore;
         synchronized (stateLock) {
             reader = inputThread;
             writer = outputThread;
@@ -781,10 +815,13 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             outputThread = null;
             wasAdded = added;
             added = false;
+            shouldRestore = linked;
+            linked = false;
+            restoreLizardOnClose = shouldRestore;
         }
         boolean sendStopRumble;
         synchronized (outputLock) {
-            sendStopRumble = !steamHapticActive && (rumbleLow != 0 || rumbleHigh != 0);
+            sendStopRumble = shouldRestore && !steamHapticActive && (rumbleLow != 0 || rumbleHigh != 0);
             rumbleLow = 0;
             rumbleHigh = 0;
             rumblePending = false;
@@ -814,7 +851,9 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
                 if (sendStopRumble) {
                     sendHapticReport(buildRumbleReport((short) 0, (short) 0), true);
                 }
-                restoreLizardMode();
+                if (shouldRestore) {
+                    restoreLizardMode();
+                }
                 closeUsbConnection();
             }
             if (wasAdded) {
@@ -854,11 +893,11 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     }
 
     private void enqueueOutput(Runnable task, boolean dropOldestIfFull) {
-        if (stopped) {
+        if (stopped || !linked) {
             return;
         }
         synchronized (outputLock) {
-            if (stopped) {
+            if (stopped || !linked) {
                 return;
             }
             if (outputQueue.size() >= MAX_OUTPUT_QUEUE) {
@@ -880,7 +919,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             byte[] rumbleReport = null;
             synchronized (outputLock) {
                 while (!stopped && outputQueue.isEmpty() && !rumblePending) {
-                    boolean keepRumbling = !steamHapticActive && (rumbleLow != 0 || rumbleHigh != 0);
+                    boolean keepRumbling = linked && !steamHapticActive && (rumbleLow != 0 || rumbleHigh != 0);
                     if (keepRumbling) {
                         long refreshNs = Math.max(1L, rumbleRefreshMs) * 1_000_000L;
                         long nowNs = System.nanoTime();
@@ -910,16 +949,20 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
                     next = outputQueue.pollFirst();
                 } else if (rumblePending) {
                     rumblePending = false;
-                    if (!steamHapticActive) {
+                    if (linked && !steamHapticActive) {
                         rumbleReport = buildRumbleReport(rumbleLow, rumbleHigh);
                     }
                 }
             }
             if (next != null) {
-                next.run();
+                if (linked) {
+                    next.run();
+                }
             } else if (rumbleReport != null) {
-                lastRumbleNs = System.nanoTime();
-                sendHapticSync(rumbleReport);
+                if (linked) {
+                    lastRumbleNs = System.nanoTime();
+                    sendHapticSync(rumbleReport);
+                }
             }
         }
     }
@@ -1039,7 +1082,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
 
     @Override
     public void steamHaptic(byte[] report) {
-        if (stopped || report == null || report.length == 0) {
+        if (stopped || !linked || report == null || report.length == 0) {
             return;
         }
         int expected = hapticReportSize(report[0]);
@@ -1047,6 +1090,9 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             return;
         }
         synchronized (outputLock) {
+            if (stopped || !linked) {
+                return;
+            }
             steamHapticActive = true;
             rumbleLow = 0;
             rumbleHigh = 0;
@@ -1058,7 +1104,7 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
 
     @Override
     public void steamSettings(byte command, byte[] triples) {
-        if (stopped) {
+        if (stopped || !linked) {
             return;
         }
         byte[] feature = encodeSettingsFeatureReport(command, triples);
@@ -1069,8 +1115,14 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
 
     @Override
     public void setMotionEventState(byte motionType, short reportRateHz) {
+        if (stopped || !linked) {
+            return;
+        }
         byte[] imuRequest = null;
         synchronized (outputLock) {
+            if (stopped || !linked) {
+                return;
+            }
             Boolean wantImu = updateMotionState(motionType, reportRateHz & 0xFFFF);
             if (wantImu != null) {
                 int mode = wantImu ? IMU_MODE_GYRO_ACCEL : 0;
@@ -1089,11 +1141,11 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
 
     @Override
     public void rumble(short lowFreqMotor, short highFreqMotor) {
-        if (stopped || steamHapticActive) {
+        if (stopped || !linked || steamHapticActive) {
             return;
         }
         synchronized (outputLock) {
-            if (stopped || steamHapticActive) {
+            if (stopped || !linked || steamHapticActive) {
                 return;
             }
             if (rumbleLow == lowFreqMotor && rumbleHigh == highFreqMotor
@@ -1129,19 +1181,94 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             }
         } finally {
             boolean shouldClose;
+            boolean shouldRestore;
             synchronized (stateLock) {
                 readLoopActive = false;
                 shouldClose = closeOnReadExit;
+                shouldRestore = restoreLizardOnClose;
             }
             if (shouldClose) {
-                restoreLizardMode();
+                if (shouldRestore) {
+                    restoreLizardMode();
+                }
                 closeUsbConnection();
             }
             stop();
         }
     }
 
-    /** Decodes one raw HID input ({@code 0x42}) or battery ({@code 0x43}) report and notifies the listener. */
+    private void onWirelessConnect() {
+        if (!isPuck()) {
+            return;
+        }
+        boolean shouldProbe;
+        synchronized (stateLock) {
+            if (stopped || linked) {
+                return;
+            }
+            shouldProbe = started;
+        }
+        if (shouldProbe) {
+            sendFeatureReport(buildFeatureRequest(CMD_CLEAR_DIGITAL_MAPPINGS));
+            sendFeatureReport(buildFeatureRequest(CMD_SET_SETTINGS_VALUES, SETTING_LIZARD_MODE, (byte) 0, (byte) 0));
+            byte[] probed = queryAttributes((byte) 0);
+            if (hasValidAttributes(probed)) {
+                cachedAttributes = probed;
+            }
+        }
+        boolean notify;
+        synchronized (stateLock) {
+            if (stopped || linked) {
+                return;
+            }
+            linked = true;
+            added = true;
+            restoreLizardOnClose = true;
+            notify = true;
+        }
+        if (notify) {
+            forgetTouches();
+            resetBatteryState();
+            notifyDeviceAdded();
+        }
+    }
+
+    private void onWirelessDisconnect() {
+        if (!isPuck()) {
+            return;
+        }
+        boolean wasAdded;
+        synchronized (stateLock) {
+            if (!linked) {
+                return;
+            }
+            linked = false;
+            wasAdded = added;
+            added = false;
+            restoreLizardOnClose = false;
+            cachedAttributes = null;
+        }
+        synchronized (outputLock) {
+            accelIntervalNs = 0L;
+            gyroIntervalNs = 0L;
+            lastAccelNs = 0L;
+            lastGyroNs = 0L;
+            imuActive = false;
+            steamHapticActive = false;
+            rumbleLow = 0;
+            rumbleHigh = 0;
+            rumblePending = false;
+            outputQueue.clear();
+            outputLock.notify();
+        }
+        forgetTouches();
+        resetBatteryState();
+        if (wasAdded) {
+            notifyDeviceRemoved();
+        }
+    }
+
+    /** Decodes one raw HID input ({@code 0x42}/{@code 0x45}/{@code 0x47}), battery ({@code 0x43}), or wireless event ({@code 0x46}/{@code 0x79}) report. */
     void handleReport(byte[] report, int len) {
         handleReportAt(report, len, SystemClock.elapsedRealtimeNanos());
     }
@@ -1151,13 +1278,29 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
             return;
         }
         byte reportId = report[0];
+        if ((reportId == WIRELESS_EVENT_REPORT_ID || reportId == WIRELESS_EVENT_ALT_REPORT_ID) && len >= 2) {
+            byte event = report[1];
+            if (event == WIRELESS_EVENT_CONNECT) {
+                onWirelessConnect();
+            } else if (event == WIRELESS_EVENT_DISCONNECT) {
+                onWirelessDisconnect();
+            }
+            return;
+        }
         boolean isWiredInput = reportId == INPUT_REPORT_ID && len >= INPUT_REPORT_SIZE;
         boolean isWirelessInput = (reportId == INPUT_REPORT_WIRELESS_ID || reportId == INPUT_REPORT_TIMESTAMPED_ID)
                 && len >= INPUT_REPORT_WIRELESS_SIZE;
         if (isWiredInput || isWirelessInput) {
-            handleInputPayload(report, 1, reportId == INPUT_REPORT_TIMESTAMPED_ID, nowNs);
+            if (isPuck() && !linked) {
+                onWirelessConnect();
+            }
+            if (linked) {
+                handleInputPayload(report, 1, reportId == INPUT_REPORT_TIMESTAMPED_ID, nowNs);
+            }
         } else if (len >= BATTERY_REPORT_SIZE && reportId == BATTERY_REPORT_ID) {
-            handleBatteryPayload(report, 1);
+            if (linked) {
+                handleBatteryPayload(report, 1);
+            }
         }
     }
 }

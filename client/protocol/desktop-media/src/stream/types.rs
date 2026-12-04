@@ -108,6 +108,17 @@ pub struct LaunchPlan {
     pub resume_quality: Option<Reconfigure>,
 }
 
+/// Optional host platform and version metadata gathered from Native API `/capabilities`
+/// (with `ServerInfo::app_version` as fallback for older or third-party hosts).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HostDiagnostics {
+    pub version: Option<String>,
+    pub os: Option<String>,
+    pub gpu: Option<String>,
+    pub gpu_driver: Option<String>,
+    pub git_commit: Option<String>,
+}
+
 /// The stream's negotiated shape.
 #[derive(Clone, Debug)]
 pub struct Facts {
@@ -189,6 +200,8 @@ pub struct Facts {
     pub codec_fallback: Option<String>,
     pub app_name: String,
     pub host_name: String,
+    /// Host version, OS, GPU, and driver metadata when advertised by the host.
+    pub host_diagnostics: HostDiagnostics,
     /// Frame Warp's state, shared with the session, while the PC offered it to a stream with the
     /// setting on (`connect::frame_warp_for`).
     pub frame_warp: Option<Arc<nightjar_core::frame_warp::FrameWarp>>,
@@ -235,6 +248,8 @@ pub struct Overlay {
     pub lines: Vec<(String, String)>,
     pub statistics: Vec<(String, String)>,
     pub compact: overlay::Compact,
+    /// Micro: the Compact line's numbers without their labels.
+    pub micro: overlay::Compact,
     /// The host's lowered-bitrate notice, under the Compact line.
     pub notice: Option<String>,
 }
@@ -245,7 +260,7 @@ impl Overlay {
         match mode {
             OverlayMode::Debug => &self.lines,
             OverlayMode::Statistics => &self.statistics,
-            OverlayMode::Compact => &[],
+            OverlayMode::Compact | OverlayMode::Micro => &[],
         }
     }
 }

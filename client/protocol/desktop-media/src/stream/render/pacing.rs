@@ -215,18 +215,28 @@ impl Streaming {
             if let Some(floor) = seen.floor_us { eprintln!("nightjar: VRR low frame rate: the panel refreshes by itself after {:.1} ms", floor as f64 / 1e3); }
         }
         if !syncs && (self.pacer.mode != PacingMode::HostTimes || !self.keeper_repeats) { return false; }
-        // A picture that has to wait has its drawing finished meanwhile, so that its present is
-        // all that is left when it goes out. One that meets an idle display goes out at once:
-        // finished first, it reached a 240 Hz display 1.5 ms later at the median on uneven content.
-        if syncs && self.scan_settles && (beam.scan_left_ns(&sample).is_some() || self.flip_on_its_way(&beam, &sample).is_some()) {
-            // SAFETY: the live renderer of this thread.
-            match unsafe { scan_sync::finish_drawing(renderer, Duration::from_nanos(scan_sync::DRAWING_LIMIT_NS), &mut self.scan_query) } {
-                Some(took) => self.scan_tally.drawing.push(took.as_nanos() as u64),
-                None => self.scan_tally.undrawn += 1,
-            }
-            match self.race_probe.as_ref().and_then(race_probe::RaceProbe::before) {
-                Some(reading) => sample = reading,
-                None => return false,
+        // A picture that has to wait has its drawing finished meanwhile, bounded by the wait we
+        // already owe (the rest of the active scan or a predecessor flip on its way) and the
+        // remaining frame budget (`scan_sync::drawing_limit_ns`), so an integrated GPU whose draw
+        // sits behind `DecodeBridge::wait_on_renderer()` never stalls past the scan or burns the
+        // frame budget into unnecessary `ScanWait::Latch` sync-interval-1 presents. One that meets
+        // an idle display (or is already going to latch) goes out without waiting here.
+        if syncs && self.scan_settles {
+            let flip_wait_ns = self.flip_on_its_way(&beam, &sample)
+                .map(|since| scan_sync::LANDING_LIMIT_NS.saturating_sub(since));
+            let budget_ns = due_us.map(|due| scan_sync::wait_budget_ns(due, self.pacer.frame_us(), session::now_us()));
+            let landing_ns = self.scan_tally.landing.median_ns().unwrap_or(scan_sync::TEAR_LANDING_NS);
+            let draw_limit_ns = scan_sync::drawing_limit_ns(beam.scan_left_ns(&sample), flip_wait_ns, budget_ns, landing_ns);
+            if draw_limit_ns > 0 {
+                // SAFETY: the live renderer of this thread.
+                match unsafe { scan_sync::finish_drawing(renderer, Duration::from_nanos(draw_limit_ns), &mut self.scan_query) } {
+                    Some(took) => self.scan_tally.drawing.push(took.as_nanos() as u64),
+                    None => self.scan_tally.undrawn += 1,
+                }
+                match self.race_probe.as_ref().and_then(race_probe::RaceProbe::before) {
+                    Some(reading) => sample = reading,
+                    None => return false,
+                }
             }
         }
         if syncs { sample = self.wait_for_landing(&beam, sample); }

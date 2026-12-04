@@ -30,4 +30,5 @@
     <string name="home_view_sort_playtime">Thời gian chơi</string>
     <string name="home_view_order_ascending">Tăng dần</string>
     <string name="home_view_order_descending">Giảm dần</string>
+    <string name="home_view_sort_host_order">Thứ tự máy chủ</string>
 </resources>

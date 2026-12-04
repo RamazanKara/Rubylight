@@ -159,17 +159,34 @@ impl Launcher {
                 }
             }
             Dialog::ListView { host } => {
-                // The sort is the one chosen for Home: this PC's list follows it, so a row stepped
-                // here changes Home and All games too, and the list behind the menu at once.
-                let id = *host;
+                // The sort is the one chosen for Home: this PC's list and All games follow it, so
+                // a row stepped here changes Home and All games too, and the list behind the menu
+                // at once.
+                let host_id = *host;
                 let s = &self.settings;
                 let sources: Vec<Source> = view.hosts.list.iter().map(Source::of).collect();
                 let library = self.library.get(&sources, &self.hidden_games);
-                let sorts = console::pc_offered_sorts(id, library.shown().iter().chain(library.hidden()));
-                let sort = if sorts.contains(&s.home_sort) { s.home_sort } else { crate::config::HomeSort::Title };
+                let sorts = match host_id {
+                    Some(id) => console::pc_offered_sorts(id, library.shown().iter().chain(library.hidden())),
+                    None => console::offered_sorts(library.shown()),
+                };
+                let effective = match host_id {
+                    Some(_) => {
+                        let by = if sorts.contains(&s.home_sort) { s.home_sort } else { crate::config::HomeSort::Title };
+                        nightjar_policy::console::Sort { by, order: s.home_order }
+                    }
+                    None => {
+                        let base = console::Sort::shown(s, library.shown());
+                        console::effective_sort_for_filter(
+                            &self.library_filter,
+                            nightjar_policy::console::Sort { by: base.by, order: base.order },
+                            None,
+                        )
+                    }
+                };
                 let rows = [
-                    MenuRow { icon: Icon::Sliders, label: en("Sort by"), hint: Some(sort.label()), destructive: false, blocked: None },
-                    MenuRow { icon: Icon::Down, label: en("Order"), hint: Some(s.home_order.label()), destructive: false, blocked: None },
+                    MenuRow { icon: Icon::Sliders, label: en("Sort by"), hint: Some(effective.by.label()), destructive: false, blocked: None },
+                    MenuRow { icon: Icon::Down, label: en("Order"), hint: Some(effective.order.label()), destructive: false, blocked: None },
                 ];
                 let (outcome, took) = popover(ctx, "list-view", self.menu_anchor, tr("View"), None, &rows, None, focus_first);
                 focused = took;
@@ -177,8 +194,11 @@ impl Launcher {
                     MenuOutcome::Chosen(n) => {
                         let s = &mut self.settings;
                         match n {
-                            0 => s.home_sort = next_of(&sorts, sort),
-                            _ => s.home_order = next_of(&HomeOrder::ALL, s.home_order),
+                            0 => s.home_sort = next_of(&sorts, effective.by),
+                            _ => {
+                                s.home_sort = effective.by;
+                                s.home_order = next_of(&HomeOrder::ALL, effective.order);
+                            }
                         }
                         commands.push(Command::SaveSettings);
                     }

@@ -76,7 +76,6 @@ final class HomeRows {
                             found.hostUuid, found.hostName, found.appId, HomeModel.Badge.NONE, found, 1, false,
                             addable);
                     unadded.add(card);
-                    allGames.add(card);
                 }
                 continue;
             }
@@ -127,8 +126,10 @@ final class HomeRows {
                     null, installedFirst(other), plain ? HomeModel.FILTER_ALL : HomeModel.FILTER_OTHER, true));
         }
         if (!unadded.isEmpty()) {
+            List<HomeModel.GameCard> ranked = hostOrderFirst(unadded);
+            allGames.addAll(ranked);
             rows.add(new HomeModel.Row("shelf:unadded", HomeModel.RowKind.UNADDED, null, null,
-                    installedFirst(unadded), HomeModel.FILTER_UNADDED, true));
+                    installedFirst(ranked), HomeModel.FILTER_UNADDED, true));
         }
         return rows;
     }
@@ -164,6 +165,19 @@ final class HomeRows {
     static List<HomeModel.GameCard> installedFirst(List<HomeModel.GameCard> cards) {
         List<HomeModel.GameCard> sorted = new ArrayList<>(cards);
         Collections.sort(sorted, (a, b) -> Boolean.compare(a.notInstalled(), b.notInstalled()));
+        return sorted;
+    }
+
+    /** Preserves the host's ranking (lowest {@link ConsoleSnapshot.Source#hostOrder} first), breaking ties by title. */
+    static List<HomeModel.GameCard> hostOrderFirst(List<HomeModel.GameCard> cards) {
+        List<HomeModel.GameCard> sorted = new ArrayList<>(cards);
+        Collections.sort(sorted, (a, b) -> {
+            long orderA = a.hostOrder() == null ? Long.MAX_VALUE : a.hostOrder();
+            long orderB = b.hostOrder() == null ? Long.MAX_VALUE : b.hostOrder();
+            int byOrder = Long.compare(orderA, orderB);
+            if (byOrder != 0) return byOrder;
+            return a.title.toLowerCase(java.util.Locale.ROOT).compareTo(b.title.toLowerCase(java.util.Locale.ROOT));
+        });
         return sorted;
     }
 

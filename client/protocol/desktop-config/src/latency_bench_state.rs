@@ -226,7 +226,7 @@ impl Bench {
                 json!({
                     "codec": codec.name(),
                     "mime": codec.mime(),
-                    "decoder": m.decoder,
+                    "decoder": decoder_identifier(&m.decoder),
                     "backend": m.hardware.unwrap_or("software"),
                     "medianDecodeMs": round(m.median_us as f64 / 1000.0),
                     "featureLowLatency": Value::Null,
@@ -289,14 +289,120 @@ impl Bench {
                 Some(Summary { samples: 99, mean: 0.52, p95: 0.98, p99: 1.21 }),
             ],
             results: vec![
-                DecoderResult { codec: Codec::H264, outcome: Ok(Measured { median_us: 1180, decoder: "h264".into(), hardware: Some("D3D11VA") }) },
-                DecoderResult { codec: Codec::Hevc, outcome: Ok(Measured { median_us: 1040, decoder: "hevc".into(), hardware: Some("D3D11VA") }) },
+                DecoderResult { codec: Codec::H264, outcome: Ok(Measured { median_us: 1180, decoder: "h264_d3d11va".into(), hardware: Some("D3D11VA") }) },
+                DecoderResult { codec: Codec::Hevc, outcome: Ok(Measured { median_us: 1040, decoder: "hevc_d3d11va".into(), hardware: Some("D3D11VA") }) },
                 DecoderResult { codec: Codec::Av1, outcome: Err("no hardware decoder decodes it here".into()) },
             ],
         }
     }
 }
 
+/// Formats a desktop decoder name as a device-results identifier (`[A-Za-z0-9._/-]{1,96}`).
+/// Whitespace runs become `_` so names like `"h264 vaapi"` never fail the device-results bot.
+fn decoder_identifier(name: &str) -> String {
+    let mut out = String::with_capacity(name.len().min(96));
+    let mut pending_sep = false;
+    for ch in name.chars() {
+        if out.len() >= 96 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '/' | '-') {
+            if pending_sep && !out.is_empty() && !out.ends_with('_') {
+                if out.len() + 1 >= 96 {
+                    break;
+                }
+                out.push('_');
+            }
+            pending_sep = false;
+            out.push(ch);
+        } else if ch.is_whitespace() {
+            pending_sep = true;
+        }
+    }
+    if out.is_empty() { "[omitted]".into() } else { out }
+}
+
 fn round(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoder_identifier_normalizes_desktop_names() {
+        assert_eq!(decoder_identifier("h264_vaapi"), "h264_vaapi");
+        assert_eq!(decoder_identifier("h264 vaapi"), "h264_vaapi");
+        assert_eq!(decoder_identifier("hevc  d3d11va"), "hevc_d3d11va");
+        assert_eq!(decoder_identifier("libdav1d"), "libdav1d");
+        assert_eq!(decoder_identifier("   "), "[omitted]");
+    }
+
+    /// Pipes `Bench::json` directly into `scripts/add-device-results.mjs --dry-run` so any schema
+    /// drift between desktop Rust exports and the device-results bot fails unit tests immediately.
+    #[test]
+    fn bench_json_is_accepted_by_device_results_script() {
+        use std::io::Write;
+        use std::path::Path;
+        use std::process::{Command, Stdio};
+
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/add-device-results.mjs");
+        assert!(script.is_file(), "missing {}", script.display());
+        if Command::new("node").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
+            return;
+        }
+
+        let dir = std::env::temp_dir().join(format!("nightjar-bench-schema-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let table = dir.join("table.json");
+        std::fs::write(&table, r#"{"format":"nightjar-device-table","version":1,"entries":[]}"#).unwrap();
+
+        let vaapi_bench = Bench {
+            measured: true,
+            decoders_measured: true,
+            device: Some(Device { panel_hz: Some(60.0), audio: None, gpu: None }),
+            shown: [
+                Some(Summary { samples: 469, mean: 21.287, p95: 33.337, p99: 33.34 }),
+                Some(Summary { samples: 470, mean: 1.9, p95: 9.125, p99: 13.157 }),
+                Some(Summary { samples: 2048, mean: 3.403, p95: 14.892, p99: 16.235 }),
+                Some(Summary { samples: 99, mean: 0.148, p95: 0.237, p99: 0.34 }),
+            ],
+            results: vec![
+                DecoderResult { codec: Codec::H264, outcome: Ok(Measured { median_us: 1888, decoder: "h264 vaapi".into(), hardware: Some("VAAPI") }) },
+                DecoderResult { codec: Codec::Hevc, outcome: Ok(Measured { median_us: 1573, decoder: "hevc_vaapi".into(), hardware: Some("VAAPI") }) },
+                DecoderResult { codec: Codec::Av1, outcome: Ok(Measured { median_us: 1912, decoder: "av1_v4l2m2m".into(), hardware: Some("V4L2 M2M") }) },
+            ],
+            ..Bench::default()
+        };
+
+        for (label, payload) in [
+            ("fixture", Bench::fixture().json("7.2.0")),
+            ("vaapi", vaapi_bench.json("7.2.0")),
+            ("fresh", Bench::default().json("7.2.0")),
+        ] {
+            let mut child = Command::new("node")
+                .arg(&script)
+                .args(["-", "--issue", "205", "--name", "Desktop Test", "--data"])
+                .arg(&table)
+                .args(["--date", "2026-12-04", "--dry-run"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn node add-device-results.mjs");
+            child.stdin.take().unwrap().write_all(payload.as_bytes()).unwrap();
+            let output = child.wait_with_output().unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{label}: add-device-results.mjs rejected Bench::json:\n{stderr}\n{payload}");
+            assert!(stderr.trim().is_empty(), "{label}: add-device-results.mjs dropped fields or warned:\n{stderr}");
+            let entry: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(entry["results"]["device"]["os"], std::env::consts::OS);
+            assert_eq!(entry["results"]["device"]["arch"], std::env::consts::ARCH);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

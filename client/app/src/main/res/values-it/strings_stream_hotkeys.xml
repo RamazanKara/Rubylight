@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">Overlay prestazioni</string>
     <string name="stream_hotkey_action_stream_menu">Centro di controllo</string>
     <string name="stream_hotkey_action_cursor">Mostra o nascondi il cursore</string>
+    <string name="stream_hotkey_action_mouse_mode">Cambia modalità del mouse</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">Blocca o sblocca la modalità del mouse</string>
     <string name="stream_hotkey_moved">%1$s ora è %2$s</string>
     <string name="stream_hotkeys_unavailable">Scorciatoie dello stream non disponibili: %1$s</string>
 </resources>

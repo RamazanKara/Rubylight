@@ -10,6 +10,8 @@ import java.util.Map;
 
 /** One glass recipe from the design tokens: {@code glass.<material>.<tier>.*}, or {@code day.glass.*} by day. */
 final class GlassSpec {
+    /** True for {@link GlassTier#SOLID}: High Contrast surfaces stay opaque to preserve their contrast floor. */
+    final boolean solid;
     final float blur;
     final float saturate;
     final float brightness;
@@ -32,9 +34,10 @@ final class GlassSpec {
     static GlassSpec of(Context context, String material, GlassTier tier, boolean day) {
         Resources res = context.getResources();
         String tierName = tier.name().toLowerCase(java.util.Locale.ROOT);
+        boolean solid = tier == GlassTier.SOLID;
         // Solid exists at night only: high contrast is always black.
-        boolean dayTokens = day && tier != GlassTier.SOLID;
-        return of(context, (dayTokens ? "nj_day_glass_" : "nj_glass_") + material + "_" + tierName + "_", dayTokens);
+        boolean dayTokens = day && !solid;
+        return of(context, (dayTokens ? "nj_day_glass_" : "nj_glass_") + material + "_" + tierName + "_", dayTokens, solid);
     }
 
     /** For a test: overrides the stream-menu cross-window blur radius in pixels when non-null. */
@@ -42,7 +45,7 @@ final class GlassSpec {
 
     /** The stream menu over a system blur of its own: that blur has no colour filter, so this recipe has its own fill. */
     static GlassSpec menuWindow(Context context) {
-        return of(context, "nj_glass_menu_window_", false);
+        return of(context, "nj_glass_menu_window_", false, false);
     }
 
     /** Cross-window blur radius in pixels for stream menus and dialogs; 0 skips opening a blur window. */
@@ -52,21 +55,22 @@ final class GlassSpec {
 
     /** What stays up over a stream while it plays (statistics, keyboards): see-through, never over a blur. */
     static GlassSpec hud(Context context) {
-        return of(context, "nj_glass_menu_hud_", false);
+        return of(context, "nj_glass_menu_hud_", false, false);
     }
 
-    private static GlassSpec of(Context context, String prefix, boolean dayTokens) {
+    private static GlassSpec of(Context context, String prefix, boolean dayTokens, boolean solid) {
         Resources res = context.getResources();
         String key = prefix + res.getDisplayMetrics().density;
         GlassSpec spec = CACHE.get(key);
         if (spec == null) {
-            spec = new GlassSpec(res, context.getPackageName(), prefix, dayTokens);
+            spec = new GlassSpec(res, context.getPackageName(), prefix, dayTokens, solid);
             CACHE.put(key, spec);
         }
         return spec;
     }
 
-    private GlassSpec(Resources res, String pkg, String prefix, boolean day) {
+    private GlassSpec(Resources res, String pkg, String prefix, boolean day, boolean solid) {
+        this.solid = solid;
         blur = dimen(res, pkg, prefix + "blur");
         saturate = number(res, pkg, prefix + "saturate");
         brightness = number(res, pkg, prefix + "brightness");

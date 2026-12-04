@@ -379,6 +379,7 @@ impl Launcher {
             ui.painter().image(texture.id(), full, uv, egui::Color32::WHITE);
         }
         let available = stream_menu::Available {
+            keyboard: false,
             mouse: Some(true),
             overlay: true,
             shortcuts: true,

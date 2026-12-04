@@ -964,3 +964,93 @@ fn lagged_raw_diff_zero_resets_compose_offset_and_pruning_handles_u32_wrap_and_c
     assert_eq!((wrap.compose_offset, wrap.late, wrap.recent_len), (1, 0, 1));
     assert_eq!(wrap.recent[0], (2, Some(206)));
 }
+
+#[test]
+fn waiting_frame_with_compose_offset_keeps_aim_grid_coordinates_at_sync_eq_aimed() {
+    // Regression for nightjar#275: under windowed DWM (compose_offset == 1) at 60 fps / 120 Hz,
+    // picture P_k is aimed at 107 (displayed at 108). When P_{k+1} arrives right after refresh 107
+    // (`sync_refresh == self.aimed == 107`) while stats still report P_{k-1}, P_k is still waiting
+    // for display refresh 108 and has NOT missed. `last_refresh` must return 107 (aim-grid space)
+    // so `ahead = 107 + 2 - 107 = 2` (~8.3 ms wait), NOT 108 (`ahead = 3`, +8.33 ms stall).
+    const P: u64 = 8_333;
+    const M: u64 = 5_000;
+    const G: u64 = 400;
+
+    let mut anchor = HeldAnchor { pending: Some(103), ..Default::default() };
+    anchor.presented(1);
+    anchor.pending = Some(105);
+    anchor.presented(2);
+    anchor.pending = Some(107);
+    anchor.presented(3);
+
+    // Lock compose_offset = 1 via two consecutive +1 observations (1 at 104, 2 at 106).
+    assert_eq!(anchor.last_refresh(1, 104, 104, false), Some(108));
+    assert_eq!(anchor.last_refresh(2, 106, 106, false), Some(107));
+    assert_eq!((anchor.compose_offset, anchor.late), (1, 0));
+
+    // Now sync_refresh advances to 107 (== self.aimed) while stats still name present 2 at 106.
+    let last = anchor.last_refresh(2, 106, 107, false);
+    assert_eq!(last, Some(107), "P3 is due at display refresh 108 > sync_refresh 107");
+    let wait = anchor.hold(107 * P + 1_000, 107 * P, 107, last, 2, P, M, G, u64::MAX, 0);
+    assert_eq!(wait, P + G - 1_000, "ahead must stay 2 (~7.7 ms), never jump to 3 (+8.33 ms stall)");
+    assert_eq!(anchor.pending, Some(109), "next picture aims at 109 (displayed at 110 = 108 + 2)");
+
+    // If P3 genuinely misses display refresh 108 (`sync_refresh == 108`, `!stale`), its earliest
+    // display refresh is 109, which in aim-grid space is 109 - compose_offset = 108 (and 107 if stale).
+    assert_eq!(anchor.last_refresh(2, 106, 108, false), Some(108));
+    assert_eq!(anchor.last_refresh(2, 106, 108, true), Some(107));
+    assert_eq!(anchor.last_refresh(2, 106, 109, false), Some(109));
+    assert_eq!(anchor.last_refresh(2, 106, 109, true), Some(108));
+}
+
+#[test]
+fn slightly_late_margin_shifted_frame_and_unaimed_entry_do_not_wipe_compose_offset() {
+    // Regression for nightjar#275: once compose_offset == 1 is locked under windowed DWM, neither
+    // (a) a slightly late frame whose conservative `margin` pushed `first > ahead` and therefore
+    // observed `present_refresh == aimed` (`raw_diff == 0`), nor (b) an unaimed `recent` entry
+    // (`None`) may wipe `compose_offset` back to 0.
+    const P: u64 = 8_333;
+    const M: u64 = 5_000;
+    const G: u64 = 400;
+
+    let mut anchor = HeldAnchor { pending: Some(100), ..Default::default() };
+    anchor.presented(1);
+    anchor.pending = Some(102);
+    anchor.presented(2);
+    anchor.pending = Some(104);
+    anchor.presented(3);
+    assert_eq!(anchor.last_refresh(1, 101, 101, false), Some(105));
+    assert_eq!(anchor.last_refresh(2, 103, 103, false), Some(104));
+    assert_eq!((anchor.compose_offset, anchor.late), (1, 0));
+
+    // (a) Picture 4 arrives at sync 105 + 3_500 us (past P - M = 3_333 us): `ahead = 104 + 2 - 105 = 1`,
+    // `first = 2 > ahead`, so `pending` is margin-shifted to 107 and goes out immediately.
+    let wait4 = anchor.hold(105 * P + 3_500, 105 * P, 105, Some(104), 2, P, M, G, u64::MAX, 0);
+    assert_eq!(wait4, 0);
+    assert_eq!(anchor.pending, Some(107));
+    assert!(anchor.pending_late);
+    anchor.presented(4);
+
+    // DWM displays picture 4 at refresh 107 (`raw_diff == 0` only because `margin` shifted aimed +1).
+    // `compose_offset` must remain 1, and `last_refresh` returns `107 - 1 = 106` in aim-grid space.
+    assert_eq!(anchor.last_refresh(4, 107, 107, false), Some(106));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (1, true, 0));
+
+    // (b) An unaimed picture (present 5, e.g. after a transient unheld call) observed later must
+    // also preserve `compose_offset == 1`.
+    assert_eq!(anchor.hold(108 * P + 500, 108 * P, 108, None, 2, P, M, G, u64::MAX, 0), 0);
+    assert_eq!(anchor.pending, None);
+    anchor.presented(5);
+    assert_eq!(anchor.last_refresh(5, 109, 109, false), Some(108));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (1, true, 0));
+
+    // (c) A genuine on-time held frame (`first <= ahead`) showing at its exact aim STILL clears
+    // `compose_offset` back to 0 (e.g. DWM promoted the window to DirectFlip / Independent Flip).
+    let wait6 = anchor.hold(109 * P + 1_000, 109 * P, 109, Some(108), 2, P, M, G, u64::MAX, 0);
+    assert_eq!(wait6, 0);
+    assert_eq!(anchor.pending, Some(110));
+    assert!(!anchor.pending_late);
+    anchor.presented(6);
+    assert_eq!(anchor.last_refresh(6, 110, 110, false), Some(110));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (0, false, 0));
+}

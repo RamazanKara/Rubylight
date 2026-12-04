@@ -487,17 +487,20 @@ public class AllGamesScreenTest {
         Grid grid = open(null);
         View row = grid.findViewById(R.id.all_games_top_row);
         View capsule = grid.findViewById(R.id.all_games_pc);
+        View sort = grid.findViewById(R.id.all_games_sort);
         View search = grid.findViewById(R.id.all_games_search);
         assertEquals(View.VISIBLE, capsule.getVisibility());
         assertEquals("Tower", ((android.widget.TextView) capsule.findViewById(R.id.home_pc_name)).getText().toString());
         assertEquals("Tower", capsule.getContentDescription().toString());
         assertTrue(isInside(row, capsule));
+        assertTrue(isInside(row, sort));
         assertTrue(isInside(row, search));
         assertTrue("the tabs stand in glass, as on Home", isInside(grid.findViewById(R.id.all_games_tabs), grid.findViewById(R.id.shell_bar)));
         ViewGroup tabs = grid.findViewById(R.id.shell_bar_items);
         assertEquals("right past the last tab is the capsule", R.id.all_games_pc,
                 tabs.getChildAt(tabs.getChildCount() - 1).getNextFocusRightId());
-        assertEquals(R.id.all_games_search, capsule.getNextFocusRightId());
+        assertEquals(R.id.all_games_sort, capsule.getNextFocusRightId());
+        assertEquals(R.id.all_games_search, sort.getNextFocusRightId());
 
         // One PC: the capsule opens its options, the PCs page's list.
         capsule.performClick();
@@ -567,5 +570,50 @@ public class AllGamesScreenTest {
         assertEquals(View.VISIBLE, grid.findViewById(R.id.all_games_title).getVisibility());
         grid.getOnBackPressedDispatcher().onBackPressed();
         assertEquals(View.VISIBLE, grid.findViewById(R.id.all_games_tools).getVisibility());
+    }
+
+    @Test
+    public void notAddedDefaultsToHostOrderAndSortSheetFlipsIt() {
+        rig.transport.reply("tower", "capabilities", ok("{\"api_version\":1,\"features\":[\"library\",\"library.unadded\"],"
+                + "\"permissions\":{\"list\":true,\"view\":true,\"launch\":true}}"));
+        tower(DOOM,
+                HomeLibraryRowsTest.found("Zeta Best", "gog", true),
+                HomeLibraryRowsTest.found("Alpha Second", "gog", true),
+                HomeLibraryRowsTest.found("Middle Third", "gog", true));
+        Grid grid = open(HomeModel.FILTER_UNADDED);
+        ShelfAdapter adapter = (ShelfAdapter) list(grid).getAdapter();
+        assertEquals(3, adapter.getItemCount());
+        assertEquals("Zeta Best", adapter.item(0).game.title);
+        assertEquals("Alpha Second", adapter.item(1).game.title);
+        assertEquals("Middle Third", adapter.item(2).game.title);
+
+        grid.findViewById(R.id.all_games_sort).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        android.app.Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(dialog instanceof com.limelight.ui.ActionSheet && dialog.isShowing());
+        View content = dialog.findViewById(android.R.id.content);
+        MaterialButton hostOrder = findButton(content, grid.getString(R.string.home_view_sort_host_order));
+        assertNotNull(hostOrder);
+        assertTrue("Not added highlights Host order by default", hostOrder.isChecked());
+        // Tapping Host order again flips it to descending.
+        assertTrue(hostOrder.performClick());
+        assertEquals("Middle Third", adapter.item(0).game.title);
+        assertEquals("Alpha Second", adapter.item(1).game.title);
+        assertEquals("Zeta Best", adapter.item(2).game.title);
+        dialog.dismiss();
+    }
+
+    private static MaterialButton findButton(View view, String label) {
+        if (view instanceof MaterialButton && label.contentEquals(((MaterialButton) view).getText())) {
+            return (MaterialButton) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                MaterialButton found = findButton(group.getChildAt(i), label);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 }

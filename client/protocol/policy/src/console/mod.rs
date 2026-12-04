@@ -11,9 +11,9 @@ pub mod projections;
 mod tests;
 
 pub use filters::{
-    filtered, fit_row, home_rows, library_filters, offered_groups, offered_sorts, shown_group,
-    store_name, FilterChip, HomeFilterKey, HomeProjection, HomeRow, LibraryFilter, LibraryMemo,
-    Played, ProjectedCard, ProjectedChip, RowKind, Sort,
+    effective_sort_for_filter, filtered, fit_row, home_rows, library_filters, offered_groups,
+    offered_sorts, shown_group, store_name, FilterChip, HomeFilterKey, HomeProjection, HomeRow,
+    LibraryFilter, LibraryMemo, Played, ProjectedCard, ProjectedChip, RowKind, Sort,
 };
 pub use hidden::{
     build_hidden_listings, hide_keys, hide_keys_by_id, is_hidden, is_hidden_entry, not_hidden,
@@ -84,6 +84,8 @@ pub enum HomeSort {
     LastPlayed,
     /// How long the PCs say the game was played.
     Playtime,
+    /// The order the PC sent the games in (e.g. ranked suggestions).
+    HostOrder,
     /// Also what an unknown value reads as; keep it last: serde wants the catch-all there.
     #[default]
     #[serde(other)]
@@ -91,13 +93,14 @@ pub enum HomeSort {
 }
 
 impl HomeSort {
-    pub const ALL: [Self; 3] = [Self::Title, Self::LastPlayed, Self::Playtime];
+    pub const ALL: [Self; 4] = [Self::Title, Self::LastPlayed, Self::Playtime, Self::HostOrder];
 
     pub fn english_label(self) -> &'static str {
         match self {
             Self::Title => "Title",
             Self::LastPlayed => "Last played",
             Self::Playtime => "Play time",
+            Self::HostOrder => "Host order",
         }
     }
 
@@ -106,6 +109,7 @@ impl HomeSort {
             Self::Title => SortKey::Title,
             Self::LastPlayed => SortKey::LastPlayed,
             Self::Playtime => SortKey::Playtime,
+            Self::HostOrder => SortKey::HostOrder,
         }
     }
 
@@ -113,6 +117,7 @@ impl HomeSort {
         match raw.trim().to_ascii_lowercase().as_str() {
             "last_played" | "lastplayed" => Self::LastPlayed,
             "playtime" | "play_time" => Self::Playtime,
+            "host_order" | "hostorder" => Self::HostOrder,
             _ => Self::Title,
         }
     }

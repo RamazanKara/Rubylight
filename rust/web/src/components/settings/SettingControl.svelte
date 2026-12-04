@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte';
   import PathPicker from '../PathPicker.svelte';
   import FoldersControl from './FoldersControl.svelte';
+  import RomProfilesControl from './RomProfilesControl.svelte';
   import ListControl from './ListControl.svelte';
   import SelectControl from './SelectControl.svelte';
   import Switch from './Switch.svelte';
@@ -306,6 +307,8 @@
   <ListControl {setting} {id} {value} {onchange} {describedby} />
 {:else if control.kind === 'folders'}
   <FoldersControl {id} {value} {onchange} {oninvalid} />
+{:else if control.kind === 'rom-profiles'}
+  <RomProfilesControl {id} {value} {onchange} {oninvalid} />
 {:else if control.kind === 'json'}
   <textarea
     {id}

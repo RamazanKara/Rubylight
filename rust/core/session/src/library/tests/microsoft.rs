@@ -215,7 +215,7 @@ fn the_cover_is_the_config_logo_when_the_file_is_there() {
 
 #[test]
 fn microsoft_is_a_library_source_with_its_own_key() {
-    assert_eq!(Source::ALL.len(), 8);
+    assert_eq!(Source::ALL.len(), 9);
     assert_eq!(Source::Microsoft.key(), "microsoft");
     assert_eq!(
         serde_json::to_value(Source::Microsoft).unwrap(),

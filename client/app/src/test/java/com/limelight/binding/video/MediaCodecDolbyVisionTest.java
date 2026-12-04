@@ -50,8 +50,38 @@ public class MediaCodecDolbyVisionTest {
     public static class FakeCodec extends ShadowMediaCodec {
         static final List<String> calls = new ArrayList<>();
         static Runnable onDequeue;
+        static Runnable onStart;
         static int dequeueIndex = -1;
         static java.nio.ByteBuffer inputBuffer;
+        static MediaFormat lastConfiguredFormat;
+        static String lastCreatedName;
+
+        @Implementation public static MediaCodec createByCodecName(String name) throws IOException {
+            calls.add("create:" + name);
+            lastCreatedName = name;
+            return MediaCodec.createDecoderByType("video/avc");
+        }
+
+        @Implementation public void configure(MediaFormat format, android.view.Surface surface,
+                                              android.media.MediaCrypto crypto, int flags) {
+            calls.add("configure:" + format.getString(MediaFormat.KEY_MIME));
+            lastConfiguredFormat = format;
+        }
+
+        @Implementation public void start() {
+            calls.add("start");
+            if (onStart != null) onStart.run();
+        }
+
+        @Implementation public void setVideoScalingMode(int mode) {}
+
+        @Implementation public void setOnFrameRenderedListener(MediaCodec.OnFrameRenderedListener listener,
+                                                               android.os.Handler handler) {}
+
+        @Implementation public MediaFormat getInputFormat() {
+            return lastConfiguredFormat != null ? lastConfiguredFormat :
+                    MediaFormat.createVideoFormat("video/av01", 1920, 1080);
+        }
 
         @Implementation public int dequeueInputBuffer(long timeoutUs) {
             calls.add("dequeue");
@@ -77,8 +107,11 @@ public class MediaCodecDolbyVisionTest {
     public void setUp() {
         FakeCodec.calls.clear();
         FakeCodec.onDequeue = null;
+        FakeCodec.onStart = null;
         FakeCodec.dequeueIndex = -1;
         FakeCodec.inputBuffer = null;
+        FakeCodec.lastConfiguredFormat = null;
+        FakeCodec.lastCreatedName = null;
         ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
         MediaCodecHelper.forgetCodecList();
         ShadowMediaCodecList.addCodec(decoder("c2.mtk.avc.decoder", "video/avc", CodecProfileLevel.AVCProfileHigh));
@@ -96,9 +129,13 @@ public class MediaCodecDolbyVisionTest {
     }
 
     private static MediaCodecInfo decoder(String name, String mime, int profile) {
+        return decoder(name, mime, profile, 0);
+    }
+
+    private static MediaCodecInfo decoder(String name, String mime, int profile, int maxLevel) {
         CodecProfileLevel level = new CodecProfileLevel();
         level.profile = profile;
-        level.level = 0;
+        level.level = maxLevel;
         return MediaCodecInfoBuilder.newBuilder().setName(name).setIsHardwareAccelerated(true)
                 .setIsSoftwareOnly(false).setCapabilities(
                         CodecCapabilitiesBuilder.newBuilder()
@@ -394,7 +431,7 @@ public class MediaCodecDolbyVisionTest {
     }
 
     @Test
-    public void av1DolbyVisionBaseFormatIncludesAv1CInCsd0AndDvvCInCsd2() {
+    public void av1DolbyVisionBaseFormatOmitsSyntheticCsdAndClampsAdvertisedLevel() {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             MediaCodecDecoderRenderer renderer = renderer(activity.get());
             ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_AV1_MAIN10);
@@ -402,34 +439,35 @@ public class MediaCodecDolbyVisionTest {
             ReflectionHelpers.setField(renderer, "initialHeight", 1600);
             ReflectionHelpers.setField(renderer, "refreshRate", 165);
 
+            // When the decoder advertises max level 0, KEY_LEVEL is omitted and NO csd-* keys are set
+            // (AndroidX Media3 #2830/#3153 + AOSP MediaCodec::extractCSD contract, nightjar#249).
             MediaFormat format = ReflectionHelpers.callInstanceMethod(renderer, "createBaseMediaFormat",
                     ReflectionHelpers.ClassParameter.from(String.class, HdrFormatPolicy.MIME_DOLBY_VISION));
             assertEquals(CodecProfileLevel.DolbyVisionProfileDvav110, format.getInteger(MediaFormat.KEY_PROFILE));
-            assertTrue("AV1 Dolby Vision must set csd-0 (av1C)", format.containsKey("csd-0"));
-            assertTrue("AV1 Dolby Vision must set csd-2 (dvvC)", format.containsKey("csd-2"));
+            assertFalse("AV1 DV Profile 10 must not set KEY_LEVEL when decoder advertises level 0",
+                    format.containsKey(MediaFormat.KEY_LEVEL));
+            assertFalse("AV1 DV Profile 10 must not pass synthetic av1C in csd-0", format.containsKey("csd-0"));
+            assertFalse("AV1 DV Profile 10 must not pass csd-1", format.containsKey("csd-1"));
+            assertFalse("AV1 DV Profile 10 must not pass orphaned dvvC in csd-2", format.containsKey("csd-2"));
 
-            java.nio.ByteBuffer csd0 = format.getByteBuffer("csd-0");
-            byte[] av1c = new byte[csd0.remaining()];
-            csd0.get(av1c);
-            assertArrayEquals(new byte[] {(byte) 0x81, 14, 0x4C, 0x00}, av1c);
+            // When the decoder advertises a max level, KEY_LEVEL is set and clamped to maxAdvertised.
+            ReflectionHelpers.setField(renderer, "dolbyVisionAv1Decoder",
+                    decoder("c2.dolby.vision.decoder", HdrFormatPolicy.MIME_DOLBY_VISION,
+                            CodecProfileLevel.DolbyVisionProfileDvav110, CodecProfileLevel.DolbyVisionLevelUhd60));
+            MediaFormat clamped = ReflectionHelpers.callInstanceMethod(renderer, "createBaseMediaFormat",
+                    ReflectionHelpers.ClassParameter.from(String.class, HdrFormatPolicy.MIME_DOLBY_VISION));
+            assertEquals(CodecProfileLevel.DolbyVisionProfileDvav110, clamped.getInteger(MediaFormat.KEY_PROFILE));
+            assertEquals(CodecProfileLevel.DolbyVisionLevelUhd60, clamped.getInteger(MediaFormat.KEY_LEVEL));
+            assertFalse(clamped.containsKey("csd-0"));
+            assertFalse(clamped.containsKey("csd-2"));
 
-            java.nio.ByteBuffer csd2 = format.getByteBuffer("csd-2");
-            byte[] dvvc = new byte[csd2.remaining()];
-            csd2.get(dvvc);
-            assertEquals(24, dvvc.length);
-            assertEquals(1, dvvc[0]); // dv_version_major
-            assertEquals(0, dvvc[1]); // dv_version_minor
-            assertEquals(10, (dvvc[2] >> 1) & 0x7F); // profile 10
-            assertEquals(0x05, dvvc[3] & 0x07); // rpu_present=1, el_present=0, bl_present=1
-            assertEquals(0x10, dvvc[4]); // bl_signal_compatibility_id=1
-
-            // Verify level table across common AV1 modes.
-            assertArrayEquals(new byte[] {(byte) 0x81, 9, 0x4C, 0x00},
-                    MediaCodecSession.buildAv1ConfigRecord(1920, 1080, 60));
-            assertArrayEquals(new byte[] {(byte) 0x81, 12, 0x4C, 0x00},
-                    MediaCodecSession.buildAv1ConfigRecord(2560, 1600, 60));
-            assertArrayEquals(new byte[] {(byte) 0x81, 13, 0x4C, 0x00},
-                    MediaCodecSession.buildAv1ConfigRecord(3840, 2160, 60));
+            // Verify level table across common modes.
+            assertEquals(CodecProfileLevel.DolbyVisionLevelFhd60,
+                    MediaCodecSession.dolbyVisionLevelFlag(1920, 1080, 60, CodecProfileLevel.DolbyVisionLevelUhd60));
+            assertEquals(CodecProfileLevel.DolbyVisionLevelUhd30,
+                    MediaCodecSession.dolbyVisionLevelFlag(2560, 1600, 60, CodecProfileLevel.DolbyVisionLevelUhd60));
+            assertEquals(CodecProfileLevel.DolbyVisionLevelUhd60,
+                    MediaCodecSession.dolbyVisionLevelFlag(3840, 2160, 60, CodecProfileLevel.DolbyVisionLevelUhd60));
 
             // HEVC Dolby Vision continues to deliver VPS/SPS/PPS in-band without synthetic csd-0/csd-2.
             ReflectionHelpers.setField(renderer, "videoFormat", MoonBridge.VIDEO_FORMAT_H265_MAIN10);
@@ -437,6 +475,99 @@ public class MediaCodecDolbyVisionTest {
                     ReflectionHelpers.ClassParameter.from(String.class, HdrFormatPolicy.MIME_DOLBY_VISION));
             assertFalse(hevcDv.containsKey("csd-0"));
             assertFalse(hevcDv.containsKey("csd-2"));
+        }
+    }
+
+    @Test
+    public void earlyAsyncErrorDuringAv1DolbyVisionStartTriggersCleanDvRuntimeFallback() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            MediaCodecDecoderRenderer renderer = renderer(activity.get());
+            decoderFor(renderer, MoonBridge.VIDEO_FORMAT_AV1_MAIN10, HdrFormatPolicy.DV_101);
+            ReflectionHelpers.setField(renderer, "initialWidth", 2560);
+            ReflectionHelpers.setField(renderer, "initialHeight", 1600);
+            ReflectionHelpers.setField(renderer, "refreshRate", 165);
+
+            // Simulate an immediate async onError firing during videoDecoder.start() BEFORE
+            // onConfigureTrySucceeded() runs (nightjar#249): dolbyVisionActive must ALREADY be true
+            // so dvRuntimeFallback triggers and rebuilds onto the base AV1 decoder.
+            boolean[] sawDvActiveInStart = {false};
+            FakeCodec.onStart = () -> {
+                if (PROFILE_10.equals(FakeCodec.lastCreatedName)) {
+                    sawDvActiveInStart[0] = renderer.dolbyVisionActive;
+                    renderer.recovery.handleDecoderException(
+                            new IllegalStateException("MediaCodec.error_neg_-2147483648"));
+                }
+            };
+
+            assertEquals(0, renderer.initializeDecoder(false));
+            assertTrue("dolbyVisionActive must be set BEFORE videoDecoder.start()", sawDvActiveInStart[0]);
+            assertTrue(renderer.dolbyVisionActive);
+            assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET, renderer.codecRecoveryType.get());
+            assertTrue(renderer.recoveryAfterFailure);
+
+            // Once threads quiesce for the queued recovery, dvRuntimeFallback switches to base AV1.
+            ReflectionHelpers.setField(renderer, "codecRecoveryThreadQuiescedFlags",
+                    (int) ReflectionHelpers.getStaticField(MediaCodecDecoderRenderer.class, "CR_FLAG_RENDER_THREAD"));
+            assertTrue(renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD));
+            assertTrue("early onError must permanently fall back off DV for this stream", renderer.dolbyVisionFailed);
+            assertFalse("after fallback, base AV1 decoder runs with dolbyVisionActive=false", renderer.dolbyVisionActive);
+            assertEquals("c2.mtk.av1.decoder", renderer.activeDecoderName);
+            assertEquals("video/av01", FakeCodec.lastConfiguredFormat.getString(MediaFormat.KEY_MIME));
+            assertNull(renderer.getDecoderFailure());
+        }
+    }
+
+    @Test
+    public void synchronousStartFailureClearsDolbyVisionActiveAndFallsBackToBaseAv1() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            MediaCodecDecoderRenderer renderer = renderer(activity.get());
+            decoderFor(renderer, MoonBridge.VIDEO_FORMAT_AV1_MAIN10, HdrFormatPolicy.DV_101);
+            ReflectionHelpers.setField(renderer, "initialWidth", 1920);
+            ReflectionHelpers.setField(renderer, "initialHeight", 1080);
+            ReflectionHelpers.setField(renderer, "refreshRate", 60);
+
+            FakeCodec.onStart = () -> {
+                if (PROFILE_10.equals(FakeCodec.lastCreatedName)) {
+                    throw new IllegalStateException("start failed on DV Profile 10");
+                }
+            };
+
+            assertEquals(0, renderer.initializeDecoder(false));
+            assertTrue(renderer.dolbyVisionFailed);
+            assertFalse(renderer.dolbyVisionActive);
+            assertEquals("c2.mtk.av1.decoder", renderer.activeDecoderName);
+            assertEquals("video/av01", FakeCodec.lastConfiguredFormat.getString(MediaFormat.KEY_MIME));
+        }
+    }
+
+    @Test
+    public void cleanAv1Profile10StartupConfiguresWithoutCsdAndSubmitsInBandKeyframe() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            MediaCodecDecoderRenderer renderer = renderer(activity.get());
+            decoderFor(renderer, MoonBridge.VIDEO_FORMAT_AV1_MAIN10, HdrFormatPolicy.DV_101);
+            ReflectionHelpers.setField(renderer, "initialWidth", 2560);
+            ReflectionHelpers.setField(renderer, "initialHeight", 1600);
+            ReflectionHelpers.setField(renderer, "refreshRate", 60);
+
+            assertEquals(0, renderer.initializeDecoder(false));
+            assertTrue(renderer.dolbyVisionActive);
+            assertFalse(renderer.dolbyVisionFailed);
+            assertEquals(PROFILE_10, renderer.activeDecoderName);
+            assertEquals(HdrFormatPolicy.MIME_DOLBY_VISION, FakeCodec.lastConfiguredFormat.getString(MediaFormat.KEY_MIME));
+            assertEquals(CodecProfileLevel.DolbyVisionProfileDvav110,
+                    FakeCodec.lastConfiguredFormat.getInteger(MediaFormat.KEY_PROFILE));
+            assertFalse(FakeCodec.lastConfiguredFormat.containsKey("csd-0"));
+            assertFalse(FakeCodec.lastConfiguredFormat.containsKey("csd-2"));
+
+            // Submit an in-band AV1 keyframe (Temporal Delimiter + Sequence Header OBU).
+            FakeCodec.dequeueIndex = 0;
+            FakeCodec.inputBuffer = java.nio.ByteBuffer.allocate(64);
+            byte[] av1Keyframe = {0x12, 0x00, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00};
+            int result = renderer.submitDecodeUnit(av1Keyframe, av1Keyframe.length, MoonBridge.BUFFER_TYPE_PICDATA,
+                    1, MoonBridge.FRAME_TYPE_IDR, (char) 0, 1, 1, 1000, 0);
+            assertEquals(MoonBridge.DR_OK, result);
+            assertTrue(FakeCodec.calls.contains("queue"));
+            assertTrue(renderer.dolbyVisionActive);
         }
     }
 }

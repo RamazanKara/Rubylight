@@ -157,12 +157,20 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
     @Override
     public void deviceRemoved(AbstractController controller) {
-        // Remove the controller from our list (if not removed already)
-        unclaimController(controller);
+        // Keep an open SC26 wireless puck claimed after its linked controller disconnects so
+        // powering the controller back on re-announces cleanly without replugging the puck.
+        if (controller instanceof SteamController2026Driver
+                && ((SteamController2026Driver) controller).isPuckStillOpen()) {
+            readyControllers.remove(controller);
+        } else {
+            // Remove the controller from our list (if not removed already)
+            unclaimController(controller);
+        }
 
         // Call through to the client's listener
         LimeLog.info("USB controller detached");
         handler.post(() -> {
+            readyControllers.remove(controller);
             UsbDriverListener current = listener;
             if (current != null) {
                 current.deviceRemoved(controller);
@@ -176,7 +184,9 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         LimeLog.info("USB controller attached");
         handler.post(() -> {
             UsbDriverListener current = listener;
-            if (started && controllers.contains(controller)) {
+            if (started && controllers.contains(controller)
+                    && (!(controller instanceof SteamController2026Driver)
+                            || ((SteamController2026Driver) controller).isLinked())) {
                 readyControllers.add(controller);
                 if (current != null) {
                     current.deviceAdded(controller);

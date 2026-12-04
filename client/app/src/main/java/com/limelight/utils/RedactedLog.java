@@ -68,7 +68,7 @@ public final class RedactedLog {
             "Display luminance", "Display modes changed", "Display refresh policy:", "Refresh drop recovery:",
             "Compositor keepalive", "CompositorWatch:", "Dolby Vision decoder ", "Microphone", "PC stream profiles", "Present mode",
             "PyroWave", "Phase lock", "Low latency", "Automatic codec", "Streaming engine", "Device controls bitrate",
-            "DualSense USB ", "USB controller announcement ", "USB: ", "Audio output:", "Audio track configuration:",
+            "DualSense USB ", "USB controller announcement ", "USB: ", "Controller rumble:", "Audio output:", "Audio track configuration:",
             "Video receive buffer", "Stream summary"};
 
     public RedactedLog() {

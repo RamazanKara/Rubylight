@@ -110,6 +110,19 @@ public class BitrateSliderTest {
         assertEquals(0, BitrateSlider.progress(100));
         assertEquals("12.5", BitrateSlider.mbpsText(12_500));
         assertEquals("800", BitrateSlider.mbpsText(800_000));
+
+        // PyroWave extends up to 8 Gbps while preserving every step in the 0.5–800 Mbps range.
+        assertEquals(BitrateSlider.progress(200_000), BitrateSlider.progress(200_000, true));
+        assertEquals(BitrateSlider.progress(800_000), BitrateSlider.progress(800_000, true));
+        assertEquals(8_000_000, BitrateSlider.kbps(BitrateSlider.PYROWAVE_MAX_PROGRESS, true));
+        int pyroPrev = 0;
+        for (int at = 0; at <= BitrateSlider.PYROWAVE_MAX_PROGRESS; at++) {
+            int kbps = BitrateSlider.kbps(at, true);
+            assertTrue(kbps > pyroPrev);
+            assertEquals(at, BitrateSlider.progress(kbps, true));
+            pyroPrev = kbps;
+        }
+        assertEquals(BitrateSlider.PYROWAVE_MAX_PROGRESS, BitrateSlider.progress(10_000_000, true));
     }
 
     @Test

@@ -326,3 +326,79 @@ fn a_folder_spelled_differently_is_the_same_game_folder() {
         ]
     );
 }
+
+#[test]
+fn rom_profile_scan_discovers_matching_roms_respects_recursion_and_sidecar_covers() {
+    let temp = tempfile::tempdir().unwrap();
+    let emu_dir = temp.path().join("emu");
+    let rom_dir = temp.path().join("roms");
+    let sub_dir = rom_dir.join("Action");
+    std::fs::create_dir_all(&emu_dir).unwrap();
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    let emu = emu_dir.join("emu.exe");
+    std::fs::write(&emu, b"mz").unwrap();
+
+    let top_rom = rom_dir.join("Super Mario Odyssey (USA) [0100000000010000][v0].nsp");
+    let top_cover = rom_dir.join("Super Mario Odyssey (USA) [0100000000010000][v0].png");
+    let sub_rom = sub_dir.join("Metroid Dread (Europe) (Rev 1).xci");
+    let ignored = rom_dir.join("notes.txt");
+    let shared_cover = rom_dir.join("cover.png");
+    std::fs::write(&top_rom, b"rom").unwrap();
+    std::fs::write(&top_cover, b"png").unwrap();
+    std::fs::write(&sub_rom, b"rom").unwrap();
+    std::fs::write(&ignored, b"txt").unwrap();
+    std::fs::write(&shared_cover, b"shared").unwrap();
+
+    // Non-recursive profile discovers only top-level ROMs with per-ROM sidecar covers.
+    let mut settings = library::Settings {
+        rom_profiles: vec![library::RomProfile {
+            id: "switch".into(),
+            name: "Switch".into(),
+            emulator: emu.clone(),
+            args: "-f -g {rom}".into(),
+            rom_dir: rom_dir.clone(),
+            extensions: vec![".nsp".into(), ".xci".into()],
+            recursive: false,
+        }],
+        ..Default::default()
+    };
+    let mut games = vec![];
+    let mut errors = vec![];
+    super::roms(&settings, &mut games, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(games.len(), 1);
+    assert_eq!(games[0].name, "Super Mario Odyssey");
+    assert_eq!(games[0].cover, Some(top_cover.clone()));
+    assert_eq!(games[0].working_dir, emu_dir);
+
+    // Recursive profile discovers subfolder ROMs without inheriting the shared folder cover.png.
+    settings.rom_profiles[0].recursive = true;
+    games.clear();
+    super::roms(&settings, &mut games, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    games = library::finish(games);
+    assert_eq!(
+        games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+        ["Metroid Dread", "Super Mario Odyssey"]
+    );
+    assert_eq!(games[0].cover, None, "subfolder ROM has no sidecar cover");
+    assert_eq!(games[1].cover, Some(top_cover));
+
+    // Missing emulator executable reports an error and marks discovered ROMs unavailable.
+    settings.rom_profiles[0].emulator = emu_dir.join("missing.exe");
+    games.clear();
+    errors.clear();
+    super::roms(&settings, &mut games, &mut errors);
+    assert!(!errors.is_empty());
+    assert_eq!(games.len(), 2);
+    assert!(games.iter().all(|g| g.unavailable_reason.is_some()));
+
+    // Missing ROM directory reports an error cleanly.
+    settings.rom_profiles[0].emulator = emu;
+    settings.rom_profiles[0].rom_dir = temp.path().join("does-not-exist");
+    games.clear();
+    errors.clear();
+    super::roms(&settings, &mut games, &mut errors);
+    assert!(!errors.is_empty());
+    assert!(games.is_empty());
+}

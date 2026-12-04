@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 mod battlenet;
 mod local;
 mod microsoft;
+mod rom;
 mod stores;
 mod sync;
 
@@ -16,6 +17,11 @@ pub use battlenet::{
 };
 pub use local::{LOCAL_SKIPPED_FOLDERS, Program, finish, local};
 pub use microsoft::{StorePackage, microsoft, store_launch_target};
+pub use rom::{
+    MAX_ROM_EXTENSIONS, MAX_ROM_PROFILES, ROM_PLACEHOLDER, ROM_PROFILES_KEY, RomProfile,
+    clean_rom_artwork_query, clean_rom_title, format_args, matches_extension, normalize_extension,
+    parse_rom_profiles, quote_win_arg, rom_game, rom_game_id, valid_profile_path,
+};
 pub use stores::{ea, ea_link2ea, epic, epic_cover_key, epic_covers, gog, gog_registry, ubisoft};
 pub use sync::{
     AppIndex, DISMISSED, MANAGED, SYNC_OWNER_VERSION, SYNCED_BY, Stamped, SyncChange, chosen,
@@ -34,9 +40,10 @@ pub enum Source {
     Gog,
     Microsoft,
     Local,
+    Rom,
 }
 impl Source {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Steam,
         Self::Epic,
         Self::Battlenet,
@@ -45,6 +52,7 @@ impl Source {
         Self::Gog,
         Self::Microsoft,
         Self::Local,
+        Self::Rom,
     ];
     pub fn key(self) -> &'static str {
         match self {
@@ -56,6 +64,7 @@ impl Source {
             Self::Gog => "gog",
             Self::Microsoft => "microsoft",
             Self::Local => "local",
+            Self::Rom => "rom",
         }
     }
     pub fn name(self) -> &'static str {
@@ -68,6 +77,7 @@ impl Source {
             Self::Gog => "GOG",
             Self::Microsoft => "Microsoft Store and Xbox",
             Self::Local => "Game folders",
+            Self::Rom => "ROM folders",
         }
     }
     /// What Playnite calls the library plugin for this launcher, now and before the
@@ -81,7 +91,7 @@ impl Source {
             Self::Ubisoft => &["ubisoft", "uplay"],
             Self::Gog => &["gog"],
             Self::Microsoft => &["xbox"],
-            Self::Local => &[],
+            Self::Local | Self::Rom => &[],
         }
     }
     /// The launcher whose library a Playnite library plugin (`playnite-plugin-name`) reads.
@@ -98,8 +108,8 @@ impl Source {
 
 /// The sources the launcher sync keeps in step, each with Steam's options from the shared
 /// Library sync group and its own switch ([`Options`]): every launcher but Steam, which keeps
-/// its own sync (`crate::steam`), and the game folders.
-pub const SYNCED: [Source; 7] = [
+/// its own sync (`crate::steam`), plus game folders and ROM folders.
+pub const SYNCED: [Source; 8] = [
     Source::Epic,
     Source::Battlenet,
     Source::Ea,
@@ -107,20 +117,22 @@ pub const SYNCED: [Source; 7] = [
     Source::Gog,
     Source::Microsoft,
     Source::Local,
+    Source::Rom,
 ];
 impl Source {
     /// Whether the launcher records when each game was last played in a file the scan reads,
     /// which its recent-games options need ([`Game::last_played`]). Battle.net keeps it in
     /// `Battle.net.config`; Epic, EA, Ubisoft and the Microsoft Store keep none on the PC, GOG
-    /// Galaxy only in its own database, and a game folder none at all.
+    /// Galaxy only in its own database, and game/ROM folders none at all.
     pub fn keeps_play_history(self) -> bool {
         matches!(self, Self::Steam | Self::Battlenet)
     }
-    /// What the source's sync options are named after: `epic_auto_sync`, …, and
-    /// `library_local_auto_sync` for the game folders, beside `library_local_folders`.
+    /// What the source's sync options are named after: `epic_auto_sync`, …,
+    /// `library_local_auto_sync` for the game folders, and `library_rom_auto_sync` for ROM folders.
     fn option_prefix(self) -> &'static str {
         match self {
             Self::Local => "library_local",
+            Self::Rom => "library_rom",
             _ => self.key(),
         }
     }
@@ -157,7 +169,7 @@ impl Options {
         let name = |option: &str| format!("{prefix}_{option}");
         let count =
             |option: &str, default: i64| config.integer(&name(option), default).max(0) as u64;
-        let local = source == Source::Local;
+        let folder_source = matches!(source, Source::Local | Source::Rom);
         // The shared Library sync value, which a launcher's own key of earlier
         // releases overrides (kept when the launcher differed at the fold).
         let shared_boolean =
@@ -165,8 +177,8 @@ impl Options {
         let shared_count =
             |option: &str, default: i64| config.integer(&format!("library_{option}"), default);
         Self {
-            // Game folders: on while there are some ([`Settings::from_config`]).
-            enabled: local || config.boolean(&format!("library_{prefix}_enabled"), true),
+            // Game folders and ROM folders: on while there are some ([`Settings::from_config`]).
+            enabled: folder_source || config.boolean(&format!("library_{prefix}_enabled"), true),
             auto_sync: config.boolean(&name("auto_sync"), shared_boolean("auto_sync", true)),
             remove_uninstalled: config.boolean(
                 &name("autosync_remove_uninstalled"),
@@ -182,7 +194,7 @@ impl Options {
                 "recent_max_age_days",
                 shared_count("recent_max_age_days", 30),
             ),
-            exclusions: if local {
+            exclusions: if folder_source {
                 vec![]
             } else {
                 crate::steam::id_names(config.get(&name("exclude_games"), ""))
@@ -213,6 +225,8 @@ pub struct Settings {
     pub local_folders: Vec<PathBuf>,
     /// Game folders the folder scan leaves out, by folder name or full path.
     pub local_exclude: Vec<String>,
+    /// User-configured generic emulator ROM-folder profiles.
+    pub rom_profiles: Vec<RomProfile>,
     /// Steam's switch, `steam_enabled` as Steam's own sync reads it (`crate::steam::Settings`):
     /// off, the scan skips Steam as it skips any launcher that is off.
     pub steam: bool,
@@ -229,12 +243,26 @@ impl Settings {
             .into_iter()
             .map(|folder| PathBuf::from(folder.trim()))
             .collect();
+        let rom_profiles = match parse_rom_profiles(config.get(ROM_PROFILES_KEY, "")) {
+            Ok(profiles) => profiles,
+            Err(error) => {
+                butterpollo_config::config::refused(
+                    ROM_PROFILES_KEY,
+                    config.get(ROM_PROFILES_KEY, ""),
+                    &error,
+                );
+                vec![]
+            }
+        };
         let mut sources: BTreeMap<Source, Options> = SYNCED
             .into_iter()
             .map(|source| (source, Options::from_config(config, source)))
             .collect();
         if let Some(local) = sources.get_mut(&Source::Local) {
             local.enabled = !local_folders.is_empty();
+        }
+        if let Some(rom) = sources.get_mut(&Source::Rom) {
+            rom.enabled = !rom_profiles.is_empty();
         }
         Self {
             sources,
@@ -244,6 +272,7 @@ impl Settings {
                 .into_iter()
                 .map(|entry| entry.trim().to_owned())
                 .collect(),
+            rom_profiles,
             steam: crate::steam::Settings::from_config(config).enabled,
         }
     }
@@ -251,11 +280,12 @@ impl Settings {
     pub fn options(&self, source: Source) -> Option<&Options> {
         self.sources.get(&source)
     }
-    /// Whether the scan reads `source`. Game folders are read when there are some, and Steam
-    /// while its own switch is on, so the Library's switch shows the setting.
+    /// Whether the scan reads `source`. Game folders and ROM folders are read when configured,
+    /// and Steam while its own switch is on, so the Library's switch shows the setting.
     pub fn enabled(&self, source: Source) -> bool {
         match source {
             Source::Local => !self.local_folders.is_empty(),
+            Source::Rom => !self.rom_profiles.is_empty(),
             Source::Steam => self.steam,
             _ => self.options(source).is_some_and(|options| options.enabled),
         }
@@ -297,6 +327,12 @@ impl Settings {
                 .iter()
                 .any(|root| same_folder(&root.to_string_lossy(), parent))
         }) && !self.excluded(Path::new(&folder))
+    }
+    /// Whether any configured ROM profile covers the ROM game id `<profile_id>:<rom_path_key>`.
+    pub fn reads_rom(&self, id: &str) -> bool {
+        self.rom_profiles
+            .iter()
+            .any(|profile| profile.covers_id(id))
     }
 }
 

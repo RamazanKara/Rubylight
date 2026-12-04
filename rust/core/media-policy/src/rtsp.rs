@@ -10,9 +10,21 @@ pub use rubylight_wire::rtsp::{
     complete_length, describe, describe_with_link_notice, describe_with_options, response,
 };
 
-/// 2 Gbit/s stays inside them; the negotiation and NVENC's bitrate changes
-/// use this one ceiling.
+/// 2 Gbit/s stays inside NVENC's `u32` `averageBitRate` (bps) and is the
+/// ceiling for conventional hardware codecs (H.264, HEVC, AV1).
 pub const MAX_BITRATE_KBPS: u32 = 2_000_000;
+/// 8 Gbit/s ceiling for PyroWave (intra-only wavelet codec over 2.5–10 GbE,
+/// e.g. 2560x1440@240 ~2.83 Gbps or 4K@120/240). All bps math for PyroWave
+/// must stay in `u64`/`f64` to avoid `u32` overflow past 4.29 Gbps.
+pub const PYROWAVE_MAX_BITRATE_KBPS: u32 = 8_000_000;
+/// Maximum negotiated/runtime bitrate in Kbps for `codec` (`3` = PyroWave).
+pub const fn max_bitrate_kbps_for(codec: u8) -> u32 {
+    if codec == 3 {
+        PYROWAVE_MAX_BITRATE_KBPS
+    } else {
+        MAX_BITRATE_KBPS
+    }
+}
 /// `ML_FF_FEC_STATUS` in [`Negotiated::moonlight_features`]
 /// (moonlight-common-c `Limelight-internal.h:88`): the client sends
 /// `SS_FRAME_FEC_STATUS` (0x5502) for every frame it repaired or lost.
@@ -72,6 +84,10 @@ pub struct Negotiated {
     /// (`x-rl-video[0].clientWireless:1`); false when absent or 0 (unknown).
     #[serde(default)]
     pub client_wireless: bool,
+    /// Granted OS UDP video receive buffer reported by the client in KiB
+    /// (`x-rl-video[0].recvBufKiB`); 0 when absent or unknown.
+    #[serde(default)]
+    pub client_recv_buf_kib: u32,
     /// The pace the client's calibration found loss-free, in Mbps
     /// (`x-ss-video[0].pyrowavePaceMbps`), 0 when it has none.
     #[serde(default)]
@@ -153,6 +169,7 @@ impl Default for Negotiated {
             pyrowave_records: false,
             pyrowave_client_link_mbps: 0,
             client_wireless: false,
+            client_recv_buf_kib: 0,
             pyrowave_client_pace_mbps: 0,
             pyrowave_row_order: false,
             packet_size: 1024,
@@ -370,6 +387,7 @@ impl Negotiated {
             || get("x-ss-video[0].pyrowaveFeatures", 0)? & 1 != 0;
         n.pyrowave_client_link_mbps = get("x-ss-video[0].pyrowaveLinkMbps", 0)?;
         n.client_wireless = get("x-rl-video[0].clientWireless", 0)? == 1;
+        n.client_recv_buf_kib = get(rubylight_protocol::video_packet::RECV_BUF_KIB_ATTRIBUTE, 0)?;
         n.pyrowave_client_pace_mbps = get("x-ss-video[0].pyrowavePaceMbps", 0)?;
         // Read whether or not there is record framing, so a bad value fails either way.
         let row_order = get("x-ss-video[0].pyrowaveRowOrder", 0)?;
@@ -430,7 +448,7 @@ impl Negotiated {
         if !(1..=4000).contains(&self.fps)
             || (self.rate_millihz != 0 && self.rate_millihz < 1000)
             || self.rate_millihz > 4_000_000
-            || !(1..=MAX_BITRATE_KBPS).contains(&self.bitrate_kbps)
+            || !(1..=max_bitrate_kbps_for(self.codec)).contains(&self.bitrate_kbps)
             || self.configured_bitrate_kbps > i32::MAX as u32
             || self.csc_mode > 5
             || self.codec > 3

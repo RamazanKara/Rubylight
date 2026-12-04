@@ -59,6 +59,7 @@ pub(super) fn mic_only_handles(kind: SDL_EventType) -> bool {
             | SDL_EVENT_WINDOW_FOCUS_GAINED
             | SDL_EVENT_AUDIO_DEVICE_ADDED
             | SDL_EVENT_AUDIO_DEVICE_REMOVED
+            | SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED
             // For Nightjar's own chords only (mic_only_chord); no key goes to the PC.
             | SDL_EVENT_KEY_DOWN
             | SDL_EVENT_KEY_UP
@@ -85,7 +86,7 @@ pub(super) fn mouse_button_goes_out(captured: bool, focused: bool, down: bool, w
 /// Reconciles a key or mouse button event that `DirectMotion` already sent to the host.
 /// Returns `true` when the press was recorded as currently held (i.e. not already released
 /// by `raise_all_keys()` or a subsequent `SENT` release).
-fn reconcile_sent_press<T: Eq + std::hash::Hash>(
+pub(super) fn reconcile_sent_press<T: Eq + std::hash::Hash>(
     held: &mut HashSet<T>,
     item: T,
     down: bool,
@@ -156,6 +157,18 @@ impl Streaming {
         renderer: *mut SDL_Renderer,
         pads: &mut Gamepads,
     ) {
+        self.handle_event(event, window, renderer, pads);
+        // Automatic mouse mode: motion queued behind this click as relative input started.
+        self.motion_after_click(event);
+    }
+
+    fn handle_event(
+        &mut self,
+        event: &SDL_Event,
+        window: *mut SDL_Window,
+        renderer: *mut SDL_Renderer,
+        pads: &mut Gamepads,
+    ) {
         // SAFETY: union members read by event type.
         unsafe {
             let kind = SDL_EventType(event.r#type);
@@ -180,6 +193,10 @@ impl Streaming {
                     let reason = render_device_ended(kind).expect("a render device event");
                     eprintln!("nightjar: {reason}");
                     self.note_render_device_lost(reason.into());
+                }
+                #[cfg(windows)]
+                SDL_EVENT_WINDOW_RESIZED | SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED => {
+                    self.last_output_size = (0, 0);
                 }
                 SDL_EVENT_KEY_DOWN | SDL_EVENT_KEY_UP => self.key(&event.key, direct_motion::sent(event), window, pads),
                 SDL_EVENT_TEXT_INPUT if !event.text.text.is_null() => {
@@ -221,6 +238,17 @@ impl Streaming {
                         return;
                     }
                     if self.absolute {
+                        // Automatic mouse mode: a warp's own motion is never sent.
+                        if self.drop_warp_echo(m.x, m.y) {
+                            return;
+                        }
+                        // The PC hid, locked or keeps re-centring its cursor: relative input
+                        // starts before this motion goes, and it goes as relative motion, with
+                        // what SDL had queued (relative mode flushes that).
+                        if self.motion_switches_to_relative(m.which) {
+                            self.switch_on_motion(window, (m.xrel, m.yrel));
+                            return;
+                        }
                         self.absolute_position(m.x, m.y, window, renderer);
                     } else {
                         self.direct_motion.send(m.xrel, m.yrel, self.settings.mouse_speed);
@@ -236,6 +264,7 @@ impl Streaming {
                                 b.down,
                                 self.direct_motion.is_sent_button_down(button),
                             );
+                            self.mouse_buttons_changed(window);
                         }
                         return;
                     }
@@ -270,6 +299,8 @@ impl Streaming {
                     self.session.input(|q| {
                         let _ = q.send_mouse_button(button, b.down);
                     });
+                    // The release reaches the PC before any switch it allows.
+                    self.mouse_buttons_changed(window);
                 }
                 SDL_EVENT_MOUSE_WHEEL => {
                     if !pointer_goes_out(self.captured, self.focused) || direct_motion::sent(event) {
@@ -344,6 +375,11 @@ impl Streaming {
                         self.session.input(|q| pads.announce_new(q));
                     }
                     self.route_microphones(pads);
+                }
+                SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED => {
+                    self.shared
+                        .audio_devices_changed
+                        .fetch_add(1, Ordering::AcqRel);
                 }
                 _ => {
                     // A controller event the input filter applied while the loop waited in the
@@ -426,7 +462,7 @@ impl Streaming {
         }
     }
 
-    fn picture_size(&self, area: (i32, i32)) -> (i32, i32) {
+    pub(super) fn picture_size(&self, area: (i32, i32)) -> (i32, i32) {
         if self.facts.role == AppRole::InputOnly {
             return area;
         }
@@ -438,28 +474,16 @@ impl Streaming {
         }
     }
 
-    fn absolute_position(&self, x: f32, y: f32, window: *mut SDL_Window, renderer: *mut SDL_Renderer) {
-        // SAFETY: live window and renderer.
-        let (density, (w, h)) = unsafe {
-            let mut size = (0, 0);
-            SDL_GetCurrentRenderOutputSize(renderer, &mut size.0, &mut size.1);
-            (SDL_GetWindowPixelDensity(window).max(0.01), size)
-        };
-        let picture = self.picture_size((w, h));
-        let rect = viewport(picture, (w, h), self.settings.video_scaling, self.settings.align_video_top);
-        let (px, py) = (x * density - rect.x, y * density - rect.y);
-        let (rw, rh) = (rect.w.max(1.0), rect.h.max(1.0));
-        let cx = px.clamp(0.0, rw - 1.0);
-        let cy = py.clamp(0.0, rh - 1.0);
-        let (sw, sh) = (rw.min(32767.0), rh.min(32767.0));
-        self.session.input(|q| {
-            let _ = q.send_mouse_position(
-                (cx * sw / rw) as i16,
-                (cy * sh / rh) as i16,
-                sw as i16,
-                sh as i16,
-            );
-        });
+    /// The window point `(x, y)` as the PC's absolute position: in the picture's displayed
+    /// rectangle, clamped into it (`mouse_mode::PointerMap::reference`). Automatic mouse mode
+    /// keeps it, normalized as the PC reports its cursor, to know its echo.
+    pub(super) fn absolute_position(&mut self, x: f32, y: f32, window: *mut SDL_Window, renderer: *mut SDL_Renderer) {
+        let sent @ (rx, ry, sw, sh) = self.pointer_map(window, renderer).reference(x, y);
+        let queued = self.session.input(|q| q.send_mouse_position(rx, ry, sw, sh).is_ok());
+        if let Some(auto) = self.mouse_auto.as_mut().filter(|_| queued) {
+            let (x_norm, y_norm) = mouse_mode::sent_norm(sent);
+            auto.policy.note_sent(x_norm, y_norm);
+        }
     }
 
     /// `sent`: the input filter sent it while the loop waited in the present.
@@ -532,6 +556,18 @@ impl Streaming {
                     return;
                 }
                 Some(Action::MouseMode) => {
+                    use nightjar_policy::cursor_mode::Mode;
+                    // Wherever automatic mouse mode can run on this stream: the other mode,
+                    // locked, from now on (before the PC's first state too).
+                    if let Some(mode) = self.switch_mouse_lock(window) {
+                        self.show_toast(if mode == Mode::Absolute {
+                            tr("Mouse: desktop pointer, locked")
+                        } else {
+                            tr("Mouse: captured, locked")
+                        });
+                        return;
+                    }
+                    // Where it cannot, as it always has.
                     self.absolute = !self.absolute;
                     let on = self.captured;
                     self.set_capture(window, false);
@@ -541,6 +577,19 @@ impl Streaming {
                     } else {
                         tr("Mouse: captured for games")
                     });
+                    return;
+                }
+                // While automatic mouse mode runs: its mode locked, or automatic again. Otherwise
+                // the chord is the PC's.
+                Some(Action::MouseModeLock) if self.automatic_mouse_engaged() => {
+                    use nightjar_policy::cursor_mode::{Mode, Source};
+                    if let Some(decision) = self.toggle_mouse_lock(window) {
+                        self.show_toast(match (decision.source, decision.mode) {
+                            (Source::Locked, Mode::Absolute) => tr("Mouse: desktop pointer, locked"),
+                            (Source::Locked, _) => tr("Mouse: captured, locked"),
+                            _ => tr("Mouse: automatic"),
+                        });
+                    }
                     return;
                 }
                 Some(Action::Fullscreen) => {
@@ -653,7 +702,7 @@ mod mic_only_tests {
         for kept in [Action::Disconnect, Action::Fullscreen, Action::Minimize] {
             assert!(mic_only_chord(Some(kept)), "{kept:?}");
         }
-        for dropped in [Action::Capture, Action::MouseMode, Action::SendClipboard, Action::StreamControls] {
+        for dropped in [Action::Capture, Action::MouseMode, Action::MouseModeLock, Action::SendClipboard, Action::StreamControls] {
             assert!(!mic_only_chord(Some(dropped)), "{dropped:?}");
         }
         assert!(!mic_only_chord(None), "an ordinary key never goes");

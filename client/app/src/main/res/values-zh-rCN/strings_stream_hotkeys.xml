@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">性能叠加层</string>
     <string name="stream_hotkey_action_stream_menu">控制中心</string>
     <string name="stream_hotkey_action_cursor">显示或隐藏光标</string>
+    <string name="stream_hotkey_action_mouse_mode">切换鼠标模式</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">锁定或解锁鼠标模式</string>
     <string name="stream_hotkey_moved">%1$s 现在是 %2$s</string>
     <string name="stream_hotkeys_unavailable">串流快捷键不可用：%1$s</string>
 </resources>

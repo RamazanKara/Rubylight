@@ -181,12 +181,13 @@ def main():
         # The upscaling pass (metal/upscale.metal) carries AMD FSR 1 and Qualcomm SGSR 1 code.
         for notice in ("NOTICE-FSR1.txt", "NOTICE-SGSR1.txt"):
             shutil.copy2(ROOT / "app/src/main/assets" / notice, notices)
-        # ICNS stores the original PNG directly for these standard and Retina sizes.
+        # ICNS stores the macOS HIG PNG directly for these standard and Retina sizes, including
+        # ic10 (1024x1024) for 512pt@2x Retina Dock and Finder rendering (nightjar#270).
         chunks = []
         for tag, size in (("icp4", 16), ("icp5", 32), ("icp6", 64), ("ic07", 128),
-                          ("ic08", 256), ("ic09", 512), ("ic11", 32), ("ic12", 64),
-                          ("ic13", 256), ("ic14", 512)):
-            png = (DESKTOP / f"packaging/icons/{size}.png").read_bytes()
+                          ("ic08", 256), ("ic09", 512), ("ic10", 1024), ("ic11", 32),
+                          ("ic12", 64), ("ic13", 256), ("ic14", 512)):
+            png = (DESKTOP / f"packaging/icons/macos/{size}.png").read_bytes()
             chunks.append(struct.pack(">4sI", tag.encode(), len(png) + 8) + png)
         data = b"".join(chunks)
         (resources / "Nightjar.icns").write_bytes(struct.pack(">4sI", b"icns", len(data) + 8) + data)

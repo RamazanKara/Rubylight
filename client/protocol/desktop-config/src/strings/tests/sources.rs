@@ -1,7 +1,7 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 99] = [
+pub(super) const SOURCES: [(&str, &str); 100] = [
     ("strings.rs", include_str!("../../strings.rs")),
     ("app_types.rs", include_str!("../../app_types.rs")),
     ("gamepad_types.rs", include_str!("../../gamepad_types.rs")),
@@ -35,6 +35,7 @@ pub(super) const SOURCES: [(&str, &str); 99] = [
     ("ui/controller_studio.rs", include_str!("../../../../desktop-ui/src/ui/controller_studio.rs")),
     ("ui/settings_previews/strip.rs", include_str!("../../../../desktop-ui/src/ui/settings_previews/strip.rs")),
     ("ui/settings/rows.rs", include_str!("../../../../desktop-ui/src/ui/settings/rows.rs")),
+    ("ui/settings/tv.rs", include_str!("../../../../desktop-ui/src/ui/settings/tv.rs")),
     ("ui/settings/video_sections.rs", include_str!("../../../../desktop-ui/src/ui/settings/video_sections.rs")),
     ("ui/settings/view.rs", include_str!("../../../../desktop-ui/src/ui/settings/view.rs")),
     ("ui/settings/widgets.rs", include_str!("../../../../desktop-ui/src/ui/settings/widgets.rs")),

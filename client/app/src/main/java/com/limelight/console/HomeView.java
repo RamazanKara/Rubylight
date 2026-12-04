@@ -21,7 +21,7 @@ public final class HomeView {
     public enum Group { STORE, TYPE, COLLECTION, INSTALLATION, NONE }
 
     /** What the library's parts and All games sort by. Stored by name. */
-    public enum Sort { TITLE, LAST_PLAYED, PLAYTIME }
+    public enum Sort { TITLE, LAST_PLAYED, PLAYTIME, HOST_ORDER }
 
     /** Which way: ascending is A to Z, oldest first and least played first. Stored by name. */
     public enum Order { ASCENDING, DESCENDING }

@@ -11,8 +11,18 @@ use crate::trace::{Args, Subject};
 
 /// Lowest rate the controller steps down to unless the person sets a higher minimum.
 pub const DEFAULT_FLOOR_KBPS: u32 = 2000;
-/// The highest rate the client asks for (`StreamConfiguration.MAX_BITRATE_KBPS`).
+/// The highest rate the client asks for conventional hardware codecs (`StreamConfiguration.MAX_BITRATE_KBPS`).
 pub const MAX_BITRATE_KBPS: u32 = 2_000_000;
+
+/// Maximum bitrate in Kbps for a stream: PyroWave supports up to [`crate::pyrowave::MAX_RUNTIME_KBPS`]
+/// (8 Gbps), while H.264/HEVC/AV1 stay within [`MAX_BITRATE_KBPS`] (2 Gbps, NVENC's `u32` bps limit).
+pub const fn max_bitrate_kbps(pyrowave: bool) -> u32 {
+    if pyrowave {
+        crate::pyrowave::MAX_RUNTIME_KBPS
+    } else {
+        MAX_BITRATE_KBPS
+    }
+}
 
 // A rate with no poor sample for this long counts as stable and is what recovery steps back to.
 const STABLE_MS: u64 = 10_000;

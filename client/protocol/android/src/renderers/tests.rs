@@ -312,3 +312,51 @@ fn launch_curtain_picture_fires_only_once_after_dr_ok() {
     assert!(pictured);
     assert!(!mark_first_picture(&mut pictured, Some(DR_OK)));
 }
+
+#[test]
+fn audio_stream_stats_tracks_codec_format_and_resets_cleanly() {
+    use nightjar_core::rtsp::OpusConfig;
+    use nightjar_core::sdp::AudioConfiguration;
+    use rubylight_protocol::audio_ext::{CODEC_EAC3, CODEC_OPUS, CODEC_PCM};
+
+    reset_audio_stream_stats();
+    assert_eq!(audio_stream_stats(), [0, 0, 0, 0, 0]);
+
+    let opus_setup = AudioSetup {
+        configuration: AudioConfiguration::STEREO,
+        opus: OpusConfig {
+            sample_rate: 48_000,
+            channel_count: 2,
+            ..OpusConfig::default()
+        },
+        codec: CODEC_OPUS,
+        packet_duration_ms: 5,
+        samples_per_frame: 240,
+    };
+    record_audio_setup(&opus_setup);
+    AUDIO_BYTES.fetch_add(160, Ordering::Relaxed);
+    assert_eq!(audio_stream_stats(), [i64::from(CODEC_OPUS), 2, 48_000, 16, 160]);
+
+    let pcm_setup = AudioSetup {
+        configuration: AudioConfiguration::SURROUND_51,
+        opus: OpusConfig::default(),
+        codec: CODEC_PCM,
+        packet_duration_ms: 5,
+        samples_per_frame: 240,
+    };
+    record_audio_setup(&pcm_setup);
+    assert_eq!(audio_stream_stats(), [i64::from(CODEC_PCM), 6, 48_000, 16, 0]);
+
+    let eac3_setup = AudioSetup {
+        configuration: AudioConfiguration::SURROUND_51,
+        opus: OpusConfig::default(),
+        codec: CODEC_EAC3,
+        packet_duration_ms: 32,
+        samples_per_frame: 1536,
+    };
+    record_audio_setup(&eac3_setup);
+    assert_eq!(audio_stream_stats(), [i64::from(CODEC_EAC3), 6, 48_000, 0, 0]);
+
+    reset_audio_stream_stats();
+    assert_eq!(audio_stream_stats(), [0, 0, 0, 0, 0]);
+}

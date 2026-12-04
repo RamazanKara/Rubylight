@@ -47,9 +47,23 @@ impl EndpointEvents for IMMDeviceEnumerator {
     }
 }
 
+/// Which `IMMNotificationClient` callbacks wake a registered [`EndpointWatch`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotifyFilter {
+    /// Wake on every endpoint callback, including `OnPropertyValueChanged` and
+    /// `OnDeviceRemoved` (used by live stream upkeep).
+    All,
+    /// Wake only on endpoint arrival (`OnDeviceAdded`), device state change
+    /// (`OnDeviceStateChanged`), or default-device change
+    /// (`OnDefaultDeviceChanged`). Ignores `OnPropertyValueChanged` bursts
+    /// triggered by format or volume tweaks (used by `PendingRestoreWatch`).
+    EndpointChanges,
+}
+
 #[implement(IMMNotificationClient)]
 struct Listener {
     wake: Wake,
+    filter: NotifyFilter,
 }
 
 impl IMMNotificationClient_Impl for Listener_Impl {
@@ -62,7 +76,9 @@ impl IMMNotificationClient_Impl for Listener_Impl {
         Ok(())
     }
     fn OnDeviceRemoved(&self, _: &PCWSTR) -> windows::core::Result<()> {
-        (self.wake)();
+        if self.filter == NotifyFilter::All {
+            (self.wake)();
+        }
         Ok(())
     }
     fn OnDefaultDeviceChanged(
@@ -75,7 +91,9 @@ impl IMMNotificationClient_Impl for Listener_Impl {
         Ok(())
     }
     fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
-        (self.wake)();
+        if self.filter == NotifyFilter::All {
+            (self.wake)();
+        }
         Ok(())
     }
 }
@@ -90,14 +108,29 @@ pub struct EndpointWatch {
 
 impl EndpointWatch {
     /// Register with the Windows device enumerator; the caller's thread has
-    /// COM initialized.
+    /// COM initialized. Wakes on all `IMMNotificationClient` callbacks.
     pub fn new(wake: Wake) -> Result<Self> {
-        Self::register(Box::new(super::policy::enumerator()?), wake)
+        Self::new_filtered(wake, NotifyFilter::All)
+    }
+
+    /// Register with the Windows device enumerator using `filter`; the caller's
+    /// thread has COM initialized.
+    pub fn new_filtered(wake: Wake, filter: NotifyFilter) -> Result<Self> {
+        Self::register_filtered(Box::new(super::policy::enumerator()?), wake, filter)
     }
 
     /// Register with `source`; on failure nothing stays registered.
     pub fn register(source: Box<dyn EndpointEvents>, wake: Wake) -> Result<Self> {
-        let client: IMMNotificationClient = Listener { wake }.into();
+        Self::register_filtered(source, wake, NotifyFilter::All)
+    }
+
+    /// Register with `source` using `filter`; on failure nothing stays registered.
+    pub fn register_filtered(
+        source: Box<dyn EndpointEvents>,
+        wake: Wake,
+        filter: NotifyFilter,
+    ) -> Result<Self> {
+        let client: IMMNotificationClient = Listener { wake, filter }.into();
         source.register(&client)?;
         Ok(Self { source, client })
     }

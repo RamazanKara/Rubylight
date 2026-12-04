@@ -40,10 +40,12 @@ fn dolby_vision_is_wanted_for_hevc_streams_that_picked_it() {
     assert_eq!(wanted(&config(1, 1), &off), None);
     assert_eq!(wanted(&config(2, 4), &off), None);
     assert_eq!(wanted(&config(1, 16), &off), None);
-    // AV1 that picked 10.1, with HDR10+ beside it while the setting is on.
-    assert_eq!(wanted(&config(2, 16), &on), Some(av1_dolby_vision(true)));
+    // AV1 that picked 10.1 omits redundant HDR10+ T.35 (0x003C) even when
+    // `hdr_dynamic_metadata` is on (nightjar#249); non-DV AV1 HDR keeps HDR10+.
+    assert_eq!(wanted(&config(2, 16), &on), Some(av1_dolby_vision(false)));
     assert_eq!(wanted(&config(2, 16), &off), Some(av1_dolby_vision(false)));
-    let (writer, rpus) = av1_dolby_vision(true).writers(1000);
+    assert_eq!(wanted(&config(2, 1), &on), Some(Wanted::t35(Codec::Av1)));
+    let (writer, rpus) = av1_dolby_vision(false).writers(1000);
     assert!(!writer.hlg());
     assert_eq!(writer.codec(), Codec::Av1);
     assert_eq!(rpus.unwrap().profile(), dovi::Profile::P101);
@@ -86,18 +88,24 @@ fn av1_frame(tile: u8) -> Vec<u8> {
     .concat()
 }
 
+/// ITU-T T.35 country US (0xB5) + provider codes inside AV1 metadata OBUs.
+const T35_DOLBY_VISION: [u8; 3] = [0xB5, 0x00, 0x3B];
+const T35_HDR10_PLUS: [u8; 3] = [0xB5, 0x00, 0x3C];
+
 #[test]
-fn an_av1_dolby_vision_frame_carries_its_rpu_obu_before_the_frame_after_hdr10_plus() {
+fn an_av1_dolby_vision_frame_omits_hdr10_plus_and_keeps_only_its_rpu_obu() {
     let warnings = butterpollo_media_policy::RecordedWarnings::default();
     let mut stats = FakeStats {
         readout: Some(readout(6, 100, 700)),
         ..Default::default()
     };
+    // Even if `Wanted::t35` is set manually alongside AV1 Dolby Vision, the
+    // redundant HDR10+ T.35 OBU (0x003C) must never be prepended ahead of the
+    // Dolby Vision RPU T.35 OBU (0x003B).
     let mut slot = start(av1_dolby_vision(true), false, Some(&mut stats), &warnings);
     sample(&mut slot, Some(&mut stats), &warnings);
     let dynamic = slot.as_deref_mut().unwrap();
     let measured = readout(6, 100, 700).frame_stats().unwrap();
-    let units = frame_units(Codec::Av1, &measured).unwrap();
     let mut rpus = dovi::Writer::new(1000).with_profile(dovi::Profile::P101);
     rpus.sample(
         &hdr_dynamic::StatsSmoother::default()
@@ -107,7 +115,7 @@ fn an_av1_dolby_vision_frame_carries_its_rpu_obu_before_the_frame_after_hdr10_pl
     let frame = av1_frame(0x10);
     let at = insert_offset(Codec::Av1, &frame).unwrap();
     assert_eq!(at, 5, "after the temporal delimiter and sequence header");
-    // A whole frame: HDR10+, then the RPU, then the frame OBU; nothing after.
+    // Owned path (`output`): only the Dolby Vision RPU OBU (0x003B), no 0x003C.
     let rpu = rpus.frame(true).obu();
     let (bytes, cap) = output(
         Some(&mut *dynamic),
@@ -116,11 +124,29 @@ fn an_av1_dolby_vision_frame_carries_its_rpu_obu_before_the_frame_after_hdr10_pl
         Some(5000),
         true,
     );
-    assert_eq!(bytes, [&frame[..at], &units, &rpu, &frame[at..]].concat());
-    assert_eq!(cap, Some(5000 + (units.len() + rpu.len()) as u64));
-    // Tiles streamed as units: the first takes both, the last nothing.
+    assert_eq!(bytes, [&frame[..at], &rpu, &frame[at..]].concat());
+    assert_eq!(cap, Some(5000 + rpu.len() as u64));
+    assert!(bytes.windows(3).any(|w| w == T35_DOLBY_VISION));
+    assert!(!bytes.windows(3).any(|w| w == T35_HDR10_PLUS));
+    // Borrowed path (`output_cow`): same invariant, no 0x003C ahead of 0x003B.
+    let rpu_borrowed = rpus.frame(false).obu();
+    let (borrowed_bytes, borrowed_cap) = output_cow(
+        Some(&mut *dynamic),
+        Unit::Whole,
+        std::borrow::Cow::Borrowed(&frame),
+        Some(5000),
+        false,
+    );
+    assert_eq!(
+        borrowed_bytes,
+        [&frame[..at], &rpu_borrowed, &frame[at..]].concat()
+    );
+    assert_eq!(borrowed_cap, Some(5000 + rpu_borrowed.len() as u64));
+    assert!(borrowed_bytes.windows(3).any(|w| w == T35_DOLBY_VISION));
+    assert!(!borrowed_bytes.windows(3).any(|w| w == T35_HDR10_PLUS));
+    // Tiles streamed as units: the first takes only the RPU OBU, the last nothing.
     let rpu = rpus.frame(false).obu();
-    let grown = Some(5000 + (units.len() + rpu.len()) as u64);
+    let grown = Some(5000 + rpu.len() as u64);
     let mut sequencer = crate::amf::units::Sequencer::default();
     let tiles = vec![(1, av1_frame(0x21)), (2, vec![0x22, 0x01, 0x22])];
     let sent = deliver(&mut sequencer, Some(&mut *dynamic), 2, STREAMED, &tiles);
@@ -130,7 +156,7 @@ fn an_av1_dolby_vision_frame_carries_its_rpu_obu_before_the_frame_after_hdr10_pl
         [
             (
                 Unit::Slice { index: 0 },
-                [&first[..at], &units, &rpu, &first[at..]].concat(),
+                [&first[..at], &rpu, &first[at..]].concat(),
                 grown
             ),
             (Unit::Last { index: 1 }, vec![0x22, 0x01, 0x22], grown),
@@ -138,9 +164,25 @@ fn an_av1_dolby_vision_frame_carries_its_rpu_obu_before_the_frame_after_hdr10_pl
     );
     assert_eq!(
         (dynamic.report.rpus, dynamic.report.unmeasured_rpus),
-        (2, 0)
+        (3, 0)
     );
     assert!(warnings.snapshot().is_empty());
+
+    // Non-DV AV1 HDR10+ continues to splice the 0x003C HDR10+ T.35 OBU cleanly.
+    let mut hdr10_plus = Dynamic::new(Codec::Av1);
+    hdr10_plus.take(Ok(Some(readout(6, 100, 700))), Instant::now());
+    let units = frame_units(Codec::Av1, &measured).unwrap();
+    let (plain_bytes, plain_cap) = output(
+        Some(&mut hdr10_plus),
+        Unit::Whole,
+        frame.clone(),
+        Some(5000),
+        true,
+    );
+    assert_eq!(plain_bytes, [&frame[..at], &units, &frame[at..]].concat());
+    assert_eq!(plain_cap, Some(5000 + units.len() as u64));
+    assert!(plain_bytes.windows(3).any(|w| w == T35_HDR10_PLUS));
+    assert!(!plain_bytes.windows(3).any(|w| w == T35_DOLBY_VISION));
 }
 
 #[test]

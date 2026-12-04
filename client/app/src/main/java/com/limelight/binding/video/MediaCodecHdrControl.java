@@ -89,6 +89,11 @@ final class MediaCodecHdrControl {
                     && previousMode == enabled
                     && java.util.Arrays.equals(r.currentHdrMetadata, metadata);
             r.currentHdrMode = enabled;
+            if (!enabled) {
+                r.directHdr10PlusNoted = null;
+                r.directHdr10PlusParamApplied = false;
+                r.directHdr10PlusOutputConfirmed = false;
+            }
             // The Vulkan renderer switches its output between SDR and HDR10 itself
             VulkanRendererBridge vulkan = r.vulkanRenderer;
             if (vulkan != null && !vulkanUnchanged) vulkan.setHdrMode(enabled, metadata);
@@ -181,5 +186,77 @@ final class MediaCodecHdrControl {
         byte[] bytes = new byte[expected.length];
         carried.duplicate().get(bytes);
         return NightjarPolicyJni.videoCarriesHdrStaticInfo(bytes, expected);
+    }
+
+    /**
+     * Parses per-frame HDR10+ ST 2094-40 metadata on API 29+ direct-surface decoders and forwards
+     * changes via {@link MediaCodec#PARAMETER_KEY_HDR10_PLUS_INFO} where supported (nightjar#272).
+     * Decoders that refuse or ignore the runtime parameter keep decoding in-band bitstream metadata.
+     */
+    static void noteDirectHdr10Plus(MediaCodecDecoderRenderer r, ByteBuffer direct, byte[] data, int length) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !r.directHdr10Plus ||
+                r.vulkanRenderer != null || r.upscaler != null || r.packing != null || r.dolbyVisionActive) {
+            return;
+        }
+        byte[] t35 = (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0
+                ? (direct != null ? Hdr10PlusSei.av1IfChanged(direct, length, r.directHdr10PlusNoted, r.directHdr10PlusScratch)
+                        : Hdr10PlusSei.av1IfChanged(data, length, r.directHdr10PlusNoted, r.directHdr10PlusScratch))
+                : (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_H265) != 0
+                ? (direct != null ? Hdr10PlusSei.hevcIfChanged(direct, length, r.directHdr10PlusNoted, r.directHdr10PlusScratch)
+                        : Hdr10PlusSei.hevcIfChanged(data, length, r.directHdr10PlusNoted, r.directHdr10PlusScratch))
+                : null;
+        if (t35 == null || t35 == r.directHdr10PlusNoted) {
+            return;
+        }
+        if (r.directHdr10PlusNoted == null) {
+            LimeLog.info("Direct HDR10+ metadata in the stream (" + t35.length + " bytes)");
+        }
+        r.directHdr10PlusNoted = t35;
+        if (r.directHdr10PlusParamRefused) {
+            return;
+        }
+        MediaCodec decoder = r.videoDecoder;
+        if (decoder == null || r.stopping ||
+                r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+            return;
+        }
+        Bundle params = new Bundle();
+        params.putByteArray(MediaCodec.PARAMETER_KEY_HDR10_PLUS_INFO, t35);
+        try {
+            decoder.setParameters(params);
+            r.directHdr10PlusParamApplied = true;
+        } catch (UnsupportedOperationException | IllegalStateException | IllegalArgumentException e) {
+            r.directHdr10PlusParamRefused = true;
+            LimeLog.warning("Decoder refused runtime HDR10+ parameter (" + e + "); keeping in-band bitstream metadata");
+        }
+    }
+
+    /** Inspects the decoder's output format for {@link MediaFormat#KEY_HDR10_PLUS_INFO} on API 29+ (nightjar#272). */
+    static void checkOutputHdr10Plus(MediaCodecDecoderRenderer r, MediaFormat format) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || format == null || r.dolbyVisionActive) {
+            return;
+        }
+        if (!format.containsKey(MediaFormat.KEY_HDR10_PLUS_INFO)) {
+            return;
+        }
+        ByteBuffer info = format.getByteBuffer(MediaFormat.KEY_HDR10_PLUS_INFO);
+        if (info != null && info.remaining() > 0) {
+            if (!r.directHdr10PlusOutputConfirmed) {
+                LimeLog.info("Decoder output carries HDR10+ dynamic metadata (" + info.remaining() + " bytes)");
+            }
+            r.directHdr10PlusOutputConfirmed = true;
+        }
+    }
+
+    /** Whether direct-surface MediaCodec output is actively carrying HDR10+ dynamic metadata (nightjar#272). */
+    static boolean directPassesHdr10Plus(MediaCodecDecoderRenderer r) {
+        if (r.vulkanRenderer != null || r.upscaler != null || r.packing != null ||
+                r.dolbyVisionActive || (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0 ||
+                !r.directHdr10Plus || !Boolean.TRUE.equals(r.currentHdrMode)) {
+            return false;
+        }
+        return r.directHdr10PlusOutputConfirmed ||
+                (r.directHdr10PlusNoted != null &&
+                        (r.directHdr10PlusParamApplied || r.directHdr10PlusProfileSupported));
     }
 }

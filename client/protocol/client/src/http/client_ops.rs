@@ -318,9 +318,10 @@ impl HostClient {
     }
 
     pub fn set_bitrate(&self, kbps: u32) -> Result<u32, Error> {
-        if !(1..=2_000_000).contains(&kbps) {
+        let max_kbps = nightjar_policy::pyrowave::MAX_RUNTIME_KBPS;
+        if !(1..=max_kbps).contains(&kbps) {
             return Err(Error::InvalidArgument(
-                "Bitrate must be between 1 and 2000000 kbps".into(),
+                format!("Bitrate must be between 1 and {max_kbps} kbps"),
             ));
         }
         let raw = self.request_text(
@@ -334,7 +335,7 @@ impl HostClient {
             .required_text("bitrate")?
             .parse::<u32>()
             .ok()
-            .filter(|applied| (1..=2_000_000).contains(applied))
+            .filter(|applied| (1..=max_kbps).contains(applied))
             .ok_or_else(|| Error::Malformed("The PC did not apply the bitrate".into()))
     }
 }

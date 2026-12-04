@@ -4,6 +4,7 @@
 //! in one buffer, and Opus is decoded here so Java receives PCM. Passthrough PCM goes on as
 //! shorts the same way; AC3 and E-AC3 frames go to `bridgeArPlayEncoded` as bytes.
 
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use jni::objects::{GlobalRef, JShortArray};
@@ -21,6 +22,55 @@ use crate::{opus, platform};
 
 const DR_OK: i32 = 0;
 const BUFFER_TYPE_PICDATA: i32 = 0;
+
+static AUDIO_CODEC: AtomicU32 = AtomicU32::new(0);
+static AUDIO_CHANNELS: AtomicU32 = AtomicU32::new(0);
+static AUDIO_SAMPLE_RATE: AtomicU32 = AtomicU32::new(0);
+static AUDIO_BIT_DEPTH: AtomicU32 = AtomicU32::new(0);
+static AUDIO_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Returns `[codec, channels, sample_rate_hz, bit_depth, wire_bytes]` for the active audio stream.
+pub fn audio_stream_stats() -> [i64; 5] {
+    [
+        i64::from(AUDIO_CODEC.load(Ordering::Relaxed)),
+        i64::from(AUDIO_CHANNELS.load(Ordering::Relaxed)),
+        i64::from(AUDIO_SAMPLE_RATE.load(Ordering::Relaxed)),
+        i64::from(AUDIO_BIT_DEPTH.load(Ordering::Relaxed)),
+        AUDIO_BYTES.load(Ordering::Relaxed).min(i64::MAX as u64) as i64,
+    ]
+}
+
+/// Resets active audio stream telemetry counters on cleanup or stream teardown.
+pub fn reset_audio_stream_stats() {
+    AUDIO_CODEC.store(0, Ordering::Relaxed);
+    AUDIO_CHANNELS.store(0, Ordering::Relaxed);
+    AUDIO_SAMPLE_RATE.store(0, Ordering::Relaxed);
+    AUDIO_BIT_DEPTH.store(0, Ordering::Relaxed);
+    AUDIO_BYTES.store(0, Ordering::Relaxed);
+}
+
+fn record_audio_setup(setup: &AudioSetup) {
+    use rubylight_protocol::audio_ext::{CODEC_OPUS, CODEC_PCM};
+    let channels = if setup.codec == CODEC_OPUS && setup.opus.channel_count > 0 {
+        u32::from(setup.opus.channel_count)
+    } else {
+        u32::from(setup.configuration.channel_count)
+    };
+    let sample_rate = if setup.opus.sample_rate > 0 {
+        setup.opus.sample_rate
+    } else {
+        48_000
+    };
+    let bit_depth = match setup.codec {
+        CODEC_OPUS | CODEC_PCM => 16,
+        _ => 0,
+    };
+    AUDIO_BYTES.store(0, Ordering::Relaxed);
+    AUDIO_CODEC.store(u32::from(setup.codec), Ordering::Relaxed);
+    AUDIO_CHANNELS.store(channels, Ordering::Relaxed);
+    AUDIO_SAMPLE_RATE.store(sample_rate, Ordering::Relaxed);
+    AUDIO_BIT_DEPTH.store(bit_depth, Ordering::Relaxed);
+}
 
 pub struct Video {
     bridge: Arc<Bridge>,
@@ -543,6 +593,7 @@ impl AudioRenderer for Audio {
                 return Err(-1);
             }
         };
+        record_audio_setup(setup);
         if self.mode == AudioMode::Opus && self.passthrough != 0 {
             let message = "The PC offered no passthrough format this audio output plays. This stream plays Opus.";
             platform::warn(message);
@@ -624,6 +675,9 @@ impl AudioRenderer for Audio {
     }
 
     fn play(&mut self, packet: Option<&[u8]>) {
+        if let Some(bytes) = packet {
+            AUDIO_BYTES.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        }
         let Some(array) = self.array.as_ref() else {
             return;
         };
@@ -703,6 +757,7 @@ impl AudioRenderer for Audio {
     }
 
     fn cleanup(&mut self) {
+        reset_audio_stream_stats();
         *shared_decoder() = None;
         self.array = None;
         self.try_direct_audio = false;

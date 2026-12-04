@@ -70,8 +70,13 @@ public class MediaCodecCoveringMaxTest {
         assertTrue("off by default, which the property overrides",
                 source.contains("MediaCodecHelper.debugSwitch(COVERING_SWITCH, false)"));
         assertTrue(source.contains("if (adaptivePlayback && coveringSize != null && !coveringRefused"));
+        int configureStart = source.indexOf("tryConfigureDecoder(selectedDecoderInfo, mediaFormat,");
+        int configureEnd = source.indexOf("session.onConfigureTrySucceeded(", configureStart);
+        assertTrue("tryConfigureDecoder call missing", configureStart > 0 && configureEnd > configureStart);
+        String configureCall = source.substring(configureStart, configureEnd);
         assertTrue("a try with the covering never throws",
-                source.contains("throwOnCodecError && !dolbyVision && !coveringApplied)"));
+                configureCall.contains("throwOnCodecError && !dolbyVision && !coveringApplied") &&
+                        !configureCall.contains("||"));
         int lastTry = source.indexOf("if (!newFormat) {\n                if (coveringApplied) {");
         assertTrue("the fallback runs only once the ladder is out of tries", lastTry > 0);
         assertEquals("no fallback on an earlier try", lastTry + "if (!newFormat) {\n                ".length(),

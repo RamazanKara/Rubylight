@@ -13,7 +13,8 @@ use nightjar_policy::http::{
 use crate::strings::{en, tr, trf};
 
 const MIN_KBPS: u32 = 500;
-const MAX_KBPS: u32 = 2_000_000;
+const MAX_KBPS: u32 = nightjar_policy::bitrate::MAX_BITRATE_KBPS;
+const PYROWAVE_MAX_KBPS: u32 = nightjar_policy::pyrowave::MAX_RUNTIME_KBPS;
 /// Each segment's top and step, in kbps: fine steps where a few Mbps matter, coarse ones above.
 const SEGMENTS: [(u32, u32); 8] = [
     (5_000, 500),
@@ -25,12 +26,41 @@ const SEGMENTS: [(u32, u32); 8] = [
     (800_000, 100_000),
     (2_000_000, 100_000),
 ];
+/// Extended piecewise segments for PyroWave (up to 8 Gbps), preserving 1–200 Mbps step precision.
+const PYROWAVE_SEGMENTS: [(u32, u32); 10] = [
+    (5_000, 500),
+    (20_000, 1_000),
+    (50_000, 2_000),
+    (100_000, 5_000),
+    (200_000, 10_000),
+    (400_000, 50_000),
+    (800_000, 100_000),
+    (2_000_000, 100_000),
+    (4_000_000, 250_000),
+    (8_000_000, 500_000),
+];
 /// The idle time after the last keyboard or gamepad step before the bitrate is sent.
 pub const COMMIT_DELAY: Duration = Duration::from_millis(450);
 
-fn positions() -> u32 {
+fn segments_for(max_kbps: u32) -> &'static [(u32, u32)] {
+    if max_kbps > MAX_KBPS {
+        &PYROWAVE_SEGMENTS
+    } else {
+        &SEGMENTS
+    }
+}
+
+fn ceiling_for(max_kbps: u32) -> u32 {
+    if max_kbps > MAX_KBPS {
+        max_kbps.min(PYROWAVE_MAX_KBPS)
+    } else {
+        max_kbps.clamp(MIN_KBPS, MAX_KBPS)
+    }
+}
+
+fn positions_for(max_kbps: u32) -> u32 {
     let mut from = MIN_KBPS;
-    SEGMENTS
+    segments_for(max_kbps)
         .iter()
         .map(|&(top, step)| {
             let steps = (top - from) / step;
@@ -40,11 +70,22 @@ fn positions() -> u32 {
         .sum()
 }
 
+#[cfg(test)]
+fn positions() -> u32 {
+    positions_for(MAX_KBPS)
+}
+
 /// The slider position of a bitrate; values off the steps fall between them.
 pub fn position(kbps: u32) -> f64 {
-    let kbps = kbps.clamp(MIN_KBPS, MAX_KBPS);
+    position_for(kbps, MAX_KBPS)
+}
+
+/// [`position`] for a stream with ceiling `max_kbps` (2 Gbps standard, 8 Gbps PyroWave).
+pub fn position_for(kbps: u32, max_kbps: u32) -> f64 {
+    let ceiling = ceiling_for(max_kbps);
+    let kbps = kbps.clamp(MIN_KBPS, ceiling);
     let (mut at, mut from) = (0.0, MIN_KBPS);
-    for (top, step) in SEGMENTS {
+    for &(top, step) in segments_for(ceiling) {
         if kbps <= top {
             return at + f64::from(kbps - from) / f64::from(step);
         }
@@ -57,17 +98,23 @@ pub fn position(kbps: u32) -> f64 {
 /// The bitrate at a slider position: a step at a whole position (the slider's own), in between
 /// for a typed value off the steps.
 pub fn kbps(position: f64) -> u32 {
-    let position = position.clamp(0.0, f64::from(positions()));
+    kbps_for(position, MAX_KBPS)
+}
+
+/// [`kbps`] for a stream with ceiling `max_kbps` (2 Gbps standard, 8 Gbps PyroWave).
+pub fn kbps_for(position: f64, max_kbps: u32) -> u32 {
+    let ceiling = ceiling_for(max_kbps);
+    let position = position.clamp(0.0, f64::from(positions_for(ceiling)));
     let (mut start, mut from) = (0.0, MIN_KBPS);
-    for (top, step) in SEGMENTS {
+    for &(top, step) in segments_for(ceiling) {
         let steps = f64::from((top - from) / step);
         if position <= start + steps {
-            return from + ((position - start) * f64::from(step)).round() as u32;
+            return (from + ((position - start) * f64::from(step)).round() as u32).min(ceiling);
         }
         start += steps;
         from = top;
     }
-    MAX_KBPS
+    ceiling
 }
 
 pub fn bitrate_label(kbps: u32) -> String {
@@ -84,6 +131,12 @@ pub fn bitrate_label(kbps: u32) -> String {
 
 /// Typed text: a number in Mbps, or with a kbps or Mbps suffix.
 pub fn parse_bitrate(text: &str) -> Option<u32> {
+    parse_bitrate_for(text, MAX_KBPS)
+}
+
+/// [`parse_bitrate`] clamped to `MIN_KBPS..=max_kbps`.
+pub fn parse_bitrate_for(text: &str, max_kbps: u32) -> Option<u32> {
+    let ceiling = ceiling_for(max_kbps);
     let text = text.trim().to_lowercase().replace(',', ".");
     let (number, scale) = if let Some(n) = text.strip_suffix("kbps") {
         (n, 1.0)
@@ -91,7 +144,7 @@ pub fn parse_bitrate(text: &str) -> Option<u32> {
         (text.strip_suffix("mbps").unwrap_or(&text), 1000.0)
     };
     let value = number.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)? * scale;
-    Some((value.round() as u32).clamp(MIN_KBPS, MAX_KBPS))
+    Some((value.round() as u32).clamp(MIN_KBPS, ceiling))
 }
 
 /// When the slider's bitrate goes out: on release after a drag at once, after keyboard or
@@ -114,17 +167,23 @@ impl Scrub {
 
 /// The bitrate slider. `value` (kbps) follows it; true when the new value should be sent.
 pub fn bitrate_slider(ui: &mut egui::Ui, value: &mut u32, enabled: bool) -> bool {
-    bitrate_slider_inner(ui, value, enabled, true)
+    bitrate_slider_inner(ui, value, MAX_KBPS, enabled, true)
 }
 
 /// Compact bitrate slider without a leading "Bitrate" label (for wide cards whose own header
 /// already titles the control).
 pub fn bitrate_slider_bar(ui: &mut egui::Ui, value: &mut u32, enabled: bool) -> bool {
-    bitrate_slider_inner(ui, value, enabled, false)
+    bitrate_slider_inner(ui, value, MAX_KBPS, enabled, false)
 }
 
-fn bitrate_slider_inner(ui: &mut egui::Ui, value: &mut u32, enabled: bool, show_label: bool) -> bool {
-    let mut at = position(*value);
+/// [`bitrate_slider_bar`] with an explicit codec ceiling (e.g. 2 Gbps standard, 8 Gbps PyroWave).
+pub fn bitrate_slider_bar_for(ui: &mut egui::Ui, value: &mut u32, max_kbps: u32, enabled: bool) -> bool {
+    bitrate_slider_inner(ui, value, max_kbps, enabled, false)
+}
+
+fn bitrate_slider_inner(ui: &mut egui::Ui, value: &mut u32, max_kbps: u32, enabled: bool, show_label: bool) -> bool {
+    let ceiling = ceiling_for(max_kbps);
+    let mut at = position_for(*value, ceiling);
     let before = at;
     let response = ui
         .horizontal(|ui| {
@@ -136,15 +195,15 @@ fn bitrate_slider_inner(ui: &mut egui::Ui, value: &mut u32, enabled: bool, show_
                 crate::theme::slider(
                     ui,
                     &mut at,
-                    0.0..=f64::from(positions()),
+                    0.0..=f64::from(positions_for(ceiling)),
                     1.0,
-                    |at| bitrate_label(kbps(at)),
+                    |at| bitrate_label(kbps_for(at, ceiling)),
                     |rail| rail.step_by(1.0),
                     |field| {
                         field
                             .speed(0.25)
-                            .custom_formatter(|at, _| bitrate_label(kbps(at)))
-                            .custom_parser(|text| parse_bitrate(text).map(position))
+                            .custom_formatter(move |at, _| bitrate_label(kbps_for(at, ceiling)))
+                            .custom_parser(move |text| parse_bitrate_for(text, ceiling).map(|k| position_for(k, ceiling)))
                     },
                 )
             })
@@ -152,7 +211,7 @@ fn bitrate_slider_inner(ui: &mut egui::Ui, value: &mut u32, enabled: bool, show_
         })
         .inner;
     if at != before {
-        *value = kbps(at);
+        *value = kbps_for(at, ceiling);
     }
     let mut scrub = ui.data(|d| d.get_temp::<Scrub>(scrub_id())).unwrap_or_default();
     let send = scrub.step(at != before, response.dragged(), response.drag_stopped(), Instant::now());
@@ -498,6 +557,22 @@ mod tests {
         assert_eq!(bitrate_label(800), "800 kbps");
         assert_eq!(bitrate_label(1_500), "1.5 Mbps");
         assert_eq!(bitrate_label(150_000), "150 Mbps");
+        // PyroWave extended range up to 8 Gbps preserves 0.5–2000 Mbps positions and round-trips cleanly.
+        let pyro_max = nightjar_policy::pyrowave::MAX_RUNTIME_KBPS;
+        assert_eq!(position_for(200_000, pyro_max), position(200_000));
+        assert_eq!(position_for(2_000_000, pyro_max), position(2_000_000));
+        assert_eq!(parse_bitrate_for("2830 Mbps", pyro_max), Some(2_830_000));
+        assert_eq!(parse_bitrate_for("8000", pyro_max), Some(8_000_000));
+        assert_eq!(parse_bitrate_for("12000", pyro_max), Some(8_000_000));
+        assert_eq!(parse_bitrate("5000"), Some(2_000_000), "standard codecs stay capped at 2 Gbps");
+        let mut prev = 0;
+        for at in 0..=positions_for(pyro_max) {
+            let k = kbps_for(f64::from(at), pyro_max);
+            assert!(k > prev, "{at}: {k} after {prev}");
+            assert_eq!(position_for(k, pyro_max), f64::from(at), "{k} kbps");
+            prev = k;
+        }
+        assert_eq!(prev, pyro_max);
     }
 
     #[test]

@@ -18,6 +18,7 @@
     <string-array name="mouse_mode_names">
         <item>Capturado</item>
         <item>Puntero de escritorio</item>
+        <item>Automático</item>
     </string-array>
     <string-array name="start_screen_names">
         <item>Inicio</item>

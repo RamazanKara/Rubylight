@@ -156,7 +156,7 @@ final class GameKeyboardInput {
         else if (down && nonModifierKeyCode != KeyEvent.KEYCODE_UNKNOWN &&
                 (getModifierState() & (KeyboardPacket.MODIFIER_CTRL | KeyboardPacket.MODIFIER_ALT | KeyboardPacket.MODIFIER_SHIFT)) != 0) {
             StreamHotkeys.Match match = hotkeys().at(getModifierState(), KeyboardTranslator.translateKeyCode(androidKeyCode) & 0xFF);
-            if (match == null) {
+            if (match == null || !claims(match)) {
                 // This isn't a special combo that we consume on the client side
                 return false;
             }
@@ -191,6 +191,14 @@ final class GameKeyboardInput {
         return hotkeys;
     }
 
+    // The mouse mode chords are Nightjar's only while automatic mouse mode has the PC's cursor state; otherwise they
+    // reach the PC like any other keys, as before Android had them.
+    private boolean claims(StreamHotkeys.Match match) {
+        String id = match.hotkey.id;
+        return !(StreamHotkeys.MOUSE_MODE.equals(id) || StreamHotkeys.MOUSE_MODE_LOCK.equals(id))
+                || game.touchInput.mouseModeHotkeysAvailable();
+    }
+
     private void runHotkey(StreamHotkeys.Match match) {
         switch (match.hotkey.id) {
             case StreamHotkeys.CAPTURE: {
@@ -215,11 +223,17 @@ final class GameKeyboardInput {
             case StreamHotkeys.CURSOR:
                 game.touchInput.toggleCursorVisibility();
                 break;
+            case StreamHotkeys.MOUSE_MODE:
+                game.touchInput.flipMouseMode();
+                break;
+            case StreamHotkeys.MOUSE_MODE_LOCK:
+                game.touchInput.toggleMouseModeLock();
+                break;
             default:
                 LimeLog.warning("No handler for stream hotkey " + match.hotkey.id);
                 return;
         }
-        // An old chord (Ctrl+Alt+Shift+M for the menu) still works this release, and says once where it moved.
+        // An old chord (Ctrl+Alt+Shift+C for the cursor) still works this release, and says once where it moved.
         if (match.hotkey.chord != null && match.firstOldUse(PreferenceManager.getDefaultSharedPreferences(game))) {
             game.messages.alert(game.getString(R.string.stream_hotkey_moved, StreamHotkeys.label(game, match.old),
                     StreamHotkeys.label(game, match.hotkey.chord)), Toast.LENGTH_LONG);

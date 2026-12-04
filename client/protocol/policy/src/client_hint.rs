@@ -35,11 +35,11 @@ pub const INITIAL_CEILING_HOLD_MS: u64 = 30_000;
 pub const MAX_CEILING_HOLD_MS: u64 = 300_000;
 
 /// Maximum bitrate handled by [`range`] and [`Bitrate`]: matches [`crate::pyrowave::MAX_RUNTIME_KBPS`]
-/// so healthy high-bitrate PyroWave streams (>800 Mbps, up to 2 Gbps) are never clamped down.
+/// so healthy high-bitrate PyroWave streams (>800 Mbps, up to 8 Gbps) are never clamped down.
 pub const MAX_KBPS: u32 = crate::pyrowave::MAX_RUNTIME_KBPS;
 
 /// The bounded range below a starting bitrate: 0.3x (at least 3 Mbps where `initial_kbps`
-/// allows it) up to `initial_kbps` itself, clamped within 0.5–2000 Mbps.
+/// allows it) up to `initial_kbps` itself, clamped within 0.5–8000 Mbps.
 pub fn range(initial_kbps: u32) -> (u32, u32) {
     let baseline = initial_kbps.clamp(500, MAX_KBPS);
     let low = 3000.max((f64::from(baseline) * 0.3) as u32);
@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(range(500_000), (150_000, 500_000));
         assert_eq!(range(900_000), (270_000, 900_000));
         assert_eq!(range(1_490_000), (447_000, 1_490_000));
-        assert_eq!(range(u32::MAX), (600_000, 2_000_000));
+        assert_eq!(range(u32::MAX), (2_400_000, 8_000_000));
 
         // Clean links stay quiet at the configured bitrate instead of over-probing to 2x.
         let mut clean = Bitrate::new(40_000, 0, 0);
@@ -485,7 +485,7 @@ mod tests {
     fn healthy_high_bitrate_pyrowave_stream_never_clamps_and_recovers_to_full_rate() {
         // High-bitrate PyroWave streams (>800 Mbps: 4K60 900 Mbps, 4K120 1.49 Gbps, 2.5G 1.59 Gbps)
         // must never emit an unprovoked clamp down to 800 Mbps at t = 3 s on a 0%-loss link.
-        for initial_kbps in [900_000, 1_490_000, 1_592_525, 2_000_000] {
+        for initial_kbps in [900_000, 1_490_000, 1_592_525, 2_000_000, 2_831_156, 5_000_000, 8_000_000] {
             let mut healthy = Bitrate::new(initial_kbps, 0, 0);
             assert_eq!(healthy.max_kbps(), initial_kbps);
             for second in 0..60 {

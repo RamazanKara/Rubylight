@@ -152,18 +152,19 @@ fn every_hotkey_has_a_default_and_no_client_binds_a_chord_twice() {
     }
     // The shared actions exist on both clients, each platform's own on its client only.
     let ids = |client| hotkeys(client).map(|h| h.id).collect::<Vec<_>>();
-    assert_eq!(ids(Client::Desktop), ["stream_menu", "help", "quit", "capture", "mouse_mode", "overlay", "send_clipboard", "fetch_clipboard", "fullscreen", "minimize"]);
-    assert_eq!(ids(Client::Android), ["stream_menu", "quit", "capture", "overlay", "pc_keyboard", "cursor"]);
+    assert_eq!(ids(Client::Desktop), ["stream_menu", "help", "quit", "capture", "mouse_mode", "mouse_mode_lock", "overlay", "send_clipboard", "fetch_clipboard", "fullscreen", "minimize"]);
+    assert_eq!(ids(Client::Android), ["stream_menu", "quit", "capture", "mouse_mode", "mouse_mode_lock", "overlay", "pc_keyboard", "cursor"]);
 }
 
-/// Moonlight's meanings win: M switches the mouse on the desktop; Android's old M still opens
-/// its stream menu, and its old C still shows the cursor, with Tab and P the new defaults.
+/// Moonlight's meanings win: M switches the mouse on both clients, so Android's old M (menu) gave
+/// way; its old C still shows the cursor, with Tab and P the new defaults.
 #[test]
 fn old_android_chords_still_work_there_and_give_way_to_a_new_chord() {
     let none = HotkeyBindings::new();
     let android = bound(Client::Android, &none);
     assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, 0x09), Some(("stream_menu", false)));
-    assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, u16::from(b'M')), Some(("stream_menu", true)));
+    assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, u16::from(b'M')), Some(("mouse_mode", false)));
+    assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, u16::from(b'A')), Some(("mouse_mode_lock", false)));
     assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, u16::from(b'C')), Some(("cursor", true)));
     assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, u16::from(b'P')), Some(("cursor", false)));
     let desktop = bound(Client::Desktop, &none);
@@ -173,12 +174,14 @@ fn old_android_chords_still_work_there_and_give_way_to_a_new_chord() {
     assert_eq!(hotkey_at(&desktop, 0x06, u16::from(b'Q')), None);
     assert_eq!(hotkey_at(&desktop, 0x0F, u16::from(b'Q')), None);
     // A chord of the user's takes an old one; the old one then stops.
-    let m = keys(&["CTRL", "ALT", "SHIFT", "M"]);
-    assert_eq!(check_hotkey(Client::Android, "overlay", &m, &none), Ok(m.clone()));
-    let bindings = HotkeyBindings::from([("overlay".to_string(), binding_text(Some(&m)))]);
+    let c = keys(&["CTRL", "ALT", "SHIFT", "C"]);
+    assert_eq!(check_hotkey(Client::Android, "overlay", &c, &none), Ok(c.clone()));
+    let bindings = HotkeyBindings::from([("overlay".to_string(), binding_text(Some(&c)))]);
     let android = bound(Client::Android, &bindings);
-    assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, u16::from(b'M')), Some(("overlay", false)));
-    assert!(android.iter().find(|b| b.id == "stream_menu").unwrap().old.is_empty());
+    assert_eq!(hotkey_at(&android, CTRL_ALT_SHIFT, u16::from(b'C')), Some(("overlay", false)));
+    assert!(android.iter().find(|b| b.id == "cursor").unwrap().old.is_empty());
+    // An old chord another action has by default is gone already: Android's M is the mouse mode.
+    assert!(bound(Client::Android, &none).iter().find(|b| b.id == "stream_menu").unwrap().old.is_empty());
     // A changed action has no old chord.
     let bindings = HotkeyBindings::from([("cursor".to_string(), "CTRL+ALT+SHIFT+L".to_string())]);
     assert_eq!(hotkey_at(&bound(Client::Android, &bindings), CTRL_ALT_SHIFT, u16::from(b'C')), None);

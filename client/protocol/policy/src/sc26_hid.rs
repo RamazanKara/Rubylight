@@ -231,6 +231,12 @@ pub const fn is_sc26_ble(vid: u16, pid: u16) -> bool {
     vid == VALVE_VENDOR_ID && pid == SC26_BLE_PRODUCT_ID
 }
 
+/// Returns whether `(vid, pid)` is the Steam Controller (2026) wireless puck receiver (`28de:1304`),
+/// whose vendor HID collection remains enumerated even when no controller is wirelessly linked.
+pub const fn is_sc26_puck(vid: u16, pid: u16) -> bool {
+    vid == VALVE_VENDOR_ID && pid == SC26_PUCK_PRODUCT_ID
+}
+
 /// Maps a physical SC26 product ID to its `LI_SCATTR_TRANSPORT_*` wire value.
 pub const fn transport_for_pid(pid: u16) -> Option<u8> {
     match pid {
@@ -1059,6 +1065,9 @@ mod tests {
     fn detects_usb_and_puck_product_ids_and_transports() {
         assert!(is_sc26(0x28DE, 0x1302));
         assert!(is_sc26(0x28DE, 0x1304));
+        assert!(is_sc26_puck(0x28DE, 0x1304));
+        assert!(!is_sc26_puck(0x28DE, 0x1302));
+        assert!(!is_sc26_puck(0x28DE, 0x1303));
         assert!(!is_sc26(0x28DE, 0x1205)); // Steam Deck
         assert!(!is_sc26(0x054C, 0x0CE6)); // DualSense
         assert_eq!(transport_for_pid(0x1302), Some(LI_SCATTR_TRANSPORT_USB));

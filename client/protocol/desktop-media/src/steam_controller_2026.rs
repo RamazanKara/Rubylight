@@ -629,6 +629,10 @@ fn restore_lizard_mode(dev: &mut dyn HidDevice) {
     let _ = dev.send_feature_report(&sc26_hid::build_link_settings_request(false, false));
 }
 
+/// Sentinel slot index for an open wireless puck receiver with no linked controller (or an
+/// over-capacity controller beyond `MAX_PADS`).
+const UNASSIGNED_SLOT: u8 = u8::MAX;
+
 pub(crate) struct Sc26Controller {
     info: HidDeviceInfo,
     /// Owned directly in synchronous test mode (`Sc26Manager::with_backend`); `None` in worker
@@ -636,6 +640,9 @@ pub(crate) struct Sc26Controller {
     device: Option<Box<dyn HidDevice>>,
     pub(crate) index: u8,
     pub(crate) sent_as: u8,
+    /// `true` for wired USB (`0x1302`), BLE (`0x1303`), and wireless pucks (`0x1304`) with an
+    /// active linked Steam Controller; `false` for an idle wireless puck receiver.
+    pub(crate) linked: bool,
     pub(crate) refused: bool,
     pub(crate) announced: bool,
     needs_probe: bool,
@@ -657,7 +664,9 @@ pub(crate) struct Sc26Controller {
 
 impl Drop for Sc26Controller {
     fn drop(&mut self) {
-        if let Some(device) = self.device.as_deref_mut() {
+        if self.linked
+            && let Some(device) = self.device.as_deref_mut()
+        {
             restore_lizard_mode(device);
         }
     }
@@ -687,6 +696,8 @@ pub struct Sc26Drained {
     pub cancelled_touches: Vec<(u8, sc26_hid::TrackpadEvent)>,
     pub events: Vec<Sc26QueuedEvent>,
     pub local_events: Vec<SDL_Event>,
+    /// True when an idle wireless puck transitioned to linked during this drain.
+    pub linked_any: bool,
 }
 
 impl Sc26Drained {
@@ -729,6 +740,10 @@ impl Sc26Controller {
         sc26_hid::is_sc26_ble(self.info.vid, self.info.pid)
     }
 
+    fn is_puck(&self) -> bool {
+        sc26_hid::is_sc26_puck(self.info.vid, self.info.pid)
+    }
+
     fn pad_identity(&self) -> PadIdentity {
         PadIdentity {
             vid: self.info.vid,
@@ -764,7 +779,7 @@ impl Sc26Controller {
     /// Runs hardware lizard-disable + attribute feature queries outside `InputQueue` locks
     /// when a controller needs a fresh probe (e.g. after reconnect `reset()`).
     fn probe_if_needed(&mut self) {
-        if !self.needs_probe || self.refused {
+        if !self.linked || !self.needs_probe || self.refused {
             return;
         }
         let Some(device) = self.device.as_deref_mut() else {
@@ -780,7 +795,7 @@ impl Sc26Controller {
     /// Sends `ControllerIdentity`, `0x5500_0008` (`SteamAttributes`, when probe succeeded),
     /// and `LI_CTYPE_STEAM` arrival in order with zero HID I/O under the `InputQueue` mutex.
     fn announce(&mut self, active_mask: u16, motion: bool, queue: &mut InputQueue) {
-        if self.refused {
+        if !self.linked || self.refused || usize::from(self.sent_as) >= MAX_PADS {
             return;
         }
         let slot = self.sent_as;
@@ -812,15 +827,21 @@ impl Sc26Controller {
         out: &mut Vec<Sc26QueuedEvent>,
         local_events: &mut Vec<SDL_Event>,
     ) {
+        if !self.linked {
+            return;
+        }
+        let has_local_id = usize::from(self.index) < MAX_PADS;
         let which = sc26_joystick_id(self.index);
         self.last_input = decoded;
         let sdl_buttons = moonlight_buttons_to_sdl_mask(decoded.buttons);
         let changed = sdl_buttons ^ self.prev_local_buttons;
         if changed != 0 {
-            for bit in 0..BUTTON_MAP.len() {
-                if changed & (1u32 << bit) != 0 {
-                    let down = sdl_buttons & (1u32 << bit) != 0;
-                    local_events.push(synth_button_event(which, bit as u8, down));
+            if has_local_id {
+                for bit in 0..BUTTON_MAP.len() {
+                    if changed & (1u32 << bit) != 0 {
+                        let down = sdl_buttons & (1u32 << bit) != 0;
+                        local_events.push(synth_button_event(which, bit as u8, down));
+                    }
                 }
             }
             self.prev_local_buttons = sdl_buttons;
@@ -839,7 +860,9 @@ impl Sc26Controller {
         ];
         for (idx, axis) in LOCAL_AXES.into_iter().enumerate() {
             if axes[idx] != self.prev_local_axes[idx] {
-                local_events.push(synth_axis_event(which, axis, axes[idx]));
+                if has_local_id {
+                    local_events.push(synth_axis_event(which, axis, axes[idx]));
+                }
                 self.prev_local_axes[idx] = axes[idx];
             }
         }
@@ -863,6 +886,9 @@ impl Sc26Controller {
         battery: sc26_hid::BatteryReport,
         out: &mut Vec<Sc26QueuedEvent>,
     ) {
+        if !self.linked {
+            return;
+        }
         let changed = self.last_battery != Some(battery);
         self.last_battery = Some(battery);
         if changed && !self.refused && self.announced {
@@ -872,55 +898,6 @@ impl Sc26Controller {
                 percentage: battery.percentage,
             });
         }
-    }
-
-    /// Drains non-blocking HID reports outside `InputQueue` locks (synchronous mode only).
-    /// Returns `false` if the HID read failed (device unplugged/lost).
-    fn drain_hid(
-        &mut self,
-        motion: bool,
-        now: Instant,
-        out: &mut Vec<Sc26QueuedEvent>,
-        local_events: &mut Vec<SDL_Event>,
-    ) -> bool {
-        let is_ble = self.is_ble();
-        if is_ble && now.saturating_duration_since(self.last_keepalive_at) >= BLE_KEEPALIVE_INTERVAL
-        {
-            self.last_keepalive_at = now;
-            let imu_enabled = self.imu_enabled;
-            if let Some(device) = self.device.as_deref_mut() {
-                let _ =
-                    device.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
-                let _ = device
-                    .send_feature_report(&sc26_hid::build_link_settings_request(true, imu_enabled));
-            }
-        }
-        let mut buf = [0u8; FEATURE_REPORT_SIZE];
-        for _ in 0..MAX_REPORTS_PER_TICK {
-            let len = {
-                let Some(device) = self.device.as_deref_mut() else {
-                    return true;
-                };
-                match device.read_timeout(&mut buf, 0) {
-                    Ok(0) => break,
-                    Ok(n) => n,
-                    Err(_) => return false,
-                }
-            };
-            let report = &buf[..len];
-            if let Some(WirelessEvent::Disconnected) = sc26_hid::decode_wireless_event(report) {
-                return false;
-            }
-            if let Some(decoded) = sc26_hid::decode_input_report(report) {
-                self.apply_input_report(decoded, motion, now, out, local_events);
-            } else if len >= BATTERY_REPORT_SIZE
-                && report[0] == BATTERY_REPORT_ID
-                && let Some(battery) = sc26_hid::decode_battery_report(report)
-            {
-                self.apply_battery_report(battery, out);
-            }
-        }
-        true
     }
 
     pub(crate) fn take_cancelled_contacts(&mut self) -> Vec<(u8, sc26_hid::TrackpadEvent)> {
@@ -1007,8 +984,18 @@ enum WorkerEvent {
         info: HidDeviceInfo,
         attributes: AttributesBuilder,
         seen_generation: u64,
+        linked: bool,
         initial_input: Option<InputReport>,
         initial_battery: Option<sc26_hid::BatteryReport>,
+    },
+    Linked {
+        epoch: u64,
+        path: String,
+        attributes: AttributesBuilder,
+    },
+    Unlinked {
+        epoch: u64,
+        path: String,
     },
     Probed {
         epoch: u64,
@@ -1049,6 +1036,8 @@ impl WorkerEvent {
     fn epoch(&self) -> u64 {
         match self {
             Self::Opened { epoch, .. }
+            | Self::Linked { epoch, .. }
+            | Self::Unlinked { epoch, .. }
             | Self::Probed { epoch, .. }
             | Self::Vanished { epoch, .. }
             | Self::Paused { epoch, .. }
@@ -1061,6 +1050,13 @@ impl WorkerEvent {
 }
 
 enum WorkerReport {
+    Linked {
+        path: String,
+        attributes: AttributesBuilder,
+    },
+    Unlinked {
+        path: String,
+    },
     Input {
         path: String,
         decoded: InputReport,
@@ -1078,9 +1074,11 @@ enum WorkerReport {
 impl WorkerReport {
     fn path(&self) -> &str {
         match self {
-            Self::Input { path, .. } | Self::Battery { path, .. } | Self::Disconnected { path } => {
-                path
-            }
+            Self::Linked { path, .. }
+            | Self::Unlinked { path }
+            | Self::Input { path, .. }
+            | Self::Battery { path, .. }
+            | Self::Disconnected { path } => path,
         }
     }
 }
@@ -1109,6 +1107,7 @@ struct WorkerDevice {
     info: HidDeviceInfo,
     device: Box<dyn HidDevice>,
     seen_generation: u64,
+    linked: bool,
     last_keepalive_at: Instant,
     imu_enabled: bool,
 }
@@ -1116,6 +1115,10 @@ struct WorkerDevice {
 impl WorkerDevice {
     fn is_ble(&self) -> bool {
         sc26_hid::is_sc26_ble(self.info.vid, self.info.pid)
+    }
+
+    fn is_puck(&self) -> bool {
+        sc26_hid::is_sc26_puck(self.info.vid, self.info.pid)
     }
 
     fn pad_identity(&self) -> PadIdentity {
@@ -1128,6 +1131,10 @@ impl WorkerDevice {
     }
 
     fn sync_imu(&mut self, want: bool) {
+        if !self.linked {
+            self.imu_enabled = false;
+            return;
+        }
         if self.imu_enabled != want {
             let _ = self
                 .device
@@ -1139,7 +1146,9 @@ impl WorkerDevice {
 
 impl Drop for WorkerDevice {
     fn drop(&mut self) {
-        restore_lizard_mode(self.device.as_mut());
+        if self.linked {
+            restore_lizard_mode(self.device.as_mut());
+        }
     }
 }
 
@@ -1260,10 +1269,18 @@ fn push_worker_event(shared: &WorkerShared, ev: WorkerEvent) {
     shared.has_events.store(true, Ordering::Release);
 }
 
+struct InitialWorkerReports {
+    linked: bool,
+    initial_input: Option<InputReport>,
+    initial_battery: Option<sc26_hid::BatteryReport>,
+}
+
 fn drain_initial_worker_reports(
     dev: &mut dyn HidDevice,
-) -> Option<(Option<InputReport>, Option<sc26_hid::BatteryReport>)> {
+    is_puck: bool,
+) -> Option<InitialWorkerReports> {
     let mut buf = [0u8; FEATURE_REPORT_SIZE];
+    let mut linked = !is_puck;
     let mut initial_input = None;
     let mut initial_battery = None;
     for _ in 0..MAX_REPORTS_PER_TICK {
@@ -1273,19 +1290,40 @@ fn drain_initial_worker_reports(
             Err(_) => return None,
         };
         let report = &buf[..len];
-        if let Some(WirelessEvent::Disconnected) = sc26_hid::decode_wireless_event(report) {
-            return None;
+        match sc26_hid::decode_wireless_event(report) {
+            Some(WirelessEvent::Disconnected) => {
+                if is_puck {
+                    linked = false;
+                    initial_input = None;
+                    initial_battery = None;
+                    continue;
+                }
+                return None;
+            }
+            Some(WirelessEvent::Connected) => {
+                if is_puck {
+                    linked = true;
+                }
+                continue;
+            }
+            None => {}
         }
         if let Some(decoded) = sc26_hid::decode_input_report(report) {
+            linked = true;
             initial_input = Some(decoded);
-        } else if len >= BATTERY_REPORT_SIZE
+        } else if linked
+            && len >= BATTERY_REPORT_SIZE
             && report[0] == BATTERY_REPORT_ID
             && let Some(battery) = sc26_hid::decode_battery_report(report)
         {
             initial_battery = Some(battery);
         }
     }
-    Some((initial_input, initial_battery))
+    Some(InitialWorkerReports {
+        linked,
+        initial_input,
+        initial_battery,
+    })
 }
 
 fn run_sc26_worker(
@@ -1454,6 +1492,9 @@ fn run_sc26_worker(
                 WorkerCmd::Reset { epoch: reset_epoch } => {
                     if reset_epoch == epoch {
                         for dev in &mut devices {
+                            if !dev.linked {
+                                continue;
+                            }
                             dev.sync_imu(false);
                             let attributes = init_and_probe(dev.device.as_mut(), dev.info.pid);
                             push_worker_event(
@@ -1549,17 +1590,30 @@ fn run_sc26_worker(
                 let Ok(mut device) = backend.open(&info.path) else {
                     continue;
                 };
-                let attributes = init_and_probe(device.as_mut(), info.pid);
-                let Some((initial_input, initial_battery)) =
-                    drain_initial_worker_reports(device.as_mut())
-                else {
-                    continue;
+                let is_puck = sc26_hid::is_sc26_puck(info.vid, info.pid);
+                let (attributes, initial) = if is_puck {
+                    let Some(initial) = drain_initial_worker_reports(device.as_mut(), true) else {
+                        continue;
+                    };
+                    let attributes = if initial.linked {
+                        init_and_probe(device.as_mut(), info.pid)
+                    } else {
+                        AttributesBuilder::for_pid(0, info.pid).unwrap_or_default()
+                    };
+                    (attributes, initial)
+                } else {
+                    let attributes = init_and_probe(device.as_mut(), info.pid);
+                    let Some(initial) = drain_initial_worker_reports(device.as_mut(), false) else {
+                        continue;
+                    };
+                    (attributes, initial)
                 };
                 let opened_info = info.clone();
                 devices.push(WorkerDevice {
                     info,
                     device,
                     seen_generation: generation,
+                    linked: initial.linked,
                     last_keepalive_at: Instant::now(),
                     imu_enabled: false,
                 });
@@ -1570,8 +1624,9 @@ fn run_sc26_worker(
                         info: opened_info,
                         attributes,
                         seen_generation: generation,
-                        initial_input,
-                        initial_battery,
+                        linked: initial.linked,
+                        initial_input: initial.initial_input,
+                        initial_battery: initial.initial_battery,
                     },
                 );
             }
@@ -1610,11 +1665,57 @@ fn run_sc26_worker(
                 };
                 received_any = true;
                 let report = &buf[..len];
-                if let Some(WirelessEvent::Disconnected) = sc26_hid::decode_wireless_event(report) {
-                    alive = false;
-                    break;
+                match sc26_hid::decode_wireless_event(report) {
+                    Some(WirelessEvent::Disconnected) => {
+                        if devices[i].is_puck() {
+                            if devices[i].linked {
+                                devices[i].linked = false;
+                                devices[i].imu_enabled = false;
+                                push_worker_event(
+                                    &shared,
+                                    WorkerEvent::Unlinked {
+                                        epoch,
+                                        path: devices[i].info.path.clone(),
+                                    },
+                                );
+                            }
+                            continue;
+                        }
+                        alive = false;
+                        break;
+                    }
+                    Some(WirelessEvent::Connected) => {
+                        if devices[i].is_puck() && !devices[i].linked {
+                            devices[i].linked = true;
+                            let pid = devices[i].info.pid;
+                            let attributes = init_and_probe(devices[i].device.as_mut(), pid);
+                            push_worker_event(
+                                &shared,
+                                WorkerEvent::Linked {
+                                    epoch,
+                                    path: devices[i].info.path.clone(),
+                                    attributes,
+                                },
+                            );
+                        }
+                        continue;
+                    }
+                    None => {}
                 }
                 if let Some(decoded) = sc26_hid::decode_input_report(report) {
+                    if devices[i].is_puck() && !devices[i].linked {
+                        devices[i].linked = true;
+                        let pid = devices[i].info.pid;
+                        let attributes = init_and_probe(devices[i].device.as_mut(), pid);
+                        push_worker_event(
+                            &shared,
+                            WorkerEvent::Linked {
+                                epoch,
+                                path: devices[i].info.path.clone(),
+                                attributes,
+                            },
+                        );
+                    }
                     push_worker_event(
                         &shared,
                         WorkerEvent::Input {
@@ -1624,7 +1725,8 @@ fn run_sc26_worker(
                             at: Instant::now(),
                         },
                     );
-                } else if len >= BATTERY_REPORT_SIZE
+                } else if devices[i].linked
+                    && len >= BATTERY_REPORT_SIZE
                     && report[0] == BATTERY_REPORT_ID
                     && let Some(battery) = sc26_hid::decode_battery_report(report)
                 {
@@ -1691,12 +1793,20 @@ enum Sc26Driver {
     },
 }
 
+enum SyncDrainOutcome {
+    Alive,
+    Removed,
+}
+
 /// Manages all directly claimed physical Steam Controller (2026) HID devices alongside SDL pads.
 pub struct Sc26Manager {
     driver: Sc26Driver,
     controllers: Vec<Sc26Controller>,
     paused: Vec<(String, PadIdentity)>,
     last_scan: Option<Instant>,
+    sdl_taken: [bool; MAX_PADS],
+    one_player: bool,
+    limit: u8,
 }
 
 impl Default for Sc26Manager {
@@ -1723,6 +1833,9 @@ impl Sc26Manager {
             controllers: Vec::new(),
             paused: Vec::new(),
             last_scan: None,
+            sdl_taken: [false; MAX_PADS],
+            one_player: false,
+            limit: MAX_PADS as u8,
         }
     }
 
@@ -1751,9 +1864,13 @@ impl Sc26Manager {
             controllers: Vec::new(),
             paused: Vec::new(),
             last_scan: None,
+            sdl_taken: [false; MAX_PADS],
+            one_player: false,
+            limit: MAX_PADS as u8,
         }
     }
 
+    /// True when no SC26 HID handles (linked controllers or idle wireless pucks) are open.
     pub fn is_empty(&self) -> bool {
         self.controllers.is_empty()
     }
@@ -1769,7 +1886,13 @@ impl Sc26Manager {
         )
     }
 
+    /// Number of currently linked physical SC26 controllers (excludes idle wireless pucks).
     pub fn count(&self) -> usize {
+        self.controllers.iter().filter(|c| c.linked).count()
+    }
+
+    /// Total open SC26 HID handles, including idle wireless puck receivers waiting for a controller.
+    pub fn open_count(&self) -> usize {
         self.controllers.len()
     }
 
@@ -1778,7 +1901,214 @@ impl Sc26Manager {
     }
 
     pub fn used_indices(&self) -> impl Iterator<Item = u8> + '_ {
-        self.controllers.iter().map(|c| c.index)
+        self.controllers
+            .iter()
+            .filter(|c| c.linked && usize::from(c.index) < MAX_PADS)
+            .map(|c| c.index)
+    }
+
+    fn update_slot_context(&mut self, sdl_used_indices: &[u8], one_player: bool, limit: u8) {
+        let mut taken = [false; MAX_PADS];
+        for &slot in sdl_used_indices {
+            if let Some(entry) = taken.get_mut(usize::from(slot)) {
+                *entry = true;
+            }
+        }
+        self.sdl_taken = taken;
+        self.one_player = one_player;
+        self.limit = limit.clamp(1, MAX_PADS as u8);
+    }
+
+    fn allocate_slot_for(&self, exclude_pos: Option<usize>) -> (u8, u8, bool) {
+        let limit = usize::from(self.limit).min(MAX_PADS);
+        let mut taken = self.sdl_taken;
+        for (pos, c) in self.controllers.iter().enumerate() {
+            if Some(pos) == exclude_pos || !c.linked {
+                continue;
+            }
+            if let Some(entry) = taken.get_mut(usize::from(c.index)) {
+                *entry = true;
+            }
+        }
+        if self.one_player {
+            let index = (0..MAX_PADS)
+                .find(|&slot| !taken[slot])
+                .map_or(UNASSIGNED_SLOT, |slot| slot as u8);
+            return (index, 0, false);
+        }
+        if let Some(slot) = (0..limit).find(|&slot| !taken[slot]) {
+            let slot = slot as u8;
+            return (slot, slot, false);
+        }
+        let local_index = (limit..MAX_PADS)
+            .find(|&slot| !taken[slot])
+            .map_or(UNASSIGNED_SLOT, |slot| slot as u8);
+        (local_index, local_index, true)
+    }
+
+    fn link_controller(
+        &mut self,
+        pos: usize,
+        attributes: Option<AttributesBuilder>,
+        drained: &mut Sc26Drained,
+    ) {
+        let Some(current) = self.controllers.get(pos) else {
+            return;
+        };
+        if current.linked {
+            if let Some(attrs) = attributes
+                && attrs.build().valid_mask != 0
+            {
+                self.controllers[pos].attributes = attrs;
+            }
+            return;
+        }
+        let (index, sent_as, refused) = self.allocate_slot_for(Some(pos));
+        let c = &mut self.controllers[pos];
+        c.linked = true;
+        c.index = index;
+        c.sent_as = sent_as;
+        c.refused = refused;
+        c.announced = false;
+        c.needs_probe = false;
+        if let Some(attrs) = attributes
+            && attrs.build().valid_mask != 0
+        {
+            c.attributes = attrs;
+        }
+        c.trackpads = TrackpadTracker::default();
+        c.last_input = InputReport::default();
+        c.last_battery = None;
+        c.accel_rate_hz = 0;
+        c.gyro_rate_hz = 0;
+        c.last_accel_at = None;
+        c.last_gyro_at = None;
+        c.imu_enabled = false;
+        c.prev_local_buttons = 0;
+        c.prev_local_axes = [0; 4];
+        c.chord = Sc26ChordState::default();
+        drained.linked_any = true;
+    }
+
+    fn unlink_controller(&mut self, pos: usize, drained: &mut Sc26Drained) {
+        let Some(c) = self.controllers.get_mut(pos) else {
+            return;
+        };
+        if !c.linked {
+            return;
+        }
+        if usize::from(c.index) < MAX_PADS {
+            drained
+                .local_events
+                .push(synth_removed_event(sc26_joystick_id(c.index)));
+        }
+        if !c.refused && c.announced {
+            drained
+                .cancelled_touches
+                .extend(c.take_cancelled_contacts());
+            drained.removed_slots.push(c.sent_as);
+        }
+        c.linked = false;
+        c.index = UNASSIGNED_SLOT;
+        c.sent_as = UNASSIGNED_SLOT;
+        c.refused = false;
+        c.announced = false;
+        c.needs_probe = false;
+        c.attributes = AttributesBuilder::for_pid(0, c.info.pid).unwrap_or_default();
+        c.trackpads = TrackpadTracker::default();
+        c.last_input = InputReport::default();
+        c.last_battery = None;
+        c.accel_rate_hz = 0;
+        c.gyro_rate_hz = 0;
+        c.last_accel_at = None;
+        c.last_gyro_at = None;
+        c.imu_enabled = false;
+        c.prev_local_buttons = 0;
+        c.prev_local_axes = [0; 4];
+        c.chord = Sc26ChordState::default();
+    }
+
+    fn drain_sync_controller(
+        &mut self,
+        idx: usize,
+        motion: bool,
+        now: Instant,
+        drained: &mut Sc26Drained,
+    ) -> SyncDrainOutcome {
+        let (is_ble, is_puck, pid) = {
+            let c = &self.controllers[idx];
+            (c.is_ble(), c.is_puck(), c.info.pid)
+        };
+        if is_ble
+            && now.saturating_duration_since(self.controllers[idx].last_keepalive_at)
+                >= BLE_KEEPALIVE_INTERVAL
+        {
+            self.controllers[idx].last_keepalive_at = now;
+            let imu_enabled = self.controllers[idx].imu_enabled;
+            if let Some(device) = self.controllers[idx].device.as_deref_mut() {
+                let _ =
+                    device.send_feature_report(&sc26_hid::build_clear_digital_mappings_request());
+                let _ = device
+                    .send_feature_report(&sc26_hid::build_link_settings_request(true, imu_enabled));
+            }
+        }
+        let mut buf = [0u8; FEATURE_REPORT_SIZE];
+        for _ in 0..MAX_REPORTS_PER_TICK {
+            let len = {
+                let Some(device) = self.controllers[idx].device.as_deref_mut() else {
+                    return SyncDrainOutcome::Alive;
+                };
+                match device.read_timeout(&mut buf, 0) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(_) => return SyncDrainOutcome::Removed,
+                }
+            };
+            let report = &buf[..len];
+            match sc26_hid::decode_wireless_event(report) {
+                Some(WirelessEvent::Disconnected) => {
+                    if is_puck {
+                        self.unlink_controller(idx, drained);
+                        continue;
+                    }
+                    return SyncDrainOutcome::Removed;
+                }
+                Some(WirelessEvent::Connected) => {
+                    if is_puck && !self.controllers[idx].linked {
+                        let attrs = self.controllers[idx]
+                            .device
+                            .as_deref_mut()
+                            .map(|dev| init_and_probe(dev, pid));
+                        self.link_controller(idx, attrs, drained);
+                    }
+                    continue;
+                }
+                None => {}
+            }
+            if let Some(decoded) = sc26_hid::decode_input_report(report) {
+                if is_puck && !self.controllers[idx].linked {
+                    let attrs = self.controllers[idx]
+                        .device
+                        .as_deref_mut()
+                        .map(|dev| init_and_probe(dev, pid));
+                    self.link_controller(idx, attrs, drained);
+                }
+                self.controllers[idx].apply_input_report(
+                    decoded,
+                    motion,
+                    now,
+                    &mut drained.events,
+                    &mut drained.local_events,
+                );
+            } else if self.controllers[idx].linked
+                && len >= BATTERY_REPORT_SIZE
+                && report[0] == BATTERY_REPORT_ID
+                && let Some(battery) = sc26_hid::decode_battery_report(report)
+            {
+                self.controllers[idx].apply_battery_report(battery, &mut drained.events);
+            }
+        }
+        SyncDrainOutcome::Alive
     }
 
     /// Scans for newly attached `28de:1302` / `28de:1304` HID interfaces, skipping any claimed by
@@ -1832,6 +2162,7 @@ impl Sc26Manager {
         limit: u8,
         force: bool,
     ) -> (Vec<u8>, Vec<u8>, Vec<(u8, sc26_hid::TrackpadEvent)>) {
+        self.update_slot_context(sdl_used_indices, one_player, limit);
         let now = Instant::now();
         if !force
             && self
@@ -1854,8 +2185,10 @@ impl Sc26Manager {
         while i < self.controllers.len() {
             if !present_paths.contains(&self.controllers[i].info.path.as_str()) {
                 let mut gone = self.controllers.remove(i);
-                removed_indices.push(gone.index);
-                if !gone.refused && gone.announced {
+                if gone.linked && usize::from(gone.index) < MAX_PADS {
+                    removed_indices.push(gone.index);
+                }
+                if gone.linked && !gone.refused && gone.announced {
                     cancelled_touches.extend(gone.take_cancelled_contacts());
                     removed_slots.push(gone.sent_as);
                 }
@@ -1902,22 +2235,40 @@ impl Sc26Manager {
                     continue;
                 }
             }
-            let Some(index) = (0..MAX_PADS as u8).find(|slot| {
-                !sdl_used_indices.contains(slot)
-                    && !self.controllers.iter().any(|c| c.index == *slot)
-            }) else {
-                continue;
+            let is_puck = sc26_hid::is_sc26_puck(info.vid, info.pid);
+            let (index, sent_as, refused) = if is_puck {
+                (UNASSIGNED_SLOT, UNASSIGNED_SLOT, false)
+            } else {
+                let Some(index) = (0..MAX_PADS as u8).find(|slot| {
+                    !sdl_used_indices.contains(slot)
+                        && !self
+                            .controllers
+                            .iter()
+                            .any(|c| c.linked && c.index == *slot)
+                }) else {
+                    continue;
+                };
+                (
+                    index,
+                    if one_player { 0 } else { index },
+                    !one_player && index >= limit,
+                )
             };
             let Ok(mut device) = backend.open(&info.path) else {
                 continue;
             };
-            let attributes = init_and_probe(device.as_mut(), info.pid);
-            let mut controller = Sc26Controller {
+            let attributes = if is_puck {
+                AttributesBuilder::for_pid(0, info.pid).unwrap_or_default()
+            } else {
+                init_and_probe(device.as_mut(), info.pid)
+            };
+            let controller = Sc26Controller {
                 info,
                 device: Some(device),
                 index,
-                sent_as: if one_player { 0 } else { index },
-                refused: !one_player && index >= limit,
+                sent_as,
+                linked: !is_puck,
+                refused,
                 announced: false,
                 needs_probe: false,
                 seen_generation: generation,
@@ -1935,11 +2286,20 @@ impl Sc26Manager {
                 prev_local_axes: [0; 4],
                 chord: Sc26ChordState::default(),
             };
-            let mut discarded = Vec::new();
-            let mut discarded_local = Vec::new();
-            let _ = controller.drain_hid(false, now, &mut discarded, &mut discarded_local);
-            controller.chord.prev_live_buttons = controller.prev_local_buttons;
+            let pos = self.controllers.len();
             self.controllers.push(controller);
+            let mut discarded = Sc26Drained::default();
+            match self.drain_sync_controller(pos, false, now, &mut discarded) {
+                SyncDrainOutcome::Alive => {
+                    let c = &mut self.controllers[pos];
+                    if c.linked {
+                        c.chord.prev_live_buttons = c.prev_local_buttons;
+                    }
+                }
+                SyncDrainOutcome::Removed => {
+                    self.controllers.remove(pos);
+                }
+            }
         }
         (removed_slots, removed_indices, cancelled_touches)
     }
@@ -1952,6 +2312,7 @@ impl Sc26Manager {
         limit: u8,
         force: bool,
     ) -> (Vec<u8>, Vec<u8>, Vec<(u8, sc26_hid::TrackpadEvent)>) {
+        self.update_slot_context(sdl_used_indices, one_player, limit);
         let mut cmds_to_send: Vec<WorkerCmd> = Vec::new();
         let events_to_process: Vec<WorkerEvent> = {
             let Sc26Driver::Async {
@@ -2014,6 +2375,7 @@ impl Sc26Manager {
                     info,
                     attributes,
                     seen_generation,
+                    linked,
                     initial_input,
                     initial_battery,
                 } => {
@@ -2025,6 +2387,7 @@ impl Sc26Manager {
                             info,
                             attributes,
                             seen_generation,
+                            linked,
                             initial_input,
                             initial_battery,
                         });
@@ -2065,26 +2428,39 @@ impl Sc26Manager {
                             continue;
                         }
                     }
-                    let Some(index) = (0..MAX_PADS as u8).find(|slot| {
-                        !sdl_used_indices.contains(slot)
-                            && !self.controllers.iter().any(|c| c.index == *slot)
-                    }) else {
-                        cmds_to_send.push(WorkerCmd::ClosePath(info.path));
-                        continue;
+                    let (index, sent_as, refused) = if linked {
+                        let Some(index) = (0..MAX_PADS as u8).find(|slot| {
+                            !sdl_used_indices.contains(slot)
+                                && !self
+                                    .controllers
+                                    .iter()
+                                    .any(|c| c.linked && c.index == *slot)
+                        }) else {
+                            cmds_to_send.push(WorkerCmd::ClosePath(info.path));
+                            continue;
+                        };
+                        (
+                            index,
+                            if one_player { 0 } else { index },
+                            !one_player && index >= limit,
+                        )
+                    } else {
+                        (UNASSIGNED_SLOT, UNASSIGNED_SLOT, false)
                     };
                     let mut controller = Sc26Controller {
                         info,
                         device: None,
                         index,
-                        sent_as: if one_player { 0 } else { index },
-                        refused: !one_player && index >= limit,
+                        sent_as,
+                        linked,
+                        refused,
                         announced: false,
                         needs_probe: false,
                         seen_generation,
                         attributes,
                         trackpads: TrackpadTracker::default(),
                         last_input: InputReport::default(),
-                        last_battery: initial_battery,
+                        last_battery: if linked { initial_battery } else { None },
                         accel_rate_hz: 0,
                         gyro_rate_hz: 0,
                         last_accel_at: None,
@@ -2095,7 +2471,7 @@ impl Sc26Manager {
                         prev_local_axes: [0; 4],
                         chord: Sc26ChordState::default(),
                     };
-                    if let Some(decoded) = initial_input {
+                    if linked && let Some(decoded) = initial_input {
                         let mut discarded = Vec::new();
                         let mut discarded_local = Vec::new();
                         controller.apply_input_report(
@@ -2108,6 +2484,14 @@ impl Sc26Manager {
                         controller.chord.prev_live_buttons = controller.prev_local_buttons;
                     }
                     self.controllers.push(controller);
+                }
+                WorkerEvent::Linked {
+                    path, attributes, ..
+                } => {
+                    newly_pending_reports.push_back(WorkerReport::Linked { path, attributes });
+                }
+                WorkerEvent::Unlinked { path, .. } => {
+                    newly_pending_reports.push_back(WorkerReport::Unlinked { path });
                 }
                 WorkerEvent::Probed {
                     path, attributes, ..
@@ -2122,8 +2506,10 @@ impl Sc26Manager {
                 WorkerEvent::Paused { path, identity, .. } => {
                     if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path) {
                         let mut gone = self.controllers.remove(pos);
-                        removed_indices.push(gone.index);
-                        if !gone.refused && gone.announced {
+                        if gone.linked && usize::from(gone.index) < MAX_PADS {
+                            removed_indices.push(gone.index);
+                        }
+                        if gone.linked && !gone.refused && gone.announced {
                             cancelled_touches.extend(gone.take_cancelled_contacts());
                             removed_slots.push(gone.sent_as);
                         }
@@ -2150,8 +2536,10 @@ impl Sc26Manager {
                         self.controllers.iter().position(|c| c.info.path == path)
                     {
                         let mut gone = self.controllers.remove(pos);
-                        removed_indices.push(gone.index);
-                        if !gone.refused && gone.announced {
+                        if gone.linked && usize::from(gone.index) < MAX_PADS {
+                            removed_indices.push(gone.index);
+                        }
+                        if gone.linked && !gone.refused && gone.announced {
                             cancelled_touches.extend(gone.take_cancelled_contacts());
                             removed_slots.push(gone.sent_as);
                         }
@@ -2191,9 +2579,45 @@ impl Sc26Manager {
 
     /// Reassigns slots alongside SDL pads when `OnePlayer` or the host controller limit changes.
     pub fn assign_slots(&mut self, sdl_taken: &[bool; MAX_PADS], one_player: bool, limit: u8) {
-        let limit = usize::from(limit);
+        self.sdl_taken = *sdl_taken;
+        self.one_player = one_player;
+        self.limit = limit.clamp(1, MAX_PADS as u8);
+
+        for c in &mut self.controllers {
+            if !c.linked {
+                c.index = UNASSIGNED_SLOT;
+                c.sent_as = UNASSIGNED_SLOT;
+                c.refused = false;
+                c.announced = false;
+            }
+        }
+
+        let limit = usize::from(self.limit).min(MAX_PADS);
         if one_player {
+            let mut taken = *sdl_taken;
+            for c in &self.controllers {
+                if !c.linked {
+                    continue;
+                }
+                let idx = usize::from(c.index);
+                if idx < MAX_PADS && !taken[idx] {
+                    taken[idx] = true;
+                }
+            }
             for c in &mut self.controllers {
+                if !c.linked {
+                    continue;
+                }
+                let idx = usize::from(c.index);
+                if idx >= MAX_PADS || sdl_taken[idx] {
+                    c.index = (0..MAX_PADS)
+                        .find(|&slot| !taken[slot])
+                        .map(|slot| {
+                            taken[slot] = true;
+                            slot as u8
+                        })
+                        .unwrap_or(UNASSIGNED_SLOT);
+                }
                 c.sent_as = 0;
                 c.refused = false;
             }
@@ -2201,19 +2625,38 @@ impl Sc26Manager {
         }
         let mut taken = *sdl_taken;
         for c in &self.controllers {
+            if !c.linked {
+                continue;
+            }
             let idx = usize::from(c.index);
-            if idx < limit && !sdl_taken[idx] {
+            if idx < MAX_PADS && !sdl_taken[idx] {
                 taken[idx] = true;
             }
         }
         for c in &mut self.controllers {
+            if !c.linked {
+                continue;
+            }
             let idx = usize::from(c.index);
             if idx >= limit || sdl_taken[idx] {
                 let Some(slot) = (0..limit).find(|&slot| !taken[slot]) else {
                     c.refused = true;
                     c.announced = false;
+                    if idx >= MAX_PADS || sdl_taken[idx] {
+                        c.index = (limit..MAX_PADS)
+                            .find(|&slot| !taken[slot])
+                            .map(|slot| {
+                                taken[slot] = true;
+                                slot as u8
+                            })
+                            .unwrap_or(UNASSIGNED_SLOT);
+                    }
+                    c.sent_as = c.index;
                     continue;
                 };
+                if idx < MAX_PADS && !sdl_taken[idx] {
+                    taken[idx] = false;
+                }
                 c.index = slot as u8;
                 c.announced = false;
                 taken[slot] = true;
@@ -2226,12 +2669,15 @@ impl Sc26Manager {
     pub fn active_mask(&self) -> u16 {
         self.controllers
             .iter()
-            .filter(|c| !c.refused)
+            .filter(|c| c.linked && !c.refused && usize::from(c.sent_as) < MAX_PADS)
             .fold(0, |m, c| m | (1 << c.sent_as))
     }
 
     pub fn launch_mask(&self) -> u32 {
-        self.controllers.iter().fold(0, |m, c| m | (1 << c.index))
+        self.controllers
+            .iter()
+            .filter(|c| c.linked && usize::from(c.index) < MAX_PADS)
+            .fold(0, |m, c| m | (1 << c.index))
     }
 
     pub fn launch_controllers(
@@ -2249,6 +2695,7 @@ impl Sc26Manager {
         );
         self.controllers
             .iter()
+            .filter(|c| c.linked && usize::from(c.index) < MAX_PADS)
             .filter_map(|c| {
                 let sent = players.sent_index(c.index)?;
                 if *listed & (1 << sent) != 0 {
@@ -2263,15 +2710,20 @@ impl Sc26Manager {
     }
 
     pub fn has_refused(&self) -> bool {
-        self.controllers.iter().any(|c| c.refused)
+        self.controllers.iter().any(|c| c.linked && c.refused)
     }
 
     pub fn refused_count(&self) -> usize {
-        self.controllers.iter().filter(|c| c.refused).count()
+        self.controllers
+            .iter()
+            .filter(|c| c.linked && c.refused)
+            .count()
     }
 
     pub fn has_unannounced(&self) -> bool {
-        self.controllers.iter().any(|c| !c.refused && !c.announced)
+        self.controllers
+            .iter()
+            .any(|c| c.linked && !c.refused && !c.announced)
     }
 
     /// Runs hardware feature probes for any controller that needs one (e.g. after reconnect
@@ -2284,7 +2736,7 @@ impl Sc26Manager {
 
     pub fn announce_all(&mut self, active_mask: u16, motion: bool, queue: &mut InputQueue) {
         for c in &mut self.controllers {
-            if !c.refused {
+            if c.linked && !c.refused {
                 c.announce(active_mask, motion, queue);
             }
         }
@@ -2292,7 +2744,7 @@ impl Sc26Manager {
 
     pub fn announce_new(&mut self, active_mask: u16, motion: bool, queue: &mut InputQueue) {
         for c in &mut self.controllers {
-            if !c.announced && !c.refused {
+            if c.linked && !c.announced && !c.refused {
                 c.announce(active_mask, motion, queue);
             }
         }
@@ -2317,10 +2769,20 @@ impl Sc26Manager {
             }
             while let Some(front) = staged_events.front() {
                 match front {
-                    WorkerEvent::Input { .. }
+                    WorkerEvent::Linked { .. }
+                    | WorkerEvent::Unlinked { .. }
+                    | WorkerEvent::Input { .. }
                     | WorkerEvent::Battery { .. }
                     | WorkerEvent::Disconnected { .. } => {
                         match staged_events.pop_front().unwrap() {
+                            WorkerEvent::Linked {
+                                path, attributes, ..
+                            } => {
+                                pending_reports.push_back(WorkerReport::Linked { path, attributes })
+                            }
+                            WorkerEvent::Unlinked { path, .. } => {
+                                pending_reports.push_back(WorkerReport::Unlinked { path });
+                            }
                             WorkerEvent::Input {
                                 path, decoded, at, ..
                             } => {
@@ -2342,9 +2804,25 @@ impl Sc26Manager {
             let mut drained = Sc26Drained::default();
             for report in reports {
                 match report {
+                    WorkerReport::Linked { path, attributes } => {
+                        if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path)
+                        {
+                            self.link_controller(pos, Some(attributes), &mut drained);
+                        }
+                    }
+                    WorkerReport::Unlinked { path } => {
+                        if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path)
+                        {
+                            self.unlink_controller(pos, &mut drained);
+                        }
+                    }
                     WorkerReport::Input { path, decoded, at } => {
-                        if let Some(c) = self.controllers.iter_mut().find(|c| c.info.path == path) {
-                            c.apply_input_report(
+                        if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path)
+                        {
+                            if self.controllers[pos].is_puck() && !self.controllers[pos].linked {
+                                self.link_controller(pos, None, &mut drained);
+                            }
+                            self.controllers[pos].apply_input_report(
                                 decoded,
                                 motion,
                                 at,
@@ -2362,10 +2840,12 @@ impl Sc26Manager {
                         if let Some(pos) = self.controllers.iter().position(|c| c.info.path == path)
                         {
                             let mut gone = self.controllers.remove(pos);
-                            drained
-                                .local_events
-                                .push(synth_removed_event(sc26_joystick_id(gone.index)));
-                            if !gone.refused && gone.announced {
+                            if gone.linked && usize::from(gone.index) < MAX_PADS {
+                                drained
+                                    .local_events
+                                    .push(synth_removed_event(sc26_joystick_id(gone.index)));
+                            }
+                            if gone.linked && !gone.refused && gone.announced {
                                 drained
                                     .cancelled_touches
                                     .extend(gone.take_cancelled_contacts());
@@ -2381,25 +2861,22 @@ impl Sc26Manager {
         let mut drained = Sc26Drained::default();
         let mut i = 0;
         while i < self.controllers.len() {
-            let alive = self.controllers[i].drain_hid(
-                motion,
-                now,
-                &mut drained.events,
-                &mut drained.local_events,
-            );
-            if !alive {
-                let mut gone = self.controllers.remove(i);
-                drained
-                    .local_events
-                    .push(synth_removed_event(sc26_joystick_id(gone.index)));
-                if !gone.refused && gone.announced {
-                    drained
-                        .cancelled_touches
-                        .extend(gone.take_cancelled_contacts());
-                    drained.removed_slots.push(gone.sent_as);
+            match self.drain_sync_controller(i, motion, now, &mut drained) {
+                SyncDrainOutcome::Alive => i += 1,
+                SyncDrainOutcome::Removed => {
+                    let mut gone = self.controllers.remove(i);
+                    if gone.linked && usize::from(gone.index) < MAX_PADS {
+                        drained
+                            .local_events
+                            .push(synth_removed_event(sc26_joystick_id(gone.index)));
+                    }
+                    if gone.linked && !gone.refused && gone.announced {
+                        drained
+                            .cancelled_touches
+                            .extend(gone.take_cancelled_contacts());
+                        drained.removed_slots.push(gone.sent_as);
+                    }
                 }
-            } else {
-                i += 1;
             }
         }
         drained
@@ -2523,7 +3000,7 @@ impl Sc26Manager {
             Sc26Driver::Sync(_) => None,
         };
         for c in &mut self.controllers {
-            if c.refused || u16::from(c.sent_as) != haptic.controller {
+            if !c.linked || c.refused || u16::from(c.sent_as) != haptic.controller {
                 continue;
             }
             if let Some(device) = c.device.as_deref_mut() {
@@ -2558,7 +3035,7 @@ impl Sc26Manager {
             Sc26Driver::Sync(_) => None,
         };
         for c in &mut self.controllers {
-            if c.refused || u16::from(c.sent_as) != settings.controller {
+            if !c.linked || c.refused || u16::from(c.sent_as) != settings.controller {
                 continue;
             }
             let is_ble = c.is_ble();
@@ -2614,7 +3091,7 @@ impl Sc26Manager {
             Sc26Driver::Sync(_) => None,
         };
         for c in &mut self.controllers {
-            if u16::from(c.sent_as) != index {
+            if !c.linked || u16::from(c.sent_as) != index {
                 continue;
             }
             match kind {
@@ -2648,7 +3125,7 @@ impl Sc26Manager {
             c.chord.back_waiting = false;
             c.chord.guide = Guide::Up;
             c.chord.prev_live_buttons = c.prev_local_buttons;
-            if !c.refused && c.announced {
+            if c.linked && !c.refused && c.announced {
                 c.cancel_contacts(queue);
                 let _ = queue.send_controller(
                     u16::from(c.sent_as),
@@ -2666,26 +3143,28 @@ impl Sc26Manager {
     pub(crate) fn has_synthetic_id(&self, id: SDL_JoystickID) -> bool {
         self.controllers
             .iter()
-            .any(|c| sc26_joystick_id(c.index) == id)
+            .any(|c| c.linked && usize::from(c.index) < MAX_PADS && sc26_joystick_id(c.index) == id)
     }
 
     pub(crate) fn find_by_synthetic_id(&self, id: SDL_JoystickID) -> Option<&Sc26Controller> {
-        self.controllers
-            .iter()
-            .find(|c| sc26_joystick_id(c.index) == id)
+        self.controllers.iter().find(|c| {
+            c.linked && usize::from(c.index) < MAX_PADS && sc26_joystick_id(c.index) == id
+        })
     }
 
     pub(crate) fn find_by_synthetic_id_mut(
         &mut self,
         id: SDL_JoystickID,
     ) -> Option<&mut Sc26Controller> {
-        self.controllers
-            .iter_mut()
-            .find(|c| sc26_joystick_id(c.index) == id)
+        self.controllers.iter_mut().find(|c| {
+            c.linked && usize::from(c.index) < MAX_PADS && sc26_joystick_id(c.index) == id
+        })
     }
 
     pub(crate) fn find_by_index_mut(&mut self, index: u8) -> Option<&mut Sc26Controller> {
-        self.controllers.iter_mut().find(|c| c.index == index)
+        self.controllers
+            .iter_mut()
+            .find(|c| c.linked && c.index == index)
     }
 
     pub(crate) fn controllers(&self) -> &[Sc26Controller] {
@@ -2754,7 +3233,7 @@ impl Sc26Manager {
     pub fn reset(&mut self) {
         for c in &mut self.controllers {
             c.announced = false;
-            c.needs_probe = true;
+            c.needs_probe = c.linked;
             c.accel_rate_hz = 0;
             c.gyro_rate_hz = 0;
             c.last_accel_at = None;
@@ -2817,7 +3296,7 @@ impl Sc26Manager {
             if let Some(pos) = self.controllers.iter().position(|c| c.info.path == *path) {
                 let mut gone = self.controllers.remove(pos);
                 let identity = gone.pad_identity();
-                if !gone.refused && gone.announced {
+                if gone.linked && !gone.refused && gone.announced {
                     cancelled_touches.extend(gone.take_cancelled_contacts());
                     removed.push(gone.sent_as);
                 }
@@ -2909,6 +3388,7 @@ impl Sc26Manager {
     pub fn pad_entries(&self) -> Vec<PadEntry> {
         self.controllers
             .iter()
+            .filter(|c| c.linked && usize::from(c.index) < MAX_PADS)
             .map(|c| {
                 let raw = c.preview_raw();
                 PadEntry {
@@ -3210,8 +3690,11 @@ mod tests {
 
     #[test]
     fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
+        use nightjar_policy::sc26_hid::{WIRELESS_EVENT_CONNECT, WIRELESS_EVENT_REPORT_ID};
+
         let state = Arc::new(Mutex::new(MockState {
             devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-3")],
+            in_reports: VecDeque::from([vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_CONNECT]]),
             fw_build_time: 0x6A4D_85E3,
             unit_serial: "PUCK99",
             ..Default::default()
@@ -3221,6 +3704,7 @@ mod tests {
         let mut q = sunshine_queue();
 
         mgr.scan(&registry, &[], false, 16, true);
+        assert_eq!(mgr.count(), 1);
         mgr.announce_all(mgr.active_mask(), true, &mut q);
         let init_pkts = drain(&mut q);
         let attrs = SteamAttributes::decode(&init_pkts[1]).expect("puck attributes");
@@ -4151,5 +4635,289 @@ mod tests {
         mgr.assign_slots(&sdl_taken, false, 2);
         assert_eq!(mgr.refused_count(), 3);
         assert_eq!(mgr.active_mask(), 0);
+    }
+
+    #[test]
+    fn assign_slots_gives_distinct_local_indices_to_multiple_over_limit_refused_pads() {
+        use nightjar_policy::sc26_hid::{WIRELESS_EVENT_CONNECT, WIRELESS_EVENT_REPORT_ID};
+
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![
+                HidDeviceInfo {
+                    path: "/dev/hidraw-puck-0".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_PUCK_PRODUCT_ID,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: 2,
+                    busid: Some("1-20".into()),
+                },
+                HidDeviceInfo {
+                    path: "/dev/hidraw-puck-1".into(),
+                    vid: VALVE_VENDOR_ID,
+                    pid: SC26_PUCK_PRODUCT_ID,
+                    usage_page: HID_VENDOR_USAGE_PAGE,
+                    interface_number: 2,
+                    busid: Some("1-21".into()),
+                },
+            ],
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let _ = mgr.scan(&registry, &[], false, 1, false);
+        assert_eq!(mgr.open_count(), 2);
+        assert_eq!(mgr.count(), 0);
+
+        // SDL already owns slot 0 and host limit is 1, so any linking SC26 is over-limit (refused).
+        let mut sdl_taken = [false; MAX_PADS];
+        sdl_taken[0] = true;
+        mgr.assign_slots(&sdl_taken, false, 1);
+
+        // Link puck #0 first while over-limit -> gets synthetic local index 1.
+        mgr.controllers[0].linked = true;
+        mgr.assign_slots(&sdl_taken, false, 1);
+        assert!(mgr.controllers[0].refused);
+        assert_eq!(mgr.controllers[0].index, 1);
+
+        // Link puck #1 while over-limit -> must get a distinct synthetic local index (2), not collide on 1.
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_CONNECT]);
+        mgr.controllers[1].linked = true;
+        mgr.assign_slots(&sdl_taken, false, 1);
+
+        assert!(mgr.controllers[0].refused);
+        assert!(mgr.controllers[1].refused);
+        assert_eq!(mgr.refused_count(), 2);
+        assert_eq!(mgr.active_mask(), 0);
+        assert_ne!(
+            mgr.controllers[0].index, mgr.controllers[1].index,
+            "multiple over-limit refused SC26 pads must never collide on synthetic local indices"
+        );
+        assert_eq!(mgr.controllers[0].index, 1);
+        assert_eq!(mgr.controllers[1].index, 2);
+
+        // When SDL releases slot 0, the first refused pad promotes into slot 0 and the second keeps a distinct refused index.
+        sdl_taken[0] = false;
+        mgr.assign_slots(&sdl_taken, false, 1);
+        assert!(!mgr.controllers[0].refused);
+        assert_eq!(mgr.controllers[0].index, 0);
+        assert!(mgr.controllers[1].refused);
+        assert_eq!(mgr.controllers[1].index, 2);
+        assert_eq!(mgr.active_mask(), 1 << 0);
+    }
+
+    #[test]
+    fn idle_puck_stays_open_without_slot_until_controller_links_and_handles_disconnect() {
+        use nightjar_policy::sc26_hid::{
+            INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE, WIRELESS_EVENT_ALT_REPORT_ID,
+            WIRELESS_EVENT_CONNECT, WIRELESS_EVENT_DISCONNECT, WIRELESS_EVENT_REPORT_ID,
+        };
+
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-10")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "PUCK10",
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(state.clone())));
+        let mut q = sunshine_queue();
+
+        // Idle puck alone: handle stays open, no probes sent, zero slots/masks/arrivals.
+        assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
+        assert_eq!(mgr.open_count(), 1);
+        assert_eq!(mgr.count(), 0);
+        assert_eq!(mgr.launch_mask(), 0);
+        assert_eq!(mgr.active_mask(), 0);
+        assert!(mgr.used_indices().next().is_none());
+        assert!(mgr.pad_entries().is_empty());
+        assert!(!mgr.has_unannounced());
+        assert!(
+            state.lock().unwrap().sent_features.is_empty(),
+            "idle puck must not send lizard-disable or attribute probes before a controller links"
+        );
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        assert!(
+            drain(&mut q).is_empty(),
+            "idle puck must announce 0 controllers"
+        );
+
+        // Stray battery report or disconnect event while idle must keep puck idle and silent.
+        let mut batt = vec![0u8; BATTERY_REPORT_SIZE];
+        batt[0] = BATTERY_REPORT_ID;
+        batt[1] = CHARGE_CHARGING;
+        batt[2] = 50;
+        {
+            let mut st = state.lock().unwrap();
+            st.in_reports.push_back(batt);
+            st.in_reports
+                .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]);
+        }
+        let idle_drained = mgr.drain_reports(true);
+        assert!(idle_drained.is_empty());
+        assert!(!idle_drained.linked_any);
+        assert_eq!(mgr.count(), 0);
+        assert_eq!(mgr.open_count(), 1);
+        assert_eq!(state.lock().unwrap().close_count, 0);
+
+        // Real gamepad already owns slot 0 (`sdl_taken[0] == true`): controller links on the open
+        // puck via wireless 0x45 input report -> takes next free slot (slot 1) and probes/announces.
+        let mut sdl_taken = [false; MAX_PADS];
+        sdl_taken[0] = true;
+        mgr.assign_slots(&sdl_taken, false, 16);
+        assert_eq!(mgr.active_mask(), 0);
+
+        let mut r45 = vec![0u8; INPUT_REPORT_WIRELESS_SIZE];
+        r45[0] = INPUT_REPORT_WIRELESS_ID;
+        r45[2..6].copy_from_slice(&sc26_btn::A.to_le_bytes());
+        state.lock().unwrap().in_reports.push_back(r45.clone());
+        let linked_drained = mgr.drain_reports(true);
+        assert!(linked_drained.linked_any);
+        assert_eq!(mgr.count(), 1);
+        assert_eq!(mgr.used_indices().collect::<Vec<_>>(), vec![1]);
+        assert_eq!(mgr.active_mask(), 1 << 1);
+        assert_eq!(mgr.launch_mask(), 1 << 1);
+        assert!(mgr.has_unannounced());
+
+        mgr.announce_new(0x3, true, &mut q);
+        let announced = drain(&mut q);
+        let id = ControllerIdentity::decode(&announced[0]).expect("puck identity");
+        assert_eq!(
+            (id.controller, id.vendor, id.product),
+            (1, VALVE_VENDOR_ID, SC26_PUCK_PRODUCT_ID)
+        );
+        let attrs = SteamAttributes::decode(&announced[1]).expect("puck attributes on link");
+        assert_eq!(attrs.controller, 1);
+        assert_eq!(attrs.transport, LI_SCATTR_TRANSPORT_PUCK);
+        assert_eq!(&attrs.unit_serial[..6], b"PUCK10");
+        assert_eq!(pkt_magic(&announced[2]), magic::CONTROLLER_ARRIVAL);
+        assert_eq!(announced[2][8], 1);
+        assert_eq!(announced[2][9], LI_CTYPE_STEAM);
+
+        // Wireless disconnect event (0x46, 1) unlinks the controller and emits removal for slot 1
+        // while keeping the USB puck HID handle open.
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]);
+        let unlinked = mgr.drain_reports(true);
+        assert_eq!(unlinked.removed_slots, vec![1]);
+        assert_eq!(mgr.count(), 0);
+        assert_eq!(mgr.open_count(), 1, "puck HID handle must stay open");
+        assert_eq!(mgr.active_mask(), 0);
+        assert_eq!(mgr.launch_mask(), 0);
+        assert_eq!(state.lock().unwrap().close_count, 0);
+
+        // Controller powers back on (0x79, 2): re-links, gets next free slot, and announces cleanly.
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(vec![WIRELESS_EVENT_ALT_REPORT_ID, WIRELESS_EVENT_CONNECT]);
+        let relinked = mgr.drain_reports(true);
+        assert!(relinked.linked_any);
+        assert_eq!(mgr.count(), 1);
+        assert_eq!(mgr.active_mask(), 1 << 1);
+        assert!(mgr.has_unannounced());
+        mgr.announce_new(0x3, true, &mut q);
+        let reannounced = drain(&mut q);
+        assert!(
+            reannounced
+                .iter()
+                .any(|p| pkt_magic(p) == magic::CONTROLLER_ARRIVAL
+                    && p[8] == 1
+                    && p[9] == LI_CTYPE_STEAM)
+        );
+    }
+
+    #[test]
+    fn worker_idle_puck_links_on_input_and_unlinks_without_closing_handle() {
+        use nightjar_policy::sc26_hid::{
+            INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE, WIRELESS_EVENT_DISCONNECT,
+            WIRELESS_EVENT_REPORT_ID,
+        };
+
+        let state = Arc::new(Mutex::new(MockState {
+            devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-11")],
+            fw_build_time: 0x6A4D_85E3,
+            unit_serial: "PUCK11",
+            ..Default::default()
+        }));
+        let registry = Registry::new();
+        let mut mgr = Sc26Manager::with_worker_backend_intervals(
+            Arc::new(MockBackend(Arc::clone(&state))),
+            Duration::from_millis(15),
+            Duration::from_secs(60),
+        );
+        let mut q = sunshine_queue();
+
+        // Wait for worker to open the idle puck handle.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mgr.open_count() < 1 {
+            assert!(Instant::now() < deadline, "worker did not open idle puck");
+            let _ = mgr.scan(&registry, &[0], false, 16, false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            mgr.count(),
+            0,
+            "idle puck must not count as a linked controller"
+        );
+        assert_eq!(mgr.launch_mask(), 0);
+        assert_eq!(mgr.active_mask(), 0);
+        mgr.announce_all(mgr.active_mask(), true, &mut q);
+        assert!(drain(&mut q).is_empty());
+
+        // Deliver a wireless input report: worker probes off main thread and manager assigns slot 1.
+        let mut r45 = vec![0u8; INPUT_REPORT_WIRELESS_SIZE];
+        r45[0] = INPUT_REPORT_WIRELESS_ID;
+        r45[2..6].copy_from_slice(&sc26_btn::B.to_le_bytes());
+        state.lock().unwrap().in_reports.push_back(r45);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mgr.count() < 1 {
+            assert!(
+                Instant::now() < deadline,
+                "puck did not link on input report"
+            );
+            let _ = mgr.scan(&registry, &[0], false, 16, false);
+            let _ = mgr.drain_reports(true);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(mgr.active_mask(), 1 << 1);
+        mgr.announce_new(0x3, true, &mut q);
+        let pkts = drain(&mut q);
+        let attrs = SteamAttributes::decode(&pkts[1]).expect("worker puck attributes");
+        assert_eq!(attrs.controller, 1);
+        assert_eq!(attrs.transport, LI_SCATTR_TRANSPORT_PUCK);
+
+        // Wireless disconnect unlinks while keeping the worker's HID handle open.
+        state
+            .lock()
+            .unwrap()
+            .in_reports
+            .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]);
+        let mut removed = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while removed.is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "puck did not unlink on 0x46 disconnect"
+            );
+            let _ = mgr.scan(&registry, &[0], false, 16, false);
+            let drained = mgr.drain_reports(true);
+            removed.extend(drained.removed_slots);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(removed, vec![1]);
+        assert_eq!(mgr.count(), 0);
+        assert_eq!(mgr.open_count(), 1);
+        assert_eq!(state.lock().unwrap().close_count, 0);
+
+        mgr.shutdown();
     }
 }

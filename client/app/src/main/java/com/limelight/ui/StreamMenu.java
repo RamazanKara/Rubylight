@@ -40,8 +40,9 @@ public final class StreamMenu {
         USB_DEVICES, CONTROLLER_SETTINGS, GUESTS, FILES, HOST_WEB_UI, HOST_STATUS, UPDATE_HOST,
         RECONNECT, DISCONNECT, CONFIRM_DISCONNECT, QUIT_GAME, END_SESSION, END_HOST_SESSION, CLOSE_GAME,
         NATIVE_PAGE, NATIVE_RESUME, SUSPEND_GAME, RESUME_GAME, SAVE_CLIP, RECORD, SHORTCUTS, CLOSE,
-        OVERLAY_OFF, OVERLAY_COMPACT, OVERLAY_STATISTICS, OVERLAY_DEBUG,
-        OVERLAY_TOP_LEFT, OVERLAY_TOP_RIGHT, OVERLAY_BOTTOM_LEFT, OVERLAY_BOTTOM_RIGHT, OVERLAY_COPY, STREAM_HEALTH, LATENCY_TEST
+        OVERLAY_OFF, OVERLAY_MICRO, OVERLAY_COMPACT, OVERLAY_STATISTICS, OVERLAY_DEBUG,
+        OVERLAY_TOP_LEFT, OVERLAY_TOP_RIGHT, OVERLAY_BOTTOM_LEFT, OVERLAY_BOTTOM_RIGHT,
+        OVERLAY_COPY, STREAM_DIAGNOSTICS, STREAM_HEALTH, LATENCY_TEST, PROBLEM_REPORT
     }
 
     public enum Section {
@@ -58,6 +59,11 @@ public final class StreamMenu {
 
     /** {@code MAIN} is the selected module's own page; the others open one level down from it. */
     public enum Page { MAIN, SHORTCUTS, EDITOR, OVERLAY, NATIVE }
+
+    /** Exposes the Overlay and diagnostics page items for unit tests without expanding package visibility. */
+    public static List<Item> overlayPageItemsForTesting(Options options) {
+        return StreamMenuCatalog.items(StreamMenuCatalog.overlayPage(options));
+    }
 
     /**
      * What the Control Center keeps between two openings in one stream: the module it showed and the card or row the
@@ -78,6 +84,8 @@ public final class StreamMenu {
         public android.graphics.Bitmap cover;
         /** The stream's bitrate for the slider on the first page, in kbps; 0 leaves the slider out. */
         public int bitrateKbps;
+        /** Whether the active stream uses PyroWave (extends the bitrate slider up to 8 Gbps). */
+        public boolean bitratePyroWave;
         /**
          * Sends a bitrate the slider settled on and answers the rate the slider is to show: the one sent, or the one still applied
          * when nothing could be sent. With no way to send it the slider is left out.
@@ -98,6 +106,10 @@ public final class StreamMenu {
         public String overlayMode = PerformanceOverlay.MODE_COMPACT;
         /** The corner the overlay sits in, as stored under {@code performance_overlay_position}. */
         public String overlayPosition = OverlayPlacement.Corner.TOP_LEFT.key;
+        /** The overlay's opacity in percent, for the slider under its modes. */
+        public int overlayOpacity = PerformanceOverlay.OPACITY_DEFAULT;
+        /** Shows and saves an opacity the slider moved to, at once; null leaves the slider out. */
+        public java.util.function.IntConsumer overlayOpacityChange;
         /** False while video plays on an external display and this device is the touchpad. */
         public boolean localOutput = true;
         public boolean mouseConnected, cursorVisible;
@@ -489,7 +501,8 @@ public final class StreamMenu {
         else if (target == Page.MAIN) renderWithoutModel(offered, refused);
         else if (target == Page.SHORTCUTS) failure = shortcutsPage.renderShortcuts();
         else if (target == Page.EDITOR) failure = shortcutsPage.renderEditor();
-        else renderList(target == Page.NATIVE ? nativePage(o) : overlayPage(o));
+        else if (target == Page.OVERLAY) renderOverlay(o);
+        else renderList(nativePage(o));
         if (target == Page.NATIVE) addNativeFacts(o);
         addFooter(offered, model == null ? FALLBACK_FOOTER : model.footer, labels);
         dock.focusFirstAction();
@@ -666,6 +679,27 @@ public final class StreamMenu {
     private void renderList(List<Entry> list) {
         entries = new ArrayList<>(list);
         addRows(list);
+        view.setFirstAction(rows.get(firstFocus(list)));
+    }
+
+    // The overlay's page: its modes, the opacity slider under them while the overlay shows, then the rest.
+    private void renderOverlay(Options o) {
+        List<Entry> list = overlayPage(o);
+        entries = new ArrayList<>(list);
+        List<Entry> modes = new ArrayList<>(), rest = new ArrayList<>();
+        for (Entry entry : list) (entry.section == Section.OVERLAY_STYLE ? modes : rest).add(entry);
+        addRows(modes);
+        if (o.overlayShown && o.overlayOpacityChange != null) {
+            StepSlider slider = OverlayOpacitySlider.inline(dock.getContext(), o.overlayOpacity);
+            TextView shown = view.addSliderCard(activity.getString(R.string.overlay_opacity_section),
+                    OverlayOpacitySlider.text(o.overlayOpacity), slider);
+            slider.setOnPositionChangeListener((bar, position) -> {
+                int percent = OverlayOpacitySlider.percent(position);
+                shown.setText(OverlayOpacitySlider.text(percent));
+                o.overlayOpacityChange.accept(percent);
+            });
+        }
+        addRows(rest);
         view.setFirstAction(rows.get(firstFocus(list)));
     }
 

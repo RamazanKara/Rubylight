@@ -1184,3 +1184,152 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
     secrets: inherit
+
+  pages-repos:
+    # Generates the LG webOS Homebrew Channel repository (webos/repo.json + manifest.json),
+    # the GitHub Pages Flatpak OSTree repository (flatpak/repo/ + nightjar.flatpakref/.flatpakrepo)
+    # for SteamOS Discover / `flatpak update` auto-updates, and the Homebrew Cask definition
+    # (Casks/nightjar.rb) for a self-hosted tap. Runs on dry runs too so packaging scripts stay
+    # verified; only stable, published tag releases push to gh-pages.
+    needs: [preflight, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      PUBLISH_PAGES: ${{ github.ref_type == 'tag' && !inputs.dry_run && !contains(needs.preflight.outputs.version, '-') && needs.release.outputs.published == 'true' }}
+      PAGES_BASE_URL: https://ramazankara.github.io/nightjar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Fetch the webOS package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webos-release
+          path: webos
+      - name: Fetch the Linux desktop packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-linux-*
+          path: linux
+          merge-multiple: true
+      - name: Fetch the macOS desktop packages
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-macos-*
+          path: macos
+          merge-multiple: true
+      - name: Generate the LG webOS Homebrew Channel repository
+        run: |
+          ipk="webos/com.butterpollo.nightjar_${VERSION}_arm.ipk"
+          test -s "$ipk" || { echo "::error::$ipk is missing"; exit 1; }
+          python3 scripts/gen_webos_repo.py \
+            --ipk "$ipk" \
+            --version "$VERSION" \
+            --ipk-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VERSION}/com.butterpollo.nightjar_${VERSION}_arm.ipk" \
+            --icon-url "${PAGES_BASE_URL}/webos/icon.png" \
+            --manifest-url "${PAGES_BASE_URL}/webos/manifest.json" \
+            --out-dir pages-out/webos
+          test -s pages-out/webos/repo.json
+          test -s pages-out/webos/manifest.json
+          test -s pages-out/webos/icon.png
+      - name: Build the Flatpak OSTree repository and .flatpakref
+        env:
+          FLATPAK_GPG_KEY_B64: ${{ secrets.FLATPAK_GPG_KEY_B64 }}
+          FLATPAK_GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends flatpak ostree >/dev/null
+          mkdir -p pages-out/flatpak/repo
+          ostree init --mode=archive-z2 --repo=pages-out/flatpak/repo
+          imported=0
+          for arch in x86_64 aarch64; do
+            bundle="linux/nightjar-desktop-${VERSION}-${arch}.flatpak"
+            if [ -s "$bundle" ]; then
+              flatpak build-import-bundle pages-out/flatpak/repo "$bundle"
+              imported=$((imported + 1))
+            elif [ "$arch" = x86_64 ]; then
+              echo "::error::$bundle is missing"
+              exit 1
+            else
+              echo "::warning::$bundle is missing; Flatpak OSTree repo will omit $arch"
+            fi
+          done
+          test "$imported" -ge 1
+          gpg_args=()
+          meta_gpg_args=()
+          if [ -n "$FLATPAK_GPG_KEY_B64" ] && [ -n "$FLATPAK_GPG_KEY_ID" ]; then
+            gpg_home="$RUNNER_TEMP/flatpak-gpg"
+            mkdir -p -m 700 "$gpg_home"
+            printf '%s' "$FLATPAK_GPG_KEY_B64" | base64 -d | gpg --homedir "$gpg_home" --batch --import
+            gpg --homedir "$gpg_home" --export "$FLATPAK_GPG_KEY_ID" > "$RUNNER_TEMP/flatpak-pub.gpg"
+            gpg_args+=(--gpg-homedir="$gpg_home" --gpg-sign="$FLATPAK_GPG_KEY_ID")
+            meta_gpg_args+=(--gpg-key-file "$RUNNER_TEMP/flatpak-pub.gpg")
+          fi
+          flatpak build-update-repo --title="Nightjar" --default-branch=stable "${gpg_args[@]}" pages-out/flatpak/repo
+          ostree --repo=pages-out/flatpak/repo refs | grep -qx "app/io.github.ramazankara.nightjar/x86_64/stable"
+          python3 scripts/gen_flatpak_repo_meta.py \
+            --repo-url "${PAGES_BASE_URL}/flatpak/repo/" \
+            --out-dir pages-out/flatpak \
+            "${meta_gpg_args[@]}"
+          test -s pages-out/flatpak/nightjar.flatpakref
+          test -s pages-out/flatpak/nightjar.flatpakrepo
+      - name: Generate the Homebrew Cask definition
+        id: homebrew
+        run: |
+          arm_zip="macos/nightjar-desktop-${VERSION}-macos-arm64.zip"
+          intel_zip="macos/nightjar-desktop-${VERSION}-macos-x86_64.zip"
+          if [ -s "$arm_zip" ] && [ -s "$intel_zip" ]; then
+            python3 scripts/gen_homebrew_cask.py \
+              --version "$VERSION" \
+              --arm64-zip "$arm_zip" \
+              --x86_64-zip "$intel_zip" \
+              --out homebrew/Casks/nightjar.rb
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::skipping Homebrew Cask generation because one or both macOS archives are missing"
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload Homebrew Cask artifact
+        if: steps.homebrew.outputs.generated == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: homebrew-cask
+          path: homebrew/Casks/nightjar.rb
+          if-no-files-found: error
+      - name: Publish webOS and Flatpak repositories to GitHub Pages
+        if: ${{ env.PUBLISH_PAGES == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          work="$RUNNER_TEMP/gh-pages-repos"
+          for attempt in 1 2 3; do
+            rm -rf "$work"
+            git fetch --depth=1 origin gh-pages
+            git worktree add --detach "$work" FETCH_HEAD
+            rm -rf "$work/webos" "$work/flatpak"
+            cp -a pages-out/webos "$work/webos"
+            cp -a pages-out/flatpak "$work/flatpak"
+            if [ -n "$(git -C "$work" status --porcelain -- webos flatpak)" ]; then
+              git -C "$work" add -A webos flatpak
+              git -C "$work" commit -m "chore(release): publish webOS and Flatpak repos for v${VERSION}" \
+                -m "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
+              if git -C "$work" push origin HEAD:gh-pages; then
+                git worktree remove --force "$work"
+                exit 0
+              fi
+              git worktree remove --force "$work"
+              if [ "$attempt" = 3 ]; then
+                echo "::error::failed to push webos/ and flatpak/ to gh-pages after 3 attempts"
+                exit 1
+              fi
+            else
+              git worktree remove --force "$work"
+              echo "gh-pages webos/ and flatpak/ are already up to date"
+              exit 0
+            fi
+          done
+      - name: Dry run result
+        if: ${{ env.PUBLISH_PAGES != 'true' }}
+        run: echo "::notice::generated and verified webOS Homebrew Channel repo, Flatpak OSTree repo, and Homebrew Cask for $VERSION; nothing was pushed to gh-pages"

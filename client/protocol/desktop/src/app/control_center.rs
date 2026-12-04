@@ -77,6 +77,7 @@ fn surface(ctx: &egui::Context) -> Surface {
 /// The modules and cards the stream offers now, with `saved` shortcuts of the user's own.
 fn dock_now(s: &Streaming, overlay: &StreamOverlay, pads: &Gamepads, saved: usize) -> nightjar_policy::control_center::Dock {
     let available = stream_menu::Available {
+        keyboard: false,
         mouse: s.controller_mouse_offered(pads).then(|| pads.mouse_active()),
         overlay: s.overlay_visible,
         shortcuts: s.facts.role != nightjar_core::http::AppRole::RemoteMonitor,
@@ -134,7 +135,8 @@ pub(crate) fn show_page(ctx: &egui::Context, s: &Streaming, overlay: &mut Stream
 }
 
 /// One frame of the open Control Center. True when a shortcut was saved or deleted in it.
-pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streaming, overlay: &mut StreamOverlay, pads: &mut Gamepads, shortcuts: &mut shortcuts::Shortcuts, title: &str) -> bool {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, renderer_name: &str, s: &mut Streaming, overlay: &mut StreamOverlay, pads: &mut Gamepads, shortcuts: &mut shortcuts::Shortcuts, title: &str) -> bool {
     if !overlay.center.is_open() {
         overlay.triggers.prime();
     }
@@ -173,6 +175,7 @@ pub(crate) fn show(ctx: &egui::Context, window: *mut SDL_Window, s: &mut Streami
     let mut host = pages::Host {
         ctx,
         window,
+        renderer_name,
         s: &mut *s,
         pads: &mut *pads,
         shortcuts: &mut *shortcuts,

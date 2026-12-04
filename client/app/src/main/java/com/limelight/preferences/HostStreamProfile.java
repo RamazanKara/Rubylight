@@ -16,8 +16,9 @@ import java.util.Map;
  */
 public final class HostStreamProfile {
     private static final String PREFERENCES = "HostStreamProfiles";
-    // Rubylight accepts up to 2 Gbps at stream setup; PyroWave's clean 4K60 needs about 1.6 Gbps.
+    // Conventional codecs stay <= 2 Gbps; PyroWave profiles may store up to 8 Gbps.
     static final int MAX_BITRATE_KBPS = StreamConfiguration.MAX_BITRATE_KBPS;
+    static final int PYROWAVE_MAX_BITRATE_KBPS = StreamConfiguration.PYROWAVE_MAX_BITRATE_KBPS;
     static final String FORMAT = "v2";
     private static final String NATIVE = "native";
 
@@ -64,7 +65,7 @@ public final class HostStreamProfile {
         this.width = requireRange(width, 64, 16384);
         this.height = requireRange(height, 64, 16384);
         this.refreshRateX100 = requireRange(refreshRateX100, 100, 100000);
-        this.bitrate = requireRange(bitrate, 500, MAX_BITRATE_KBPS);
+        this.bitrate = requireRange(bitrate, 500, PYROWAVE_MAX_BITRATE_KBPS);
         this.renderScale = requireRange(renderScale, 50, 200);
         this.codec = codec;
         this.virtualDisplay = virtualDisplay;
@@ -96,7 +97,7 @@ public final class HostStreamProfile {
     static int parseBitrateMbps(String text) {
         try {
             return requireRange(new BigDecimal(text.trim().replace(',', '.'))
-                    .movePointRight(3).intValueExact(), 500, MAX_BITRATE_KBPS);
+                    .movePointRight(3).intValueExact(), 500, PYROWAVE_MAX_BITRATE_KBPS);
         } catch (ArithmeticException e) {
             throw new IllegalArgumentException("Bitrate needs at most three decimal places", e);
         }
@@ -337,7 +338,7 @@ public final class HostStreamProfile {
                 profile.refreshRateX100 = requireRange(Integer.parseInt(field), 100, 100000);
                 break;
             case "bitrate":
-                profile.bitrate = requireRange(Integer.parseInt(field), 500, MAX_BITRATE_KBPS);
+                profile.bitrate = requireRange(Integer.parseInt(field), 500, PYROWAVE_MAX_BITRATE_KBPS);
                 break;
             case "scale":
                 profile.renderScale = requireRange(Integer.parseInt(field), 50, 200);

@@ -158,7 +158,7 @@ fn bitrate_ceiling_kbps(config: &Config) -> u64 {
         _ => NO_BITRATE_CEILING_KBPS,
     }
 }
-const NO_BITRATE_CEILING_KBPS: u64 = i32::MAX as u64 / 1000;
+const NO_BITRATE_CEILING_KBPS: u64 = i32::MAX as u64;
 /// Breakdown of how a launch bitrate became the encoder target and link-rate ceiling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BitrateBudget {
@@ -211,7 +211,8 @@ fn share_breakdown(stream: &Negotiated, ceiling: u64) -> BitrateBudget {
             budget -= overhead_reserved;
         }
     }
-    let encoder_kbps = budget.clamp(1, 2_000_000) as u32;
+    let codec_cap = u64::from(codec_runtime_cap_kbps(stream.codec));
+    let encoder_kbps = budget.clamp(1, codec_cap) as u32;
     let host_max_bitrate_kbps = if ceiling < NO_BITRATE_CEILING_KBPS {
         ceiling.min(u64::from(u32::MAX)) as u32
     } else {
@@ -239,8 +240,8 @@ fn encoder_share_kbps(stream: &Negotiated, ceiling: u64) -> u32 {
     share_breakdown(stream, ceiling).encoder_kbps
 }
 
-fn codec_runtime_cap_kbps(_codec: u8) -> u32 {
-    crate::rtsp::MAX_BITRATE_KBPS
+fn codec_runtime_cap_kbps(codec: u8) -> u32 {
+    crate::rtsp::max_bitrate_kbps_for(codec)
 }
 
 /// Explain the effective encoder bitrate and link-rate ceiling at stream start,
@@ -371,9 +372,27 @@ pub fn runtime_bitrate_kbps(config: &Config, requested: u32) -> u32 {
     runtime_bitrate_kbps_for(config, 0, requested)
 }
 
+/// Reason text for [`report_bitrate`] when a runtime bitrate request is capped
+/// by `max_bitrate` or the active codec's runtime cap (2 Gbps for H.264/HEVC/AV1,
+/// 8 Gbps for PyroWave).
+pub fn runtime_bitrate_cap_reason(codec: u8) -> String {
+    let cap_kbps = codec_runtime_cap_kbps(codec);
+    if cap_kbps.is_multiple_of(1_000_000) {
+        format!(
+            "max_bitrate and the {} Gbps runtime cap",
+            cap_kbps / 1_000_000
+        )
+    } else if cap_kbps.is_multiple_of(1_000) {
+        format!("max_bitrate and the {} Mbps runtime cap", cap_kbps / 1_000)
+    } else {
+        format!("max_bitrate and the {cap_kbps} Kbps runtime cap")
+    }
+}
+
 /// The bitrate a client may set during a stream for `codec`: `max_bitrate`
-/// caps it, up to the 2 Gbps protocol limit (`rtsp::MAX_BITRATE_KBPS`), with
-/// AMF/NVENC enforcing each GPU driver's real `MaxBitrate` ceiling.
+/// caps it, up to `rtsp::max_bitrate_kbps_for(codec)` (2 Gbps for H.264/HEVC/AV1,
+/// 8 Gbps for PyroWave), with AMF/NVENC enforcing each GPU driver's real
+/// `MaxBitrate` ceiling.
 pub fn runtime_bitrate_kbps_for(config: &Config, codec: u8, requested: u32) -> u32 {
     let ceiling = config.integer("max_bitrate", 0);
     let applied = requested.min(codec_runtime_cap_kbps(codec));

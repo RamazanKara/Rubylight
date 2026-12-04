@@ -114,7 +114,11 @@ Repeat-frame throughput excludes capture, network, decoding and display latency.
         || !config.height.is_multiple_of(2)
         || !(1..=240).contains(&config.fps)
         || !(1..=300).contains(&seconds)
-        || !(100..=if config.codec == 3 { 2_000_000 } else { 500000 })
+        || !(100..=if config.codec == 3 {
+            butterpollo_media_policy::rtsp::PYROWAVE_MAX_BITRATE_KBPS
+        } else {
+            500000
+        })
             .contains(&config.bitrate_kbps)
     {
         bail!("probe settings outside supported bounds");

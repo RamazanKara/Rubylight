@@ -237,6 +237,30 @@ public class PcViewFocusAndTvTest {
         }
     }
 
+    /** nightjar#7: TV D-pad Down from the PCs tab explicitly targets fragmentView so focus lands on the first PC card. */
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    public void onATelevisionDpadDownFromPcsTabTargetsFragmentView() {
+        ActivityController<Library> controller = support.pairingScreen(new CountDownLatch(0), 47989);
+        try {
+            Library screen = controller.get();
+            com.limelight.ui.TvScreensPreviewTest.leaveTouchMode(screen);
+            android.view.View root = screen.getWindow().getDecorView();
+            int w = screen.getResources().getDisplayMetrics().widthPixels;
+            int h = screen.getResources().getDisplayMetrics().heightPixels;
+            root.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, w, h);
+            android.view.View pcs = screen.findViewById(R.id.shell_pcs);
+            GridView grid = screen.findViewById(R.id.fragmentView);
+            assertEquals(R.id.fragmentView, pcs.getNextFocusDownId());
+            assertTrue(pcs.requestFocus());
+            assertSame("D-pad Down from PCs tab lands on fragmentView", grid, pcs.focusSearch(android.view.View.FOCUS_DOWN));
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
+
     /** The row started at x=330 with the title at x=96, and the capsule 8 px below Home's. */
     @Test
     @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")

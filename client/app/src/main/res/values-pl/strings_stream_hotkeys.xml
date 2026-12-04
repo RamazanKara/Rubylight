@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">Nakładka wydajności</string>
     <string name="stream_hotkey_action_stream_menu">Centrum sterowania</string>
     <string name="stream_hotkey_action_cursor">Pokaż lub ukryj kursor</string>
+    <string name="stream_hotkey_action_mouse_mode">Przełącz tryb myszy</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">Zablokuj lub odblokuj tryb myszy</string>
     <string name="stream_hotkey_moved">%1$s to teraz %2$s</string>
     <string name="stream_hotkeys_unavailable">Skróty transmisji są niedostępne: %1$s</string>
 </resources>

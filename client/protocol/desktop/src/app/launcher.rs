@@ -69,7 +69,30 @@ pub(crate) const fn should_run_launcher_ui(g: LauncherUiGate) -> bool {
     real_update || animation_tick
 }
 
+/// SDL events that can change whether this window's display supports HDR (`nightjar#276`):
+/// HDR state changes, display/mode changes, display hotplug, or regaining window focus (after
+/// toggling OS HDR in another window).
+pub(crate) fn refreshes_hdr_display(kind: SDL_EventType) -> bool {
+    matches!(
+        kind,
+        SDL_EVENT_WINDOW_HDR_STATE_CHANGED
+            | SDL_EVENT_WINDOW_DISPLAY_CHANGED
+            | SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
+            | SDL_EVENT_DISPLAY_ADDED
+            | SDL_EVENT_DISPLAY_REMOVED
+            | SDL_EVENT_WINDOW_FOCUS_GAINED
+    )
+}
+
 impl App {
+    /// Refreshes `launcher.hdr_display` from the single-source-of-truth display HDR probe.
+    pub(crate) fn refresh_hdr_display(&mut self) {
+        let capable = sdl::display_hdr_capable(self.window, self.renderer);
+        if self.launcher.hdr_display != capable {
+            self.launcher.hdr_display = capable;
+            self.window_changed = true;
+        }
+    }
     /// Gamepad buttons and the left stick become arrow keys, Enter and Escape for egui.
     /// Returns `true` when navigation emitted a key or updated held stick state.
     pub(crate) fn navigate(&mut self, event: &SDL_Event) -> bool {
@@ -205,6 +228,12 @@ impl App {
         if another_display(kind) {
             self.gui.set_refresh(display_of(self.window).refresh_hz);
             self.launcher.profiles.screen = screen_of(self.window);
+        }
+        if refreshes_hdr_display(kind) {
+            if kind != SDL_EVENT_WINDOW_FOCUS_GAINED {
+                sdl::forget_swapchain_answers();
+            }
+            self.refresh_hdr_display();
         }
         // SAFETY: SDL cursor calls on the main thread.
         match self.pointer.input(pointer_input(event)) {
@@ -815,6 +844,14 @@ impl App {
         });
         #[cfg(feature = "demo-library")]
         let demo_scrolling = self.demo_scrolling();
+        if self.launcher.screen == Screen::Settings {
+            if !self.hdr_probed_for_settings {
+                self.refresh_hdr_display();
+                self.hdr_probed_for_settings = true;
+            }
+        } else {
+            self.hdr_probed_for_settings = false;
+        }
         let mut commands = Vec::new();
         let launcher = &mut self.launcher;
         let hosts_view = self.hosts.ui_view();
@@ -843,6 +880,10 @@ impl App {
                 },
             );
         });
+        if self.launcher.screen == Screen::Settings && !self.hdr_probed_for_settings {
+            self.refresh_hdr_display();
+            self.hdr_probed_for_settings = true;
+        }
         // Before the frame's commands, so a cover it asks for is sized for this window.
         self.hosts.covers_shown(&self.gui.ctx, &self.store);
         self.gui.platform(self.window, &output.platform_output);

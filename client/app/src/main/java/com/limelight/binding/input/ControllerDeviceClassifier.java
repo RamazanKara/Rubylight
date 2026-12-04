@@ -175,6 +175,12 @@ final class ControllerDeviceClassifier {
         UsbManager usbManager = (UsbManager) context.getSystemService(Context.USB_SERVICE);
         if (usbManager != null) {
             for (UsbDevice dev : usbManager.getDeviceList().values()) {
+                // Wireless SC26 puck (28de:1304) stays enumerated when no controller is linked;
+                // do not inflate the launch mask ahead of an actual controller link (nightjar#279).
+                if (com.limelight.binding.input.driver.SteamController2026Driver.isPuckDevice(
+                        dev.getVendorId(), dev.getProductId())) {
+                    continue;
+                }
                 // Skip devices already counted as joystick InputDevices, while letting SC26 count
                 // even when its kernel boot mouse/keyboard InputDevice is present.
                 boolean isSc26 = com.limelight.binding.input.driver.SteamController2026Driver.canClaimDevice(dev);
@@ -292,41 +298,24 @@ final class ControllerDeviceClassifier {
     }
 
     @TargetApi(31)
-    static boolean hasDualAmplitudeControlledRumbleVibrators(VibratorManager vm) {
+    static boolean hasRumbleVibrators(VibratorManager vm) {
+        if (vm == null) return false;
         int[] vibratorIds = vm.getVibratorIds();
-
-        // There must be exactly 2 vibrators on this device
-        if (vibratorIds.length != 2) {
-            return false;
-        }
-
-        // Both vibrators must have amplitude control
-        for (int vid : vibratorIds) {
-            if (!vm.getVibrator(vid).hasAmplitudeControl()) {
-                return false;
-            }
-        }
-
-        return true;
+        return vibratorIds != null && vibratorIds.length > 0;
     }
 
     @TargetApi(31)
-    static boolean hasQuadAmplitudeControlledRumbleVibrators(VibratorManager vm) {
+    static boolean hasMultiRumbleVibrators(VibratorManager vm) {
+        if (vm == null) return false;
         int[] vibratorIds = vm.getVibratorIds();
+        return vibratorIds != null && vibratorIds.length >= 2;
+    }
 
-        // There must be exactly 4 vibrators on this device
-        if (vibratorIds.length != 4) {
-            return false;
-        }
-
-        // All vibrators must have amplitude control
-        for (int vid : vibratorIds) {
-            if (!vm.getVibrator(vid).hasAmplitudeControl()) {
-                return false;
-            }
-        }
-
-        return true;
+    @TargetApi(31)
+    static boolean hasQuadRumbleVibrators(VibratorManager vm) {
+        if (vm == null) return false;
+        int[] vibratorIds = vm.getVibratorIds();
+        return vibratorIds != null && vibratorIds.length >= 4;
     }
 
     boolean hasExternalControllers() {
@@ -521,32 +510,79 @@ final class ControllerDeviceClassifier {
     }
 
     private void configureVibrators(ControllerHandler.InputDeviceContext context, InputDevice dev) {
-        // Try to use the InputDevice's associated vibrators first
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasQuadAmplitudeControlledRumbleVibrators(dev.getVibratorManager())) {
+        String route = "none";
+        // Try to use the InputDevice's associated vibrators first (nightjar#277: accept 1/2/3/4+ motors
+        // and non-amplitude-controlled vibrators instead of dropping to NullVibrator).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasQuadRumbleVibrators(dev.getVibratorManager())) {
             context.vibratorManager = dev.getVibratorManager();
             context.quadVibrators = true;
+            route = "vm-quad";
         }
-        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasDualAmplitudeControlledRumbleVibrators(dev.getVibratorManager())) {
+        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasRumbleVibrators(dev.getVibratorManager())) {
             context.vibratorManager = dev.getVibratorManager();
             context.quadVibrators = false;
+            route = dev.getVibratorManager().getVibratorIds().length == 1 ? "vm-single" : "vm-multi";
         }
         else if (dev.getVibrator().hasVibrator()) {
             context.vibrator = dev.getVibrator();
+            route = "legacy-vibrator";
         }
         else if (!context.external) {
             // If this is an internal controller, try to use the device's vibrator
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasQuadAmplitudeControlledRumbleVibrators(handler.deviceVibratorManager)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasQuadRumbleVibrators(handler.deviceVibratorManager)) {
                 context.vibratorManager = handler.deviceVibratorManager;
                 context.quadVibrators = true;
+                route = "device-vm-quad";
             }
-            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasDualAmplitudeControlledRumbleVibrators(handler.deviceVibratorManager)) {
+            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasMultiRumbleVibrators(handler.deviceVibratorManager)) {
                 context.vibratorManager = handler.deviceVibratorManager;
                 context.quadVibrators = false;
+                route = "device-vm-multi";
             }
             else if (handler.deviceVibrator.hasVibrator()) {
                 context.vibrator = handler.deviceVibrator;
+                route = "device-vibrator";
             }
         }
+        String summary = formatVibratorDiagnostics(context.vendorId, context.productId, context.external, dev, route);
+        LimeLog.info("Controller rumble: " + summary);
+        com.limelight.utils.ProblemReport.recordControllerRumble(
+                String.format(java.util.Locale.ROOT, "%04x:%04x:%s",
+                        context.vendorId & 0xFFFF, context.productId & 0xFFFF, context.external ? "ext" : "int"),
+                summary);
+    }
+
+    /** Formats privacy-safe controller vibrator IDs and amplitude flags for ProblemReport and redacted logs. */
+    static String formatVibratorDiagnostics(int vendorId, int productId, boolean external, InputDevice dev, String route) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(java.util.Locale.ROOT, "vid=0x%04x pid=0x%04x external=%s",
+                vendorId & 0xFFFF, productId & 0xFFFF, external));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dev != null) {
+            VibratorManager vm = dev.getVibratorManager();
+            int[] ids = vm != null ? vm.getVibratorIds() : new int[0];
+            sb.append(" vmIds=[");
+            StringBuilder amps = new StringBuilder("] amp=[");
+            for (int i = 0; i < ids.length; i++) {
+                if (i > 0) {
+                    sb.append(',');
+                    amps.append(',');
+                }
+                sb.append(ids[i]);
+                android.os.Vibrator v = vm.getVibrator(ids[i]);
+                amps.append(v != null && v.hasAmplitudeControl());
+            }
+            sb.append(amps).append(']');
+        }
+        if (dev != null) {
+            android.os.Vibrator legacy = dev.getVibrator();
+            boolean hasLegacy = legacy != null && legacy.hasVibrator();
+            sb.append(" legacy=").append(hasLegacy);
+            if (hasLegacy && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                sb.append("(amp=").append(legacy.hasAmplitudeControl()).append(')');
+            }
+        }
+        sb.append(" route=").append(route);
+        return sb.toString();
     }
 
     private void configureMotionSensorsAndLights(ControllerHandler.InputDeviceContext context, InputDevice dev) {

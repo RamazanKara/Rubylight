@@ -245,6 +245,15 @@ impl Evidence {
                     self.absent(false)
                 }
             }
+            Feature::AutomaticMouse => {
+                if self.cursor_shape_version
+                    >= i32::from(rubylight_protocol::cursor_shape::STATE_SERVERINFO_VERSION)
+                {
+                    Supported
+                } else {
+                    self.absent(false)
+                }
+            }
             // A host before 7.0 lists only `FrameWarpVersion`: its Frame Warp took the eight-byte
             // request this client no longer sends, so the player is told to update the PC.
             Feature::FrameWarp => {

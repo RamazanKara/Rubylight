@@ -161,6 +161,75 @@ fn hidden_folder(folder: &Path) -> bool {
             .is_ok_and(|metadata| metadata.file_attributes() & HIDDEN_OR_SYSTEM != 0)
 }
 
+/// Maximum filesystem entries inspected for a single ROM profile before stopping.
+const ROM_PROFILE_ENTRIES: usize = 10_000;
+/// Maximum subdirectory nesting scanned when a ROM profile enables recursive scanning.
+const ROM_MAX_DEPTH: usize = 6;
+
+/// Per-ROM sidecar cover next to a ROM file (`<stem>.png` or `<stem>.jpg`).
+fn rom_sidecar_cover(rom_path: &Path) -> Option<PathBuf> {
+    let parent = rom_path.parent()?;
+    let stem = rom_path.file_stem()?.to_string_lossy();
+    ["png", "jpg", "jpeg"]
+        .into_iter()
+        .map(|ext| parent.join(format!("{stem}.{ext}")))
+        .find(|candidate| candidate.is_file())
+}
+
+/// Scans configured emulator ROM-folder profiles for matching ROM files without following links.
+fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<String>) {
+    for profile in &settings.rom_profiles {
+        if let Some(error) = unreadable_root(&profile.rom_dir) {
+            errors.push(format!("{}: {error}", profile.name));
+            continue;
+        }
+        let emulator_available = profile.emulator.is_file();
+        if !emulator_available {
+            errors.push(format!(
+                "{}: Emulator executable was not found: {}",
+                profile.name,
+                profile.emulator.display()
+            ));
+        }
+        let mut pending = std::collections::VecDeque::from([(profile.rom_dir.clone(), 0usize)]);
+        let mut seen = 0usize;
+        let mut cut_short = false;
+        while let Some((dir, depth)) = pending.pop_front() {
+            for path in files(&dir, errors) {
+                seen += 1;
+                if seen > ROM_PROFILE_ENTRIES {
+                    cut_short = true;
+                    break;
+                }
+                let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if metadata.is_dir() {
+                    if profile.recursive && depth < ROM_MAX_DEPTH && !hidden_folder(&path) {
+                        pending.push_back((path, depth + 1));
+                    }
+                } else if metadata.is_file()
+                    && profile.matches_extension(&path)
+                    && let Some(mut game) = library::rom_game(profile, &path, emulator_available)
+                {
+                    game.cover = rom_sidecar_cover(&path);
+                    games.push(game);
+                }
+            }
+            if cut_short {
+                break;
+            }
+        }
+        if cut_short {
+            tracing::debug!(
+                profile = %profile.name,
+                folder = %profile.rom_dir.display(),
+                "the ROM folder scan read only its first {ROM_PROFILE_ENTRIES} entries"
+            );
+        }
+    }
+}
+
 /// One game per subfolder of the configured game folders. A folder that is missing is an
 /// error of its own; the other folders are still read.
 fn local(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<String>) {
@@ -260,7 +329,7 @@ pub fn discover(settings: &library::Settings) -> Discovery {
         }
         let mut errors = if matches!(
             source,
-            Source::Steam | Source::Epic | Source::Microsoft | Source::Local
+            Source::Steam | Source::Epic | Source::Microsoft | Source::Local | Source::Rom
         ) {
             vec![]
         } else {
@@ -284,6 +353,10 @@ pub fn discover(settings: &library::Settings) -> Discovery {
             }
             Source::Local => {
                 local(settings, &mut games, &mut errors);
+                true
+            }
+            Source::Rom => {
+                roms(settings, &mut games, &mut errors);
                 true
             }
             Source::Microsoft => {

@@ -47,6 +47,8 @@ GET /api/native/v1/capabilities
 }
 ```
 
+`host` also carries optional additive environment fields (`os`, `gpu`, `gpu_driver`, `git_commit`) when known, omitted when absent so older and third-party hosts remain compatible.
+
 `features` says what the host implements and has turned on. Clients ignore feature strings they don't know. Only `session.couch_menu` depends on the calling device; every other feature is the same for every client.
 
 | Feature | Listed | Section |

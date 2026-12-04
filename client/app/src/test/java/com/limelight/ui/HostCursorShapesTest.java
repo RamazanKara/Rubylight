@@ -124,6 +124,34 @@ public class HostCursorShapesTest {
         }
     }
 
+    /** Automatic mouse mode: a host image is as large as the PC's cursor in the video, whatever the screen's density. */
+    @Test public void atVideoSizeAnImageScalesWithThePicture() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        LocalCursorView cursor = new LocalCursorView(context);
+        TrackpadPointer pointer = new TrackpadPointer(null, new View(context), cursor, false, null, null);
+        HostCursorShapes shapes = new HostCursorShapes(context.getResources(), cursor, pointer, () -> fail("rejected"), true);
+        try {
+            shapes.accept(image(1, 8));
+            decoded(shapes);
+            cursor.measure(0, 0);
+            assertEquals(16, cursor.getMeasuredWidth());
+            assertEquals(16, cursor.getMeasuredHeight());
+            assertEquals(8f, (float) ReflectionHelpers.getField(cursor, "hotspotX"), 1e-3f);
+            // A 1080p stream drawn 2160 pixels high: one stream pixel takes two.
+            cursor.setStreamScale(2f);
+            cursor.measure(0, 0);
+            assertEquals(32, cursor.getMeasuredWidth());
+            assertEquals(32, cursor.getMeasuredHeight());
+            assertEquals(16f, (float) ReflectionHelpers.getField(cursor, "hotspotX"), 1e-3f);
+            // Nightjar's own arrow keeps its size.
+            cursor.setDefaultCursor();
+            cursor.measure(0, 0);
+            assertEquals(context.getDrawable(com.limelight.R.drawable.ic_local_cursor).getIntrinsicWidth(), cursor.getMeasuredWidth());
+        } finally {
+            shapes.close();
+        }
+    }
+
     @Test public void onlyANewCursorSizeLaysTheViewOutAgain() {
         Context context = RuntimeEnvironment.getApplication();
         LocalCursorView cursor = new LocalCursorView(context);

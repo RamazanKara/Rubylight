@@ -253,6 +253,8 @@ final class GameLifecycle {
             game.videoOutput.compositorHeartbeat.stop();
             game.videoOutput.compositorHeartbeat = null;
         }
+        game.overlays.teardownExternalOverlay();
+        game.overlays.detachPerformanceOverlay();
         if (game.externalPresentation != null) {
             game.externalPresentation.setOnDismissListener(null);
             game.externalPresentation.dismiss();

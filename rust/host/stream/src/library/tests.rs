@@ -429,3 +429,91 @@ fn imports_persist_without_replacing_document_metadata_or_existing_customization
             .any(|app| app["name"] == "My Mirage" && app["custom"] == json!([1, 2, 3]))
     );
 }
+
+#[test]
+fn rom_profile_games_sync_remove_dismiss_and_restore_end_to_end() {
+    let f = Fixture::new();
+    let profile = library::RomProfile {
+        id: "switch-1".into(),
+        name: "Switch".into(),
+        emulator: PathBuf::from(r"C:\Emulators\Emu\emu.exe"),
+        args: "-f -g {rom}".into(),
+        rom_dir: PathBuf::from(r"D:\ROMs\Switch"),
+        extensions: vec![".nsp".into()],
+        recursive: false,
+    };
+    let rom = Path::new(r"D:\ROMs\Switch\Super Mario Odyssey (USA) [0100000000010000].nsp");
+    let game = library::rom_game(&profile, rom, true).unwrap();
+    let mut settings = library::Settings {
+        rom_profiles: vec![profile],
+        ..Default::default()
+    };
+    settings
+        .sources
+        .get_mut(&library::Source::Rom)
+        .unwrap()
+        .enabled = true;
+
+    let change = sync_games(
+        &f.host,
+        &settings,
+        vec![game.clone()],
+        &library::Source::ALL,
+    )
+    .unwrap();
+    assert_eq!(change.added, 1);
+    assert_eq!(change.removed, 0);
+    {
+        let apps = f.host.apps.read().unwrap();
+        let added = apps
+            .iter()
+            .find(|a| a.name == "Super Mario Odyssey")
+            .unwrap();
+        assert_eq!(
+            added.extra.get("launcher-source").and_then(Value::as_str),
+            Some("rom")
+        );
+        assert_eq!(
+            added.extra.get(library::SYNCED_BY).and_then(Value::as_str),
+            Some("launcher")
+        );
+    }
+
+    // Dismissing keeps it out on next sync, until restored.
+    let key = library::dismissed_key(library::Source::Rom, &game.id);
+    crate::steam::update_library(&f.host, |apps, doc| {
+        let index = apps
+            .iter()
+            .position(|a| a.get("launcher-source").and_then(Value::as_str) == Some("rom"))
+            .unwrap();
+        let removed = apps.remove(index);
+        dismiss(doc, &removed);
+        true
+    })
+    .unwrap();
+    assert_eq!(
+        sync_games(
+            &f.host,
+            &settings,
+            vec![game.clone()],
+            &library::Source::ALL
+        )
+        .unwrap()
+        .added,
+        0
+    );
+    assert_eq!(restore(&f.host, Some(&[key])).unwrap()["restored"], 1);
+    assert_eq!(
+        sync_games(&f.host, &settings, vec![game], &library::Source::ALL)
+            .unwrap()
+            .added,
+        1
+    );
+    // Removing the ROM file removes the synced app when Source::Rom is read cleanly.
+    assert_eq!(
+        sync_games(&f.host, &settings, vec![], &library::Source::ALL)
+            .unwrap()
+            .removed,
+        1
+    );
+}

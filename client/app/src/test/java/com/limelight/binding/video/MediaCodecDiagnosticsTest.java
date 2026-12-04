@@ -274,4 +274,18 @@ public class MediaCodecDiagnosticsTest {
             }
         }
     }
+
+    @Test
+    public void audioDiagnosticsLineFormatsOpusPcmAndBitstreams() {
+        assertEquals("Audio: Opus · 128 kbps · stereo · 48 kHz · 16-bit",
+                MediaCodecOverlayReport.formatAudioDiagnosticsLine(
+                        com.limelight.nvstream.jni.MoonBridge.AUDIO_CODEC_OPUS, 128, 2, 48_000, 16));
+        assertEquals("Audio: PCM · 1536 kbps · 5.1 · 48 kHz · 16-bit",
+                MediaCodecOverlayReport.formatAudioDiagnosticsLine(
+                        com.limelight.nvstream.jni.MoonBridge.AUDIO_CODEC_PCM, 1536, 6, 48_000, 16));
+        assertEquals("Audio: E-AC-3 · 640 kbps · 5.1 · 48 kHz",
+                MediaCodecOverlayReport.formatAudioDiagnosticsLine(
+                        com.limelight.nvstream.jni.MoonBridge.AUDIO_CODEC_EAC3, 640, 6, 48_000, 0));
+        assertEquals(null, MediaCodecOverlayReport.formatAudioDiagnosticsLine(0, 0, 0, 0, 0));
+    }
 }

@@ -313,7 +313,7 @@ pub fn pyro_wave_start_kbps(
     bitrate_limit_kbps: u32,
 ) -> u32 {
     if (negotiated_video_formats & VIDEO_FORMAT_MASK_PYROWAVE) == 0 {
-        return configured_bitrate_kbps;
+        return configured_bitrate_kbps.min(nightjar_policy::bitrate::MAX_BITRATE_KBPS);
     }
     let start = pyrowave::start_kbps(
         configured_bitrate_kbps,

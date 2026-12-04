@@ -256,9 +256,9 @@ impl Gamepads {
         }
     }
 
-    /// True while at least one physical SC26 HID controller is currently open.
+    /// True while at least one physical SC26 HID controller is currently linked and active.
     pub fn has_sc26(&self) -> bool {
-        !self.sc26.is_empty()
+        self.sc26.count() > 0
     }
 
     /// Drains queued synthetic SDL events produced by physical SC26 transitions since the last call.
@@ -485,11 +485,15 @@ impl Gamepads {
         let limit = u16::from(self.controller_limit());
         if self.one_player {
             // Every controller is player 1: none is refused and every index stays.
+            let mut sdl_taken = [false; MAX_PADS];
             for pad in &mut self.pads {
                 pad.sent_as = 0;
                 pad.refused = false;
+                if usize::from(pad.index) < MAX_PADS {
+                    sdl_taken[usize::from(pad.index)] = true;
+                }
             }
-            self.sc26.assign_slots(&[false; MAX_PADS], true, limit as u8);
+            self.sc26.assign_slots(&sdl_taken, true, limit as u8);
             self.refresh_deck_imu();
             return;
         }

@@ -354,6 +354,12 @@ impl Streaming {
                     self.needs_redraw = true;
                 }
             }
+            // Applied with the window right after the notices (`Streaming::follow_mouse`).
+            ControlEvent::CursorState(state) if self.cursor.automatic => {
+                if let Some(auto) = self.mouse_auto.as_mut() {
+                    auto.heard(state);
+                }
+            }
             ControlEvent::CursorShapeRejected(reason) if self.cursor.enabled => {
                 if self.cursor.default_cursor() {
                     self.needs_redraw = true;

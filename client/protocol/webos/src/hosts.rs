@@ -702,6 +702,22 @@ fn local_broadcasts() -> std::collections::BTreeSet<Ipv4Addr> {
     out
 }
 
+/// One PC's client for a game page's Neural Rendering (`nightjar_desktop_ui::neural_page`): the
+/// panel reads and writes from its own worker, as on the desktop.
+pub struct NeuralClient(pub HostClient);
+
+impl nightjar_desktop_ui::neural_page::NeuralSource for NeuralClient {
+    fn neural(&self, app: &str) -> Result<nightjar_core::http::Neural, nightjar_core::http::Error> {
+        self.0.neural(app)
+    }
+    fn write(&self, write: &nightjar_core::http::NeuralWrite) -> Result<nightjar_core::http::Neural, nightjar_core::http::Error> {
+        self.0.write_neural(write)
+    }
+    fn cancel(&self) {
+        self.0.cancel_pending_requests();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

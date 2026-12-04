@@ -3,12 +3,13 @@ use std::time::{Duration, Instant};
 
 use image::{Rgba, RgbaImage};
 use nightjar_core::control::events::CursorShape;
-use rubylight_protocol::cursor_shape::CursorPosition;
+use rubylight_protocol::cursor_shape::{CursorPosition, CursorState};
 use sdl3_sys::everything::*;
 
 /// How long a hide from the PC waits for a show that cancels it. Windows hides the cursor for a
 /// moment while it changes it, and hiding at once made it flicker. Moonlight V+'s
 /// `REMOTE_CURSOR_HIDE_DEBOUNCE_MS` (https://github.com/qiin2333/moonlight-qt, GPL-3.0).
+/// Automatic mouse mode never waits for it: there the PC's cursor state says what shows.
 pub const HIDE_DELAY: Duration = Duration::from_millis(150);
 
 /// Converts straight-alpha RGBA bytes to premultiplied RGBA in place so GPU bilinear scaling
@@ -185,6 +186,10 @@ trait OsOps {
     ) -> Result<*mut SDL_Cursor, String>;
     fn set_cursor(&mut self, cursor: *mut SDL_Cursor);
     fn destroy_cursor(&mut self, cursor: *mut SDL_Cursor);
+    /// SDL's own arrow as the current cursor; whether it shows is [`Self::show_cursor`]'s.
+    fn set_default(&mut self);
+    /// Shows or hides the OS cursor (relative mouse mode hides it whatever this says).
+    fn show_cursor(&mut self, show: bool);
 }
 
 struct SdlOsOps;
@@ -226,6 +231,24 @@ impl OsOps for SdlOsOps {
     fn destroy_cursor(&mut self, cursor: *mut SDL_Cursor) {
         // SAFETY: the cursor was created by SDL_CreateColorCursor.
         unsafe { SDL_DestroyCursor(cursor) };
+    }
+
+    fn set_default(&mut self) {
+        // SAFETY: SDL's own cursor, on the main thread.
+        unsafe { SDL_SetCursor(SDL_GetDefaultCursor()) };
+    }
+
+    fn show_cursor(&mut self, show: bool) {
+        // SAFETY: SDL's cursor state, on the main thread.
+        unsafe {
+            if show != SDL_CursorVisible() {
+                if show {
+                    SDL_ShowCursor();
+                } else {
+                    SDL_HideCursor();
+                }
+            }
+        }
     }
 }
 
@@ -360,6 +383,13 @@ pub struct Cursor {
     /// Render the host cursor as a lightweight SDL overlay sprite (Captured mouse / relative mode)
     /// rather than modifying the OS cursor.
     pub overlay_mode: bool,
+    /// Automatic mouse mode: each image is kept as an OS cursor and as a sprite, since either may
+    /// show it next, and `0x5541` gives only images; the PC's cursor state says which shows
+    /// ([`Self::show_automatic`]), never a `Hide`, so no `HIDE_DELAY` either.
+    pub automatic: bool,
+    /// Automatic mode: the sprite draws at the state's position (relative input with a visible
+    /// cursor the PC left out of the video).
+    auto_sprite: bool,
     /// Whether this cursor session opted into host cursor position sync (`0x5542`).
     pub want_position: bool,
     /// Latest authoritative host cursor position (`0x5542`), when `want_position` is active.
@@ -385,6 +415,9 @@ impl Cursor {
     pub fn apply(&mut self, shape: CursorShape) -> Result<bool, String> {
         if !self.enabled {
             return Ok(false);
+        }
+        if self.automatic {
+            return self.apply_automatic(shape, &mut SdlOsOps);
         }
         if !matches!(shape, CursorShape::Hide) {
             self.hide_at = None;
@@ -561,9 +594,191 @@ impl Cursor {
         }
     }
 
+    /// A shape in automatic mode. A `Hide` changes nothing (the state says what shows); `Default`,
+    /// `Show` and `Image` set the OS cursor's and the sprite's image alike. Returns `Ok(true)` when
+    /// the sprite shows and needs a redraw.
+    fn apply_automatic(
+        &mut self,
+        shape: CursorShape,
+        ops: &mut impl OsOps,
+    ) -> Result<bool, String> {
+        let redraw = self.auto_sprite;
+        match shape {
+            CursorShape::Hide => Ok(false),
+            CursorShape::Default => {
+                self.automatic_default(ops);
+                Ok(redraw)
+            }
+            CursorShape::Show { id } => {
+                if self.failed.contains(&id) {
+                    self.automatic_default(ops);
+                    return Ok(redraw);
+                }
+                let sprite = self.overlay_cache.iter().position(|(key, _)| *key == id);
+                let os = self.cache.iter().position(|(key, _)| *key == id);
+                let (Some(sprite), Some(os)) = (sprite, os) else {
+                    self.automatic_default(ops);
+                    return Err("The PC referenced an unknown cursor.".into());
+                };
+                let entry = self.overlay_cache.remove(sprite).unwrap();
+                self.overlay_cache.push_back(entry);
+                self.overlay_current = Some(id);
+                let factor = self.picture_scale.unwrap_or(1.0);
+                let mut entry = self.cache.remove(os).unwrap();
+                let target = entry.1.size_at(factor);
+                if entry.1.made != target
+                    && entry.1.failed_target != Some(target)
+                    && let Err(error) = remake_os_with(&mut entry.1, factor, false, ops)
+                {
+                    entry.1.destroy();
+                    self.failed.insert(id);
+                    self.automatic_default(ops);
+                    return Err(error);
+                }
+                ops.set_cursor(entry.1.cursor);
+                self.os_current = Some(id);
+                self.cache.push_back(entry);
+                Ok(redraw)
+            }
+            CursorShape::Image {
+                id,
+                width,
+                height,
+                hotspot_x,
+                hotspot_y,
+                scale_percent: _,
+                original_width,
+                original_height,
+                rgba,
+            } => {
+                let (logical_w, logical_h, hx, hy) = logical_geometry(
+                    width,
+                    height,
+                    hotspot_x,
+                    hotspot_y,
+                    original_width,
+                    original_height,
+                );
+                if let Some(index) = self.overlay_cache.iter().position(|(key, _)| *key == id) {
+                    let (_, mut old) = self.overlay_cache.remove(index).unwrap();
+                    old.destroy();
+                }
+                let source = RgbaImage::from_raw(u32::from(width), u32::from(height), rgba.clone())
+                    .expect("validated cursor image");
+                let mut os = OsSprite {
+                    logical_size: (logical_w, logical_h),
+                    hotspot: (hx, hy),
+                    source,
+                    cursor: std::ptr::null_mut(),
+                    made: (0, 0, 0, 0),
+                    failed_target: None,
+                };
+                if let Err(error) =
+                    remake_os_with(&mut os, self.picture_scale.unwrap_or(1.0), false, ops)
+                {
+                    self.failed.insert(id);
+                    self.automatic_default(ops);
+                    return Err(error);
+                }
+                self.failed.remove(&id);
+                // The new cursor first: SDL puts its arrow up for a current cursor that goes.
+                ops.set_cursor(os.cursor);
+                if let Some(index) = self.cache.iter().position(|(key, _)| *key == id) {
+                    let (_, mut old) = self.cache.remove(index).unwrap();
+                    old.destroy();
+                }
+                self.os_current = Some(id);
+                self.cache.push_back((id, os));
+                if self.cache.len() > 32 {
+                    let (_, mut old) = self.cache.pop_front().unwrap();
+                    old.destroy();
+                }
+                self.overlay_cache.push_back((
+                    id,
+                    OverlaySprite::new(
+                        u32::from(width),
+                        u32::from(height),
+                        (logical_w, logical_h),
+                        (f32::from(hx), f32::from(hy)),
+                        rgba,
+                    ),
+                ));
+                if self.overlay_cache.len() > 32 {
+                    let (_, mut old) = self.overlay_cache.pop_front().unwrap();
+                    old.destroy();
+                }
+                self.overlay_current = Some(id);
+                Ok(redraw)
+            }
+        }
+    }
+
+    /// Automatic mode: SDL's arrow and the built-in sprite stand for the PC's cursor.
+    fn automatic_default(&mut self, ops: &mut impl OsOps) {
+        self.os_current = None;
+        self.overlay_current = None;
+        ops.set_default();
+    }
+
+    /// Automatic mode: whether the OS cursor shows the PC's shape (absolute input with a visible
+    /// cursor the PC left out of the video, `AutomaticMouse::draws_local_cursor`; hidden
+    /// otherwise, never SDL's own arrow instead) and whether the sprite draws
+    /// (`AutomaticMouse::draws_sprite`). Both follow the PC's state at once. True when the sprite
+    /// appeared or went, for a redraw.
+    pub fn show_automatic(&mut self, os: bool, sprite: bool) -> bool {
+        self.show_automatic_with(os, sprite, &mut SdlOsOps)
+    }
+
+    fn show_automatic_with(&mut self, os: bool, sprite: bool, ops: &mut impl OsOps) -> bool {
+        if !self.enabled || !self.automatic {
+            return false;
+        }
+        if os {
+            // The PC's shape, should anything have set another one meanwhile.
+            let current = self
+                .os_current
+                .and_then(|id| self.cache.iter().find(|(key, _)| *key == id))
+                .map(|(_, sprite)| sprite.cursor)
+                .filter(|cursor| !cursor.is_null());
+            match current {
+                Some(cursor) => ops.set_cursor(cursor),
+                None => ops.set_default(),
+            }
+        }
+        ops.show_cursor(os);
+        let redraw = sprite != self.auto_sprite;
+        self.auto_sprite = sprite;
+        redraw
+    }
+
+    /// Automatic mode: the PC's cursor state (`0x5542` version 2) places the sprite; a cursor in
+    /// the video is not drawn again. True when a drawn sprite moved, appeared or went.
+    pub fn apply_state(&mut self, state: &CursorState) -> bool {
+        if !self.enabled || !self.automatic {
+            return false;
+        }
+        let position = CursorPosition {
+            visible: state.visible && !state.composited,
+            x_norm: state.x_norm,
+            y_norm: state.y_norm,
+            seq: state.seq,
+        };
+        let changed = self.host_position.is_none_or(|prev| {
+            prev.visible != position.visible
+                || prev.x_norm != position.x_norm
+                || prev.y_norm != position.y_norm
+        });
+        self.host_position = Some(position);
+        self.auto_sprite && changed
+    }
+
     /// Resets the cursor back to the default arrow. Returns `true` when overlay mode cleared
     /// state and needs a redraw.
     pub fn default_cursor(&mut self) -> bool {
+        if self.automatic {
+            self.automatic_default(&mut SdlOsOps);
+            return self.auto_sprite;
+        }
         self.os_current = None;
         if self.overlay_mode {
             self.overlay_current = None;
@@ -620,10 +835,17 @@ impl Cursor {
 
     /// Whether [`Self::draw_overlay`] will issue a texture draw this frame.
     pub fn draws_overlay(&self) -> bool {
-        self.enabled
-            && self.overlay_mode
-            && !self.overlay_hidden
-            && self.host_position.is_some_and(|p| p.visible)
+        self.enabled && self.sprite_shown() && self.host_position.is_some_and(|p| p.visible)
+    }
+
+    /// Whether the sprite is on: in automatic mode as its state says, otherwise in overlay mode
+    /// until a hide has waited out [`HIDE_DELAY`].
+    fn sprite_shown(&self) -> bool {
+        if self.automatic {
+            self.auto_sprite
+        } else {
+            self.overlay_mode && !self.overlay_hidden
+        }
     }
 
     /// How long until a hide from the PC takes effect, for the loop's wait.
@@ -686,8 +908,7 @@ impl Cursor {
         render_state: *mut SDL_GPURenderState,
     ) {
         if !self.enabled
-            || !self.overlay_mode
-            || self.overlay_hidden
+            || !self.sprite_shown()
             || renderer.is_null()
             || picture.0 <= 0
             || dst.w <= 0.0
@@ -730,6 +951,9 @@ impl Cursor {
 
     pub fn clear(&mut self) {
         self.hide_at = None;
+        // SDL's arrow shows again below, whatever automatic mode had hidden.
+        self.automatic = false;
+        self.auto_sprite = false;
         let was_overlay = self.overlay_mode;
         self.overlay_mode = false;
         if !was_overlay {
@@ -793,6 +1017,8 @@ mod tests {
         Create { w: u32, h: u32, x: u32, y: u32, ptr: usize },
         Set(usize),
         Destroy(usize),
+        Default,
+        Show(bool),
     }
 
     struct MockOsOps {
@@ -836,6 +1062,14 @@ mod tests {
 
         fn destroy_cursor(&mut self, cursor: *mut SDL_Cursor) {
             self.log.push(Op::Destroy(cursor as usize));
+        }
+
+        fn set_default(&mut self) {
+            self.log.push(Op::Default);
+        }
+
+        fn show_cursor(&mut self, show: bool) {
+            self.log.push(Op::Show(show));
         }
     }
 
@@ -1236,5 +1470,60 @@ mod tests {
         assert!(!cursor.overlay_mode);
         assert!(cursor.overlay_cache.is_empty());
         assert!(!cursor.draws_overlay());
+    }
+
+    /// Automatic mode keeps each image for both cursors, takes no visibility from a hide (and
+    /// waits out no `HIDE_DELAY`), and shows the OS cursor or the sprite as the PC's state says.
+    #[test]
+    fn automatic_mode_keeps_both_images_and_shows_what_the_state_says() {
+        let _sdl = crate::sdl::TEST_LOCK.lock().unwrap();
+        let mut ops = MockOsOps::new();
+        let mut cursor = Cursor::default();
+        cursor.enabled = true;
+        cursor.want_position = true;
+        cursor.automatic = true;
+        let image = |id| CursorShape::Image {
+            id,
+            width: 4,
+            height: 4,
+            hotspot_x: 1,
+            hotspot_y: 1,
+            scale_percent: 100,
+            original_width: 0,
+            original_height: 0,
+            rgba: [255u8, 255, 255, 255].repeat(16),
+        };
+        assert_eq!(cursor.apply_automatic(image(3), &mut ops), Ok(false), "no sprite drawn yet");
+        assert_eq!(ops.log, vec![Op::Create { w: 4, h: 4, x: 1, y: 1, ptr: 0x1000 }, Op::Set(0x1000)]);
+        assert_eq!((cursor.os_current, cursor.overlay_current), (Some(3), Some(3)));
+        assert_eq!((cursor.cache.len(), cursor.overlay_cache.len()), (1, 1));
+        // A hide changes nothing and waits for nothing.
+        assert_eq!(cursor.apply_automatic(CursorShape::Hide, &mut ops), Ok(false));
+        assert_eq!(cursor.hide_in(Instant::now()), None);
+        // Absolute input with a visible cursor: the OS cursor shows the PC's shape.
+        ops.log.clear();
+        assert!(!cursor.show_automatic_with(true, false, &mut ops));
+        assert_eq!(ops.log, vec![Op::Set(0x1000), Op::Show(true)]);
+        // Relative input with a visible cursor: the sprite draws at the state's position.
+        let state = CursorState { visible: true, composited: false, x_norm: 100, y_norm: 200, clip: None, seq: 1 };
+        assert!(!cursor.apply_state(&state), "the sprite is not on yet");
+        ops.log.clear();
+        assert!(cursor.show_automatic_with(false, true, &mut ops), "the sprite appears");
+        assert_eq!(ops.log, vec![Op::Show(false)]);
+        assert!(cursor.draws_overlay());
+        assert!(cursor.apply_state(&CursorState { x_norm: 101, seq: 2, ..state }), "a drawn sprite moved");
+        // A cursor in the video is not drawn again.
+        assert!(cursor.apply_state(&CursorState { composited: true, seq: 3, ..state }));
+        assert!(!cursor.draws_overlay());
+        // A known image sets both cursors; an unknown one leaves SDL's arrow.
+        ops.log.clear();
+        assert_eq!(cursor.apply_automatic(CursorShape::Show { id: 3 }, &mut ops), Ok(true));
+        assert_eq!(ops.log, vec![Op::Set(0x1000)]);
+        assert!(cursor.apply_automatic(CursorShape::Show { id: 9 }, &mut ops).is_err());
+        assert_eq!((cursor.os_current, cursor.overlay_current), (None, None));
+        assert_eq!(ops.log.last(), Some(&Op::Default));
+        clear_mock_cursors(&mut cursor);
+        cursor.clear();
+        assert!(!cursor.automatic && !cursor.draws_overlay());
     }
 }

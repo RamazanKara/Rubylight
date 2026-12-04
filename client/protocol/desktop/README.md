@@ -29,7 +29,9 @@ xattr -dr com.apple.quarantine /Applications/Nightjar.app
 ```
 
 A newer version installs the same way: replace the app in Applications. Settings and paired PCs stay
-in `~/Library/Application Support/Nightjar/`.
+in `~/Library/Application Support/Nightjar/`. A Homebrew Cask template and generator for a
+self-hosted tap (`RamazanKara/homebrew-tap`) live under
+[`packaging/homebrew/`](../../packaging/homebrew/README.md).
 
 ### Build and run
 

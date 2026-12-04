@@ -91,16 +91,47 @@ final class ControllerRumbleRouter {
         return RumblePolicy.shapeMotor(level, handler.rumbleFeel);
     }
 
-    // This must only be called if hasDualAmplitudeControlledRumbleVibrators() is true!
+    @TargetApi(31)
+    static VibrationEffect motorEffect(VibratorManager vm, int vibratorId, int amplitude) {
+        Vibrator motor = vm.getVibrator(vibratorId);
+        int effectiveAmplitude = (motor != null && motor.hasAmplitudeControl())
+                ? amplitude
+                : VibrationEffect.DEFAULT_AMPLITUDE;
+        return VibrationEffect.createOneShot(60000, effectiveAmplitude);
+    }
+
+    @TargetApi(31)
+    static VibrationAttributes rumbleVibrationAttributes() {
+        VibrationAttributes.Builder builder = new VibrationAttributes.Builder();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // USAGE_MEDIA is Android 13+'s usage for game/media rumble (bypasses Touch Feedback
+            // toggles; USAGE_HARDWARE_FEEDBACK is reserved for physical buttons/sensors and can
+            // be suppressed by hardware-feedback policies on Android TV).
+            builder.setUsage(VibrationAttributes.USAGE_MEDIA);
+        }
+        return builder.build();
+    }
+
     @TargetApi(31)
     private void rumbleDualVibrators(VibratorManager vm, short lowFreqMotor, short highFreqMotor) {
-        if (!NightjarInputJni.rumblePlanDual(lowFreqMotor, highFreqMotor, handler.rumbleFeel.ordinal(), rumbleAmpOut)) {
+        int[] vibratorIds = vm.getVibratorIds();
+        if (vibratorIds == null || vibratorIds.length == 0) {
             vm.cancel();
             return;
         }
-
-        int[] vibratorIds = vm.getVibratorIds();
-        if (vibratorIds == null || vibratorIds.length == 0) {
+        if (vibratorIds.length == 1) {
+            int simulatedAmplitude = NightjarInputJni.rumblePlanSingle(
+                    lowFreqMotor, highFreqMotor, handler.rumbleFeel.ordinal(), 100, rumbleSingleOut);
+            if (simulatedAmplitude == 0) {
+                vm.cancel();
+                return;
+            }
+            CombinedVibration.ParallelCombination combo = CombinedVibration.startParallel();
+            combo.addVibrator(vibratorIds[0], motorEffect(vm, vibratorIds[0], simulatedAmplitude));
+            vm.vibrate(combo.combine(), rumbleVibrationAttributes());
+            return;
+        }
+        if (!NightjarInputJni.rumblePlanDual(lowFreqMotor, highFreqMotor, handler.rumbleFeel.ordinal(), rumbleAmpOut)) {
             vm.cancel();
             return;
         }
@@ -109,7 +140,7 @@ final class ControllerRumbleRouter {
         boolean added = false;
         for (int i = 0; i < count; i++) {
             if (rumbleAmpOut[i] != 0) {
-                combo.addVibrator(vibratorIds[i], VibrationEffect.createOneShot(60000, rumbleAmpOut[i]));
+                combo.addVibrator(vibratorIds[i], motorEffect(vm, vibratorIds[i], rumbleAmpOut[i]));
                 added = true;
             }
         }
@@ -117,15 +148,9 @@ final class ControllerRumbleRouter {
             vm.cancel();
             return;
         }
-
-        VibrationAttributes.Builder vibrationAttributes = new VibrationAttributes.Builder();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            vibrationAttributes.setUsage(VibrationAttributes.USAGE_MEDIA);
-        }
-        vm.vibrate(combo.combine(), vibrationAttributes.build());
+        vm.vibrate(combo.combine(), rumbleVibrationAttributes());
     }
 
-    // This must only be called if hasQuadAmplitudeControlledRumbleVibrators() is true!
     @TargetApi(31)
     private void rumbleQuadVibrators(VibratorManager vm, short lowFreqMotor, short highFreqMotor, short leftTrigger, short rightTrigger) {
         if (!NightjarInputJni.rumblePlanQuad(lowFreqMotor, highFreqMotor, leftTrigger, rightTrigger, handler.rumbleFeel.ordinal(), rumbleAmpOut)) {
@@ -143,7 +168,7 @@ final class ControllerRumbleRouter {
         boolean added = false;
         for (int i = 0; i < count; i++) {
             if (rumbleAmpOut[i] != 0) {
-                combo.addVibrator(vibratorIds[i], VibrationEffect.createOneShot(60000, rumbleAmpOut[i]));
+                combo.addVibrator(vibratorIds[i], motorEffect(vm, vibratorIds[i], rumbleAmpOut[i]));
                 added = true;
             }
         }
@@ -151,12 +176,7 @@ final class ControllerRumbleRouter {
             vm.cancel();
             return;
         }
-
-        VibrationAttributes.Builder vibrationAttributes = new VibrationAttributes.Builder();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            vibrationAttributes.setUsage(VibrationAttributes.USAGE_MEDIA);
-        }
-        vm.vibrate(combo.combine(), vibrationAttributes.build());
+        vm.vibrate(combo.combine(), rumbleVibrationAttributes());
     }
 
     private void rumbleSingleVibrator(Vibrator vibrator, short lowFreqMotor, short highFreqMotor) {
@@ -177,10 +197,7 @@ final class ControllerRumbleRouter {
             if (vibrator.hasAmplitudeControl()) {
                 VibrationEffect effect = VibrationEffect.createOneShot(60000, simulatedAmplitude);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    VibrationAttributes vibrationAttributes = new VibrationAttributes.Builder()
-                            .setUsage(VibrationAttributes.USAGE_MEDIA)
-                            .build();
-                    vibrator.vibrate(effect, vibrationAttributes);
+                    vibrator.vibrate(effect, rumbleVibrationAttributes());
                 }
                 else {
                     AudioAttributes audioAttributes = new AudioAttributes.Builder()
@@ -195,10 +212,7 @@ final class ControllerRumbleRouter {
         // If we reach this point, we don't have amplitude controls available, so
         // we must emulate it by PWMing the vibration. Ick.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            VibrationAttributes vibrationAttributes = new VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_MEDIA)
-                    .build();
-            vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, onTime, offTime}, 0), vibrationAttributes);
+            vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, onTime, offTime}, 0), rumbleVibrationAttributes());
         }
         else {
             AudioAttributes audioAttributes = new AudioAttributes.Builder()

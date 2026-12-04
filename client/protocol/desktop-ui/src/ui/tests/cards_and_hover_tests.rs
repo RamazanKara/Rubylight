@@ -162,7 +162,12 @@ fn home_groups_by_installation_and_sorts_from_the_view_menu() {
     f.click_at(view.center(), egui::PointerButton::Primary);
     let row = |f: &Frames, label: &str| f.placed.iter().find(|(t, ..)| t == label).map(|p| p.1).expect(label);
     assert!(shows(&f, "Title") && shows(&f, "Ascending"), "{:?}", f.drawn);
-    for (next, says) in [(HomeSort::LastPlayed, "Last played"), (HomeSort::Playtime, "Play time"), (HomeSort::Title, "Title")] {
+    for (next, says) in [
+        (HomeSort::LastPlayed, "Last played"),
+        (HomeSort::Playtime, "Play time"),
+        (HomeSort::HostOrder, "Host order"),
+        (HomeSort::Title, "Title"),
+    ] {
         let at = row(&f, "Sort by");
         f.click_at(at.center(), egui::PointerButton::Primary);
         assert_eq!(f.l.settings.home_sort, next);

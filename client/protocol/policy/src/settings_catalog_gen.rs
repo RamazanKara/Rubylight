@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 178;
+pub const ANDROID_SETTING_COUNT: usize = 179;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 124;
+pub const DESKTOP_SETTING_COUNT: usize = 125;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -562,6 +562,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "performance_overlay_position",
         desktop_key: "overlay_position",
+        tier: "main",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "performance_overlay_opacity",
+        desktop_key: "overlay_opacity",
         tier: "main",
         scope: "global",
     },

@@ -527,7 +527,7 @@ fn play_time_is_offered_only_while_some_pc_sends_it() {
     let timed = merge_library(&[Source { last_played: Some(&played), playtime_minutes: Some(&minutes), ..source(1, "A", true, Some(&lib), None) }]);
     assert_eq!(offered_sorts(&timed), HomeSort::ALL);
     let untimed = merge_library(&[source(1, "A", true, Some(&lib), None)]);
-    assert_eq!(offered_sorts(&untimed), [HomeSort::Title, HomeSort::LastPlayed]);
+    assert_eq!(offered_sorts(&untimed), [HomeSort::Title, HomeSort::LastPlayed, HomeSort::HostOrder]);
     let settings = crate::config::Settings { home_sort: HomeSort::Playtime, home_order: HomeOrder::Descending, ..Default::default() };
     assert_eq!(Sort::shown(&settings, &timed), Sort { by: HomeSort::Playtime, order: HomeOrder::Descending });
     assert_eq!(Sort::shown(&settings, &untimed), Sort { by: HomeSort::Title, order: HomeOrder::Descending }, "the choice stays for when it does");
@@ -585,10 +585,12 @@ fn a_pcs_page_keeps_the_pcs_order_until_a_sort_is_chosen_and_then_follows_it() {
     // as never played beside balatro.
     assert_eq!(names(by(HomeSort::LastPlayed, HomeOrder::Descending)), ["Celeste", "Hades", "Apex", "balatro", "Desktop"]);
     assert_eq!(names(by(HomeSort::Playtime, HomeOrder::Descending)), ["balatro", "Hades", "Celeste", "Apex", "Desktop"]);
+    assert_eq!(names(by(HomeSort::HostOrder, HomeOrder::Ascending)), ["Hades", "Celeste", "balatro", "Apex", "Desktop"]);
+    assert_eq!(names(by(HomeSort::HostOrder, HomeOrder::Descending)), ["Desktop", "Apex", "balatro", "Celeste", "Hades"]);
     // Another PC's times say nothing of this one's list: play time goes by title, so A to Z keeps
     // the PC's order.
     assert_eq!(pc_offered_sorts(1, &entries), HomeSort::ALL);
-    assert_eq!(pc_offered_sorts(2, &entries), [HomeSort::Title, HomeSort::LastPlayed]);
+    assert_eq!(pc_offered_sorts(2, &entries), [HomeSort::Title, HomeSort::LastPlayed, HomeSort::HostOrder]);
     let other: Vec<String> = pc_list(apps.iter().collect(), 2, &entries, by(HomeSort::Playtime, HomeOrder::Ascending)).iter().map(|app| app.name.clone()).collect();
     assert_eq!(other, ["Hades", "Celeste", "balatro", "Apex", "Desktop"]);
 }

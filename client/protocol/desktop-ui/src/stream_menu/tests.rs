@@ -67,7 +67,7 @@ fn every_choice_for_a_button_is_one_the_desktop_can_draw_and_run() {
 
 fn everything() -> Available {
     Available {
-        mouse: Some(true), overlay: true, shortcuts: true, microphone: Some(false), quality: true, clipboard: true, image_clipboard: true,
+        keyboard: false, mouse: Some(true), overlay: true, shortcuts: true, microphone: Some(false), quality: true, clipboard: true, image_clipboard: true,
         commands: true, session: true, host_audio: true, controller_audio: true, usb: true, controller_settings: true, guests: true, suspend: Some(false), dvr: None, party_audio: false, exits: vec![HostExit::End, HostExit::CloseGame],
     }
 }
@@ -423,4 +423,24 @@ fn instant_replay_cards_stand_on_clips_only_behind_their_gate() {
     assert_eq!(card_text("record", Some(true)), (tr("Stop recording"), None));
     assert_eq!(card_text("record", Some(false)), (tr("Start recording"), None));
     assert_eq!((card_text("save_clip", None).0, icon("save_clip")), (tr("Save clip"), Icon::Download));
+}
+
+#[test]
+fn the_keyboard_tile_comes_first_where_an_on_screen_keyboard_types_into_the_pc() {
+    let tv = Available { keyboard: true, ..everything() };
+    assert_eq!(offers(&tv).first().map(|o| o.id.as_str()), Some("keyboard"));
+    assert_eq!(label("keyboard"), "Keyboard");
+    let desktop = Available { keyboard: false, ..everything() };
+    assert!(offers(&desktop).iter().all(|o| o.id != "keyboard"));
+}
+
+#[test]
+fn the_key_picker_keeps_eight_caps_where_they_fit_and_fewer_where_the_menu_is_narrow() {
+    // A desktop menu: 8 caps of a 60-point label fit in 600 points.
+    assert_eq!(picker_columns(600.0, 60.0, 8.0), 8);
+    // A TV's larger text in the same menu: Backspace at 110 points leaves room for 4.
+    assert_eq!(picker_columns(500.0, 110.0, 8.0), 4);
+    // Never fewer than one, never more than eight.
+    assert_eq!(picker_columns(50.0, 200.0, 8.0), 1);
+    assert_eq!(picker_columns(5000.0, 10.0, 8.0), 8);
 }

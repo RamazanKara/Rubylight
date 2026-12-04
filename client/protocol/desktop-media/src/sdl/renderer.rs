@@ -211,6 +211,12 @@ pub fn set_hdr_stream(hdr_stream: bool) {
 #[cfg(any(not(target_os = "macos"), test))]
 static WINDOW_HDR_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether Nightjar itself wrote `SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN` on the window.
+#[cfg(not(target_os = "macos"))]
+pub(super) fn window_hdr_set_by_nightjar() -> bool {
+    WINDOW_HDR_SET.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Sets the window's HDR state SDL's renderer draws for: under gamescope SDL has none to read
 /// (`handheld::gamescope_hdr_properties`), and an SDR fallback puts it back.
 ///
@@ -279,7 +285,8 @@ unsafe fn hdr_output(window: *mut SDL_Window, props: SDL_PropertiesID, renderer:
         // PQ that failed once this run is not tried again: its fallback serves HDR streams. Gamescope
         // offering HDR10 alone has no other, and tries it each time as before.
         let pq_failed_before = hdr_stream && !scrgb_first && offered.hdr10 && (!gamescope || offered.scrgb) && pq_failed();
-        let plan = handheld::plan(gamescope, window_hdr, display_hdr, hdr_asked, hdr_stream && !scrgb_first && !pq_failed_before, offered);
+        let prefer_pq = hdr_stream && !scrgb_first && !pq_failed_before;
+        let plan = handheld::plan(gamescope, window_hdr, display_hdr, hdr_stream, prefer_pq, offered);
         // Straight to the display (KMS) only an HDR stream's renderer leaves SDR, as on video planes.
         #[cfg(target_os = "linux")]
         let plan = match crate::kms::active() {
@@ -496,22 +503,49 @@ fn make_renderer(window: *mut SDL_Window, gpu: bool, vulkan: *mut SDL_GPUVulkanO
                 true,
             );
         }
+        let ask_linear = if cfg!(windows) {
+            gpu
+        } else {
+            gpu && HDR_STREAM.load(std::sync::atomic::Ordering::Relaxed)
+        };
         SDL_SetNumberProperty(
             props,
             SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER,
-            i64::from(if gpu {
+            i64::from(if ask_linear {
                 SDL_COLORSPACE_SRGB_LINEAR.0
             } else {
                 SDL_COLORSPACE_SRGB.0
             }),
         );
-        // Linux's GPU renderer starts as scRGB or SDR; `hdr_output` sets it again for another output.
+        // Linux's GPU renderer starts as scRGB only for HDR streams; the launcher and SDR streams
+        // stay on an SDR swapchain (`nightjar#216`) without creating a transient HDR swapchain.
         if !cfg!(windows) && gpu {
-            set_renderer_sdr_white(window, crate::handheld::renderer_sdr_white(crate::handheld::gamescope(), false));
+            if ask_linear {
+                set_renderer_sdr_white(window, crate::handheld::renderer_sdr_white(crate::handheld::gamescope(), false));
+            } else {
+                set_renderer_sdr_white(window, None);
+                if WINDOW_HDR_SET.load(std::sync::atomic::Ordering::Relaxed) {
+                    set_window_hdr(window, None);
+                }
+            }
         }
         let mut renderer = SDL_CreateRendererWithProperties(props);
         if !cfg!(windows) && gpu && !renderer.is_null() {
-            renderer = hdr_output(window, props, renderer);
+            if ask_linear {
+                renderer = hdr_output(window, props, renderer);
+            } else {
+                #[cfg(target_os = "linux")]
+                super::gpu_present::forget_pass_through(window);
+                #[cfg(target_os = "linux")]
+                let reason = if crate::kms::active() {
+                    crate::handheld::SdrReason::KmsWithoutHdrStream
+                } else {
+                    crate::handheld::SdrReason::SdrStream
+                };
+                #[cfg(not(target_os = "linux"))]
+                let reason = crate::handheld::SdrReason::SdrStream;
+                *OUTPUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(reason));
+            }
         }
         if renderer.is_null() {
             SDL_SetNumberProperty(

@@ -162,13 +162,18 @@ impl InlineSender {
                         if self.network_pacer.due() > now {
                             ctx.timer.until_paced(self.network_pacer.due());
                         }
+                        let max_batch =
+                            butterpollo_media_policy::network_pacing::recv_buf_batch_cap(
+                                ctx.s.config.client_recv_buf_kib,
+                                self.batch_kb * 1024,
+                            );
                         let budget =
                             butterpollo_media_policy::network_pacing::startup_batch_payload_limit_for_period(
                                 wire_frame,
                                 bps,
                                 remaining[0].len(),
                                 peer.ip().to_canonical().is_ipv6(),
-                                self.batch_kb * 1024,
+                                max_batch,
                                 ctx.stream_period,
                             );
                         let count = butterpollo_win_io::net::Batch::count(remaining, budget);

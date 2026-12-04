@@ -657,3 +657,60 @@ fn quick_resume_goes_back_into_the_running_game_and_otherwise_opens_the_library(
     unlisted.apps = Apps::NotLoaded;
     assert!(matches!(clicked(&unlisted, true)[..], [Command::OpenApps(_)]), "an unnamed game opens the library to load it");
 }
+
+#[test]
+fn a_tv_never_probes_for_pyrowave_and_reads_a_saved_one_as_automatic() {
+    use crate::config::{CodecPreference, PyroWaveDecoder};
+    let mut f = Frames::new(record("PC", true, false), Reach::Online);
+    f.size = vec2(1280.0, 12000.0);
+    f.l.tv = true;
+    f.l.settings.pyrowave_decoder = PyroWaveDecoder::Gpu;
+    // Chosen on another device and synced here.
+    f.l.settings.codec = CodecPreference::PyroWave;
+    f.l.go(Screen::Settings);
+    f.settle();
+    assert!(!crate::platform_hooks::pyrowave_probe_started_for_test(), "a TV has no GPU decoder to ask");
+    let name = super::settings::tv_codec_name_for_test(CodecPreference::PyroWave);
+    assert!(name.starts_with("Automatic") && name.contains("PyroWave"), "{name}");
+}
+
+/// A TV streams at its whole panel; above 4K60 Settings says the decoder may not keep up, and
+/// says nothing at 4K60 or on the desktop.
+#[test]
+fn a_tv_warns_above_4k60_and_only_there() {
+    let warning = super::settings::fall_behind_warning();
+    let shown = |tv: bool, refresh_hz: f32, fps: u32| {
+        let mut f = Frames::new(record("PC", true, false), Reach::Online);
+        f.size = vec2(1280.0, 12000.0);
+        f.l.tv = tv;
+        f.l.display = crate::stream_types::Display { width: 3840, height: 2160, refresh_hz, refresh_reported: true };
+        f.l.settings.fps = fps;
+        f.l.settings_view.section = "Video";
+        f.l.go(Screen::Settings);
+        f.settle();
+        shows(&f, warning)
+    };
+    assert!(shown(true, 120.0, 0), "Automatic on a 120 Hz panel");
+    assert!(shown(true, 60.0, 90), "90 fps chosen");
+    assert!(!shown(true, 60.0, 0), "4K60");
+    assert!(!shown(false, 120.0, 0), "the desktop");
+    assert!(super::settings::stream_may_fall_behind(7680, 4320, 60));
+    assert!(!super::settings::stream_may_fall_behind(3840, 2160, 60));
+}
+
+#[test]
+fn a_tv_explains_system_keys_under_mouse_and_keyboard_and_desktop_does_not() {
+    let note = super::settings::system_keys_note_for_test();
+    let shown = |tv: bool| {
+        let mut f = Frames::new(record("PC", true, false), Reach::Online);
+        f.size = vec2(1280.0, 12000.0);
+        f.l.tv = tv;
+        f.l.settings_view.section = "Mouse & keyboard";
+        f.l.settings_view.more.fill(true);
+        f.l.go(Screen::Settings);
+        f.settle();
+        shows(&f, note)
+    };
+    assert!(shown(true), "TV should explain Esc/Windows forwarding and Hold BACK");
+    assert!(!shown(false), "desktop must not show TV-only system-keys note");
+}

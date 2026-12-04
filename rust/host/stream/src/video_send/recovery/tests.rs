@@ -739,4 +739,76 @@ fn wired_auto_configures_loss_handoff_and_reports_adaptive_loss_reason() {
     }
 }
 
+#[test]
+fn small_client_recv_buf_caps_wired_and_adaptive_pacing_while_large_buf_is_untouched() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let packetizer = VideoPacketizer {
+        sequence: 0,
+        iv_counter: 0,
+        frame: 1,
+        packet_size: 1392,
+        fec_percent: 20,
+        min_fec: 2,
+        key: Some([0; 16]),
+    };
+    let period = Duration::from_nanos(16_666_667);
+    let peer: SocketAddr = "192.168.1.50:47998".parse().unwrap();
+    let route = Link {
+        bps: 1_000_000_000,
+        wireless: false,
+        ..Default::default()
+    };
+    let make_session = |recv_buf_kib: u32, cfg: &Config| {
+        let s = Session::new(
+            fixture.launch(fixture.client(0), Role::Stream),
+            butterpollo_media_policy::rtsp::Negotiated {
+                codec: 1,
+                bitrate_kbps: 40_000,
+                client_recv_buf_kib: recv_buf_kib,
+                ..Default::default()
+            },
+        );
+        s.bitrate
+            .store(40_000, std::sync::atomic::Ordering::Release);
+        configure(&s, cfg);
+        s
+    };
+
+    // Route pacing (default wired) and opt-in adaptive pacing both cap 256 KiB clients to ~98.3 Mbps.
+    for cfg_text in ["", "host_adaptive_pacing=true\n"] {
+        let cfg = Config::parse(cfg_text).unwrap();
+        let small = make_session(256, &cfg);
+        let large = make_session(2816, &cfg);
+        let unknown = make_session(0, &cfg);
+
+        let p_small = pace(&small, &cfg, &packetizer, period, peer, route);
+        let p_large = pace(&large, &cfg, &packetizer, period, peer, route);
+        let p_unknown = pace(&unknown, &cfg, &packetizer, period, peer, route);
+
+        assert_eq!(
+            p_large.bps, p_unknown.bps,
+            "healthy 2816 KiB untouched ({cfg_text})"
+        );
+        assert!(
+            p_small.bps <= 98_304_000,
+            "256 KiB pace {} should be capped <= 98.3 Mbps ({cfg_text})",
+            p_small.bps
+        );
+        if cfg_text.is_empty() {
+            assert_eq!(p_large.bps, 800_000_000);
+            assert_eq!(p_small.bps, 98_304_000);
+        } else {
+            // Adaptive pacing's ceiling itself is capped at 98_304 Kbps so it cannot probe to 290 Mbps.
+            assert_eq!(
+                small.automatic_pacing.lock().unwrap().snapshot()["ceiling_kbps"],
+                98_304
+            );
+            assert_eq!(
+                large.automatic_pacing.lock().unwrap().snapshot()["ceiling_kbps"],
+                800_000
+            );
+        }
+    }
+}
+
 mod route_unavailable;

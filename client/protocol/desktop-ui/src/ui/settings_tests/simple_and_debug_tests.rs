@@ -456,11 +456,11 @@ fn row_counts_at_defaults() {
 /// Each platform lists only the rows its build can use, so the number is its own: macOS has none of
 /// Linux' renderer and display output rows; Windows has rows of its own in their place.
 const ROWS_AT_DEFAULTS: usize = if cfg!(windows) {
-    103
+    104
 } else if cfg!(target_os = "macos") {
-    101
+    102
 } else {
-    103
+    104
 };
 
 /// Debug is listed only with "Show debug settings", while one of its settings is changed, while it

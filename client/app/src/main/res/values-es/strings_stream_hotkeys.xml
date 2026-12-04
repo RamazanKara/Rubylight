@@ -24,6 +24,8 @@
     <string name="stream_hotkey_action_overlay">Superposición de rendimiento</string>
     <string name="stream_hotkey_action_stream_menu">Centro de control</string>
     <string name="stream_hotkey_action_cursor">Mostrar u ocultar el cursor</string>
+    <string name="stream_hotkey_action_mouse_mode">Cambiar el modo del ratón</string>
+    <string name="stream_hotkey_action_mouse_mode_lock">Bloquear o desbloquear el modo del ratón</string>
     <string name="stream_hotkey_moved">%1$s ahora es %2$s</string>
     <string name="stream_hotkeys_unavailable">Atajos de la transmisión no disponibles: %1$s</string>
 </resources>

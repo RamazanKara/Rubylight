@@ -473,10 +473,11 @@ fn a_picture_in_memory_from_any_hardware_decoder_says_it_was_refused() {
     // Software and V4L2 M2M decoders have no hardware format to be refused.
     assert!(!refused_by(AV_PIX_FMT_NONE, AV_PIX_FMT_NV12));
     let device = ptr::dangling_mut::<c_void>();
+    assert_eq!(refused_name("hevc_d3d11va", Hardware::D3d11(device)), "hevc (software, D3D11VA refused)");
+    assert_eq!(refused_name("av1_vaapi", Hardware::Vaapi), "av1 (software, VAAPI refused)");
+    assert_eq!(refused_name("hevc_vulkan", Hardware::Vulkan(device)), "hevc (software, Vulkan refused)");
+    assert_eq!(refused_name("h264_nvdec", Hardware::Cuda), "h264 (software, NVDEC refused)");
     assert_eq!(refused_name("hevc d3d11va", Hardware::D3d11(device)), "hevc (software, D3D11VA refused)");
-    assert_eq!(refused_name("av1 vaapi", Hardware::Vaapi), "av1 (software, VAAPI refused)");
-    assert_eq!(refused_name("hevc vulkan", Hardware::Vulkan(device)), "hevc (software, Vulkan refused)");
-    assert_eq!(refused_name("h264 nvdec", Hardware::Cuda), "h264 (software, NVDEC refused)");
 }
 
 /// A software decoder is synchronous and never refused; a clean picture is not damaged.

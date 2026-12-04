@@ -5,6 +5,10 @@
     <string name="overlay_compact_screen_hz">%1$s Hz 屏幕</string>
     <string name="overlay_compact_rtt">RTT %1$s ms</string>
     <string name="overlay_compact_loss">丢包 %1$s%%</string>
+    <string name="overlay_micro">微型</string>
+    <string name="overlay_micro_rtt">%1$sms</string>
+    <string name="overlay_micro_loss">%1$s%%</string>
+    <string name="overlay_opacity_section">不透明度</string>
     <string name="overlay_compact_waiting">正在等待视频</string>
     <string name="link_notice_lowered">电脑已将码率降至 %1$s Mbps：网络</string>
     <string name="link_notice_keep">电脑已将码率降至 %1$s Mbps。若要保持你的码率，请打开控制中心并开启“保持我的码率”。</string>
@@ -85,4 +89,7 @@
     <string name="stream_shortcut_key_unsupported">%1$s 不能用于快捷键：点按将其移除。</string>
     <string name="stream_shortcut_no_keyboard">快捷键未发送：此设备无权向电脑发送键盘输入。</string>
     <string name="stream_shortcut_not_sent">快捷键未发送：串流当前不接受输入。</string>
+    <string name="stream_diagnostics">串流与设备诊断</string>
+    <string name="diagnostics_copy">复制诊断信息</string>
+    <string name="diagnostics_copied">已复制诊断信息</string>
 </resources>

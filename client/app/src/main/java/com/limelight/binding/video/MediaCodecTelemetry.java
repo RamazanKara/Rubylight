@@ -53,6 +53,13 @@ final class MediaCodecTelemetry {
     // Every video and audio datagram received, FEC parity included, over the same window.
     private long wireWindowStartBytes = -1;
     volatile float wireMbps = -1;
+    private final long[] audioStatsBuf = new long[MoonBridge.AUDIO_STATS_FIELDS];
+    private long audioWindowStartBytes = -1;
+    volatile int audioCodec;
+    volatile int audioChannels;
+    volatile int audioSampleRateHz;
+    volatile int audioBitDepth;
+    volatile int audioBitrateKbps;
 
     float pyroWaveLossTotal;
     int pyroWaveLossSamples;
@@ -120,10 +127,28 @@ final class MediaCodecTelemetry {
         long nowNs = System.nanoTime();
         long bytes = receivedVideoBytes.get();
         long wireBytes = MoonBridge.getWireBytesReceived();
+        boolean hasAudioStats = MoonBridge.getAudioStreamStats(audioStatsBuf);
         if (bitrateWindowStartNs != 0) {
-            receivedVideoMbps = PerformanceOverlay.videoMbps(bytes - bitrateWindowStartBytes, nowNs - bitrateWindowStartNs);
+            long elapsedNs = nowNs - bitrateWindowStartNs;
+            receivedVideoMbps = PerformanceOverlay.videoMbps(bytes - bitrateWindowStartBytes, elapsedNs);
             wireMbps = wireWindowStartBytes >= 0 && wireBytes >= wireWindowStartBytes
-                    ? PerformanceOverlay.videoMbps(wireBytes - wireWindowStartBytes, nowNs - bitrateWindowStartNs) : -1;
+                    ? PerformanceOverlay.videoMbps(wireBytes - wireWindowStartBytes, elapsedNs) : -1;
+            if (hasAudioStats) {
+                long audioBytes = audioStatsBuf[MoonBridge.AUDIO_STAT_WIRE_BYTES];
+                if (audioWindowStartBytes >= 0 && audioBytes >= audioWindowStartBytes && elapsedNs > 0) {
+                    audioBitrateKbps = (int) Math.round(
+                            (audioBytes - audioWindowStartBytes) * 8.0 / (elapsedNs / 1_000_000.0));
+                }
+                audioWindowStartBytes = audioBytes;
+            }
+        } else if (hasAudioStats) {
+            audioWindowStartBytes = audioStatsBuf[MoonBridge.AUDIO_STAT_WIRE_BYTES];
+        }
+        if (hasAudioStats) {
+            audioCodec = (int) audioStatsBuf[MoonBridge.AUDIO_STAT_CODEC];
+            audioChannels = (int) audioStatsBuf[MoonBridge.AUDIO_STAT_CHANNELS];
+            audioSampleRateHz = (int) audioStatsBuf[MoonBridge.AUDIO_STAT_SAMPLE_RATE];
+            audioBitDepth = (int) audioStatsBuf[MoonBridge.AUDIO_STAT_BIT_DEPTH];
         }
         bitrateWindowStartNs = nowNs;
         bitrateWindowStartBytes = bytes;

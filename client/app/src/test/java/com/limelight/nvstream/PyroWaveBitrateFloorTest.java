@@ -44,8 +44,12 @@ public class PyroWaveBitrateFloorTest {
         assertEquals(900000, PyroWaveBitrateFloor.defaultKbps(3840, 2160, 60, 1000));
         assertEquals(270000, PyroWaveBitrateFloor.defaultKbps(1920, 1080, 60, 300));
         assertEquals(186624, PyroWaveBitrateFloor.defaultKbps(1920, 1080, 60, 100));
-        assertEquals(2000000, PyroWaveBitrateFloor.defaultKbps(3840, 2160, 120, 10000));
-        assertEquals(2000000, PyroWaveBitrateFloor.defaultKbps(3840, 2160, 120, Integer.MAX_VALUE));
+        assertEquals(3185050, PyroWaveBitrateFloor.defaultKbps(3840, 2160, 120, 10000));
+        assertEquals(2831156, PyroWaveBitrateFloor.defaultKbps(2560, 1440, 240, 10000));
+        assertEquals(6370100, PyroWaveBitrateFloor.defaultKbps(3840, 2160, 240, 10000));
+        assertEquals(StreamConfiguration.PYROWAVE_MAX_BITRATE_KBPS,
+                PyroWaveBitrateFloor.defaultKbps(3840, 2160, 360, 10000));
+        assertEquals(3185050, PyroWaveBitrateFloor.defaultKbps(3840, 2160, 120, Integer.MAX_VALUE));
         // 10G at 4K60 and 2.5G get the full clean target; 1G at 1440p120 about 900 Mbps; unknown 900.
         assertEquals(1592525, PyroWaveBitrateFloor.defaultKbps(3840, 2160, 60, 10000));
         assertEquals(900000, PyroWaveBitrateFloor.defaultKbps(2560, 1440, 120, 1000));

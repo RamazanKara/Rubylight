@@ -315,19 +315,110 @@ pub(super) fn hdr_asked() -> bool {
     HDR_ASKED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// [`any_display_hdr`], and straight to the display (KMS), where SDL reports no display's HDR,
-/// whether `window`'s connector takes HDR metadata and BT.2020 and its display's EDID says PQ, as
-/// for HDR on video planes (`kms_scanout::display_hdr`). Mesa's KHR_display (25.3 and later) sets
-/// the connector's Colorspace and HDR metadata from the GPU renderer's HDR10 swapchain.
-pub fn display_hdr_for(window: *mut SDL_Window) -> bool {
-    if any_display_hdr() {
+/// Compositor-reported `SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN` on `window`, excluding any synthetic
+/// flag Nightjar wrote itself for gamescope or KMS.
+fn compositor_window_hdr(window: *mut SDL_Window) -> bool {
+    if window.is_null() {
+        return false;
+    }
+    // SAFETY: `window` is live on the main thread; SDL's property name is a constant.
+    let flag = unsafe {
+        SDL_GetBooleanProperty(
+            SDL_GetWindowProperties(window),
+            SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN,
+            false,
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    let reported = crate::handheld::window_hdr_reported(flag, super::renderer::window_hdr_set_by_nightjar());
+    #[cfg(target_os = "macos")]
+    let reported = flag;
+    reported
+}
+
+/// Pure decision behind [`display_hdr_capable`]: combines SDL's display HDR property, the window's
+/// compositor-reported HDR state (for Wayland compositors with frog color management), Linux KMS
+/// connector/EDID HDR capability, and gamescope's swapchain HDR offer (defaulting to true under
+/// gamescope while no GPU renderer surface can be queried yet).
+pub fn resolve_display_hdr_capable(
+    any_display: bool,
+    window_hdr: bool,
+    kms_hdr: bool,
+    gamescope: bool,
+    gamescope_gpu_offered: Option<bool>,
+) -> bool {
+    if any_display || window_hdr || kms_hdr {
         return true;
     }
-    #[cfg(target_os = "linux")]
-    if !window.is_null() && crate::kms::active() {
-        return crate::stream::kms_scanout::display_hdr(window).is_ok();
+    if gamescope {
+        return gamescope_gpu_offered.unwrap_or(true);
     }
-    let _ = window;
+    false
+}
+
+/// Single-source-of-truth check for whether this display can show HDR (for Settings' HDR Auto,
+/// Home's setup card, and display/HDR hotplug refreshes).
+///
+/// Unifies:
+/// - [`any_display_hdr`] (Windows, macOS, and Wayland compositors reporting display HDR),
+/// - `SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN` on `window` (for Wayland compositors with frog color
+///   management that only report HDR on windows, filtered against Nightjar's own synthetic flag),
+/// - Linux KMS connector + EDID HDR capability (`kms_scanout::display_hdr`) when drawing straight
+///   to the display (`nightjar#276`), and
+/// - Gamescope's HDR swapchain offer (when a GPU renderer is active) or gamescope fallback.
+pub fn display_hdr_capable(window: *mut SDL_Window, renderer: *mut SDL_Renderer) -> bool {
+    let any_display = any_display_hdr();
+    let window_hdr = compositor_window_hdr(window);
+    #[cfg(target_os = "linux")]
+    let kms_hdr = !window.is_null()
+        && crate::kms::active()
+        && crate::stream::kms_scanout::display_hdr(window).is_ok();
+    #[cfg(not(target_os = "linux"))]
+    let kms_hdr = false;
+    let gamescope = crate::handheld::gamescope();
+    #[cfg(not(target_os = "macos"))]
+    let gamescope_gpu_offered = if gamescope && !renderer.is_null() {
+        // SAFETY: `renderer` is live on the main thread.
+        let device = unsafe {
+            SDL_GetPointerProperty(
+                SDL_GetRendererProperties(renderer),
+                SDL_PROP_RENDERER_GPU_DEVICE_POINTER,
+                std::ptr::null_mut(),
+            )
+        };
+        if !device.is_null() {
+            let off = offered(renderer);
+            Some(off.scrgb || off.hdr10)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    #[cfg(target_os = "macos")]
+    let gamescope_gpu_offered = {
+        let _ = renderer;
+        None
+    };
+    resolve_display_hdr_capable(any_display, window_hdr, kms_hdr, gamescope, gamescope_gpu_offered)
+}
+
+/// [`any_display_hdr`], compositor-reported window HDR, and straight to the display (KMS), where
+/// SDL reports no display's HDR, whether `window`'s connector takes HDR metadata and BT.2020 and
+/// its display's EDID says PQ, as for HDR on video planes (`kms_scanout::display_hdr`). Mesa's
+/// KHR_display (25.3 and later) sets the connector's Colorspace and HDR metadata from the GPU
+/// renderer's HDR10 swapchain.
+pub fn display_hdr_for(window: *mut SDL_Window) -> bool {
+    any_display_hdr() || compositor_window_hdr(window) || kms_display_hdr(window)
+}
+
+#[cfg(target_os = "linux")]
+fn kms_display_hdr(window: *mut SDL_Window) -> bool {
+    !window.is_null() && crate::kms::active() && crate::stream::kms_scanout::display_hdr(window).is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kms_display_hdr(_window: *mut SDL_Window) -> bool {
     false
 }
 

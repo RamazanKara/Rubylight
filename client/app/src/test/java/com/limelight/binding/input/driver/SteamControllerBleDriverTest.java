@@ -7,8 +7,11 @@
 package com.limelight.binding.input.driver;
 
 import android.app.Application;
+import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothProfile;
+import android.os.Handler;
 
 import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.nvstream.jni.MoonBridge;
@@ -30,7 +33,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -506,6 +511,93 @@ public class SteamControllerBleDriverTest {
         // Completing the final restore write disconnects and closes GATT cleanly.
         driver.gattCallback.onCharacteristicWrite(gatt, featureChar, BluetoothGatt.GATT_SUCCESS);
         assertEquals(1, FakeBluetoothGatt.disconnects.get());
+        assertEquals(1, FakeBluetoothGatt.closes.get());
+    }
+
+    @Test
+    public void stopPreservesWriteWatchdogAndAwaitCloseDrainsSlowGattOnHandlerThread() throws Exception {
+        RecordingListener listener = new RecordingListener();
+        BluetoothDevice device = Shadow.newInstanceOf(BluetoothDevice.class);
+        ReflectionHelpers.setField(device, "mAddress", "AA:BB:CC:DD:EE:01");
+        SteamControllerBleDriver driver = new SteamControllerBleDriver(
+                0x5C05, listener, org.robolectric.RuntimeEnvironment.getApplication(), device, true);
+        BluetoothGatt gatt = Shadow.newInstanceOf(BluetoothGatt.class);
+        BluetoothGattCharacteristic featureChar = new BluetoothGattCharacteristic(
+                UUID.fromString("100f6c34-1735-4313-b402-38567131e5f3"),
+                BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_READ,
+                BluetoothGattCharacteristic.PERMISSION_WRITE);
+        ReflectionHelpers.setField(driver, "gatt", gatt);
+        ReflectionHelpers.setField(driver, "writeChar", featureChar);
+
+        // Start an in-flight keep-alive write so writeBusy == true when stop() is called.
+        driver.enqueueWrite(SteamControllerBleDriver.buildLinkSettingsCommand(true, true));
+        assertEquals(1, FakeBluetoothGatt.writtenValues.size());
+
+        driver.stop();
+        assertTrue("writeWatchdog must remain armed while in-flight write drains",
+                (boolean) ReflectionHelpers.getField(driver, "writeBusy"));
+        Runnable watchdog = ReflectionHelpers.getField(driver, "writeWatchdog");
+        Handler handler = ReflectionHelpers.getField(driver, "handler");
+        assertNotNull(watchdog);
+        assertTrue(handler.hasCallbacks(watchdog));
+        assertEquals("GATT must remain open until slow restore writes complete", 0, FakeBluetoothGatt.closes.get());
+
+        // Drive slow GATT write completions from a background thread (simulating BLE Binder callbacks).
+        CountDownLatch responderStarted = new CountDownLatch(1);
+        Thread responder = new Thread(() -> {
+            responderStarted.countDown();
+            try {
+                for (int i = 0; i < 4; i++) {
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                    while (FakeBluetoothGatt.writtenValues.size() <= i && System.nanoTime() < deadline) {
+                        Thread.sleep(5);
+                    }
+                    Thread.sleep(25);
+                    driver.gattCallback.onCharacteristicWrite(gatt, featureChar, BluetoothGatt.GATT_SUCCESS);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "test-slow-gatt");
+        responder.start();
+        assertTrue(responderStarted.await(1, TimeUnit.SECONDS));
+
+        assertTrue("awaitClose must wait for slow restore writes and return true once closed",
+                driver.awaitClose(2500));
+        responder.join(2000);
+        assertEquals(4, FakeBluetoothGatt.writtenValues.size());
+        assertArrayEquals(new byte[] {SteamController2026Driver.CMD_LOAD_DEFAULT_SETTINGS, 0},
+                FakeBluetoothGatt.writtenValues.get(1));
+        assertArrayEquals(new byte[] {SteamController2026Driver.CMD_SET_DEFAULT_DIGITAL_MAPPINGS, 0},
+                FakeBluetoothGatt.writtenValues.get(2));
+        assertArrayEquals(SteamControllerBleDriver.buildLinkSettingsCommand(false, false),
+                FakeBluetoothGatt.writtenValues.get(3));
+        assertEquals(1, FakeBluetoothGatt.disconnects.get());
+        assertEquals(1, FakeBluetoothGatt.closes.get());
+    }
+
+    @Test
+    public void disconnectedDuringClosingCompletesCloseImmediately() {
+        RecordingListener listener = new RecordingListener();
+        BluetoothDevice device = Shadow.newInstanceOf(BluetoothDevice.class);
+        ReflectionHelpers.setField(device, "mAddress", "AA:BB:CC:DD:EE:02");
+        SteamControllerBleDriver driver = new SteamControllerBleDriver(
+                0x5C06, listener, org.robolectric.RuntimeEnvironment.getApplication(), device, true);
+        BluetoothGatt gatt = Shadow.newInstanceOf(BluetoothGatt.class);
+        BluetoothGattCharacteristic featureChar = new BluetoothGattCharacteristic(
+                UUID.fromString("100f6c34-1735-4313-b402-38567131e5f3"),
+                BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_READ,
+                BluetoothGattCharacteristic.PERMISSION_WRITE);
+        ReflectionHelpers.setField(driver, "gatt", gatt);
+        ReflectionHelpers.setField(driver, "writeChar", featureChar);
+
+        driver.enqueueWrite(SteamControllerBleDriver.buildLinkSettingsCommand(true, true));
+        driver.stop();
+        assertEquals(0, FakeBluetoothGatt.closes.get());
+
+        driver.gattCallback.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_DISCONNECTED);
+        assertTrue("STATE_DISCONNECTED while closing must complete close without waiting for fallback",
+                driver.awaitClose(1000));
         assertEquals(1, FakeBluetoothGatt.closes.get());
     }
 }

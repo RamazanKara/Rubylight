@@ -276,8 +276,29 @@ fn a_page_keeps_its_backdrop_when_its_cover_is_given_up_for_room() {
         super::backdrop::Want::Art { texture, glow, .. } => assert_eq!((texture.id(), glow), (ambient.id(), Color32::RED)),
         _ => panic!("the ambient of the cover that was given up"),
     }
-    assert!(super::cards::poster_caption(Some(&Art::Dropped)), "named underneath, as a cover on its way is");
-    assert_eq!(super::cards::poster_caption(Some(&Art::Dropped)), super::cards::poster_caption(Some(&Art::Loading)));
+    let draw = |art: Option<&Art>| {
+        let mut drawn = Vec::new();
+        let mut output = f.ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = super::cards::poster(ui, Id::unique("dropped-poster"), "App 1", art, super::cards::Badge::None, 150.0);
+        });
+        output.textures_delta.clear();
+        for c in &output.shapes {
+            if let egui::Shape::Text(t) = &c.shape {
+                drawn.push(t.galley.text().to_owned());
+            } else if let egui::Shape::Vec(v) = &c.shape {
+                for s in v {
+                    if let egui::Shape::Text(t) = s {
+                        drawn.push(t.galley.text().to_owned());
+                    }
+                }
+            }
+        }
+        drawn
+    };
+    let dropped_drawn = draw(Some(&Art::Dropped));
+    let loading_drawn = draw(Some(&Art::Loading));
+    assert!(dropped_drawn.iter().any(|t| t == "App 1"), "named underneath, as a cover on its way is: {dropped_drawn:?}");
+    assert_eq!(dropped_drawn, loading_drawn);
 }
 
 /// Nothing draws a cover larger than the game page does, which is the size covers are kept for

@@ -144,7 +144,7 @@ public class SettingsCatalogGen {
     public static final int HEVC_LOW_LATENCY_OFF = 2;
     static final String PHONE_PERFORMANCE_HINTS_PREF_STRING = "checkbox_phone_performance_hints";
     static final String FRACTIONAL_VSYNC_PREF_STRING = "checkbox_fractional_vsync";
-    static final boolean DEFAULT_FRACTIONAL_VSYNC = false;
+    static final boolean DEFAULT_FRACTIONAL_VSYNC = true;
     static final String RETIRED_PYROWAVE_PREACQUIRE_PREF_STRING = "checkbox_pyrowave_preacquire";
     static final String CLIENT_ROAMING_PREF_STRING = "checkbox_client_roaming";
     static final String ROAMING_METERED_PREF_STRING = "checkbox_roaming_metered";

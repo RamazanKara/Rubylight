@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <libavcodec/avcodec.h>
+#include <libavutil/error.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/hwcontext.h>
 #include <opus/opus_multistream.h>
@@ -282,11 +283,19 @@ static int video_setup(int format,int width,int height,int rate,void*context,int
     if(format != requested_format){fprintf(stderr,"Codec fallback: requested=%d negotiated=%d\n",requested_format,format);return -1;}
 #ifdef BUTTERPOLLO_PYROWAVE
     if(format&VIDEO_FORMAT_MASK_PYROWAVE){
-        if(width!=requested_width||height!=requested_height||pyrowave_create_device_by_compat(0,0,NULL,NULL,NULL,
+        if(width!=requested_width||height!=requested_height){
+            fprintf(stderr,"PyroWave dimension mismatch: requested=%dx%d negotiated=%dx%d\n",requested_width,requested_height,width,height);
+            return -1;
+        }
+        int pyro_err=pyrowave_create_device_by_compat(0,0,NULL,NULL,NULL,
 #if PYROWAVE_API_VERSION_MAJOR>=1
             VK_QUEUE_GLOBAL_PRIORITY_MEDIUM,
 #endif
-            &pyro_device))return -1;
+            &pyro_device);
+        if(pyro_err){
+            fprintf(stderr,"pyrowave_create_device_by_compat failed: %d\n",pyro_err);
+            return -1;
+        }
         pyrowave_decoder_create_info info={.device=pyro_device,.width=width,.height=height,
             .chroma=(format&VIDEO_FORMAT_MASK_YUV444)!=0,.fragment_path=false};
         printf("DECODER codec=pyrowave bitstream=%s readback_bits=8\n",PYROWAVE_BITSTREAM_ID);
@@ -297,17 +306,23 @@ static int video_setup(int format,int width,int height,int rate,void*context,int
     // libdav1d, FFmpeg's default AV1 decoder, has no hardware path.
     const AVCodec *codec=(getenv("BUTTERPOLLO_TEST_HW_DECODER")&&id==AV_CODEC_ID_AV1)?avcodec_find_decoder_by_name("av1"):NULL;
     if(!codec)codec=avcodec_find_decoder(id);if(!codec){fprintf(stderr,"Independent decoder unavailable for codec %d\n",id);return -1;}
-    decoder=avcodec_alloc_context3(codec);if(!decoder)return -1;
+    decoder=avcodec_alloc_context3(codec);
+    if(!decoder){fprintf(stderr,"avcodec_alloc_context3(%s) failed\n",codec->name);return -1;}
     const char *hardware=getenv("BUTTERPOLLO_TEST_HW_DECODER");
     if(hardware){
         enum AVHWDeviceType type=av_hwdevice_find_type_by_name(hardware);
-        if(type==AV_HWDEVICE_TYPE_NONE)return -1;
+        if(type==AV_HWDEVICE_TYPE_NONE){fprintf(stderr,"Unknown hardware decoder type: %s\n",hardware);return -1;}
         for(int i=0;;i++){
             const AVCodecHWConfig *config=avcodec_get_hw_config(codec,i);
-            if(!config){fprintf(stderr,"Decoder does not support %s\n",hardware);return -1;}
+            if(!config){fprintf(stderr,"Decoder %s does not support %s\n",codec->name,hardware);return -1;}
             if(config->device_type==type&&(config->methods&AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)){hardware_format=config->pix_fmt;break;}
         }
-        if(av_hwdevice_ctx_create(&decoder->hw_device_ctx,type,getenv("BUTTERPOLLO_TEST_HW_DEVICE"),NULL,0)<0)return -1;
+        const char *hw_device=getenv("BUTTERPOLLO_TEST_HW_DEVICE");
+        int hw_err=av_hwdevice_ctx_create(&decoder->hw_device_ctx,type,hw_device,NULL,0);
+        if(hw_err<0){
+            fprintf(stderr,"av_hwdevice_ctx_create(%s, %s) failed: %s (%d)\n",hardware,hw_device?hw_device:"default",av_err2str(hw_err),hw_err);
+            return -1;
+        }
         decoder->get_format=select_hardware_format;decoder->extra_hw_frames=8;
         printf("HARDWARE_DECODER type=%s format=%s\n",hardware,av_get_pix_fmt_name(hardware_format));
     }
@@ -317,6 +332,7 @@ static int video_setup(int format,int width,int height,int rate,void*context,int
     // this independent streaming decoder parallel within a picture instead.
     if(strcmp(codec->name,"libdav1d")==0)av_dict_set(&options,"max_frame_delay","1",0);
     int result=avcodec_open2(decoder,codec,&options);av_dict_free(&options);
+    if(result<0){fprintf(stderr,"avcodec_open2(%s) failed: %s (%d)\n",codec->name,av_err2str(result),result);return result;}
     printf("DECODER codec=%s active_thread_type=%d delay=%d\n",codec->name,decoder->active_thread_type,decoder->delay);
     return result;
 }

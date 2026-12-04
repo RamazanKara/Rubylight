@@ -780,3 +780,83 @@ fn apply_accepts_canonicalized_zero_and_equivalent_rational_limits() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn step_timeout_allows_five_seconds_for_profile_ipc() {
+    assert_eq!(step_timeout("SaveProfile"), Duration::from_secs(5));
+    assert_eq!(step_timeout("UpdateProfiles"), Duration::from_secs(5));
+    assert_eq!(step_timeout("LoadProfile"), Duration::from_secs(5));
+    assert_eq!(step_timeout("SetFlags"), Duration::from_secs(2));
+    assert_eq!(step_timeout("reading the request"), Duration::from_secs(2));
+}
+
+#[test]
+fn apply_retries_once_on_transient_helper_timeout_and_caps_retries() -> Result<()> {
+    let dir = profile_fixture("[Framerate]\nLimit=0\nLimitDenominator=1\n")?;
+    let wanted = BTreeMap::from([
+        ("Limit".into(), Some(144)),
+        ("LimitDenominator".into(), Some(1)),
+        ("SyncLimiter".into(), Some(1)),
+    ]);
+
+    // First attempt times out transiently, second succeeds.
+    let mut attempts = 0usize;
+    let rep = apply_with(dir.path(), &wanted, Some(false), true, |req| {
+        attempts += 1;
+        if attempts == 1 {
+            Err(HelperTimeout(
+                "RTSS helper timed out after 5002 ms in SaveProfile; RTSS may be unresponsive"
+                    .into(),
+            )
+            .into())
+        } else {
+            write_profile(&req.root, &wanted)?;
+            Ok(reply(&wanted))
+        }
+    })?;
+    assert_eq!(attempts, 2);
+    assert_eq!(rep.values["Limit"], Some(144));
+    assert_eq!(properties(&read(dir.path())?)?, wanted);
+
+    // Persistent timeout stops after one retry (2 attempts total).
+    let mut attempts = 0usize;
+    let err = apply_with(dir.path(), &wanted, Some(false), true, |_| {
+        attempts += 1;
+        Err(HelperTimeout("RTSS helper timed out after 5001 ms in SaveProfile".into()).into())
+    })
+    .unwrap_err();
+    assert_eq!(attempts, 2);
+    assert!(err.to_string().contains("timed out"), "{err}");
+
+    // Non-timeout error fails immediately without retrying.
+    let mut attempts = 0usize;
+    let err = apply_with(dir.path(), &wanted, Some(false), true, |_| {
+        attempts += 1;
+        bail!("RTSS helper exited during SaveProfile")
+    })
+    .unwrap_err();
+    assert_eq!(attempts, 1);
+    assert!(err.to_string().contains("exited"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn wait_ready_retries_until_probe_succeeds_and_surfaces_last_error_on_expiry() {
+    let mut attempts = 0usize;
+    let ok = wait_ready_with(Duration::from_millis(200), Duration::ZERO, || {
+        attempts += 1;
+        if attempts < 3 {
+            bail!("not ready yet")
+        }
+        Ok(reply(&BTreeMap::new()))
+    })
+    .unwrap();
+    assert_eq!(attempts, 3);
+    assert_eq!(ok.flags, 0);
+
+    let err = wait_ready_with(Duration::ZERO, Duration::ZERO, || {
+        bail!("RTSS helper timed out in UpdateProfiles")
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("UpdateProfiles"), "{err}");
+}

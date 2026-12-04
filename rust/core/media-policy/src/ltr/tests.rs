@@ -355,9 +355,9 @@ fn repair_advances_next_past_sole_surviving_anchor() {
 }
 #[test]
 fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
-    // Disabled LTR and explicit-counter codecs (H.264/AV1) never force rollover.
+    // Explicit-counter codecs (H.264/AV1) never force rollover, with or without LTR.
     for mut references in [
-        References::new(0, Counter::PictureOrder),
+        References::new(0, Counter::Explicit),
         References::new(4, Counter::Explicit),
     ] {
         let idr = references.plan(1, true);
@@ -403,4 +403,39 @@ fn hevc_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
     assert!(!references.needs_idr_rollover(rollover_frame + 1));
     assert!(!references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES - 1));
     assert!(references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES));
+}
+
+#[test]
+fn hevc_non_ltr_rolls_over_with_an_idr_before_16_bit_poc_limit() {
+    // Non-LTR HEVC (0 LTR slots, enabled() == false) still rolls over at 30,000 frames.
+    for mut references in [References::new(0, Counter::PictureOrder), {
+        let mut r = References::default();
+        r.set_counter(Counter::PictureOrder);
+        r
+    }] {
+        assert!(!references.enabled());
+        assert!(!references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+        let idr = references.plan(1, true);
+        references.accepted(1, &idr);
+        assert!(!references.needs_idr_rollover(HEVC_POC_ROLLOVER_FRAMES));
+        assert!(references.needs_idr_rollover(1 + HEVC_POC_ROLLOVER_FRAMES));
+
+        let rollover_frame = 1 + HEVC_POC_ROLLOVER_FRAMES;
+        let rollover = references.plan(rollover_frame, true);
+        assert_eq!((rollover.mark, rollover.reference), (None, None));
+        references.accepted(rollover_frame, &rollover);
+        assert!(!references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES - 1));
+        assert!(references.needs_idr_rollover(rollover_frame + HEVC_POC_ROLLOVER_FRAMES));
+    }
+
+    // Disabling LTR mid-stream preserves Counter::PictureOrder for future IDRs.
+    let mut references = References::new(4, Counter::PictureOrder);
+    let idr = references.plan(1, true);
+    references.accepted(1, &idr);
+    references.disable();
+    assert!(!references.enabled());
+    let next_idr = references.plan(10, true);
+    references.accepted(10, &next_idr);
+    assert!(!references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES - 1));
+    assert!(references.needs_idr_rollover(10 + HEVC_POC_ROLLOVER_FRAMES));
 }

@@ -112,7 +112,22 @@ impl Session {
             );
         }
         let metadata = self.encoded_metadata();
-        let idr = self.keyframe(idr);
+        let rollover_idr = again.is_none()
+            && !idr
+            && !self.force_idr
+            && metadata == self.submitted_metadata
+            && self.needs_idr_rollover(frame);
+        if rollover_idr {
+            tracing::info!(
+                frame,
+                "forcing HEVC keyframe rollover before 2^15 picture order count"
+            );
+        }
+        let idr = if again.is_some() {
+            idr || self.force_idr || metadata != self.submitted_metadata
+        } else {
+            self.keyframe(idr)
+        };
         // The session's picture parameters, zeroed once at open: this resets
         // the fields that change per frame and leaves the rest -- the
         // reserved areas NV_ENC_PIC_PARAMS requires to stay zero included --

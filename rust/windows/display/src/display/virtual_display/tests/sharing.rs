@@ -264,7 +264,7 @@ fn a_vrr_stream_and_a_fixed_rate_stream_share_a_virtual_display_either_way() {
 }
 
 #[test]
-fn a_shared_virtual_display_scales_another_resolution_and_refuses_an_unlisted_refresh() {
+fn a_shared_virtual_display_scales_another_resolution_and_keeps_current_mode_when_raise_refused() {
     let fixed = (2880, 1800, 120_000);
     let mut displays = crate::display::virtual_display::Leases::new();
     let first = stream(&mut displays, fixed, Some(Fake::new(fixed))).unwrap();
@@ -274,16 +274,12 @@ fn a_shared_virtual_display_scales_another_resolution_and_refuses_an_unlisted_re
     assert_eq!(needed, None);
     assert!(attached);
     drop(second);
-    // A refresh Windows refuses to raise the display to still fails with why.
+    // A refresh Windows refuses to raise the display to falls back to its
+    // existing mode rather than failing launch with HTTP 503.
     first.lock().unwrap().refuses.push(1_000_000);
-    let error = stream(&mut displays, (2880, 1800, 1_000_000), None)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(
-        error,
-        "shared virtual display already uses a different mode: it runs at 120.000 Hz, and Windows refused the 1000.000 Hz this stream asks for"
-    );
-    // Windows left 60 Hz behind: the stream already on it gets its mode back.
+    let joined = stream(&mut displays, (2880, 1800, 1_000_000), None).unwrap();
+    assert!(Arc::ptr_eq(&first, &joined));
+    // Windows left 60 Hz behind: the shared display gets its 120 Hz mode back.
     let display = first.lock().unwrap();
     assert_eq!(display.mode, fixed);
     assert_eq!(display.shown.get(), fixed);
@@ -291,6 +287,22 @@ fn a_shared_virtual_display_scales_another_resolution_and_refuses_an_unlisted_re
         display.log.borrow().last().map(String::as_str),
         Some("stream raise refused")
     );
+}
+
+#[test]
+fn a_refused_1000_hz_vrr_raise_falls_back_to_fastest_listed_rate_above_current() {
+    let fixed = (3840, 2160, 120_000);
+    let mut displays = crate::display::virtual_display::Leases::new();
+    let mut fake = Fake::new(fixed);
+    fake.listed.borrow_mut().push((3840, 2160, 240_000));
+    fake.listed.borrow_mut().push((3840, 2160, 480_000));
+    fake.refuses.push(1_000_000);
+    let first = stream(&mut displays, fixed, Some(fake)).unwrap();
+    let joined = stream(&mut displays, (3840, 2160, 1_000_000), None).unwrap();
+    assert!(Arc::ptr_eq(&first, &joined));
+    let display = first.lock().unwrap();
+    assert_eq!(display.mode, (3840, 2160, 480_000));
+    assert_eq!(display.shown.get(), (3840, 2160, 480_000));
 }
 
 #[test]
@@ -506,7 +518,7 @@ fn a_turn_to_a_size_windows_lists_at_other_rates_waits_for_its_own() {
 }
 
 #[test]
-fn a_rate_windows_never_lists_is_not_set_and_the_stream_is_refused_with_why() {
+fn a_rate_windows_never_lists_is_not_set_and_the_stream_keeps_current_mode() {
     let fixed = (1920, 1080, 120_000);
     let mut displays = crate::display::virtual_display::Leases::new();
     let first = stream(&mut displays, fixed, Some(Fake::new(fixed))).unwrap();
@@ -515,15 +527,10 @@ fn a_rate_windows_never_lists_is_not_set_and_the_stream_is_refused_with_why() {
         display.lists_after = None;
         display.log.borrow_mut().clear();
     }
-    let error = stream(&mut displays, (1920, 1080, 1_000_000), None)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(
-        error,
-        "shared virtual display already uses a different mode: it runs at 120.000 Hz, and Windows refused the 1000.000 Hz this stream asks for"
-    );
+    let joined = stream(&mut displays, (1920, 1080, 1_000_000), None).unwrap();
+    assert!(Arc::ptr_eq(&first, &joined));
     let display = first.lock().unwrap();
-    // The unlisted rate was never set; the stream on it keeps its mode.
+    // The unlisted rate was never set; the stream joins at the existing mode.
     assert!(display.looks.get() > 1);
     assert_eq!(
         *display.log.borrow(),

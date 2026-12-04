@@ -1969,3 +1969,5 @@
 ["Microphone device", "マイクデバイス"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "PC に送信するマイクを選択します。システムデフォルトは OS の入力に従います。Windows で特定のデバイスを選ぶとシステムエコーキャンセルは使われません。"]
 ["{} opens the Control Center", "{}でコントロールセンターを開く"]
+["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "ウィンドウモードでは、可変リフレッシュレートは V-Sync の設定にフォールバックします。"]
+["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "リモートモニターは表示専用です。マウスとキーボードにはデスクトップを使ってください。"]

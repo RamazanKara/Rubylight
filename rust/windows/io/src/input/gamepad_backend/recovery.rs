@@ -339,6 +339,9 @@ pub(crate) fn diagnosis(
         (DevnodeState::Failed(code), RecoveryState::Idle) => format!(
             "Rubylight Virtual Gamepad stopped (Code {code}; {error:#}); {IGNORED}. Disable and re-enable Rubylight Virtual Gamepad under System devices in Device Manager, run Rubylight setup again, or restart Windows."
         ),
+        (DevnodeState::OtherProblem(code), _) if code == CM_PROB_FAILED_INSTALL.0 => format!(
+            "Rubylight Virtual Gamepad driver failed to install (Code {code}; {error:#}); {IGNORED}. Reinstall it as Administrator with `butterpollo-setup.exe --repair-drivers --driver gamepad --now` or run Rubylight setup again."
+        ),
         (DevnodeState::OtherProblem(code), _) => format!(
             "Rubylight Virtual Gamepad reported a Windows device problem (Code {code}; {error:#}); {IGNORED}. Check Rubylight Virtual Gamepad under System devices in Device Manager or run Rubylight setup again."
         ),
@@ -673,5 +676,32 @@ mod tests {
         assert!(!budget.available(after + Duration::from_secs(2)));
         budget.healthy(after + Duration::from_secs(2));
         assert!(budget.available(after + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn code28_failed_install_reports_repair_command_and_stays_non_restartable() {
+        let own = vec![HARDWARE_ID.to_owned()];
+        assert_eq!(
+            classify(&own, DN_HAS_PROBLEM, CM_PROB_FAILED_INSTALL, 0),
+            Some(DevnodeState::OtherProblem(CM_PROB_FAILED_INSTALL.0))
+        );
+        assert!(!eligible(
+            &own,
+            "vhf",
+            DN_HAS_PROBLEM,
+            CM_PROB_FAILED_INSTALL
+        ));
+        let err = anyhow::anyhow!("open failed");
+        let msg = diagnosis(
+            &err,
+            None,
+            DevnodeState::OtherProblem(CM_PROB_FAILED_INSTALL.0),
+            RecoveryState::Idle,
+        );
+        assert!(msg.contains("Code 28"), "{msg}");
+        assert!(
+            msg.contains("--repair-drivers --driver gamepad --now"),
+            "{msg}"
+        );
     }
 }

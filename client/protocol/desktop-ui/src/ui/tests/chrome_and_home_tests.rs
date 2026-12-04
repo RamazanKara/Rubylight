@@ -263,6 +263,12 @@ fn a_short_pc_list_with_no_search_offers_search_again() {
     f.settle();
     assert!(!shows(&f, "Looking for other PCs on this network"), "{:?}", f.drawn);
     assert!(shows(&f, "Can’t search this network for PCs"), "{:?}", f.drawn);
+    assert_eq!(
+        f.drawn.iter().filter(|t| *t == "·").count(),
+        2,
+        "expected muted separators around Search again and How to connect: {:?}",
+        f.drawn
+    );
     let again = f.placed.iter().find(|(t, ..)| t == "Search again").map(|p| p.1).expect("Search again");
     let commands = f.click_at(again.center(), egui::PointerButton::Primary);
     assert!(commands.iter().any(|c| matches!(c, Command::SearchAgain)));

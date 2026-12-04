@@ -621,6 +621,10 @@ impl Encoder {
         }
     }
     pub(super) fn configure_ltr(&mut self, mut count: usize) {
+        self.references
+            .set_counter(butterpollo_media_policy::ltr::Counter::for_codec(
+                self.codec,
+            ));
         if count == 0 || self.config.intra_refresh {
             return;
         }

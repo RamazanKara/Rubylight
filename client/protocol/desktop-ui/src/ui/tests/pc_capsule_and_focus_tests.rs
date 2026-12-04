@@ -573,6 +573,13 @@ fn a_cover_menu_opens_by_the_cover_and_gives_focus_back() {
     f.press(Key::F2);
     f.press(Key::Enter);
     assert!(matches!(f.l.screen, Screen::Game { .. }), "Game details opens the page");
+    // Inside All games, the game menu omits the redundant "Open library" row.
+    f.l.open(Screen::AllGames);
+    f.settle();
+    f.press(Key::F2);
+    assert!(matches!(f.l.dialog, Dialog::GameMenu { .. }));
+    assert!(shows(&f, "Game details"), "{:?}", f.drawn);
+    assert!(!shows(&f, "Open library"), "All games omits Open library: {:?}", f.drawn);
 }
 
 /// The page under a menu by its card stays as it is: not faded, and the pointer cannot reach it.

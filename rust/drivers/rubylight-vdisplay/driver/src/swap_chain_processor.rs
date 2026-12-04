@@ -59,13 +59,31 @@ fn rt_gpu_enabled() -> bool {
     *ON.get_or_init(|| crate::log::knob("RLVD_NO_RT_GPU").is_none())
 }
 
-/// Pace sustained over-rate swap-chain bursts (default on) so desktop animations on a
-/// 1000 Hz virtual display do not run the swap chain at 500+ fps while the stream encodes
-/// at 60-144 fps. `RLVD_NO_BURST_PACE` (any value, then a device restart) turns it off.
+/// Pace sustained over-rate swap-chain bursts (quarantined: default off) so desktop animations
+/// on a 1000 Hz virtual display do not run the swap chain at 500+ fps while the stream
+/// encodes at 60-144 fps. `RLVD_BURST_PACE=1` (then a device restart) opts in;
+/// `RLVD_NO_BURST_PACE` (any value) overrides and forces it off.
+fn burst_pace_from_knobs(opt_in: Option<&str>, opt_out: Option<&str>) -> bool {
+    if opt_out.is_some() {
+        return false;
+    }
+    opt_in.is_some_and(|v| {
+        !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "" | "0" | "false" | "no" | "off"
+        )
+    })
+}
+
 fn burst_pace_enabled() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::log::knob("RLVD_NO_BURST_PACE").is_none())
+    *ON.get_or_init(|| {
+        burst_pace_from_knobs(
+            crate::log::knob("RLVD_BURST_PACE").as_deref(),
+            crate::log::knob("RLVD_NO_BURST_PACE").as_deref(),
+        )
+    })
 }
 
 pub struct SwapChainProcessor {
@@ -217,13 +235,13 @@ impl SwapChainProcessor {
         let pace_timer = if burst_pace {
             let timer = OwnedHandle::high_res_timer();
             dbglog!(
-                "[rlvd] swap-chain: burst pacing enabled (high_res_timer={}, target={target_id}; RLVD_NO_BURST_PACE disables)",
+                "[rlvd] swap-chain: burst pacing enabled via RLVD_BURST_PACE (high_res_timer={}, target={target_id})",
                 timer.is_some()
             );
             timer
         } else {
             dbglog!(
-                "[rlvd] swap-chain: burst pacing disabled via RLVD_NO_BURST_PACE (target={target_id})"
+                "[rlvd] swap-chain: burst pacing disabled by default (target={target_id}; RLVD_BURST_PACE=1 enables)"
             );
             None
         };
@@ -771,5 +789,24 @@ impl RingState {
                 true
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::burst_pace_from_knobs;
+
+    #[test]
+    fn burst_pace_is_quarantined_off_by_default_and_requires_explicit_opt_in() {
+        assert!(!burst_pace_from_knobs(None, None));
+        assert!(!burst_pace_from_knobs(Some(""), None));
+        assert!(!burst_pace_from_knobs(Some("0"), None));
+        assert!(!burst_pace_from_knobs(Some("false"), None));
+        assert!(!burst_pace_from_knobs(Some("off"), None));
+        assert!(!burst_pace_from_knobs(Some("no"), None));
+        assert!(burst_pace_from_knobs(Some("1"), None));
+        assert!(burst_pace_from_knobs(Some("true"), None));
+        assert!(!burst_pace_from_knobs(Some("1"), Some("1")));
+        assert!(!burst_pace_from_knobs(None, Some("1")));
     }
 }

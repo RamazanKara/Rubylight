@@ -224,7 +224,13 @@ public final class DemoGameActivity extends Activity implements SurfaceHolder.Ca
             StreamMenuHint.markSeen(this);
         });
         hint.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            if (hint.getVisibility() == View.VISIBLE) StreamMenuHint.place(hint, findViewById(R.id.performanceOverlayScroll));
+            if (hint.getVisibility() == View.VISIBLE) {
+                StreamMenuHint.place(hint, findViewById(R.id.performanceOverlayScroll), out -> {
+                    if (showControls) controls.collectVisibleBounds(out);
+                    if (gameControls != null) gameControls.collectVisibleBounds(container, out);
+                    com.limelight.ui.OverlayPlacement.addVisible(findViewById(R.id.notificationOverlay), container, out);
+                });
+            }
         });
         // "--es page main|native" opens the stream menu (and its native page) without a tap.
         if (getIntent().getStringExtra("page") != null) handler.postDelayed(this::showMenu, 1500);

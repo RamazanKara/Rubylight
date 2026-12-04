@@ -266,9 +266,10 @@ pub fn release_displays(h: &Shared) {
     let canceled = h.sessions.lock().unwrap().request_stop(None);
     drop(canceled);
     crate::remote_display::disconnect(h, None);
-    let audio = h.app_audio.lock().unwrap().take();
-    let displays = std::mem::take(&mut *h.app_display.lock().unwrap());
-    drop((audio, displays));
+    crate::state::drop_displays_then_audio(
+        || std::mem::take(&mut *h.app_display.lock().unwrap()),
+        || h.app_audio.lock().unwrap().take(),
+    );
     drop(teardown);
 }
 /// The registered restore hotkey, following the setting.

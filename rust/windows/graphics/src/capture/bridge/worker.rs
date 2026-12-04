@@ -311,6 +311,9 @@ fn worker(pipe: &dyn HelperPipe) -> Result<()> {
             match pipe.receive_json::<Request>()? {
                 Some(Request::Stop) => return Ok(()),
                 Some(Request::Release { slot }) => slots.release(slot)?,
+                Some(Request::SetCursorCapture { enabled }) => {
+                    capture.set_cursor_capture(enabled)?;
+                }
                 Some(Request::Ping) => pipe.send_json(&Reply::Alive)?,
                 Some(Request::Start { .. }) => bail!("WGC cannot replace a live session"),
                 None => break,

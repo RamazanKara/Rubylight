@@ -198,8 +198,8 @@ fn a_game_in_two_rows_has_a_focus_key_in_each() {
 /// cards; the last one's goes to the one before it.
 #[test]
 fn hiding_a_game_from_its_menu_focuses_the_next_card() {
-    let mut f = home_with_stores(&[("Alpha", "steam", true), ("Beta", "steam", true)]);
-    f.l.restore_key = Some("row:store:steam:game:game:steam:0".to_owned());
+    let mut f = home_with_stores(&[("00 Hero", "steam", true), ("Alpha", "steam", true), ("Beta", "steam", true)]);
+    f.l.restore_key = Some("row:store:steam:game:game:steam:1".to_owned());
     f.settle();
     f.press(Key::F2);
     assert!(shows(&f, "Hide game"), "{:?}", f.drawn);
@@ -213,7 +213,7 @@ fn hiding_a_game_from_its_menu_focuses_the_next_card() {
     assert!(crate::config::set_hidden(&mut f.l.hidden_games, games, true));
     f.settle();
     assert!(f.no_dialog());
-    assert_eq!(f.l.focused_key.as_deref(), Some("row:store:steam:game:game:steam:1"), "Beta has the focus");
+    assert_eq!(f.l.focused_key.as_deref(), Some("row:store:steam:game:game:steam:2"), "Beta has the focus");
     assert!(f.ctx.memory(|m| m.focused()).is_some(), "something holds the focus");
 
     let cards = |keys: &[(&str, &str)]| -> Vec<(String, String)> { keys.iter().map(|(k, g)| ((*k).to_owned(), (*g).to_owned())).collect() };
@@ -230,10 +230,10 @@ fn hiding_a_game_from_its_menu_focuses_the_next_card() {
 /// the focus moves past that one too, or the next D-pad press finds nothing and starts at the top.
 #[test]
 fn hiding_a_favourite_focuses_the_next_game_not_its_own_library_card() {
-    let mut f = home_with_stores(&[("Alpha", "steam", true), ("Beta", "steam", true)]);
+    let mut f = home_with_stores(&[("00 Hero", "steam", true), ("Alpha", "steam", true), ("Beta", "steam", true)]);
     let id = f.hosts.list[0].id;
-    f.l.favourites = vec![crate::config::Favourite { host: "Desk".into(), install_id: "install-0".into(), app_id: 1000, title: "Alpha".into() }];
-    f.l.restore_key = Some(format!("favourite:{id}:1000"));
+    f.l.favourites = vec![crate::config::Favourite { host: "Desk".into(), install_id: "install-1".into(), app_id: 1001, title: "Alpha".into() }];
+    f.l.restore_key = Some(format!("favourite:{id}:1001"));
     f.settle();
     f.press(Key::F2);
     assert!(shows(&f, "Hide game"), "{:?}", f.drawn);
@@ -245,7 +245,7 @@ fn hiding_a_favourite_focuses_the_next_game_not_its_own_library_card() {
     };
     assert!(crate::config::set_hidden(&mut f.l.hidden_games, games, true));
     f.settle();
-    assert_eq!(f.l.focused_key.as_deref(), Some("row:store:steam:game:game:steam:1"), "Beta, not Alpha's own card");
+    assert_eq!(f.l.focused_key.as_deref(), Some("row:store:steam:game:game:steam:2"), "Beta, not Alpha's own card");
     assert!(f.ctx.memory(|m| m.focused()).is_some(), "something holds the focus");
 }
 

@@ -142,23 +142,32 @@ final class ControllerUsbRouter {
         }
     }
 
+    private static int chordButtonMask(ControllerHandler.UsbDeviceContext context, int buttonFlags) {
+        if (com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device)) {
+            return buttonFlags & ~com.limelight.binding.input.driver.SteamController2026Driver.CAPACITIVE_TOUCH_FLAGS;
+        }
+        return buttonFlags;
+    }
+
     /**
      * Hold Guide to open the stream menu on a pad the USB driver owns, whose reports carry Guide as
      * a flag: Guide stays out of them while held back, and a short press goes out as a tap. Not while
      * the stream menu or a capture has the pad: there Guide does what it always did.
      */
     private int guideHoldButtons(ControllerHandler.UsbDeviceContext context, int buttonFlags) {
+        int chordButtons = chordButtonMask(context, buttonFlags);
+        int touchOnlyButtons = buttonFlags & ~chordButtons;
         int actionBits;
         int outButtons;
         synchronized (context) {
             NightjarInputJni.usbGuideHoldStep(
                     context.guideDown, context.guideHold.stateBits(), context.guideTapping,
-                    buttonFlags, handler.prefConfig.guideMenuHoldMs, handler.inputEnabled && handler.padCapture == null,
+                    chordButtons, handler.prefConfig.guideMenuHoldMs, handler.inputEnabled && handler.padCapture == null,
                     context.guideHoldOut);
             context.guideDown = context.guideHoldOut[0] != 0;
             context.guideHold.setStateBits(context.guideHoldOut[1]);
             context.guideTapping = context.guideHoldOut[2] != 0;
-            outButtons = context.guideHoldOut[3];
+            outButtons = context.guideHoldOut[3] | touchOnlyButtons;
             actionBits = context.guideHoldOut[4];
         }
         if ((actionBits & 2) != 0) {
@@ -179,6 +188,7 @@ final class ControllerUsbRouter {
         if (context == null) {
             return;
         }
+        int chordButtons = chordButtonMask(context, buttonFlags);
         synchronized (context.usbSendLock) {
             boolean sendCancelPreviousTap = false;
             boolean sendChordGuide = false;
@@ -193,7 +203,7 @@ final class ControllerUsbRouter {
                     sendCancelPreviousTap = true;
                 }
                 if (context.guideDown && (buttonFlags & ControllerPacket.SPECIAL_BUTTON_FLAG) != 0 &&
-                        (buttonFlags & ~ControllerPacket.SPECIAL_BUTTON_FLAG) != 0 && context.guideHold.chord()) {
+                        (chordButtons & ~ControllerPacket.SPECIAL_BUTTON_FLAG) != 0 && context.guideHold.chord()) {
                     cancelHoldRunnable = true;
                     sendChordGuide = true;
                     chordQuitButtons = context.quitButtons;
@@ -268,6 +278,7 @@ final class ControllerUsbRouter {
         boolean sendGameInput = false;
         boolean quitChanged = false;
         boolean openMenuNow = false;
+        int chordQuitFlags = chordButtonMask(context, buttonFlags);
         synchronized (context) {
             if (handler.stopped) {
                 return;
@@ -279,9 +290,10 @@ final class ControllerUsbRouter {
             context.lastRawRightStickY = rightStickY;
             context.lastRawLeftTrigger = leftTrigger;
             context.lastRawRightTrigger = rightTrigger;
-            quitChanged = buttonFlags != context.quitButtons;
-            context.quitButtons = buttonFlags;
+            quitChanged = chordQuitFlags != context.quitButtons;
+            context.quitButtons = chordQuitFlags;
             buttonFlags = guideHoldButtons(context, buttonFlags);
+            chordQuitFlags = chordButtonMask(context, buttonFlags);
             int buttons = context.buttonMap.mapButtonFlags(buttonFlags, handler.prefConfig.flipFaceButtons);
             if (!handler.inputEnabled) {
                 steerMenuNow = true;
@@ -310,11 +322,12 @@ final class ControllerUsbRouter {
                                 type, scopedCaps, buttons, false);
                     }
                     context.inputMap = context.clickpadButtons(buttons);
-                    if (buttons != 0 && NightjarInputJni.shouldArmMenuComboWith(buttons, handler.menuComboMask)) {
+                    int chordMappedButtons = chordButtonMask(context, buttons);
+                    if (chordMappedButtons != 0 && NightjarInputJni.shouldArmMenuComboWith(chordMappedButtons, handler.menuComboMask)) {
                         context.menuComboPending = true;
                     }
-                    if (quitChanged) handler.buttons.holdQuitCombo(context, buttonFlags);
-                    if (context.menuComboPending && buttons == 0) {
+                    if (quitChanged) handler.buttons.holdQuitCombo(context, chordQuitFlags);
+                    if (context.menuComboPending && chordMappedButtons == 0) {
                         context.menuComboPending = false;
                         openMenuNow = true;
                     }
@@ -340,7 +353,7 @@ final class ControllerUsbRouter {
             runOnMainThread(game::showStreamMenuFromController);
         }
         if (context.quitComboPending) {
-            handler.buttons.releaseQuitCombo(context, buttonFlags);
+            handler.buttons.releaseQuitCombo(context, chordQuitFlags);
         }
     }
 

@@ -8,6 +8,8 @@ import android.app.Activity;
 import android.app.Application;
 
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.driver.SteamController2026Driver;
+import com.limelight.binding.input.driver.SteamControllerBleDriver;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.nvstream.http.ComputerDetails;
@@ -128,8 +130,75 @@ public class ControllerUsbHotPathTest {
         assertTrue(v.getX() > 0.75f);
     }
 
+    @Test
+    public void sc26CapacitiveTouchDoesNotCancelGuideHoldOrBlockMenuComboWhileDigitalChordsStillCancel() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            Connection connection = new Connection();
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.multiController = true;
+            prefs.guideMenuHoldMs = 1000;
+            ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, prefs);
+            SteamControllerBleDriver sc26 = new SteamControllerBleDriver(43, handler, null, null, false);
+            Pad switch2 = new Pad();
+            switch2.setType(MoonBridge.LI_CTYPE_NINTENDO);
+            try {
+                handler.deviceAdded(sc26);
+                Map<Integer, ControllerHandler.UsbDeviceContext> usbContexts =
+                        ReflectionHelpers.getField(handler, "usbDeviceContexts");
+                ControllerHandler.UsbDeviceContext scCtx = usbContexts.get(43);
+                assertNotNull(scCtx);
+
+                // Hold Guide on SC26 -> Guide hold starts and SPECIAL is withheld from host.
+                handler.reportControllerState(43, ControllerPacket.SPECIAL_BUTTON_FLAG, 0f, 0f, 0f, 0f, 0f, 0f);
+                assertTrue("Guide hold must activate on SPECIAL press", scCtx.guideHold.active());
+                assertEquals(0, connection.lastButtons & ControllerPacket.SPECIAL_BUTTON_FLAG);
+
+                // Capacitive grip/stick touch arriving while Guide is held must NOT cancel Guide hold,
+                // while still forwarding the touch flags to the PC.
+                int allTouchFlags = SteamController2026Driver.CAPACITIVE_TOUCH_FLAGS;
+                handler.reportControllerState(43, ControllerPacket.SPECIAL_BUTTON_FLAG | allTouchFlags,
+                        0f, 0f, 0f, 0f, 0f, 0f);
+                assertTrue("Capacitive touch must NOT cancel Guide hold", scCtx.guideHold.active());
+                assertEquals(allTouchFlags, connection.lastButtons);
+
+                // Pressing a digital paddle while Guide is held MUST cancel Guide hold as a chord.
+                handler.reportControllerState(43,
+                        ControllerPacket.SPECIAL_BUTTON_FLAG | allTouchFlags | ControllerPacket.PADDLE1_FLAG,
+                        0f, 0f, 0f, 0f, 0f, 0f);
+                assertFalse("Digital paddle chord must cancel Guide hold", scCtx.guideHold.active());
+                assertTrue((connection.lastButtons & ControllerPacket.SPECIAL_BUTTON_FLAG) != 0);
+                assertTrue((connection.lastButtons & ControllerPacket.PADDLE1_FLAG) != 0);
+
+                // Release all, then test menu combo arm/release while capacitive touch remains held.
+                handler.reportControllerState(43, 0, 0f, 0f, 0f, 0f, 0f, 0f);
+                int menuCombo = ControllerPacket.BACK_FLAG | ControllerPacket.PLAY_FLAG
+                        | ControllerPacket.LB_FLAG | ControllerPacket.RB_FLAG;
+                handler.reportControllerState(43, menuCombo | SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG,
+                        0f, 0f, 0f, 0f, 0f, 0f);
+                assertTrue("Menu combo must arm even when SC26 grip touch is active", scCtx.menuComboPending);
+                handler.reportControllerState(43, SteamController2026Driver.LEFT_GRIP_TOUCH_FLAG,
+                        0f, 0f, 0f, 0f, 0f, 0f);
+                assertFalse("Menu combo must fire on release even while grip touch stays active", scCtx.menuComboPending);
+
+                // On non-SC26 controller (Switch 2 Pro), 0x0040_0000 (C button) is a real button and cancels Guide hold.
+                handler.deviceAdded(switch2);
+                ControllerHandler.UsbDeviceContext swCtx = usbContexts.get(42);
+                assertNotNull(swCtx);
+                handler.reportControllerState(42, ControllerPacket.SPECIAL_BUTTON_FLAG, 0f, 0f, 0f, 0f, 0f, 0f);
+                assertTrue(swCtx.guideHold.active());
+                handler.reportControllerState(42,
+                        ControllerPacket.SPECIAL_BUTTON_FLAG | SteamController2026Driver.SWITCH2_C_BUTTON_FLAG,
+                        0f, 0f, 0f, 0f, 0f, 0f);
+                assertFalse("Non-SC26 0x0040_0000 C-button must still cancel Guide hold", swCtx.guideHold.active());
+            } finally {
+                handler.destroy();
+            }
+        }
+    }
+
     private static class Connection extends NvConnection {
         int inputs;
+        int lastButtons;
 
         Connection() {
             super(null, new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
@@ -155,6 +224,7 @@ public class ControllerUsbHotPathTest {
         public void sendControllerInput(short slot, short mask, int buttons, byte leftTrigger,
                                         byte rightTrigger, short leftX, short leftY, short rightX, short rightY) {
             inputs++;
+            lastButtons = buttons;
         }
     }
 
@@ -163,6 +233,10 @@ public class ControllerUsbHotPathTest {
             super(42, null, 0x054c, 0x0ce6);
             type = MoonBridge.LI_CTYPE_PS;
             capabilities = (short) (MoonBridge.LI_CCAP_HAPTICS_PCM | MoonBridge.LI_CCAP_RUMBLE);
+        }
+
+        void setType(byte newType) {
+            type = newType;
         }
 
         @Override public boolean start() { return true; }

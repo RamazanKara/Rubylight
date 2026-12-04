@@ -508,9 +508,7 @@ impl Presenter {
     /// the stick is held out of its dead zone. Otherwise the shift stays where it was drawn, so
     /// an idle stream does not wake every refresh to find that out.
     pub fn repeat_due_us(&self, refresh_us: u64) -> Option<u64> {
-        if self.held.is_none() {
-            return None;
-        }
+        self.held.as_ref()?;
         let moved = self.repeat.last_pixels() != [0.0, 0.0];
         let input = self.locked
             && (self.warp.input_seq() != self.presented_seq || self.warp.stick_deflected());

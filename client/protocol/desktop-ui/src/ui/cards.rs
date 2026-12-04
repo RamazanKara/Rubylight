@@ -244,6 +244,22 @@ pub(super) fn cover_uv(art: Vec2, box_size: Vec2) -> Rect {
 /// so a cover springing bigger does not re-set its words every frame.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cover_shapes(ui: &Ui, out: &mut Vec<Shape>, rect: Rect, text_w: f32, r: f32, cover_id: Id, title: &str, art: Option<&Art>, rim_boost: f32) {
+    cover_shapes_with_title(ui, out, rect, text_w, r, cover_id, title, art, rim_boost, true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cover_shapes_with_title(
+    ui: &Ui,
+    out: &mut Vec<Shape>,
+    rect: Rect,
+    text_w: f32,
+    r: f32,
+    cover_id: Id,
+    title: &str,
+    art: Option<&Art>,
+    rim_boost: f32,
+    tile_title: bool,
+) {
     let ctx = ui.ctx();
     let anim_id = Id::unique(("cover-in", cover_id));
     if !high_contrast() {
@@ -267,13 +283,14 @@ pub(super) fn cover_shapes(ui: &Ui, out: &mut Vec<Shape>, rect: Rect, text_w: f3
             ctx.animate_bool_with_time(anim_id, false, 0.0);
             glass::solid(out, ctx, rect, r, shade::COVER_PLACEHOLDER.get());
         }
-        Some(Art::Missing) | None => tile_shapes(ui, out, rect, text_w, r, title),
+        Some(Art::Missing) | None => tile_shapes(ui, out, rect, text_w, r, title, tile_title),
     }
     glass::cover_finish(out, ctx, rect, r, rim_boost);
 }
 
-/// A game without a cover: its own gradient and disc, the same on every client, with its title in it.
-fn tile_shapes(ui: &Ui, out: &mut Vec<Shape>, rect: Rect, text_w: f32, r: f32, title: &str) {
+/// A game without a cover: its own gradient and disc, the same on every client; renders its title
+/// inside when `show_title` is true (uncaptioned surfaces such as hero/app grids).
+fn tile_shapes(ui: &Ui, out: &mut Vec<Shape>, rect: Rect, text_w: f32, r: f32, title: &str, show_title: bool) {
     use nightjar_policy::tile::{tile_disc_center, tile_pair, title_hash};
     let ctx = ui.ctx();
     let hash = title_hash(title);
@@ -291,6 +308,9 @@ fn tile_shapes(ui: &Ui, out: &mut Vec<Shape>, rect: Rect, text_w: f32, r: f32, t
         })
         .collect();
     out.push(Shape::convex_polygon(edge, Color32::WHITE.gamma_multiply(t::TILE_DISC_ALPHA), Stroke::NONE));
+    if !show_title {
+        return;
+    }
     let inset = text_w * t::TILE_INSET_SCALE;
     let room = text_w - 2.0 * inset;
     // The title in up to three lines, one step smaller before anything is cut.
@@ -352,9 +372,9 @@ pub(super) enum Badge {
     NotInstalled,
 }
 
-/// A game's cover, `width` wide at 2:3, its title on one line under it (a tile without art holds
-/// the whole title instead). Pointed at it rises a little and its rim brightens; focus springs it
-/// bigger, over its neighbours, with the ring. Its slot never changes size.
+/// A game's cover, `width` wide at 2:3, its title on one line under it. Pointed at it rises a
+/// little and its rim brightens; focus springs it bigger, over its neighbours, with the ring. Its
+/// slot never changes size.
 pub(super) fn poster(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: Badge, width: f32) -> Response {
     cover_slot(ui, cover_id, name, art, badge, width, true)
 }
@@ -451,7 +471,7 @@ fn cover_slot(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: B
     ctx.data_mut(|d| d.insert_temp(response.id.with("shown"), shown));
     let boost = if feel.hovered || feel.focused { t::HOVER_RIM_BOOST } else { 1.0 };
     let mut shapes = Vec::new();
-    cover_shapes(ui, &mut shapes, shown, width, t::RADIUS_COVER, cover_id, name, art, boost);
+    cover_shapes_with_title(ui, &mut shapes, shown, width, t::RADIUS_COVER, cover_id, name, art, boost, !captioned);
     if !captioned && matches!(art, Some(Art::Loading | Art::Dropped)) {
         placeholder_title(ui, &mut shapes, shown, name);
     }
@@ -477,7 +497,7 @@ fn cover_slot(ui: &mut Ui, cover_id: Id, name: &str, art: Option<&Art>, badge: B
     } else {
         ui.painter().extend(shapes);
     }
-    if captioned && poster_caption(art) {
+    if captioned {
         let active = response.has_focus() || response.contains_pointer();
         let color = if active { ON_SURFACE } else { ON_SURFACE_VARIANT };
         let at = Pos2::new(rect.left() + 2.0, rect.top() + height + space::S);
@@ -672,12 +692,6 @@ pub(super) fn list_row(ui: &mut Ui, cover_id: Id, name: &str, line: &str, art: O
         glass::defer_focused(ui, halo);
     }
     response
-}
-
-/// Whether a cover names its game underneath: art and its placeholder say nothing of it, a tile
-/// holds the full title already.
-pub(super) fn poster_caption(art: Option<&Art>) -> bool {
-    matches!(art, Some(Art::Ready(_) | Art::Loading | Art::Dropped))
 }
 
 /// Asks for a cover when it is on screen and the PC can send it.

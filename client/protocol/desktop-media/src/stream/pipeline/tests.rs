@@ -606,3 +606,51 @@ fn d3d11_renderer_lost_drops_decoder_immediately_and_requests_renderer_recovery(
     assert!(decoder.failing.given_up);
     assert!(matches!(notices(&shared).as_slice(), [Notice::RenderDeviceLost(_)]));
 }
+
+#[test]
+fn vt_direct_fallback_with_cached_ffmpeg_decoder_does_not_fire_after_frame_before_frame_one() {
+    let _serial = super::super::decoder_cache::serialize();
+    let setup = VideoSetup {
+        format: nightjar_core::sdp::VIDEO_FORMAT_H264,
+        width: 192,
+        height: 96,
+        fps: 60,
+        chroma_packing: 0,
+        logical_width: 192,
+        logical_height: 96,
+        color_space: 1,
+        color_range: 0,
+    };
+    let (mut first, shared) = decoder();
+    first.setup(&setup).unwrap();
+    shared.keep_decoder.store(true, Ordering::Relaxed);
+    first.cleanup();
+
+    let taken_before = super::super::decoder_cache::TAKEN.load(Ordering::Relaxed);
+    let (mut second, second_shared) = decoder();
+    second.setup = Some(setup);
+    second.vt_direct_test_fallback = Some("silent stall");
+
+    // On the fallback submit, `decode_frame` swaps in the cached FFmpeg decoder (`reused = true`)
+    // and requests an IDR. `submit` must NOT call `after_frame_checked` against the newly
+    // installed decoder before it has received frame 1.
+    assert_eq!(second.submit(&Frame::default()), DecodeStatus::NeedIdr);
+    assert_eq!(
+        super::super::decoder_cache::TAKEN.load(Ordering::Relaxed),
+        taken_before + 1,
+        "fallback took the cached FFmpeg decoder"
+    );
+    assert!(second.decoder.is_some());
+    assert!(
+        second.reused,
+        "cached decoder keeps `reused = true` for its actual first frame instead of triggering an immediate reopen on fallback"
+    );
+    assert_eq!(second.failing, Failing::default());
+    assert!(notices(&second_shared).is_empty());
+
+    // A subsequent genuine failed frame on the cached FFmpeg decoder still reaches
+    // `after_frame_checked` and consumes `reused` normally.
+    second.pictured = true;
+    assert_eq!(second.submit(&Frame::default()), DecodeStatus::NeedIdr);
+    assert!(!second.reused, "skip_after_frame was one-shot and cleared on the next submit");
+}

@@ -79,7 +79,7 @@ impl Launcher {
             ui.painter().extend(out);
         }
         let cover = Rect::from_min_size(pos2(line.left() + INSET, line.center().y - THUMB.y / 2.0), THUMB);
-        let art = shown_art(view, item.host, item.app);
+        let art = shown_cover_art(view, item.host, item.app, item.has_cover);
         let mut out = Vec::new();
         cover_shapes(ui, &mut out, cover, cover.width(), 8.0, Id::unique(("cover-in", item.host, item.app)), &item.title, art, 1.0);
         ui.painter().extend(out);

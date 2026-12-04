@@ -275,6 +275,8 @@ impl Policy {
         let requested_capture = match config.get("capture", "").trim().to_ascii_lowercase() {
             // Retired Vibepollo spelling: read as standard WGC even if bypassed before config load.
             wgc if wgc == "wgcc" => "wgc".to_owned(),
+            // Common Desktop Duplication alias ("Desktop Duplication API").
+            dda if dda == "dda" => "ddx".to_owned(),
             // `idd-push`: frames pushed by Rubylight's own virtual display driver.
             // `amd`: AMD Direct Capture, the Radeon driver's presented surface.
             known

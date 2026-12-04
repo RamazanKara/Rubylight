@@ -10,7 +10,7 @@
 //! it is unsafe-audited rather than unsafe-free: every `unsafe {}` carries its proof and an
 //! `unsafe fn` body is not one big unsafe block (workspace lints).
 
-#![allow(non_snake_case, clippy::missing_safety_doc)]
+#![allow(non_snake_case, clippy::missing_safety_doc, linker_messages)]
 
 #[macro_use]
 mod log;

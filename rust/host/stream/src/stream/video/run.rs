@@ -10,8 +10,9 @@ mod timings;
 
 use super::setup::{Captured, Configured, Started, StreamDisplay};
 use super::*;
+use crate::stream::capture::Consumer;
 use admission::{Admission, advance_pacing, check_admission, wait_grid_cadence};
-use encode::{EncodeStep, encode_frame, sync_stream_output};
+use encode::{EncodeStep, encode_frame, sync_cursor_policy, sync_stream_output};
 use inline_send::{InlineSender, SendContext};
 use rebuild::{RebuildOutcome, apply_pending_reconfigure, rebuild_encoder_now};
 use timings::TimingsWindow;
@@ -86,6 +87,21 @@ impl SessionThread<'_> {
             config::minimum_fps_target(&c),
         );
         latest.update_claim_grid(&capture_wake, rates.period, Instant::now());
+        struct CursorPolicyGuard<'a> {
+            latest: &'a Source,
+            consumer: &'a Arc<Consumer>,
+        }
+        impl Drop for CursorPolicyGuard<'_> {
+            fn drop(&mut self) {
+                self.latest.remove_cursor_policy(self.consumer);
+            }
+        }
+        let _cursor_policy_guard = CursorPolicyGuard {
+            latest,
+            consumer: &capture_wake,
+        };
+        let mut last_cursor_policy = None;
+        sync_cursor_policy(latest, &capture_wake, s, &c, &mut last_cursor_policy);
         // The rate pacing follows, and the period the send path reads.
         let mut paced_rate = stream.fps_millihz();
         let mut stream_period = rates.period;
@@ -304,6 +320,13 @@ impl SessionThread<'_> {
                         *due = Instant::now() + Duration::from_secs(30);
                     }
                 }
+                sync_cursor_policy(
+                    latest,
+                    &capture_wake,
+                    s,
+                    &runtime_config,
+                    &mut last_cursor_policy,
+                );
                 sync_stream_output(s, &prepared, latest, &mut output);
                 timings.live_tick(
                     h,
@@ -649,6 +672,8 @@ impl SessionThread<'_> {
                     &prepared,
                     &progress,
                     latest,
+                    &capture_wake,
+                    &mut last_cursor_policy,
                     active,
                     &mut stream,
                     resolution_cap,

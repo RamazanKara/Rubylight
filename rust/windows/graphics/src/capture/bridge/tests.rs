@@ -226,3 +226,15 @@ fn helper_learns_whether_an_app_window_draws_the_pointer_but_not_its_match_rules
     let filtered = capture_config(&source);
     assert!(!filtered.boolean("wgc_cursor_capture", true));
 }
+
+#[test]
+fn set_cursor_capture_request_round_trips() {
+    for enabled in [false, true] {
+        let json = serde_json::to_string(&Request::SetCursorCapture { enabled }).unwrap();
+        let decoded: Request = serde_json::from_str(&json).unwrap();
+        assert!(matches!(
+            decoded,
+            Request::SetCursorCapture { enabled: v } if v == enabled
+        ));
+    }
+}

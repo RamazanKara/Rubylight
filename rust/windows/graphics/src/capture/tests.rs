@@ -40,7 +40,7 @@ fn a_target_change_on_the_same_display_keeps_the_capture_device() {
         !switches_in_place(display, display, true, "wgc", true, false),
         "WGC helper"
     );
-    for kind in ["ddx", "dxgi", "amd"] {
+    for kind in ["ddx", "dxgi", "dda", "amd"] {
         assert!(
             !switches_in_place(display, display, false, kind, false, false),
             "{kind}"
@@ -655,7 +655,7 @@ fn future_wgc_stamps_oscillating_across_now_stay_smooth_and_decay_cleanly() {
 #[test]
 fn working_wgc_and_explicit_ddx_do_not_open_another_backend() {
     let w = RecordedWarnings::default();
-    for kind in ["wgc", "ddx", "dxgi"] {
+    for kind in ["wgc", "ddx", "dxgi", "dda"] {
         let mut attempts = 0;
         open_stream_capture(kind, &w, |backend| {
             attempts += 1;
@@ -665,7 +665,7 @@ fn working_wgc_and_explicit_ddx_do_not_open_another_backend() {
         .unwrap();
         assert_eq!(attempts, 1);
     }
-    for kind in ["ddx", "dxgi"] {
+    for kind in ["ddx", "dxgi", "dda"] {
         let mut attempts = 0;
         let error = open_stream_capture::<()>(kind, &w, |_| {
             attempts += 1;
@@ -674,6 +674,108 @@ fn working_wgc_and_explicit_ddx_do_not_open_another_backend() {
         .unwrap_err();
         assert_eq!(attempts, 1);
         assert_eq!(error.to_string(), "duplication lost access");
+    }
+}
+
+#[test]
+fn jittery_future_dwm_leads_stay_monotonic_and_avoid_multi_ms_backward_bias() {
+    let base = Instant::now() + Duration::from_secs(10);
+    let period = Duration::from_nanos(8_333_333);
+    let mut filter = wgc::FutureStampFilter::default();
+    let leads_us: [u64; 10] = [200, 7900, 500, 6800, 1200, 8000, 0, 5400, 300, 7400];
+    let mut prev = None;
+    for frame in 0..120u32 {
+        let now = base + period * frame;
+        let lead = Duration::from_micros(leads_us[frame as usize % leads_us.len()]);
+        let stamp = now + lead;
+        let adjusted = filter.adjust(now, now, Some(stamp));
+        assert!(adjusted <= now, "frame {frame} exceeded now");
+        assert!(
+            now.duration_since(adjusted) <= Duration::from_micros(1500),
+            "frame {frame} backdated by {:?}",
+            now.duration_since(adjusted)
+        );
+        if let Some(prev) = prev {
+            assert!(
+                adjusted > prev,
+                "frame {frame} not monotonic: {adjusted:?} <= {prev:?}"
+            );
+        }
+        prev = Some(adjusted);
+    }
+
+    // 780M-style mixed future (+0..+7 ms) and past (-2.5 ms) stamps must not
+    // subtract a stale bucket_max from past frames.
+    let mut mixed = wgc::FutureStampFilter::default();
+    let mut prev = None;
+    let mixed_offsets_us: [i64; 8] = [6500, -1800, 7200, 400, -2500, 5900, 100, 7800];
+    for frame in 0..96u32 {
+        let now = base + period * frame;
+        let offset = mixed_offsets_us[frame as usize % mixed_offsets_us.len()];
+        let (raw_captured, stamp) = if offset >= 0 {
+            (now, now + Duration::from_micros(offset as u64))
+        } else {
+            let s = now - Duration::from_micros((-offset) as u64);
+            (s, s)
+        };
+        let adjusted = mixed.adjust(now, raw_captured, Some(stamp));
+        assert!(adjusted <= now, "mixed frame {frame} exceeded now");
+        if offset >= 0 {
+            assert!(
+                now.duration_since(adjusted) <= Duration::from_micros(1500),
+                "mixed future frame {frame} backdated by {:?}",
+                now.duration_since(adjusted)
+            );
+        } else {
+            assert!(
+                now.duration_since(adjusted) <= Duration::from_micros((-offset) as u64 + 500),
+                "mixed past frame {frame} over-backdated by {:?}",
+                now.duration_since(adjusted)
+            );
+        }
+        if let Some(prev) = prev {
+            assert!(
+                adjusted > prev,
+                "mixed frame {frame} not monotonic: {adjusted:?} <= {prev:?}"
+            );
+        }
+        prev = Some(adjusted);
+    }
+}
+
+#[test]
+fn isolated_late_callback_on_steady_future_dwm_leads_preserves_bias() {
+    let base = Instant::now() + Duration::from_secs(10);
+    // 60 fps stream on a 120 Hz monitor (16.667 ms steps on an 8.333 ms vblank grid)
+    // with steady +5.8 ms future DWM stamps and an isolated 5 ms late callback.
+    let period = Duration::from_nanos(16_666_667);
+    let steady_lead = Duration::from_micros(5800);
+    let mut filter = wgc::FutureStampFilter::default();
+    let mut adjusted = Vec::new();
+    for frame in 0..80u32 {
+        let vblank = base + period * frame;
+        let now = if frame == 40 {
+            vblank + Duration::from_millis(5)
+        } else {
+            vblank
+        };
+        let stamp = vblank + steady_lead;
+        let captured = filter.adjust(now, now, Some(stamp));
+        assert!(captured <= now, "frame {frame} exceeded now");
+        // Bias must remain at +5.8 ms (keeping captured at vblank), rather than
+        // dropping to min_lead (+0.8 ms) and clamping frame 40 or 41..79 to `now`.
+        assert_eq!(
+            captured, vblank,
+            "frame {frame} drifted/clamped away from vblank (bias flipped to min_lead)"
+        );
+        adjusted.push(captured);
+    }
+    for (idx, pair) in adjusted.windows(2).enumerate() {
+        let delta = pair[1].duration_since(pair[0]);
+        assert_eq!(
+            delta, period,
+            "interval {idx} broke 60 fps cadence after isolated callback jitter: {delta:?}"
+        );
     }
 }
 

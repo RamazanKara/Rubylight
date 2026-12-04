@@ -65,6 +65,15 @@ public class LatencyOverlaySmokeActivity extends Activity {
         mode = mode == null ? PerformanceOverlay.MODE_STATISTICS : PerformanceOverlay.normalizeMode(mode);
         TextView message = findViewById(R.id.inputOnlyStatus);
         message.setText(R.string.smoke_overlay_message);
+        android.widget.FrameLayout.LayoutParams msgParams = (android.widget.FrameLayout.LayoutParams) message.getLayoutParams();
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
+        if (wide && !getIntent().getBooleanExtra("controls", false)) {
+            // Keep the preview banner on the clear end side so tall overlays (Debug mode) never run behind it.
+            msgParams.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+            msgParams.gravity = android.view.Gravity.CENTER_VERTICAL | android.view.Gravity.END;
+            msgParams.setMarginEnd(Math.round(32 * getResources().getDisplayMetrics().density));
+            message.setLayoutParams(msgParams);
+        }
         message.setVisibility(View.VISIBLE);
         findViewById(R.id.performanceOverlayScroll).setVisibility(View.VISIBLE);
         findViewById(R.id.performanceOverlay).setOnLongClickListener(view -> {
@@ -108,8 +117,23 @@ public class LatencyOverlaySmokeActivity extends Activity {
                     4.6f, 2.1f, 1.2f, 60, 60, 60, 0, false));
         }
         com.limelight.utils.StreamHealth.Report report = health.report(600_000);
-        healthDialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(R.string.health_title)
-                .setMessage(Game.healthText(this, report, com.limelight.utils.WifiDiagnostics.describe(this, wifi, lock(), 0)))
+        float density = getResources().getDisplayMetrics().density;
+        TextView body = new TextView(this);
+        body.setText(Game.healthText(this, report, com.limelight.utils.WifiDiagnostics.describe(this, wifi, lock(), 0)));
+        body.setTextAppearance(this, R.style.TextAppearance_Nightjar_Body);
+        body.setTextColor(com.google.android.material.color.MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnSurface, 0));
+        int hPad = Math.round(24 * density);
+        body.setPaddingRelative(hPad, Math.round(8 * density), hPad, Math.round(20 * density));
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(Math.round(24 * density));
+        scroll.setClipToPadding(false);
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            scroll.setScrollIndicators(0);
+        }
+        scroll.addView(body);
+        healthDialog = new com.limelight.ui.NavigationDialogBuilder(this).setTitle(R.string.health_title)
+                .setView(scroll)
                 .setPositiveButton(android.R.string.ok, null).show();
     }
 

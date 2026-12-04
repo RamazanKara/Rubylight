@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Giới hạn khung",
-    "desc": "Rubylight có thể áp dụng giới hạn khung hình chung thông qua RTSS (được khuyến nghị) hoặc NVIDIA Control Panel (thử nghiệm), sau đó khôi phục cài đặt trình điều khiển ban đầu khi dừng phát trực tuyến.",
+    "desc": "Rubylight có thể áp dụng giới hạn khung hình chung thông qua RTSS khi phát trực tuyến.",
     "frame_limiter_fps_limit": "Giới hạn FPS",
     "virtual_display_refresh": "Tần số quét màn hình ảo",
     "virtual_display_refresh_desc": "Tốc độ làm mới của màn hình ảo: hai lần tốc độ luồng là mặc định; 1000 Hz giúp các khung hình của trò chơi bị giới hạn FPS cách đều nhau hơn. Tắt cũng kết thúc giới hạn FPS tự động.",

@@ -43,6 +43,18 @@ impl Prepared {
             tracing::debug!(output = %self.output, "this stream began as a monitor woke; not learning the layout it ended with");
             return;
         }
+        // A transient display recovery, lock/UAC screen, or exclusive layout must
+        // never pollute `paired.json` with an unintended "extended" override (#216).
+        if self.machine.recovery.pending
+            || matches!(
+                self.machine.phase,
+                butterpollo_media_policy::display_session_machine::SessionPhase::Recovering { .. }
+            )
+            || self.machine.secure_desktop
+        {
+            tracing::debug!(output = %self.output, "display recovery or secure desktop was active; not learning the layout the stream ended with");
+            return;
+        }
         let active = match self.active_layout() {
             Ok(monitors) => monitors,
             Err(error) => {
@@ -55,6 +67,10 @@ impl Prepared {
         else {
             return;
         };
+        if chosen == "extended" {
+            tracing::debug!(output = %self.output, planned = %planned, "refusing to learn transient extended layout over configured policy");
+            return;
+        }
         let mut paired = h.paired.write().unwrap();
         let Some(client) = paired.clients.iter_mut().find(|c| c.uuid == *uuid) else {
             return;
@@ -231,6 +247,47 @@ impl Prepared {
         drop(paired);
         if let Err(error) = snapshot.save(&h.paired_path) {
             tracing::warn!(%error, "the device's display scale could not be saved");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_config::config::Config;
+    use butterpollo_win_io::limiter;
+    use std::time::Instant;
+
+    #[test]
+    fn keep_chosen_layout_skips_recovery_pending_recovering_and_secure_desktop() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let client = fixture.client(u32::MAX);
+        let config = Config::parse("dd_config_revert_delay=0").unwrap();
+        *fixture.host.config.write().unwrap() = config.clone();
+
+        for case in ["recovery_pending", "recovering_phase", "secure_desktop"] {
+            let mut prepared = super::super::tests::test_prepared(&fixture.host);
+            prepared.output = r"\\.\DISPLAY9".into();
+            prepared.virtual_layout = Some("extended".into());
+            prepared.inherited_layout = Some("exclusive".into());
+            prepared.layout_owner = Some(client.uuid.clone());
+            prepared.layout_snapshot = Some(vec![(prepared.output.clone(), true)]);
+            match case {
+                "recovery_pending" => prepared.machine.recovery.start(Instant::now()),
+                "recovering_phase" => prepared.machine.begin_recovery(Instant::now()),
+                "secure_desktop" => prepared.machine.secure_desktop = true,
+                _ => unreachable!(),
+            }
+            let limiter =
+                limiter::Lease::acquire(&fixture.host.directory, &config, &prepared.framegen)
+                    .unwrap();
+            drop(Ready::prepare((prepared, limiter)).unwrap());
+            let paired = fixture.host.paired.read().unwrap();
+            assert_eq!(
+                paired.clients[0].extra.get("virtual_display_layout"),
+                None,
+                "must not learn layout during {case}"
+            );
         }
     }
 }

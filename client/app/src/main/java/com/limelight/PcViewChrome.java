@@ -151,9 +151,12 @@ final class PcViewChrome {
         View row = view.findViewById(R.id.pc_top_row);
         View frame = view.findViewById(R.id.pc_list_frame);
         android.widget.FrameLayout.LayoutParams params = (android.widget.FrameLayout.LayoutParams) frame.getLayoutParams();
-        // First run's last action keeps its ring clear of the screen's edge, the gesture bar and a phone's tabs.
-        view.findViewById(R.id.first_run).setPadding(0, 0, 0, bottom + res.getDimensionPixelSize(R.dimen.space_l)
-                + (form == GlassForm.PHONE ? res.getDimensionPixelSize(R.dimen.nj_size_tab_bar_height) : 0));
+        // Keep pc_list_frame inside the bottom window inset across all form factors so edge-to-edge
+        // pc_stage/pc_foot_fade remain full-bleed while no_pc_found_layout and fragmentView end above the nav bar.
+        params.bottomMargin = bottom;
+        // First run's last action keeps its ring clear of the screen's edge and a phone's tabs.
+        view.findViewById(R.id.first_run).setPadding(0, 0, 0, res.getDimensionPixelSize(R.dimen.space_l)
+                + (form == GlassForm.PHONE ? res.getDimensionPixelSize(R.dimen.nj_size_tab_bar_height) + res.getDimensionPixelSize(R.dimen.space_s) : 0));
         if (form == GlassForm.PHONE) {
             int edge = res.getDimensionPixelSize(R.dimen.glass_edge);
             int rowTop = top + Math.round(39 * density);
@@ -164,7 +167,7 @@ final class PcViewChrome {
             View bar = view.findViewById(R.id.pc_bottom_row);
             bar.setPadding(left + res.getDimensionPixelSize(R.dimen.space_m), 0, right + res.getDimensionPixelSize(R.dimen.space_m),
                     bottom + res.getDimensionPixelSize(R.dimen.space_s));
-            listFoot = bottom + res.getDimensionPixelSize(R.dimen.nj_size_tab_bar_height) + 3 * res.getDimensionPixelSize(R.dimen.space_m);
+            listFoot = res.getDimensionPixelSize(R.dimen.nj_size_tab_bar_height) + 3 * res.getDimensionPixelSize(R.dimen.space_m);
             View fade = view.findViewById(R.id.pc_foot_fade);
             android.view.ViewGroup.LayoutParams fadeSize = fade.getLayoutParams();
             fadeSize.height = res.getDimensionPixelSize(R.dimen.home_foot_fade) + bottom;
@@ -189,7 +192,7 @@ final class PcViewChrome {
             params.leftMargin = left + side + inset - glow;
             params.rightMargin = right + side + inset - glow;
             ((com.limelight.ui.ContentFrame) frame).setMaxContentWidth(Integer.MAX_VALUE);
-            listFoot = bottom;
+            listFoot = 0;
         }
         frame.setLayoutParams(params);
         applyListFoot();

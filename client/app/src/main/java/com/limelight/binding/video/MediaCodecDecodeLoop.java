@@ -401,6 +401,11 @@ final class MediaCodecDecodeLoop {
             if (r.stopping) return 1;
             if (frameType != MoonBridge.FRAME_TYPE_IDR) return 2;
         }
+        if (frameType == MoonBridge.FRAME_TYPE_IDR) {
+            r.recovery.clearStallIdrRequest();
+        } else if (r.recovery.consumeStallIdrRequest()) {
+            return 2;
+        }
         return 0;
     }
 

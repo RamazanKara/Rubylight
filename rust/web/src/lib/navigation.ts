@@ -34,7 +34,7 @@ export const advanced: NavItem[] = [
     path: '/troubleshoot',
     label: 'Troubleshoot',
     icon: 'maintenance',
-    keywords: 'maintenance quit displays layout virtual windows session remote desktop crash co-op nucleus',
+    keywords: 'maintenance quit displays layout virtual windows session remote desktop crash co-op',
   },
   {
     path: '/sessions',

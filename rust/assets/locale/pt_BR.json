@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Limitador de FPS",
-    "desc": "O Rubylight pode aplicar um limite global de quadros via RTSS (recomendado) ou NVIDIA Control Panel (experimental) e depois restaurar as configurações originais do driver quando a transmissão para.",
+    "desc": "O Rubylight pode aplicar um limite global de quadros via RTSS durante a transmissão.",
     "frame_limiter_fps_limit": "Limite de FPS do limitador de quadros",
     "virtual_display_refresh": "Taxa de atualização da tela virtual",
     "virtual_display_refresh_desc": "Taxa de atualização de uma tela virtual: duas vezes a taxa do stream é o padrão; 1000 Hz espaça de forma mais uniforme os quadros de um jogo limitado. Desligado também encerra o limite automático de FPS.",

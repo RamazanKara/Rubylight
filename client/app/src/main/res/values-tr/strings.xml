@@ -340,8 +340,8 @@
     <string name="toast_reset_settings">Ayarlar varsayılanlara sıfırlandı</string>
     <string name="addpc_button">Ekle</string>
     <string name="title_about">Hakkında</string>
-    <string name="role_view_only">Yalnızca görüntüleme</string>
-    <string name="role_input_only">Yalnızca giriş</string>
+    <string name="role_view_only">Salt izleme</string>
+    <string name="role_input_only">Salt giriş</string>
     <string name="stream_monitor_title">Uzak Monitör</string>
     <string name="stream_input_title">Yalnızca Giriş</string>
     <string name="stream_input_only_help">Yalnızca giriş\nDokunma, tuşlar veya kumanda kullanın.\nGeri, Kontrol Merkezini açar.</string>

@@ -93,9 +93,9 @@ final class StreamSettingsNavigation {
         if (fragment instanceof StreamSettings.RootFragment) ((StreamSettings.RootFragment) fragment).applyFold();
     }
 
-    /** The section the right pane shows before one is picked: Recommended, the first row of the list; a TV opens on Controller in its place. */
+    /** The section the right pane shows before one is picked: Recommended, the first row of the list across all form factors. */
     private String defaultSection() {
-        return StreamSettings.isTelevision(activity) ? StreamSettings.CONTROLLER_SECTION : "simple";
+        return "simple";
     }
 
     void reloadSettings() {

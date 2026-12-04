@@ -32,12 +32,20 @@ class Catalog(unittest.TestCase):
     def test_the_catalog_loads_with_the_seeded_cases(self):
         values, cases = run.load(run.CATALOG.read_text(encoding='utf-8'))
         ids = {c.id for c in cases}
-        for expected in ('e2e-hevc', 'release-check', 'smoke-laptop', 'soak-short', 'soak-30min', 'browser-e2e',
-                         'browser-e2e-off', 'issue56-exclusive-layout', 'sleep-evidence', 'couch-audio-71',
-                         'audio-bench', 'encoder-focus-amf-quality', 'encoder-focus-ab', 'couch-menu-stream',
-                         'audio-passthrough-tv', 'audio-passthrough-desktop-pcm', 'audio-passthrough-retroid'):
+        for expected in ('e2e-hevc', 'e2e-hevc-1440p144', 'e2e-av1-1440p144', 'e2e-pyrowave-950m',
+                         'e2e-hevc-poc-rollover', 'vdd-hevc-1440p120-idd-push', 'vdd-hevc-1440p120-wgc',
+                         'vdd-hevc-1440p144-idd-push', 'release-check', 'smoke-laptop', 'soak-short', 'soak-30min',
+                         'browser-e2e', 'browser-e2e-off', 'issue56-exclusive-layout', 'sleep-evidence',
+                         'couch-audio-71', 'audio-bench', 'encoder-focus-amf-quality', 'encoder-focus-ab',
+                         'couch-menu-stream', 'audio-passthrough-tv', 'audio-passthrough-desktop-pcm',
+                         'audio-passthrough-retroid'):
             self.assertIn(expected, ids)
-        self.assertIn(r'3.0.0-rc.3\release', run.expand('{{package}}', values, 'test'))
+        self.assertEqual(values['release'], 'local')
+        self.assertIn(r'local\release\butterpollo-rust-release', run.expand('{{package}}', values, 'test'))
+        overridden, _ = run.load(run.CATALOG.read_text(encoding='utf-8'), {'release': '7.1.2'})
+        self.assertIn(r'7.1.2\release\butterpollo-rust-release', run.expand('{{package}}', overridden, 'test'))
+        probe_script = (run.ROOT / 'tools/hw/probe-on-new-display.ps1').read_text(encoding='utf-8')
+        self.assertIn('-ArgumentList $name, $probeSeconds, $json, $Hz, 128', probe_script)
         for case in cases:
             with self.subTest(case=case.id):
                 self.assertTrue(case.passes and case.output and case.title)

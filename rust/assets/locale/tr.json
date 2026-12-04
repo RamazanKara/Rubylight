@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "FPS Sınırlayıcı",
-    "desc": "Rubylight, RTSS (önerilir) veya NVIDIA Control Panel (deneysel) üzerinden genel bir kare sınırı uygulayabilir, ardından akış durduğunda özgün sürücü ayarlarını geri yükler.",
+    "desc": "Rubylight, akış sırasında RTSS üzerinden genel bir kare sınırı uygulayabilir.",
     "frame_limiter_fps_limit": "FPS sınırlayıcı FPS sınırı",
     "virtual_display_refresh": "Sanal ekran yenileme hızı",
     "virtual_display_refresh_desc": "Sanal ekranın yenileme hızı: akış hızının iki katı varsayılandır; 1000 Hz, sınırlandırılmış bir oyunun karelerini daha eşit aralıklarla dağıtır. Kapalı, otomatik FPS sınırını da sonlandırır.",

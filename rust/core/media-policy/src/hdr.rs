@@ -99,10 +99,13 @@ impl HdrFallback {
         )
     }
 
-    /// Like [`Self::observe`], but when `encoder_missing` is true (capture
-    /// recovery / backend switch before the replacement encoder is created),
-    /// skips [`HDR_FALLBACK_GRACE`] so the new encoder starts directly in
-    /// ten-bit SDR instead of encoding SDR under HDR10 metadata for 2 s.
+    /// Like [`Self::observe`], but when `encoder_missing` is true on startup
+    /// (`!self.ever_hdr()`), skips [`HDR_FALLBACK_GRACE`] so the initial encoder
+    /// starts directly in ten-bit SDR instead of encoding SDR under HDR10
+    /// metadata. Once active HDR has been observed (`self.ever_hdr()`),
+    /// [`HDR_FALLBACK_GRACE`] is preserved across mid-stream capture backend
+    /// switches (e.g. WGC -> DD) so transient fullscreen mode switches do not
+    /// prematurely drop HDR to SDR (`#145`).
     #[allow(clippy::too_many_arguments)]
     pub fn observe_for_encoder(
         &mut self,
@@ -128,7 +131,7 @@ impl HdrFallback {
                 return HdrTransition::FallbackToSdr;
             }
             if display_in_hdr == Some(false) && !rtx_hdr_active {
-                if encoder_missing {
+                if encoder_missing && !self.seen_hdr {
                     self.sdr_since = None;
                     return HdrTransition::FallbackToSdr;
                 }
@@ -483,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn hdr_fallback_is_immediate_when_encoder_is_missing_after_recovery() {
+    fn hdr_fallback_is_immediate_at_startup_and_preserves_grace_after_recovery() {
         let now = Instant::now();
         // Startup failure before any HDR frame: immediate fallback, ever_hdr stays false.
         let mut startup = HdrFallback::default();
@@ -494,7 +497,9 @@ mod tests {
         );
         assert!(!startup.ever_hdr());
 
-        // Mid-stream capture recovery after active HDR: immediate fallback, ever_hdr is true.
+        // Mid-stream capture recovery / WGC -> DD switch after active HDR (`ever_hdr == true`):
+        // preserves HDR_FALLBACK_GRACE even while `encoder_missing == true` so transient
+        // fullscreen mode switches do not prematurely drop HDR to SDR (#145).
         let mut mid_stream = HdrFallback::default();
         assert_eq!(
             mid_stream.observe_for_encoder(false, true, true, false, Some(true), false, false, now),
@@ -511,6 +516,48 @@ mod tests {
                 false,
                 true,
                 now + Duration::from_millis(16),
+            ),
+            HdrTransition::None
+        );
+        // Transient SDR shorter than HDR_FALLBACK_GRACE recovers seamlessly when HDR returns.
+        assert_eq!(
+            mid_stream.observe_for_encoder(
+                false,
+                true,
+                true,
+                false,
+                Some(true),
+                false,
+                false,
+                now + Duration::from_millis(500),
+            ),
+            HdrTransition::None
+        );
+        // Sustained SDR across HDR_FALLBACK_GRACE still falls back.
+        let sdr_start = now + Duration::from_secs(1);
+        assert_eq!(
+            mid_stream.observe_for_encoder(
+                false,
+                true,
+                true,
+                true,
+                Some(false),
+                false,
+                true,
+                sdr_start,
+            ),
+            HdrTransition::None
+        );
+        assert_eq!(
+            mid_stream.observe_for_encoder(
+                false,
+                true,
+                true,
+                true,
+                Some(false),
+                false,
+                false,
+                sdr_start + HDR_FALLBACK_GRACE,
             ),
             HdrTransition::FallbackToSdr
         );

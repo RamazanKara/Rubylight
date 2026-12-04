@@ -29,18 +29,6 @@
         android:layout_gravity="top|start"
         android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/inputOnlyStatus"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:padding="24dp"
-        android:gravity="center"
-        android:text="@string/stream_input_only_help"
-        android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
-        android:textColor="@android:color/white"
-        android:visibility="gone" />
-
     <ScrollView
         android:id="@+id/performanceOverlayScroll"
         android:layout_width="wrap_content"
@@ -71,7 +59,7 @@
                 android:shadowRadius="2"
                 android:lineSpacingExtra="1dp"
                 android:maxWidth="@dimen/stream_overlay_column"
-                android:paddingHorizontal="8dp" />
+                android:paddingHorizontal="10dp" />
 
             <!-- Where nothing can scroll the overlay (a TV's remote goes to the PC), the rest of its text. -->
             <TextView
@@ -85,10 +73,22 @@
                 android:shadowRadius="2"
                 android:lineSpacingExtra="1dp"
                 android:maxWidth="@dimen/stream_overlay_column"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="10dp"
                 android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
+
+    <TextView
+        android:id="@+id/inputOnlyStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:padding="24dp"
+        android:gravity="center"
+        android:text="@string/stream_input_only_help"
+        android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
+        android:textColor="@android:color/white"
+        android:visibility="gone" />
 
     <!-- Shown once, on the first stream: how to open the stream menu with this device's inputs. -->
     <TextView

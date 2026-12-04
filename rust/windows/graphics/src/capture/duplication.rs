@@ -19,6 +19,31 @@ pub struct Duplication {
     color_check: Instant,
 }
 
+/// Preferred surface format order for `DuplicateOutput1`.
+///
+/// Always keeps `DXGI_FORMAT_R16G16B16A16_FLOAT` first when `hdr && supports_fp16`
+/// so transient fullscreen / WGC->DD mode switches (`pre_open_in_hdr != Some(true)`)
+/// do not open `BGRA8` and trigger unnecessary reopen cycles (#145).
+fn duplication_formats(
+    hdr: bool,
+    supports_fp16: bool,
+    pre_open_in_hdr: Option<bool>,
+) -> &'static [DXGI_FORMAT] {
+    if hdr && supports_fp16 {
+        if pre_open_in_hdr == Some(true) {
+            &[
+                DXGI_FORMAT_R16G16B16A16_FLOAT,
+                DXGI_FORMAT_R10G10B10A2_UNORM,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+            ]
+        } else {
+            &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
+        }
+    } else {
+        &[DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
+    }
+}
+
 /// Whether Desktop Duplication should force a fresh DXGI/DisplayConfig colour
 /// read right after `DuplicateOutput1`: either the DXGI factory went stale
 /// while opening duplication, or the returned desktop surface format disagrees
@@ -121,25 +146,16 @@ impl Duplication {
         let pre_open_desc = gpu.color_description()?;
         let pre_open_color_space = pre_open_desc.map(|desc| desc.color_space);
         let pre_open_in_hdr = output::in_hdr(pre_open_desc);
-        let native_hdr = hdr && pre_open_in_hdr == Some(true);
+        let unsupported = missing(build, Feature::DuplicateOutput1);
         // Always name the formats this host accepts. The legacy call loses
         // access in a loop whenever Windows composes the output in FP16, as it
         // does for advanced color or after another virtual display arrives.
-        let formats: &[DXGI_FORMAT] = if native_hdr {
-            &[
-                DXGI_FORMAT_R16G16B16A16_FLOAT,
-                DXGI_FORMAT_R10G10B10A2_UNORM,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-            ]
-        } else {
-            &[DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
-        };
+        let formats = duplication_formats(hdr, unsupported.is_none(), pre_open_in_hdr);
         // SAFETY: `output` and `gpu.device` are live, and `formats` outlives the DuplicateOutput1
         // call that reads it.
         let (duplicate, api) = unsafe {
             // DuplicateOutput1 needs a per-monitor DPI-aware process; fall back
             // to the legacy call rather than fail where it is refused.
-            let unsupported = missing(build, Feature::DuplicateOutput1);
             match unsupported
                 .as_ref()
                 .map(|reason| {
@@ -608,5 +624,38 @@ mod tests {
         assert_eq!(next_duplication_origin(7, false, 8), 7);
         assert_eq!(next_duplication_origin(0, false, 8), 8);
         assert_eq!(next_duplication_origin(7, true, 8), 8);
+    }
+
+    #[test]
+    fn duplication_formats_keep_fp16_first_when_hdr_and_fp16_supported() {
+        // Pre-open in HDR: FP16 first, PQ10 second, BGRA8 fallback.
+        assert_eq!(
+            duplication_formats(true, true, Some(true)),
+            &[
+                DXGI_FORMAT_R16G16B16A16_FLOAT,
+                DXGI_FORMAT_R10G10B10A2_UNORM,
+                DXGI_FORMAT_B8G8R8A8_UNORM,
+            ]
+        );
+        // Transient mode switch / Win11 ACM dip (`Some(false)` or `None`):
+        // still keeps FP16 first when `hdr && supports_fp16` so WGC -> DD does
+        // not reopen in BGRA8 and drop HDR (#145).
+        for in_hdr in [Some(false), None] {
+            assert_eq!(
+                duplication_formats(true, true, in_hdr),
+                &[DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM]
+            );
+        }
+        // SDR stream or unsupported DuplicateOutput1 keeps BGRA8 first.
+        for in_hdr in [Some(true), Some(false), None] {
+            assert_eq!(
+                duplication_formats(false, true, in_hdr),
+                &[DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
+            );
+            assert_eq!(
+                duplication_formats(true, false, in_hdr),
+                &[DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT]
+            );
+        }
     }
 }

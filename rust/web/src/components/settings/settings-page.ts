@@ -265,7 +265,9 @@ export function scrollSectionIntoTrack(track: HTMLElement | undefined, current: 
   if (!link || !track) return;
   const { left, right } = link.getBoundingClientRect();
   const bar = track.getBoundingClientRect();
-  if (left < bar.left || right > bar.right - 32) track.scrollLeft += left - bar.left - 16;
+  if ((left < bar.left + 24 && track.scrollLeft > 0) || right > bar.right - 48) {
+    track.scrollLeft = Math.max(0, track.scrollLeft + left - bar.left - 24);
+  }
 }
 
 export function observeStickyHeader(onMeasure: () => void, onSpy: () => void): () => void {

@@ -120,13 +120,14 @@ final class GameOverlays {
     }
 
     /**
-     * Puts the first-stream hint where it stands clear of the performance overlay: below it when that takes the
-     * top and shares the hint's columns, at the top otherwise. Nothing while the hint is not up.
+     * Puts the first-stream hint where it stands clear of the performance overlay and visible on-screen
+     * controls: below them when they share the hint's columns at the top, at the top otherwise.
      */
-    private void placeStreamMenuHint() {
+    void placeStreamMenuHint() {
         if (game.streamMenuHint != null && game.streamMenuHint.getVisibility() == View.VISIBLE &&
                 game.performanceOverlayScroll != null) {
-            com.limelight.ui.StreamMenuHint.place(game.streamMenuHint, game.performanceOverlayScroll);
+            com.limelight.ui.StreamMenuHint.place(
+                    game.streamMenuHint, game.performanceOverlayScroll, this::collectOverlayObstacles);
         }
     }
 
@@ -193,7 +194,9 @@ final class GameOverlays {
         DualScreen.saveSettings(game, editor -> editor.putString("performance_overlay_position", corner.key));
         // Move it now; a hidden overlay is placed by the next layout once it shows.
         android.view.ViewGroup parent = (android.view.ViewGroup) game.performanceOverlayScroll.getParent();
-        int margin = Math.round(8 * game.getResources().getDisplayMetrics().density);
+        java.util.List<android.graphics.Rect> probe = new java.util.ArrayList<>();
+        collectOverlayObstacles(probe);
+        int margin = Math.round((probe.isEmpty() ? 12 : 8) * game.getResources().getDisplayMetrics().density);
         com.limelight.ui.OverlayPlacement.Spot spot = com.limelight.ui.OverlayPlacement.place(
                 game.performanceOverlayScroll, parent, this::collectOverlayObstacles, margin, corner);
         if (spot != null) alignOverlayText(spot);

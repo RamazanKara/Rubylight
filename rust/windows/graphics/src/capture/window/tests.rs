@@ -132,7 +132,7 @@ fn malformed_window_targets_are_refused_not_opened_as_displays() {
 
 #[test]
 fn window_targets_refuse_backends_that_capture_whole_displays() {
-    for kind in ["ddx", "dxgi", "idd-push"] {
+    for kind in ["ddx", "dxgi", "dda", "amd", "idd-push"] {
         let error = refuse_backend(kind).unwrap_err().to_string();
         assert!(
             error.contains("only be captured with Windows Graphics Capture"),

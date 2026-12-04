@@ -281,14 +281,15 @@ impl Launcher {
         let at = place(page, window, lines.len());
         let foot = at.rail.filter(|_| !at.beside).map_or(at.stage.bottom(), |rail| rail.bottom());
         let _ = ui.allocate_exact_size(vec2(page.width(), foot - page.top() + FOOT), Sense::hover());
+        let source = sources.iter().find(|s| s.id == hero.host);
+        let game = source.and_then(|s| s.library).and_then(|l| l.games.iter().find(|g| g.app_id == hero.app));
+        let has_cover = game.is_some_and(|g| g.artwork.cover.is_some());
         // The art lies from the page's top to the hero's foot, under everything on the page.
         let art_stage = Rect::from_x_y_ranges(at.stage.x_range(), under.page_top..=at.stage.bottom() + FOOT);
-        let art = self.hero_art(ui.ctx(), view, hero, art_stage, window);
+        let art = self.hero_art(ui.ctx(), view, hero, has_cover, art_stage, window);
         ui.painter().set(under.slot, Shape::Vec(art));
         // The cover's glow spreads under the words: its slot comes first, its focus after Play's.
         let cover_slot = ui.painter().add(Shape::Noop);
-        let source = sources.iter().find(|s| s.id == hero.host);
-        let game = source.and_then(|s| s.library).and_then(|l| l.games.iter().find(|g| g.app_id == hero.app));
         let played = played_line(entry, sources, &self.recents, game, source, view.hosts);
         match (view.hosts.get(hero.host), source, game) {
             (Some(host), Some(source), Some(game)) => self.hero_words(ui, host, source, game, &played, &at, first, commands),
@@ -301,7 +302,7 @@ impl Launcher {
                 hero_title(ui, at.words.min, facts_y - TITLE_TO_FACTS - HERO_TITLE_LINE, width, &hero.title);
             }
         }
-        self.hero_cover(ui, view, hero, at.cover, cover_slot, game.is_some(), commands);
+        self.hero_cover(ui, view, hero, at.cover, cover_slot, has_cover, commands);
         if let Some(rail) = at.rail {
             self.continue_rail(ui, view, rail, lines, at.columns, first, commands);
         }
@@ -312,14 +313,14 @@ impl Launcher {
     /// The art behind the hero: a wide multi-pass blurred directional wash of its cover held to
     /// the stage light (zero legible cover text), its tile's gradient when it has none, nothing
     /// while its cover is on its way. A cover that arrives while Home shows fades in.
-    fn hero_art(&self, ctx: &egui::Context, view: &View<'_>, hero: &Hero, stage: Rect, window: Rect) -> Vec<Shape> {
+    fn hero_art(&self, ctx: &egui::Context, view: &View<'_>, hero: &Hero, has_cover: bool, stage: Rect, window: Rect) -> Vec<Shape> {
         let look = look();
         let day = look == Look::Day;
         let host = view.hosts.list.iter().find(|h| h.id == hero.host);
         let app_i32 = hero.app as i32;
         let ambient_tex = host.and_then(|h| h.ambient.get(&app_i32));
         let glow = host.and_then(|h| h.ambient_glow.get(&app_i32).copied());
-        let source = match shown_art(view, hero.host, hero.app) {
+        let source = match shown_cover_art(view, hero.host, hero.app, has_cover) {
             Some(Art::Ready(texture)) => {
                 let name = format!("hero-wash-{}-{}-{day}", hero.host, hero.app);
                 let wash = crate::ambient::hero_wash_texture(
@@ -493,7 +494,7 @@ impl Launcher {
     /// The cover, lit: the ambient's glow round it and a deep shadow, the art (or its tile), the
     /// sheen and the rim. It opens the game's page; its menu is the game's.
     #[allow(clippy::too_many_arguments)]
-    fn hero_cover(&mut self, ui: &mut Ui, view: &View<'_>, hero: &Hero, rect: Rect, slot: ShapeIdx, listed: bool, commands: &mut Vec<Command>) {
+    fn hero_cover(&mut self, ui: &mut Ui, view: &View<'_>, hero: &Hero, rect: Rect, slot: ShapeIdx, has_cover: bool, commands: &mut Vec<Command>) {
         let ctx = ui.ctx().clone();
         let cover = ui.interact(rect, Id::unique("hero-cover"), Sense::click());
         cover.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hero.title.clone()));
@@ -502,7 +503,7 @@ impl Launcher {
         let mut out = Vec::new();
         glass::cover_glow(&mut out, &ctx, shown, t::RADIUS_COVER, self.ambient.glow(), GLOW_BLUR, SHADOW_Y, SHADOW_BLUR);
         let boost = if feel.hovered || feel.focused { t::HOVER_RIM_BOOST } else { 1.0 };
-        let art = shown_art(view, hero.host, hero.app);
+        let art = shown_cover_art(view, hero.host, hero.app, has_cover);
         cover_shapes(ui, &mut out, shown, rect.width(), t::RADIUS_COVER, Id::unique(("cover-in", hero.host, hero.app)), &hero.title, art, boost);
         if feel.focused {
             glass::focus(&mut out, &ctx, shown, t::RADIUS_COVER, false);
@@ -516,7 +517,7 @@ impl Launcher {
             let game = GameTarget::Library { app: hero.app, favourite: false };
             self.open_menu(Dialog::GameMenu { host: hero.host, game }, anchor, "hero-cover".into());
         }
-        if listed {
+        if has_cover {
             request_cover(ui, view, hero.host, hero.app, &cover, commands);
         }
     }

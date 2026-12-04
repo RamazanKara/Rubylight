@@ -32,7 +32,7 @@ final class ControlCenterPage {
         int edge = context.getResources().getDimensionPixelSize(R.dimen.stream_menu_edge);
         content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(edge - spacing, 0, edge - spacing, spacing * 2);
+        content.setPadding(edge - spacing, 0, edge - spacing, television ? spacing * 3 : spacing * 2);
         content.setClipToPadding(false);
         if (television) content.setClipChildren(false);
         scroll = new ActionSheet.StillScroll(context);
@@ -136,27 +136,37 @@ final class ControlCenterPage {
     }
 
     MaterialButton addAction(int icon, CharSequence label) {
-        return addAction(icon, label, com.google.android.material.R.attr.colorOnSurface,
+        return addAction(content, icon, label, com.google.android.material.R.attr.colorOnSurface,
+                com.google.android.material.R.attr.colorOnSurfaceVariant);
+    }
+
+    MaterialButton addAction(ViewGroup parent, int icon, CharSequence label) {
+        return addAction(parent, icon, label, com.google.android.material.R.attr.colorOnSurface,
                 com.google.android.material.R.attr.colorOnSurfaceVariant);
     }
 
     /** An action with a second, quieter line that says what will happen. */
     MaterialButton addAction(int icon, CharSequence label, CharSequence note) {
-        return addAction(icon, ActionSheetRows.withNote(context, label, note));
+        return addAction(content, icon, ActionSheetRows.withNote(context, label, note),
+                com.google.android.material.R.attr.colorOnSurface, com.google.android.material.R.attr.colorOnSurfaceVariant);
     }
 
     /** An action that removes or ends something, in the error colour. */
     MaterialButton addDestructiveAction(int icon, CharSequence label) {
-        return addAction(icon, label, androidx.appcompat.R.attr.colorError, androidx.appcompat.R.attr.colorError);
+        return addAction(content, icon, label, androidx.appcompat.R.attr.colorError, androidx.appcompat.R.attr.colorError);
     }
 
     /** An action that opens a page one level down, marked with a chevron at its end. */
     MaterialButton addPageAction(int icon, CharSequence label) {
-        return ActionSheetRows.wrapPageAction(content, context, addAction(icon, label), spacing, television);
+        return addPageAction(content, icon, label);
     }
 
-    private MaterialButton addAction(int icon, CharSequence label, int textColor, int iconColor) {
-        MaterialButton button = ActionSheetRows.addAction(context, content, icon, label, textColor, iconColor, spacing, television);
+    MaterialButton addPageAction(ViewGroup parent, int icon, CharSequence label) {
+        return ActionSheetRows.wrapPageAction(parent, context, addAction(parent, icon, label), spacing, television);
+    }
+
+    private MaterialButton addAction(ViewGroup parent, int icon, CharSequence label, int textColor, int iconColor) {
+        MaterialButton button = ActionSheetRows.addAction(context, parent, icon, label, textColor, iconColor, spacing, television);
         claim(button);
         return button;
     }
@@ -209,7 +219,7 @@ final class ControlCenterPage {
 
     /** The wide card of a slider, its track inside; answers the line showing the value. */
     TextView addSliderCard(CharSequence label, CharSequence value, StepSlider slider) {
-        return ControlCenterCards.sliderCard(context, content, label, value, slider);
+        return ControlCenterCards.sliderCard(context, content, label, value, slider, windowHeightDp());
     }
 
     /** A quiet line with nothing to press: a notice of the stream's, or something the PC reports. */

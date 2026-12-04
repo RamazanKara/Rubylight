@@ -361,10 +361,65 @@ public class PcViewLifecycleTest {
                     org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 0),
                     org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 0),
                     org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 48));
-            assertTrue(screen.findViewById(R.id.first_run).getPaddingBottom()
+            android.view.View frame = screen.findViewById(R.id.pc_list_frame);
+            int frameBottomMargin = ((android.view.ViewGroup.MarginLayoutParams) frame.getLayoutParams()).bottomMargin;
+            assertTrue(frameBottomMargin + screen.findViewById(R.id.first_run).getPaddingBottom()
                     >= 48 + screen.getResources().getDimensionPixelSize(R.dimen.space_l));
         } finally {
             controller.pause().stop().destroy();
+        }
+    }
+
+    /**
+     * Cold-start API 35/36 insets at 786x1704 with a 96px bottom navigation bar must keep both
+     * no_pc_found_layout and fragmentView strictly above nav_top (1608) while pc_stage and pc_foot_fade stay edge-to-edge.
+     */
+    @Test
+    @Config(sdk = 35, qualifiers = "w393dp-h852dp-port-xhdpi")
+    public void coldStartPhoneInsetsKeepEmptyAndPopulatedContentAboveNavBar() {
+        Application application = RuntimeEnvironment.getApplication();
+        GlPreferences gl = GlPreferences.readPreferences(application);
+        gl.savedFingerprint = Build.FINGERPRINT;
+        gl.glRenderer = "Test renderer";
+        gl.writePreferences();
+        application.getSharedPreferences("FirstRun", 0).edit().putBoolean("pairing_guide_shown", true).commit();
+
+        ActivityController<Library> empty = Robolectric.buildActivity(Library.class).setup().visible();
+        try {
+            Library screen = empty.get();
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(com.limelight.PcView.class, screen, "layOutUnderChrome",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 64),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 96));
+            android.view.View decor = screen.getWindow().getDecorView();
+            decor.measure(android.view.View.MeasureSpec.makeMeasureSpec(786, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(1704, android.view.View.MeasureSpec.EXACTLY));
+            decor.layout(0, 0, 786, 1704);
+            assertTrue("no_pc_found_layout must end <= 1608, got " + screen.findViewById(R.id.no_pc_found_layout).getBottom(),
+                    screen.findViewById(R.id.no_pc_found_layout).getBottom() <= 1608);
+            assertEquals("pc_stage stays edge-to-edge", 1704, screen.findViewById(R.id.pc_stage).getBottom());
+            assertEquals("pc_foot_fade stays edge-to-edge", 1704, screen.findViewById(R.id.pc_foot_fade).getBottom());
+        } finally {
+            empty.pause().stop().destroy();
+        }
+
+        ActivityController<Library> populated = support.pairingScreen(new CountDownLatch(0), 47989);
+        try {
+            Library screen = populated.get();
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(com.limelight.PcView.class, screen, "layOutUnderChrome",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 64),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 0),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, 96));
+            android.view.View decor = screen.getWindow().getDecorView();
+            decor.measure(android.view.View.MeasureSpec.makeMeasureSpec(786, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(1704, android.view.View.MeasureSpec.EXACTLY));
+            decor.layout(0, 0, 786, 1704);
+            assertTrue("fragmentView must end <= 1608, got " + screen.findViewById(R.id.fragmentView).getBottom(),
+                    screen.findViewById(R.id.fragmentView).getBottom() <= 1608);
+        } finally {
+            populated.pause().stop().destroy();
         }
     }
 

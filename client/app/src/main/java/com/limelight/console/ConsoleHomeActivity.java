@@ -282,6 +282,10 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
         loading = findViewById(R.id.console_loading);
         empty = findViewById(R.id.console_empty);
         findViewById(R.id.console_empty_hosts).setOnClickListener(v -> openHosts());
+        View emptyAdd = findViewById(R.id.console_empty_add);
+        if (emptyAdd != null) {
+            emptyAdd.setOnClickListener(v -> startActivity(new Intent(this, com.limelight.preferences.AddComputerManually.class)));
+        }
 
         list = findViewById(R.id.console_list);
         // A RecyclerView makes itself focusable in touch mode whatever its layout says. A finger that ends key navigation then
@@ -700,13 +704,28 @@ public class ConsoleHomeActivity extends NightjarActivity implements HostFeed.Li
             if (capsule != null) capsule.show(model);
             focus.submitKeepingFocus(model);
             if (search != null) search.onModel();
-            // While a saved PC has yet to answer, an empty Home is still loading, not "No PCs yet".
-            boolean waiting = model.isEmpty() && noHosts && feed.waiting();
-            if (done && !waiting) {
+            // Keep loading visible while Home is empty and still waiting for hosts or settling, so it never flashes blank black.
+            boolean waiting = model.isEmpty() && ((noHosts && feed.waiting()) || !settled);
+            if (waiting) {
+                loading.setVisibility(View.VISIBLE);
+            } else if (done) {
                 loading.setVisibility(View.GONE);
             }
-            // "No hosts" waits until the hosts had time to answer, so it does not flash on every start.
-            boolean showEmpty = model.isEmpty() && noHosts && settled && !waiting;
+            // Show the empty state whenever Home settles with nothing to display, including when paired hosts are offline/unreachable without cached games.
+            boolean showEmpty = model.isEmpty() && settled && !waiting;
+            if (showEmpty) {
+                TextView emptyTitle = empty.findViewById(R.id.console_empty_title);
+                TextView emptyBody = empty.findViewById(R.id.console_empty_body);
+                if (emptyTitle != null && emptyBody != null) {
+                    if (noHosts) {
+                        emptyTitle.setText(R.string.console_empty_title);
+                        emptyBody.setText(R.string.console_empty_body);
+                    } else {
+                        emptyTitle.setText(R.string.library_no_apps);
+                        emptyBody.setText(R.string.pc_list_searching);
+                    }
+                }
+            }
             empty.setVisibility(showEmpty ? View.VISIBLE : View.GONE);
             if (search == null || !search.isOpen()) list.setVisibility(showEmpty ? View.INVISIBLE : View.VISIBLE);
             focusFirstCard(showEmpty);

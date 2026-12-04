@@ -212,6 +212,13 @@ pub const SUPPORTED_BUTTON_FLAGS: u32 = button::A
     | sc::LEFT_TRIGGER_CLICK_FLAG
     | sc::RIGHT_TRIGGER_CLICK_FLAG;
 
+/// Capacitive-only touch bits in [`SUPPORTED_BUTTON_FLAGS`]. Touching a grip or stick while
+/// holding Guide must not be treated as pressing a digital chord button.
+pub const TOUCH_ONLY_FLAGS: u32 = sc::LEFT_GRIP_TOUCH_FLAG
+    | sc::RIGHT_GRIP_TOUCH_FLAG
+    | sc::LEFT_STICK_TOUCH_FLAG
+    | sc::RIGHT_STICK_TOUCH_FLAG;
+
 /// Returns whether `(vid, pid)` is a physical Steam Controller (2026) over USB, Bluetooth LE,
 /// or its wireless puck.
 pub const fn is_sc26(vid: u16, pid: u16) -> bool {

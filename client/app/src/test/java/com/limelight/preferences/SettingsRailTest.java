@@ -122,10 +122,10 @@ public class SettingsRailTest {
         StreamSettings screen = open(Motion.FULL);
         View bar = screen.findViewById(R.id.settings_rail_bar);
         assertEquals(View.VISIBLE, bar.getVisibility());
-        assertEquals("a TV opens on Controller", middleOf(screen, "controller"), barMiddle(screen), 1f);
+        assertEquals("a TV opens on Recommended", middleOf(screen, "simple"), barMiddle(screen), 1f);
         assertFalse(rail(screen).sliding());
         // nightjar#7: the first focus is on that row too, not on Search above it.
-        assertEquals(StreamSettings.RootFragment.positionOf(sections(screen), "controller"), sections(screen).getSelectedItemPosition());
+        assertEquals(StreamSettings.RootFragment.positionOf(sections(screen), "simple"), sections(screen).getSelectedItemPosition());
         assertEquals("the sky is the page's canvas", View.VISIBLE, screen.findViewById(R.id.settings_sky).getVisibility());
     }
 
@@ -197,9 +197,9 @@ public class SettingsRailTest {
         }
         assertTrue("Controller and Touch & keyboard have distinct icons",
                 SettingsRail.iconOf("controller") != SettingsRail.iconOf("input"));
-        reveal(screen, "controller");
+        reveal(screen, "simple");
         assertTrue("the shown section's row is the filled pill", list.getChildAt(
-                StreamSettings.RootFragment.positionOf(list, "controller") - list.getFirstVisiblePosition()).isActivated());
+                StreamSettings.RootFragment.positionOf(list, "simple") - list.getFirstVisiblePosition()).isActivated());
     }
 
     @Test

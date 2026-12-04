@@ -340,8 +340,8 @@
     <string name="toast_reset_settings">Einstellungen zurückgesetzt</string>
     <string name="addpc_button">Hinzufügen</string>
     <string name="title_about">Info</string>
-    <string name="role_view_only">Nur zuschauen</string>
-    <string name="role_input_only">Nur steuern</string>
+    <string name="role_view_only">Zuschauen</string>
+    <string name="role_input_only">Steuern</string>
     <string name="stream_monitor_title">Zuschauen</string>
     <string name="stream_input_title">Steuern</string>
     <string name="stream_input_only_help">Nur steuern\nTouch, Tastatur oder Controller.\nZurück öffnet das Kontrollzentrum.</string>

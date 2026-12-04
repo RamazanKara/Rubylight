@@ -105,16 +105,21 @@ test('the home says what Default virtual display does on this PC', async () => {
   const mode = settings.get('virtual_display_mode');
   const able = onHome(mode, '', { [VIRTUAL_DISPLAY_OS]: true }, { capable: true, ready: true });
   assert.match(able.description, /virtual screen matching each device/);
+  assert.equal(able.control.options[0].label, 'Automatic (per device)');
   // A device or app can still choose its own mode.
   assert.match(able.description, /Per-device and per-app choices override this/);
   // A host that does not say counts as able, as its own virtual display gate does.
   assert.match(onHome(mode, '', {}).description, /virtual screen matching each device/);
-  assert.match(onHome(mode, '', { [VIRTUAL_DISPLAY_OS]: false }).description, /cannot run Rubylight’s virtual display driver/);
+  const pre23h2 = onHome(mode, '', { [VIRTUAL_DISPLAY_OS]: false });
+  assert.match(pre23h2.description, /cannot run Rubylight’s virtual display driver/);
+  assert.equal(pre23h2.control.options[0].label, 'Automatic (physical monitor)');
   // The driver decides too: installed but not ready, and missing, promise no screen.
   assert.match(onHome(mode, '', {}, { capable: true, ready: false }).description, /once the driver is ready/);
   assert.match(onHome(mode, '', {}, { capable: false, ready: false }).description, /is not available on this PC/);
   // A chosen mode keeps the setting's own words.
-  assert.equal(onHome(mode, 'shared', { [VIRTUAL_DISPLAY_OS]: true }).description, mode.description);
+  const chosen = onHome(mode, 'shared', { [VIRTUAL_DISPLAY_OS]: true });
+  assert.equal(chosen.description, mode.description);
+  assert.equal(chosen.control.options[0].label, 'Automatic (per device)');
   // The home gives the transform the driver the host reported, not only the OS gate.
   const home = await source('pages/SettingsHome.svelte');
   assert.match(home, /host\.metadata\?\.virtual_display/);

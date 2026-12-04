@@ -75,8 +75,9 @@
             android:maxLines="1" android:ellipsize="end" android:textAppearance="@style/TextAppearance.Nightjar.Glass.PageTitle" android:fontFamily="?attr/nightjarFaceStrong"
             android:letterSpacing="-0.02" android:textColor="?attr/colorOnSurface" android:shadowColor="#66000000" android:shadowRadius="12" android:shadowDy="2"
             android:importantForAccessibility="no" android:visibility="gone" />
-        <!-- A fixed height, so keys coming and going never move the grid. -->
-        <TextView android:id="@+id/library_focus_status" android:layout_width="match_parent" android:layout_height="@dimen/library_hint_height"
+        <!-- Expands cleanly at large font scales while keeping a minimum height so keycaps never clip. -->
+        <TextView android:id="@+id/library_focus_status" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="@dimen/library_hint_height"
             android:gravity="center_vertical|start" android:maxLines="1" android:ellipsize="end" android:textAppearance="@style/TextAppearance.Nightjar.Glass.PageStatus" android:fontFamily="?attr/nightjarFaceStrong"
             android:textColor="?attr/colorOnSurface" android:importantForAccessibility="no" android:visibility="gone" />
         <!-- A TV's status while the saved library still fills the grid: above the grid, never over its tiles (nightjar#7). -->

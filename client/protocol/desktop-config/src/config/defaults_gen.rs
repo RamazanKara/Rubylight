@@ -269,7 +269,7 @@ pub(super) fn default_settings() -> Settings {
         vrr: true,
         vsync: true,
         frame_pacing: FramePacing::Latency,
-        fractional_vsync: false,
+        fractional_vsync: true,
         overlay: false,
         overlay_mode: OverlayMode::Compact,
         overlay_position: OverlayCorner::TopLeft,

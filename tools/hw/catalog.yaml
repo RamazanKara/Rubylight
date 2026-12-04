@@ -40,7 +40,7 @@
 #                  waits to take it again before the next gpu-lock case
 vars:
   python: python
-  release: 3.0.0-rc.3
+  release: local
   package: C:\src\butterpollo-release\{{release}}\release\butterpollo-rust-release
   fixtures: C:\src\butterpollo-release\fixtures
   laptop: ramaz@192.168.4.12
@@ -61,6 +61,257 @@ cases:
     preconditions: [idle, isolated-ports, gpu-lock]
     pass: exit 0, result.json passed
     output: '{{out}}\e2e-*\result.json'
+
+  - id: e2e-hevc-1080p60-wgc
+    device: desktop
+    title: 'Issue #144: HEVC 1080p60 WGC with timing record (30 s, 5 s warmup skipped)'
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 1920x1080x60 --bitrate 40000 --hw-decoder d3d11va --config capture=wgc --seconds 30 --skip-first 5 --name hevc-1080p60-wgc --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed
+    output: '{{out}}\e2e-hevc-1080p60-wgc\result.json'
+
+  - id: e2e-av1-1080p60-wgc
+    device: desktop
+    title: 'Issue #144: AV1 1080p60 WGC with timing record (30 s, 5 s warmup skipped)'
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-client.exe --codec av1 --mode 1920x1080x60 --bitrate 40000 --hw-decoder d3d11va --config capture=wgc --seconds 30 --skip-first 5 --name av1-1080p60-wgc --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed
+    output: '{{out}}\e2e-av1-1080p60-wgc\result.json'
+
+  - id: e2e-hevc-1440p120-wgc
+    device: desktop
+    title: 'Issue #144: HEVC 1440p120 WGC with timing record (30 s, 5 s warmup skipped)'
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x120 --bitrate 80000 --hw-decoder d3d11va --config capture=wgc --seconds 30 --skip-first 5 --name hevc-1440p120-wgc --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed
+    output: '{{out}}\e2e-hevc-1440p120-wgc\result.json'
+
+  - id: e2e-av1-1440p120-wgc
+    device: desktop
+    title: 'Issue #144: AV1 1440p120 WGC with timing record (30 s, 5 s warmup skipped)'
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-client.exe --codec av1 --mode 2560x1440x120 --bitrate 80000 --hw-decoder d3d11va --config capture=wgc --seconds 30 --skip-first 5 --name av1-1440p120-wgc --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed
+    output: '{{out}}\e2e-av1-1440p120-wgc\result.json'
+
+  - id: e2e-hevc-1440p144
+    device: desktop
+    title: HEVC at 2560x1440, 144 FPS with timing record through the packaged host (12 s)
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x144 --bitrate 80000 --hw-decoder d3d11va --seconds 12 --name hevc-1440p144 --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed (or skipped when the captured display refreshes below 144 Hz)
+    output: '{{out}}\e2e-*\result.json'
+
+  - id: e2e-av1-1440p144
+    device: desktop
+    title: AV1 at 2560x1440, 144 FPS with timing record through the packaged host (12 s)
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-client.exe --codec av1 --mode 2560x1440x144 --bitrate 80000 --hw-decoder d3d11va --seconds 12 --name av1-1440p144 --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed (or skipped when the captured display refreshes below 144 Hz)
+    output: '{{out}}\e2e-*\result.json'
+
+  - id: e2e-pyrowave-950m
+    device: desktop
+    title: 'Issue #211: PyroWave at 1000 Mbps (>900 Mbps) with per-pixel noise and timing record (20 s)'
+    command: '& {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-pyrowave-client.exe --codec pyrowave --mode 1920x1080x60 --bitrate 1000000 --noise-height 1080 --config pacing_max_bitrate_kbps=0 --seconds 20 --name pyrowave-950m --record'
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed, host-to-network under 10 ms, 0 freezes
+    output: '{{out}}\e2e-pyrowave-950m\result.json'
+
+  - id: e2e-hevc-poc-rollover
+    device: desktop
+    title: 'Issue #213: Long-session HEVC 1440p120 past 30,000-frame POC rollover (300 s, >=36,000 frames)'
+    command: |
+      & {{python}} rust\release\e2e.py --package {{package}} --work {{out}} --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x120 --bitrate 80000 --hw-decoder d3d11va --seconds 300 --name hevc-poc-rollover --record
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      $log = '{{out}}\e2e-hevc-poc-rollover\config\logs\butterpollo.log'
+      if (-not (Select-String -LiteralPath $log -SimpleMatch 'forcing HEVC keyframe rollover before 2^15 picture order count' -Quiet)) {
+        Write-Error 'HEVC POC rollover log line missing after 300 s at 120 FPS'
+        exit 1
+      }
+    preconditions: [idle, isolated-ports, gpu-lock]
+    pass: exit 0, result.json passed, >=36,000 frames decoded with 0 freezes and POC rollover logged
+    output: '{{out}}\e2e-hevc-poc-rollover\result.json'
+
+  - id: vdd-hevc-1080p60-idd-push
+    device: desktop
+    title: 'VDD A/B: HEVC 1080p60 over idd-push with isolated per-case log and frames.csv (20 s)'
+    command: |
+      $w = "C:\tests\v$(Get-Random)"
+      $n = '1080-idd'
+      $dst = '{{out}}\e2e-vdd-hevc-1080p60-idd-push'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 1920x1080x60 --bitrate 40000 --hw-decoder d3d11va --seconds 20 --name $n --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+        if (Test-Path "$src\record") { Copy-Item -Recurse "$src\record" "$dst\record" -Force }
+      }
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    pass: exit 0, result.json passed, isolated butterpollo.log and idd-push capture matched
+    output: '{{out}}\e2e-vdd-hevc-1080p60-idd-push\result.json'
+
+  - id: vdd-hevc-1080p60-wgc
+    device: desktop
+    title: 'VDD A/B: HEVC 1080p60 over wgc with isolated per-case log and frames.csv (20 s)'
+    command: |
+      $w = "C:\tests\v$(Get-Random)"
+      $n = '1080-wgc'
+      $dst = '{{out}}\e2e-vdd-hevc-1080p60-wgc'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 1920x1080x60 --bitrate 40000 --hw-decoder d3d11va --seconds 20 --name $n --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=wgc
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+        if (Test-Path "$src\record") { Copy-Item -Recurse "$src\record" "$dst\record" -Force }
+      }
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    pass: exit 0, result.json passed, isolated butterpollo.log and wgc capture matched
+    output: '{{out}}\e2e-vdd-hevc-1080p60-wgc\result.json'
+
+  - id: vdd-hevc-1440p120-idd-push
+    device: desktop
+    title: 'VDD A/B: HEVC 1440p120 over idd-push with isolated per-case log and frames.csv (20 s)'
+    command: |
+      $w = "C:\tests\v$(Get-Random)"
+      $n = '1440-120-idd'
+      $dst = '{{out}}\e2e-vdd-hevc-1440p120-idd-push'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x120 --bitrate 80000 --hw-decoder d3d11va --seconds 20 --name $n --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+        if (Test-Path "$src\record") { Copy-Item -Recurse "$src\record" "$dst\record" -Force }
+      }
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    pass: exit 0, result.json passed, isolated butterpollo.log and idd-push capture matched
+    output: '{{out}}\e2e-vdd-hevc-1440p120-idd-push\result.json'
+
+  - id: vdd-hevc-1440p120-wgc
+    device: desktop
+    title: 'VDD A/B: HEVC 1440p120 over wgc with isolated per-case log and frames.csv (20 s)'
+    command: |
+      $w = "C:\tests\v$(Get-Random)"
+      $n = '1440-120-wgc'
+      $dst = '{{out}}\e2e-vdd-hevc-1440p120-wgc'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x120 --bitrate 80000 --hw-decoder d3d11va --seconds 20 --name $n --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=wgc
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+        if (Test-Path "$src\record") { Copy-Item -Recurse "$src\record" "$dst\record" -Force }
+      }
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    pass: exit 0, result.json passed, isolated butterpollo.log and wgc capture matched
+    output: '{{out}}\e2e-vdd-hevc-1440p120-wgc\result.json'
+
+  - id: vdd-hevc-1440p144-idd-push
+    device: desktop
+    title: 'VDD 144 Hz: HEVC 1440p144 over idd-push with isolated per-case log and frames.csv (20 s)'
+    command: |
+      $w = "C:\tests\v$(Get-Random)"
+      $n = '1440-144-idd'
+      $dst = '{{out}}\e2e-vdd-hevc-1440p144-idd-push'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x144 --bitrate 80000 --hw-decoder d3d11va --seconds 20 --name $n --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=idd-push
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+        if (Test-Path "$src\record") { Copy-Item -Recurse "$src\record" "$dst\record" -Force }
+      }
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    pass: exit 0, result.json passed, 144 FPS steady without RTSS overshoot
+    output: '{{out}}\e2e-vdd-hevc-1440p144-idd-push\result.json'
+
+  - id: vdd-hevc-1440p144-wgc
+    device: desktop
+    title: 'VDD 144 Hz: HEVC 1440p144 over wgc with isolated per-case log and frames.csv (20 s)'
+    command: |
+      $w = "C:\tests\v$(Get-Random)"
+      $n = '1440-144-wgc'
+      $dst = '{{out}}\e2e-vdd-hevc-1440p144-wgc'
+      New-Item -ItemType Directory -Force $w | Out-Null
+      $env:BUTTERPOLLO_TEST_TIMING_CSV = "$w\e2e-$n\frames.csv"
+      try {
+        & {{python}} rust\release\e2e.py --package {{package}} --work $w --client {{fixtures}}\moonlight-client.exe --codec hevc --mode 2560x1440x144 --bitrate 80000 --hw-decoder d3d11va --seconds 20 --name $n --config virtual_display_mode=per_client --config virtual_display_refresh=legacy --config capture=wgc
+        $code = $LASTEXITCODE
+      } finally {
+        Remove-Item Env:BUTTERPOLLO_TEST_TIMING_CSV -ErrorAction SilentlyContinue
+      }
+      $src = "$w\e2e-$n"
+      if (Test-Path $src) {
+        New-Item -ItemType Directory -Force "$dst\config\logs" | Out-Null
+        foreach ($f in 'result.json', 'frames.csv', 'client.log', 'motion.log', 'tone.log', 'motion.json') {
+          if (Test-Path "$src\$f") { Copy-Item "$src\$f" $dst -Force }
+        }
+        if (Test-Path "$src\config\logs\butterpollo.log") { Copy-Item "$src\config\logs\butterpollo.log" "$dst\config\logs\" -Force }
+        if (Test-Path "$src\config\sunshine.conf") { Copy-Item "$src\config\sunshine.conf" "$dst\config\" -Force }
+        if (Test-Path "$src\record") { Copy-Item -Recurse "$src\record" "$dst\record" -Force }
+      }
+      exit $code
+    preconditions: [idle, isolated-ports, system, gpu-lock]
+    pass: exit 0, result.json passed, 144 FPS steady without RTSS overshoot
+    output: '{{out}}\e2e-vdd-hevc-1440p144-wgc\result.json'
 
   - id: release-check
     device: desktop

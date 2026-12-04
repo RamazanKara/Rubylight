@@ -166,8 +166,18 @@ impl VrrPacing {
                 self.restore = Some(*mode);
                 *mode = after;
                 self.fell_back = true;
-                // Back once and no VRR again: the display stays on the fall back.
-                self.rechecks &= !self.recovered;
+                // Back once and no VRR again: the display stays on the fall back. Windowed
+                // fallbacks follow window state rather than fixed-panel flapping, so keep
+                // rechecks armed for toggling back to fullscreen.
+                if !matches!(
+                    verdict,
+                    crate::stream::scanline::Verdict::Off(
+                        crate::stream::scanline::Reason::Windowed,
+                        _
+                    )
+                ) {
+                    self.rechecks &= !self.recovered;
+                }
                 self.recheck_us = None;
             } else if let (true, Some(restore)) = (self.fell_back, self.restore) {
                 if verdict.refreshes_on_present() {

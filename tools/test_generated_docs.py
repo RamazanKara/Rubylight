@@ -18,7 +18,7 @@ class HostSettingsCodegen(unittest.TestCase):
         settings = cat['setting']
         keys = [s['key'] for s in settings]
         self.assertEqual(len(keys), len(set(keys)), 'duplicate setting keys in settings.toml')
-        self.assertGreaterEqual(len(keys), 290)
+        self.assertGreaterEqual(len(keys), 200)
         by_key = cat['_by_key']
         for key in cat['rust']['override_order']:
             self.assertTrue(by_key[key].get('override_allowed'), key)

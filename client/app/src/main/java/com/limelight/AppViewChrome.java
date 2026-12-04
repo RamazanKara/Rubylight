@@ -103,6 +103,12 @@ final class AppViewChrome {
         });
         TextView title = view.findViewById(R.id.library_focus_title);
         TextView line = view.findViewById(R.id.library_focus_status);
+        // Keep a constant minimum height across keycap/non-keycap states even at 2.0x font scale so input switches never jump the grid.
+        int hintMinHeight = Math.max(
+                view.getResources().getDimensionPixelSize(R.dimen.library_hint_height),
+                (int) Math.ceil(line.getPaint().getTextSize() * 1.72f)
+                        + Math.round(4 * view.getResources().getDisplayMetrics().density));
+        line.setMinimumHeight(hintMinHeight);
         if (form == GlassForm.PHONE) {
             // The capsule follows the back button, and one search sits beside the tabs, as on Home.
             view.findViewById(R.id.library_space_before).setVisibility(View.GONE);
@@ -115,7 +121,7 @@ final class AppViewChrome {
             // The keys' line floats over the foot, for a phone with a pad in hand.
             ((android.view.ViewGroup) line.getParent()).removeView(line);
             host.addView(line, new android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                    view.getResources().getDimensionPixelSize(R.dimen.library_hint_height), android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL));
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL));
         } else {
             // The tabs lead the row and name the page; there is no way back that they do not offer.
             back.setVisibility(View.GONE);
@@ -236,7 +242,7 @@ final class AppViewChrome {
             place.leftMargin = safeLeft + side;
             place.rightMargin = safeRight + side;
             place.bottomMargin = bar + gap;
-            foot = bar + capsule + 2 * side;
+            foot = bar + capsule + (running == null ? 3 * side : 2 * side);
             View line = view.findViewById(R.id.library_focus_status);
             android.widget.FrameLayout.LayoutParams at = (android.widget.FrameLayout.LayoutParams) line.getLayoutParams();
             at.bottomMargin = bar + capsule + gap;

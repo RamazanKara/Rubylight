@@ -96,7 +96,7 @@ async function fixture(t, options = {}) {
     if (url.pathname === '/api/token/routes') return reply({ routes: [] });
     // Help's panels, so every page renders without a page error.
     if (url.pathname === '/api/coop/sessions') return reply({ sessions: [] });
-    if (url.pathname === '/api/coop') return reply({ mode: { setting: 'nucleus', mode: 'nucleus', label: 'Nucleus Co-op', reason: '' },
+    if (url.pathname === '/api/coop') return reply({ mode: { setting: 'nucleus', mode: 'nucleus', label: 'Co-op helper', reason: '' },
       install: { state: 'missing', path: null, chosen: '', version: null, problem: null, error: null }, available: true, reason: null, sessions: [] });
     if (url.pathname === '/api/logs/analysis') return reply({ status: true, findings: [], since: null, until: null, read_bytes: 0 });
     if (url.pathname === '/api/session/console') return reply({ status: true, recovery: { session_id: 1, console_session_id: 1, can_reattach: false, reason: '' } });
@@ -774,7 +774,7 @@ test('the host control checkbox drives the saved flag and keeps its section open
   await page.goto(base + '/devices');
   await page.getByRole('button', { name: 'Settings Phone', exact: true }).click();
   await page.getByText('Custom permissions', { exact: true }).click();
-  const box = page.getByLabel('Host control: change graphics driver settings, close games, install a Rubylight update and manage guests from this device', { exact: true });
+  const box = page.getByLabel('Host control: change graphics driver settings, quit games, install a Rubylight update and manage guests from this device', { exact: true });
   assert.equal(await box.isChecked(), false);
   const section = page.locator('details').filter({ has: page.locator('summary', { hasText: 'Custom permissions' }) });
   await box.check();

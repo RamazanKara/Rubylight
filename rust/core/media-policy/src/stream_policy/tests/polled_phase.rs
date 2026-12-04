@@ -462,3 +462,116 @@ fn a_double_rate_game_that_stalls_or_halves_is_not_held_for_frames_that_do_not_c
         }
     }
 }
+
+#[test]
+fn double_rate_wgc_with_capture_jitter_never_claims_stale_mid_interval_frame() {
+    // #144: 60 fps stream on a 120 Hz WGC source (8.333 ms intervals) with
+    // 1.0-1.8 ms capture notice jitter. A notice deadline without jitter margin
+    // expired ~0.1-0.4 ms before the next 16.67 ms frame published, claiming the
+    // stale 8.333 ms frame (~8.5-10.1 ms old) and bouncing present intervals
+    // between 8.333 ms and 25.000 ms.
+    let period = 1000. / 60.;
+    let source_interval = 1000. / 120.;
+    for seed in 0..4 {
+        let frames: Vec<f64> = (0..1200)
+            .map(|frame| frame as f64 * source_interval + 0.15 * (noise(frame, seed) - 0.5))
+            .collect();
+        let detect = |i: usize| 1.0 + 0.8 * noise(i, seed + 77);
+        let claims = simulate_captures(period, &frames, detect, |pacer| {
+            pacer.with_source_phase(true).with_spacing(0.75)
+        });
+        let steady = &claims[claims.len() / 10..];
+        let stale_claims = steady
+            .iter()
+            .filter(|(claim, presented)| claim - presented >= 4.0)
+            .count();
+        assert_eq!(
+            stale_claims, 0,
+            "seed {seed}: {stale_claims} stale mid-interval claims"
+        );
+        let bounces = steady
+            .windows(2)
+            .filter(|w| {
+                let dt = w[1].1 - w[0].1;
+                !(15.0..=18.5).contains(&dt)
+            })
+            .count();
+        assert_eq!(bounces, 0, "seed {seed}: {bounces} present-cadence bounces");
+        let rate = (steady.len() - 1) as f64 * 1000. / (steady.last().unwrap().0 - steady[0].0);
+        assert!((rate - 60.).abs() < 0.2, "seed {seed}: {rate:.3} fps");
+    }
+}
+
+#[test]
+fn missed_f16_on_120hz_source_at_60fps_keeps_claim_cadence_within_4ms_budget() {
+    // #144 Type B: 120 Hz source (8.333 ms) streamed at 60 fps (16.667 ms).
+    // When F_16 misses/is skipped (so F_8 is followed by F_25 or F_33), holding
+    // F_8 to bound + 1 ms (21.83 ms) created > 4 ms claim errors (21.0-21.7 ms
+    // followed by 11.8-12.5 ms). Capping multiple == 2 holds within period + 3.5 ms
+    // keeps every claim-to-claim interval inside the < 4 ms error budget while
+    // normal on-time F_16 frames are still claimed without falling back to F_8.
+    let period = 1000. / 60.;
+    let source_interval = 1000. / 120.;
+    let mut frames = Vec::new();
+    for slot in 0..720usize {
+        // Every 32nd 120 Hz slot that falls on F_16 (and the following F_25) is
+        // omitted so F_8 is held until the timeout, then F_33 arrives on grid.
+        let cycle_slot = slot % 32;
+        if slot >= 96 && (cycle_slot == 16 || cycle_slot == 17) {
+            continue;
+        }
+        frames.push(slot as f64 * source_interval);
+    }
+    let detect = |i: usize| 0.5 + 0.3 * noise(i, 42);
+    let claims = simulate_captures(period, &frames, detect, |pacer| {
+        pacer.with_source_phase(true).with_spacing(0.75)
+    });
+    let steady = &claims[claims.len() / 5..];
+    for (idx, w) in steady.windows(2).enumerate() {
+        let dc = w[1].0 - w[0].0;
+        assert!(
+            (dc - period).abs() <= 3.7,
+            "pair {idx}: claim interval {dc:.3} ms exceeded < 4 ms budget around {period:.3} ms"
+        );
+    }
+    // Outside the intentionally dropped F_16 windows, normal F_16 frames are claimed fresh.
+    let normal_stale = steady
+        .iter()
+        .filter(|(claim, presented)| {
+            let slot = (presented / source_interval).round() as usize;
+            slot % 2 == 1 && (claim - presented) >= 4.0 && !(slot % 32 == 15)
+        })
+        .count();
+    assert_eq!(
+        normal_stale, 0,
+        "unexpected stale F_8 claims on normal frames"
+    );
+
+    // Even when `source_interval` is `None` (so `picture_due` does not cap),
+    // the `multiple == 2` bound keeps `last_claim -> claim` within <= period + 3.5 ms.
+    let start = Instant::now();
+    let period_dur = Duration::from_secs_f64(1. / 60.);
+    let half = period_dur / 2;
+    let mut pacer = Pacer::new(start, period_dur)
+        .with_source_phase(true)
+        .with_spacing(0.75);
+    for slot in 0..64u32 {
+        let at = start + half * slot;
+        pacer.observe_source(at);
+        if slot % 2 == 0 {
+            let _ = pacer.decide(at, at, Some(half));
+            pacer.claimed(at);
+        }
+    }
+    let last_claim = pacer.last_claim.unwrap();
+    let f8 = start + half * 63;
+    pacer.observe_source(f8);
+    let Pace::WaitUntil(deadline) = pacer.decide(f8, f8, None) else {
+        panic!("expected F_8 to wait for F_16");
+    };
+    assert!(
+        deadline.duration_since(last_claim) <= period_dur + Duration::from_micros(3500),
+        "multiple == 2 bound exceeded < 4 ms budget: {:?}",
+        deadline.duration_since(last_claim) - period_dur
+    );
+}

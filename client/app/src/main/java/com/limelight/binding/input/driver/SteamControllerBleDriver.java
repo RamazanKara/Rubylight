@@ -32,6 +32,7 @@ import android.content.Context;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
 
@@ -74,7 +75,7 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     private static final long SETUP_WATCHDOG_MS = 10_000L;
     private static final long CONNECT_WATCHDOG_MS = 40_000L;
     private static final long WRITE_RETRY_MS = 50L;
-    private static final long CLOSE_FALLBACK_MS = 1500L;
+    static final long CLOSE_FALLBACK_MS = 1500L;
     private static final long RUMBLE_RESEND_MS = 40L;
     private static final long RUMBLE_HOLD_MS = 500L;
     private static final int MAX_PENDING_WRITES = 32;
@@ -98,6 +99,8 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
     private boolean announced;
     private volatile boolean closing;
     private volatile boolean stopped;
+    private final Object closeMonitor = new Object();
+    private boolean closeCompleted;
     private boolean everConnected;
     private int reconnectAttempts;
     private int shortReportsLogged;
@@ -376,6 +379,11 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
             handler.removeCallbacksAndMessages(null);
         }
         if (restore) {
+            synchronized (this) {
+                if (writeBusy && gatt != null) {
+                    armWriteWatchdog(writeAttempt);
+                }
+            }
             flushWrites();
             if (handler != null) {
                 handler.postDelayed(closeLink, CLOSE_FALLBACK_MS);
@@ -386,6 +394,38 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
         if (wasAnnounced) {
             releaseTouches();
             notifyDeviceRemoved();
+        }
+    }
+
+    /**
+     * Waits up to {@code timeoutMs} for pending teardown GATT writes and {@link BluetoothGatt#close()}
+     * to finish when running off the driver's own {@link HandlerThread}.
+     */
+    public boolean awaitClose(long timeoutMs) {
+        if (handlerThread == null || Looper.myLooper() == handlerThread.getLooper()) {
+            synchronized (closeMonitor) {
+                return !stopped || closeCompleted || !closing;
+            }
+        }
+        long deadlineMs = SystemClock.uptimeMillis() + Math.max(0L, timeoutMs);
+        boolean interrupted = false;
+        synchronized (closeMonitor) {
+            while (stopped && !closeCompleted) {
+                long remainingMs = deadlineMs - SystemClock.uptimeMillis();
+                if (remainingMs <= 0L) {
+                    break;
+                }
+                try {
+                    closeMonitor.wait(remainingMs);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            boolean done = !stopped || closeCompleted;
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return done;
         }
     }
 
@@ -416,9 +456,14 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
                     toClose.close();
                 }
             } catch (SecurityException | IllegalStateException ignored) {
-            }
-            if (quitThread) {
-                handlerThread.quitSafely();
+            } finally {
+                synchronized (closeMonitor) {
+                    closeCompleted = true;
+                    closeMonitor.notifyAll();
+                }
+                if (quitThread) {
+                    handlerThread.quitSafely();
+                }
             }
         }
     };
@@ -574,6 +619,14 @@ public class SteamControllerBleDriver extends AbstractSteamController2026Driver 
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
             if (stopped) {
+                if (closing && g == gatt && newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    LimeLog.info("SteamControllerBle: disconnected while closing (status=" + status + ")");
+                    if (handler != null) {
+                        handler.post(closeLink);
+                    } else {
+                        closeLink.run();
+                    }
+                }
                 return;
             }
             if (g != gatt) {

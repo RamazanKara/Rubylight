@@ -313,13 +313,39 @@ pub struct UsbGuideStep {
 }
 
 /// Updates USB Guide-hold state and filters `SPECIAL` on one USB report.
+///
+/// Digital callers (including Switch 2 Pro whose C-button shares `0x0040_0000`) use
+/// `touch_mask = 0`; SC26 callers that have not pre-stripped capacitive touch flags use
+/// [`usb_guide_hold_step_with_mask`] with [`crate::sc26_hid::TOUCH_ONLY_FLAGS`].
 pub fn usb_guide_hold_step(
+    guide_down: bool,
+    guide_hold_bits: u8,
+    guide_tapping: bool,
+    button_flags: u32,
+    hold_ms: i64,
+    can_hold: bool,
+) -> UsbGuideStep {
+    usb_guide_hold_step_with_mask(
+        guide_down,
+        guide_hold_bits,
+        guide_tapping,
+        button_flags,
+        hold_ms,
+        can_hold,
+        0,
+    )
+}
+
+/// Updates USB Guide-hold state while ignoring controller-specific capacitive touch bits
+/// in `touch_mask` for Guide-chord cancellation.
+pub fn usb_guide_hold_step_with_mask(
     mut guide_down: bool,
     guide_hold_bits: u8,
     mut guide_tapping: bool,
     button_flags: u32,
     hold_ms: i64,
     can_hold: bool,
+    touch_mask: u32,
 ) -> UsbGuideStep {
     let mut hold = GuideHoldState::from_bits(guide_hold_bits);
     let guide = (button_flags & button::SPECIAL) != 0;
@@ -344,7 +370,7 @@ pub fn usb_guide_hold_step(
         }
     }
 
-    if guide && (button_flags & !button::SPECIAL) != 0 && hold.chord() {
+    if guide && (button_flags & !(button::SPECIAL | touch_mask)) != 0 && hold.chord() {
         schedule_hold = false;
         cancel_hold = true;
     }

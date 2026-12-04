@@ -42,7 +42,7 @@ fn only_an_automatic_stream_moves_to_duplication_for_an_exclusive_fullscreen_app
     ));
     // An explicit method is the user's choice, including for the one-reconnect
     // Windows Graphics Capture against Desktop Duplication comparison.
-    for explicit in ["wgc", "ddx", "dxgi", "idd-push", "amd"] {
+    for explicit in ["wgc", "ddx", "dxgi", "dda", "idd-push", "amd"] {
         assert!(
             !switches(explicit, "wgc", true, stalled, InFront::Covering, true),
             "{explicit}"
@@ -51,7 +51,7 @@ fn only_an_automatic_stream_moves_to_duplication_for_an_exclusive_fullscreen_app
     for automatic in ["", "auto", " AUTO ", "Auto", "other", "WGCX"] {
         assert!(automatic_capture(automatic), "{automatic}");
     }
-    for explicit in ["wgc", "ddx", "dxgi", "idd-push", "amd"] {
+    for explicit in ["wgc", "ddx", "dxgi", "dda", "idd-push", "amd"] {
         assert!(!automatic_capture(explicit), "{explicit}");
     }
     // An unrecognised value is Automatic to the frame limiter, which opens the
@@ -537,15 +537,17 @@ fn automatic_stream_returns_to_wgc_when_exclusive_fullscreen_exits() {
         true,
     ));
     // Explicit Desktop Duplication streams never switch to WGC.
-    assert!(!return_to_wgc_from_duplication(
-        true,
-        "ddx",
-        "ddx",
-        false,
-        InFront::Nothing,
-        wait,
-        true,
-    ));
+    for kind in ["ddx", "dxgi", "dda"] {
+        assert!(!return_to_wgc_from_duplication(
+            true,
+            "ddx",
+            kind,
+            false,
+            InFront::Nothing,
+            wait,
+            true,
+        ));
+    }
 }
 
 #[test]
@@ -568,4 +570,22 @@ fn pointer_only_updates_on_animating_desktop_do_not_split_pictures() {
     let idle_cursor = 1_000_000_000 + 20 * frame_ns + 80_000_000;
     cadence.observe_capture(idle_cursor, 100_000, None, false);
     assert!(cadence.new_source_picture());
+}
+
+#[test]
+fn idd_hardware_cursor_respects_client_cursor_and_stream_gating() {
+    let cfg = butterpollo_config::config::Config::default();
+    assert!(idd_hardware_cursor(&cfg));
+    let off = butterpollo_config::config::Config::parse("client_cursor = false\n").unwrap();
+    assert!(!idd_hardware_cursor(&off));
+    let on = butterpollo_config::config::Config::parse("client_cursor = true\n").unwrap();
+    assert!(idd_hardware_cursor(&on));
+
+    // Trackpad mode (neither client_cursor 0x5540 nor frame_warp 0x5543 active) must disarm
+    // hardware cursor separation so DWM renders the OS cursor in the stream.
+    assert!(!idd_hardware_cursor_for_stream(true, false, false));
+    assert!(!idd_hardware_cursor_for_stream(false, true, false));
+    assert!(idd_hardware_cursor_for_stream(true, true, false));
+    assert!(idd_hardware_cursor_for_stream(false, false, true));
+    assert!(idd_hardware_cursor_for_stream(true, false, true));
 }

@@ -487,14 +487,14 @@ fn the_desktop_deadline_stays_under_most_of_a_refresh() {
 }
 
 #[test]
-fn fractional_vsync_stands_aside_for_a_chosen_vrr_even_once_the_display_falls_back() {
+fn fractional_vsync_stands_aside_while_vrr_is_active_and_engages_on_fallback() {
     assert!(
         !fractional_vsync_stands_aside(false, PacingMode::Vsync, false),
-        "VRR off, V-Sync pacing: held"
+        "VRR off or fallen back to V-Sync: held"
     );
     assert!(
         fractional_vsync_stands_aside(true, PacingMode::Vsync, false),
-        "VRR chosen, display fell back to V-Sync: the row is hidden"
+        "VRR active: fractional V-Sync stands aside"
     );
     assert!(fractional_vsync_stands_aside(
         false,
@@ -508,7 +508,7 @@ fn fractional_vsync_stands_aside_for_a_chosen_vrr_even_once_the_display_falls_ba
     ));
     assert!(
         fractional_vsync_stands_aside(false, PacingMode::Vsync, true),
-        "the PC's frame times: the row is hidden"
+        "the PC's frame times: fractional V-Sync stands aside"
     );
 }
 

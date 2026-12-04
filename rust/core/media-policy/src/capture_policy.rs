@@ -40,7 +40,7 @@ pub fn return_to_wgc_from_duplication(
     exit_idle: Duration,
     reopen_after_error: bool,
 ) -> bool {
-    if !switched_to_duplication || matches!(kind, "ddx" | "dxgi") {
+    if !switched_to_duplication || matches!(kind, "ddx" | "dxgi" | "dda") {
         return false;
     }
     if reopen_after_error {
@@ -68,7 +68,7 @@ pub enum InFront {
 
 /// The Capture method values that name a backend, and are therefore the user's
 /// own choice: every other value, unset or unrecognised, is Automatic.
-const EXPLICIT_METHODS: [&str; 5] = ["wgc", "ddx", "dxgi", "idd-push", "amd"];
+const EXPLICIT_METHODS: [&str; 6] = ["wgc", "ddx", "dxgi", "dda", "idd-push", "amd"];
 
 /// Whether the Capture method setting lets the host choose the backend: Automatic, which
 /// an unset or unrecognised value stands in for (as the frame limiter resolves them). An
@@ -560,10 +560,22 @@ pub fn merge_focus(earlier: Option<bool>, later: Option<bool>) -> Option<bool> {
         _ => None,
     }
 }
-/// Whether `idd-push` should opt into `rubylight-vdisplay` hardware cursor separation.
-/// Always armed because cursor-aware features such as Frame Warp are always enabled.
-pub fn idd_hardware_cursor(_config: &butterpollo_config::config::Config) -> bool {
-    true
+/// Whether `idd-push` may opt into `rubylight-vdisplay` hardware cursor separation based on
+/// static config (`client_cursor` enabled). Live stream transitions additionally gate on
+/// [`idd_hardware_cursor_for_stream`] so Trackpad mode (`client_cursor == false`) without
+/// Frame Warp leaves DWM software cursor compositing active (`#262`).
+pub fn idd_hardware_cursor(config: &butterpollo_config::config::Config) -> bool {
+    config.boolean("client_cursor", true)
+}
+
+/// Whether an active `idd-push` stream should keep VDD hardware cursor separation armed.
+#[must_use]
+pub const fn idd_hardware_cursor_for_stream(
+    config_client_cursor: bool,
+    client_cursor_active: bool,
+    frame_warp_active: bool,
+) -> bool {
+    (config_client_cursor && client_cursor_active) || frame_warp_active
 }
 #[cfg(test)]
 mod tests;

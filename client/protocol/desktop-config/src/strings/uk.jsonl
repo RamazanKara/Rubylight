@@ -1969,3 +1969,5 @@
 ["Microphone device", "Пристрій мікрофона"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "Виберіть мікрофон, який передається на ПК. Системний за замовчуванням використовує вхід ОС; вибір конкретного пристрою у Windows вимикає системне лунопоглинання."]
 ["{} opens the Control Center", "{} відкриває Центр керування"]
+["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "У режимі У вікні змінна частота оновлення повертається до вашого налаштування V-Sync."]
+["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "Віддалений монітор працює лише для перегляду. Для миші та клавіатури використовуйте Робочий стіл."]

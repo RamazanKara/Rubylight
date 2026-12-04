@@ -205,12 +205,66 @@ fn stale_nvidia_warning(entries: &[Json]) -> Option<String> {
 }
 /// Also used by the Rust crash watcher. Failures leave the journal intact.
 pub fn recover(directory: &Path) -> Result<()> {
-    restore(directory, &mut None)
+    restore(directory, &mut None, false)
 }
-/// `owned`: the RTSS this host started for the stream. Closing it ends every
-/// live change, and RTSS reads the restored profile when it next starts, so
-/// nothing is left to restore through its SDK (Vibepollo also closes it).
-fn restore(directory: &Path, owned: &mut Option<(PathBuf, crate::process::Process)>) -> Result<()> {
+fn restore_live_rtss(
+    root: &Path,
+    original_disabled: bool,
+    restore_values: &BTreeMap<String, Option<u32>>,
+) -> Result<()> {
+    let before = rtss::wait_ready(root).context("ask RTSS for its state before restoring")?;
+    let disabled = if before.flags & 4 == 0 {
+        Some(original_disabled)
+    } else {
+        None
+    };
+    let restored = rtss::apply(root, restore_values, disabled)
+        .context("give RTSS its original frame limit")?;
+    let unsupported = confirmed(restore_values, &restored.values, false)
+        .map_err(|key| anyhow::anyhow!("RTSS did not confirm restoration of {key}"))?;
+    warn_unsupported(&unsupported);
+    if disabled.is_some() && (restored.flags & 4 != 0) != original_disabled {
+        bail!("RTSS did not restore its original enable state");
+    }
+    Ok(())
+}
+/// Restores a host-started RTSS process: on healthy teardown (`!force_stop`),
+/// try restoring the live profile through the SDK so transient stream churn
+/// keeps RTSS warm and cleanly restored instead of killing and cold-restarting
+/// it. If RTSS is unhealthy, unconfirmed, or `force_stop` is set, close the
+/// owned process; the profile on disk is already restored.
+fn restore_owned_process(
+    available: bool,
+    alive: bool,
+    force_stop: bool,
+    restore_live: impl FnOnce() -> Result<()>,
+    stop_owned: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    if !alive {
+        return Ok(false);
+    }
+    if !force_stop && available {
+        match restore_live() {
+            Ok(()) => return Ok(true),
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "host-started RTSS did not confirm restoration cleanly; closing it"
+                );
+            }
+        }
+    }
+    stop_owned()?;
+    Ok(false)
+}
+/// `owned`: the RTSS this host started for the stream. When healthy, restore
+/// its live profile via the SDK and retain ownership across transient stream
+/// churn; otherwise stop it after restoring the durable profile on disk.
+fn restore(
+    directory: &Path,
+    owned: &mut Option<(PathBuf, crate::process::Process)>,
+    force_stop_owned: bool,
+) -> Result<()> {
     let mut journal = load(directory)?;
     if let Some(change) = journal.rtss.as_ref() {
         let missing_dir = rtss::is_local_path(&change.root)
@@ -239,27 +293,31 @@ fn restore(directory: &Path, owned: &mut Option<(PathBuf, crate::process::Proces
         if !restore.is_empty() {
             rtss::write_profile(&change.root, &restore)?;
         }
-        if let Some((_, process)) = owned.take_if(|(root, _)| *root == change.root) {
-            process
-                .stop()
-                .context("close the RTSS started for the stream")?;
+        if owned.as_ref().is_some_and(|(root, _)| *root == change.root) {
+            let alive = owned
+                .as_ref()
+                .and_then(|(_, process)| process.exit_code().ok().flatten())
+                .is_none();
+            let keep_owned = restore_owned_process(
+                rtss::available(&change.root),
+                alive,
+                force_stop_owned,
+                || restore_live_rtss(&change.root, change.disabled, &restore),
+                || {
+                    if let Some((_, process)) = owned.take() {
+                        process
+                            .stop()
+                            .context("close the RTSS started for the stream")?;
+                    }
+                    Ok(())
+                },
+            )?;
+            if !keep_owned {
+                owned.take();
+            }
         } else if rtss::available(&change.root) {
             let _process = rtss::start(&change.root)?;
-            let before = rtss::wait_ready(&change.root)
-                .context("ask RTSS for its state before restoring")?;
-            let disabled = if before.flags & 4 == 0 {
-                Some(change.disabled)
-            } else {
-                None
-            };
-            let restored = rtss::apply(&change.root, &restore, disabled)
-                .context("give RTSS its original frame limit")?;
-            let unsupported = confirmed(&restore, &restored.values, false)
-                .map_err(|key| anyhow::anyhow!("RTSS did not confirm restoration of {key}"))?;
-            warn_unsupported(&unsupported);
-            if disabled.is_some() && (restored.flags & 4 != 0) != change.disabled {
-                bail!("RTSS did not restore its original enable state");
-            }
+            restore_live_rtss(&change.root, change.disabled, &restore)?;
         } else if rtss::running(&change.root) {
             bail!(
                 "RTSS is still running but its hooks are unavailable; retaining exclusive limiter ownership"
@@ -509,7 +567,7 @@ impl Lease {
                     state.message = format!("{error:#}");
                     tracing::warn!(root = %root.display(), error = %state.message, "RTSS frame limiter could not be applied");
                     if journal.rtss.is_some()
-                        && let Err(error) = restore(directory, &mut state.process)
+                        && let Err(error) = restore(directory, &mut state.process, true)
                     {
                         tracing::warn!(error = %format!("{error:#}"), "RTSS frame limiter could not be restored after the failure");
                         state.active = "rtss".into();
@@ -553,12 +611,12 @@ impl Drop for Lease {
         state.follow = None;
         state.retarget_gen = state.retarget_gen.wrapping_add(1);
         sync_flags(state);
-        match restore(&state.directory, &mut state.process) {
+        match restore(&state.directory, &mut state.process, false) {
             Ok(()) => {
                 let _ = hooks::mark_external(false);
                 state.active = "none".into();
+                state.rate = None;
                 state.message.clear();
-                state.process.take();
             }
             Err(error) => {
                 state.message = format!("{error:#}");
@@ -713,7 +771,7 @@ pub fn retarget_rate(config: &Config, policy: &Policy) {
                             "RTSS frame limiter could not be applied after live FPS change"
                         );
                         if journal.rtss.is_some() {
-                            let _ = restore(&state.directory, &mut state.process);
+                            let _ = restore(&state.directory, &mut state.process, true);
                         }
                     }
                 }
@@ -808,10 +866,27 @@ fn apply_cap(
     // A failed restoration retains our process until recovery
     // succeeds. start() returns None for that still-running RTSS;
     // replacing its owner with None would kill it on reconnect.
-    if let Some(started) = rtss::start(root)? {
-        *process = Some((root.into(), started));
+    if process
+        .as_ref()
+        .is_some_and(|(_, p)| p.exit_code().ok().flatten().is_some())
+    {
+        *process = None;
     }
-    let reply = rtss::wait_ready(root)?;
+    let started_now = if let Some(started) = rtss::start(root)? {
+        *process = Some((root.into(), started));
+        true
+    } else {
+        false
+    };
+    let reply = match rtss::wait_ready(root) {
+        Ok(reply) => reply,
+        Err(error) => {
+            if started_now {
+                *process = None;
+            }
+            return Err(error);
+        }
+    };
     let text = rtss::read(root)?;
     let (numerator, denominator) = rate.rational();
     let change = RtssChange {

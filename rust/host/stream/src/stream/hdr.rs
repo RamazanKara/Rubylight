@@ -271,12 +271,26 @@ mod tests {
         );
         assert!(!fallback_is_mid_stream(&fresh, true));
 
-        // Mid-stream capture recovery (`ever_hdr == true`, `encoder_missing == true`) bypasses
-        // grace AND keeps the mid-stream wording.
+        // Mid-stream WGC -> DD capture recovery (`ever_hdr == true`, `encoder_missing == true`)
+        // preserves `HDR_FALLBACK_GRACE` across transient mode switches and uses mid-stream
+        // wording once sustained past grace.
         let mut recovered = HdrFallback::default();
         recovered.note_hdr_active();
         assert_eq!(
             recovered.observe_for_encoder(false, true, true, true, Some(false), false, true, now),
+            HdrTransition::None
+        );
+        assert_eq!(
+            recovered.observe_for_encoder(
+                false,
+                true,
+                true,
+                true,
+                Some(false),
+                false,
+                false,
+                now + butterpollo_media_policy::hdr::HDR_FALLBACK_GRACE,
+            ),
             HdrTransition::FallbackToSdr
         );
         assert!(fallback_is_mid_stream(&recovered, true));

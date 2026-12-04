@@ -347,6 +347,33 @@ public class GameTouchInputTest {
     }
 
     @Test
+    public void trackpadModeKeepsLocalCursorOffAndReliesOnHostCursorCompositing() {
+        RecordingConnection connection = new RecordingConnection();
+        Game game = game(connection);
+        PreferenceConfiguration config = touchConfig(game, TouchMode.TRACKPAD);
+        config.localMouseCursor = false;
+        config.width = 1920;
+        config.height = 1080;
+        View background = layout(game, 0, 0);
+        ReflectionHelpers.callInstanceMethod(game.touchInput, "initializeTouchContexts");
+
+        TrackpadPointer pointer = ReflectionHelpers.getField(game, "trackpadPointer");
+        assertNotNull(pointer);
+        assertFalse("TouchMode.TRACKPAD without localMouseCursor must not enable local cursor",
+                pointer.isLocalCursor());
+        assertNull("TouchMode.TRACKPAD must not request 0x5540 host cursor shapes",
+                game.hostCursorShapes);
+
+        long now = android.os.SystemClock.uptimeMillis();
+        touchAt(game, background, MotionEvent.ACTION_DOWN, 500, 250, now);
+        touchAt(game, background, MotionEvent.ACTION_MOVE, 560, 290, now + 16);
+        touchAt(game, background, MotionEvent.ACTION_UP, 560, 290, now + 32);
+        assertTrue("TouchMode.TRACKPAD must not switch to absolute position sends when absoluteMouseMode is off",
+                connection.positions.isEmpty());
+        assertFalse(connection.moves.isEmpty());
+    }
+
+    @Test
     public void cancelTouchInputCancelsPhysicalTouchpadFallbackDrag() {
         RecordingConnection connection = new RecordingConnection();
         Game game = game(connection);

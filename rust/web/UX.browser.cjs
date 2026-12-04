@@ -75,7 +75,7 @@ async function fixture(t, intercept = async () => false) {
       '/api/display/golden_status': { status: true, exists: true, comparison_available: false, current_mismatch_reason: '' },
       '/api/frame-limiter/status': { enabled: false, configured_provider: 'none', active_provider: 'none', resolved_path: '' },
       '/api/power': powerStatus(),
-      '/api/coop': { mode: { setting: 'nucleus', mode: 'nucleus', label: 'Nucleus Co-op', reason: '' },
+      '/api/coop': { mode: { setting: 'nucleus', mode: 'nucleus', label: 'Co-op helper', reason: '' },
         install: { state: 'missing', path: null, chosen: '', version: null, problem: null, error: null }, available: true, reason: null, sessions: [] },
       '/api/coop/sessions': { sessions: [] },
       '/api/logs/analysis': { status: true, findings: [], since: null, until: null, read_bytes: 0 },

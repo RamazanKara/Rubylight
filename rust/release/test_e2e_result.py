@@ -67,9 +67,11 @@ class ReleaseMeasurements(unittest.TestCase):
         for key, wrong in [('width', '1920'), ('height', '1080'), ('refresh_hz', '120'), ('pixel', 'Bgra8')]:
             with self.subTest(key=key):
                 self.assertFalse(check(opened + configured.replace(f'source_{key}={source[key]}', f'source_{key}={wrong}'))['passed'])
-        alias = evaluate(GOOD, 0, 'hevc', '1920x1080x60', host_log=fallback + configured,
-                         requested_capture='dxgi', requested_source=source)
-        self.assertTrue(alias['passed'], alias['failures'])
+        for alias_name in ('dxgi', 'dda'):
+            with self.subTest(requested_capture=alias_name):
+                alias = evaluate(GOOD, 0, 'hevc', '1920x1080x60', host_log=fallback + configured,
+                                 requested_capture=alias_name, requested_source=source)
+                self.assertTrue(alias['passed'], alias['failures'])
 
     def test_picture_age_is_reported_for_every_codec(self):
         for codec in ('h264', 'hevc', 'av1', 'pyrowave'):

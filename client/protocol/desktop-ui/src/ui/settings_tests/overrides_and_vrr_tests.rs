@@ -136,6 +136,24 @@ fn the_vrr_rows_follow_their_own_gates() {
         let f = display(Settings { vrr: true, frame_pacing: crate::config::FramePacing::Latency, ..Settings::default() }, false);
         assert!(!shows(&f, vrr_row) && shows(&f, pacing) && shows(&f, vsync), "{:?}", f.drawn);
     }
+    // Windowed VRR falls back to V-Sync, so Variable refresh rate notes the fallback and V-Sync
+    // does not falsely claim it is unused with Variable refresh rate.
+    let windowed = display(
+        Settings {
+            vrr: true,
+            window_mode: crate::config::WindowMode::Windowed,
+            vsync: true,
+            fps: 60,
+            ..Settings::default()
+        },
+        true,
+    );
+    assert!(
+        shows(&windowed, "In Windowed mode, Variable refresh rate falls back to your V-Sync setting."),
+        "{:?}",
+        windowed.drawn
+    );
+    assert!(!shows(&windowed, "Not used with Variable refresh rate"), "{:?}", windowed.drawn);
 }
 
 /// Sharper colored text is one choice, Off or On; under PyroWave it has

@@ -137,25 +137,66 @@ def prepare(args, case, port=48523, rust_log='info'):
     return env, display, sink
 
 
-def receiver_path(path):
+def window_source_size(output_name):
+    """Actual client width/height for a `window:<hwnd>[/<pid>]@<display>` target on Windows."""
+    if os.name != 'nt' or not output_name or not output_name.startswith('window:'):
+        return None
+    head = output_name[len('window:'):].split('@', 1)[0].split('/', 1)[0]
+    try:
+        hwnd = int(head, 0)
+    except ValueError:
+        return None
+    if hwnd <= 0:
+        return None
+    import ctypes
+    from ctypes import wintypes
+    rect = wintypes.RECT()
+    user32 = ctypes.windll.user32
+    if user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect)) and rect.right > rect.left and rect.bottom > rect.top:
+        return dict(width=int(rect.right - rect.left), height=int(rect.bottom - rect.top))
+    if user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)) and rect.right > rect.left and rect.bottom > rect.top:
+        return dict(width=int(rect.right - rect.left), height=int(rect.bottom - rect.top))
+    return None
+
+
+def receiver_path(path, client=None):
     """The receiver's PATH, with the host package last. The package ships a
     minimal FFmpeg (AC3 and E-AC3 only) that would shadow the full one the
     receiver was built with; the package's other libraries still load."""
     entries = [entry for entry in path.split(os.pathsep) if entry]
     package = [entry for entry in entries if (pathlib.Path(entry) / 'butterpollo.exe').is_file()]
-    return os.pathsep.join([entry for entry in entries if entry not in package] + package)
+    if client is None:
+        return os.pathsep.join([entry for entry in entries if entry not in package] + package)
+    extra = [str(pathlib.Path(client).parent)]
+    if os.name == 'nt':
+        msys_bin = pathlib.Path(r'C:\msys64\ucrt64\bin')
+        if msys_bin.is_dir():
+            extra.append(str(msys_bin))
+    norm = lambda p: os.path.normcase(os.path.normpath(p))
+    pkg_keys = {norm(p) for p in package}
+    seen = set()
+    ordered = []
+    for entry in [*extra, *entries]:
+        key = norm(entry)
+        if key in pkg_keys or key in seen:
+            continue
+        seen.add(key)
+        ordered.append(entry)
+    return os.pathsep.join(ordered + package)
 
 
-def receiver_environment(env, display, mode, client, vrr=False, port=48523):
+def receiver_environment(env, display, mode, client, vrr=False, port=48523, source=None):
     width, height, fps = mode.split('x')
-    scale = min(int(width) / display['width'], int(height) / display['height'])
+    source_dims = source or display
+    src_w, src_h = int(source_dims['width']), int(source_dims['height'])
+    scale = min(int(width) / src_w, int(height) / src_h)
     # Match the encoder's centred letterbox without changing the desktop mode.
-    content_width = min(int(width), max(2, int(display['width'] * scale + .5) & ~1))
-    content_height = min(int(height), max(2, int(display['height'] * scale + .5) & ~1))
+    content_width = min(int(width), max(2, int(src_w * scale + .5) & ~1))
+    content_height = min(int(height), max(2, int(src_h * scale + .5) & ~1))
     left = ((int(width) - content_width) // 2) & ~1
     bottom = int(height) - content_height - (((int(height) - content_height) // 2) & ~1)
     client_env = env.copy()
-    client_env['PATH'] = receiver_path(env['PATH'])
+    client_env['PATH'] = receiver_path(env['PATH'], client=client)
     client_env.update(BUTTERPOLLO_TEST_HOST='127.0.0.1', BUTTERPOLLO_TEST_PORT=str(port),
                       BUTTERPOLLO_TEST_CLIENT_EXE=str(client), BUTTERPOLLO_TEST_MATCH_DISPLAY='1',
                       BUTTERPOLLO_TEST_REQUIRE_PICTURE='1', BUTTERPOLLO_TEST_WARMUP_SECONDS='3',

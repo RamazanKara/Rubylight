@@ -78,30 +78,39 @@ fn only_a_display_that_scans_at_its_own_rate_turns_a_vrr_stream_to_v_sync() {
     };
     let off = |reason| Verdict::Off(reason, capability);
     let fixed = off(Reason::NoVrr);
+    let windowed = off(Reason::Windowed);
     let vsync = PacingMode::Vsync;
-    assert_eq!(
-        after_display_check(PacingMode::Immediate, &fixed, vsync),
-        PacingMode::Vsync,
-        "the laptop's 120 Hz panel"
-    );
-    assert_eq!(
-        after_display_check(PacingMode::HostTimes, &fixed, vsync),
-        PacingMode::Vsync
-    );
-    assert_eq!(
-        after_display_check(PacingMode::Vsync, &fixed, vsync),
-        PacingMode::Vsync
-    );
+    for fallback_trigger in [&fixed, &windowed] {
+        assert_eq!(
+            after_display_check(PacingMode::Immediate, fallback_trigger, vsync),
+            PacingMode::Vsync,
+            "{fallback_trigger:?}"
+        );
+        assert_eq!(
+            after_display_check(PacingMode::HostTimes, fallback_trigger, vsync),
+            PacingMode::Vsync,
+            "{fallback_trigger:?}"
+        );
+        assert_eq!(
+            after_display_check(PacingMode::Vsync, fallback_trigger, vsync),
+            PacingMode::Vsync,
+            "{fallback_trigger:?}"
+        );
+    }
     // V-Sync turned off in the settings: what the stream would have without VRR.
     let immediate = PacingMode::Immediate;
-    assert_eq!(
-        after_display_check(PacingMode::Immediate, &fixed, immediate),
-        PacingMode::Immediate
-    );
-    assert_eq!(
-        after_display_check(PacingMode::HostTimes, &fixed, immediate),
-        PacingMode::Immediate
-    );
+    for fallback_trigger in [&fixed, &windowed] {
+        assert_eq!(
+            after_display_check(PacingMode::Immediate, fallback_trigger, immediate),
+            PacingMode::Immediate,
+            "{fallback_trigger:?}"
+        );
+        assert_eq!(
+            after_display_check(PacingMode::HostTimes, fallback_trigger, immediate),
+            PacingMode::Immediate,
+            "{fallback_trigger:?}"
+        );
+    }
     // Still checking, VRR seen, and every reason that says nothing about the refresh keep the mode.
     let beam = Beam {
         rows: 1440,
@@ -133,7 +142,6 @@ fn only_a_display_that_scans_at_its_own_rate_turns_a_vrr_stream_to_v_sync() {
             Reason::NoScanline,
             Reason::NoScan,
             Reason::NoRestart,
-            Reason::Windowed,
             Reason::NoIdle,
             Reason::RowsDiffer,
             Reason::VrrNoScanline,
@@ -902,4 +910,76 @@ fn an_untrusted_monitor_starts_automatic_on_windows_v_sync_after_a_restart() {
     assert!(vrr.distrust_scan());
     assert_eq!((vrr.sync, vrr.distrusted), (VrrSync::Present1, true));
     std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn windowed_vrr_falls_back_to_v_sync_and_rechecks_when_toggled_fullscreen() {
+    use crate::stream::scanline::{Beam, RaceCapability, Reason, Verdict};
+    let capability = RaceCapability {
+        tearing: true,
+        vrr: false,
+        flip_inferred: false,
+        scanline: true,
+    };
+    let windowed = Verdict::Off(Reason::Windowed, capability);
+    let beam = Beam {
+        rows: 1440,
+        blank_rows: 82,
+        total_rows: 1522,
+        scan_ns: 8_320_000,
+        refresh_hz: 120.0,
+        lines_per_ms: 183.0,
+        vblank_fraction: 0.45,
+        scans: 80,
+        idle_from: 1600,
+        longest_idle_ns: 17_000_000,
+        idle_scans: 30,
+    };
+    let on = Verdict::On(
+        beam,
+        RaceCapability {
+            vrr: true,
+            flip_inferred: true,
+            ..capability
+        },
+    );
+    let settings = crate::config::Settings::default();
+    let (start, _) = pacing(&settings, true);
+    assert_eq!(start, PacingMode::HostTimes);
+    let mut vrr = VrrPacing::new(true, without_vrr(&settings), VrrSync::Scan, start);
+    let mut mode = start;
+
+    // Windowed verdict falls back to V-Sync (sync interval 1) without marking fixed_display.
+    assert_eq!(
+        vrr.step(&mut mode, Some(&windowed), 0),
+        interval_change(PacingMode::HostTimes, PacingMode::Vsync)
+    );
+    assert_eq!((mode, vrr.fell_back), (PacingMode::Vsync, true));
+    assert!(!vrr.display_vrr());
+
+    // Recheck remains armed while windowed.
+    assert_eq!(vrr.step(&mut mode, Some(&windowed), 0), None);
+    assert!(!vrr.recheck_due(RECHECK_FIRST_US - 1));
+    assert!(vrr.recheck_due(RECHECK_FIRST_US));
+
+    // Toggling to fullscreen runs Checking -> On and restores HostTimes.
+    assert_eq!(vrr.step(&mut mode, Some(&Verdict::Checking), RECHECK_FIRST_US), None);
+    assert_eq!(
+        vrr.step(&mut mode, Some(&on), RECHECK_FIRST_US + 1_000_000),
+        interval_change(PacingMode::Vsync, PacingMode::HostTimes)
+    );
+    assert_eq!((mode, vrr.fell_back, vrr.recovered), (PacingMode::HostTimes, false, true));
+    assert!(vrr.display_vrr());
+
+    // Toggling back to windowed falls back again and still keeps recheck_due armed.
+    assert_eq!(
+        vrr.step(&mut mode, Some(&windowed), RECHECK_FIRST_US + 2_000_000),
+        interval_change(PacingMode::HostTimes, PacingMode::Vsync)
+    );
+    assert_eq!(mode, PacingMode::Vsync);
+    assert_eq!(
+        vrr.step(&mut mode, Some(&windowed), RECHECK_FIRST_US + 2_000_000),
+        None
+    );
+    assert!(vrr.recheck_due(RECHECK_FIRST_US + 2_000_000 + 2 * RECHECK_FIRST_US));
 }

@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Limiteur de trame",
-    "desc": "Rubylight peut appliquer une limite de trame globale via le panneau de configuration RTSS (recommandé) ou NVIDIA (expérimental), puis restaure les paramètres du pilote d’origine lorsque la diffusion s’arrête.",
+    "desc": "Rubylight peut appliquer une limite de trame globale via RTSS pendant la diffusion.",
     "frame_limiter_fps_limit": "Limite FPS du limiteur d’images",
     "virtual_display_refresh": "Fréquence de l’écran virtuel",
     "virtual_display_refresh_desc": "Fréquence de rafraîchissement d'un écran virtuel : deux fois le débit du flux est la valeur par défaut ; 1000 Hz espace plus régulièrement les images d'un jeu limité. Désactivé met aussi fin à la limite automatique de FPS.",

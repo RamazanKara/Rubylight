@@ -491,3 +491,100 @@ fn rtss_ours_recognizes_equivalent_fractional_caps_and_omitted_defaults() {
     assert!(!fractional.ours("LimitDenominator", &user_edit));
     assert!(!fractional.ours("SyncLimiter", &user_edit));
 }
+
+#[test]
+fn restore_owned_process_keeps_healthy_rtss_across_churn_and_stops_on_failure() -> Result<()> {
+    // Healthy live restoration keeps the owned RTSS handle warm without stopping it.
+    let mut restored_live = false;
+    let mut stopped = false;
+    let keep = restore_owned_process(
+        true,
+        true,
+        false,
+        || {
+            restored_live = true;
+            Ok(())
+        },
+        || {
+            stopped = true;
+            Ok(())
+        },
+    )?;
+    assert!(keep);
+    assert!(restored_live);
+    assert!(!stopped);
+
+    // Failed live restoration falls back to stopping the host-started RTSS process.
+    let mut stopped = false;
+    let keep = restore_owned_process(
+        true,
+        true,
+        false,
+        || bail!("SaveProfile timed out"),
+        || {
+            stopped = true;
+            Ok(())
+        },
+    )?;
+    assert!(!keep);
+    assert!(stopped);
+
+    // Forced stop (after apply failure) stops immediately without retrying SDK restore.
+    let mut restored_live = false;
+    let mut stopped = false;
+    let keep = restore_owned_process(
+        true,
+        true,
+        true,
+        || {
+            restored_live = true;
+            Ok(())
+        },
+        || {
+            stopped = true;
+            Ok(())
+        },
+    )?;
+    assert!(!keep);
+    assert!(!restored_live);
+    assert!(stopped);
+
+    // Already-exited RTSS drops without invoking stop or SDK restore.
+    let mut restored_live = false;
+    let mut stopped = false;
+    let keep = restore_owned_process(
+        true,
+        false,
+        false,
+        || {
+            restored_live = true;
+            Ok(())
+        },
+        || {
+            stopped = true;
+            Ok(())
+        },
+    )?;
+    assert!(!keep);
+    assert!(!restored_live);
+    assert!(!stopped);
+    Ok(())
+}
+
+#[test]
+fn rate_144hz_cap_confirms_exact_integer_limit_and_sync_mode() {
+    let (limit, denominator) = Rate::from_client(144).rational();
+    assert_eq!((limit, denominator), (144, 1));
+    let wanted = BTreeMap::from([
+        ("Limit".to_string(), Some(limit)),
+        ("LimitDenominator".to_string(), Some(denominator)),
+        ("SyncLimiter".to_string(), Some(1)),
+    ]);
+    assert_eq!(confirmed(&wanted, &wanted, true), Ok(vec![]));
+    let oversized = BTreeMap::from([
+        ("Limit".to_string(), Some(147)),
+        ("LimitDenominator".to_string(), Some(1)),
+        ("SyncLimiter".to_string(), Some(1)),
+    ]);
+    assert_eq!(confirmed(&wanted, &oversized, true), Err("Limit".into()));
+}

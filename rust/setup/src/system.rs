@@ -173,26 +173,92 @@ fn create_ephemeral_task_root(fallback_root: &Path) -> Result<PathBuf> {
     create_restricted(&ephemeral, false)?;
     Ok(ephemeral)
 }
+/// Whether the current process token runs as `NT AUTHORITY\SYSTEM` (`WinLocalSystemSid`).
+pub fn is_local_system() -> bool {
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Security::{
+            GetTokenInformation, IsWellKnownSid, TOKEN_QUERY, TOKEN_USER, TokenUser,
+            WinLocalSystemSid,
+        },
+    };
+    let mut token = HANDLE::default();
+    // SAFETY: `GetCurrentProcess` returns a pseudo-handle; `token` is closed before returning.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return false;
+    }
+    let mut needed = 0u32;
+    // SAFETY: querying the required `TOKEN_USER` buffer byte count into `needed`.
+    let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut needed) };
+    let mut buf = vec![0u8; needed as usize];
+    let result = if needed as usize >= std::mem::size_of::<TOKEN_USER>()
+        // SAFETY: `buf` holds at least `needed` bytes for `TOKEN_USER`.
+        && unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr().cast()),
+                needed,
+                &mut needed,
+            )
+        }
+        .is_ok()
+    {
+        // SAFETY: `GetTokenInformation(TokenUser, ...)` succeeded and wrote a valid `TOKEN_USER`.
+        let user = unsafe { &*buf.as_ptr().cast::<TOKEN_USER>() };
+        // SAFETY: `user.User.Sid` points into `buf` for the duration of this call.
+        unsafe { IsWellKnownSid(user.User.Sid, WinLocalSystemSid) }.as_bool()
+    } else {
+        false
+    };
+    // SAFETY: `token` was opened by `OpenProcessToken` above.
+    let _ = unsafe { CloseHandle(token) };
+    result
+}
+
 pub fn run_as_system(
     install: &Path,
     program: &str,
     args: &[&str],
     timeout: Duration,
 ) -> Result<(i32, String)> {
+    // When already running as LocalSystem (e.g. `butterpollo-service.exe` invoking
+    // `butterpollo-setup.exe --repair-drivers`), execute directly instead of creating a
+    // scheduled task under `.staging\tasks`, which can fail in Session 0 (`G0-P1-CODE28-DRIVERS`).
+    if is_local_system() {
+        line(format!("as SYSTEM (direct)> {program} {args:?}"));
+        return run(program, args, timeout);
+    }
     if install_task_root_usable(install) {
         let staging = crate::install::staging_root(install);
-        match std::fs::symlink_metadata(&staging) {
+        let staged = match std::fs::symlink_metadata(&staging) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                create_restricted(&staging, false)?;
+                create_restricted(&staging, false)
             }
-            Err(error) => return Err(error.into()),
-            Ok(_) => trusted_dir_only(&staging)?,
+            Err(error) => Err(error.into()),
+            Ok(_) => trusted_dir_only(&staging),
+        };
+        if let Err(err) = staged {
+            line(format!(
+                "staging task folder {} unavailable ({err:#}); falling back to ProgramData",
+                staging.display()
+            ));
+        } else {
+            let work = staging.join("tasks");
+            let result = run_as_system_in(&work, program, args, timeout);
+            let _ = std::fs::remove_dir(&work);
+            let _ = std::fs::remove_dir(&staging);
+            match result {
+                Ok(ok) => return Ok(ok),
+                Err(err) if err.is::<StillRunning>() => return Err(err),
+                Err(err) => {
+                    line(format!(
+                        "scheduled task in {} failed ({err:#}); retrying via ProgramData",
+                        work.display()
+                    ));
+                }
+            }
         }
-        let work = staging.join("tasks");
-        let result = run_as_system_in(&work, program, args, timeout);
-        let _ = std::fs::remove_dir(&work);
-        let _ = std::fs::remove_dir(&staging);
-        return result;
     }
     let root = program_data();
     let ephemeral = create_ephemeral_task_root(&root)?;

@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "FPS-begränsare",
-    "desc": "Rubylight kan tillämpa en global FPS-gräns via RTSS (rekommenderas) eller NVIDIA Control Panel (experimentellt) och återställer sedan de ursprungliga drivrutinsinställningarna när strömningen stoppas.",
+    "desc": "Rubylight kan tillämpa en global FPS-gräns via RTSS under strömning.",
     "frame_limiter_fps_limit": "FPS-gräns för FPS-begränsare",
     "virtual_display_refresh": "Uppdateringsfrekvens för virtuell skärm",
     "virtual_display_refresh_desc": "Uppdateringsfrekvens för en virtuell bildskärm: två gånger strömmens frekvens är standard; 1000 Hz sprider ett begränsat spels bildrutor jämnare. Av slutar också den automatiska FPS-gränsen.",

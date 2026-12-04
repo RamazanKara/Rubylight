@@ -12,7 +12,18 @@ from soak_result import audio_windows, fault_outcome, load_limit, resource_growt
 
 ROOT = pathlib.Path(__file__).resolve().parent
 PORT = 48723
+GPU_LOAD_FPS = 60
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+def gpu_load_command(executable, seconds):
+    return [executable, seconds + 30, 1000, GPU_LOAD_FPS, 200]
+
+
+def hdr_skip_reason(case, display):
+    if '-hdr' in case['codec'] and not display.get('hdr'):
+        return 'physical capture display is SDR (HDR is not enabled)'
+    return None
 
 
 class GpuHang(RuntimeError):
@@ -233,6 +244,7 @@ def main():
         last_disconnect = None
         settled_baseline = snapshot(host.pid)
         fault_dir = run / 'faults'
+        skipped_cases = 0
         for case in selected:
             if case.get('resume'):
                 installed_idle()
@@ -243,12 +255,20 @@ def main():
                 if not debug_host.is_file():
                     report['skipped'].append(dict(name=case['name'], reason='build the debug host for isolated fault injection'))
                     write(run / 'result.json', report)
+                    skipped_cases += 1
                     continue
                 debug_host = stage_fault_host(args.package, debug_host, run / 'fault-host')
                 stop(host, must_exit=True)
                 fault_dir.mkdir()
                 host = start_host(debug_host, dict(env, BUTTERPOLLO_TEST_FAULT_DIR=str(fault_dir)), 'fault-host.stdout.log')
                 report['fault_host_sha256'] = hashlib.sha256(debug_host.read_bytes()).hexdigest()
+            skip = hdr_skip_reason(case, display)
+            if skip:
+                report['skipped'].append(dict(name=case['name'], reason=skip))
+                write(run / 'result.json', report)
+                print(f"SKIP {case['name']}: {skip}", flush=True)
+                skipped_cases += 1
+                continue
             folder = run / case['name']; folder.mkdir()
             write(folder / 'installed-before.json', dict(utc=datetime.now(timezone.utc).isoformat(),
                   log_tail=INSTALLED_LOG.read_text(errors='replace').splitlines()[-5:]))
@@ -258,6 +278,7 @@ def main():
             if not executable.is_file():
                 report['skipped'].append(dict(name=case['name'], reason=f'missing {executable.name}'))
                 write(run / 'result.json', report)
+                skipped_cases += 1
                 continue
             result = dict(case, passed=False, failures=[])
             receiver = tone = motion = load = None
@@ -293,7 +314,7 @@ def main():
                 if not url:
                     raise RuntimeError(f'{endpoint} returned no session URL')
                 if case.get('load'):
-                    load = spawn([args.gpu_load, case['seconds'] + 30, 1000, 0, 200], folder / 'gpu-load.log')
+                    load = spawn(gpu_load_command(args.gpu_load, case['seconds']), folder / 'gpu-load.log')
                 started = time.monotonic()
                 receiver = spawn([executable, url, codec, width, height, fps, case['seconds'],
                                   400000 if codec.startswith('pyrowave') else 20000, 4], folder / 'client.log', client_env)
@@ -462,7 +483,7 @@ def main():
                 report.setdefault('stuck_processes', []).append(process.pid)
             output.close()
         report['finished_utc'] = datetime.now(timezone.utc).isoformat()
-        complete = (len(report['results']) == len(selected)
+        complete = (len(report['results']) + skipped_cases == len(selected)
                     and report.get('resource_growth', {}).get('passed', False)
                     and report.get('quick_reconnect', {}).get('passed', False)
                     and not report.get('fatal') and not report.get('cleanup_error')

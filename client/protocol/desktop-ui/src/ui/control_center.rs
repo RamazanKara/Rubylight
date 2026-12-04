@@ -509,7 +509,7 @@ pub fn show(
             let ring = 6.0;
             let page_rect = Rect::from_min_max(
                 pos2(g.content.left() - ring, tabs_rect.bottom() + 12.0 - ring),
-                pos2(g.content.right() + ring, footer_rect.top() - 10.0),
+                pos2(g.content.right() + ring, footer_rect.top() - 16.0),
             );
             page_area = page_rect;
 
@@ -524,8 +524,17 @@ pub fn show(
 
             // Paint the page before the tab bar so the first card claims default focus on open.
             if page_rect.height() > 8.0 {
+                let fade_fill = if crate::theme::high_contrast() {
+                    ob::GLASS_SOLID_FILL
+                } else {
+                    ob::DRAWER_PANEL_FILL
+                };
                 ui.scope_builder(UiBuilder::new().max_rect(page_rect), |ui| {
-                    egui::ScrollArea::vertical()
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                        foreground_color: true,
+                        ..egui::style::ScrollStyle::thin()
+                    };
+                    let list = egui::ScrollArea::vertical()
                         .id_salt(("control-center-page", active_tab.key(), frame.sub_page))
                         .auto_shrink(false)
                         .show(ui, |ui| {
@@ -534,8 +543,10 @@ pub fn show(
                                 ui.set_width(w);
                                 ui.set_max_width(w);
                                 page(ui, active_tab);
+                                ui.add_space(super::space::M);
                             });
                         });
+                    super::widgets::scroll_fades(ui, &list, fade_fill);
                 });
             }
             footer_area = footer_rect;

@@ -326,16 +326,18 @@ pub fn kms_hdr_stream_only(plan: Plan, hdr_stream: bool) -> Plan {
     }
 }
 
-/// Set to 0, gamescope's HDR streams present as scRGB where it is offered, as before they took
-/// HDR10 PQ (A/B runs).
+/// Set to `1`, gamescope's HDR streams try HDR10 PQ instead of scRGB (opt-in; scRGB is the
+/// default under gamescope because some drivers create a PQ swapchain that renders black).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const GAMESCOPE_PQ_ENVIRONMENT: &str = "NIGHTJAR_GAMESCOPE_PQ";
 
-/// Gamescope's HDR streams keep scRGB first: only when [`GAMESCOPE_PQ_ENVIRONMENT`] (`value`) is 0.
-/// The renderer's makers then hand [`plan`] no HDR stream, and [`pq_unused`] finds nothing to switch.
+/// Gamescope's HDR streams keep scRGB first by default: disabled only when
+/// [`GAMESCOPE_PQ_ENVIRONMENT`] (`value`) is `1`. When true, the renderer's makers hand [`plan`]
+/// no HDR stream, and [`pq_unused`] finds nothing to switch, while PQ is still used when only
+/// HDR10 (and not scRGB) is offered.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn scrgb_first(gamescope: bool, value: Option<&OsStr>) -> bool {
-    gamescope && value.is_some_and(|value| value == "0")
+    gamescope && value != Some(OsStr::new("1"))
 }
 
 /// [`scrgb_first`] for this process.

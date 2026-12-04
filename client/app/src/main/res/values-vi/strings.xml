@@ -341,7 +341,7 @@
     <string name="addpc_button">Thêm</string>
     <string name="title_about">Giới thiệu</string>
     <string name="role_view_only">Chỉ xem</string>
-    <string name="role_input_only">Chỉ đầu vào</string>
+    <string name="role_input_only">Chỉ nhập</string>
     <string name="stream_monitor_title">Giám sát từ xa</string>
     <string name="stream_input_title">Chỉ đầu vào</string>
     <string name="stream_input_only_help">Chỉ đầu vào\nDùng cảm ứng, phím hoặc tay cầm điều khiển.\nQuay lại sẽ mở Trung tâm điều khiển.</string>

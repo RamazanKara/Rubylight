@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Omezovač rámu",
-    "desc": "Rubylight může použít globální limit snímků prostřednictvím RTSS (doporučeno) nebo NVIDIA Control Panel (experimentální) a poté, když se streamování zastaví, obnoví původní nastavení ovladače.",
+    "desc": "Rubylight může použít globální limit snímků prostřednictvím RTSS během streamování.",
     "frame_limiter_fps_limit": "Omezovač rámečku FPS limit",
     "virtual_display_refresh": "Obnovovací frekvence virtuálního displeje",
     "virtual_display_refresh_desc": "Obnovovací frekvence virtuálního displeje: dvojnásobek přenosové frekvence je výchozí; 1000 Hz rozloží snímky hry s omezením FPS rovnoměrněji. Vypnuto také ukončí automatické omezení FPS.",

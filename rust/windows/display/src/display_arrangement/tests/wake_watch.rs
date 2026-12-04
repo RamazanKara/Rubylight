@@ -505,3 +505,45 @@ fn a_pc_with_nothing_else_connected_watches_nothing_and_reads_no_further() {
     let watched = woken_to_watch(&before, active, &connected, &others, "a").unwrap();
     assert_eq!(watched, ["monitor"]);
 }
+#[test]
+fn post_unplug_watch_catches_delayed_stray_monitors_and_stops_on_launch() {
+    use std::time::Duration;
+    let now = std::cell::Cell::new(Duration::ZERO);
+    let checks = std::cell::Cell::new(0usize);
+    let fixes = watch_post_unplug_strays(
+        || now.get(),
+        || {
+            now.set(now.get() + POST_UNPLUG_POLL);
+            false
+        },
+        || {
+            let n = checks.get() + 1;
+            checks.set(n);
+            // Windows recalls and lights up a disabled monitor ~500 ms after unplug.
+            n == 2
+        },
+    );
+    assert_eq!(fixes, 1);
+    assert!(now.get() >= POST_UNPLUG_WATCH);
+    // An incoming launch cancels the watch immediately before touching displays.
+    let called = std::cell::Cell::new(false);
+    let cancelled = watch_post_unplug_strays(
+        || Duration::ZERO,
+        || true,
+        || {
+            called.set(true);
+            true
+        },
+    );
+    assert_eq!(cancelled, 0);
+    assert!(!called.get());
+    // A post-unplug watch cancelled by a launch hold never records a LeftWatch.
+    let watcher = WakeWatcher::new();
+    let started = watcher.start_post_unplug(|stop| {
+        let _ = stop.wait(Duration::from_secs(5));
+        true
+    });
+    assert_eq!(started, WatchStart::Started);
+    watcher.hold_off();
+    assert_eq!(watcher.release(), None);
+}

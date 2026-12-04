@@ -166,6 +166,20 @@ fn the_options_dialog_shows_every_option_whole_or_fades_the_edge_it_scrolls_past
                 f.scroll_to_end();
             }
             let what = format!("{window}{}", if end { ", scrolled to the end" } else { "" });
+            let screen = Rect::from_min_size(Pos2::ZERO, f.size);
+            let past = areas_past_window(&f.ctx, screen);
+            assert!(
+                past.is_empty(),
+                "{what}: menu area leaves the window: {past:?} in {screen:?}"
+            );
+            let menu_id = Id::unique(("menu", "host-options"));
+            if let Some(menu_rect) = f.ctx.memory(|m| m.area_rect(menu_id)) {
+                assert!(
+                    menu_rect.top() >= super::chrome::BAR_TOP + super::chrome::BAR_H - 1.0
+                        && menu_rect.bottom() <= screen.bottom() - 8.0 + 1.0,
+                    "{what}: menu {menu_rect:?} must stay below top bar and inside window {screen:?}"
+                );
+            }
             let rows: Vec<(Rect, Rect)> =
                 f.placed.iter().filter(|(t, ..)| labels.contains(&t.as_str())).map(|(_, rect, clip)| (*rect, *clip)).collect();
             // egui does not paint a row wholly out of view.

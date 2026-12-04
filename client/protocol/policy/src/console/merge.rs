@@ -79,7 +79,7 @@ pub fn classic_library(apps: &ClassicApps, running: Option<(i32, Option<&str>)>)
                 installed: None,
                 running: is_running,
                 artwork: Artwork {
-                    cover: (!app.art_version.is_empty()).then(|| app.id.to_string()),
+                    cover: (app_id > 0).then(|| app.id.to_string()),
                     version: app.art_version.clone(),
                 },
                 last_played: None,

@@ -110,7 +110,7 @@ while ((Get-Date) -lt $end) {
         $name = ($entry -split '\|')[0]
         if ($known -notcontains $name -and -not ($running[$name] -and -not $running[$name].HasExited)) {
             $json = Join-Path $Out ("probe-{0:HHmmss}.json" -f (Get-Date))
-            $running[$name] = Start-Process $probe -ArgumentList $name, $probeSeconds, $json, $Hz -PassThru -WindowStyle Hidden
+            $running[$name] = Start-Process $probe -ArgumentList $name, $probeSeconds, $json, $Hz, 128 -PassThru -WindowStyle Hidden
             "{0:HH:mm:ss} probe on {1}" -f (Get-Date), $entry
         }
     }

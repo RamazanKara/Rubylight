@@ -252,6 +252,100 @@ impl ClaimGridTracker {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::stream) struct CursorPolicy {
+    /// Whether `idd-push` should keep driver hardware cursor separation armed.
+    pub(in crate::stream) idd_hardware_cursor: bool,
+    /// Whether WGC / `WgcWorker` should keep OS cursor compositing enabled.
+    pub(in crate::stream) wgc_cursor_capture: bool,
+}
+
+struct ConsumerCursorPolicy {
+    consumer: Weak<capture::Consumer>,
+    policy: CursorPolicy,
+}
+
+#[derive(Default)]
+pub(super) struct CursorPolicyState {
+    entries: Vec<ConsumerCursorPolicy>,
+    revision: u64,
+    last_desired: Option<CursorPolicy>,
+}
+
+/// Per-consumer desired cursor policy registry for a shared [`super::Source`].
+///
+/// Aggregates across all live consumers:
+/// - `wgc_cursor_capture` is enabled if ANY live consumer requires OS cursor compositing in WGC.
+/// - `idd_hardware_cursor` is enabled only when ALL live consumers support separated/warp cursors
+///   so a Trackpad-mode consumer never receives frames with an invisible OS cursor (`#262`).
+#[derive(Default)]
+pub(super) struct CursorPolicyTracker {
+    state: Mutex<CursorPolicyState>,
+}
+
+impl CursorPolicyTracker {
+    pub(super) fn update(&self, consumer: &Arc<capture::Consumer>, policy: CursorPolicy) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state
+            .entries
+            .retain(|entry| entry.consumer.strong_count() > 0);
+        let weak = Arc::downgrade(consumer);
+        if let Some(entry) = state
+            .entries
+            .iter_mut()
+            .find(|entry| entry.consumer.ptr_eq(&weak))
+        {
+            if entry.policy != policy {
+                entry.policy = policy;
+                state.revision = state.revision.wrapping_add(1);
+            }
+        } else {
+            state.entries.push(ConsumerCursorPolicy {
+                consumer: weak,
+                policy,
+            });
+            state.revision = state.revision.wrapping_add(1);
+        }
+        state.last_desired = Self::aggregate(&state.entries);
+    }
+
+    pub(super) fn remove(&self, consumer: &Arc<capture::Consumer>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let weak = Arc::downgrade(consumer);
+        let before = state.entries.len();
+        state
+            .entries
+            .retain(|entry| entry.consumer.strong_count() > 0 && !entry.consumer.ptr_eq(&weak));
+        if state.entries.len() != before {
+            state.revision = state.revision.wrapping_add(1);
+            state.last_desired = Self::aggregate(&state.entries);
+        }
+    }
+
+    pub(super) fn snapshot(&self) -> (u64, Option<CursorPolicy>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = state.entries.len();
+        state
+            .entries
+            .retain(|entry| entry.consumer.strong_count() > 0);
+        if state.entries.len() != before {
+            state.revision = state.revision.wrapping_add(1);
+            state.last_desired = Self::aggregate(&state.entries);
+        }
+        (state.revision, state.last_desired)
+    }
+
+    fn aggregate(entries: &[ConsumerCursorPolicy]) -> Option<CursorPolicy> {
+        if entries.is_empty() {
+            return None;
+        }
+        Some(CursorPolicy {
+            idd_hardware_cursor: entries.iter().all(|entry| entry.policy.idd_hardware_cursor),
+            wgc_cursor_capture: entries.iter().any(|entry| entry.policy.wgc_cursor_capture),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +433,61 @@ mod tests {
             assert_eq!(g.period, slow_period);
             assert_eq!(g.anchor, t_slow_2);
         }
+    }
+
+    #[test]
+    fn cursor_policy_tracker_keeps_cursor_visible_for_any_trackpad_consumer_and_recovers() {
+        let latest = Latest::new();
+        let owner = latest.subscribe(Weak::new()).unwrap();
+        let guest = latest.subscribe(Weak::new()).unwrap();
+        let tracker = CursorPolicyTracker::default();
+
+        assert_eq!(tracker.snapshot().1, None);
+
+        // Owner starts with client cursor active (`0x5540`) and WGC cursor disabled.
+        tracker.update(
+            &owner,
+            CursorPolicy {
+                idd_hardware_cursor: true,
+                wgc_cursor_capture: false,
+            },
+        );
+        assert_eq!(
+            tracker.snapshot().1,
+            Some(CursorPolicy {
+                idd_hardware_cursor: true,
+                wgc_cursor_capture: false,
+            })
+        );
+
+        // Guest joins in Trackpad mode (`client_cursor == false`): host must disarm VDD
+        // hardware cursor separation AND enable WGC cursor compositing so the OS cursor is
+        // never missing in either backend (`#262`).
+        tracker.update(
+            &guest,
+            CursorPolicy {
+                idd_hardware_cursor: false,
+                wgc_cursor_capture: true,
+            },
+        );
+        assert_eq!(
+            tracker.snapshot().1,
+            Some(CursorPolicy {
+                idd_hardware_cursor: false,
+                wgc_cursor_capture: true,
+            })
+        );
+
+        // Once guest switches to client cursor or exits, owner's policy restores cleanly.
+        drop(guest);
+        assert_eq!(
+            tracker.snapshot().1,
+            Some(CursorPolicy {
+                idd_hardware_cursor: true,
+                wgc_cursor_capture: false,
+            })
+        );
+        tracker.remove(&owner);
+        assert_eq!(tracker.snapshot().1, None);
     }
 }

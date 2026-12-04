@@ -1413,39 +1413,71 @@ fn set_channels_with(
     }
     Ok(applied)
 }
+enum ReleaseOutcome {
+    None,
+    ArmWatch,
+    Resolved,
+}
+
+fn release_active_outcome(
+    active: &mut Option<Active>,
+    id: u64,
+    restore_fn: impl FnOnce(&Path) -> Result<()>,
+    mark_audio: impl FnOnce(bool) -> Result<()>,
+) -> ReleaseOutcome {
+    let Some(shared) = active.as_mut() else {
+        return ReleaseOutcome::None;
+    };
+    shared.users -= 1;
+    // The sink keeps its layout for the streams still on it.
+    shared.channels.remove(&id);
+    if shared.users != 0 {
+        return ReleaseOutcome::None;
+    }
+    let outcome = if shared.owns_journal {
+        if let Err(error) = restore_fn(&shared.directory) {
+            tracing::warn!(%error, "audio defaults could not be restored yet; watching for the previous device to return");
+            ReleaseOutcome::ArmWatch
+        } else {
+            let _ = mark_audio(false);
+            ReleaseOutcome::Resolved
+        }
+    } else {
+        ReleaseOutcome::None
+    };
+    active.take();
+    outcome
+}
+
+#[cfg(test)]
 fn release_active(
     active: &mut Option<Active>,
     id: u64,
     restore_fn: impl FnOnce(&Path) -> Result<()>,
     mark_audio: impl FnOnce(bool) -> Result<()>,
 ) {
-    let Some(shared) = active.as_mut() else {
-        return;
-    };
-    shared.users -= 1;
-    // The sink keeps its layout for the streams still on it.
-    shared.channels.remove(&id);
-    if shared.users != 0 {
-        return;
+    match release_active_outcome(active, id, restore_fn, mark_audio) {
+        ReleaseOutcome::ArmWatch => watch::arm_pending_restore(),
+        ReleaseOutcome::Resolved => watch::notify_restore_resolved(),
+        ReleaseOutcome::None => {}
     }
-    if shared.owns_journal {
-        if let Err(error) = restore_fn(&shared.directory) {
-            tracing::warn!(%error, "audio defaults could not be restored yet; watching for the previous device to return");
-            watch::arm_pending_restore();
-        } else {
-            let _ = mark_audio(false);
-            watch::notify_restore_resolved();
-        }
-    }
-    active.take();
 }
 impl Drop for Route {
     fn drop(&mut self) {
         if self.id == DETACHED {
             return;
         }
-        let mut active = ACTIVE.lock().unwrap();
-        release_active(&mut active, self.id, restore, hooks::mark_audio);
+        let outcome = {
+            let mut active = ACTIVE.lock().unwrap();
+            release_active_outcome(&mut active, self.id, restore, hooks::mark_audio)
+        };
+        // Notify the watcher after `ACTIVE` is cleared and unlocked so an immediate
+        // recovery pass never bounces off `ACTIVE.try_lock()` / `active.is_some()`.
+        match outcome {
+            ReleaseOutcome::ArmWatch => watch::arm_pending_restore(),
+            ReleaseOutcome::Resolved => watch::notify_restore_resolved(),
+            ReleaseOutcome::None => {}
+        }
     }
 }
 

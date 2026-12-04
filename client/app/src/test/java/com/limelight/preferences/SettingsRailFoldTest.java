@@ -253,4 +253,24 @@ public class SettingsRailFoldTest {
         copy.sort(java.util.Comparator.comparingInt(order::indexOf));
         return copy;
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    public void onAPhoneTogglingMoreSettingsKeepsBottomPaddingAboveTheFloatingBar() {
+        ActivityController<StreamSettings> controller = open(null);
+        try {
+            StreamSettings screen = controller.get();
+            int minFoot = screen.getResources().getDimensionPixelSize(R.dimen.nj_size_tab_bar_height)
+                    + 3 * screen.getResources().getDimensionPixelSize(R.dimen.space_m);
+            ListView list = rail(screen).getView().findViewById(android.R.id.list);
+            assertTrue("folded bottom padding (" + list.getPaddingBottom() + ") >= " + minFoot,
+                    list.getPaddingBottom() >= minFoot);
+            choose(screen, StreamSettings.RAIL_MORE_KEY);
+            list = rail(screen).getView().findViewById(android.R.id.list);
+            assertTrue("expanded bottom padding (" + list.getPaddingBottom() + ") >= " + minFoot,
+                    list.getPaddingBottom() >= minFoot);
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }

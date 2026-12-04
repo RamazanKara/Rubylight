@@ -58,16 +58,117 @@ not measured (host_claims null) instead of failing.
 The stream stops at the first sign of an AMD video-engine hang (gpu_hang.py)
 and exits with EXIT_GPU_HANG, its result.json naming the evidence in gpu_hang.
 """
-import argparse, json, pathlib, subprocess, sys, time
+import argparse, json, os, pathlib, re, shutil, subprocess, sys, time
 import xml.etree.ElementTree as ET
 import requests
 import demo_content
-from e2e_result import evaluate, host_frames, not_in_front, strip_behind
-from e2e_host import installed_idle, prepare, receiver_environment
+from e2e_result import evaluate, host_frames, not_in_front, strip_behind, virtual_display_refresh_hz
+from e2e_host import installed_idle, prepare, receiver_environment, window_source_size
 from gpu_hang import EXIT_GPU_HANG, Guard, hang_result
 from machine_load import load_since, snapshot
 from timing_report import case_report, wait_for_footer
 import user_idle
+
+ELEVATED_REQUEST_DIR = pathlib.Path(r'C:\src\butterpollo-release\webrtc-e2e')
+ELEVATED_STAGING = pathlib.Path(r'C:\tests\webrtc-host')
+ELEVATED_TASK_NAME = 'RubylightWebrtcE2eHost'
+ELEVATED_LAUNCHER = r'C:\ProgramData\ButterpolloRelease\system_launch.exe'
+
+
+def _is_admin():
+    if sys.platform != 'win32':
+        return False
+    import ctypes
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def _virtual_display_output(log_tail):
+    for pattern in (
+        r'stream display selection\b[^\r\n]*\bvirtual_display=true\b[^\r\n]*\boutput=("?\\\\\.\\DISPLAY\d+"?)',
+        r'capture backend opened\b[^\r\n]*\boutput=("?\\\\\.\\DISPLAY\d+"?)',
+    ):
+        match = re.search(pattern, log_tail)
+        if match:
+            return match.group(1).strip('"')
+    return None
+
+
+def _active_displays():
+    if sys.platform != 'win32':
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    class DisplayDevice(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('DeviceName', wintypes.WCHAR * 32),
+                    ('DeviceString', wintypes.WCHAR * 128), ('StateFlags', wintypes.DWORD),
+                    ('DeviceID', wintypes.WCHAR * 128), ('DeviceKey', wintypes.WCHAR * 128)]
+
+    user32 = ctypes.windll.user32
+    found, i = [], 0
+    while True:
+        dd = DisplayDevice(); dd.cb = ctypes.sizeof(dd)
+        if not user32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
+            break
+        if dd.StateFlags & 0x1:
+            found.append(dd.DeviceName)
+        i += 1
+    return found
+
+
+def _find_motion_window(pid, timeout=10):
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    enum_cb = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        found = []
+
+        def each(hwnd, _):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == pid and user32.IsWindowVisible(hwnd):
+                cls = ctypes.create_unicode_buffer(256)
+                user32.GetClassNameW(hwnd, cls, 256)
+                if cls.value == 'ButterpolloMotionProbe':
+                    found.append(hwnd)
+            return True
+
+        user32.EnumWindows(enum_cb(each), 0)
+        if found:
+            return int(found[0])
+        time.sleep(.05)
+    raise TimeoutError(f'motion_probe (pid {pid}) opened no window within {timeout} s')
+
+
+def _run_elevated_steps(steps, timeout=30):
+    req_id = f'e2e-{os.getpid()}-{time.monotonic_ns()}'
+    req_file = ELEVATED_REQUEST_DIR / 'request.json'
+    res_file = ELEVATED_REQUEST_DIR / 'result.json'
+    req_file.write_text(json.dumps(dict(id=req_id, steps=steps)), encoding='utf-8')
+    run = subprocess.run(['schtasks.exe', '/Run', '/TN', ELEVATED_TASK_NAME.replace('RubylightWebrtcE2eHost', 'ButterpolloReleaseElevated')],
+                         capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    if run.returncode:
+        raise RuntimeError(f'ButterpolloReleaseElevated launch failed: {run.stderr or run.stdout}')
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if res_file.exists():
+            try:
+                data = json.loads(res_file.read_text(encoding='utf-8-sig'))
+                if data.get('id') == req_id:
+                    return data['results']
+            except (OSError, ValueError):
+                pass
+        time.sleep(.1)
+    raise TimeoutError('ButterpolloReleaseElevated did not answer within timeout')
+
+
+def _stage_elevated_host(package):
+    _run_elevated_steps([{'kill': True}])
+    ELEVATED_STAGING.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(package, ELEVATED_STAGING, dirs_exist_ok=True)
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--package', required=True, type=pathlib.Path)
@@ -93,6 +194,8 @@ parser.add_argument('--port', type=int, default=48523, help="the host's HTTP por
 parser.add_argument('--skip-first', type=float, default=0, metavar='SECONDS', help='warm-up left out of the --record timing table')
 parser.add_argument('--noise-height', type=int, default=0, metavar='PIXELS',
                     help='a taller strip with fresh per-pixel noise above its bottom 128 rows, for high bitrates')
+parser.add_argument('--window-capture', action='store_true',
+                    help="capture only the motion strip's window (window:<hwnd>/<pid>@<display>) instead of the whole display")
 parser.add_argument('--content', type=pathlib.Path, metavar='CLIP',
                     help="a raw Y4M game clip, looped in ffplay's window, as the picture instead of the motion strip (demo_content.py)")
 parser.add_argument('--content-at', default='0,0', metavar='X,Y', help="the clip window's top-left corner on the desktop")
@@ -110,6 +213,7 @@ MOTION_SCRIPT_EXTRA = 30  # seconds the strip runs beyond the stream when a scri
 at_rate = bool(args.recovery) or args.motion_at_rate
 assert at_rate or not (args.strip_behind or args.beside), '--strip-behind and --beside need --motion-at-rate or --recovery'
 assert not (args.strip_behind and args.beside), 'one repainted window at a time'
+assert not (args.content and args.window_capture), '--content already uses window capture'
 if at_rate:
     # The default an unconfigured host has; the release streams resend at the
     # full rate, which would add repeats of their own.
@@ -125,24 +229,29 @@ if args.content:
     refused = demo_content.check_clip(clip, *map(int, args.mode.split('x')[:2]), float(args.mode.split('x')[2]))
     assert not refused, refused
 
-name = args.name or (args.codec + ('-vrr' if args.vrr else '')
+name = args.name or (args.codec + ('-vrr' if args.vrr else '') + ('-win' if args.window_capture else '')
                      + ('-recovery' if args.recovery else '-at-rate' if args.motion_at_rate else ''))
 case = args.work / f'e2e-{name}'
 assert case.resolve().parent == args.work.resolve(), 'test output must stay inside the work directory'
 if case.exists():
-    import shutil; shutil.rmtree(case)
+    shutil.rmtree(case)
 # The keyframe-request stream is judged on the host's per-claim trace.
 env, display, sink = prepare(args, case, args.port, rust_log='info,pacing=trace' if at_rate else 'info')
 # A near-silent sink fails the tone check for a reason the result must show.
 audio_sink = dict(audio_sink=sink, warnings=[sink['warning']] if sink['warning'] else [])
 profile = case / 'config'
+conf_path = profile / 'sunshine.conf'
+config = dict(line.split('=', 1) for line in conf_path.read_text().splitlines() if '=' in line)
+config = {key.strip(): value.strip() for key, value in config.items()}
+virtual_display = config.get('virtual_display_mode', 'disabled').lower() not in ('', 'disabled', 'false', '0', 'off', 'no')
+vdd_refresh = config.get('virtual_display_refresh', 'legacy')
 host_exe = args.package / 'butterpollo.exe'
 audio_probe = args.client.parent / 'audio_probe.exe'
 motion_probe = args.client.parent / 'motion_probe.exe'
 width, height, fps = args.mode.split('x')
 # Fresh pictures cannot outpace the captured display: a faster stream case
 # is recorded as skipped on a slower monitor instead of failing.
-if display['refresh_hz'] < float(fps) * .97:
+if not virtual_display and display['refresh_hz'] < float(fps) * .97:
     result = dict(case=name, codec=args.codec, mode=args.mode, vrr=args.vrr, passed=True,
                   skipped=f"the display refreshes at {display['refresh_hz']} Hz, below the requested {fps} FPS")
     (case / 'result.json').write_text(json.dumps(result, indent=2))
@@ -163,22 +272,55 @@ def watch():
 hang = None
 stream_load = None
 player = content = None
+window_source = None
+elevated_host = False
 try:
+    fixture_seconds = str(int(args.seconds) + (MOTION_SCRIPT_EXTRA if args.motion_script else 90))
+    motion_rate = args.motion_script or (int(fps) if at_rate else int(fps) * 2)
+    strip = [str(args.noise_height), 'noise'] if args.noise_height else ['128']
+    motion_env = dict(env, BUTTERPOLLO_TEST_MOTION_FOREGROUND='1') if at_rate else env
+    if args.strip_behind:
+        motion_env['BUTTERPOLLO_TEST_MOTION_REPAINTER'] = args.strip_behind
+    elif args.beside:
+        motion_env['BUTTERPOLLO_TEST_MOTION_REPAINTER'] = f'beside:{args.beside}'
+
+    motion = None
     if args.content:
         # The host captures only the clip's window (output_name = window:<hwnd>/<pid>@<display>),
         # which waits paused at the clip's start behind the user's windows.
         left, top = map(int, args.content_at.split(','))
         player = demo_content.Player(args.ffplay, args.content, int(width), int(height), left, top, case / 'player.log')
-        conf = profile / 'sunshine.conf'
-        lines = [line for line in conf.read_text().splitlines() if line.split('=', 1)[0].strip() != 'output_name']
-        conf.write_text('\n'.join(lines + [f"output_name = {player.target(display['display_name'])}", '']))
+        lines = [line for line in conf_path.read_text().splitlines() if line.split('=', 1)[0].strip() != 'output_name']
+        conf_path.write_text('\n'.join(lines + [f"output_name = {player.target(display['display_name'])}", '']))
+    elif args.window_capture:
+        motion = spawn([str(motion_probe), display['display_name'], fixture_seconds, str(case / 'motion.json'), str(motion_rate), *strip], 'motion.log', env=motion_env)
+        hwnd = _find_motion_window(motion.pid)
+        lines = [line for line in conf_path.read_text().splitlines() if line.split('=', 1)[0].strip() != 'output_name']
+        conf_path.write_text('\n'.join(lines + [f"output_name = window:{hwnd}/{motion.pid}@{display['display_name']}", '']))
+        window_source = dict(width=display['width'], height=args.noise_height or 128)
+    elif config.get('output_name', '').startswith('window:'):
+        window_source = window_source_size(config['output_name']) or dict(width=display['width'], height=args.noise_height or 128)
+
+    log_offset = log.stat().st_size if (virtual_display and log.exists()) else 0
     host_env = dict(env, BUTTERPOLLO_TIMING_RECORD=str(case / 'record')) if args.record else env
     if args.record:
         (case / 'record').mkdir()
-    host = spawn([str(host_exe), '--config-dir', str(profile), '--assets', str(args.package / 'assets' / 'web'), '--bind', '127.0.0.1', '--no-tray'], 'host.stdout.log', cwd=case, env=host_env)
+    host = None
+    if virtual_display and not _is_admin() and ELEVATED_REQUEST_DIR.is_dir():
+        _stage_elevated_host(args.package)
+        tr = f"{ELEVATED_LAUNCHER} {ELEVATED_STAGING / 'butterpollo.exe'} --config-dir {profile} --assets {ELEVATED_STAGING / 'assets' / 'web'} --bind 127.0.0.1 --no-tray"
+        res = _run_elevated_steps([
+            {'args': ['/Create', '/TN', ELEVATED_TASK_NAME, '/TR', tr, '/SC', 'ONCE', '/ST', '23:59', '/RU', 'SYSTEM', '/RL', 'HIGHEST', '/F']},
+            {'args': ['/Run', '/TN', ELEVATED_TASK_NAME]},
+        ])
+        if any(r.get('exit', 0) != 0 for r in res):
+            raise RuntimeError(f'failed to start elevated VDD host: {res}')
+        elevated_host = True
+    else:
+        host = spawn([str(host_exe), '--config-dir', str(profile), '--assets', str(args.package / 'assets' / 'web'), '--bind', '127.0.0.1', '--no-tray'], 'host.stdout.log', cwd=case, env=host_env)
     deadline = time.monotonic() + 60
     while True:
-        assert host.poll() is None, 'host exited'
+        assert host is None or host.poll() is None, 'host exited'
         watch()
         if log.exists() and 'encoder capability probe completed' in log.read_text(errors='replace'):
             try:
@@ -186,23 +328,13 @@ try:
             except requests.RequestException: pass
         assert time.monotonic() < deadline, 'host not ready'
         time.sleep(.2)
-    # A scripted strip writes motion.json when it ends, so it runs only a little past the stream.
-    fixture_seconds = str(int(args.seconds) + (MOTION_SCRIPT_EXTRA if args.motion_script else 90))
     tone = spawn([str(audio_probe), fixture_seconds, sink['id'], '--render-only'], 'tone.log', env=env)
-    motion_rate = args.motion_script or (int(fps) if at_rate else int(fps) * 2)
-    strip = [str(args.noise_height), 'noise'] if args.noise_height else ['128']
-    # At the stream rate the strip is the game: it runs as the foreground window, which the host paces the stream by
-    # while it animates (6.1.0 held the strip's frames 50 ms behind a window repainting in bursts; --strip-behind).
-    motion_env = dict(env, BUTTERPOLLO_TEST_MOTION_FOREGROUND='1') if at_rate else env
-    # The probe leaves the foreground to a window repainted in front of the strip.
-    if args.strip_behind:
-        motion_env['BUTTERPOLLO_TEST_MOTION_REPAINTER'] = args.strip_behind
-    elif args.beside:
-        motion_env['BUTTERPOLLO_TEST_MOTION_REPAINTER'] = f'beside:{args.beside}'
-    motion = None if player else spawn([str(motion_probe), display['display_name'], fixture_seconds, str(case / 'motion.json'), str(motion_rate), *strip], 'motion.log', env=motion_env)
+    if not player and not virtual_display and motion is None:
+        motion = spawn([str(motion_probe), display['display_name'], fixture_seconds, str(case / 'motion.json'), str(motion_rate), *strip], 'motion.log', env=motion_env)
     time.sleep(.5)
     assert tone.poll() is None and (motion is None or motion.poll() is None), 'audio or motion fixture exited'
-    client_env = receiver_environment(env, display, args.mode, args.client, args.vrr, args.port)
+    source_for_env = dict(width=int(width), height=int(height)) if (player or virtual_display) else window_source
+    client_env = receiver_environment(env, display, args.mode, args.client, args.vrr, args.port, source=source_for_env)
     if player:
         # A game picture has no motion strip or barcode; the receiver still requires a detailed picture.
         for key in [key for key in client_env if key.startswith('BUTTERPOLLO_TEST_BARCODE')] + ['BUTTERPOLLO_TEST_REQUIRE_MOTION']:
@@ -232,6 +364,10 @@ try:
     while receiver.poll() is None:
         watch()
         if time.monotonic() > deadline: raise subprocess.TimeoutExpired(receiver.args, int(args.seconds) + 120)
+        if virtual_display and not player and motion is None and log.exists():
+            vdd_output = _virtual_display_output(log.read_bytes()[log_offset:].decode(errors='replace'))
+            if vdd_output and vdd_output in _active_displays():
+                motion = spawn([str(motion_probe), vdd_output, fixture_seconds, str(case / 'motion.json'), str(motion_rate), *strip], 'motion.log', env=motion_env)
         if player and not player.started:
             if demo_content.stream_starts(log.read_text(errors='replace')) > opened:
                 player.resume()
@@ -242,7 +378,7 @@ try:
     stream_load = load_since(load_start)
     if player:
         content = dict(clip=str(args.content), **player.verdict())
-    if args.motion_script:
+    if args.motion_script and motion is not None:
         motion.wait(timeout=MOTION_SCRIPT_EXTRA + 30)
     if args.record:
         # The host writes the record's footer at stream teardown, just after the receiver is gone.
@@ -250,6 +386,15 @@ try:
 except Hang as error:
     hang = str(error)
 finally:
+    if elevated_host:
+        try:
+            _run_elevated_steps([
+                {'kill': True},
+                {'args': ['/End', '/TN', ELEVATED_TASK_NAME]},
+                {'args': ['/Delete', '/TN', ELEVATED_TASK_NAME, '/F']},
+            ])
+        except Exception as cleanup_err:
+            print(f'{name}: elevated cleanup failed: {cleanup_err}', file=sys.stderr)
     for p, f in reversed(owned):
         if p.poll() is None: p.terminate()
         try: p.wait(timeout=10)
@@ -271,16 +416,29 @@ if hang:
     sys.exit(EXIT_GPU_HANG)
 
 client = (case / 'client.log').read_text(errors='replace')
-config = dict(line.split('=', 1) for line in (profile / 'sunshine.conf').read_text().splitlines() if '=' in line)
+config = dict(line.split('=', 1) for line in conf_path.read_text().splitlines() if '=' in line)
 config = {key.strip(): value.strip() for key, value in config.items()}
-requested_source = dict(width=int(width) if player else display['width'], height=int(height) if player else display['height'],
-                        refresh_hz=display['refresh_hz'], pixel='RgbaF16' if display['hdr'] else 'Bgra8')
+if player:
+    requested_source = dict(width=int(width), height=int(height),
+                            refresh_hz=display['refresh_hz'], pixel='RgbaF16' if display['hdr'] else 'Bgra8')
+elif virtual_display:
+    requested_source = dict(width=int(width), height=int(height),
+                            refresh_hz=virtual_display_refresh_hz(float(fps), vdd_refresh),
+                            pixel='RgbaF16' if ('-hdr' in args.codec) else 'Bgra8')
+elif window_source:
+    requested_source = dict(width=window_source['width'], height=window_source['height'],
+                            refresh_hz=display['refresh_hz'], pixel='RgbaF16' if display['hdr'] else 'Bgra8')
+else:
+    requested_source = dict(width=display['width'], height=display['height'],
+                            refresh_hz=display['refresh_hz'], pixel='RgbaF16' if display['hdr'] else 'Bgra8')
 result = evaluate(client, rc, args.codec, args.mode, args.vrr, recovery=args.recovery,
                   requested_capture=config['capture'], requested_source=requested_source,
                   host_log=log.read_text(errors='replace') if log.exists() else '',
                   tone_log=(case / 'tone.log').read_text(errors='replace'),
                   host_frames=host_frames(case / 'receiver'),
-                  claim_trace='pacing=trace' in env.get('RUST_LOG', ''), content=content)
+                  claim_trace='pacing=trace' in env.get('RUST_LOG', ''), content=content,
+                  virtual_display=virtual_display,
+                  virtual_display_refresh=vdd_refresh if virtual_display else None)
 result = dict(case=name, **result, machine_load=stream_load, quiet_wait=quiet_wait, **audio_sink)
 if at_rate:
     motion_log = (case / 'motion.log').read_text(errors='replace')

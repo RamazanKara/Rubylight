@@ -126,13 +126,14 @@ public class SettingsPanesTest {
     }
 
     @Test @Config(qualifiers = TV)
-    public void aTelevisionShowsControlsFirstAndFocusesTheSections() {
+    public void aTelevisionShowsRecommendedFirstAndFocusesTheSections() {
         ActivityController<StreamSettings> controller = open();
         try {
             StreamSettings screen = controller.get();
-            assertEquals("controller", shownSection(screen));
+            assertEquals("simple", shownSection(screen));
             ListView list = sections(screen);
             assertTrue("first focus is on content, not the toolbar", list.hasFocus());
+            assertTrue("Recommended is marked on the left", list.isItemChecked(row(list, "simple")));
             assertFalse(content(screen).hasFocus());
         } finally { controller.pause().stop().destroy(); }
     }

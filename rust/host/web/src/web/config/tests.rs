@@ -426,6 +426,56 @@ fn saving_virtual_display_layout_clears_learned_device_overrides_but_keeps_user_
 }
 
 #[test]
+fn saving_virtual_display_layout_persists_across_restarts_and_clears_stale_unmarked_extended() {
+    let fixture = Fixture::new();
+    let host = &fixture.host;
+    let stale_uuid = fixture.client(u32::MAX).uuid;
+    {
+        let mut paired = host.paired.write().unwrap();
+        let stale = paired
+            .clients
+            .iter_mut()
+            .find(|c| c.uuid == stale_uuid)
+            .unwrap();
+        // Stale pre-marker "extended" without LEARNED_OVER or SET_BY_USER.
+        stale
+            .extra
+            .insert("virtual_display_layout".into(), json!("extended"));
+        paired.save(&host.paired_path).unwrap();
+    }
+
+    handle(
+        host,
+        "PATCH",
+        "/api/config",
+        &json!({
+            "virtual_display_layout": "exclusive",
+            "sunshine_name": "Persisted Host",
+            "dd_config_revert_delay": 1500
+        }),
+    )
+    .unwrap();
+
+    // Simulate full host restart from disk.
+    let reloaded = Host::load(host.directory.clone(), host.assets.clone(), None).unwrap();
+    let shown = handle(&reloaded, "GET", "/api/config", &Value::Null).unwrap();
+    assert_eq!(shown["virtual_display_layout"], "exclusive");
+    assert_eq!(shown["sunshine_name"], "Persisted Host");
+    assert_eq!(shown["dd_config_revert_delay"], 1500);
+
+    let paired = reloaded.paired.read().unwrap();
+    let stale = paired
+        .clients
+        .iter()
+        .find(|c| c.uuid == stale_uuid)
+        .unwrap();
+    assert!(
+        !stale.extra.contains_key("virtual_display_layout"),
+        "stale unmarked extended override must not survive global layout save + restart"
+    );
+}
+
+#[test]
 fn saving_a_library_setting_scans_the_launchers_again() {
     use butterpollo_session::native::Scan;
     let fixture = Fixture::new();

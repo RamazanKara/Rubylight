@@ -51,6 +51,8 @@ fn explicit_capture_choices_survive_virtual_display_and_framegen_policy() {
     for (setting, expected) in [
         ("ddx", "ddx"),
         (" DDX ", "ddx"),
+        ("dda", "ddx"),
+        (" DDA ", "ddx"),
         ("dxgi", "dxgi"),
         ("DXGI", "dxgi"),
         ("wgc", "wgc"),
@@ -363,4 +365,41 @@ fn virtual_refresh_reads_vibepollo_spellings() {
         Rate(60_000)
     );
     assert_eq!(advertised(&c480, true), (true, true, 0));
+}
+
+#[test]
+fn rate_144hz_policy_resolves_exact_integer_cap_and_display_refresh() {
+    let stream = Rate::from_client(144);
+    assert_eq!(stream, Rate(144_000));
+    assert_eq!(stream.rational(), (144, 1));
+    assert_eq!(stream.rounded(), 144);
+
+    let defaults = Config::default();
+    let vdd = Policy::resolve(&defaults, stream, true, "none", false, false).unwrap();
+    assert!(vdd.enabled);
+    assert!(vdd.follows_display);
+    assert_eq!(vdd.rate, Rate(144_000));
+    assert_eq!(vdd.rate.rational(), (144, 1));
+    assert_eq!(vdd.display_rate, Rate(288_000));
+    assert!(cap_suits_display(vdd.rate, vdd.display_rate));
+    assert_eq!(vdd.clone().for_gpu(false).sync_limiter, SYNC_FRONT_EDGE);
+    assert_eq!(vdd.clone().for_gpu(true).sync_limiter, SYNC_REFLEX);
+
+    // VRR virtual display raises refresh to 1000 Hz while keeping the 144/1 cap.
+    let vrr = vdd.clone().with_vrr(&defaults, true, true);
+    assert_eq!(vrr.display_rate, Rate(1_000_000));
+    assert_eq!(vrr.rate.rational(), (144, 1));
+    assert!(cap_suits_display(vrr.rate, vrr.display_rate));
+
+    // A runtime async override (per-app/client) selects SyncLimiter=0 cleanly.
+    let async_cfg = Config::parse("rtss_frame_limit_type=async").unwrap();
+    let async_vdd = Policy::resolve(&async_cfg, stream, true, "none", false, true)
+        .unwrap()
+        .for_gpu(false);
+    assert_eq!(async_vdd.rate.rational(), (144, 1));
+    assert_eq!(async_vdd.sync_limiter, 0);
+
+    // At 144 Hz display refresh (physical or 144 Hz mode), a 144 fps cap stands down so display
+    // V-Sync paces frames without drifting against RTSS.
+    assert!(!cap_suits_display(Rate(144_000), Rate(144_000)));
 }

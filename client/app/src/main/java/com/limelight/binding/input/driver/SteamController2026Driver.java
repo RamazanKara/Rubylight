@@ -56,6 +56,12 @@ public class SteamController2026Driver extends AbstractSteamController2026Driver
     public static final int RIGHT_PAD_CLICK_FLAG = 0x0800_0000;
     public static final int LEFT_TRIGGER_CLICK_FLAG = 0x1000_0000;
     public static final int RIGHT_TRIGGER_CLICK_FLAG = 0x2000_0000;
+    /** Capacitive touch-only flags that must not cancel Guide-hold or arm button chords. */
+    public static final int CAPACITIVE_TOUCH_FLAGS =
+            LEFT_GRIP_TOUCH_FLAG
+                    | RIGHT_GRIP_TOUCH_FLAG
+                    | LEFT_STICK_TOUCH_FLAG
+                    | RIGHT_STICK_TOUCH_FLAG;
     /** Switch 2 Pro C-button wire bit (identical numeric bit to LEFT_GRIP_TOUCH_FLAG). */
     public static final int SWITCH2_C_BUTTON_FLAG = 0x0040_0000;
 

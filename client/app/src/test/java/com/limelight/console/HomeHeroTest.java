@@ -172,13 +172,14 @@ public class HomeHeroTest {
         assertTrue(HomeSearch.matches(games, "zelda").isEmpty());
     }
 
-    /** The spec's stops, not a straight ramp: the shelf's words under the bar must not read through it. */
+    /** The spec's stops, reaching full canvas opacity before the floating pill so scrolled shelves never read through it. */
     @Test
     public void theFootFadeUsesTheDesignStops() {
-        assertArrayEquals(new float[] {0f, 0.42f, 0.72f, 1f}, HomeChrome.FOOT_STOPS, 0f);
+        assertArrayEquals(new float[] {0f, 0.22f, 0.48f, 1f}, HomeChrome.FOOT_STOPS, 0f);
         int[] colors = HomeChrome.footColors(0xFF101820);
         assertEquals(0, colors[0] >>> 24);
-        assertEquals(158, colors[1] >>> 24);
+        assertEquals(184, colors[1] >>> 24);
+        assertEquals(255, colors[2] >>> 24);
         assertEquals(255, colors[3] >>> 24);
     }
 

@@ -25,6 +25,7 @@ public final class GroupedListView extends ListView {
     private final RectF box = new RectF();
     private final float radius;
     private final float inset;
+    private boolean bottomFade;
 
     GroupedListView(Context context) {
         super(context);
@@ -41,10 +42,15 @@ public final class GroupedListView extends ListView {
         setFadingEdgeLength(getResources().getDimensionPixelSize(R.dimen.settings_top_fade));
     }
 
-    /** The bottom is the page's: its foot fade on a phone, the screen's edge elsewhere. */
+    /** Enables the bottom vertical fading edge (used on the TV settings rail so overflow fades cleanly above overscan). */
+    void setBottomFadeEnabled(boolean enabled) {
+        bottomFade = enabled;
+    }
+
+    /** The bottom is the page's: its foot fade on a phone, the screen's edge elsewhere unless enabled on the TV rail. */
     @Override
     protected float getBottomFadingEdgeStrength() {
-        return 0f;
+        return bottomFade ? super.getBottomFadingEdgeStrength() : 0f;
     }
 
     /** The group draws its own hairlines; PreferenceFragment sets the theme's full-width divider after onCreateView. */

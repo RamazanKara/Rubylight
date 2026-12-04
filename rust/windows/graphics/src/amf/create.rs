@@ -369,7 +369,10 @@ impl Encoder {
                 keyframe_cap: KeyframeCapScale::default(),
                 reencode_failures: 0,
                 preparing: false,
-                references: Default::default(),
+                references: butterpollo_media_policy::ltr::References::new(
+                    0,
+                    butterpollo_media_policy::ltr::Counter::for_codec(config.codec),
+                ),
                 repair_headers: None,
                 repair_dropping: output::RepairDrop::default(),
                 #[cfg(test)]

@@ -16,9 +16,31 @@
 //   /guest/  waiting and stream open on the name card with "Sam" filled in. SHOT_CLICK=Join sends
 //            the name; only then does the page wait for the host or show the stream.
 
-/** Runs in the page. `state` is SHOT_STREAM, `pad` SHOT_PAD. */
-function install({ state, pad }) {
+/** Runs in the page. `state` is SHOT_STREAM, `pad` SHOT_PAD, `stress` SHOT_STRESS. */
+function install({ state, pad, stress = '' }) {
   const later = (run, ms = 0) => setTimeout(run, ms);
+  const stressTitles = {
+    de: [
+      'Himmelsstürmer: Überarbeitete Gesamtausgabe',
+      'Schattenkrone-Chroniken',
+      'Frostgrenze-Überlebensmodus',
+      'Gezeitenbrecher-Meisterschaft',
+      'Hohlgipfel-Expedition',
+      'Sternenfall-Vorhut',
+      'Nachtkurier-Geschwindigkeitsrausch',
+      'Jadeschaltkreis-Erweiterung',
+    ],
+    cjk: [
+      '蒼穹の境界：完全版エディション',
+      '灰燼の王冠・特別収録版',
+      '氷結前線サバイバル',
+      '潮汐ブレイカー極',
+      '虚ろの山頂アタック',
+      '星降る前衛戦記',
+      '夜明けの宅配人DX',
+      '翡翠回路リマスター',
+    ],
+  }[stress];
   const GAMES = [
     { id: 'skybound', title: 'Skybound', artworkAvailable: true, running: true },
     { id: 'ashen', title: 'Ashen Crown', artworkAvailable: true, running: false },
@@ -28,7 +50,12 @@ function install({ state, pad }) {
     { id: 'starfall', title: 'Starfall Vanguard', artworkAvailable: true, running: false },
     { id: 'courier', title: 'Night Courier', artworkAvailable: false, running: false },
     { id: 'jade', title: 'Jade Circuit', artworkAvailable: true, running: false },
-  ];
+  ].map((g, i) => (stressTitles ? { ...g, title: stressTitles[i] } : g));
+  const gatewayName = stress === 'de'
+    ? 'Wohnzimmer-Streamingrechner'
+    : stress === 'cjk'
+      ? 'リビングゲーム配信サーバー'
+      : 'Gaming PC';
   const CAPABILITIES = {
     videoModes: [{ width: 1920, height: 1080, frameRates: [60], codecs: ['h264', 'hevc', 'av1'], defaultBitrateKbps: 20000 }],
     extensions: { input: { label: 'input', version: 1, keyboard: true, mouse: true } },
@@ -72,7 +99,7 @@ function install({ state, pad }) {
       later(() => this.onmessage?.({ data: JSON.stringify({ version: 2, ...message }) }));
     }
     signedIn() {
-      this.say({ type: 'gateway-status', gatewayName: 'Gaming PC' });
+      this.say({ type: 'gateway-status', gatewayName });
       this.say({ type: 'capabilities', ...CAPABILITIES });
     }
     send(text) {
@@ -129,7 +156,7 @@ function install({ state, pad }) {
     }
     async setRemoteDescription() {
       // The "game": a painted frame as a real video track, so the page plays a picture.
-      const canvas = paint(1920, 1080, 205, 'Skybound');
+      const canvas = paint(1920, 1080, 205, GAMES[0].title);
       const track = canvas.captureStream(1).getVideoTracks()[0];
       later(() => this.ontrack?.({ track, receiver: {} }));
     }
@@ -174,7 +201,9 @@ function install({ state, pad }) {
     localStorage.setItem('rubylight.play.device', JSON.stringify({ clientId: '00112233445566778899aabbccddeeff', secret: '0f'.repeat(32) }));
   }
   localStorage.setItem('rubylight.play.stats', '1');
-  if (state !== 'name') localStorage.setItem('rubylight.guest.name', 'Sam');
+  if (state !== 'name') {
+    localStorage.setItem('rubylight.guest.name', stress === 'de' ? 'Maximilian-Alexander' : stress === 'cjk' ? '田中太郎（ゲスト）' : 'Sam');
+  }
 }
 
 module.exports = { install };

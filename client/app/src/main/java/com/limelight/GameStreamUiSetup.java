@@ -70,7 +70,6 @@ import com.limelight.ui.MenuButton;
 import com.limelight.ui.MicButton;
 import com.limelight.ui.OverlayPlacement;
 import com.limelight.ui.StreamGlass;
-import com.limelight.ui.StreamMenuHint;
 import com.limelight.utils.Dialog;
 import com.limelight.utils.LaunchSource;
 import com.limelight.utils.RedactedLog;
@@ -223,11 +222,8 @@ final class GameStreamUiSetup {
 
         game.notificationOverlayView = game.findViewById(R.id.notificationOverlay);
         game.streamMenuHint = game.findViewById(R.id.streamMenuHint);
-        game.streamMenuHint.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            if (game.streamMenuHint.getVisibility() == View.VISIBLE) {
-                StreamMenuHint.place(game.streamMenuHint, game.performanceOverlayScroll);
-            }
-        });
+        game.streamMenuHint.getViewTreeObserver().addOnGlobalLayoutListener(() ->
+                game.overlays.placeStreamMenuHint());
         game.performanceOverlayView = game.findViewById(R.id.performanceOverlay);
         game.performanceOverlayScroll = game.findViewById(R.id.performanceOverlayScroll);
         game.overlays.applyPassiveFrameRateCategory();

@@ -607,3 +607,360 @@ fn latch_time_accepts_past_and_upcoming_qpc_anchors_within_100ms() {
     assert_eq!(latch_time_us(now_us, 1_000_000, 2_000_010, freq, period_ns), None);
     assert_eq!(latch_time_us(now_us, 1_000_000, 1_000_000, 0, period_ns), None);
 }
+
+#[test]
+fn persistent_compositor_offset_keeps_the_held_cadence_and_recovers() {
+    // 60 fps held for 2 refreshes on a 120 Hz display (8_333 us period, 5_000 us margin, 400 us guard)
+    // under windowed DWM where every presented frame lands 1 refresh after its aimed refresh.
+    const P: u64 = 8_333;
+    const M: u64 = 5_000;
+    const G: u64 = 400;
+    let lead = held_present_lead_us(P, G);
+    let mut anchor = HeldAnchor::default();
+    anchor.presented(1);
+
+    // Picture 2 is aimed at 102, shown by DWM at 103 (first +1 observation).
+    // Calling last_refresh twice for the same picture (as timing() + held_wait_us() do)
+    // must keep the single-late behavior and not promote compose_offset prematurely.
+    assert_eq!(anchor.hold(100 * P + 1_000, 100 * P, 100, Some(100), 2, P, M, G, u64::MAX, 0), P + G - 1_000);
+    anchor.presented(2);
+    assert_eq!(anchor.last_refresh(2, 103, 103, false), Some(103));
+    assert_eq!(anchor.last_refresh(2, 103, 103, false), Some(103));
+
+    // Picture 3 is aimed at 105; DWM shows it at 106 (second consecutive +1 observation).
+    // compose_offset engages at 1, so last_refresh returns 105 (aim grid) instead of 106.
+    assert_eq!(anchor.hold(103 * P + 1_000, 103 * P, 103, Some(103), 2, P, M, G, u64::MAX, 0), P + G - 1_000);
+    anchor.presented(3);
+    assert_eq!(anchor.last_refresh(3, 106, 106, false), Some(105));
+
+    // Pictures 4..=8: steady +2 aim cadence (107, 109, 111, 113, 115) while DWM displays at aim + 1
+    // (108, 110, 112, 114, 116) — zero 3-refresh stalls and wait <= 1 refresh + guard.
+    let mut aims = Vec::new();
+    let mut shown = vec![103u32, 106];
+    let mut last = Some(105u32);
+    for idx in 4..=8u32 {
+        let sync = *shown.last().unwrap();
+        let wait = anchor.hold(u64::from(sync) * P + 100, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+        assert_eq!(wait, G - 100, "wait stays under one refresh, never ~25 ms");
+        let aim = anchor.pending.unwrap();
+        aims.push(aim);
+        anchor.presented(idx);
+        let dwm_shown = aim + 1;
+        shown.push(dwm_shown);
+        last = anchor.last_refresh(idx, dwm_shown, dwm_shown, false);
+        assert_eq!(last, Some(aim));
+    }
+    assert_eq!(aims, [107, 109, 111, 113, 115]);
+    assert!(shown[1..].windows(2).all(|w| w[1] - w[0] == 2), "steady 60 fps display cadence after offset locks: {shown:?}");
+
+    // Recovery: once DWM begins showing pictures at their aimed refresh (raw_diff == 0),
+    // compose_offset and prev_late reset.
+    let sync = *shown.last().unwrap();
+    let _ = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+    let aim = anchor.pending.unwrap();
+    anchor.presented(9);
+    assert_eq!(anchor.last_refresh(9, aim, aim, false), Some(aim), "resumed on-time display clears offset");
+
+    // A single late picture after recovery is treated as single-late again (returns raw present_refresh),
+    // not persistent compose_offset.
+    let _ = anchor.hold(u64::from(aim) * P + 1_000, u64::from(aim) * P, aim, Some(aim), 2, P, M, G, u64::MAX, 0);
+    let next_aim = anchor.pending.unwrap();
+    assert_eq!(next_aim, aim + 2);
+    anchor.presented(10);
+    assert_eq!(anchor.last_refresh(10, next_aim + 1, next_aim + 1, false), Some(next_aim + 1));
+    assert_eq!(lead, P - G);
+}
+
+#[test]
+fn persistent_compositor_offset_after_a_frame_gap_and_rate_change_reset() {
+    const P: u64 = 8_333;
+    const M: u64 = 5_000;
+    const G: u64 = 400;
+    let mut anchor = HeldAnchor::default();
+    anchor.presented(1);
+
+    // Steady state while statistics lag behind (present_count < self.picture).
+    for idx in 2..=5u32 {
+        let sync = 100 + (idx - 2) * 2;
+        let last = anchor.last_refresh(idx - 2, sync - 2, sync, false);
+        let _ = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+        anchor.presented(idx);
+    }
+
+    // Gap: picture 6 arrives 10 refreshes later, and statistics catch up to present_count == 6
+    // showing at aimed + 1.
+    let last_before_gap = anchor.last_refresh(5, 108, 118, false);
+    assert_eq!(anchor.hold(118 * P + 1_000, 118 * P, 118, last_before_gap, 2, P, M, G, u64::MAX, 0), 0);
+    let aim6 = anchor.pending.unwrap();
+    anchor.presented(6);
+    assert_eq!(anchor.last_refresh(6, aim6 + 1, aim6 + 1, false), Some(aim6 + 1), "first +1 after gap");
+
+    // Picture 7 also lands at aimed + 1: persistent offset activates and restores +2 cadence.
+    let sync7 = aim6 + 1;
+    let _ = anchor.hold(u64::from(sync7) * P + 1_000, u64::from(sync7) * P, sync7, Some(aim6 + 1), 2, P, M, G, u64::MAX, 0);
+    let aim7 = anchor.pending.unwrap();
+    anchor.presented(7);
+    assert_eq!(anchor.last_refresh(7, aim7 + 1, aim7 + 1, false), Some(aim7));
+
+    // Picture 8 aims +2 from aim7, not +3.
+    let sync8 = aim7 + 1;
+    let _ = anchor.hold(u64::from(sync8) * P + 1_000, u64::from(sync8) * P, sync8, Some(aim7), 2, P, M, G, u64::MAX, 0);
+    assert_eq!(anchor.pending, Some(aim7 + 2));
+
+    // Rate change resets compose_offset and prev_late cleanly.
+    assert!(anchor.restart_on_rate_change(2, 3));
+    assert_eq!(anchor.compose_offset, 0);
+    assert!(!anchor.prev_late);
+    assert_eq!(anchor.recent_len, 0);
+}
+
+#[test]
+fn windowed_dwm_lagged_stats_never_deadlock_across_steady_or_gap_frames() {
+    // 60 fps held for 2 refreshes on 120 Hz (8_333 us period, 5_000 us margin, 400 us guard)
+    // under Windowed DWM where stats.PresentCount always lags 1-2 pictures behind self.picture
+    // because P_{k-1} completes during P_k's hold sleep, and DWM displays at aimed + 1.
+    const P: u64 = 8_333;
+    const M: u64 = 5_000;
+    const G: u64 = 400;
+
+    // 1. Steady lagged startup: compose_offset locks at 1 (late == 0) within 2 observed frames
+    //    even though present_count < self.picture on every call.
+    let mut anchor = HeldAnchor::default();
+    anchor.presented(105);
+    let mut aims = Vec::new();
+    let mut sync = 13_461_933u32;
+
+    // Picture 106: stats still name 105 (unaimed).
+    let last = anchor.last_refresh(105, 13_461_933, sync, false);
+    assert_eq!(last, Some(13_461_933));
+    let _ = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+    let aim_106 = anchor.pending.unwrap();
+    assert_eq!(aim_106, 13_461_935);
+    aims.push(aim_106);
+    anchor.presented(106);
+
+    // Picture 107: queued before aim_106 (sync = 13_461_934), stats still name 105 (lagging by 2).
+    sync = 13_461_934;
+    let last = anchor.last_refresh(105, 13_461_933, sync, false);
+    assert_eq!(last, Some(aim_106));
+    let _ = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+    let aim_107 = anchor.pending.unwrap();
+    assert_eq!(aim_107, 13_461_937);
+    aims.push(aim_107);
+    anchor.presented(107);
+
+    // Picture 108: stats now report 106 at aim_106 + 1 (1st +1 observation, 106 < self.picture 107).
+    sync = aim_106 + 1;
+    let last = anchor.last_refresh(106, aim_106 + 1, sync, false);
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (0, true, 1));
+    let _ = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+    let aim_108 = anchor.pending.unwrap();
+    aims.push(aim_108);
+    anchor.presented(108);
+
+    // Picture 109: runs after 108 presented at (aim_108 - 1) + G; stats still lag at 107
+    // (aim_107 + 1, 2nd +1 observation while 107 < self.picture 108).
+    // compose_offset must lock at 1 and late reset to 0 immediately.
+    sync = aim_108 - 1;
+    let last = anchor.last_refresh(107, aim_107 + 1, sync, false);
+    assert_eq!((anchor.compose_offset, anchor.late), (1, 0));
+    let wait_109 = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+    assert!(wait_109 <= 2 * P + G, "wait stayed within healthy held=2 window: {wait_109}");
+    let aim_109 = anchor.pending.unwrap();
+    aims.push(aim_109);
+    anchor.presented(109);
+
+    // Pictures 110..=121: steady lagged stats, double last_refresh calls (timing + held_wait_us),
+    // wait <= 2 * P + G (~16 ms max, never ~24 ms) and aims advance strictly by +2.
+    let mut steady_aims = vec![aim_109];
+    for idx in 110..=121u32 {
+        let prev_aim = *steady_aims.last().unwrap();
+        let reported_pc = idx - 2;
+        let reported_aim = aims[aims.len() - 2];
+        let sync = reported_aim + 1;
+        let last_timing = anchor.last_refresh(reported_pc, reported_aim + 1, sync, false);
+        let last_hold = anchor.last_refresh(reported_pc, reported_aim + 1, sync, false);
+        assert_eq!(last_timing, last_hold);
+        assert_eq!(last_hold, Some(prev_aim));
+        let wait = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last_hold, 2, P, M, G, u64::MAX, 0);
+        assert!(wait <= 2 * P + G, "frame {idx} wait {wait} must stay within healthy held=2 window");
+        let aim = anchor.pending.unwrap();
+        assert_eq!(aim, prev_aim + 2, "frame {idx} must keep +2 grid");
+        aims.push(aim);
+        steady_aims.push(aim);
+        anchor.presented(idx);
+    }
+
+    // 2. HOMEPC fn=98..110 mid-stream ~83 ms (10-refresh) gap: stats catch up to self.picture == 121
+    //    at aim_121 + 1, followed by lagged stats on 122..=130. Must remain at +2 cadence (never +3 / 24 ms).
+    let aim_121 = *aims.last().unwrap();
+    let gap_sync = aim_121 + 10;
+    let last_121 = anchor.last_refresh(121, aim_121 + 1, gap_sync, false);
+    assert_eq!(last_121, Some(aim_121));
+    assert_eq!((anchor.compose_offset, anchor.late), (1, 0));
+    let _ = anchor.hold(u64::from(gap_sync) * P + 1_000, u64::from(gap_sync) * P, gap_sync, last_121, 2, P, M, G, u64::MAX, 0);
+    let aim_122 = anchor.pending.unwrap();
+    assert_eq!(aim_122, gap_sync + 1);
+    anchor.presented(122);
+
+    let mut post_gap_aims = vec![aim_122];
+    // Next frame 123 sees stale 121 at aim_121 + 1 while self.picture == 122 (arriving before aim_122).
+    let sync_123 = aim_122 - 1;
+    let last_123 = anchor.last_refresh(121, aim_121 + 1, sync_123, false);
+    assert_eq!(last_123, Some(aim_122));
+    let wait_123 = anchor.hold(u64::from(sync_123) * P + 1_000, u64::from(sync_123) * P, sync_123, last_123, 2, P, M, G, u64::MAX, 0);
+    assert!(wait_123 <= 2 * P + G, "post-gap frame 123 wait {wait_123}");
+    let aim_123 = anchor.pending.unwrap();
+    assert_eq!(aim_123, aim_122 + 2);
+    post_gap_aims.push(aim_123);
+    anchor.presented(123);
+
+    for idx in 124..=130u32 {
+        let prev_aim = *post_gap_aims.last().unwrap();
+        let reported_pc = idx - 2;
+        let reported_aim = post_gap_aims[post_gap_aims.len() - 2];
+        let sync = reported_aim + 1;
+        let last = anchor.last_refresh(reported_pc, reported_aim + 1, sync, false);
+        assert_eq!(last, Some(prev_aim));
+        let wait = anchor.hold(u64::from(sync) * P + 1_000, u64::from(sync) * P, sync, last, 2, P, M, G, u64::MAX, 0);
+        assert!(wait <= 2 * P + G, "post-gap frame {idx} wait {wait} must not deadlock to ~24 ms");
+        let aim = anchor.pending.unwrap();
+        assert_eq!(aim, prev_aim + 2);
+        post_gap_aims.push(aim);
+        anchor.presented(idx);
+    }
+
+    // 3. Even if a gap catches up to self.picture == 121 BEFORE compose_offset locked (1st +1
+    //    observed at the gap), the very next lagged observation (122 < 123) breaks out of late=1
+    //    instead of deadlocking into +3 / 24 ms holds.
+    let mut uncalibrated = HeldAnchor { pending: Some(13_461_968), ..Default::default() };
+    uncalibrated.presented(121);
+    let last = uncalibrated.last_refresh(121, 13_461_969, 13_461_977, false);
+    assert_eq!(last, Some(13_461_969));
+    assert_eq!((uncalibrated.compose_offset, uncalibrated.prev_late, uncalibrated.late), (0, true, 1));
+    let _ = uncalibrated.hold(13_461_977 * P + 3_000, 13_461_977 * P, 13_461_977, last, 2, P, M, G, u64::MAX, 0);
+    let aim_122 = uncalibrated.pending.unwrap();
+    assert_eq!(aim_122, 13_461_978);
+    uncalibrated.presented(122);
+
+    // 123 starts with stats still at 121; late == 1 shifts aim by +1 once.
+    let last = uncalibrated.last_refresh(121, 13_461_969, 13_461_978, false);
+    assert_eq!(last, Some(13_461_979));
+    let _ = uncalibrated.hold(13_461_978 * P + 3_000, 13_461_978 * P, 13_461_978, last, 2, P, M, G, u64::MAX, 0);
+    let aim_123 = uncalibrated.pending.unwrap();
+    assert_eq!(aim_123, 13_461_981);
+    uncalibrated.presented(123);
+
+    // 124 starts right after 123 presented (sync = aim_123 - 1 = 13_461_980) with stats lagging
+    // at 122 (< self.picture 123), shown at aim_122 + 1:
+    // compose_offset engages at 1 and late resets to 0 immediately.
+    let sync_124 = aim_123 - 1;
+    let last = uncalibrated.last_refresh(122, aim_122 + 1, sync_124, false);
+    assert_eq!((uncalibrated.compose_offset, uncalibrated.late), (1, 0));
+    assert_eq!(last, Some(aim_123));
+    let wait_124 = uncalibrated.hold(u64::from(sync_124) * P + 1_000, u64::from(sync_124) * P, sync_124, last, 2, P, M, G, u64::MAX, 0);
+    assert!(wait_124 <= 2 * P + G, "wait {wait_124} must recover within healthy held=2 window");
+    assert_eq!(uncalibrated.pending, Some(aim_123 + 2), "must resume +2 grid, not +3");
+}
+
+#[test]
+fn lagged_last_refresh_is_idempotent_across_double_calls() {
+    let mut anchor = HeldAnchor { pending: Some(100), ..Default::default() };
+    anchor.presented(1);
+    anchor.pending = Some(102);
+    anchor.presented(2);
+    anchor.pending = Some(104);
+    anchor.presented(3);
+
+    // Calling last_refresh twice for lagged present 2 (as timing() + held_wait_us() do) while
+    // self.picture == 3 must calibrate from 2 only once and not promote compose_offset prematurely.
+    assert_eq!(anchor.last_refresh(2, 103, 103, false), Some(105));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (0, true, 1));
+    assert_eq!(anchor.last_refresh(2, 103, 103, false), Some(105));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (0, true, 1));
+
+    // Observing the next lagged picture (3 at 105) promotes compose_offset to 1 and resets late.
+    anchor.pending = Some(106);
+    anchor.presented(4);
+    assert_eq!(anchor.last_refresh(3, 105, 105, false), Some(106));
+    assert_eq!((anchor.compose_offset, anchor.late), (1, 0));
+}
+
+#[test]
+fn interleaved_non_picture_redraw_does_not_corrupt_calibration_and_prunes_older_entries() {
+    let mut anchor = HeldAnchor { pending: Some(100), ..Default::default() };
+    anchor.presented(1);
+    anchor.pending = Some(102);
+    anchor.presented(2);
+    anchor.pending = Some(104);
+    anchor.presented(3);
+    // Present 4 is an unrecorded redraw (menu/overlay), then picture 5 is presented aimed at 108.
+    anchor.pending = Some(108);
+    anchor.presented(5);
+
+    // Statistics report redraw 4 at refresh 106 (aim3 + 2) while self.picture == 5:
+    // must not alter calibration state and must prune older entries (1, 2, 3), leaving only 5.
+    assert_eq!(anchor.last_refresh(4, 106, 106, false), Some(108));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (0, false, 0));
+    assert_eq!(anchor.recent_len, 1);
+    assert_eq!(anchor.recent[0], (5, Some(108)));
+
+    // Picture 5 itself is later observed at 108 (on-time): calibrates cleanly.
+    assert_eq!(anchor.last_refresh(5, 108, 108, false), Some(108));
+    assert_eq!(anchor.recent_len, 0);
+}
+
+#[test]
+fn lagged_raw_diff_zero_resets_compose_offset_and_pruning_handles_u32_wrap_and_capacity() {
+    let mut anchor = HeldAnchor { pending: Some(100), ..Default::default() };
+    anchor.presented(1);
+    anchor.pending = Some(102);
+    anchor.presented(2);
+    anchor.pending = Some(104);
+    anchor.presented(3);
+    assert_eq!(anchor.last_refresh(1, 101, 101, false), Some(105));
+    assert_eq!(anchor.last_refresh(2, 103, 103, false), Some(104));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (1, true, 0));
+
+    // Lagged picture 3 observed at its exact aim (raw_diff == 0) while self.picture == 4 resets
+    // compose_offset, prev_late, and late.
+    anchor.pending = Some(106);
+    anchor.presented(4);
+    assert_eq!(anchor.last_refresh(3, 104, 104, false), Some(106));
+    assert_eq!((anchor.compose_offset, anchor.prev_late, anchor.late), (0, false, 0));
+
+    // Capacity bound: pushing >8 presents without last_refresh keeps the 8 newest, and duplicate
+    // consecutive counts are ignored.
+    let mut cap = HeldAnchor::default();
+    for c in 10..=20u32 {
+        cap.pending = Some(c * 2);
+        cap.presented(c);
+        cap.presented(c); // duplicate consecutive count ignored
+    }
+    assert_eq!(cap.recent_len, 8);
+    assert_eq!(cap.recent[0].0, 13);
+    assert_eq!(cap.recent[7].0, 20);
+
+    // u32::MAX -> 0 -> 1 wrap-around pruning and calibration.
+    let mut wrap = HeldAnchor { pending: Some(200), ..Default::default() };
+    wrap.presented(u32::MAX - 1);
+    wrap.pending = Some(202);
+    wrap.presented(u32::MAX);
+    wrap.pending = Some(204);
+    wrap.presented(1);
+    wrap.pending = Some(206);
+    wrap.presented(2);
+
+    assert_eq!(wrap.last_refresh(u32::MAX, 203, 203, false), Some(207));
+    assert_eq!((wrap.prev_late, wrap.late, wrap.recent_len), (true, 1, 2));
+    assert_eq!(wrap.recent[..2], [(1, Some(204)), (2, Some(206))]);
+
+    // Unrecorded wrap count 0 does not corrupt calibration and keeps 1 and 2.
+    assert_eq!(wrap.last_refresh(0, 204, 204, false), Some(207));
+    assert_eq!((wrap.compose_offset, wrap.late, wrap.recent_len), (0, 1, 2));
+
+    // Lagged count 1 calibrates compose_offset = 1, late = 0, leaving only 2.
+    assert_eq!(wrap.last_refresh(1, 205, 205, false), Some(206));
+    assert_eq!((wrap.compose_offset, wrap.late, wrap.recent_len), (1, 0, 1));
+    assert_eq!(wrap.recent[0], (2, Some(206)));
+}

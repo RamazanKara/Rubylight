@@ -340,7 +340,7 @@
     <string name="toast_reset_settings">Impostazioni ripristinate ai valori predefiniti</string>
     <string name="addpc_button">Aggiungi</string>
     <string name="title_about">Informazioni</string>
-    <string name="role_view_only">Solo visualizzazione</string>
+    <string name="role_view_only">Solo vista</string>
     <string name="role_input_only">Solo input</string>
     <string name="stream_monitor_title">Remote Monitor</string>
     <string name="stream_input_title">Solo input</string>

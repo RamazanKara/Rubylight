@@ -448,10 +448,11 @@ pub(crate) fn migrate_legacy_extended_layouts(
         if layout != Some("extended") || client.extra.contains_key(LEARNED_OVER) || chosen {
             continue;
         }
-        if primary_layout(host_layout) {
+        if primary_layout(host_layout) || host_layout == "exclusive" {
             tracing::info!(
                 device = %client.name,
-                "the \"extended\" layout learned before the marker existed was Windows moving the primary; the device follows the host layout again"
+                host_layout,
+                "the stale \"extended\" layout from before the marker existed yielded to the host layout; the device follows the host layout again"
             );
             client.extra.remove("virtual_display_layout");
         } else {
@@ -472,7 +473,7 @@ pub(crate) fn migrate_legacy_extended_layouts(
 /// The one-time console notice for the devices [`migrate_legacy_extended_layouts`] changed.
 pub(crate) fn legacy_layout_notice(devices: &[String], host_layout: &str) -> String {
     let devices = devices.join(", ");
-    if primary_layout(host_layout) {
+    if primary_layout(host_layout) || host_layout == "exclusive" {
         format!("{devices} follow the host's display layout again.")
     } else {
         format!(

@@ -36,6 +36,8 @@ fn unmeasured_and_wireless_pyrowave_routes_do_not_burst_at_the_host_link() {
         link_bps: 10_000_000_000,
         pace_bps: 0,
     };
+    // Unhinted wired routes match the 800 Mbps wired ceiling instead of bursting
+    // at a 10 GbE host NIC's line rate (or throttling to 250 Mbps).
     assert_eq!(
         pyrowave_route_rate_bps(
             0,
@@ -45,7 +47,7 @@ fn unmeasured_and_wireless_pyrowave_routes_do_not_burst_at_the_host_link() {
             demand,
             ClientPath::default()
         ),
-        250_000_000
+        800_000_000
     );
     assert_eq!(
         pyrowave_route_rate_bps(0, 180_000, 10_000_000_000, true, demand, client),
@@ -456,11 +458,130 @@ fn pyrowave_demand_cannot_override_an_explicit_cap_or_link_limit() {
             demand,
             ClientPath::default()
         ),
-        demand * 5 / 4
+        800_000_000
     );
     assert_eq!(
         pyrowave_route_rate_bps(0, 30_000, 0, false, demand, ClientPath::default()),
+        800_000_000
+    );
+    assert_eq!(
+        pyrowave_route_rate_bps(0, 30_000, 0, true, demand, ClientPath::default()),
         demand * 5 / 4
+    );
+}
+
+#[test]
+fn unhinted_149_mbps_wired_and_loopback_pyrowave_paces_at_800_mbps_under_2ms() {
+    // Regression for G0-P0-780M-CADENCE (`lap-pyrowave-1080p60-win`): an
+    // unhinted 149 Mbps wired/loopback stream previously paced at 1.25x
+    // demand (~186 Mbps), taking ~8.055 ms to send a 195 KB frame.
+    let needed = 148_732_000;
+    for link_bps in [0, 1_000_000_000, 2_500_000_000, 10_000_000_000] {
+        for follow in [false, true] {
+            let rate = pyrowave_route_rate_bps_following_client(
+                0,
+                148_732,
+                link_bps,
+                false,
+                needed,
+                ClientPath::default(),
+                follow,
+            );
+            assert_eq!(rate, 800_000_000, "link_bps={link_bps} follow={follow}");
+        }
+    }
+    // Wireless routes retain the 1.25x wire-demand ceiling.
+    assert_eq!(
+        pyrowave_route_rate_bps_following_client(
+            0,
+            148_732,
+            1_000_000_000,
+            true,
+            needed,
+            ClientPath::default(),
+            true,
+        ),
+        needed * 5 / 4
+    );
+    // Simulate pacing a ~195 KB frame (3 x 65 KB segmented UDP sends) at 800 Mbps.
+    let start = Instant::now();
+    let mut pacer = Pacer::new(start);
+    let mut now = start;
+    let bps = pyrowave_route_rate_bps(0, 148_732, 0, false, needed, ClientPath::default());
+    let packet_bytes = 1392;
+    let mut remaining_packets = 140usize;
+    while remaining_packets > 0 {
+        if pacer.due() > now {
+            now = pacer.due();
+        }
+        let limit = pyrowave_batch_limit(bps, packet_bytes, false);
+        let count = (limit / packet_bytes).clamp(1, remaining_packets);
+        pacer.sent(now, count * packet_bytes, count, false, bps);
+        remaining_packets -= count;
+    }
+    let elapsed = now.duration_since(start);
+    assert!(
+        elapsed < Duration::from_millis(2),
+        "195 KB frame at {bps} bps took {elapsed:?} (expected < 2 ms)"
+    );
+}
+
+#[test]
+fn high_bitrate_over_900_mbps_pyrowave_keeps_headroom_up_to_link_ceiling() {
+    // Regression for #211: >900 Mbps PyroWave on multi-GbE / loopback routes
+    // scales past 800 Mbps up to link_bps * 95% (or 1.25x demand).
+    let rate_920 = pyrowave_route_rate_bps(
+        0,
+        880_000,
+        2_500_000_000,
+        false,
+        920_000_000,
+        ClientPath::default(),
+    );
+    assert!(
+        rate_920 > 900_000_000 && rate_920 <= 950_000_000,
+        "{rate_920}"
+    );
+
+    assert_eq!(
+        pyrowave_route_rate_bps(0, 950_000, 0, false, 1_000_000_000, ClientPath::default()),
+        1_250_000_000
+    );
+    assert_eq!(
+        pyrowave_route_rate_bps(
+            0,
+            950_000,
+            2_500_000_000,
+            false,
+            1_000_000_000,
+            ClientPath::default()
+        ),
+        1_250_000_000
+    );
+    assert_eq!(
+        pyrowave_route_rate_bps(
+            0,
+            950_000,
+            1_000_000_000,
+            false,
+            1_000_000_000,
+            ClientPath::default()
+        ),
+        950_000_000
+    );
+    assert_eq!(
+        pyrowave_route_rate_bps(
+            0,
+            1_800_000,
+            2_500_000_000,
+            false,
+            2_000_000_000,
+            ClientPath {
+                link_bps: 2_500_000_000,
+                pace_bps: 0,
+            }
+        ),
+        2_375_000_000
     );
 }
 

@@ -1969,3 +1969,5 @@
 ["Microphone device", "麦克风设备"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "选择发送到电脑的麦克风。系统默认跟随操作系统输入；在 Windows 上指定特定设备将绕过系统回声消除。"]
 ["{} opens the Control Center", "{} 打开控制中心"]
+["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "在窗口模式下，可变刷新率将回退到你的垂直同步设置。"]
+["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "远程显示器仅用于观看。请使用桌面进行鼠标和键盘操作。"]

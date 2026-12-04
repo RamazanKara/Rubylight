@@ -175,6 +175,8 @@ pub struct Injector {
     virtual_mouse: bool,
     /// Whether mouse input last went to the virtual mouse, to log when that changes.
     virtual_mouse_routed: std::sync::atomic::AtomicBool,
+    /// This stream holds a cursor-suppression wake reference (`virtual_hid::acquire_cursor_wake`).
+    cursor_wake: bool,
     /// This stream holds a share of the virtual touchpad (`native_touchpad`).
     touchpad: bool,
     /// The touchpad's plugging was reported.
@@ -302,6 +304,7 @@ impl Injector {
             warnings,
             virtual_mouse: false,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
+            cursor_wake: false,
             touchpad: false,
             touchpad_reported: false,
             touchpad_warned: None,
@@ -614,6 +617,9 @@ impl Drop for Injector {
         // After the buttons above were released through it.
         if self.virtual_mouse {
             virtual_hid::MOUSE.release();
+        }
+        if self.cursor_wake {
+            virtual_hid::release_cursor_wake();
         }
         if self.touchpad {
             virtual_hid::TOUCHPAD.release();

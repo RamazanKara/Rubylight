@@ -67,6 +67,7 @@ pub struct Session {
     returns: Option<Arc<Mutex<crate::compute::Returns>>>,
     freed: Arc<Mutex<Vec<usize>>>,
     future_stamps: super::wgc::FutureStampFilter,
+    cursor: bool,
 }
 impl Session {
     /// Captures display `name`, or `window` (an HWND) with `name`'s GPU.
@@ -120,6 +121,11 @@ impl Session {
             "WGC helper connected"
         );
         let frame = Arc::new(crate::timing::Signal::new()?);
+        let cursor = if window.is_some() {
+            super::window_cursor(config)
+        } else {
+            config.boolean("wgc_cursor_capture", true)
+        };
         pipe.send_json(&Request::Start {
             version: VERSION,
             name: gpu.display.display_name.clone(),
@@ -266,7 +272,17 @@ impl Session {
             returns: returns.map(|returns| Arc::new(Mutex::new(returns))),
             freed: Arc::default(),
             future_stamps: super::wgc::FutureStampFilter::default(),
+            cursor,
         })
+    }
+    pub(super) fn set_cursor_capture(&mut self, enabled: bool) -> Result<()> {
+        if self.cursor == enabled {
+            return Ok(());
+        }
+        self.pipe
+            .send_json(&Request::SetCursorCapture { enabled })?;
+        self.cursor = enabled;
+        Ok(())
     }
     pub(super) fn frame_signal(&self) -> &crate::timing::Signal {
         &self.frame

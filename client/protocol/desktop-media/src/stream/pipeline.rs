@@ -120,6 +120,10 @@ pub struct Decoder {
     d3d11_rebuilt: bool,
     /// D3D11 removal observed during `decode_frame`, consumed by `submit`.
     pub(super) last_d3d11_removal: media::D3d11Removal,
+    /// Set when `decode_frame` just switched to FFmpeg via `fallback_from_vt_direct`, so
+    /// `VideoDecoder::submit` does not evaluate `after_frame_checked` against the brand-new
+    /// decoder before it has received frame 1.
+    skip_after_frame: bool,
     /// Direct macOS `VTDecompressionSession` decoder (bypasses FFmpeg's synchronous wrapper).
     #[cfg(target_os = "macos")]
     vt_direct: Option<macos_vt_direct::VtDirect>,
@@ -127,6 +131,9 @@ pub struct Decoder {
     /// FFmpeg for the remainder of the stream.
     #[cfg(target_os = "macos")]
     vt_direct_refused: bool,
+    /// Test-only hook to trigger `fallback_from_vt_direct` inside `VideoDecoder::submit` on any OS.
+    #[cfg(test)]
+    vt_direct_test_fallback: Option<&'static str>,
 }
 
 impl Decoder {
@@ -167,10 +174,13 @@ impl Decoder {
             installed_us: 0,
             d3d11_rebuilt: false,
             last_d3d11_removal: media::D3d11Removal::None,
+            skip_after_frame: false,
             #[cfg(target_os = "macos")]
             vt_direct: None,
             #[cfg(target_os = "macos")]
             vt_direct_refused: false,
+            #[cfg(test)]
+            vt_direct_test_fallback: None,
         }
     }
 
@@ -246,18 +256,36 @@ impl Decoder {
 
     /// Drops the direct VideoToolbox decoder for this stream and falls back to FFmpeg's decoder
     /// chain (FFmpeg VideoToolbox or software).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(super) fn fallback_from_vt_direct(&mut self, reason: &str) {
         eprintln!("nightjar: direct VideoToolbox unavailable ({reason}); falling back to FFmpeg");
-        self.vt_direct = None;
-        self.vt_direct_refused = true;
+        #[cfg(target_os = "macos")]
+        {
+            self.vt_direct = None;
+            self.vt_direct_refused = true;
+        }
         self.failing = Failing::default();
+        self.skip_after_frame = true;
         bump_decoder_generation();
         if let Some(setup) = self.setup
             && (self.setup_with_notice(&setup, true).is_err() || self.decoder.is_none())
         {
             self.failing.given_up = true;
         }
+    }
+
+    #[cfg(test)]
+    fn submit_decode_step(&mut self, frame: &Frame) -> DecodeStatus {
+        if let Some(reason) = self.vt_direct_test_fallback.take() {
+            self.fallback_from_vt_direct(reason);
+            return DecodeStatus::NeedIdr;
+        }
+        self.decode_frame(frame)
+    }
+
+    #[cfg(not(test))]
+    fn submit_decode_step(&mut self, frame: &Frame) -> DecodeStatus {
+        self.decode_frame(frame)
     }
 
     /// Drops the decoder, its device with it, and makes it anew; the stream ends saying why when
@@ -717,12 +745,15 @@ impl VideoDecoder for Decoder {
     fn submit(&mut self, frame: &Frame) -> DecodeStatus {
         self.lost = false;
         self.last_d3d11_removal = media::D3d11Removal::None;
-        let status = self.decode_frame(frame);
+        self.skip_after_frame = false;
+        let status = self.submit_decode_step(frame);
         let decoded_now = self.shared.counters.decoded.load(Ordering::Relaxed);
         let decoded = decoded_now != self.last_seen_decoded;
         self.last_seen_decoded = decoded_now;
         let removed = std::mem::take(&mut self.last_d3d11_removal);
-        self.after_frame_checked(decoded, status == DecodeStatus::NeedIdr, removed, session::now_us());
+        if !std::mem::take(&mut self.skip_after_frame) {
+            self.after_frame_checked(decoded, status == DecodeStatus::NeedIdr, removed, session::now_us());
+        }
         status
     }
 

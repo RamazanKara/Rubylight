@@ -86,9 +86,6 @@ impl SessionThread<'_> {
         }
         // Keep capture and display leases owned until the encoder has
         // terminated, even if a driver blocks its drop indefinitely.
-        if let Some(audio) = audio {
-            finish_worker(audio, "audio");
-        }
         drop(pyrowave_sender);
         // Frees the WebRTC media port; a link the worker never took goes with it.
         drop(webrtc_sender);
@@ -101,6 +98,18 @@ impl SessionThread<'_> {
         drop(stream_preparation);
         #[cfg(any(test, feature = "test-support"))]
         drop(fixture_preparation);
+        // Release display leases before joining the audio worker and dropping the
+        // session's audio route so Windows restores display topology first (#217).
+        if let Some(audio) = audio {
+            finish_worker(audio, "audio");
+        }
+        let audio_preparation = s
+            .launch
+            .audio_preparation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(audio_preparation);
         drop(streaming);
         // The display may switch off again once the stream is gone (#117).
         drop(display_power);
@@ -201,5 +210,119 @@ mod tests {
             "StreamingScope was not released by teardown"
         );
         Ok(())
+    }
+
+    #[test]
+    fn teardown_releases_display_preparation_before_joining_and_dropping_audio_route() -> Result<()>
+    {
+        struct PrepOrder(Arc<Mutex<Vec<&'static str>>>);
+        impl butterpollo_session::session::Preparation<crate::display_session::StreamPreparation>
+            for PrepOrder
+        {
+            fn prepared(&self) -> &crate::display_session::StreamPreparation {
+                unreachable!("unused in teardown test")
+            }
+            fn into_prepared(self: Box<Self>) -> crate::display_session::StreamPreparation {
+                unreachable!("unused in teardown test")
+            }
+        }
+        impl Drop for PrepOrder {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().push("preparation");
+            }
+        }
+
+        struct AudioRouteOrder {
+            route: Arc<butterpollo_win_io::audio_route::Route>,
+            order: Arc<Mutex<Vec<&'static str>>>,
+        }
+        impl butterpollo_session::session::AudioPreparation<butterpollo_win_io::audio_route::Route>
+            for AudioRouteOrder
+        {
+            fn route(&self) -> Arc<butterpollo_win_io::audio_route::Route> {
+                self.route.clone()
+            }
+        }
+        impl Drop for AudioRouteOrder {
+            fn drop(&mut self) {
+                self.order.lock().unwrap().push("audio_route");
+            }
+        }
+
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        let session = f.session(client, Role::Stream);
+        let order = Arc::new(Mutex::new(Vec::new()));
+        *session.launch.audio_preparation.lock().unwrap() = Some(Box::new(AudioRouteOrder {
+            route: Arc::new(butterpollo_win_io::audio_route::Route::detached(
+                &f.host.directory,
+            )),
+            order: order.clone(),
+        }));
+
+        let media = Arc::new(Media {
+            video: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
+            audio: Arc::new(ReplySocket::bind("127.0.0.1:0")?),
+            control_wake: Arc::new(UdpSocket::bind("127.0.0.1:0")?),
+            control_wake_receiver: UdpSocket::bind("127.0.0.1:0")?,
+            mic: None,
+            peers: Mutex::default(),
+            captures: Mutex::new(HashMap::new()),
+            control_port: 0,
+            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_told: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_elapsed_ms: std::sync::atomic::AtomicU64::new(0),
+            shutdown_done: AtomicBool::new(false),
+            roam_seqs: Default::default(),
+            control_seqs: Default::default(),
+        });
+        let thread = SessionThread {
+            m: &media,
+            h: &f.host,
+            s: &session,
+        };
+        let audio_session = session.clone();
+        let mut workers = Workers::new(&session);
+        workers.fixture_preparation = Some(Box::new(PrepOrder(order.clone())));
+        workers.audio = Some(thread::spawn(move || {
+            while !audio_session.stopping() {
+                thread::sleep(Duration::from_millis(2));
+            }
+        }));
+
+        thread.teardown(Ok(()), workers, Leases::default());
+
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec!["preparation", "audio_route"],
+            "display preparation must drop strictly before audio route"
+        );
+        assert!(session.launch.audio_preparation.lock().unwrap().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn teardown_drops_stream_preparation_before_audio_worker_and_route() {
+        let source = include_str!("teardown.rs").replace("\r\n", "\n");
+        let prod = &source[..source.find("#[cfg(test)]").expect("teardown test module")];
+        let stream_prep = prod
+            .find("drop(stream_preparation);")
+            .expect("drop(stream_preparation) in teardown");
+        let audio_join = prod
+            .find("finish_worker(audio, \"audio\");")
+            .expect("finish_worker(audio) in teardown");
+        let audio_prep_drop = prod
+            .find("drop(audio_preparation);")
+            .expect("drop(audio_preparation) in teardown");
+        let streaming_drop = prod
+            .find("drop(streaming);")
+            .expect("drop(streaming) in teardown");
+        assert!(
+            stream_prep < audio_join
+                && audio_join < audio_prep_drop
+                && audio_prep_drop < streaming_drop,
+            "teardown must drop stream_preparation before joining audio and dropping audio_preparation, while keeping StreamingScope active"
+        );
     }
 }

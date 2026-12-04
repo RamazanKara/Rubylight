@@ -1969,3 +1969,5 @@
 ["Microphone device", "Périphérique de microphone"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "Choisit le microphone envoyé au PC. Par défaut du système suit l’entrée du système ; choisir un périphérique précis sous Windows contourne l’annulation d’écho système."]
 ["{} opens the Control Center", "{} ouvre le Centre de contrôle"]
+["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "En mode Fenêtré, la Fréquence de rafraîchissement variable revient à votre réglage V-Sync."]
+["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "L’écran distant est en lecture seule. Utilisez Bureau pour la souris et le clavier."]

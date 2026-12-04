@@ -27,14 +27,14 @@ pub use remembered::initialize as initialize_remembered;
 pub(crate) use wake::present_layout;
 use wake::{
     LeftWatch, Wake, WakeEnd, WakeLook, WakeLooks, all_listed, displays_to_watch, start_left_watch,
-    start_wake_watch, strays, switch_off_strays,
+    start_post_unplug_watch, start_wake_watch, strays, switch_off_strays,
 };
 #[cfg(test)]
 use wake::{
-    WAKE_POLL, WAKE_RETURN, WAKE_WATCH, WakeWatcher, WatchStart, WatchStop, after_wake,
-    displays_it_could_switch_on, displays_to_wake, entry_goes_unwatched, layout_is_back,
-    left_watch, run_wake_watch, settled_step, strays_off_saves, watch_step, watch_wake,
-    woken_to_watch,
+    POST_UNPLUG_POLL, POST_UNPLUG_WATCH, WAKE_POLL, WAKE_RETURN, WAKE_WATCH, WakeWatcher,
+    WatchStart, WatchStop, after_wake, displays_it_could_switch_on, displays_to_wake,
+    entry_goes_unwatched, layout_is_back, left_watch, run_wake_watch, settled_step,
+    strays_off_saves, watch_post_unplug_strays, watch_step, watch_wake, woken_to_watch,
 };
 pub use wake::{WakeWatchOff, close_wake_watch, hold_off_wake_watch, wake_watch_settling};
 pub use wake_follow::wake_layouts;

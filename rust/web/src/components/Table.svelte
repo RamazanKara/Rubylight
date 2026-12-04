@@ -49,6 +49,7 @@
 
 <style>
   .scroll {
+    position: relative;
     overflow-x: auto;
     min-width: 0;
   }

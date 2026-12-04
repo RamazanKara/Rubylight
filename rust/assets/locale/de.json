@@ -1098,7 +1098,7 @@
   },
   "rtss": {
     "tab": "Frame-Limiter",
-    "desc": "Rubylight kann ein globales Frame-Limit über RTSS (empfohlen) oder NVIDIA Control Panel (experimentell) anwenden und stellt die ursprünglichen Treibereinstellungen wieder her, wenn das Streaming endet.",
+    "desc": "Rubylight kann während des Streamings ein globales Frame-Limit über RTSS anwenden.",
     "frame_limiter_fps_limit": "FPS-Limit des Frame-Limiters",
     "virtual_display_refresh": "Bildwiederholrate des virtuellen Displays",
     "virtual_display_refresh_desc": "Die Bildwiederholrate eines virtuellen Displays: Die doppelte Streamrate ist Standard; 1000 Hz verteilt die Bilder eines begrenzten Spiels gleichmäßiger. Aus beendet auch die automatische FPS-Begrenzung.",

@@ -133,9 +133,9 @@ Copy-Item "$fixtures\target\fixture\audio_probe.exe", "$fixtures\target\fixture\
     "$fixtures\target\fixture\udp_shaper.exe" $fixtures
 $client = "$fixtures\moonlight-client.exe"
 
-foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444') {
+foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120', 'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444') {
     if ($SkipStreams -contains $case) { Write-Warning "stream $case skipped (-SkipStreams); recorded in VALIDATION.json"; continue }
-    $codec = $case -replace '-(vrr|recovery|behind|120|warp)$'
+    $codec = $case -replace '-(vrr|recovery|behind|120|144|warp)$'
     # 12 s of streaming each: enough for the steady-rate, motion and audio checks.
     $stream = @('--package', $package, '--work', $run, '--client', $client, '--codec', $codec, '--seconds', '12')
     if ($case.EndsWith('-vrr')) { $stream += '--vrr' }
@@ -143,6 +143,9 @@ foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behi
     # The receiver decodes on the GPU: software HEVC managed about 65 FPS here.
     if ($case.EndsWith('-120')) {
         $stream += '--mode', '2560x1440x120', '--bitrate', '80000', '--name', $case, '--hw-decoder', 'd3d11va'
+    }
+    if ($case.EndsWith('-144')) {
+        $stream += '--mode', '2560x1440x144', '--bitrate', '80000', '--name', $case, '--hw-decoder', 'd3d11va'
     }
     # Artemis's Warp frame pacing: launched at 60, asking for 120. The stream
     # runs at the request's rate (60 before 2.3.1).

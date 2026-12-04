@@ -776,3 +776,14 @@ fn partial_task_exit_marker_waits_for_complete_line() {
         Some(("ok\n", 0))
     );
 }
+
+#[test]
+fn is_local_system_reports_false_for_ordinary_test_token() {
+    // Ordinary user / CI processes never have the LocalSystem SID; ensures token query +
+    // WellKnownSid check do not misclassify non-SYSTEM tokens or leak handles.
+    if !elevated() {
+        assert!(!is_local_system());
+    } else {
+        let _ = is_local_system();
+    }
+}

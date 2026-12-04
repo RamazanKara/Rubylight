@@ -115,8 +115,18 @@ export function streamDisplay(
   values: Record<string, ConfigValue>,
   driver?: VirtualDisplayDriver,
 ): Setting {
-  if (setting.key !== 'virtual_display_mode' || current !== '') return setting;
+  if (setting.key !== 'virtual_display_mode') return setting;
   const os = values[VIRTUAL_DISPLAY_OS] !== false;
+  const options =
+    setting.control.kind === 'select'
+      ? setting.control.options.map((option) =>
+          option.value === ''
+            ? { ...option, label: os ? 'Automatic (per device)' : 'Automatic (physical monitor)' }
+            : option,
+        )
+      : undefined;
+  const updated = options ? { ...setting, control: { kind: 'select' as const, options } } : setting;
+  if (current !== '') return updated;
   let description: string;
   if (!os) {
     description =
@@ -131,7 +141,7 @@ export function streamDisplay(
     description =
       'Creates a virtual screen matching each device’s resolution and refresh rate instead of using a physical monitor. Per-device and per-app choices override this.';
   }
-  return { ...setting, description };
+  return { ...updated, description };
 }
 
 /** "2560x1440" as people read a resolution; any other text as stored. */

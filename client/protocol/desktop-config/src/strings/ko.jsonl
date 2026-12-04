@@ -1969,3 +1969,5 @@
 ["Microphone device", "마이크 장치"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "PC로 전송할 마이크를 선택합니다. 시스템 기본값은 OS 입력을 따르며, Windows에서 특정 장치를 선택하면 시스템 에코 제거를 우회합니다."]
 ["{} opens the Control Center", "{}으로 제어 센터 열기"]
+["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "창 모드에서는 가변 주사율이 V-Sync 설정으로 대체됩니다."]
+["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "원격 모니터는 보기 전용입니다. 마우스와 키보드는 데스크톱을 사용하세요."]

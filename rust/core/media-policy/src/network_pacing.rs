@@ -242,9 +242,11 @@ pub struct ClientPath {
 }
 
 /// A measured client pace, either endpoint's link and an explicit cap are
-/// ceilings, even when the requested stream cannot fit. A wired host alone
-/// says nothing about the client's path: unmeasured and wireless paths start
-/// 25% above wire demand instead of bursting at the host NIC's line rate.
+/// ceilings, even when the requested stream cannot fit. Confirmed wireless
+/// paths start 25% above wire demand; unmeasured wired and loopback paths
+/// start at the 800 Mbps wired ceiling (without bursting at a multi-gigabit
+/// host NIC's line rate, while holding streams under 1 GbE to 950 Mbps and
+/// allowing >950 Mbps streams 1.25x headroom up to the host link's 95% cap).
 pub fn pyrowave_route_rate_bps(
     configured_kbps: i64,
     stream_kbps: u32,
@@ -279,23 +281,34 @@ pub fn pyrowave_route_rate_bps_following_client(
     client: ClientPath,
     follow_client_link: bool,
 ) -> u64 {
+    const WIRED_CEILING: u64 = 800_000_000;
+    const ONE_GBE_CEILING: u64 = 950_000_000;
     let needed = if demand_bps > 0 {
         demand_bps
     } else {
         u64::from(stream_kbps) * 1100
     };
-    let effective_client_link = if follow_client_link || needed > 950_000_000 {
+    let effective_client_link = if follow_client_link || needed > ONE_GBE_CEILING {
         client.link_bps
     } else {
         client.link_bps.min(1_000_000_000)
     };
     let demand = {
         let burst = (needed.saturating_mul(5) / 4).max(1_000_000);
-        // Without a client link or pace hint, hold the 1.25x headroom to a
-        // 1 GbE client's 95% ceiling while the stream itself fits inside it.
-        if client.pace_bps == 0 && (effective_client_link == 0 || wireless) && needed <= 950_000_000
-        {
-            burst.min(950_000_000)
+        // Without a client link or pace hint on a wired/loopback route, match
+        // `rate_bps_following_client`'s 800 Mbps wired ceiling instead of
+        // throttling medium-bitrate streams to 1.25x wire demand, while still
+        // holding streams that fit inside 1 GbE to its 95% ceiling (950 Mbps)
+        // and giving >950 Mbps streams 1.25x headroom up to the host link's
+        // 95% cap. Wireless routes retain 1.25x wire demand.
+        if client.pace_bps == 0 && !wireless && effective_client_link == 0 {
+            if needed <= ONE_GBE_CEILING {
+                burst.clamp(WIRED_CEILING, ONE_GBE_CEILING)
+            } else {
+                burst
+            }
+        } else if client.pace_bps == 0 && wireless && needed <= ONE_GBE_CEILING {
+            burst.min(ONE_GBE_CEILING)
         } else {
             burst
         }

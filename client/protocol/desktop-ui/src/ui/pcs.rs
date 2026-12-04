@@ -592,12 +592,14 @@ impl Launcher {
                     tr("Can’t search this network for PCs")
                 };
                 ui.label(RichText::new(words).color(ON_SURFACE_VARIANT));
+                ui.label(RichText::new("·").color(OUTLINE));
                 if !view.hosts.discovering {
                     let again = link_button(ui, "Search again");
                     self.focus_item(&again, "pcs-search-again", false);
                     if again.clicked() {
                         commands.push(Command::SearchAgain);
                     }
+                    ui.label(RichText::new("·").color(OUTLINE));
                 }
                 let help = how_to_connect(ui, commands);
                 self.focus_item(&help, "how-to-connect", false);

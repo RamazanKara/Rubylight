@@ -120,7 +120,7 @@ final class StreamSettingsChrome {
             frame.setPaddingRelative(Math.max(0, left + side + inset - gutter),
                     rowTop + vertical + res.getDimensionPixelSize(R.dimen.glass_capsule) + res.getDimensionPixelSize(R.dimen.space_m),
                     right + side + inset, 0);
-            listFoot = bottom + vertical;
+            listFoot = bottom + vertical + (television ? res.getDimensionPixelSize(R.dimen.space_l) : 0);
         }
         applyListFoot(activity.listOf(R.id.stream_settings));
         applyListFoot(activity.listOf(R.id.settings_sections));
@@ -472,6 +472,10 @@ final class StreamSettingsChrome {
         int foot = settings.ui.listFoot > 0 ? settings.ui.contentFoot(contentPane && settings.twoPane, form) : 0;
         list.setPadding(0, 0, 0, foot > 0 ? foot : view.getResources().getDimensionPixelSize(R.dimen.grid_padding_bottom));
         list.setClipToPadding(false);
+        boolean tvRail = !contentPane && settings.twoPane && form == GlassForm.TELEVISION;
+        if (list instanceof GroupedListView) {
+            ((GroupedListView) list).setBottomFadeEnabled(tvRail);
+        }
     }
 
     // "Automatic (recommended)" reads as "Automatic" in a one-line summary

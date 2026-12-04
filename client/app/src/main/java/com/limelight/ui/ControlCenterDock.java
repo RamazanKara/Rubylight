@@ -195,8 +195,8 @@ public final class ControlCenterDock extends Dialog implements ControlCenterFram
         int headerBottom = low ? Math.round(2 * density) : television ? Math.round(4 * density) : spacing;
         header.header.setPaddingRelative(edge, headerTop, edge, headerBottom);
         tabs.setCompactChrome(low || television, edge, spacing);
-        int footerTop = low ? Math.round(4 * density) : television ? Math.round(6 * density) : spacing;
-        int footerBottom = low ? Math.round(6 * density) : television ? Math.round(12 * density) : edge;
+        int footerTop = low ? Math.round(4 * density) : television ? Math.round(4 * density) : spacing;
+        int footerBottom = low ? Math.round(6 * density) : television ? Math.round(8 * density) : edge;
         footer.setPadding(edge, footerTop, edge, footerBottom);
         if (sheet) ActionSheetRows.addGrabber(panel, context, spacing);
         panel.addView(column, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));

@@ -8,6 +8,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::all)]
+#![allow(linker_messages)]
 
 #[macro_use]
 mod log;

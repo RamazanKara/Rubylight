@@ -198,6 +198,17 @@ pub(in crate::ui) fn shown_art<'a>(view: &'a View<'_>, host: u64, app: u32) -> O
     }
 }
 
+/// [`shown_art`] gated on `has_cover`: when the PC reports no cover URL (`!has_cover`), an online
+/// PC immediately shows its fallback gradient tile instead of waiting on a placeholder.
+pub(in crate::ui) fn shown_cover_art<'a>(view: &'a View<'_>, host: u64, app: u32, has_cover: bool) -> Option<&'a Art> {
+    let pc = view.hosts.get(host)?;
+    match pc.art.get(&(app as i32)) {
+        Some(art) => Some(art),
+        None if has_cover && pc.reach == Reach::Online => Some(&Art::Loading),
+        None => None,
+    }
+}
+
 /// Whether a paired PC that is up and shares its library has not sent it yet.
 pub(in crate::ui) fn library_loading(view: &View<'_>) -> bool {
     view.hosts.list.iter().any(|h| {

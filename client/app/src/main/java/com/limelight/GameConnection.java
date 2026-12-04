@@ -70,6 +70,7 @@ final class GameConnection {
 
     static final long STOP_REPORT_MS = 10_000;
     static final long USB_DETACH_WAIT_MS = 500;
+    static final long BLE_CLOSE_WAIT_MS = 2000;
     @VisibleForTesting static final int MOVE_WATCH_READS = 50;
 
     final LaunchCurtainController launchCurtain;
@@ -297,7 +298,7 @@ final class GameConnection {
         if (game.streamGuests != null) { game.streamGuests.stop(); game.streamGuests = null; }
         com.limelight.binding.usb.UsbForwarding detaching = game.usbForwarding;
         if (detaching != null) { detaching.stop(); game.usbForwarding = null; }
-        releaseUsbDriverBinder();
+        com.limelight.binding.input.driver.SteamControllerBleManager stoppingBle = releaseUsbDriverBinder(true);
         com.limelight.binding.video.CrashAccounting.clearStreamActive(game.tombstonePrefs);
         if (game.connecting || game.connected) {
             game.connecting = game.connected = false;
@@ -311,6 +312,9 @@ final class GameConnection {
                 if (detaching != null && !detaching.awaitDetaches(USB_DETACH_WAIT_MS)) {
                     LimeLog.warning("USB: detaches still running when the stream stopped");
                 }
+                if (stoppingBle != null && !stoppingBle.awaitClose(BLE_CLOSE_WAIT_MS)) {
+                    LimeLog.warning("SteamControllerBle: restore writes still running when the stream stopped");
+                }
                 stoppingConn.stop();
             }, "Stop stream");
             game.connectionStopThread = stopping;
@@ -320,6 +324,8 @@ final class GameConnection {
                 String stuck = stuckStopReport(stopping);
                 if (stuck != null) LimeLog.severe(stuck);
             }, STOP_REPORT_MS);
+        } else if (stoppingBle != null && Looper.myLooper() != Looper.getMainLooper()) {
+            stoppingBle.awaitClose(BLE_CLOSE_WAIT_MS);
         }
     }
 
@@ -331,10 +337,18 @@ final class GameConnection {
     }
 
     void releaseUsbDriverBinder() {
+        releaseUsbDriverBinder(false);
+    }
+
+    private com.limelight.binding.input.driver.SteamControllerBleManager releaseUsbDriverBinder(boolean deferAwait) {
         game.usbDriverReleased = true;
-        if (game.steamControllerBleManager != null) {
-            game.steamControllerBleManager.stop();
+        com.limelight.binding.input.driver.SteamControllerBleManager bleManager = game.steamControllerBleManager;
+        if (bleManager != null) {
             game.steamControllerBleManager = null;
+            bleManager.stop();
+            if (!deferAwait && Looper.myLooper() != Looper.getMainLooper()) {
+                bleManager.awaitClose(BLE_CLOSE_WAIT_MS);
+            }
         }
         if (game.usbDriverBinder != null) {
             game.usbDriverBinder.setListener(null);
@@ -342,6 +356,7 @@ final class GameConnection {
             game.usbDriverBinder.stop();
             game.usbDriverBinder = null;
         }
+        return bleManager;
     }
 
     void streamMoved(String device) {

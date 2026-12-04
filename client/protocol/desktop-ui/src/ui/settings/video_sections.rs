@@ -459,12 +459,21 @@ pub(super) fn draw_video_sections(
             }
         }).response
     });
+    let windowed_vrr_fallback =
+        s.vrr && vrr_offered && s.window_mode == crate::config::WindowMode::Windowed;
     rows.when(vrr_offered);
+    if windowed_vrr_fallback {
+        rows.note(
+            tr("In Windowed mode, Variable refresh rate falls back to your V-Sync setting.").to_owned(),
+            *ON_SURFACE_VARIANT,
+        );
+    }
     setting_row(ui, s, rows, &["vrr"], "Variable refresh rate", "Syncs G-Sync, FreeSync, or adaptive displays to incoming frames (replaces Frame pacing).", |ui, s| {
         toggle(ui, &mut s.vrr)
     });
     rows.always();
     let vrr = s.vrr && vrr_offered;
+    let vrr_active = vrr && s.window_mode != crate::config::WindowMode::Windowed;
     rows.when(!vrr);
     // A main row beside Variable refresh rate, as on Android.
     rows.preview(Preview::FramePacing);
@@ -480,9 +489,9 @@ pub(super) fn draw_video_sections(
     // holds nothing with VRR or where the display says not when the last picture was shown
     // (`Streaming::held_times`), and says so there (client/AGENTS.md); the row is left out then
     // unless changed, and while V-Sync is off the even cadence is not in play.
-    let cadence_in_play = s.vsync || s.frame_pacing.forces_vsync() || vrr;
+    let cadence_in_play = s.vsync || s.frame_pacing.forces_vsync() || vrr_active;
     if cadence_in_play {
-        if vrr {
+        if vrr_active {
             unused_with(rows, tr("Variable refresh rate"));
         } else if !fractional_vsync_applies(&video_driver()) {
             rows.note(tr("Not used: this desktop doesn’t report when pictures are shown").to_owned(), *ON_SURFACE_VARIANT);

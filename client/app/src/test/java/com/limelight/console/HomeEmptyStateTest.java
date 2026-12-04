@@ -354,4 +354,54 @@ public class HomeEmptyStateTest {
         assertFalse("the bar stops", shows(home, R.id.console_loading));
         assertTrue("Home says what it knows, with its way to the PCs", shows(home, R.id.console_empty));
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    public void whileSettlingWithNoSavedPcsHomeShowsLoadingInsteadOfBlankCanvas() throws Exception {
+        Home home = open();
+        ExecutorService worker = ReflectionHelpers.getField(home, "worker");
+        // Let the initial cached/refresh load finish BEFORE the 1500ms settle timer expires.
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));
+        worker.submit(() -> { }).get(5, TimeUnit.SECONDS);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("loading stays visible while settling instead of flashing a blank screen", shows(home, R.id.console_loading));
+        assertFalse(shows(home, R.id.console_empty));
+        settle(home);
+        assertFalse(shows(home, R.id.console_loading));
+        assertTrue(shows(home, R.id.console_empty));
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    public void whenPairedHostsExistButModelIsEmptyAfterSettleHomeShowsEmptyStateWithOpenPcs() throws Exception {
+        Home home = open();
+        settle(home);
+        // Simulate show() receiving an empty model even when noHosts is false (e.g., offline/unreachable refresh failure or filtered host).
+        ReflectionHelpers.callInstanceMethod(home, "show",
+                ReflectionHelpers.ClassParameter.from(int.class, ReflectionHelpers.getField(home, "generation")),
+                ReflectionHelpers.ClassParameter.from(com.limelight.nativeapi.ConsoleSnapshot.class, com.limelight.nativeapi.ConsoleSnapshot.empty()),
+                ReflectionHelpers.ClassParameter.from(HomeModel.class, HomeModel.empty()),
+                ReflectionHelpers.ClassParameter.from(boolean.class, false),
+                ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(shows(home, R.id.console_loading));
+        assertTrue("console_empty must show when settled and model is empty even with !noHosts (R-1)", shows(home, R.id.console_empty));
+        View openPcs = home.findViewById(R.id.console_empty_hosts);
+        assertTrue("Open PCs action is visible and focusable", openPcs.getVisibility() == View.VISIBLE && openPcs.isFocusable());
+    }
+
+    @Test
+    public void footFadeReachesFullCanvasOpacityByFloatingPillTop() {
+        int canvas = 0xFF090A0D;
+        int[] colors = HomeChrome.footColors(canvas);
+        assertEquals(HomeChrome.FOOT_STOPS.length, colors.length);
+        // At or before 50% of the 148dp+ fade height (above the 74dp floating pill top), alpha must be 255.
+        int idx = -1;
+        for (int i = 0; i < HomeChrome.FOOT_STOPS.length; i++) {
+            if (HomeChrome.FOOT_STOPS[i] <= 0.50f) idx = i;
+        }
+        assertTrue("a fade stop exists at or before 0.50f", idx >= 0);
+        assertEquals("foot fade reaches full opacity before the floating pill top (R-2/R-3)",
+                255, android.graphics.Color.alpha(colors[idx]));
+    }
 }

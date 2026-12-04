@@ -45,6 +45,22 @@ pub const fn is_path_inactive_status(status: i32) -> bool {
     )
 }
 
+/// Whether an initial `IddCxMonitorQueryHardwareCursor*` result needs an explicit retry
+/// with a distinct `LastShapeId` because Windows reported the cursor visible without a
+/// shape payload before any shape has ever been published (`shape_seq == 0`).
+///
+/// Must NOT require `ShapeId == last_shape_id`: WDDM/IddCx can report `ShapeId == 0`
+/// with `fCursorShapeUpdated == FALSE` on the initial query after setup even when the
+/// driver passed `u32::MAX` as its sentinel (`#262`).
+#[must_use]
+pub const fn needs_initial_shape_refresh(
+    is_visible: bool,
+    shape_updated: bool,
+    shape_seq: u64,
+) -> bool {
+    is_visible && !shape_updated && shape_seq == 0
+}
+
 /// Snapshot of `(epoch, want_armed)` packed into one `u64` (bit 0 = `want_armed`, bits 1..=63
 /// = monotonic epoch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,5 +246,15 @@ mod tests {
         }
         assert!(!is_v3_unsupported(0));
         assert!(!is_path_inactive_status(0));
+    }
+
+    #[test]
+    fn initial_shape_refresh_triggers_for_any_shape_id_before_first_publish() {
+        // `#262`: initial query with visible cursor, no shape payload, and `shape_seq == 0`
+        // must retry regardless of whether `ShapeId` (`0`, etc.) matched `u32::MAX`.
+        assert!(needs_initial_shape_refresh(true, false, 0));
+        assert!(!needs_initial_shape_refresh(true, true, 0));
+        assert!(!needs_initial_shape_refresh(false, false, 0));
+        assert!(!needs_initial_shape_refresh(true, false, 1));
     }
 }

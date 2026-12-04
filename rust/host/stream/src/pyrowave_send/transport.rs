@@ -522,7 +522,7 @@ mod tests {
             session.stream_mode().period(),
         );
         // Frame 1 registers the keyframe, then the socket refuses it.
-        assert_eq!(pace(&session, &config, 40_000, 1, route), needed * 5 / 4);
+        assert_eq!(pace(&session, &config, 40_000, 1, route), 800_000_000);
         session.keyframe_abandoned(1);
         assert!(session.keyframe_loss_active());
         assert_eq!(

@@ -274,7 +274,7 @@ unsafe fn hdr_output(window: *mut SDL_Window, props: SDL_PropertiesID, renderer:
         let display_hdr = super::hdr::display_hdr_for(window);
         let hdr_asked = super::hdr::hdr_asked();
         let hdr_stream = HDR_STREAM.load(std::sync::atomic::Ordering::Relaxed);
-        // Gamescope kept at scRGB (`NIGHTJAR_GAMESCOPE_PQ=0`) plans as for no HDR stream.
+        // Gamescope defaults to scRGB (`NIGHTJAR_GAMESCOPE_PQ=1` opts into PQ) and plans as for no HDR stream.
         let scrgb_first = handheld::keeps_scrgb_first();
         // PQ that failed once this run is not tried again: its fallback serves HDR streams. Gamescope
         // offering HDR10 alone has no other, and tries it each time as before.

@@ -11,7 +11,7 @@
 //! gamepad driver's is under `gamepad`. The service reads `declined`; keep
 //! the two in step.
 use super::{
-    drivers::{display_step, driver_lock, gamepad_step},
+    drivers::{DriverStepOutcome, display_step_outcome, driver_lock, gamepad_step_outcome},
     probe, profile,
     side_by_side::{ensure_idle_positive, serverinfo},
 };
@@ -292,7 +292,7 @@ pub(crate) fn repair_drivers_in(
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
     let version = env!("CARGO_PKG_VERSION");
-    let mut record = read_record(std::fs::read(&path).ok().as_deref());
+    let record = read_record(std::fs::read(&path).ok().as_deref());
     // In the order of Driver::ALL, each once.
     let due: Vec<Driver> = Driver::ALL
         .into_iter()
@@ -332,22 +332,44 @@ pub(crate) fn repair_drivers_in(
         ));
         return Ok(DriverRepair::default());
     }
-    for driver in &due {
-        record = record_attempt(record, *driver, version, now);
-    }
-    write_record(&path, &record)?;
+    run_repair_steps(
+        &path,
+        &due,
+        record,
+        version,
+        now,
+        |driver, notes| match driver {
+            Driver::Display => display_step_outcome(install, progress, notes),
+            Driver::Gamepad => gamepad_step_outcome(install, progress, notes),
+        },
+    )
+}
+
+pub(super) fn run_repair_steps(
+    path: &Path,
+    due: &[Driver],
+    mut record: Value,
+    version: &str,
+    now: u64,
+    mut run_step: impl FnMut(Driver, &mut Vec<String>) -> DriverStepOutcome,
+) -> Result<DriverRepair> {
     let mut notes = Vec::new();
     let mut failed = Vec::new();
     let mut restart = false;
+    let mut recorded_any = false;
     // A repair never installs an optional USB/IP driver.
-    for driver in &due {
+    for driver in due {
         let before = notes.len();
-        let (needs_restart, own) = match driver {
-            Driver::Display => display_step(install, progress, &mut notes),
-            Driver::Gamepad => gamepad_step(install, progress, &mut notes),
-        };
-        restart |= needs_restart;
-        failed.extend_from_slice(step_notes(&notes, before, own));
+        let outcome = run_step(*driver, &mut notes);
+        if outcome.executed {
+            record = record_attempt(record, *driver, version, now);
+            recorded_any = true;
+        }
+        restart |= outcome.restart;
+        failed.extend_from_slice(step_notes(&notes, before, outcome.own_notes));
+    }
+    if recorded_any {
+        write_record(path, &record)?;
     }
     for note in &notes {
         line(format!("note: {note}"));
@@ -357,7 +379,7 @@ pub(crate) fn repair_drivers_in(
     }
     Ok(DriverRepair {
         restart,
-        repaired: due,
+        repaired: due.to_vec(),
     })
 }
 /// Another setup holds the driver lock. It restarts the service when done and

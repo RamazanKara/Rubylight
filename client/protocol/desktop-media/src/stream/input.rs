@@ -241,9 +241,15 @@ impl Streaming {
                     }
                     if self.facts.touch && self.captured && matches!(b.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID) { return; }
                     if !self.captured {
-                        // The first click only takes the pointer; the launch curtain's buttons
-                        // have it while the curtain is down.
                         if b.down && !self.curtain_down() {
+                            if self.facts.role == AppRole::RemoteMonitor {
+                                self.show_toast(tr(
+                                    "Remote Monitor is view-only. Use Desktop for mouse and keyboard.",
+                                ));
+                                return;
+                            }
+                            // The first click only takes the pointer; the launch curtain's buttons
+                            // have it while the curtain is down.
                             self.set_capture(window, true);
                             if self.absolute {
                                 self.absolute_position(b.x, b.y, window, renderer);

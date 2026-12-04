@@ -309,7 +309,8 @@ impl Launcher {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(POSTER_GAP, POSTER_GAP);
                             for (index, item) in starred.iter().enumerate() {
-                                let art = shown_art(view, item.host, item.app_id);
+                                let covered = has_cover(item.host, item.app_id);
+                                let art = shown_cover_art(view, item.host, item.app_id, covered);
                                 let response = poster(
                                     ui,
                                     Id::unique(("cover-in", item.host, item.app_id)),
@@ -318,7 +319,7 @@ impl Launcher {
                                     Badge::None,
                                     cover_w,
                                 );
-                                if has_cover(item.host, item.app_id) {
+                                if covered {
                                     request_cover(ui, view, item.host, item.app_id, &response, commands);
                                 }
                                 let key = favourite_key(item);
@@ -347,7 +348,7 @@ impl Launcher {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(POSTER_GAP, POSTER_GAP);
                             for item in &spill {
-                                let art = shown_art(view, item.host, item.app);
+                                let art = shown_cover_art(view, item.host, item.app, item.has_cover);
                                 let response = poster(
                                     ui,
                                     Id::unique(("cover-in", item.host, item.app)),
@@ -425,8 +426,8 @@ impl Launcher {
                             });
                             continue;
                         }
-                        // The hero stands above its own shelf; the count and All still hold it.
-                        let games: Vec<&console::Entry> = if whole {
+                        // The hero stands above its own shelf (unless Grid shows every game whole); the count and All still hold it.
+                        let games: Vec<&console::Entry> = if this.settings.home_layout == HomeLayout::Grid {
                             row.game_indices.iter().map(|&idx| &entries[idx]).collect()
                         } else {
                             row.game_indices

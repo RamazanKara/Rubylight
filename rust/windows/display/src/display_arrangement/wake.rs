@@ -14,6 +14,11 @@ pub(super) const WAKE_WATCH: std::time::Duration = std::time::Duration::from_sec
 /// How long a display that dropped gets to return. Measured: 3.1 to 6.0 s.
 pub(super) const WAKE_RETURN: std::time::Duration = std::time::Duration::from_secs(10);
 pub(super) const WAKE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long after the virtual display unplugs we watch for Windows recalling
+/// a CCD database entry that re-enables physical monitors that were off before
+/// the stream began.
+pub(super) const POST_UNPLUG_WATCH: std::time::Duration = std::time::Duration::from_millis(2500);
+pub(super) const POST_UNPLUG_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 /// What a display switched on after the stream did ([`watch_wake`]).
 #[derive(Debug, PartialEq)]
 pub(super) enum Wake {
@@ -75,7 +80,7 @@ pub(super) struct RunningWatch {
     stop: Arc<WatchStop>,
     /// Answers whether it was stopped before it finished.
     pub(super) thread: std::thread::JoinHandle<bool>,
-    left: LeftWatch,
+    left: Option<LeftWatch>,
 }
 pub(super) struct Watches {
     /// Launches preparing a display: no watch starts, as what it would write can land
@@ -100,7 +105,9 @@ impl Watches {
     fn stop_running_with(&mut self, signal: impl FnOnce(&WatchStop)) {
         if let Some(RunningWatch { stop, thread, left }) = self.running.take() {
             signal(&stop);
-            if thread.join().unwrap_or(true) {
+            if thread.join().unwrap_or(true)
+                && let Some(left) = left
+            {
                 self.left = Some(left);
             }
         }
@@ -150,6 +157,24 @@ impl WakeWatcher {
         job: impl FnOnce(&WatchStop) -> bool + Send + 'static,
         spawn: impl FnOnce(WatchThread) -> std::io::Result<std::thread::JoinHandle<bool>>,
     ) -> WatchStart {
+        self.start_opt(Some(left), job, spawn)
+    }
+    pub(super) fn start_post_unplug(
+        &self,
+        job: impl FnOnce(&WatchStop) -> bool + Send + 'static,
+    ) -> WatchStart {
+        self.start_opt(None, job, |thread| {
+            std::thread::Builder::new()
+                .name("wake-watch".into())
+                .spawn(thread)
+        })
+    }
+    fn start_opt(
+        &self,
+        left: Option<LeftWatch>,
+        job: impl FnOnce(&WatchStop) -> bool + Send + 'static,
+        spawn: impl FnOnce(WatchThread) -> std::io::Result<std::thread::JoinHandle<bool>>,
+    ) -> WatchStart {
         let mut watches = crate::lock_unpoisoned(&self.0);
         if watches.closed {
             return WatchStart::Refused;
@@ -157,7 +182,9 @@ impl WakeWatcher {
         if watches.held_off != 0 {
             // Here and not by the caller: `job` goes once this lock has, and its display
             // takes a while. The hold can end during that.
-            watches.left = Some(left);
+            if let Some(left) = left {
+                watches.left = Some(left);
+            }
             return WatchStart::Refused;
         }
         watches.stop_running();
@@ -687,6 +714,9 @@ pub(super) fn start_wake_watch(
                 crate::display_recovery::DpiBaseline::while_deferring_restore(|| drop(remains));
             } else {
                 drop(remains);
+                if !left && has_other_physical_displays(&before) {
+                    watch_post_unplug_strays_live(&before, stop);
+                }
             }
             // Issue #129: the stream's display is gone only now.
             crate::display::end_trace::settle_later(baseline);
@@ -700,6 +730,129 @@ pub(super) fn start_wake_watch(
         {
             tracing::warn!(error = %format!("{error:#}"), "display arrangement journal cleanup failed");
         }
+    }
+}
+/// Whether any non-Rubylight display outside `before`'s active layout is
+/// currently connected (a candidate for Windows to switch on after a virtual
+/// display unplugs).
+fn has_other_physical_displays(before: &Snapshot) -> bool {
+    let Ok(monitors) = Topology::query_all().map(|t| t.available_monitors()) else {
+        return false;
+    };
+    let others: Vec<String> = monitors
+        .into_iter()
+        .filter(|m| !m.is_rubylight())
+        .map(|m| m.device_id)
+        .collect();
+    !displays_it_could_switch_on(&before.nodes, &others).is_empty()
+}
+/// Poll after a virtual display unplugs and run `check_and_fix` while Windows
+/// settles its topology, stopping immediately when `sleep` signals cancellation
+/// (such as a new stream launch or host shutdown). Returns how many times
+/// `check_and_fix` reported fixing stray monitors.
+pub(super) fn watch_post_unplug_strays(
+    mut elapsed: impl FnMut() -> std::time::Duration,
+    mut sleep: impl FnMut() -> bool,
+    mut check_and_fix: impl FnMut() -> bool,
+) -> usize {
+    let mut fixes = 0;
+    loop {
+        if sleep() {
+            return fixes;
+        }
+        if check_and_fix() {
+            fixes += 1;
+        }
+        if elapsed() >= POST_UNPLUG_WATCH {
+            return fixes;
+        }
+    }
+}
+/// Switch off any physical monitors that were inactive in `before` and were
+/// re-enabled by Windows when the virtual display unplugged, and save the
+/// corrected physical-only layout so future disconnects stop recalling them.
+fn fix_post_unplug_strays(before: &Snapshot) -> Result<bool> {
+    let active: Vec<_> = Topology::query()?
+        .basic_monitors()
+        .into_iter()
+        .map(|m| m.device_id)
+        .collect();
+    let leased = crate::display::leased_displays();
+    let (off, _) = strays(&before.nodes, &active, &physical_displays()?, &leased);
+    if off.is_empty() {
+        return Ok(false);
+    }
+    tracing::info!(
+        displays = ?off,
+        "Windows switched on physical display(s) that were off before the stream after virtual display disconnect; restoring original layout"
+    );
+    let connected = connected()?;
+    if let Err(error) = present_layout(before, &connected).restore_excluding(&leased) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "post-disconnect layout restore failed; switching off stray displays directly"
+        );
+        switch_off_strays(&before.nodes, &leased, true)?;
+        return Ok(true);
+    }
+    if leased.is_empty()
+        && let Ok(now_active) = Topology::query().map(|t| {
+            t.basic_monitors()
+                .into_iter()
+                .map(|m| m.device_id)
+                .collect::<Vec<_>>()
+        })
+        && strays_off_saves(&before.nodes, &now_active, &connected)
+    {
+        let _ = Topology::save_current();
+    }
+    Ok(true)
+}
+fn watch_post_unplug_strays_live(before: &Snapshot, stop: &WatchStop) {
+    let started = std::time::Instant::now();
+    let mut warned = false;
+    watch_post_unplug_strays(
+        || started.elapsed(),
+        || stop.wait(POST_UNPLUG_POLL),
+        || match watch_step(stop, || fix_post_unplug_strays(before)) {
+            Some(Ok(fixed)) => fixed,
+            Some(Err(error)) => {
+                if !std::mem::replace(&mut warned, true) {
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "checking for stray physical displays after disconnect failed"
+                    );
+                }
+                false
+            }
+            None => false,
+        },
+    );
+}
+/// Watch briefly after a stream's virtual display has unplugged when the PC has
+/// other connected physical monitors that were disabled before streaming, so
+/// any Windows CCD database recall that lights them up is undone immediately.
+pub(super) fn start_post_unplug_watch(
+    before: Snapshot,
+    baseline: Option<crate::display::end_trace::Baseline>,
+) {
+    if !before.nodes.iter().any(|n| n.active) || !has_other_physical_displays(&before) {
+        crate::display::end_trace::settle_later(baseline);
+        return;
+    }
+    let baseline = Arc::new(Mutex::new(baseline));
+    let thread_baseline = Arc::clone(&baseline);
+    let started = WAKE_WATCHER.start_post_unplug(move |stop| {
+        crate::desktop::on_input_desktop(move || {
+            watch_post_unplug_strays_live(&before, stop);
+            let baseline = crate::lock_unpoisoned(&thread_baseline).take();
+            crate::display::end_trace::settle_later(baseline);
+            false
+        })
+    });
+    if started != WatchStart::Started {
+        let baseline = crate::lock_unpoisoned(&baseline).take();
+        crate::display::end_trace::settle_later(baseline);
     }
 }
 /// With no thread for its watch nothing comes back for a stream's journal entry, which

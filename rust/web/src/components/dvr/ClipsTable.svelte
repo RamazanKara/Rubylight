@@ -97,6 +97,7 @@
   .clip {
     min-width: 18ch;
     white-space: normal;
+    overflow-wrap: break-word;
   }
   .title {
     display: block;
@@ -129,6 +130,12 @@
     border-top: 1px solid var(--line);
     font-size: var(--text-xs);
   }
+  @media (min-width: 521px) and (max-width: 1100px) {
+    .clips-table :global(th),
+    .clips-table :global(td) {
+      padding-inline: var(--space-3);
+    }
+  }
   /* A phone stacks each row: the clip, then when and length, picture and size, then the actions. */
   @media (max-width: 520px) {
     .clips-table :global(table),
@@ -144,7 +151,7 @@
     }
     .clips-table tr {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr);
       gap: var(--space-3);
       padding: var(--space-3) var(--space-4);
       border-bottom: 1px solid var(--line);
@@ -154,10 +161,14 @@
     }
     .clips-table td {
       display: block;
+      min-width: 0;
       padding: 0;
       border: 0;
       text-align: start;
       white-space: normal;
+    }
+    .picture .sub {
+      white-space: nowrap;
     }
     .clips-table td[data-label]::before {
       content: attr(data-label);

@@ -20,10 +20,30 @@ pub const KEYS: [&str; 3] = ["Limit", "LimitDenominator", "SyncLimiter"];
 const EXECUTABLES: [&str; 2] = ["RTSS.exe", "RTSS64.exe"];
 const HOOK_DLLS: [&str; 2] = ["RTSSHooks64.dll", "RTSSHooks.dll"];
 const PIPE_PREFIX: &str = r"\\.\pipe\Butterpollo.Rtss.";
-/// For each RTSS call; a stalled RTSS must not hold up a stream.
+/// For fast RTSS SDK/pipe steps; a stalled RTSS must not hold up a stream.
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// Saving or reloading profiles crosses RTSS's UI message loop and can take >2 s
+/// right after a cold elevated RTSS launch (`2118 ms` observed in `SaveProfile`).
+const SAVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Starting the helper as SYSTEM in the user's session can take longer.
 const STARTUP: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+struct HelperTimeout(String);
+impl std::fmt::Display for HelperTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for HelperTimeout {}
+
+fn step_timeout(step: &str) -> Duration {
+    if matches!(step, "SaveProfile" | "UpdateProfiles" | "LoadProfile") {
+        SAVE_TIMEOUT
+    } else {
+        TIMEOUT
+    }
+}
 pub fn root(config: &butterpollo_config::config::Config) -> PathBuf {
     let configured = config.get("rtss_install_path", "");
     let path = PathBuf::from(if configured.is_empty() {
@@ -317,11 +337,13 @@ fn call(request: &Request) -> Result<Reply> {
             worker.exit_code()?.is_none(),
             "RTSS helper exited during {step}"
         );
-        ensure!(
-            Instant::now() < deadline,
-            "RTSS helper timed out after {} ms in {step}; RTSS may be unresponsive",
-            started.elapsed().as_millis()
-        );
+        if Instant::now() >= deadline {
+            return Err(HelperTimeout(format!(
+                "RTSS helper timed out after {} ms in {step}; RTSS may be unresponsive",
+                started.elapsed().as_millis()
+            ))
+            .into());
+        }
         std::thread::sleep(Duration::from_millis(2));
         Ok(())
     };
@@ -332,12 +354,12 @@ fn call(request: &Request) -> Result<Reply> {
     }
     pipe.send(request)?;
     step = "reading the request".into();
-    deadline = Instant::now() + TIMEOUT;
+    deadline = Instant::now() + step_timeout(&step);
     let response = loop {
         match pipe.receive::<Response>()? {
             Some(Response::Step { step: next }) => {
                 step = next;
-                deadline = Instant::now() + TIMEOUT;
+                deadline = Instant::now() + step_timeout(&step);
             }
             Some(response) => break response,
             None => check(deadline, &step)?,
@@ -665,6 +687,14 @@ pub fn query(root: &Path) -> Result<Reply> {
         reload: false,
     })
 }
+pub fn probe_ready(root: &Path) -> Result<Reply> {
+    call(&Request {
+        root: root.into(),
+        set: BTreeMap::new(),
+        disabled: None,
+        reload: true,
+    })
+}
 pub fn write_profile(root: &Path, values: &BTreeMap<String, Option<u32>>) -> Result<()> {
     trust::write_profile_checked(root, values, profile_trust_mode())
 }
@@ -677,14 +707,32 @@ pub fn apply(
     values: &BTreeMap<String, Option<u32>>,
     disabled: Option<bool>,
 ) -> Result<Reply> {
-    apply_with(root, values, disabled, profile_sdk(version(root)), call)
+    apply_with_retry_delay(
+        root,
+        values,
+        disabled,
+        profile_sdk(version(root)),
+        Duration::from_millis(150),
+        call,
+    )
 }
+#[cfg(test)]
 fn apply_with(
     root: &Path,
     values: &BTreeMap<String, Option<u32>>,
     disabled: Option<bool>,
     sdk: bool,
-    call: impl FnOnce(&Request) -> Result<Reply>,
+    call: impl FnMut(&Request) -> Result<Reply>,
+) -> Result<Reply> {
+    apply_with_retry_delay(root, values, disabled, sdk, Duration::ZERO, call)
+}
+fn apply_with_retry_delay(
+    root: &Path,
+    values: &BTreeMap<String, Option<u32>>,
+    disabled: Option<bool>,
+    sdk: bool,
+    retry_delay: Duration,
+    mut call: impl FnMut(&Request) -> Result<Reply>,
 ) -> Result<Reply> {
     ensure!(
         values.keys().all(|key| KEYS.contains(&key.as_str())),
@@ -702,12 +750,27 @@ fn apply_with(
     } else {
         BTreeMap::new()
     };
-    let reply = call(&Request {
+    let request = Request {
         root: root.into(),
         set: set.clone(),
         disabled,
         reload: true,
-    })?;
+    };
+    let reply = match call(&request) {
+        Ok(reply) => reply,
+        Err(error) if error.downcast_ref::<HelperTimeout>().is_some() => {
+            tracing::warn!(
+                root = %root.display(),
+                error = %format!("{error:#}"),
+                "RTSS helper timed out; retrying once"
+            );
+            if !retry_delay.is_zero() {
+                std::thread::sleep(retry_delay);
+            }
+            call(&request)?
+        }
+        Err(error) => return Err(error),
+    };
     // SaveProfile rewrote the file that restoration and crash recovery read.
     let saved = properties(&read(root)?)?;
     let saved_value = |key: &str| {
@@ -738,12 +801,23 @@ fn apply_with(
     Ok(reply)
 }
 pub fn wait_ready(root: &Path) -> Result<Reply> {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    wait_ready_with(STARTUP, Duration::from_millis(100), || probe_ready(root))
+}
+fn wait_ready_with(
+    timeout: Duration,
+    poll: Duration,
+    mut probe: impl FnMut() -> Result<Reply>,
+) -> Result<Reply> {
+    let deadline = Instant::now() + timeout;
     loop {
-        match query(root) {
+        match probe() {
             Ok(reply) => return Ok(reply),
             Err(e) if Instant::now() >= deadline => return Err(e),
-            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => {
+                if !poll.is_zero() {
+                    std::thread::sleep(poll);
+                }
+            }
         }
     }
 }

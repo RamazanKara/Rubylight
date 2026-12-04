@@ -212,6 +212,63 @@ public class AppGridAdapterTest {
         }
     }
 
+    /** German role chips on 1080p TV library cards (both normal 108 dp and compact 80 dp) fit without truncation (04_apps). */
+    @Test
+    @Config(qualifiers = "de-rDE-w960dp-h540dp-television-xhdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void germanRoleChipsFitWithoutEllipsisOnTvCards() {
+        assertRoleChipsFitWithoutEllipsisOnTvCards("de-rDE");
+    }
+
+    /** All 15 Tier-1 locales' role chips fit without ellipsis on real 1080p TV normal (108 dp) and small (80 dp) cards. */
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-television-xhdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void allLocaleRoleChipsFitWithoutEllipsisOnTvCards() {
+        String[] locales = {"en-rUS", "de-rDE", "es-rES", "fr-rFR", "it-rIT", "ja-rJP", "ko-rKR",
+                "pl-rPL", "pt-rBR", "ru-rRU", "tr-rTR", "uk-rUA", "vi-rVN", "zh-rCN", "zh-rTW"};
+        for (String locale : locales) {
+            assertRoleChipsFitWithoutEllipsisOnTvCards(locale);
+        }
+    }
+
+    private static void assertRoleChipsFitWithoutEllipsisOnTvCards(String localeTag) {
+        try (var controller = Robolectric.buildActivity(com.limelight.ui.UiNavigationTest.Screen.class).setup().visible()) {
+            android.app.Activity base = controller.get();
+            android.content.res.Configuration config = new android.content.res.Configuration(base.getResources().getConfiguration());
+            String[] parts = localeTag.split("-r");
+            java.util.Locale locale = parts.length == 2 ? new java.util.Locale(parts[0], parts[1]) : new java.util.Locale(parts[0]);
+            config.setLocale(locale);
+            android.content.Context localized = new android.view.ContextThemeWrapper(
+                    base.createConfigurationContext(config), base.getTheme());
+            float dp = localized.getResources().getDisplayMetrics().density;
+            // Real 1080p TV grid widths inside 48dp overscan & 18dp gaps: (864 - 6*18)/7 = 108dp, (864 - 8*18)/9 = 80dp.
+            int[][] cases = {{R.layout.app_grid_item, 108, 12}, {R.layout.app_grid_item_small, 80, 10}};
+            int[] roles = {R.string.role_view_only, R.string.role_input_only};
+            for (int[] c : cases) {
+                int iconPx = Math.round(c[2] * dp);
+                for (int roleRes : roles) {
+                    android.view.View root = android.view.LayoutInflater.from(localized).inflate(c[0], null);
+                    android.widget.TextView role = root.findViewById(R.id.grid_role);
+                    role.setText(roleRes);
+                    android.graphics.drawable.Drawable icon = androidx.core.content.ContextCompat.getDrawable(
+                            localized, roleRes == R.string.role_view_only ? R.drawable.ic_remote_monitor : R.drawable.ic_input_only);
+                    icon.setBounds(0, 0, iconPx, iconPx);
+                    role.setCompoundDrawablesRelative(icon, null, null, null);
+                    role.setVisibility(android.view.View.VISIBLE);
+                    android.view.View frame = root.findViewById(R.id.console_cover_frame);
+                    frame.getLayoutParams().height = Math.round(c[1] * dp * 3f / 2);
+                    root.measure(android.view.View.MeasureSpec.makeMeasureSpec(Math.round(c[1] * dp), android.view.View.MeasureSpec.EXACTLY),
+                            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED));
+                    root.layout(0, 0, root.getMeasuredWidth(), root.getMeasuredHeight());
+                    assertNotNull(role.getLayout());
+                    assertEquals(localeTag + " \"" + localized.getString(roleRes) + "\" truncated on " + c[1] + "dp card",
+                            0, role.getLayout().getEllipsisCount(0));
+                }
+            }
+        }
+    }
+
     /** The grid keeps focus and moves a selection: the card with the selection lifts and rings, and only while the grid has focus. */
     @Test
     @Config(qualifiers = "w960dp-h540dp-television-xhdpi")

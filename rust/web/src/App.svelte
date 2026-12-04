@@ -582,6 +582,7 @@
   /* The page column: the command bar, then the page. */
   .stage {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
     align-content: start;
     min-width: 0;

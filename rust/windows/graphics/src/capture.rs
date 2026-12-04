@@ -129,7 +129,7 @@ fn switches_in_place(
     push: bool,
 ) -> bool {
     let same_display = !current.is_empty() && current.eq_ignore_ascii_case(next);
-    let opens_with_wgc = window || !(push || matches!(kind, "ddx" | "dxgi" | "amd"));
+    let opens_with_wgc = window || !(push || matches!(kind, "ddx" | "dxgi" | "dda" | "amd"));
     same_display && opens_with_wgc && !helper
 }
 
@@ -140,7 +140,7 @@ fn open_stream_capture<T>(
 ) -> Result<T> {
     match open(kind) {
         Ok(capture) => {
-            if matches!(kind, "wgc" | "ddx" | "dxgi" | "amd") {
+            if matches!(kind, "wgc" | "ddx" | "dxgi" | "dda" | "amd") {
                 warnings.clear("capture_backend");
             }
             Ok(capture)
@@ -195,12 +195,20 @@ impl Capture {
         }
         Ok(())
     }
-    /// Toggle OS cursor compositing on live in-process WGC captures.
+    /// Toggle OS cursor compositing on live WGC captures (in-process or user-session helper).
     pub fn set_cursor_capture(&mut self, enabled: bool) -> Result<()> {
-        if let Self::Wgc(w) = self {
-            w.set_cursor_capture(enabled)?;
+        match self {
+            Self::Wgc(w) => w.set_cursor_capture(enabled)?,
+            Self::WgcWorker(worker) => worker.set_cursor_capture(enabled)?,
+            _ => {}
         }
         Ok(())
+    }
+    /// Arm or disarm opt-in hardware cursor separation on live `idd-push` captures (`#262` / `#216`).
+    pub fn set_hardware_cursor(&mut self, enabled: bool) {
+        if let Self::IddPush(session) = self {
+            session.set_hardware_cursor(enabled);
+        }
     }
     /// AMD Direct Capture's last present (index and flip time) and the
     /// presents it skipped; `None` for other captures.
@@ -234,28 +242,32 @@ impl Capture {
             _ => None,
         }
     }
-    /// Set when the capture helper or display driver announces a frame. It
-    /// interrupts both short active polls and the longer static-source wait.
+    /// Set when local WGC, the capture helper, or the display driver announces
+    /// a frame. It interrupts both short active polls and the longer static-source wait.
     pub fn frame_signal(&self) -> Option<&crate::timing::Signal> {
         match self {
+            Self::Wgc(wgc) => wgc.frame_signal(),
             Self::WgcWorker(worker) => Some(worker.frame_signal()),
             Self::IddPush(session) => Some(session.frame_signal()),
             _ => None,
         }
     }
     /// Avoid empty polls on a static source, but never sleep past a pending GPU
-    /// handoff: a frame announcement can precede keyed-mutex readiness.
+    /// handoff: a frame announcement can precede keyed-mutex readiness, and local
+    /// WGC keeps short active polls while active or holding a frame because pure
+    /// event waits measured slower detection under GPU load.
     pub fn wait_interval(&self, idle: Duration, poll: Duration) -> Duration {
         let pending = match self {
+            Self::Wgc(wgc) if wgc.frame_signal().is_some() => wgc.held.is_some(),
             Self::WgcWorker(worker) => worker.pending_frame(),
             Self::IddPush(session) => session.pending_frame(),
             _ => return poll,
         };
         notification_wait_interval(idle, pending, poll)
     }
-    /// Opt in to local WGC notifications for capture probes. Normal local WGC
-    /// keeps polling; the helper uses notifications with short active polls
-    /// because pure event waits measured slower detection under GPU load.
+    /// Opt in to local WGC notifications for capture probes (idempotent when
+    /// already enabled). Local WGC uses hybrid notifications with short active
+    /// polls because pure event waits measured slower detection under GPU load.
     pub fn enable_frame_notifications(&mut self) -> Result<()> {
         match self {
             Self::Wgc(wgc) => wgc.enable_notifications(),
@@ -430,7 +442,7 @@ impl Capture {
         // WGC captures a display on any GPU, so it opens on the encoding one;
         // Desktop Duplication needs the GPU that drives the display and is
         // refused when that is neither AMD nor NVIDIA.
-        let (adapter_name, pnp_id) = if matches!(kind, "ddx" | "dxgi") {
+        let (adapter_name, pnp_id) = if matches!(kind, "ddx" | "dxgi" | "dda") {
             (
                 config.get("adapter_name", "").to_string(),
                 config.get("adapter_pnp_id", "").to_string(),
@@ -512,7 +524,7 @@ impl Capture {
         };
         match kind {
             "wgc" => Ok(Self::Wgc(Box::new(wgc(gpu)?))),
-            "ddx" | "dxgi" => Ok(Self::Dxgi(Box::new(duplication(gpu)?))),
+            "ddx" | "dxgi" | "dda" => Ok(Self::Dxgi(Box::new(duplication(gpu)?))),
             _ => open_stream_capture("wgc", &warnings, |backend| {
                 if backend == "wgc" {
                     wgc(gpu.clone()).map(|capture| Self::Wgc(Box::new(capture)))

@@ -26,6 +26,7 @@ use windows::Win32::System::Threading::{INFINITE, SetEvent, WaitForMultipleObjec
 
 use crate::cursor_arm::{
     ArmControl, ArmSnapshot, CommitDecision, is_path_inactive_status, is_v3_unsupported,
+    needs_initial_shape_refresh,
 };
 use crate::monitor::Monitor;
 use crate::worker::{OwnedHandle, OwnedView};
@@ -242,10 +243,7 @@ impl Drop for HardwareCursor {
 /// so DWM draws the OS cursor directly into the swap chain again. Never call with any monitor
 /// mutex held or during `EvtDeviceD0Exit`.
 pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
-    monitor
-        .stats
-        .hardware_cursor_active
-        .store(false, Ordering::Release);
+    monitor.note_cursor_ddi_disarmed();
     let Some(_ddi) = monitor.ddi() else {
         return;
     };
@@ -261,10 +259,10 @@ pub fn disarm_ddi(monitor: &Monitor, iddcx_event: &OwnedHandle) {
             Size: core::mem::size_of::<iddcx::IDDCX_CURSOR_CAPS>() as u32,
             ColorXorCursorSupport: iddcx::IDDCX_XOR_CURSOR_SUPPORT::IDDCX_XOR_CURSOR_SUPPORT_NONE,
             AlphaCursorSupport: 0,
-            // Non-zero bounds satisfy any strict WDDM/IddCx parameter check while zero
-            // supported formats force all cursors onto software composition.
-            MaxX: 1,
-            MaxY: 1,
+            // Zero bounds and zero supported formats disarm hardware cursor separation cleanly
+            // so IddCx does not retain a 1bpp monochrome cursor on software fallback.
+            MaxX: 0,
+            MaxY: 0,
         },
         hNewCursorDataAvailable: iddcx_event.as_raw().0,
     };
@@ -397,13 +395,10 @@ fn query_and_publish(
     };
     let mut res = query_ddi(object, state.last_shape_id, scratch, &mut state.use_v3)?;
     let header = handles.header();
-    // If the cursor is visible on our first query and its ShapeId happened to match our
-    // sentinel, force one refresh with a distinct LastShapeId so the pixel buffer is filled.
-    if res.is_visible
-        && !res.shape_updated
-        && header.shape_seq() == 0
-        && res.shape_info.ShapeId == state.last_shape_id
-    {
+    // If the cursor is visible on our first query and IddCx returned no shape payload yet,
+    // force one refresh with a distinct `LastShapeId` (`ShapeId + 1`) regardless of whether
+    // `ShapeId` (e.g. `0`) matched `u32::MAX` (`#262`).
+    if needs_initial_shape_refresh(res.is_visible, res.shape_updated, header.shape_seq()) {
         let forced_id = res.shape_info.ShapeId.wrapping_add(1);
         res = query_ddi(object, forced_id, scratch, &mut state.use_v3)?;
     }
@@ -546,6 +541,7 @@ fn sync_arm(
             handles.signal();
             return;
         }
+        monitor.note_cursor_ddi_armed(handles.generation);
 
         // Force an immediate read of the current cursor state before publishing Active.
         state.last_shape_id = u32::MAX;

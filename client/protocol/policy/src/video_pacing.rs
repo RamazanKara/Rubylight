@@ -109,6 +109,27 @@ pub fn next_frame_time_ns_milli_hz(due_ns: i64, vsync_ns: i64, fps_mhz: i32) -> 
             .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
     )
 }
+/// Advances `due_ns` after releasing at `vsync_ns` on a display whose refresh period is
+/// `vsync_iv_ns`. When `vsync_ns` is already past an earlier vsync where `due_ns` was due (e.g.
+/// a 1-refresh-late release at 60 fps on 120 Hz), snaps forward from `vsync_ns` (`vsync_ns + iv`)
+/// instead of advancing `due_ns + iv`, preventing a `25.0 ms -> 8.3 ms` double-stutter pair.
+pub fn next_frame_time_ns_for_vsync(
+    due_ns: i64,
+    vsync_ns: i64,
+    vsync_iv_ns: i64,
+    fps_mhz: i32,
+) -> Option<i64> {
+    let iv = frame_interval_ns(fps_mhz)?;
+    if due_ns == 0 {
+        return Some(vsync_ns.saturating_add(iv));
+    }
+    if vsync_iv_ns > 0
+        && i128::from(vsync_ns) - i128::from(due_ns) >= (i128::from(vsync_iv_ns) * 3) / 4
+    {
+        return Some(vsync_ns.saturating_add(iv));
+    }
+    next_frame_time_ns_milli_hz(due_ns, vsync_ns, fps_mhz)
+}
 pub fn limit_refresh_hz(ask: f32, start: f32, fps: i32, sav: bool, hot: bool, peak: f32) -> f32 {
     let rest = java_round_f32(start) == fps
         && refreshes_per_frame(f64::from(ask), f64::from(start), false, true) > 1;
@@ -639,6 +660,52 @@ mod tests {
             Some(1_260_000_000)
         );
         assert_eq!(n(1_016_666_666, 1_010_000_000, 60_000), Some(1_033_333_332));
+        // 60 fps on 120 Hz: a 1-refresh-late release (with or without callback jitter) must snap
+        // forward from vsync_ns by a full 16.67 ms stream period instead of due_ns + 16.67 ms
+        // (which would fire 8.33 ms later and create a 25.0 -> 8.3 ms double-judder pair).
+        let iv_120 = 8_333_333_i64;
+        let due_60 = 1_000_000_000_i64;
+        let late_vsync = due_60 + iv_120;
+        let next_late = next_frame_time_ns_for_vsync(due_60, late_vsync, iv_120, 60_000).unwrap();
+        assert_eq!(next_late, late_vsync + 16_666_666);
+        assert!(!is_frame_due(next_late, late_vsync + iv_120, iv_120));
+        assert!(is_frame_due(next_late, late_vsync + 2 * iv_120, iv_120));
+        let jittered_late = late_vsync - 5_000;
+        assert_eq!(
+            next_frame_time_ns_for_vsync(due_60, jittered_late, iv_120, 60_000),
+            Some(jittered_late + 16_666_666)
+        );
+        // 60 fps on 144 Hz: 1-refresh-late (6.94 ms) also snaps cleanly.
+        let iv_144 = 6_944_444_i64;
+        assert_eq!(
+            next_frame_time_ns_for_vsync(due_60, due_60 + iv_144, iv_144, 60_000),
+            Some(due_60 + iv_144 + 16_666_666)
+        );
+        // 60 fps on 90 Hz normal 3:2 pulldown keeps due_ns + iv (600 frames in 900 ticks).
+        let iv_90 = 11_111_111_i64;
+        let mut due_90 = 0_i64;
+        let mut rendered_90 = 0;
+        for tick in 0..900_i64 {
+            let v = 1_000_000_000 + (tick * 1_000_000_000 + 45) / 90;
+            if is_frame_due(due_90, v, iv_90) {
+                rendered_90 += 1;
+                due_90 = next_frame_time_ns_for_vsync(due_90, v, iv_90, 60_000).unwrap();
+            }
+        }
+        assert_eq!(rendered_90, 600);
+        // 59.94 fps on 60 Hz with +-5 us jitter keeps exact rate over 10 minutes.
+        let iv_60 = 16_666_667_i64;
+        let mut due_frac = 0_i64;
+        let mut rendered_frac = 0;
+        for tick in 0..(60 * 600_i64) {
+            let jitter = if tick % 2 == 0 { 5_000 } else { -5_000 };
+            let v = 1_000_000_000 + (tick * 1_000_000_000 + 30) / 60 + jitter;
+            if is_frame_due(due_frac, v, iv_60) {
+                rendered_frac += 1;
+                due_frac = next_frame_time_ns_for_vsync(due_frac, v, iv_60, 59_940).unwrap();
+            }
+        }
+        assert_eq!(rendered_frac, 59_940 * 600 / 1000);
         assert_eq!(negotiated_frame_rate_milli_hz(59_940, 60), 59_940);
         assert_eq!(negotiated_frame_rate_milli_hz(59_940, 59), 59_000);
         assert_eq!(limited_frame_rate(60, 60.0), 59);

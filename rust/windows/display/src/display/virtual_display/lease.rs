@@ -147,8 +147,10 @@ pub(super) fn lease<D: SharedDisplay>(
 }
 /// The monitor of a leased display, switched back on first (a paused shared
 /// display can be off), then raised to `needed`, the refresh a joining stream
-/// asks for above the display's ([`display_lease`]). A raise Windows refuses
-/// fails with why; the display keeps its mode for the streams on it.
+/// asks for above the display's ([`display_lease`]). If Windows refuses the
+/// requested rate (common when a VRR client asks for 1000 Hz), [`raise`] tries
+/// the fastest listed refresh above the current mode and otherwise keeps the
+/// shared display's existing mode so the stream can still start cleanly.
 pub(in crate::display) fn joined_monitor(
     display: &mut impl SharedDisplay,
     needed: Option<u32>,
@@ -156,18 +158,23 @@ pub(in crate::display) fn joined_monitor(
     let monitor = display.switch_on()?;
     if let Some(rate) = needed {
         let (_, before) = display.modes();
-        if raise(display, rate).is_none() {
-            bail!(
-                "shared virtual display already uses a different mode: it runs at {:.3} Hz, and Windows refused the {:.3} Hz this stream asks for",
-                f64::from(before.2) / 1000.,
-                f64::from(rate) / 1000.
-            );
+        match raise(display, rate) {
+            Some(actual) => {
+                tracing::info!(
+                    from = %format_timing(before),
+                    requested_millihz = rate,
+                    to_millihz = actual,
+                    "a joining stream raised the shared virtual display's refresh"
+                );
+            }
+            None => {
+                tracing::warn!(
+                    from = %format_timing(before),
+                    requested_millihz = rate,
+                    "Windows refused raising the shared virtual display's refresh; streaming at its current mode"
+                );
+            }
         }
-        tracing::info!(
-            from = %format_timing(before),
-            to_millihz = rate,
-            "a joining stream raised the shared virtual display's refresh"
-        );
     }
     Ok(monitor)
 }
@@ -180,19 +187,33 @@ pub(in crate::display) fn raise_lease(
 ) -> Option<u32> {
     raise(&mut *crate::lock_unpoisoned(display), rate)
 }
-/// Raise the refresh in place to at least `rate`: the refresh (millihertz)
-/// the display has now, or None when Windows refused it. A refusal puts the
-/// previous mode back, since Windows can refuse the rate yet leave another
-/// rate or size behind for the streams already on it. A rate Windows does not
-/// list yet is not set: it would refuse it as a bad mode.
+/// Raise the refresh in place toward `rate`: the refresh (millihertz)
+/// the display has now, or None when Windows refused every rate above the
+/// current mode. When the exact rate is unlisted or refused (for example a VRR
+/// stream asking for 1000 Hz on a resolution where Windows caps lower), tries
+/// the fastest listed refreshes above `previous` before putting `previous` back.
 fn raise(display: &mut impl SharedDisplay, rate: u32) -> Option<u32> {
     let (_, previous) = display.modes();
     if rate <= previous.2 {
         return Some(previous.2);
     }
     display.set_mode((previous.0, previous.1, rate));
-    if offer_listed(display, None) && display.apply("stream request") {
+    let (listed, listed_hz) = offer_listed(display, None);
+    if listed && display.apply("stream request") {
         return Some(rate);
+    }
+    let mut fallbacks: Vec<u32> = listed_hz
+        .into_iter()
+        .filter_map(|hz| hz.checked_mul(1000))
+        .filter(|&mhz| mhz > previous.2 && mhz < rate)
+        .collect();
+    fallbacks.sort_unstable_by(|a, b| b.cmp(a));
+    fallbacks.dedup();
+    for candidate in fallbacks {
+        display.set_mode((previous.0, previous.1, candidate));
+        if display.apply("stream request") {
+            return Some(candidate);
+        }
     }
     display.set_mode(previous);
     display.apply("stream raise refused");
@@ -228,7 +249,7 @@ pub(super) fn reshape(display: &mut impl SharedDisplay, width: u32, height: u32)
 /// before ([`SharedDisplay::offered`]), is not waited for: Windows' list does
 /// not change then, and a turn back to a size Windows filters that refresh at
 /// would stall every time. False, with why, when Windows does not list it.
-fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> bool {
+fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> (bool, Vec<u32>) {
     let (_, mode) = display.modes();
     let repeated = display.offered().contains(&mode);
     let accepted = display.offer_mode();
@@ -237,17 +258,21 @@ fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> 
     }
     let display = &*display;
     let turn = turn_from.is_some();
+    let last_rates = std::cell::RefCell::new(Vec::new());
     let listed = || {
         let rates = display.listed_rates();
-        lists_rate(&rates, mode.2)
-            || turn_from.is_some_and(|before| !rates.is_empty() && rates != before)
+        let matched = lists_rate(&rates, mode.2)
+            || turn_from.is_some_and(|before| !rates.is_empty() && rates != before);
+        *last_rates.borrow_mut() = rates;
+        matched
     };
     if !accepted || repeated {
-        return listed();
+        let ok = listed();
+        return (ok, last_rates.into_inner());
     }
     let started = Instant::now();
     match wait_listed(listed, MODE_LIST_WAIT) {
-        Some(1) => true,
+        Some(1) => (true, last_rates.into_inner()),
         Some(polls) => {
             tracing::info!(
                 mode = %format_timing(mode),
@@ -256,10 +281,10 @@ fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> 
                 waited_ms = started.elapsed().as_millis() as u64,
                 "Windows listed the mode the display driver offers"
             );
-            true
+            (true, last_rates.into_inner())
         }
         None => {
-            let listed_hz = display.listed_rates();
+            let listed_hz = last_rates.into_inner();
             let message = if turn {
                 "Windows does not list the mode the display driver was asked to offer; the turn takes a refresh Windows lists at that size"
             } else {
@@ -272,7 +297,7 @@ fn offer_listed(display: &mut impl SharedDisplay, turn_from: Option<&[u32]>) -> 
                 ?listed_hz,
                 "{message}"
             );
-            false
+            (false, listed_hz)
         }
     }
 }

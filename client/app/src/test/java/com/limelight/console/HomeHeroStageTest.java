@@ -453,18 +453,20 @@ public class HomeHeroStageTest {
             assertTrue("the hero names the card", title.getText().length() > 0);
             assertFalse("the TV's hero is written in the light label colours: its art is the night's", stage.isDay());
 
-            // The row's first cover rests on the page margin: its lift grows away from it, so the focus ring stays on the
-            // margin instead of standing closer to the screen's edge than the page's own content.
+            // The row's first cover lifts symmetrically about its middle (#267) so its focus ring clears both its
+            // neighbor and the screen's overscan edge.
             View first = cards.getChildAt(0);
-            int[] lifted = new int[2];
-            first.getLocationInWindow(lifted);
-            int[] shelfAt = new int[2];
-            cards.getLocationInWindow(shelfAt);
-            int rest = shelfAt[0] + first.getLeft();
-            assertTrue("the lifted cover has not moved toward the screen's edge: " + lifted[0] + " from " + rest, lifted[0] >= rest);
-            if (first.getScaleX() > 1f) {
-                assertTrue("it grows from beyond its cover's start edge: " + first.getPivotX(),
-                        first.getPivotX() < first.findViewById(R.id.console_cover_frame).getLeft());
+            View second = cards.getChildAt(1);
+            assertEquals("card lifts from middle (#267)", first.getWidth() / 2f, first.getPivotX(), 0.5f);
+            if (first.getScaleX() > 1f && second != null) {
+                View frame0 = first.findViewById(R.id.console_cover_frame);
+                View frame1 = second.findViewById(R.id.console_cover_frame);
+                float outset = home.getResources().getDimension(R.dimen.glass_ring_gap)
+                        + home.getResources().getDimension(R.dimen.glass_ring_width);
+                float ringRight = first.getLeft() + first.getPivotX()
+                        + (frame0.getRight() + outset - first.getPivotX()) * first.getScaleX();
+                assertTrue("focused cover ring (" + ringRight + ") clears card 1 (" + (second.getLeft() + frame1.getLeft()) + ")",
+                        ringRight < second.getLeft() + frame1.getLeft());
             }
 
             assertTheStageHasTheArtOf(home, title.getText().toString());

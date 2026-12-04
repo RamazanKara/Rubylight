@@ -30,7 +30,9 @@ public class TrackpadPointerTest {
     private static final class StubConnection extends NvConnection {
         int positionSends;
         int relativeSends;
+        int absMoveSends;
         int lastDeltaX, lastDeltaY;
+        int lastAbsDeltaX, lastAbsDeltaY, lastAbsRefW, lastAbsRefH;
 
         StubConnection() {
             super(null, new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
@@ -43,6 +45,13 @@ public class TrackpadPointerTest {
             relativeSends++;
             lastDeltaX = dx;
             lastDeltaY = dy;
+        }
+        @Override public void sendMouseMoveAsMousePosition(short dx, short dy, short rw, short rh) {
+            absMoveSends++;
+            lastAbsDeltaX = dx;
+            lastAbsDeltaY = dy;
+            lastAbsRefW = rw;
+            lastAbsRefH = rh;
         }
     }
 
@@ -179,5 +188,34 @@ public class TrackpadPointerTest {
         ShadowSystemClock.advanceBy(Duration.ofMillis(160));
         pointer.syncHostPosition(true, 0, 0);
         assertEquals(0f, pointer.cursorX(), 1e-3f);
+    }
+
+    @Test
+    public void absoluteMouseModeUsesDeltaHelperWhenSizedAndFallsBackToRelativeWhenUninitialized() {
+        Context context = RuntimeEnvironment.getApplication();
+        StubConnection conn = new StubConnection();
+        View streamView = new View(context);
+        streamView.layout(0, 0, 1920, 1080);
+        LocalCursorView cursorView = new LocalCursorView(context);
+        TrackpadPointer pointer = new TrackpadPointer(conn, streamView, cursorView, true, null, null);
+
+        // Before setReferenceSize (1x1 default), sending deltas to sendMouseMoveAsMousePosition would clamp to (0,0).
+        pointer.moveBy(25, -15);
+        assertEquals(0, conn.absMoveSends);
+        assertEquals(1, conn.relativeSends);
+        assertEquals(25, conn.lastDeltaX);
+        assertEquals(-15, conn.lastDeltaY);
+
+        // Once sized to stream dimensions, TouchMode.TRACKPAD + absoluteMouseMode forwards deltas cleanly.
+        pointer.setReferenceSize(1920, 1080);
+        pointer.setLocalCursor(false);
+        pointer.moveBy(25, -15);
+        assertEquals(1, conn.absMoveSends);
+        assertEquals(25, conn.lastAbsDeltaX);
+        assertEquals(-15, conn.lastAbsDeltaY);
+        assertEquals(1920, conn.lastAbsRefW);
+        assertEquals(1080, conn.lastAbsRefH);
+        assertFalse(pointer.isLocalCursor());
+        assertEquals(View.GONE, cursorView.getVisibility());
     }
 }

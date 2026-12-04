@@ -74,7 +74,8 @@ impl Launcher {
             }
             Dialog::GameMenu { host, game } => {
                 let (id, game) = (*host, *game);
-                match view.hosts.get(id).and_then(|host| game_menu(host, game, &self.favourites, &self.hidden_games).map(|menu| (host, menu))) {
+                let show_library = self.screen != Screen::AllGames;
+                match view.hosts.get(id).and_then(|host| game_menu(host, game, &self.favourites, &self.hidden_games, show_library).map(|menu| (host, menu))) {
                     Some((host, (title, mut actions))) => {
                         actions.extend(open_on_start_action(host, game, &self.favourites, self.open_game.as_ref()));
                         let rows: Vec<MenuRow> = actions

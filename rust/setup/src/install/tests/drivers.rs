@@ -500,7 +500,7 @@ fn driver_repair_rejects_reparse_points_under_install_and_drivers() -> Result<()
     let repair_fn = source.split("fn repair_drivers_in(").nth(1).unwrap();
     let prepare_install = repair_fn.find("super::prepare_install(install)").unwrap();
     let verify_tree = repair_fn.find("verify_drivers_tree(install)").unwrap();
-    let display_call = repair_fn.find("display_step(install").unwrap();
+    let display_call = repair_fn.find("display_step_outcome(install").unwrap();
     assert!(prepare_install < display_call);
     assert!(verify_tree < display_call);
     Ok(())
@@ -608,4 +608,64 @@ fn vdisplay_and_vgamepad_driver_contracts_stay_enforced() {
         assert!(body.contains("control_lock.lock()"), "{fn_name}");
         assert!(!body.contains("lifetime_gate.write()"), "{fn_name}");
     }
+}
+
+#[test]
+fn repair_record_is_written_only_for_executed_driver_steps() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let record_path = temp.path().join(REPAIR_RECORD);
+    let now = 1_700_000_000;
+    let version = "1.0.0";
+
+    // Task creation / launch failure (`executed: false`) must NOT write `driver-repair.json`,
+    // otherwise the 24-hour service self-repair cooldown locks out retries (`G0-P1-CODE28-DRIVERS`).
+    let err = run_repair_steps(
+        &record_path,
+        &[Driver::Gamepad],
+        serde_json::Value::default(),
+        version,
+        now,
+        |_, notes| {
+            notes.push("The virtual gamepad driver could not be set up: creating the setup task failed (1)".into());
+            DriverStepOutcome {
+                restart: false,
+                own_notes: 1,
+                executed: false,
+            }
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("creating the setup task failed"));
+    assert!(
+        !record_path.exists(),
+        "failed task creation must not write driver-repair.json"
+    );
+
+    // Once `run_as_system` actually executes the script (`executed: true`), `driver-repair.json`
+    // is written after execution so service polling keeps its 24h cooldown per version.
+    let repair = run_repair_steps(
+        &record_path,
+        &[Driver::Gamepad],
+        serde_json::Value::default(),
+        version,
+        now,
+        |_, _| DriverStepOutcome {
+            restart: false,
+            own_notes: 0,
+            executed: true,
+        },
+    )?;
+    assert_eq!(repair.repaired, vec![Driver::Gamepad]);
+    let saved = read_record(std::fs::read(&record_path).ok().as_deref());
+    assert_eq!(
+        repair_skipped(
+            &saved,
+            Driver::Gamepad,
+            version,
+            now + 60,
+            RepairRun::Service
+        ),
+        Some("this version already tried today")
+    );
+    Ok(())
 }

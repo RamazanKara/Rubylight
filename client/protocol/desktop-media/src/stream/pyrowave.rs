@@ -6,6 +6,11 @@ use rubylight_protocol::pyrowave::Records;
 
 use crate::media::Picture;
 
+/// How long the decoder thread waits for the GPU to finish a frame before the stream ends.
+// Unix (Linux and macOS): used by the Unix PyroWave SDK backend (`pyrowave_sdk/unix.rs`).
+#[cfg(unix)]
+pub(crate) const GPU_DECODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 mod cpu;
 mod gpu;
 mod pack;

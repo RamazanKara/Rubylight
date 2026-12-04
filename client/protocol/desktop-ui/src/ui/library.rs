@@ -920,7 +920,7 @@ pub use helpers::{
 pub(super) use helpers::{
     card_neighbour, entry_index_in, favourite_key, favourite_neighbour, head_refresh, host_clicked,
     length_name, library_loading, loading_covers, policy_control,
-    resume_target, ring_clearance, running_app_id, running_entry, shown_art,
+    resume_target, ring_clearance, running_app_id, running_entry, shown_art, shown_cover_art,
     small_stream_offer, summary_sources, PendingPlay, PlayState,
 };
 #[cfg(test)]

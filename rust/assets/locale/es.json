@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Limitador de cuadros",
-    "desc": "Rubylight puede aplicar un límite de cuadros global a través de RTSS (recomendado) o NVIDIA Control Panel (experimental), luego restaura la configuración original del controlador cuando se detiene la transmisión.",
+    "desc": "Rubylight puede aplicar un límite de cuadros global a través de RTSS durante la transmisión.",
     "frame_limiter_fps_limit": "Límite de FPS del limitador de fotogramas",
     "virtual_display_refresh": "Frecuencia de actualización de la pantalla virtual",
     "virtual_display_refresh_desc": "Frecuencia de actualización de una pantalla virtual: dos veces la tasa del stream es el valor predeterminado; 1000 Hz espacia de forma más uniforme los fotogramas de un juego limitado. Apagado también termina el límite automático de FPS.",

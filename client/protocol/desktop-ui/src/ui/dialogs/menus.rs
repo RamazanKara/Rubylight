@@ -5,7 +5,13 @@ use super::*;
 /// A game's menu: its title and what it offers, the action selecting it does first. None when the
 /// game is gone from the PC. A favourite whose PC's library is not known (away with nothing saved,
 /// not read yet, or the game gone) still has its menu, from the stored star: its card is on Home.
-pub(in crate::ui) fn game_menu(host: &Host, game: GameTarget, favourites: &[crate::config::Favourite], hidden: &[crate::config::Favourite]) -> Option<(String, Vec<GameAction>)> {
+pub(in crate::ui) fn game_menu(
+    host: &Host,
+    game: GameTarget,
+    favourites: &[crate::config::Favourite],
+    hidden: &[crate::config::Favourite],
+    show_library: bool,
+) -> Option<(String, Vec<GameAction>)> {
     match game {
         GameTarget::Library { app, favourite } => {
             let listed = host.library().and_then(|l| l.games.iter().find(|g| g.app_id == app));
@@ -29,7 +35,7 @@ pub(in crate::ui) fn game_menu(host: &Host, game: GameTarget, favourites: &[crat
             if classic_of(host, game, favourites).is_some() {
                 actions.push(GameAction::Settings);
             }
-            if host.paired() {
+            if host.paired() && show_library {
                 actions.push(GameAction::Library);
             }
             Some((title, actions))
@@ -343,9 +349,13 @@ pub fn popover(
         let title_w = measure(title, semibold(text::BODY)) + 24.0;
         let width = widest.max(title_w.min(380.0)).min(screen.width() - 32.0);
         ui.set_width(width);
-        // egui lays a new area out in at most 600x400 points: let the menu take the window's
-        // height less its margin instead, so it scrolls only when the window is too short.
-        ui.set_max_height(menu_room(screen, anchor).height() - 16.0 - 10.0);
+        // egui lays a new area out in at most 600x400 points: let the menu take the available room
+        // less its margins instead, so it scrolls only when the window is too short.
+        let avail_h = menu_room(screen, anchor).height();
+        let edge_pad = 16.0;
+        let frame_pad = 2.0 * MENU_MARGIN;
+        let list_pad = 4.0 * MENU_RING;
+        ui.set_max_height(avail_h - edge_pad - frame_pad);
         ui.spacing_mut().item_spacing.y = 4.0;
         let top = ui.cursor().top();
         // The heading: what the menu is for.
@@ -369,10 +379,10 @@ pub fn popover(
             egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Wrap), width - 20.0, egui::TextStyle::Body)
         });
         let below = note.as_ref().map_or(0.0, |n| 10.0 + n.size().y);
-        // The window's height less its margins, the frame, the heading, the list's own margin and
+        // The available height less its outer/frame margins, the heading, the list's own margin and
         // the note: wherever the menu is placed, it then fits inside the window.
         let heading = ui.cursor().top() - top;
-        let room = (screen.height() - 16.0 - 10.0 - heading - 8.0 - 4.0 - below).max(CONTROL_HEIGHT);
+        let room = (avail_h - edge_pad - frame_pad - heading - list_pad - below).max(CONTROL_HEIGHT);
         menu_list(ui, id, room, |ui| {
             let mut divided = false;
             for (n, row) in rows.iter().enumerate() {
@@ -480,7 +490,11 @@ pub fn pc_sheet(ctx: &egui::Context, anchor: Anchor, hosts: &[Host], current: u6
             .fold(0.0_f32, f32::max);
         let width = (PC_ROW_WORDS + widest + PC_ROW_MARK + 8.0).clamp(280.0, 420.0).min(screen.width() - 32.0);
         ui.set_width(width);
-        ui.set_max_height(menu_room(screen, anchor).height() - 16.0 - 10.0);
+        let avail_h = menu_room(screen, anchor).height();
+        let edge_pad = 16.0;
+        let frame_pad = 2.0 * MENU_MARGIN;
+        let list_pad = 4.0 * MENU_RING;
+        ui.set_max_height(avail_h - edge_pad - frame_pad);
         ui.spacing_mut().item_spacing.y = 4.0;
         let top = ui.cursor().top();
         ui.add_space(4.0);
@@ -491,7 +505,7 @@ pub fn pc_sheet(ctx: &egui::Context, anchor: Anchor, hosts: &[Host], current: u6
         ui.add_space(4.0);
         divider(ui);
         let heading = ui.cursor().top() - top;
-        let room = (screen.height() - 16.0 - 10.0 - heading - 8.0 - 4.0).max(CONTROL_HEIGHT);
+        let room = (avail_h - edge_pad - frame_pad - heading - list_pad).max(CONTROL_HEIGHT);
         menu_list(ui, id, room, |ui| {
             let rows: Vec<Response> = hosts.iter().map(|host| pc_row(ui, host, host.id == current)).collect();
             let asked = ui.input(|i| [Key::ArrowDown, Key::ArrowUp, Key::Tab].iter().any(|key| i.key_pressed(*key)));

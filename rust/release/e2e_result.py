@@ -88,7 +88,25 @@ def claims(log):
     return found
 
 
-def capture_integrity(log, requested_capture=None, requested_source=None):
+def virtual_display_refresh_hz(stream_fps, setting='legacy'):
+    """Expected virtual display refresh Hz matching framegen::display_rate."""
+    fps = round(float(stream_fps))
+    norm = re.sub(r'[^a-z0-9]', '', (setting or 'legacy').lower())
+    if norm in ('', 'legacy', '2x', 'fixed2x'):
+        return min(fps * 2, 1000)
+    if norm in ('enabled', 'enable', 'true', 'yes', 'on', '1', 'smooth', 'smoother'):
+        return min(fps * 4, 1000)
+    if norm in ('480hz', '480', 'fixed480hz', '8x'):
+        return 480
+    if norm in ('vrr', '1000hz', '1000', 'fixed1000hz'):
+        return 1000
+    if norm in ('false', 'no', 'disable', 'disabled', 'off', '0'):
+        return fps
+    return min(fps * 2, 1000)
+
+
+def capture_integrity(log, requested_capture=None, requested_source=None,
+                      virtual_display=False, virtual_display_refresh=None, stream_fps=None):
     """Keep fallback/changed-source runs out of matched benchmark comparisons."""
     backends, sources = [], []
     for line in log.splitlines():
@@ -98,30 +116,36 @@ def capture_integrity(log, requested_capture=None, requested_source=None):
         if 'stream configured' in line:
             sources.append({key: fields.get('source_' + key) for key in ('width', 'height', 'refresh_hz', 'pixel')})
     failures = []
-    requested_capture = 'ddx' if requested_capture == 'dxgi' else requested_capture
+    requested_capture = 'ddx' if requested_capture in ('dxgi', 'dda') else requested_capture
     fallback = bool(requested_capture not in (None, '', 'auto') and backends
                     and any(backend != requested_capture for backend in backends))
     if requested_capture is not None and not backends:
         failures.append('missing actual capture backend')
     if fallback:
         failures.append(f'capture fallback: requested {requested_capture}, opened {", ".join(sorted(set(backends)))}')
-    if requested_source is not None:
+    expected_source = dict(requested_source) if requested_source is not None else None
+    if expected_source is not None and (virtual_display or virtual_display_refresh is not None):
+        base_fps = stream_fps if stream_fps is not None else expected_source.get('refresh_hz')
+        if base_fps is not None:
+            expected_source['refresh_hz'] = virtual_display_refresh_hz(base_fps, virtual_display_refresh or 'legacy')
+    if expected_source is not None:
         if not sources or any(value is None for source in sources for value in source.values()):
             failures.append('missing actual capture source measurements')
-        for key, expected in requested_source.items():
+        for key, expected in expected_source.items():
             if sources and any(source.get(key) != str(expected) for source in sources):
                 failures.append(f'capture source {key} differs from requested {expected}')
     return dict(capture_backends=backends, capture_sources=sources,
-                requested_capture=requested_capture, requested_source=requested_source,
+                requested_capture=requested_capture, requested_source=expected_source,
                 comparison='fallback' if fallback else 'unmatched' if failures else 'matched'
-                if requested_capture is not None and requested_source is not None else 'unverified'), failures
+                if requested_capture is not None and expected_source is not None else 'unverified'), failures
 
 
 CONTENT_MAX_GAP_MS = 200
 
 
 def evaluate(client, rc, codec, mode, vrr=False, tone_log='', host_frames=None, recovery=0, host_log='',
-             requested_capture=None, requested_source=None, claim_trace=True, content=None):
+             requested_capture=None, requested_source=None, claim_trace=True, content=None,
+             virtual_display=False, virtual_display_refresh=None):
     """claim_trace: the host ran with pacing=trace. Without it (a diagnostic
     run's own RUST_LOG) the claim check is reported as not measured instead of
     failing as missing.
@@ -218,7 +242,9 @@ def evaluate(client, rc, codec, mode, vrr=False, tone_log='', host_frames=None, 
     result.update({f'picture_age_{key}': find(r'^PICTURE_AGE .*?' + key + r'=([0-9.]+)', cast)
                    for key, cast in [('samples', int), ('mean_ms', float), ('p95_ms', float),
                                      ('p99_ms', float), ('max_ms', float)]})
-    integrity, integrity_failures = capture_integrity(host_log, requested_capture, requested_source)
+    integrity, integrity_failures = capture_integrity(
+        host_log, requested_capture, requested_source,
+        virtual_display=virtual_display, virtual_display_refresh=virtual_display_refresh, stream_fps=fps)
     result.update(integrity)
     failures.extend(integrity_failures)
     if recovery:

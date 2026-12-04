@@ -5,7 +5,7 @@ use super::filters::project_home;
 use super::*;
 use crate::http::native_api::library::{Artwork, Game, Library, Store};
 use crate::http::native_api::session::{Action, ActionId, Owner, Session, SessionApp, State};
-use crate::http::GameExtra;
+use crate::http::{GameExtra, HostCapabilities, parse_app_list};
 use std::collections::BTreeMap;
 
 fn game(install_id: &str, app_id: u32, title: &str, game_id: Option<&str>, store: Option<(&str, &str)>, installed: Option<bool>, running: bool) -> Game {
@@ -369,4 +369,105 @@ fn zero_installed_chips_distinct_install_ids_and_newer_recents_follow_policy() {
         at: 250,
     }];
     assert_eq!(last_played(&entries[0], &[s1], &recents), Some(250));
+}
+
+#[test]
+fn classic_apps_without_art_version_retain_covers_and_preserve_cache_busting() {
+    let xml = "<?xml version=\"1.0\"?><root status_code=\"200\">\
+        <App><AppTitle>Sunshine Game</AppTitle><ID>101</ID></App>\
+        <App><AppTitle>Versioned Game</AppTitle><ID>202</ID><ArtVersion>v42</ArtVersion></App>\
+        <App><AppTitle>Invalid Id</AppTitle><ID>0</ID><ArtVersion>v99</ArtVersion></App>\
+        <App><AppTitle>Negative Id</AppTitle><ID>-1</ID><ArtVersion>v99</ArtVersion></App>\
+        </root>";
+    let parsed = parse_app_list(xml, &HostCapabilities::UNKNOWN).unwrap();
+    let classic = ClassicApps::of(&parsed);
+    let lib = classic_library(&classic, None);
+
+    assert_eq!(lib.games.len(), 4);
+    assert_eq!(lib.games[0].artwork.cover.as_deref(), Some("101"));
+    assert_eq!(lib.games[0].artwork.version, "");
+    assert_eq!(lib.games[1].artwork.cover.as_deref(), Some("202"));
+    assert_eq!(lib.games[1].artwork.version, "v42");
+    assert_eq!(lib.games[2].artwork.cover, None);
+    assert_eq!(lib.games[2].artwork.version, "v99");
+    assert_eq!(lib.games[3].artwork.cover, None);
+    assert_eq!(lib.games[3].artwork.version, "v99");
+
+    let mut src = source(1, "sunshine-1", "Sunshine PC", true, &lib);
+    src.classic = true;
+    let merged = merge_library(&[src]);
+    assert_eq!(merged.len(), 4);
+
+    let sunshine = merged.iter().find(|e| e.title == "Sunshine Game").unwrap();
+    assert!(sunshine.best().has_cover);
+    assert!(sunshine.cover().is_some());
+
+    let versioned = merged.iter().find(|e| e.title == "Versioned Game").unwrap();
+    assert!(versioned.best().has_cover);
+    assert!(versioned.cover().is_some());
+
+    let zero_id = merged.iter().find(|e| e.title == "Invalid Id").unwrap();
+    assert!(!zero_id.best().has_cover);
+    assert!(zero_id.cover().is_none());
+
+    let negative_id = merged.iter().find(|e| e.title == "Negative Id").unwrap();
+    assert!(!negative_id.best().has_cover);
+    assert!(negative_id.cover().is_none());
+}
+
+#[test]
+fn multi_host_entry_cover_prefers_online_classic_sunshine_without_art_version() {
+    let xml = "<?xml version=\"1.0\"?><root status_code=\"200\">\
+        <App><AppTitle>Sunshine Game</AppTitle><ID>101</ID></App>\
+        </root>";
+    let parsed = parse_app_list(xml, &HostCapabilities::UNKNOWN).unwrap();
+    let classic = ClassicApps::of(&parsed);
+    let mut sunshine_lib = classic_library(&classic, None);
+    assert_eq!(sunshine_lib.games[0].artwork.version, "");
+    sunshine_lib.games[0].game_id = Some("steam:101".into());
+
+    let mut sunshine_src = source(1, "sunshine-online", "Sunshine PC", true, &sunshine_lib);
+    sunshine_src.classic = true;
+
+    // Companion offline copy that has a cover, plus online copy without a cover.
+    let offline_with_cover = Library {
+        revision: "r-off".into(),
+        games: vec![game(
+            "off-101",
+            101,
+            "Sunshine Game",
+            Some("steam:101"),
+            Some(("steam", "Steam")),
+            Some(true),
+            false,
+        )],
+    };
+    let offline_src = source(2, "pc-offline", "Offline PC", false, &offline_with_cover);
+
+    let mut coverless_game = game(
+        "nocover-101",
+        101,
+        "Sunshine Game",
+        Some("steam:101"),
+        Some(("steam", "Steam")),
+        Some(true),
+        false,
+    );
+    coverless_game.artwork.cover = None;
+    let online_coverless = Library {
+        revision: "r-nocover".into(),
+        games: vec![coverless_game],
+    };
+    let coverless_src = source(3, "pc-nocover", "No Cover PC", true, &online_coverless);
+
+    let merged = merge_library(&[offline_src, coverless_src, sunshine_src]);
+    assert_eq!(merged.len(), 1);
+    let entry = &merged[0];
+    assert_eq!(entry.copies.len(), 3);
+    let selected = entry
+        .cover()
+        .expect("online Sunshine copy without ArtVersion must be selected");
+    assert_eq!(selected.host_uid, "sunshine-online");
+    assert!(selected.has_cover);
+    assert!(selected.online);
 }

@@ -233,7 +233,7 @@ impl Demo {
                         ui.add_space(cards::GAP);
                     }
                     if tab == DrawerTab::Picture {
-                        cards::status_row(ui, glyphs::Icon::Pulse, "Video encoder load", "62%");
+                        cards::status_row(ui, glyphs::Icon::Pulse, tr("Video encoder"), "62%");
                     }
                     let rows: Vec<&'static str> = tab
                         .modules()
@@ -247,6 +247,20 @@ impl Demo {
                     menu_style::group(ui, |ui| {
                         for id in rows {
                             match id {
+                                "picture" => {
+                                    cards::stacked(ui, glyphs::Icon::Overlay, tr("Performance overlay"), |ui, width| {
+                                        crate::ui::Combo::from_id_salt("stream-overlay")
+                                            .width(width)
+                                            .selected_text(tr("Off"))
+                                            .show_ui(ui, |_ui| {});
+                                    });
+                                    cards::stacked(ui, glyphs::Icon::Screen, tr("Video scaling"), |ui, width| {
+                                        crate::ui::Combo::from_id_salt("stream-scaling")
+                                            .width(width)
+                                            .selected_text(tr("Fit"))
+                                            .show_ui(ui, |_ui| {});
+                                    });
+                                }
                                 "night_mode" => {
                                     menu_style::switch(ui, glyphs::Icon::Speaker, tr("Night mode"), night_mode);
                                     if audio_surround_row {
@@ -258,6 +272,18 @@ impl Demo {
                                 }
                                 "image_clipboard_receive" => {
                                     menu_style::action(ui, glyphs::Icon::Image, tr("Copy PC image here"), None);
+                                }
+                                "controller_audio" => {
+                                    menu_style::fold(
+                                        ui,
+                                        "controller-audio",
+                                        glyphs::Icon::Controller,
+                                        tr("DualSense USB audio and waveform haptics"),
+                                        |_ui| {},
+                                    );
+                                }
+                                "export_statistics" => {
+                                    menu_style::action(ui, glyphs::Icon::Download, tr("Export statistics (last hour)"), None);
                                 }
                                 "help" => {
                                     menu_style::action(ui, glyphs::Icon::Help, tr(HELP), None);
@@ -286,17 +312,20 @@ impl Demo {
                                     menu_style::action(ui, glyphs::Icon::More, tr("Session and graphics"), None);
                                 }
                                 "guests" => {
-                                    menu_style::action(ui, glyphs::Icon::More, "Guests", None);
+                                    crate::stream_overlay_widgets::show_guests(
+                                        ui,
+                                        &nightjar_policy::http::SessionGuests::default(),
+                                        false,
+                                        crate::stream_overlay_widgets::GuestsInviteView::None,
+                                    );
                                 }
                                 "reconnect" => {
-                                    menu_style::action(ui, glyphs::Icon::More, tr("Reconnect"), None);
+                                    menu_style::action(ui, glyphs::Icon::Reconnect, tr("Reconnect"), None);
                                 }
                                 "end_host_session" => {
                                     menu_style::action(ui, glyphs::Icon::Power, tr("End session"), None);
                                 }
-                                id => {
-                                    menu_style::action(ui, glyphs::Icon::More, id, None);
-                                }
+                                other => panic!("unhandled Control Center row in Demo: {other}"),
                             }
                         }
                     });
@@ -927,4 +956,79 @@ fn right_arrow_from_first_quick_card_reaches_second_card_not_tab_bar() {
             && (second_rect.center().y - first_rect.center().y).abs() < 4.0,
         "expected sibling card to the right of {first_rect:?}, got {second_rect:?}"
     );
+}
+
+/// D-1 regression: every Control Center tab across En, De, Es, Ja renders localized labels with
+/// zero raw snake_case row keys (`picture`, `export_statistics`, `controller_audio`) and zero
+/// untranslated `"Video encoder load"` or `"Guests"` literals.
+#[test]
+fn all_control_center_tabs_render_localized_rows_with_no_raw_keys() {
+    use crate::strings::Lang;
+    for lang in [Lang::En, Lang::De, Lang::Es, Lang::Ja] {
+        for tab in DrawerTab::ALL {
+            let ctx = context();
+            let mut demo = Demo::new();
+            demo.lang = Some(lang);
+            demo.state.tab = tab;
+            demo.picture_switches = true;
+            demo.audio_surround_row = true;
+            demo.controller_settings_note = true;
+            let shapes = demo.settle(&ctx);
+            let drawn: Vec<String> = texts(&shapes).into_iter().map(|(t, _)| t).collect();
+            for raw in ["picture", "export_statistics", "controller_audio", "Video encoder load", "Guests"] {
+                assert!(
+                    !drawn.iter().any(|t| t == raw),
+                    "{lang:?} {tab:?}: found raw/untranslated label {raw:?} in {drawn:?}"
+                );
+            }
+        }
+    }
+}
+
+/// D-2 regression: when the Control Center page overflows (e.g. 720x480 Quick or 1280x800 Quick
+/// with notice), scroll_fades paints a bottom fade over the scroll viewport and maintains >= 16 px
+/// clearance above the footer.
+#[test]
+fn overflowing_control_center_page_emits_scroll_fade_and_clears_footer() {
+    for size in [vec2(720.0, 480.0), vec2(1280.0, 800.0)] {
+        let ctx = context();
+        let mut demo = Demo::new();
+        demo.size = size;
+        demo.available.mouse = Some(true);
+        demo.available.dvr = Some(true);
+        demo.notice = Some("The game started at 1920×1080: the PC could not switch its display to 2560×1440.");
+        let shapes = demo.settle(&ctx);
+
+        let g = geometry(Rect::from_min_size(egui::Pos2::ZERO, size));
+        let footer_h: f32 = ctx
+            .data(|d| d.get_temp(Id::unique("control-center-footer-height")))
+            .unwrap_or(108.0);
+        let footer_top = g.content.bottom() - footer_h;
+
+        fn walk_fades(shape: &egui::Shape, out: &mut Vec<Rect>) {
+            match shape {
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk_fades(s, out)),
+                egui::Shape::Mesh(mesh) => {
+                    let colors: Vec<Color32> = mesh.vertices.iter().map(|v| v.color).collect();
+                    if colors.contains(&Color32::TRANSPARENT)
+                        && (colors.contains(&ob::DRAWER_PANEL_FILL) || colors.contains(&ob::GLASS_SOLID_FILL))
+                    {
+                        out.push(Rect::from_points(
+                            &mesh.vertices.iter().map(|v| v.pos).collect::<Vec<_>>(),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut fades = Vec::new();
+        shapes.iter().for_each(|c| walk_fades(&c.shape, &mut fades));
+        assert!(!fades.is_empty(), "{size:?}: expected scroll fade mesh on overflow");
+        for fade in &fades {
+            assert!(
+                fade.bottom() <= footer_top - 16.0 + 0.5,
+                "{size:?}: scroll fade {fade:?} must stay >= 16 px above footer_top {footer_top}"
+            );
+        }
+    }
 }

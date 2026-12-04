@@ -6,8 +6,8 @@ use super::{
     displays_to_watch, first_baseline, first_layout, forget_saved_layout, joins_a_cut_watch,
     lay_out_after_wake, left_as_applied, note_device, persist, physical_displays, recall_to_undo,
     release_owner, remembered, remove_added_owner, repair_saves, settle_layout, settled,
-    start_left_watch, start_wake_watch, state, switch_off_strays, unchanged,
-    undo_recall_after_departure, wake_follow,
+    start_left_watch, start_post_unplug_watch, start_wake_watch, state, switch_off_strays,
+    unchanged, undo_recall_after_departure, wake_follow,
 };
 use crate::display::{Snapshot, Topology};
 use anyhow::Result;
@@ -524,8 +524,23 @@ impl Drop for Lease {
         // after the stream's display is gone: `remains` goes with this lease, or with the
         // watch that keeps it.
         let baseline = crate::display::end_trace::take_baseline();
-        match what_an_end_leaves(ended, before, &target, &crate::display::leased_displays()) {
-            EndLeaves::Nothing => crate::display::end_trace::settle_later(baseline),
+        match what_an_end_leaves(
+            ended,
+            before.clone(),
+            &target,
+            &crate::display::leased_displays(),
+        ) {
+            EndLeaves::Nothing => {
+                // Unplug the stream's virtual display first so any Windows CCD
+                // database recall happens before we check for stray physical
+                // monitors that were disabled before the stream began.
+                let had_display = remains.take().is_some();
+                if had_display && let Some(before) = before {
+                    start_post_unplug_watch(before, baseline);
+                } else {
+                    crate::display::end_trace::settle_later(baseline);
+                }
+            }
             EndLeaves::Watch(before, end) => {
                 start_wake_watch(before, target, end, remains.take(), baseline);
             }

@@ -159,13 +159,18 @@ fn only_wireless_starting_rates_follow_bitrate_without_capping_pyrowave_demand()
     }
     for kbps in [200_000, 800_000, 2_000_000] {
         let demand = u64::from(kbps) * 1400;
+        let expected = if demand <= 950_000_000 {
+            (demand * 5 / 4).clamp(800_000_000, 950_000_000)
+        } else {
+            demand * 5 / 4
+        };
         assert_eq!(
             pyrowave_route_rate_bps(0, kbps, 0, false, demand, ClientPath::default()),
-            demand * 5 / 4
+            expected
         );
         assert_eq!(
             pyrowave_route_rate_bps(0, kbps, 1_000_000_000, false, demand, ClientPath::default()),
-            (demand * 5 / 4).min(950_000_000)
+            expected.min(950_000_000)
         );
     }
 }

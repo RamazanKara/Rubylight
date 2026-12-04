@@ -264,7 +264,7 @@ export interface Client {
   prefer_10bit_sdr?: boolean | string | null;
   hdr_profile?: string | null;
   allow_client_commands?: boolean | string | null;
-  /** Host control (Radeon settings, close game). Sent as true or null; the host refuses anything else. */
+  /** Host control (Radeon settings, quit game). Sent as true or null; the host refuses anything else. */
   host_control?: boolean | string | null;
   /** Approve new devices from this device. Sent as true or null; only a JSON true grants it. */
   pairing_approve?: boolean | null;

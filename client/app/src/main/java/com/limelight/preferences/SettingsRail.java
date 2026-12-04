@@ -170,6 +170,30 @@ final class SettingsRail implements ViewTreeObserver.OnPreDrawListener {
     }
 
     /**
+     * Ensures the selected or marked row stays completely clear of the rail's bottom overscan padding so a row
+     * near the bottom (such as Display & image when More settings is expanded) never clips at the screen edge.
+     */
+    boolean snapBottomRow() {
+        if (list == null || !list.isAttachedToWindow() || list.getChildCount() == 0) return false;
+        int selected = list.getSelectedItemPosition();
+        if (selected < 0) selected = position;
+        if (selected < 0) return false;
+        View row = list.getChildAt(selected - list.getFirstVisiblePosition());
+        if (row == null) return false;
+        int safeBottom = list.getHeight() - (slack > 0 ? basePadding : list.getListPaddingBottom());
+        int over = row.getBottom() - safeBottom;
+        if (over <= 0) return false;
+        int before = row.getTop();
+        list.scrollListBy(over);
+        int moved = before - row.getTop();
+        int remaining = over - moved;
+        if (remaining > 0 && selected == list.getCount() - 1) {
+            return scrollPastEnd(remaining);
+        }
+        return moved > 0;
+    }
+
+    /**
      * The list ends where its bottom padding starts, so with its last row selected it cannot scroll a cut top row away
      * (TV run in German: Erweitert's second summary line left Audio half under the subtitle). The padding grows by that
      * row while the last row is selected, and the rows move up by it; releaseSlack takes it back.
@@ -201,10 +225,10 @@ final class SettingsRail implements ViewTreeObserver.OnPreDrawListener {
         int top = list.getPaddingTop();
         int bottom = list.getHeight();
         // The list moves its selection on only from a row inside its padding (its selector's included); below that, a press
-        // scrolls instead. The last row has no Down to take, so it may sit in the padding (ExpandingSummaryView.reveal).
-        boolean last = selected == list.getCount() - 1;
+        // scrolls instead. Keep every row (including the last) clear of the bottom overscan padding.
+        int safeBottom = bottom - (slack > 0 ? basePadding : list.getListPaddingBottom());
         if (row.getTop() + dy < list.getListPaddingTop()
-                || row.getBottom() + dy > bottom - (last ? 0 : list.getListPaddingBottom())) return false;
+                || row.getBottom() + dy > safeBottom) return false;
         int first = list.getFirstVisiblePosition();
         if (selected > 0) {
             View previous = list.getChildAt(selected - 1 - first);
@@ -220,7 +244,7 @@ final class SettingsRail implements ViewTreeObserver.OnPreDrawListener {
     @Override
     public boolean onPreDraw() {
         // This frame would show the cut row, or the old padding; the next one draws the list where it settled.
-        if (releaseSlack() || snapTopRow()) return false;
+        if (releaseSlack() || snapBottomRow() || snapTopRow()) return false;
         float y = targetY();
         if (Float.isNaN(y)) {
             if (slide == null || !slide.isRunning()) bar.setVisibility(View.INVISIBLE);

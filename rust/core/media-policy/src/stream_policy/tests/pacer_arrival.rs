@@ -671,3 +671,248 @@ fn dropped_240hz_refreshes_bound_prediction_before_late_send_gap() {
             .all(|(claim, p)| (claim - p - 0.05).abs() < 1e-6)
     );
 }
+
+#[test]
+fn one_to_one_120hz_jittery_wgc_avoids_false_faster_latch_and_prediction_holds() {
+    // G0-P0-780M-CADENCE: noisy 120 Hz WGC timestamps on a 120 fps stream must
+    // not latch `faster = true` or hold an available frame past `allowed` when
+    // `allowed - now` is tiny.
+    let start = Instant::now();
+    let period = Duration::from_secs_f64(PERIOD / 1000.);
+    let mut pacer = Pacer::new(start, period)
+        .with_source_phase(true)
+        .with_spacing(0.75);
+    pacer.observe_source_rate(Some(period));
+    pacer.claimed(start);
+    let presented = start + period - Duration::from_millis(2);
+    let now = start + period.mul_f64(0.75) - Duration::from_micros(300);
+    let allowed = pacer.allowed_at(now);
+    assert_eq!(
+        pacer.decide(now, presented, Some(period)),
+        Pace::WaitUntil(allowed),
+        "tiny allowed-now gap on 1:1 source must not wait for next period"
+    );
+
+    // Full 120 Hz jittery WGC capture simulation (timestamp jitter + occasional
+    // duplicate compositions within PICTURE_GAP) must stay 1:1 with hold_claim
+    // p95 < 2 ms and zero 16.67 ms double-period bounces.
+    for seed in 0..4 {
+        let mut captures = Vec::new();
+        let mut published = Vec::new();
+        let mut prev_pub = 0.0f64;
+        for frame in 0..1200usize {
+            let base = frame as f64 * PERIOD;
+            let ts = base + 2.4 * (noise(frame, seed) - 0.5);
+            let detect = 0.2 + 0.8 * noise(frame, seed + 17);
+            prev_pub = prev_pub.max(ts + detect);
+            captures.push(ts);
+            published.push(prev_pub);
+            if frame % 11 == 5 {
+                let second = ts + 0.8 + 0.7 * noise(frame, seed + 31);
+                prev_pub = prev_pub.max(second + 0.2);
+                captures.push(second);
+                published.push(prev_pub);
+            }
+        }
+        let claims = simulate_captures(
+            PERIOD,
+            &captures,
+            |i| (published[i] - captures[i]).max(0.0),
+            |p| p.with_source_phase(true).with_spacing(0.75),
+        );
+        let steady = &claims[claims.len() / 10..];
+        let mut holds: Vec<f64> = steady
+            .iter()
+            .map(|&(claim, presented)| {
+                let idx = captures.partition_point(|&c| c < presented - 1e-9);
+                let pub_at = published.get(idx).copied().unwrap_or(presented);
+                (claim - pub_at).max(0.0)
+            })
+            .collect();
+        holds.sort_by(f64::total_cmp);
+        let p95 = holds[holds.len() * 95 / 100];
+        assert!(
+            p95 < 2.0,
+            "seed {seed}: hold_claim p95 = {p95:.3} ms >= 2.0 ms"
+        );
+        let double_bounces = steady
+            .windows(2)
+            .filter(|w| w[1].0 - w[0].0 >= 15.0)
+            .count();
+        assert_eq!(
+            double_bounces, 0,
+            "seed {seed}: {double_bounces} double-period bounces"
+        );
+    }
+}
+
+#[test]
+fn one_to_one_60fps_on_120hz_vblank_grid_never_holds_past_allowed_during_credit_deficit() {
+    // Wave 3B vdd-hevc-1080p60-wgc regression: a 60.035 fps source on a 120 Hz
+    // vblank grid (8.33 / 25.00 ms beats) paying off a credit deficit has
+    // `allowed - now > period / 4`. That must never enter predictive holds on a
+    // 1:1 source (previously held 8.33 ms beats 21-25 ms, creating 4.32% >+-4ms).
+    let start = Instant::now();
+    let period_ms = 1000.0 / 60.0;
+    let period = Duration::from_secs_f64(period_ms / 1000.0);
+    let source_rate = Duration::from_secs_f64(1.0 / 60.035);
+    let vblank_ms = 1000.0 / 120.0;
+
+    // 1. Direct Pacer::decide check with credit deficit (allowed - now > period / 4).
+    let mut direct = Pacer::new(start, period)
+        .with_source_phase(true)
+        .with_spacing(0.75);
+    direct.observe_source_rate(Some(source_rate));
+    direct.claimed(start);
+    direct.claimed(start + Duration::from_millis(8));
+    direct.claimed(start + Duration::from_millis(16));
+    let presented = start + Duration::from_millis(25);
+    let now = presented + Duration::from_micros(100);
+    let allowed = direct.allowed_at(now);
+    assert!(
+        allowed.saturating_duration_since(now) > period / 4,
+        "precondition: expected credit deficit > period / 4"
+    );
+    for interval in [period, period.mul_f64(0.90)] {
+        assert_eq!(
+            direct.decide(now, presented, Some(interval)),
+            Pace::WaitUntil(allowed),
+            "1:1 source under credit deficit must not hold past allowed (interval={interval:?})"
+        );
+    }
+
+    // 2. Full 60.035 fps simulation on a 120 Hz vblank grid with 8.33 / 25.00 ms
+    // beats during credit repayment (`allowed - now > period / 4`).
+    // Drain credit to `-0.95` at startup (`~14 ms` repayment deficit, decaying
+    // at `0.167 ms/frame` over ~80 frames), then run 60.035 fps on the 120 Hz
+    // vblank grid with an 8.33 / 25.00 ms beat during repayment (i = 38, well
+    // past Freshness/SourcePhase warmup).
+    let mut captures = Vec::with_capacity(600);
+    let mut t = 0.0f64;
+    let steady_base = 75.0 + period_ms;
+    for i in 0..600usize {
+        let raw = steady_base + i as f64 * (1000.0 / 60.035);
+        let beat = if i == 38 || i == 46 { -8.333 } else { 0.0 };
+        let vblank_idx = ((raw + beat + 0.1) / vblank_ms).ceil();
+        t = (vblank_idx * vblank_ms).max(t + 1.0);
+        captures.push(t);
+    }
+
+    let ns = |ms: f64| (ms * 1e6).round() as u64;
+    let at = |ms: f64| start + Duration::from_nanos(ns(ms));
+    let ms = |instant: Instant| instant.duration_since(start).as_secs_f64() * 1000.0;
+
+    let mut pacer = Pacer::new(start, period)
+        .with_source_phase(true)
+        .with_spacing(0.75);
+    for k in 0..7usize {
+        pacer.claimed(at(k as f64 * 12.5));
+    }
+
+    let mut cadence = crate::capture_policy::Freshness::default();
+    let mut newest: Option<f64> = None;
+    let mut deadline: Option<f64> = None;
+    let mut interval: Option<Duration> = None;
+    let mut held_past_allowed = 0usize;
+    let mut deficit_beats_seen = 0usize;
+    let mut claims = Vec::new();
+    let mut published = 0.0f64;
+
+    let evaluate = |now: f64,
+                    newest: &mut Option<f64>,
+                    deadline: &mut Option<f64>,
+                    pacer: &mut Pacer,
+                    claims: &mut Vec<f64>,
+                    held_past_allowed: &mut usize,
+                    count_holds: bool,
+                    interval: Option<Duration>| {
+        if let Some(pres) = *newest {
+            let now_i = at(now);
+            let allowed = pacer.allowed_at(now_i);
+            match pacer.decide(now_i, at(pres), interval) {
+                Pace::Claim => {
+                    pacer.claimed(now_i);
+                    claims.push(now);
+                    *newest = None;
+                    *deadline = None;
+                }
+                Pace::WaitUntil(wait_until) => {
+                    if count_holds && wait_until > allowed {
+                        *held_past_allowed += 1;
+                    }
+                    *deadline = Some(ms(wait_until).max(now + 0.001));
+                }
+            }
+        }
+    };
+
+    for (idx, &pres) in captures.iter().enumerate() {
+        let count_holds = idx >= 20;
+        published = published.max(pres + 0.15);
+        while let Some(d) = deadline.filter(|d| *d < published) {
+            evaluate(
+                d,
+                &mut newest,
+                &mut deadline,
+                &mut pacer,
+                &mut claims,
+                &mut held_past_allowed,
+                count_holds,
+                interval,
+            );
+            if deadline == Some(d) {
+                break;
+            }
+        }
+        cadence.observe_focus(ns(pres), ns(published - pres), None);
+        pacer.observe_extension(cadence.extends_picture());
+        interval = cadence.picture_interval().map(Duration::from_nanos);
+        pacer.observe_source_rate(cadence.mean_interval().map(Duration::from_nanos));
+        pacer.observe_picture(
+            cadence
+                .picture_start()
+                .map(|nanos| start + Duration::from_nanos(nanos)),
+            cadence.late_picture_interval().map(Duration::from_nanos),
+        );
+        if !cadence.extends_picture() {
+            pacer.observe_source(at(pres));
+        }
+        if count_holds
+            && pacer
+                .allowed_at(at(published))
+                .saturating_duration_since(at(published))
+                > period / 4
+        {
+            deficit_beats_seen += 1;
+        }
+        newest = Some(pres);
+        evaluate(
+            published,
+            &mut newest,
+            &mut deadline,
+            &mut pacer,
+            &mut claims,
+            &mut held_past_allowed,
+            count_holds,
+            interval,
+        );
+    }
+
+    assert!(
+        deficit_beats_seen > 0,
+        "test must exercise allowed - now > period / 4 during 60.035 fps captures"
+    );
+    assert_eq!(
+        held_past_allowed, 0,
+        "{held_past_allowed} frames held past allowed"
+    );
+    let steady_claims = &claims[20..];
+    let bad_intervals = steady_claims
+        .windows(2)
+        .filter(|w| (w[1] - w[0] - period_ms).abs() > 4.0)
+        .count();
+    assert_eq!(
+        bad_intervals, 0,
+        "{bad_intervals} claim intervals deviated by >4 ms from {period_ms:.3} ms"
+    );
+}

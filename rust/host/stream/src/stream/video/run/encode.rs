@@ -5,6 +5,8 @@ use super::super::*;
 use super::inline_send::InlineSender;
 use super::rebuild::{apply_frame_cap, rollback_mode_switch};
 use super::timings::{TimingsWindow, emit_claim_trace};
+use crate::stream::capture::Consumer;
+use crate::stream::capture_worker::CursorPolicy;
 
 /// Result of submitting one captured picture to the active encoder.
 pub(super) enum EncodeStep {
@@ -46,6 +48,43 @@ pub(super) fn sync_stream_output(
     }
 }
 
+/// Computes this stream's desired capture cursor policy (`idd_hardware_cursor` separation
+/// and `wgc_cursor_capture` compositing) from its live client-cursor (`0x5540`), Frame Warp
+/// (`0x5543`), and config state (`#262` / `#216`).
+pub(super) fn desired_cursor_policy(s: &Session, config: &Config) -> CursorPolicy {
+    let client_cursor_active = s.client_cursor.active();
+    let frame_warp_active = s.frame_warp.enabled();
+    let idd_hardware_cursor =
+        butterpollo_media_policy::capture_policy::idd_hardware_cursor_for_stream(
+            config::idd_hardware_cursor(config),
+            client_cursor_active,
+            frame_warp_active,
+        );
+    // Trackpad mode (`client_cursor == false`) must keep the OS cursor composited in WGC
+    // even if `wgc_cursor_capture = false`, unless Nucleus explicitly owns cursor hiding.
+    let wgc_cursor_capture =
+        (!client_cursor_active && s.launch.nucleus.is_none()) || config::wgc_cursor_capture(config);
+    CursorPolicy {
+        idd_hardware_cursor,
+        wgc_cursor_capture,
+    }
+}
+
+/// Pushes any transition in this stream's desired cursor policy to the shared capture source.
+pub(super) fn sync_cursor_policy(
+    latest: &Source,
+    consumer: &Arc<Consumer>,
+    s: &Session,
+    config: &Config,
+    last_policy: &mut Option<CursorPolicy>,
+) {
+    let desired = desired_cursor_policy(s, config);
+    if *last_policy != Some(desired) {
+        latest.update_cursor_policy(consumer, desired);
+        *last_policy = Some(desired);
+    }
+}
+
 /// Configures per-frame encoder state and encodes `image`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_frame(
@@ -55,6 +94,8 @@ pub(super) fn encode_frame(
     prepared: &Arc<crate::display_session::Ready>,
     progress: &crate::stall_watch::Progress,
     latest: &Source,
+    capture_wake: &Arc<Consumer>,
+    last_cursor_policy: &mut Option<CursorPolicy>,
     active: &mut Encoder,
     stream: &mut butterpollo_media_policy::rtsp::Negotiated,
     resolution_cap: Option<(u32, u32)>,
@@ -264,6 +305,7 @@ pub(super) fn encode_frame(
         };
     let pointer_toggled = leave_pointer_out != *pointer_left_out;
     *pointer_left_out = leave_pointer_out;
+    sync_cursor_policy(latest, capture_wake, s, runtime_config, last_cursor_policy);
     // A repeat with a new panel, or with the pointer put in or left out, is a new picture;
     // conversely, a cursor-only static-desktop capture (`!desktop_updated`) whose pointer is
     // left out of the video is identical to the previous encoded picture.

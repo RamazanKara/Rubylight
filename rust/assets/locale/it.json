@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Limitatore di telaio",
-    "desc": "Rubylight può applicare un limite di fotogramma globale tramite RTSS (consigliato) o il pannello di controllo NVIDIA (sperimentale), quindi ripristina le impostazioni originali del driver quando lo streaming si interrompe.",
+    "desc": "Rubylight può applicare un limite di fotogramma globale tramite RTSS durante lo streaming.",
     "frame_limiter_fps_limit": "Limitatore fotogramma FPS Limite",
     "virtual_display_refresh": "Frequenza del display virtuale",
     "virtual_display_refresh_desc": "Frequenza di aggiornamento di un display virtuale: due volte la frequenza dello stream è il valore predefinito; 1000 Hz distribuisce in modo più regolare i fotogrammi di un gioco limitato. Spento termina anche il limite automatico degli FPS.",

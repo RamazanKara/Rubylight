@@ -605,6 +605,49 @@ impl Session {
         }
         drop(channel);
     }
+
+    /// Arm or disarm driver hardware cursor separation dynamically based on active stream
+    /// cursor consumers (`client_cursor` `0x5540` or `frame_warp` `0x5543`). When `enabled`
+    /// is false, disarms immediately so DWM composites the OS cursor into frames (`#262` / `#216`).
+    pub(super) fn set_hardware_cursor(&mut self, enabled: bool) {
+        if enabled {
+            if self.cursor.is_some()
+                || (self.control.caps() & rubylight_vdisplay_proto::control::CAP_HARDWARE_CURSOR
+                    == 0)
+            {
+                return;
+            }
+            match CursorChannel::attach(
+                &*self.control,
+                &self.remote,
+                self.monitor.session_id,
+                self.frame.raw(),
+            ) {
+                Ok(channel) => {
+                    tracing::info!(
+                        session = self.monitor.session_id,
+                        generation = channel.generation,
+                        "armed Rubylight virtual display hardware cursor"
+                    );
+                    self.cursor = Some(channel);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        session = self.monitor.session_id,
+                        error = %format!("{error:#}"),
+                        "Rubylight virtual display hardware cursor unavailable; keeping the OS cursor in video"
+                    );
+                }
+            }
+        } else if self.cursor.is_some() {
+            tracing::info!(
+                session = self.monitor.session_id,
+                "disarming Rubylight virtual display hardware cursor; restoring OS cursor in video"
+            );
+            self.last_desktop = None;
+            self.clear_cursor();
+        }
+    }
 }
 
 impl Drop for Session {

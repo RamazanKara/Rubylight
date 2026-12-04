@@ -1,7 +1,7 @@
 import copy, csv, pathlib, tempfile, unittest
 from soak_result import audio_windows, fault_outcome, load_limit, resource_growth, video_windows
 try:
-    from soak import cases
+    from soak import cases, gpu_load_command, hdr_skip_reason
     from e2e_host import stage_fault_host
 except ModuleNotFoundError as exc:
     raise unittest.SkipTest(f'requires optional dependency ({exc.name})')
@@ -167,6 +167,21 @@ class SoakMeasurements(unittest.TestCase):
                 self.assertFalse(fault_outcome(samples, 8.5164757, 0, log, windows, 120)['passed'])
         self.assertFalse(fault_outcome(samples, 8.5164757, 0, 'code="audio_stopped"', windows, 60)['passed'])
         self.assertFalse(fault_outcome([], 8.5164757, 0, 'code="capture_recovery"', windows, 60)['passed'])
+
+    def test_gpu_load_is_fps_capped_and_hdr_switch_cases_skip_on_sdr_display(self):
+        cmd = gpu_load_command('gpu_load.exe', 25)
+        self.assertEqual(cmd, ['gpu_load.exe', 55, 1000, 60, 200])
+        self.assertGreater(cmd[3], 0)
+
+        sdr = dict(display_name=r'\\.\DISPLAY1', hdr=False)
+        hdr = dict(display_name=r'\\.\DISPLAY1', hdr=True)
+        for case in cases('short'):
+            if '-hdr' in case['codec']:
+                self.assertIsNotNone(hdr_skip_reason(case, sdr), case['name'])
+                self.assertIsNone(hdr_skip_reason(case, hdr), case['name'])
+            else:
+                self.assertIsNone(hdr_skip_reason(case, sdr), case['name'])
+                self.assertIsNone(hdr_skip_reason(case, hdr), case['name'])
 
 
 if __name__ == '__main__':

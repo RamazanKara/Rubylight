@@ -9,13 +9,18 @@ const MSG_GAMESCOPE_LEFT_FIFO: &str = en("Gamescope was holding frames back, so 
 impl Streaming {
     /// Refreshes each V-Sync picture is held for (fractional V-Sync,
     /// `nightjar_policy::vsync::refreshes_per_frame`): the multiple the display's refresh is of the
-    /// stream's rate, with the setting on, V-Sync pacing and VRR not chosen (VRR shows pictures as
-    /// they come; chosen, the settings screen hides the row, also where the display falls back).
-    /// The stream holds each picture itself (`hold_for_turn`), whatever the swap chain's sync interval.
+    /// stream's rate, with the setting on, V-Sync pacing and VRR not actively driving the display
+    /// (when VRR falls back to V-Sync on a fixed-refresh or windowed display, fractional V-Sync
+    /// engages). The stream holds each picture itself (`hold_for_turn`), whatever the swap chain's
+    /// sync interval.
     pub(super) fn vsync_refreshes(&mut self) -> u32 {
         let Some(refresh_hz) = self.plan.display.reported_refresh_hz() else { return 1 };
         let fps = f64::from(self.shared.fps_millihz.load(Ordering::Relaxed)) / 1000.0;
-        let vrr = present::fractional_vsync_stands_aside(self.plan.vrr, self.pacer.mode, false);
+        let vrr = present::fractional_vsync_stands_aside(
+            self.plan.vrr && !self.vrr.fell_back,
+            self.pacer.mode,
+            false,
+        );
         let refreshes = nightjar_policy::vsync::refreshes_per_frame(f64::from(refresh_hz), fps, vrr, self.settings.fractional_vsync);
         if refreshes <= 1 { return refreshes; }
         match self.held_times() {
@@ -201,8 +206,10 @@ impl Streaming {
         let keeping = self.keeper_on && self.keeper.is_some();
         let syncs = self.vrr.sync == present::VrrSync::Scan;
         if !syncs && !keeping { return false; }
-        let Some(beam) = self.race_probe.as_ref().and_then(race_probe::RaceProbe::beam) else { return false };
-        let Some(mut sample) = self.race_probe.as_ref().and_then(race_probe::RaceProbe::before) else { return false };
+        let Some(probe) = self.race_probe.as_ref() else { return false };
+        if !can_wait_out_scan(probe.verdict()) { return false; }
+        let Some(beam) = probe.beam() else { return false };
+        let Some(mut sample) = probe.before() else { return false };
         if let Some(keeper) = self.keeper.as_mut().filter(|_| keeping) {
             let seen = keeper.observe(session::now_us(), beam.since_scan_ns(&sample) / 1000, beam.row_of(&sample).is_some(), true);
             if let Some(floor) = seen.floor_us { eprintln!("nightjar: VRR low frame rate: the panel refreshes by itself after {:.1} ms", floor as f64 / 1e3); }
@@ -420,5 +427,59 @@ impl Streaming {
             warp.set_refresh_hz(refresh_hz);
             warp.repeat_now(now, timing, frame_us)
         })
+    }
+}
+
+/// Whether `wait_out_scan` may wait for a scan under way or finish drawing on `verdict`: only
+/// while the display check is still measuring or confirmed VRR is on, never once it returned
+/// `Verdict::Off(..)` (`Reason::Windowed`, `Reason::NoVrr`, etc.).
+fn can_wait_out_scan(verdict: &scanline::Verdict) -> bool {
+    matches!(verdict, scanline::Verdict::Checking | scanline::Verdict::On(..))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stream::scanline::{Beam, RaceCapability, Reason, Verdict};
+
+    #[test]
+    fn wait_out_scan_skips_when_verdict_is_off_including_windowed() {
+        let capability = RaceCapability {
+            tearing: true,
+            vrr: false,
+            flip_inferred: false,
+            scanline: true,
+        };
+        let beam = Beam {
+            rows: 1440,
+            blank_rows: 82,
+            total_rows: 1522,
+            scan_ns: 8_320_000,
+            refresh_hz: 120.0,
+            lines_per_ms: 183.0,
+            vblank_fraction: 0.05,
+            scans: 40,
+            idle_from: 1600,
+            longest_idle_ns: 0,
+            idle_scans: 0,
+        };
+        assert!(can_wait_out_scan(&Verdict::Checking));
+        assert!(can_wait_out_scan(&Verdict::On(
+            beam,
+            RaceCapability { vrr: true, flip_inferred: true, ..capability }
+        )));
+        for reason in [
+            Reason::Windowed,
+            Reason::NoVrr,
+            Reason::NoRestart,
+            Reason::NoIdle,
+            Reason::RowsDiffer,
+            Reason::NoScan,
+            Reason::NoScanline,
+            Reason::NoTearing,
+            Reason::VrrNoScanline,
+        ] {
+            assert!(!can_wait_out_scan(&Verdict::Off(reason, capability)), "{reason:?}");
+        }
     }
 }

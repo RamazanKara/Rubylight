@@ -312,3 +312,91 @@ fn decoded_hdr_check_rejects_wrong_av1_units_and_missing_light_metadata() -> Res
     assert!(check_decoded_hdr_metadata(&missing_light, expected, 2).is_err());
     Ok(())
 }
+
+#[test]
+fn hevc_forces_idr_rollover_before_16bit_poc_overflow_and_skips_other_codecs() -> Result<()> {
+    let rollover = butterpollo_media_policy::ltr::HEVC_POC_ROLLOVER_FRAMES;
+
+    // HEVC (`codec == 1`): keeps infinite GOP (`idrPeriod == u32::MAX`) and forces
+    // `NV_ENC_PIC_FLAG_FORCEIDR` once `HEVC_POC_ROLLOVER_FRAMES` have elapsed since `last_idr`.
+    reset();
+    let mut hevc = session(
+        &Negotiated {
+            codec: 1,
+            hdr: true,
+            ..Default::default()
+        },
+        ApiVersion(13, 0),
+    )?;
+    // SAFETY: HEVC session initializes `hevcConfig`.
+    let idr_period = unsafe { hevc.config.encodeCodecConfig.hevcConfig.idrPeriod };
+    assert_eq!(idr_period, u32::MAX);
+    let slot = input(&mut hevc, 17)?;
+    hevc.submit(slot, None, true, Instant::now())?;
+    assert!(hevc.poll()?[0].idr);
+    assert_eq!(hevc.last_idr, 1);
+
+    // Just before the rollover boundary: normal inter frame.
+    hevc.next = rollover;
+    assert!(!hevc.keyframe(false));
+    hevc.submit(slot, None, false, Instant::now())?;
+    assert!(!hevc.poll()?[0].idr);
+    assert_eq!(
+        state(|d| d.pictures.last().unwrap().encodePicFlags)
+            & _NV_ENC_PIC_FLAGS_NV_ENC_PIC_FLAG_FORCEIDR,
+        0
+    );
+
+    // Exactly at `1 + HEVC_POC_ROLLOVER_FRAMES`: `NV_ENC_PIC_FLAG_FORCEIDR` fires.
+    assert!(hevc.keyframe(false));
+    hevc.submit(slot, None, false, Instant::now())?;
+    assert_ne!(
+        state(|d| d.pictures.last().unwrap().encodePicFlags)
+            & _NV_ENC_PIC_FLAGS_NV_ENC_PIC_FLAG_FORCEIDR,
+        0
+    );
+    assert!(hevc.poll()?[0].idr);
+    assert_eq!(hevc.last_idr, 1 + rollover);
+
+    // Subsequent frame does not re-trigger rollover.
+    assert!(!hevc.keyframe(false));
+    hevc.submit(slot, None, false, Instant::now())?;
+    assert!(!hevc.poll()?[0].idr);
+
+    // Even when a rollover IDR is still pending in-flight (async/D3D12), the next
+    // frame must not emit a duplicate rollover IDR.
+    hevc.next = hevc.last_idr + rollover;
+    assert!(hevc.keyframe(false));
+    hevc.submit(slot, None, false, Instant::now())?;
+    assert!(!hevc.keyframe(false));
+    assert!(hevc.poll()?[0].idr);
+    drop(hevc);
+    assert_clean();
+
+    // H.264 (`codec == 0`) and AV1 (`codec == 2`) must not trigger HEVC POC rollover.
+    for codec in [0u8, 2] {
+        reset();
+        let mut encoder = session(
+            &Negotiated {
+                codec,
+                ..Default::default()
+            },
+            ApiVersion(13, 0),
+        )?;
+        let slot = input(&mut encoder, 19)?;
+        encoder.submit(slot, None, true, Instant::now())?;
+        assert!(encoder.poll()?[0].idr);
+        encoder.next = 1 + rollover;
+        assert!(!encoder.keyframe(false));
+        encoder.submit(slot, None, false, Instant::now())?;
+        assert_eq!(
+            state(|d| d.pictures.last().unwrap().encodePicFlags)
+                & _NV_ENC_PIC_FLAGS_NV_ENC_PIC_FLAG_FORCEIDR,
+            0
+        );
+        assert!(!encoder.poll()?[0].idr);
+        drop(encoder);
+        assert_clean();
+    }
+    Ok(())
+}

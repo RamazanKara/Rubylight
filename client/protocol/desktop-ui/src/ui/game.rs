@@ -306,7 +306,8 @@ impl Launcher {
         let cover_response = ui.interact(cover, Id::unique("game-cover"), Sense::CLICK);
         cover_response
             .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, game.title.clone()));
-        let art = shown_art(view, host_id, app_id);
+        let has_cover = game.artwork.cover.is_some();
+        let art = shown_cover_art(view, host_id, app_id, has_cover);
         let mut out = Vec::new();
         glass::cover_glow(
             &mut out,
@@ -330,7 +331,9 @@ impl Launcher {
             1.0,
         );
         ui.painter().extend(out);
-        request_cover(ui, view, host_id, app_id, &cover_response, commands);
+        if has_cover {
+            request_cover(ui, view, host_id, app_id, &cover_response, commands);
+        }
         let target = GameTarget::Library {
             app: app_id,
             favourite: false,

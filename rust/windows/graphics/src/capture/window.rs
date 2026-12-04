@@ -23,7 +23,7 @@ pub use butterpollo_media_policy::app_window::{WINDOW_TARGET_PREFIX as PREFIX, W
 /// instead of capturing the display the window is not on.
 pub(super) fn refuse_backend(kind: &str) -> Result<()> {
     match kind {
-        "ddx" | "dxgi" => bail!(
+        "ddx" | "dxgi" | "dda" => bail!(
             "a game window can only be captured with Windows Graphics Capture; Desktop Duplication captures whole displays. Select WGC or automatic capture"
         ),
         "amd" => bail!(

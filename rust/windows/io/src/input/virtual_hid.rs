@@ -12,12 +12,17 @@ use butterpollo_input_policy::{
 };
 use std::{
     sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
-use windows::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+use windows::Win32::UI::{
+    Accessibility::MOUSEKEYS, Input::KeyboardAndMouse::*, WindowsAndMessaging::*,
+};
+
+const MKF_MOUSEKEYSON: u32 = 0x0000_0001;
+const MKF_AVAILABLE: u32 = 0x0000_0002;
 
 /// How long a device that failed to plug waits before a stream may try again.
 const RETRY: Duration = Duration::from_secs(30);
@@ -457,6 +462,169 @@ pub fn single_display() -> bool {
     unsafe { GetSystemMetrics(SM_CMONITORS) == 1 }
 }
 
+const CURSOR_WAKE_INTERVAL_MS: u64 = 250;
+static WAKE_EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_CURSOR_WAKE_MS: AtomicU64 = AtomicU64::new(0);
+static CURSOR_WAKE_USERS: AtomicUsize = AtomicUsize::new(0);
+static SAVED_MOUSE_KEYS: Mutex<Option<MOUSEKEYS>> = Mutex::new(None);
+
+/// Pure decision helper for whether Windows may be suppressing the OS cursor after a
+/// `SendInput` mouse move (`CURSOR_SUPPRESSED` or no physical/virtual mouse present).
+pub(super) const fn should_wake_suppressed_cursor(cursor_flags: u32, mouse_present: bool) -> bool {
+    cursor_flags == CURSOR_SUPPRESSED.0 || !mouse_present
+}
+
+/// Whether `inputs` contains at least one mouse move (`MOUSEEVENTF_MOVE`).
+pub(super) fn has_mouse_move(inputs: &[INPUT]) -> bool {
+    inputs.iter().any(|input| {
+        input.r#type == INPUT_MOUSE
+            // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
+            && unsafe { input.Anonymous.mi.dwFlags }.contains(MOUSEEVENTF_MOVE)
+    })
+}
+
+pub(super) fn acquire_cursor_wake() {
+    CURSOR_WAKE_USERS.fetch_add(1, Ordering::AcqRel);
+}
+
+pub(super) fn release_cursor_wake() {
+    let prev = CURSOR_WAKE_USERS.fetch_sub(1, Ordering::AcqRel);
+    if prev == 1 {
+        restore_mouse_keys_if_saved();
+    }
+}
+
+fn restore_mouse_keys_in(
+    saved_slot: &Mutex<Option<MOUSEKEYS>>,
+    mut set_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+) {
+    let mut guard = saved_slot.lock().unwrap();
+    let Some(mut saved) = guard.take() else {
+        return;
+    };
+    saved.cbSize = size_of::<MOUSEKEYS>() as u32;
+    let _ = set_mouse_keys(&mut saved);
+}
+
+fn restore_mouse_keys_if_saved() {
+    restore_mouse_keys_in(&SAVED_MOUSE_KEYS, |saved| {
+        // SAFETY: `saved` is a valid initialized `MOUSEKEYS` struct with `cbSize` set.
+        unsafe {
+            SystemParametersInfoW(
+                SPI_SETMOUSEKEYS,
+                saved.cbSize,
+                Some((saved as *mut MOUSEKEYS).cast()),
+                SPIF_SENDCHANGE,
+            )
+        }
+        .is_ok()
+    });
+}
+
+fn enable_mouse_keys_fallback_in(
+    saved_slot: &Mutex<Option<MOUSEKEYS>>,
+    wake_users: &AtomicUsize,
+    mut get_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+    mut set_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+) {
+    let mut guard = saved_slot.lock().unwrap();
+    if wake_users.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let mut mk = MOUSEKEYS {
+        cbSize: size_of::<MOUSEKEYS>() as u32,
+        ..Default::default()
+    };
+    if !get_mouse_keys(&mut mk) {
+        return;
+    }
+    if mk.dwFlags & MKF_MOUSEKEYSON != 0 {
+        return;
+    }
+    let prior = mk;
+    mk.dwFlags |= MKF_MOUSEKEYSON | MKF_AVAILABLE;
+    if set_mouse_keys(&mut mk) {
+        if guard.is_none() {
+            *guard = Some(prior);
+        }
+        tracing::info!(
+            "enabled Windows Mouse Keys fallback to keep the OS cursor visible without a physical mouse"
+        );
+    }
+}
+
+fn enable_mouse_keys_fallback() {
+    enable_mouse_keys_fallback_in(
+        &SAVED_MOUSE_KEYS,
+        &CURSOR_WAKE_USERS,
+        |mk| {
+            // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
+            unsafe {
+                SystemParametersInfoW(
+                    SPI_GETMOUSEKEYS,
+                    mk.cbSize,
+                    Some((mk as *mut MOUSEKEYS).cast()),
+                    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                )
+            }
+            .is_ok()
+        },
+        |mk| {
+            // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
+            unsafe {
+                SystemParametersInfoW(
+                    SPI_SETMOUSEKEYS,
+                    mk.cbSize,
+                    Some((mk as *mut MOUSEKEYS).cast()),
+                    SPIF_SENDCHANGE,
+                )
+            }
+            .is_ok()
+        },
+    );
+}
+
+/// Wakes Windows' suppressed hardware/software cursor when mouse moves fall back to
+/// `SendInput` on Windows 11 systems with no physical mouse (`SM_MOUSEPRESENT == 0`) or
+/// while `CURSOR_SUPPRESSED` is active (`IsCursorVisible == 0` in IddCx). Throttled to
+/// avoid overhead on 1000 Hz pointer polling.
+pub(super) fn wake_suppressed_cursor_if_needed() {
+    if cfg!(test) {
+        return;
+    }
+    let now_ms = WAKE_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1;
+    let prev = LAST_CURSOR_WAKE_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(prev) < CURSOR_WAKE_INTERVAL_MS
+        || LAST_CURSOR_WAKE_MS
+            .compare_exchange(prev, now_ms, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return;
+    }
+    let mut ci = CURSORINFO {
+        cbSize: size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `ci` is a live `CURSORINFO` buffer with `cbSize` initialized.
+    let cursor_flags = if unsafe { GetCursorInfo(&mut ci) }.is_ok() {
+        ci.flags.0
+    } else {
+        0
+    };
+    // SAFETY: GetSystemMetrics takes a metric constant and borrows nothing.
+    let mouse_present = unsafe { GetSystemMetrics(SM_MOUSEPRESENT) != 0 };
+    if !should_wake_suppressed_cursor(cursor_flags, mouse_present) {
+        restore_mouse_keys_if_saved();
+        return;
+    }
+    if MOUSE.ready() {
+        let _ = MOUSE.with(|mouse| mouse.motion(0, 0));
+    }
+    if !mouse_present {
+        enable_mouse_keys_fallback();
+    }
+}
+
 /// The device serial, fixed so Windows keeps one device instance for the mouse and one for the
 /// touchpad across streams and host restarts. A serial per host process made every restart a
 /// new device and left the old one behind as a ghost (793 mice on the RX 7900 XT PC by
@@ -684,5 +852,134 @@ mod tests {
         worker.join().unwrap();
         assert!(!result);
         assert!(!RACE_SLOT.ready_flag.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn suppressed_cursor_wake_triggers_on_suppression_or_mouseless_desktop() {
+        assert!(!should_wake_suppressed_cursor(0, true));
+        assert!(!should_wake_suppressed_cursor(CURSOR_SHOWING.0, true));
+        assert!(should_wake_suppressed_cursor(CURSOR_SUPPRESSED.0, true));
+        assert!(should_wake_suppressed_cursor(CURSOR_SHOWING.0, false));
+        assert!(should_wake_suppressed_cursor(CURSOR_SUPPRESSED.0, false));
+
+        let move_only = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 5,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }];
+        let click_only = [INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: 0,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_LEFTDOWN,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }];
+        assert!(has_mouse_move(&move_only));
+        assert!(!has_mouse_move(&click_only));
+        assert!(!has_mouse_move(&[]));
+    }
+
+    #[test]
+    fn mouse_keys_fallback_skips_when_cursor_wake_users_already_released() {
+        let saved = Mutex::new(None);
+        let users = AtomicUsize::new(0);
+        let mut set_called = false;
+        enable_mouse_keys_fallback_in(
+            &saved,
+            &users,
+            |_| true,
+            |_| {
+                set_called = true;
+                true
+            },
+        );
+        assert!(!set_called);
+        assert!(saved.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn mouse_keys_fallback_serializes_concurrent_enable_and_restore() {
+        use std::sync::{Arc, atomic::AtomicBool, mpsc};
+
+        let saved = Arc::new(Mutex::new(None));
+        let users = Arc::new(AtomicUsize::new(1));
+        let os_mouse_keys = Arc::new(Mutex::new(MOUSEKEYS {
+            cbSize: size_of::<MOUSEKEYS>() as u32,
+            ..Default::default()
+        }));
+
+        let (enable_entered_tx, enable_entered_rx) = mpsc::channel();
+        let (allow_enable_finish_tx, allow_enable_finish_rx) = mpsc::channel();
+        let (restore_started_tx, restore_started_rx) = mpsc::channel();
+        let restore_completed = Arc::new(AtomicBool::new(false));
+
+        let saved_en = saved.clone();
+        let users_en = users.clone();
+        let os_en = os_mouse_keys.clone();
+        let enabler = std::thread::spawn(move || {
+            enable_mouse_keys_fallback_in(
+                &saved_en,
+                &users_en,
+                |mk| {
+                    *mk = *os_en.lock().unwrap();
+                    true
+                },
+                |mk| {
+                    enable_entered_tx.send(()).unwrap();
+                    allow_enable_finish_rx.recv().unwrap();
+                    *os_en.lock().unwrap() = *mk;
+                    true
+                },
+            );
+        });
+
+        enable_entered_rx.recv().unwrap();
+
+        // Stream exits concurrently while `enable_mouse_keys_fallback_in` is inside SPI_SETMOUSEKEYS.
+        users.store(0, Ordering::Release);
+        let saved_re = saved.clone();
+        let os_re = os_mouse_keys.clone();
+        let done_flag = restore_completed.clone();
+        let restorer = std::thread::spawn(move || {
+            restore_started_tx.send(()).unwrap();
+            restore_mouse_keys_in(&saved_re, |mk| {
+                *os_re.lock().unwrap() = *mk;
+                true
+            });
+            done_flag.store(true, Ordering::Release);
+        });
+
+        restore_started_rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            !restore_completed.load(Ordering::Acquire),
+            "restore must serialize behind SAVED_MOUSE_KEYS while enable is in flight"
+        );
+
+        allow_enable_finish_tx.send(()).unwrap();
+        enabler.join().unwrap();
+        restorer.join().unwrap();
+
+        assert!(restore_completed.load(Ordering::Acquire));
+        assert_eq!(
+            os_mouse_keys.lock().unwrap().dwFlags & MKF_MOUSEKEYSON,
+            0,
+            "Windows Mouse Keys must be restored OFF after concurrent stream exit"
+        );
+        assert!(saved.lock().unwrap().is_none());
     }
 }

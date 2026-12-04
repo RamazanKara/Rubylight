@@ -87,6 +87,18 @@ impl<'a> AppStop<'a> {
     }
 }
 
+/// Drops `displays` first so Windows restores display topology (e.g. turning
+/// HDMI monitors back on after Exclusive mode) before releasing `audio`.
+pub(crate) fn drop_displays_then_audio<D, A>(
+    take_displays: impl FnOnce() -> D,
+    take_audio: impl FnOnce() -> A,
+) {
+    let displays = take_displays();
+    drop(displays);
+    let audio = take_audio();
+    drop(audio);
+}
+
 impl Host {
     pub fn stop_app(&self, why: AppStop<'_>) {
         // Shutdown's whole stop runs under main's wait: the audio route may hold
@@ -125,9 +137,10 @@ impl Host {
                 std::thread::scope(|scope| {
                     scope.spawn(move || self.release_audio_by(stopped_rx, deadline));
                     self.end_app(Some(running), why);
-                    let audio = self.app_audio.lock().unwrap().take();
-                    let displays = std::mem::take(&mut *self.app_display.lock().unwrap());
-                    drop((audio, displays));
+                    drop_displays_then_audio(
+                        || std::mem::take(&mut *self.app_display.lock().unwrap()),
+                        || self.app_audio.lock().unwrap().take(),
+                    );
                 });
             } else {
                 let audio = self.app_audio.lock().unwrap().take();
@@ -139,9 +152,10 @@ impl Host {
             return;
         }
         self.end_app(app, why);
-        let audio = self.app_audio.lock().unwrap().take();
-        let displays = std::mem::take(&mut *self.app_display.lock().unwrap());
-        drop((audio, displays));
+        drop_displays_then_audio(
+            || std::mem::take(&mut *self.app_display.lock().unwrap()),
+            || self.app_audio.lock().unwrap().take(),
+        );
         drop(teardown);
         self.device_guests.wake_sweeper();
     }
@@ -210,6 +224,13 @@ impl Host {
 
     pub fn reap_paused_display(&self) {
         self.settle_move();
+        // Release expired displays FIRST so monitors power back on (e.g. HDMI
+        // audio endpoints begin re-enumerating) before audio defaults restore.
+        self.reap_expired_displays();
+        self.reap_idle_audio();
+    }
+
+    fn reap_idle_audio(&self) {
         // With `hold_sink_while_paused` a game left running keeps the virtual
         // speakers as the default until a device returns, End session or the
         // game stops, so the PC's own speakers stay silent meanwhile.
@@ -230,6 +251,9 @@ impl Host {
             }
         };
         drop(audio);
+    }
+
+    fn reap_expired_displays(&self) {
         // A stream that moved to another device, which runs now, gives its display up at once.
         let moved = self.moves.displays_to_release();
         {
@@ -398,6 +422,45 @@ impl Host {
                     &warnings,
                     "display_layout_learned",
                     &crate::display_session::legacy_layout_notice(&changed, host_layout),
+                );
+            }
+        }
+        // Profiles migrated by earlier releases stamped `LEARNED_OVER = "exclusive"`
+        // onto legacy `"extended"` entries instead of clearing them (#216). Clear
+        // those stale non-user entries once when the host uses `"exclusive"` so
+        // physical monitors turn off cleanly.
+        if paired.document["root"]["legacy_exclusive_extended_cleared"].as_bool() != Some(true) {
+            let host_layout = crate::display_session::legacy_host_layout(&config);
+            let mut cleared = Vec::new();
+            if host_layout == "exclusive" {
+                for client in &mut paired.clients {
+                    let layout = client
+                        .extra
+                        .get("virtual_display_layout")
+                        .and_then(serde_json::Value::as_str);
+                    let over = client
+                        .extra
+                        .get(crate::display_session::LEARNED_OVER)
+                        .and_then(serde_json::Value::as_str);
+                    let chosen = client
+                        .extra
+                        .get(crate::display_session::SET_BY_USER)
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true);
+                    if layout == Some("extended") && over == Some("exclusive") && !chosen {
+                        client.extra.remove("virtual_display_layout");
+                        client.extra.remove(crate::display_session::LEARNED_OVER);
+                        cleared.push(client.name.clone());
+                    }
+                }
+            }
+            paired.document["root"]["legacy_exclusive_extended_cleared"] = true.into();
+            if !cleared.is_empty() {
+                crate::host_warnings::notice(
+                    &directory,
+                    &warnings,
+                    "display_layout_learned",
+                    &crate::display_session::legacy_layout_notice(&cleared, host_layout),
                 );
             }
         }
@@ -655,5 +718,95 @@ mod drop_outside_lock_tests {
             !audio.contains("*h.app_audio.lock().unwrap() = Some("),
             "stream/audio.rs must replace app_audio and drop previous outside the lock"
         );
+
+        // #217: displays must drop strictly before audio in stop_app, reap_paused_display,
+        // runtime::release_displays, and nvhttp/launch_steps.rs (AppStop::Replaced).
+        assert!(
+            stop_app.contains("drop_displays_then_audio("),
+            "stop_app must drop displays before audio via drop_displays_then_audio"
+        );
+        let runtime = include_str!("../runtime.rs").replace("\r\n", "\n");
+        let release_displays = &runtime[runtime.find("pub fn release_displays(").unwrap()
+            ..runtime.find("struct RestoreHotkey").unwrap()];
+        assert!(
+            !release_displays.contains("drop((audio, displays))")
+                && release_displays.contains("drop_displays_then_audio("),
+            "runtime::release_displays must drop displays before audio via drop_displays_then_audio"
+        );
+        assert!(
+            !launch_steps.contains("drop((audio, displays))")
+                && launch_steps.contains("drop_displays_then_audio("),
+            "nvhttp/launch_steps.rs must drop displays before audio via drop_displays_then_audio"
+        );
+        let reap = &lifecycle[lifecycle.find("pub fn reap_paused_display(").unwrap()
+            ..lifecycle.find("fn reap_idle_audio(").unwrap()];
+        let displays_pos = reap
+            .find("self.reap_expired_displays()")
+            .expect("reap_paused_display must call reap_expired_displays");
+        let audio_pos = reap
+            .find("self.reap_idle_audio()")
+            .expect("reap_paused_display must call reap_idle_audio");
+        assert!(
+            displays_pos < audio_pos,
+            "reap_paused_display must release expired displays before audio"
+        );
+    }
+
+    #[test]
+    fn drop_displays_then_audio_drops_displays_strictly_before_audio() {
+        struct DropTag {
+            name: &'static str,
+            order: Arc<Mutex<Vec<&'static str>>>,
+        }
+        impl Drop for DropTag {
+            fn drop(&mut self) {
+                self.order.lock().unwrap().push(self.name);
+            }
+        }
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let d_order = order.clone();
+        let a_order = order.clone();
+        drop_displays_then_audio(
+            || DropTag {
+                name: "display",
+                order: d_order,
+            },
+            || DropTag {
+                name: "audio",
+                order: a_order,
+            },
+        );
+        assert_eq!(*order.lock().unwrap(), vec!["display", "audio"]);
+    }
+
+    #[test]
+    fn stop_app_and_reap_paused_display_release_both_displays_and_audio() {
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.app_audio.lock().unwrap() = Some(Arc::new(
+            butterpollo_win_io::audio_route::Route::detached(&f.host.directory),
+        ));
+        f.host.stop_app(AppStop::Test);
+        assert!(f.host.app_display.lock().unwrap().is_empty());
+        assert!(f.host.app_audio.lock().unwrap().is_none());
+
+        // With hold_sink_while_paused=true and a running app, reap_paused_display keeps
+        // app_audio while clearing expired displays; with it off, app_audio is cleared too.
+        *f.host.config.write().unwrap() =
+            Config::parse("hold_sink_while_paused=true\ndd_config_revert_delay=0").unwrap();
+        let mut running = crate::process::RunningApp::with_environment(
+            &butterpollo_session::state::App::desktop(),
+            Default::default(),
+        )
+        .unwrap();
+        running.owner = "owner".into();
+        *f.host.current_app.lock().unwrap() = Some(running);
+        *f.host.app_audio.lock().unwrap() = Some(Arc::new(
+            butterpollo_win_io::audio_route::Route::detached(&f.host.directory),
+        ));
+        f.host.reap_paused_display();
+        assert!(f.host.app_audio.lock().unwrap().is_some());
+        *f.host.current_app.lock().unwrap() = None;
+        f.host.reap_paused_display();
+        assert!(f.host.app_audio.lock().unwrap().is_none());
     }
 }

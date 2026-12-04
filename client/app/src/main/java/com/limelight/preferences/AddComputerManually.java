@@ -514,6 +514,12 @@ public class AddComputerManually extends NightjarActivity {
         super.onCreate(savedInstanceState);
 
         UiHelper.setLocale(this);
+        boolean tv = com.limelight.ui.GlassForm.of(this) == com.limelight.ui.GlassForm.TELEVISION;
+        if (tv) {
+            // Prevent TV's floating IME from covering the QR button and hint on open; show only when the field is activated.
+            getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
 
         setContentView(R.layout.activity_add_computer_manually);
         View content = findViewById(android.R.id.content);

@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "帧率限制器",
-    "desc": "Rubylight 可以通过 RTSS（推荐）或 NVIDIA Control Panel（实验性）应用全局帧率限制，并在串流停止后恢复原来的驱动设置。",
+    "desc": "Rubylight 可以在串流期间通过 RTSS 应用全局帧率限制。",
     "frame_limiter_fps_limit": "帧率限制器 FPS 限制",
     "virtual_display_refresh": "虚拟显示器刷新率",
     "virtual_display_refresh_desc": "虚拟显示器的刷新率：两倍串流帧率为默认值；1000 Hz 让限帧游戏的帧间隔更均匀。关闭也会结束自动 FPS 限制。",

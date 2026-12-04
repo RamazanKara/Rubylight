@@ -316,6 +316,50 @@ public class MediaCodecPhaseReportTest {
         }
     }
 
+    @Test public void balancedSixtyOnOneTwentyReportsDecoderReadySlackOverHeldGrid() throws Exception {
+        long iv120 = 8_333_333L;
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).create()) {
+            MediaCodecDecoderRenderer renderer = renderer(controller.get(), false);
+            PreferenceConfiguration prefs = ReflectionHelpers.getField(renderer, "prefs");
+            prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
+            renderer.setStreamFrameRateMilliHz(60_000);
+            ReflectionHelpers.setField(renderer, "outputVsyncAvailable", true);
+            ReflectionHelpers.setField(renderer, "outputHasArrSupport", false);
+            ReflectionHelpers.setField(renderer, "vsyncIntervalNs", iv120);
+            ReflectionHelpers.setField(renderer, "appVsyncOffsetNs", 1_000_000L);
+            MediaCodec codec = MediaCodec.createDecoderByType("video/avc");
+            try {
+                ReflectionHelpers.setField(renderer, "videoDecoder", codec);
+                IntRing queue = ReflectionHelpers.getField(renderer, "outputBufferQueue");
+                long cbNs = 1_000_000_000L;
+                long outputReadyNs = cbNs - 2_500_000L;
+                renderer.frameLatencyStats.onDecoderInput(10, 10L, outputReadyNs - 1_000_000L,
+                        outputReadyNs - 1_000_000L, outputReadyNs - 1_000_000L, (char) 0);
+                renderer.frameLatencyStats.onDecoderOutput(10, 10L, outputReadyNs);
+                queue.add(10);
+
+                renderer.onFrameTimeline(cbNs, cbNs + 11_333_333L, cbNs + 1_000_000L);
+                assertEquals(Collections.singletonList(2 * iv120), SlackBridge.intervals);
+                assertEquals(Collections.singletonList(2_500_000L - MediaCodecDecoderRenderer.SCHEDULED_LATCH_ROOM_NS),
+                        SlackBridge.slacks);
+
+                // Mismatched rate (60 fps on 90 Hz -> heldRefreshes == 1) and ARR skip reporting.
+                SlackBridge.slacks.clear();
+                SlackBridge.intervals.clear();
+                ReflectionHelpers.setField(renderer, "vsyncIntervalNs", 11_111_111L);
+                renderer.frameLatencyStats.onDecoderInput(11, 11L, cbNs + 20_000_000L,
+                        cbNs + 20_000_000L, cbNs + 20_000_000L, (char) 0);
+                renderer.frameLatencyStats.onDecoderOutput(11, 11L, cbNs + 20_000_000L);
+                queue.add(11);
+                renderer.onFrameTimeline(cbNs + 22_222_222L, cbNs + 33_333_333L, cbNs + 23_222_222L);
+                assertTrue("60-on-90 mismatched refresh must not send 90 Hz phase reports", SlackBridge.slacks.isEmpty());
+            } finally {
+                ReflectionHelpers.setField(renderer, "stopping", true);
+                codec.release();
+            }
+        }
+    }
+
     private static MediaCodecDecoderRenderer smoothRenderer(Activity activity, long interval) {
         MediaCodecDecoderRenderer renderer = renderer(activity, false);
         PreferenceConfiguration prefs = ReflectionHelpers.getField(renderer, "prefs");

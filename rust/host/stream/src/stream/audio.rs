@@ -470,6 +470,8 @@ impl Media {
                                 let previous = h.app_audio.lock().unwrap().replace(value.clone());
                                 drop(previous);
                             }
+                            *s.launch.audio_preparation.lock().unwrap() =
+                                Some(Box::new(value.clone()));
                             route = Some(value);
                         }
                         Err(error) => {

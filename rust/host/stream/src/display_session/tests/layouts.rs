@@ -334,29 +334,21 @@ fn a_learned_device_layout_yields_when_the_host_layout_changes() {
     );
 }
 #[test]
-fn a_legacy_extended_layout_stays_on_an_exclusive_host_and_still_applies() {
-    // A device layout from 2.4.1-2.5.9 (a stream learned it) or from before 3.0.0 (the user
-    // picked Extend in Devices) looks the same: neither marker exists. On an exclusive host
-    // it must stay as it is, or the upgrade would turn the user's monitors off.
+fn a_legacy_extended_layout_yields_on_an_exclusive_host() {
+    // Stale pre-marker "extended" entries without SET_BY_USER must yield to an
+    // exclusive host so physical monitors still turn off (#216).
     let mut clients = vec![legacy_extended()];
     let exclusive = Config::parse("virtual_display_layout=exclusive").unwrap();
     assert_eq!(
         migrate_legacy_extended_layouts(&mut clients, "exclusive"),
         ["Device".to_owned()]
     );
-    assert_eq!(
-        clients[0].extra["virtual_display_layout"],
-        serde_json::json!("extended")
-    );
-    assert_eq!(
-        clients[0].extra[LEARNED_OVER],
-        serde_json::json!("exclusive")
-    );
+    assert!(!clients[0].extra.contains_key("virtual_display_layout"));
+    assert!(!clients[0].extra.contains_key(LEARNED_OVER));
     assert_eq!(
         virtual_display_layout(&exclusive, &clients[0], None, None),
-        "extended"
+        "exclusive"
     );
-    // It follows the host from then on: an extended_primary host wins over the kept layout.
     let primary = Config::parse("virtual_display_layout=extended_primary").unwrap();
     assert_eq!(
         virtual_display_layout(&primary, &clients[0], None, None),
@@ -386,18 +378,18 @@ fn a_legacy_extended_layout_yields_when_the_host_asks_for_the_primary() {
 
 #[test]
 fn an_app_that_asks_for_the_primary_gets_it_while_a_legacy_layout_stays() {
-    let exclusive = Config::parse("virtual_display_layout=exclusive").unwrap();
+    let isolated = Config::parse("virtual_display_layout=extended_isolated").unwrap();
     let primary: butterpollo_session::state::App = serde_json::from_value(
         serde_json::json!({"name":"Game","virtual-display-layout":"extended_primary"}),
     )
     .unwrap();
     let plain: butterpollo_session::state::App =
         serde_json::from_value(serde_json::json!({"name":"Desktop"})).unwrap();
-    // Only an app asks for the primary: the device keeps its layout, learned over the host's,
-    // so that app gets the main screen while the host and the other apps keep "extended".
+    // On a host layout that does not turn monitors off or ask for primary, the legacy
+    // "extended" stays learned over it so apps asking for primary still get primary.
     let mut clients = vec![legacy_extended()];
     assert_eq!(
-        migrate_legacy_extended_layouts(&mut clients, "exclusive"),
+        migrate_legacy_extended_layouts(&mut clients, "extended_isolated"),
         ["Device".to_owned()]
     );
     assert_eq!(
@@ -406,18 +398,18 @@ fn an_app_that_asks_for_the_primary_gets_it_while_a_legacy_layout_stays() {
     );
     assert_eq!(
         clients[0].extra[LEARNED_OVER],
-        serde_json::json!("exclusive")
+        serde_json::json!("extended_isolated")
     );
     assert_eq!(
-        virtual_display_layout(&exclusive, &clients[0], None, None),
+        virtual_display_layout(&isolated, &clients[0], None, None),
         "extended"
     );
     assert_eq!(
-        virtual_display_layout(&exclusive, &clients[0], Some(&plain), None),
+        virtual_display_layout(&isolated, &clients[0], Some(&plain), None),
         "extended"
     );
     assert_eq!(
-        virtual_display_layout(&exclusive, &clients[0], Some(&primary), None),
+        virtual_display_layout(&isolated, &clients[0], Some(&primary), None),
         "extended_primary"
     );
 }
@@ -447,16 +439,18 @@ fn a_picked_or_already_marked_legacy_layout_is_left_alone() {
 #[test]
 fn the_legacy_layout_notice_says_which_branch_happened() {
     let devices = ["Steam Deck".to_owned(), "Phone".to_owned()];
-    // Kept: the host does not ask for the primary, so the device keeps Extend as learned.
-    let kept = legacy_layout_notice(&devices, "exclusive");
+    // Kept: the host uses an extended-isolated layout, so the device keeps Extend as learned.
+    let kept = legacy_layout_notice(&devices, "extended_isolated");
     assert!(kept.starts_with("Steam Deck, Phone keep Extend"), "{kept}");
     assert!(kept.contains("marked as learned"), "{kept}");
     assert!(kept.contains("under Devices"), "{kept}");
-    // Removed: the host asks for the primary, so the device follows the host layout.
-    assert_eq!(
-        legacy_layout_notice(&devices, "extended_primary"),
-        "Steam Deck, Phone follow the host's display layout again."
-    );
+    // Removed: the host asks for exclusive or primary, so the device follows the host layout.
+    for host in ["exclusive", "extended_primary"] {
+        assert_eq!(
+            legacy_layout_notice(&devices, host),
+            "Steam Deck, Phone follow the host's display layout again."
+        );
+    }
 }
 
 #[test]

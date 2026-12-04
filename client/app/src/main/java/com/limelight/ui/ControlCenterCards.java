@@ -364,17 +364,23 @@ final class ControlCenterCards {
      * while the slider has the focus; D-pad left and right move the slider. Answers the line showing the value.
      */
     static TextView sliderCard(Context context, LinearLayout content, CharSequence label, CharSequence value, StepSlider slider) {
+        return sliderCard(context, content, label, value, slider, context.getResources().getConfiguration().screenHeightDp);
+    }
+
+    static TextView sliderCard(Context context, LinearLayout content, CharSequence label, CharSequence value,
+                               StepSlider slider, int windowHeightDp) {
         Resources res = context.getResources();
         int gap = res.getDimensionPixelSize(R.dimen.control_center_gap);
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setMinimumHeight(res.getDimensionPixelSize(R.dimen.nj_size_control_center_card));
+        card.setMinimumHeight(cardHeight(context, windowHeightDp));
         card.setBackground(new Tint(context, Tint.Kind.CARD, res.getDimension(R.dimen.nj_radius_control)));
         TextView shown = ActionSheetRows.addSliderRow(context, card, label, value, slider, gap);
+        boolean tv = television(context);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(gap, gap / 2, gap, gap / 2);
+        params.setMargins(gap, tv ? gap / 4 : gap / 2, gap, tv ? gap / 4 : gap / 2);
         content.addView(card, params);
         return shown;
     }

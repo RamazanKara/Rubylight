@@ -19,13 +19,17 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.InputDevice;
 
 import androidx.core.content.ContextCompat;
 
 import com.limelight.LimeLog;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -40,6 +44,7 @@ public final class SteamControllerBleManager {
     private final UsbDriverListener listener;
     private final boolean motionAllowed;
     private final Map<String, SteamControllerBleDriver> drivers = new HashMap<>();
+    private final List<SteamControllerBleDriver> closingDrivers = new ArrayList<>();
     private int nextDeviceId = BASE_DEVICE_ID;
     private BroadcastReceiver aclReceiver;
 
@@ -211,17 +216,49 @@ public final class SteamControllerBleManager {
         return false;
     }
 
-    public synchronized void stop() {
-        if (aclReceiver != null) {
-            try {
-                context.unregisterReceiver(aclReceiver);
-            } catch (IllegalArgumentException ignored) {
+    public void stop() {
+        List<SteamControllerBleDriver> toStop;
+        synchronized (this) {
+            if (aclReceiver != null) {
+                try {
+                    context.unregisterReceiver(aclReceiver);
+                } catch (IllegalArgumentException ignored) {
+                }
+                aclReceiver = null;
             }
-            aclReceiver = null;
+            toStop = new ArrayList<>(drivers.values());
+            drivers.clear();
+            closingDrivers.addAll(toStop);
         }
-        for (SteamControllerBleDriver driver : drivers.values()) {
+        for (SteamControllerBleDriver driver : toStop) {
             driver.stop();
         }
-        drivers.clear();
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            awaitClose(SteamControllerBleDriver.CLOSE_FALLBACK_MS + 250L);
+        }
+    }
+
+    /** Waits up to {@code timeoutMs} for stopped BLE drivers to drain restore GATT writes and close. */
+    public boolean awaitClose(long timeoutMs) {
+        List<SteamControllerBleDriver> pending;
+        synchronized (this) {
+            if (closingDrivers.isEmpty()) {
+                return true;
+            }
+            pending = new ArrayList<>(closingDrivers);
+        }
+        long deadlineMs = SystemClock.uptimeMillis() + Math.max(0L, timeoutMs);
+        boolean allClosed = true;
+        for (SteamControllerBleDriver driver : pending) {
+            long remainingMs = Math.max(0L, deadlineMs - SystemClock.uptimeMillis());
+            if (driver.awaitClose(remainingMs)) {
+                synchronized (this) {
+                    closingDrivers.remove(driver);
+                }
+            } else {
+                allClosed = false;
+            }
+        }
+        return allClosed;
     }
 }

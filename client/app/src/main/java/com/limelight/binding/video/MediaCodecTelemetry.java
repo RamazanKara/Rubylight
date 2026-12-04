@@ -141,6 +141,7 @@ final class MediaCodecTelemetry {
         r.pyroWaveRenderer.pollRenderedFrames(r.frameLatencyStats);
         r.vulkanHelper.pollVulkan();
         r.recovery.recordVendorKeyHang();
+        r.recovery.onOutputProgressTick();
         r.vulkanHelper.logScanoutLatency(System.nanoTime());
         String displayQueueEvent = r.framePresenter.displayQueue.takeEvent();
         if (displayQueueEvent != null) LimeLog.info(displayQueueEvent);

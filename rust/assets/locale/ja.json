@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "FPS リミッター",
-    "desc": "Rubylight は RTSS (推奨) または NVIDIA Control Panel (実験的) 経由でグローバルなフレーム制限を適用し、ストリーム停止時に元のドライバー設定を復元できます。",
+    "desc": "Rubylight はストリーミング中に RTSS 経由でグローバルなフレーム制限を適用できます。",
     "frame_limiter_fps_limit": "FPS リミッターの FPS 上限",
     "virtual_display_refresh": "仮想ディスプレイのリフレッシュレート",
     "virtual_display_refresh_desc": "仮想ディスプレイのリフレッシュレート: ストリームレートの 2 倍が既定で、1000 Hz では FPS 制限されたゲームのフレームがより均等な間隔になります。オフにすると自動 FPS 制限も終了します。",

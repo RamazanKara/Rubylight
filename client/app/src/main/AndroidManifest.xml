@@ -315,7 +315,7 @@
             android:exported="false"
             android:theme="@style/AppTheme"
             android:resizeableActivity="true"
-            android:windowSoftInputMode="stateVisible|adjustResize"
+            android:windowSoftInputMode="stateUnchanged|adjustResize"
             android:enableOnBackInvokedCallback="true"
             android:configChanges="mcc|mnc|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|orientation|screenSize|smallestScreenSize|layoutDirection"
             android:label="@string/title_add_pc">

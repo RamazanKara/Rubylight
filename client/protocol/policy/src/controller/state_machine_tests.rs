@@ -140,6 +140,129 @@ fn usb_guide_hold_step_handles_tap_hold_and_chords() {
 }
 
 #[test]
+fn usb_guide_hold_step_ignores_sc26_capacitive_touch_and_keeps_digital_chords() {
+    use rubylight_protocol::controller_identity::BUTTON_C;
+    use rubylight_protocol::steam_controller as sc;
+
+    let touch_flags = [
+        sc::LEFT_GRIP_TOUCH_FLAG,
+        sc::RIGHT_GRIP_TOUCH_FLAG,
+        sc::LEFT_STICK_TOUCH_FLAG,
+        sc::RIGHT_STICK_TOUCH_FLAG,
+        crate::sc26_hid::TOUCH_ONLY_FLAGS,
+    ];
+
+    for touch in touch_flags {
+        // Pressing Guide while touching capacitive grips/sticks still starts the hold timer.
+        let s1 = usb_guide_hold_step_with_mask(
+            false,
+            0,
+            false,
+            button::SPECIAL | touch,
+            1000,
+            true,
+            crate::sc26_hid::TOUCH_ONLY_FLAGS,
+        );
+        assert!(s1.guide_down, "touch={touch:#x}");
+        assert!(s1.schedule_hold, "touch={touch:#x}");
+        assert!(!s1.cancel_hold, "touch={touch:#x}");
+        assert_eq!(
+            s1.guide_hold_bits, 1,
+            "hold stays pending for touch={touch:#x}"
+        );
+        assert_eq!(
+            s1.out_buttons, touch,
+            "Guide withheld while touch passes through"
+        );
+
+        // Additional capacitive touch bits arriving mid-hold do not cancel Guide hold.
+        let s2 = usb_guide_hold_step_with_mask(
+            s1.guide_down,
+            s1.guide_hold_bits,
+            s1.guide_tapping,
+            button::SPECIAL | crate::sc26_hid::TOUCH_ONLY_FLAGS,
+            1000,
+            true,
+            crate::sc26_hid::TOUCH_ONLY_FLAGS,
+        );
+        assert!(s2.guide_down);
+        assert!(!s2.schedule_hold);
+        assert!(
+            !s2.cancel_hold,
+            "capacitive touch must not cancel pending Guide hold"
+        );
+        assert_eq!(s2.guide_hold_bits, 1);
+        assert_eq!(s2.out_buttons, crate::sc26_hid::TOUCH_ONLY_FLAGS);
+
+        // Releasing Guide while capacitive touch stays active still emits the Guide tap.
+        let s3 = usb_guide_hold_step_with_mask(
+            s2.guide_down,
+            s2.guide_hold_bits,
+            s2.guide_tapping,
+            touch,
+            1000,
+            true,
+            crate::sc26_hid::TOUCH_ONLY_FLAGS,
+        );
+        assert!(!s3.guide_down);
+        assert!(s3.guide_tapping);
+        assert!(s3.cancel_hold);
+        assert_eq!(s3.out_buttons, button::SPECIAL | touch);
+    }
+
+    // Digital buttons (e.g. A, RB, or SC26 pad click) still chord/cancel Guide hold even when
+    // capacitive touch flags are also active.
+    for digital in [button::A, button::RB, sc::LEFT_PAD_CLICK_FLAG] {
+        let s1 = usb_guide_hold_step_with_mask(
+            false,
+            0,
+            false,
+            button::SPECIAL | crate::sc26_hid::TOUCH_ONLY_FLAGS,
+            1000,
+            true,
+            crate::sc26_hid::TOUCH_ONLY_FLAGS,
+        );
+        let chord_flags = button::SPECIAL | crate::sc26_hid::TOUCH_ONLY_FLAGS | digital;
+        let s2 = usb_guide_hold_step_with_mask(
+            s1.guide_down,
+            s1.guide_hold_bits,
+            s1.guide_tapping,
+            chord_flags,
+            1000,
+            true,
+            crate::sc26_hid::TOUCH_ONLY_FLAGS,
+        );
+        assert!(!s2.schedule_hold, "digital={digital:#x}");
+        assert!(
+            s2.cancel_hold,
+            "digital={digital:#x} must cancel pending Guide hold"
+        );
+        assert_eq!(s2.guide_hold_bits, 0);
+        assert_eq!(s2.out_buttons, chord_flags);
+    }
+
+    // Non-SC26 controllers (e.g. Switch 2 Pro whose C-button shares 0x0040_0000 with
+    // SC26 LEFT_GRIP_TOUCH_FLAG) must still cancel Guide hold on Guide + 0x0040_0000.
+    let s1 = usb_guide_hold_step(false, 0, false, button::SPECIAL, 1000, true);
+    assert!(s1.schedule_hold);
+    let s2 = usb_guide_hold_step(
+        s1.guide_down,
+        s1.guide_hold_bits,
+        s1.guide_tapping,
+        button::SPECIAL | BUTTON_C,
+        1000,
+        true,
+    );
+    assert!(!s2.schedule_hold);
+    assert!(
+        s2.cancel_hold,
+        "Switch 2 Pro C-button (0x0040_0000) must cancel Guide hold"
+    );
+    assert_eq!(s2.guide_hold_bits, 0);
+    assert_eq!(s2.out_buttons, button::SPECIAL | BUTTON_C);
+}
+
+#[test]
 fn mouse_packet_and_tick_steps_match_java_semantics() {
     let p1 = mouse_packet_step(button::A | button::UP | button::X | button::Y, 0, true, 1);
     assert!(p1.fixed_step_held);

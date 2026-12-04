@@ -34,9 +34,9 @@ final class HomeChrome {
     private static final float[] TV_STOPS = {0.34f, 0.72f, 1f};
     private static final float[] TV_ALPHAS = {0f, 0.7f, 0.92f};
     private static final float[] SOLID_ALPHAS = {1f, 1f, 1f};
-    /** The fade under the tab bar: where it lands on the canvas, on the design's stops. */
-    static final float[] FOOT_STOPS = {0f, 0.42f, 0.72f, 1f};
-    static final float[] FOOT_ALPHAS = {0f, 0.62f, 0.92f, 1f};
+    /** The fade under the tab bar: reaches full canvas opacity by the top of the floating pill so items never bleed through. */
+    static final float[] FOOT_STOPS = {0f, 0.22f, 0.48f, 1f};
+    static final float[] FOOT_ALPHAS = {0f, 0.72f, 1f, 1f};
 
     private final Activity activity;
     private final GlassForm form;
@@ -435,10 +435,16 @@ final class HomeChrome {
         }
         View fade = activity.findViewById(R.id.home_foot_fade);
         if (fade != null) {
-            // The bar floats above the safe area, and its 136 dp stand above that too.
+            // The bar floats above the safe area, and the fade covers it cleanly above the pill.
             ViewGroup.LayoutParams params = fade.getLayoutParams();
             params.height = res.getDimensionPixelSize(R.dimen.home_foot_fade) + bottom;
             fade.setLayoutParams(params);
+        }
+        View empty = activity.findViewById(R.id.console_empty);
+        if (empty != null) {
+            int pad = res.getDimensionPixelSize(R.dimen.space_xl);
+            int emptyBottom = handheld ? pad : pad + bottom + res.getDimensionPixelSize(R.dimen.nj_size_tab_bar_height);
+            empty.setPadding(pad, pad, pad, emptyBottom);
         }
         placeSearch(left, right, rowTop, capsule, gap, foot, res.getDimensionPixelSize(handheld ? R.dimen.space_xl : R.dimen.glass_edge));
         placeHints(rowTop, capsule, bottom, handheld);

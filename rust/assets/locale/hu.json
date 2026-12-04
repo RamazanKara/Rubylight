@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "FPS-korlátozó",
-    "desc": "A Rubylight globális képkockakorlátot tud alkalmazni RTSS-sel (ajánlott) vagy NVIDIA Control Panellel (kísérleti), majd a streamelés leállásakor visszaállítja az eredeti illesztőprogram-beállításokat.",
+    "desc": "A Rubylight globális képkockakorlátot tud alkalmazni RTSS-sel streamelés közben.",
     "frame_limiter_fps_limit": "FPS-korlátozó FPS-határa",
     "virtual_display_refresh": "Virtuális kijelző frissítési gyakorisága",
     "virtual_display_refresh_desc": "A virtuális kijelző frissítési gyakorisága: a stream kétszerese az alapértelmezett; az 1000 Hz egyenletesebben osztja el a korlátozott játék képkockáit. Ki befejezi az automatikus FPS-korlátot is.",

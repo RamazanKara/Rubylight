@@ -9,6 +9,8 @@ impl Injector {
         if cfg!(test) || !self.policy.mouse {
             return;
         }
+        virtual_hid::acquire_cursor_wake();
+        self.cursor_wake = true;
         if self.policy.mouse_mode.wants_virtual() {
             virtual_hid::MOUSE.acquire();
             self.virtual_mouse = true;
@@ -98,6 +100,9 @@ impl Injector {
         };
         if !any_virtual {
             let sent = (self.inject)(inputs);
+            if sent > 0 && virtual_hid::has_mouse_move(inputs) {
+                virtual_hid::wake_suppressed_cursor_if_needed();
+            }
             tracing::trace!(
                 target: "input_timing",
                 qpc = virtual_hid::qpc(),
@@ -107,11 +112,18 @@ impl Injector {
             );
             return sent;
         }
+        let mut inject_with_wake = |slice: &[INPUT]| -> usize {
+            let sent = (self.inject)(slice);
+            if sent > 0 && virtual_hid::has_mouse_move(slice) {
+                virtual_hid::wake_suppressed_cursor_if_needed();
+            }
+            sent
+        };
         let sent = deliver_virtual(
             inputs,
             routed,
             route_of,
-            self.inject,
+            &mut inject_with_wake,
             virtual_hid::single_display,
             virtual_hid::apply,
         );

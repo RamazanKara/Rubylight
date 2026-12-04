@@ -502,6 +502,33 @@ fn the_report_holds_the_card_and_the_measurements() {
     );
 }
 
+/// Formats the expanded technical drawer measurements in the active language.
+fn localized_technical(host_includes_send: bool) -> String {
+    let mut text = crate::strings::trf(
+        "Active samples: {}. Evidence covers the last 30 seconds. Several stages can be slow at once; these observations suggest causes, not a guaranteed diagnosis. No video or personal information is recorded.",
+        &[&30],
+    );
+    text.push_str("\n\n");
+    let args: [&dyn std::fmt::Display; 4] = [
+        &copy::decimal(6.0, 1),
+        &copy::decimal(3.1, 1),
+        &copy::decimal(22.4, 1),
+        &copy::decimal(1.2, 1),
+    ];
+    text.push_str(&if host_includes_send {
+        crate::strings::trf(
+            "Largest observed values:\nFrame loss: {} %\nDecode: {} ms\nHost to network p95: {} ms\nDisplay wait p95: {} ms\nThese stages do not add up to input-to-screen latency.",
+            &args,
+        )
+    } else {
+        crate::strings::trf(
+            "Largest observed values:\nFrame loss: {} %\nDecode: {} ms\nHost processing p95: {} ms\nDisplay wait p95: {} ms\nThese stages do not add up to input-to-screen latency.",
+            &args,
+        )
+    });
+    text
+}
+
 /// One card painted at the dock's width over its surface.
 fn shoot(
     dir: &std::path::Path,
@@ -520,8 +547,9 @@ fn shoot(
     );
     state.set_open(expanded);
     state.store(&ctx);
+    let technical = with_lang(lang, || localized_technical(host.is_some()));
     let mut card = view(d, host);
-    card.technical = "Active samples: 30. Evidence covers the last 30 seconds.\n\nLargest observed values:\nFrame loss: 6.0 %\nDecode: 3.1 ms";
+    card.technical = &technical;
     let (width, height) = (300.0, 900.0);
     let mut textures = egui::TexturesDelta::default();
     let mut shapes = Vec::new();
@@ -576,6 +604,36 @@ fn doctor_card_screenshots() {
                     d,
                     *host,
                     expanded,
+                );
+            }
+        }
+    }
+}
+
+/// D-4 regression: expanded technical drawer renders localized measurements in German and Japanese
+/// with zero English fallback lines.
+#[test]
+fn expanded_technical_drawer_renders_localized_measurements_without_english_fallback() {
+    let host_snap = host();
+    for lang in [Lang::De, Lang::Ja] {
+        for (d, host_opt) in [(overload(), Some(&host_snap)), (network(), None)] {
+            let ctx = context();
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                &ctx,
+                technical_id(),
+                false,
+            );
+            state.set_open(true);
+            state.store(&ctx);
+            let technical = with_lang(lang, || localized_technical(host_opt.is_some()));
+            let mut card = view(&d, host_opt);
+            card.technical = &technical;
+            let (_, texts) = with_lang(lang, || frame(&ctx, &card, Vec::new()));
+            let all: Vec<&str> = texts.iter().map(|(t, _)| t.as_str()).collect();
+            for english in ["Active samples:", "Largest observed values:", "Frame loss:", "Decode:"] {
+                assert!(
+                    !all.iter().any(|t| t.contains(english)),
+                    "{lang:?}: unexpected English fallback {english:?} in {all:?}"
                 );
             }
         }

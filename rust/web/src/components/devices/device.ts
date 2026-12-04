@@ -140,7 +140,7 @@ export interface Draft {
   stored_couch: Partial<Record<CouchOverride, unknown>>;
   /** The device's other config overrides, kept and sent back untouched. */
   other_overrides: Record<string, unknown>;
-  /** Lets the device change Radeon settings and close games; off unless granted here. */
+  /** Lets the device change Radeon settings and quit games; off unless granted here. */
   host_control: boolean;
   /** Lets the device approve new devices and nothing else; the first device paired gets it, others only here. */
   pairing_approve: boolean;

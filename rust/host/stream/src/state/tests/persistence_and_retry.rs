@@ -89,7 +89,7 @@ fn nvidia_settings_a_2_6_host_left_pending_are_reported_at_start() {
 }
 
 #[test]
-fn an_older_device_layout_becomes_learned_once_with_a_notice() {
+fn an_older_device_layout_yields_to_an_exclusive_host_with_a_notice() {
     use super::super::test_support::Fixture;
     let directory = Fixture::profile();
     let first = Fixture::load(directory.clone());
@@ -109,8 +109,7 @@ fn an_older_device_layout_becomes_learned_once_with_a_notice() {
         .unwrap()
         .remove("legacy_extended_layout_migrated");
     paired.save(&path).unwrap();
-    // The fixture host asks for the default exclusive layout: the device's "extended" stays,
-    // learned over it, instead of yielding to a layout that turns the other monitors off.
+    // Stale pre-marker "extended" entries yield to the default exclusive layout (#216).
     let second = Fixture::load(directory.clone());
     {
         let paired = second.host.paired.read().unwrap();
@@ -119,18 +118,18 @@ fn an_older_device_layout_becomes_learned_once_with_a_notice() {
             .iter()
             .find(|c| c.name == "Parity device")
             .unwrap();
-        assert_eq!(
-            device.extra["virtual_display_layout"],
-            json!("extended"),
-            "{:?}",
-            device.extra
-        );
-        assert_eq!(
-            device.extra[butterpollo_session::state::LEARNED_OVER],
-            json!("exclusive")
+        assert!(!device.extra.contains_key("virtual_display_layout"));
+        assert!(
+            !device
+                .extra
+                .contains_key(butterpollo_session::state::LEARNED_OVER)
         );
         assert_eq!(
             paired.document["root"]["legacy_extended_layout_migrated"],
+            json!(true)
+        );
+        assert_eq!(
+            paired.document["root"]["legacy_exclusive_extended_cleared"],
             json!(true)
         );
     }
@@ -144,21 +143,48 @@ fn an_older_device_layout_becomes_learned_once_with_a_notice() {
         "{}",
         notice.message
     );
-    assert!(notice.message.contains("keep Extend"), "{}", notice.message);
     assert!(
-        notice.message.contains("under Devices"),
+        notice
+            .message
+            .contains("follow the host's display layout again"),
         "{}",
         notice.message
     );
     // The one-time flag keeps a later start from migrating or warning again.
     crate::host_warnings::dismiss(&directory, &second.host.warnings, "display_layout_learned")
         .unwrap();
-    let third = Fixture::load(directory);
+    let third = Fixture::load(directory.clone());
     assert!(third.host.warnings.snapshot().is_empty());
-    assert_eq!(
-        third.host.paired.read().unwrap().clients[0].extra
-            [butterpollo_session::state::LEARNED_OVER],
-        json!("exclusive")
+
+    // Profiles previously migrated on 7.1.2 with ("extended", LEARNED_OVER="exclusive")
+    // without SET_BY_USER are also cleared once on load.
+    {
+        let mut paired = PairedState::load(&path).unwrap();
+        let device = paired
+            .clients
+            .iter_mut()
+            .find(|c| c.name == "Parity device")
+            .unwrap();
+        device
+            .extra
+            .insert("virtual_display_layout".into(), json!("extended"));
+        device.extra.insert(
+            butterpollo_session::state::LEARNED_OVER.into(),
+            json!("exclusive"),
+        );
+        paired.document["root"]
+            .as_object_mut()
+            .unwrap()
+            .remove("legacy_exclusive_extended_cleared");
+        paired.save(&path).unwrap();
+    }
+    let fourth = Fixture::load(directory);
+    let device = &fourth.host.paired.read().unwrap().clients[0];
+    assert!(!device.extra.contains_key("virtual_display_layout"));
+    assert!(
+        !device
+            .extra
+            .contains_key(butterpollo_session::state::LEARNED_OVER)
     );
 }
 

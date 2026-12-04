@@ -1969,3 +1969,5 @@
 ["Microphone device", "Thiết bị micrô"]
 ["Choose which microphone is sent to the PC. System default follows your OS input; picking a specific device on Windows bypasses system echo cancellation.", "Chọn micrô gửi tới PC. Mặc định hệ thống dùng đầu vào của hệ điều hành; chọn thiết bị cụ thể trên Windows sẽ bỏ qua khử tiếng vọng hệ thống."]
 ["{} opens the Control Center", "{} mở Trung tâm điều khiển"]
+["In Windowed mode, Variable refresh rate falls back to your V-Sync setting.", "Ở chế độ Cửa sổ, Tần số quét thay đổi sẽ quay về cài đặt V-Sync của bạn."]
+["Remote Monitor is view-only. Use Desktop for mouse and keyboard.", "Màn hình từ xa chỉ để xem. Hãy dùng Màn hình nền để điều khiển chuột và bàn phím."]

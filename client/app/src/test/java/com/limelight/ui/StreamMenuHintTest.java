@@ -96,4 +96,61 @@ public class StreamMenuHintTest {
         assertTrue(StreamMenuHint.seen(app));
         assertTrue(app.getSharedPreferences("FirstRun", Context.MODE_PRIVATE).getBoolean("stream_menu_hint_seen", false));
     }
+
+    @Test
+    public void tvAndLeanbackReturnRemoteEvenWhenTouchscreenIsReported() {
+        Context app = RuntimeEnvironment.getApplication();
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN, true);
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, false);
+
+        Configuration tvMode = new Configuration(app.getResources().getConfiguration());
+        tvMode.uiMode = (tvMode.uiMode & ~Configuration.UI_MODE_TYPE_MASK) | Configuration.UI_MODE_TYPE_TELEVISION;
+        assertEquals(StreamMenuHint.Back.REMOTE, StreamMenuHint.back(app.createConfigurationContext(tvMode)));
+
+        Configuration normalMode = new Configuration(app.getResources().getConfiguration());
+        normalMode.uiMode = (normalMode.uiMode & ~Configuration.UI_MODE_TYPE_MASK) | Configuration.UI_MODE_TYPE_NORMAL;
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, true);
+        assertEquals(StreamMenuHint.Back.REMOTE, StreamMenuHint.back(app.createConfigurationContext(normalMode)));
+
+        org.robolectric.Shadows.shadowOf(app.getPackageManager())
+                .setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, false);
+        assertEquals(StreamMenuHint.Back.BUTTONS, StreamMenuHint.back(app.createConfigurationContext(normalMode)));
+    }
+
+    @Test
+    public void placingDropsHintClearOfTopCenterTouchControlsAndOverlay() {
+        android.app.Activity activity = org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        android.widget.FrameLayout parent = new android.widget.FrameLayout(activity);
+        android.widget.TextView overlay = new android.widget.TextView(activity);
+        android.widget.FrameLayout.LayoutParams overlayLp = new android.widget.FrameLayout.LayoutParams(
+                584, 52, android.view.Gravity.TOP | android.view.Gravity.END);
+        overlayLp.topMargin = 16;
+        overlayLp.setMarginEnd(16);
+        parent.addView(overlay, overlayLp);
+
+        android.widget.TextView hint = new android.widget.TextView(activity);
+        android.widget.FrameLayout.LayoutParams hintLp = new android.widget.FrameLayout.LayoutParams(
+                904, 78, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+        hintLp.topMargin = 16;
+        parent.addView(hint, hintLp);
+        activity.setContentView(parent);
+        parent.measure(android.view.View.MeasureSpec.makeMeasureSpec(1704, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(786, android.view.View.MeasureSpec.EXACTLY));
+        parent.layout(0, 0, 1704, 786);
+
+        java.util.List<android.graphics.Rect> obstacles = java.util.Arrays.asList(
+                new android.graphics.Rect(670, 28, 766, 124),
+                new android.graphics.Rect(804, 28, 900, 124),
+                new android.graphics.Rect(938, 28, 1034, 124));
+        StreamMenuHint.place(hint, overlay, out -> out.addAll(obstacles));
+        int top = ((android.widget.FrameLayout.LayoutParams) hint.getLayoutParams()).topMargin;
+        android.graphics.Rect hintRect = new android.graphics.Rect(hint.getLeft(), top, hint.getRight(), top + hint.getHeight());
+        assertTrue("Hint top " + top + " must clear Select/Home/Start bottom (124)", top > 124);
+        for (android.graphics.Rect obstacle : obstacles) {
+            assertFalse("Hint " + hintRect + " overlaps " + obstacle, android.graphics.Rect.intersects(hintRect, obstacle));
+        }
+    }
 }

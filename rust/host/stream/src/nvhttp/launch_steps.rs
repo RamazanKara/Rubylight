@@ -397,9 +397,10 @@ pub(super) fn replace_launch_app(
         // Stopping the app waits for it to exit, never under the lock
         // that every serverinfo and app list request takes.
         h.end_app(previous, AppStop::Replaced(&launch.client.uuid));
-        let audio = h.app_audio.lock().unwrap().take();
-        let displays = std::mem::take(&mut *h.app_display.lock().unwrap());
-        drop((audio, displays));
+        crate::state::drop_displays_then_audio(
+            || std::mem::take(&mut *h.app_display.lock().unwrap()),
+            || h.app_audio.lock().unwrap().take(),
+        );
         if !wait_for_teardown(&h.sessions, &stopped, Duration::from_secs(10)) {
             return Err(LaunchFailure(503, STILL_CLOSING).into());
         }

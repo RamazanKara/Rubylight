@@ -89,7 +89,7 @@ public abstract class SettingsRootFragment extends PreferenceFragment {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // One order on every screen: a TV opens on Controls in its place, not with Controls moved to the rail's top.
+        // One order on every screen, starting on Recommended at the top of the rail.
         addPreferencesFromResource(R.xml.preferences_root);
         StreamSettingsChrome.stylePreferences(getPreferenceScreen(), getActivity());
         for (int i = 0; i < getPreferenceScreen().getPreferenceCount(); i++) {

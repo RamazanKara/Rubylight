@@ -226,16 +226,19 @@ final class StreamMenuModulePage {
             dvrShown = o.dvr.shown();
             o.dvr.addNotes(view);
         }
-        for (Entry entry : below) {
-            MaterialButton row = entry.opensPage() ? view.addPageAction(entry.icon, activity.getString(entry.label))
-                    : view.addAction(entry.icon, activity.getString(entry.label));
-            if (entry.checked != null) {
-                if (entry.icon == R.drawable.ic_check) StreamMenuCatalog.markChoice(row, entry.checked);
-                else StreamMenuCatalog.markToggleRow(row, entry.checked);
+        if (!below.isEmpty()) {
+            LinearLayout group = view.addRowGroup();
+            for (Entry entry : below) {
+                MaterialButton row = entry.opensPage() ? view.addPageAction(group, entry.icon, activity.getString(entry.label))
+                        : view.addAction(group, entry.icon, activity.getString(entry.label));
+                if (entry.checked != null) {
+                    if (entry.icon == R.drawable.ic_check) StreamMenuCatalog.markChoice(row, entry.checked);
+                    else StreamMenuCatalog.markToggleRow(row, entry.checked);
+                }
+                host.put(entry, row);
+                cellsById.put(StreamMenuCatalog.id(entry.item), row);
+                row.setOnClickListener(pressed -> host.choose(entry));
             }
-            host.put(entry, row);
-            cellsById.put(StreamMenuCatalog.id(entry.item), row);
-            row.setOnClickListener(pressed -> host.choose(entry));
         }
     }
 

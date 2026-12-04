@@ -154,17 +154,37 @@ fn home_scrolls_to_the_game_the_arrow_keys_focus() {
     assert!(play.top() >= chrome::PAGE_TOP, "back at the top: {play:?}, focus on {:?}", focused(&f));
 }
 
-/// A cover with art names its game under it, focused or not, so a row reads at a glance; a cover
-/// without art shows the whole title inside it, once.
+/// Every shelf poster (`captioned == true`) names its game once below the cover regardless of
+/// whether cover art is loaded, keeping row caption baselines aligned across mixed rows.
 #[test]
 fn covers_name_the_game_inside_without_art_and_under_art_always() {
-    let mut f = home_with_games(3);
+    let mut f = home_with_games(4);
     let count = |f: &Frames, title: &str| f.drawn.iter().filter(|t| *t == title).count();
+    let under = |f: &Frames, title: &str| f.placed.iter().rev().find(|(t, ..)| t == title).map(|p| p.1).expect(title);
     // Game 00 is the hero: its name stands beside its cover, and its shelf leaves it out.
-    assert_eq!((count(&f, "Game 01"), count(&f, "Game 02")), (1, 1), "without art each title shows once: {:?}", f.drawn);
+    assert_eq!((count(&f, "Game 01"), count(&f, "Game 02"), count(&f, "Game 03")), (1, 1, 1), "without art each title shows once: {:?}", f.drawn);
+    let no_art_y1 = under(&f, "Game 01").top();
+    let no_art_y2 = under(&f, "Game 02").top();
+    assert!((no_art_y1 - no_art_y2).abs() < 0.5, "no-art shelf captions share one baseline: {no_art_y1} vs {no_art_y2}");
+
+    // Mixed row: Game 01 has cover art, Game 02 stays no-art. Both must align on the exact same
+    // caption baseline below their covers and draw each title once.
     let texture = f.ctx.load_texture("art", egui::ColorImage::new([3, 4], vec![Color32::GRAY; 12]), egui::TextureOptions::LINEAR);
     let pc = &mut f.hosts.list[0];
-    let app_ids: Vec<i32> = Arc::make_mut(pc.native.library.as_mut().expect("a library"))
+    let game01_id = {
+        let g = &mut Arc::make_mut(pc.native.library.as_mut().expect("a library")).games[1];
+        g.artwork = rubylight_native_api::library::Artwork { cover: Some(format!("/cover/{}", g.app_id)), version: "1".into() };
+        g.app_id as i32
+    };
+    Arc::make_mut(&mut pc.art).insert(game01_id, Art::Ready(texture.clone()));
+    f.settle();
+    assert_eq!((count(&f, "Game 01"), count(&f, "Game 02")), (1, 1), "mixed row names each game once: {:?}", f.drawn);
+    let mixed_y1 = under(&f, "Game 01").top();
+    let mixed_y2 = under(&f, "Game 02").top();
+    assert!((mixed_y1 - mixed_y2).abs() < 0.5, "mixed with-art and no-art shelf captions share one baseline: {mixed_y1} vs {mixed_y2}");
+
+    // All-art row: titles stay below covers and stay put on focus lift.
+    let app_ids: Vec<i32> = Arc::make_mut(f.hosts.list[0].native.library.as_mut().expect("a library"))
         .games
         .iter_mut()
         .map(|g| {
@@ -173,17 +193,49 @@ fn covers_name_the_game_inside_without_art_and_under_art_always() {
         })
         .collect();
     for app_id in app_ids {
-        Arc::make_mut(&mut pc.art).insert(app_id, Art::Ready(texture.clone()));
+        Arc::make_mut(&mut f.hosts.list[0].art).insert(app_id, Art::Ready(texture.clone()));
     }
     f.settle();
     assert_eq!((count(&f, "Game 01"), count(&f, "Game 02")), (1, 1), "every cover is named under its art: {:?}", f.drawn);
-    let under = |f: &Frames, title: &str| f.placed.iter().find(|(t, ..)| t == title).map(|p| p.1).expect(title);
     let before = under(&f, "Game 01");
     f.press(Key::ArrowDown);
     f.press(Key::ArrowRight);
     f.settle();
     assert_eq!((count(&f, "Game 01"), count(&f, "Game 02")), (1, 1), "focus moving names nothing twice: {:?}", f.drawn);
     assert_eq!(under(&f, "Game 01").top(), before.top(), "the title stays put when its cover is focused and lifts");
+}
+
+/// D-5 regression: an online PC game with `artwork.cover == None` renders its Obsidian Ruby
+/// gradient fallback tile immediately instead of `COVER_PLACEHOLDER` across Hero, Game detail,
+/// and shelf rows; and a single-store Home shelf filters out the hero so 8 games don't wrap onto
+/// an orphan clipped row 2.
+#[test]
+fn games_without_cover_url_render_gradient_tiles_and_shelf_omits_duplicate_hero() {
+    let mut f = home_with_games(8);
+    f.l.settings.setup_card_host = Some(f.hosts.list[0].id);
+    f.settle();
+    assert!(
+        meshes_holding(&f.shapes, design_tokens::COVER_PLACEHOLDER).is_empty(),
+        "Home must not draw grey COVER_PLACEHOLDER boxes when games have no cover URL"
+    );
+    // Game 00 is the hero (cover tile + hero title), so the single-store Shelf row shows Game 01..Game 07 on 1 row.
+    let game07 = f.placed.iter().rev().find(|(t, ..)| t == "Game 07").map(|p| p.1).expect("Game 07");
+    let game01 = f.placed.iter().rev().find(|(t, ..)| t == "Game 01").map(|p| p.1).expect("Game 01");
+    assert!(
+        !f.placed.iter().any(|(t, r, _)| t == "Game 00" && (r.top() - game01.top()).abs() < 40.0),
+        "Game 00 must not be duplicated on the Library shelf row: {:?}",
+        f.placed
+    );
+    assert!((game07.top() - game01.top()).abs() < 0.5 && game07.bottom() <= 720.0, "Game 07 sits on row 1 inside 720p viewport: {game07:?} vs {game01:?}");
+
+    // Game detail page for Game 00 also renders gradient tile without COVER_PLACEHOLDER.
+    let pc = f.hosts.list[0].id;
+    f.l.open(Screen::Game { host: pc, app: 1000 });
+    f.settle();
+    assert!(
+        meshes_holding(&f.shapes, design_tokens::COVER_PLACEHOLDER).is_empty(),
+        "Game detail page must not draw grey COVER_PLACEHOLDER when artwork.cover is None"
+    );
 }
 
 /// Cover art that is not 3:4 fills its box without being squashed: its middle shows, cut at the

@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Ogranicznik FPS",
-    "desc": "Rubylight może zastosować globalny limit FPS przez RTSS (zalecane) albo Panel sterowania NVIDIA (eksperymentalnie), a po zakończeniu strumieniowania przywrócić pierwotne ustawienia sterownika.",
+    "desc": "Rubylight może zastosować globalny limit FPS przez RTSS podczas strumieniowania.",
     "frame_limiter_fps_limit": "Limit FPS ogranicznika",
     "virtual_display_refresh": "Częstotliwość odświeżania wirtualnego ekranu",
     "virtual_display_refresh_desc": "Częstotliwość odświeżania wirtualnego wyświetlacza: dwukrotność tempa strumienia jest domyślna; 1000 Hz rozkłada klatki gry z limitem bardziej równomiernie. Wyłączone kończy także automatyczny limit FPS.",

@@ -469,4 +469,54 @@ public class AppViewGridUiTest {
             controller.pause().stop().destroy();
         }
     }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    public void onAPhoneTheGridLeavesEnoughBottomPaddingAboveTheFloatingBar() {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
+                .putExtra(AppView.NAME_EXTRA, "Tower").putExtra(AppView.UUID_EXTRA, "uuid");
+        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        try {
+            Library screen = controller.get();
+            android.widget.GridView grid = libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
+            int minFoot = screen.getResources().getDimensionPixelSize(R.dimen.nj_size_tab_bar_height)
+                    + 3 * screen.getResources().getDimensionPixelSize(R.dimen.space_m);
+            assertTrue("grid bottom padding (" + grid.getPaddingBottom() + ") >= " + minFoot,
+                    grid.getPaddingBottom() >= minFoot);
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
+
+    /** At 2.0x font scale on TV, library_focus_status expands cleanly so KeyCapSpan pill borders are never clipped. */
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi", fontScale = 2.0f)
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void onATelevisionAtDoubleFontScaleKeycapHintsAreNotClipped() throws Exception {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), Library.class)
+                .putExtra(AppView.UUID_EXTRA, "running-host").putExtra(AppView.NAME_EXTRA, "PC");
+        ActivityController<Library> controller = Robolectric.buildActivity(Library.class, intent).setup().visible();
+        try {
+            Library screen = controller.get();
+            libraryWithRunningGame(screen, "sunshine-serverinfo.xml");
+            org.robolectric.shadows.ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+            android.view.View root = screen.getWindow().getDecorView();
+            int w = screen.getResources().getDisplayMetrics().widthPixels;
+            int h = screen.getResources().getDisplayMetrics().heightPixels;
+            root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, w, h);
+
+            TextView status = screen.findViewById(R.id.library_focus_status);
+            assertEquals(View.VISIBLE, status.getVisibility());
+            assertNotNull(status.getLayout());
+            int capHeight = (int) Math.ceil(status.getPaint().getTextSize() * 1.72f);
+            assertTrue("library_focus_status height (" + status.getHeight() + ") must hold KeyCapSpan capHeight (" + capHeight + ")",
+                    status.getHeight() >= capHeight);
+            assertTrue("library_focus_status height (" + status.getHeight() + ") must hold line bottom (" + status.getLayout().getLineBottom(0) + ")",
+                    status.getHeight() >= status.getLayout().getLineBottom(0));
+        } finally {
+            controller.pause().stop().destroy();
+        }
+    }
 }

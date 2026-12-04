@@ -438,13 +438,13 @@ fn earlier_settings_read_as_the_merged_choices_in_every_layer() {
 }
 
 #[test]
-fn fractional_v_sync_is_off_in_settings_saved_before_it_and_keeps_a_choice() {
+fn fractional_v_sync_is_on_by_default_and_keeps_a_choice() {
     let old: Settings = serde_json::from_str(r#"{"vrr": false, "vsync": true}"#).unwrap();
-    assert!(!old.fractional_vsync, "off by default (latency rises: client/docs/settings.md)");
-    let on: Settings = serde_json::from_str(r#"{"fractional_vsync": true}"#).unwrap();
-    assert!(on.fractional_vsync);
-    let saved = serde_json::to_value(&on).unwrap();
-    assert_eq!(saved["fractional_vsync"], serde_json::Value::Bool(true), "saved under its own name");
+    assert!(old.fractional_vsync, "on by default (client/docs/settings.md)");
+    let off: Settings = serde_json::from_str(r#"{"fractional_vsync": false}"#).unwrap();
+    assert!(!off.fractional_vsync);
+    let saved = serde_json::to_value(&off).unwrap();
+    assert_eq!(saved["fractional_vsync"], serde_json::Value::Bool(false), "saved under its own name");
 }
 
 #[test]

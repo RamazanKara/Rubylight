@@ -32,7 +32,7 @@
         <!-- Not a permission bit: the host keeps it as its own setting for this device. -->
         <label class="check">
           <input type="checkbox" bind:checked={draft.host_control} />
-          Host control: change graphics driver settings, close games, install a Rubylight update and manage guests from this device
+          Host control: change graphics driver settings, quit games, install a Rubylight update and manage guests from this device
         </label>
         <label class="check">
           <input type="checkbox" bind:checked={draft.pairing_approve} />

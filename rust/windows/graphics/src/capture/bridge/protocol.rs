@@ -45,6 +45,9 @@ pub(super) enum Request {
     Release {
         slot: usize,
     },
+    SetCursorCapture {
+        enabled: bool,
+    },
     Ping,
     Stop,
 }

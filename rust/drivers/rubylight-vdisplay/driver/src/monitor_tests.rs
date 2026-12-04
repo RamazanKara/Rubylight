@@ -76,3 +76,33 @@ fn clear_frame_ring_returns_not_found_for_missing_session() {
         crate::STATUS_NOT_FOUND
     );
 }
+
+#[test]
+fn clear_hardware_cursor_disarms_stale_ddi_after_suspend_and_checks_generation() {
+    let monitor = Monitor::pending(1, 1, 102, Vec::new());
+    monitor.note_cursor_ddi_armed(7);
+    assert!(monitor.is_cursor_ddi_armed());
+
+    // Sleep (`suspend_capture`) clears the worker with `disarm = false`, keeping DDI armed.
+    assert!(!monitor.clear_hardware_cursor_local(0, false));
+    assert!(monitor.is_cursor_ddi_armed());
+
+    // Wrong generation must not clear/disarm.
+    assert!(!monitor.clear_hardware_cursor_local(8, true));
+    assert!(monitor.is_cursor_ddi_armed());
+
+    // Matching generation (or 0) disarms cleanly and is idempotent on repeat calls.
+    assert!(monitor.clear_hardware_cursor_local(7, true));
+    assert!(!monitor.is_cursor_ddi_armed());
+    assert!(!monitor.clear_hardware_cursor_local(0, true));
+}
+
+#[test]
+fn on_path_committed_resets_cursor_ddi_armed_state() {
+    let monitor = Monitor::pending(1, 1, 103, Vec::new());
+    monitor.note_cursor_ddi_armed(3);
+    assert!(monitor.is_cursor_ddi_armed());
+    monitor.on_path_committed(false);
+    assert!(!monitor.is_cursor_ddi_armed());
+    assert!(!monitor.clear_hardware_cursor_local(0, true));
+}

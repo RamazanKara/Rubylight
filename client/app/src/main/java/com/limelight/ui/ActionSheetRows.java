@@ -257,11 +257,13 @@ final class ActionSheetRows {
 
     static LinearLayout addRowGroup(LinearLayout content, Context context, int spacing) {
         android.content.res.Resources res = context.getResources();
+        boolean tv = ControlCenterCards.television(context);
         LinearLayout group = new LinearLayout(context);
         styleRowGroup(group);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.setMargins(spacing, res.getDimensionPixelSize(R.dimen.stream_menu_group_gap) - spacing / 2, spacing, spacing / 2);
+        int topGap = tv ? spacing / 2 : res.getDimensionPixelSize(R.dimen.stream_menu_group_gap) - spacing / 2;
+        params.setMargins(spacing, topGap, spacing, spacing / 2);
         content.addView(group, params);
         return group;
     }
@@ -284,11 +286,12 @@ final class ActionSheetRows {
     static TextView addSliderRow(Context context, LinearLayout group, CharSequence label, CharSequence value,
                                  StepSlider slider, int spacing) {
         android.content.res.Resources res = context.getResources();
+        boolean tv = ControlCenterCards.television(context);
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setAddStatesFromChildren(true);
         row.setBackground(new GlassControlDrawable(context, GlassControlDrawable.Kind.ROW, res.getDimension(R.dimen.nj_radius_control)));
-        row.setPadding(spacing * 2, spacing * 3 / 2, spacing * 2, spacing / 2);
+        row.setPadding(spacing * 2, tv ? spacing : spacing * 3 / 2, spacing * 2, tv ? spacing / 4 : spacing / 2);
         LinearLayout line = new LinearLayout(context);
         line.setGravity(Gravity.CENTER_VERTICAL);
         TextView name = new TextView(context);
@@ -321,8 +324,12 @@ final class ActionSheetRows {
         slider.setHaloTintList(android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
         slider.setContentDescription(label);
         // The track starts under the name: the slider keeps a margin for its thumb that the row need not pay twice.
+        int sliderHeight = tv ? Math.round(res.getDisplayMetrics().density * 32) : LinearLayout.LayoutParams.WRAP_CONTENT;
+        if (tv) {
+            slider.setPadding(slider.getPaddingLeft(), 0, slider.getPaddingRight(), 0);
+        }
         LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
+                sliderHeight);
         sliderParams.setMarginStart(-slider.getTrackSidePadding());
         sliderParams.setMarginEnd(-slider.getTrackSidePadding());
         row.addView(slider, sliderParams);
@@ -330,7 +337,7 @@ final class ActionSheetRows {
         return shown;
     }
 
-    static MaterialButton wrapPageAction(LinearLayout content, Context context, MaterialButton button,
+    static MaterialButton wrapPageAction(android.view.ViewGroup content, Context context, MaterialButton button,
                                          int spacing, boolean television) {
         content.removeView(button);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(context);

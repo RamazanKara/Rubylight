@@ -9,7 +9,8 @@
 // (Control+k and SHOT_TYPE=po show the quick switcher with results).
 // SHOT_AUTH=signed-out shows the sign-in page, SHOT_AUTH=setup first-run setup
 // (the fixture is signed in otherwise); either one shoots that page by default.
-// SHOT_COOP=missing, failed, blocked or notice sets Nucleus Co-op's folder state (/troubleshoot, /library/steam-620).
+// SHOT_COOP=missing, failed, blocked or notice sets the Co-op helper folder state (/troubleshoot, /library/steam-620).
+// SHOT_LOCALE=de-DE sets the browser locale; SHOT_STRESS=de|cjk injects German compound or CJK fixture strings.
 // SHOT_CONFIG='{"amd_usage":"auto"}' adds saved settings to the fixture's configuration.
 // SHOT_HOME sets Home's state: fresh (nothing paired), fresh-off (and pairing off), warning (paired, audio and
 // wake need a look), ready, streaming, or paired-now (a device pairs a few seconds in; with SHOT_WAIT=7000).
@@ -35,6 +36,9 @@ const pages = (process.env.SHOT_PAGES || { 'signed-out': '/login', setup: '/setu
 // SHOT_THEMES=dark picks themes; SHOT_FORMS=360,768,1440 picks viewport widths instead of desktop and phone
 // (a width under 900 px is shot as a full page, like the phone).
 const themes = (process.env.SHOT_THEMES || 'light,dark').split(',');
+const locale = process.env.SHOT_LOCALE || '';
+const stress = process.env.SHOT_STRESS || '';
+if (stress && !['de', 'cjk'].includes(stress)) throw new Error(`SHOT_STRESS is de or cjk, not ${stress}`);
 const forms = process.env.SHOT_FORMS
   ? Object.fromEntries(process.env.SHOT_FORMS.split(',').map(width => [width, { width: Number(width), height: Number(width) < 900 ? 844 : 900 }]))
   : { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
@@ -109,21 +113,21 @@ const replies = {
     events: ['pairing.paired', 'pairing.unpaired', 'app.started', 'app.stopped', 'session.started', 'session.ended'],
     hooks: [{ url: 'https://home.example/hooks/rubylight', events: ['app.started', 'app.stopped'],
       last: { event: 'app.started', delivery: 'fixture', time_unix_ms: Date.now() - 12 * 60_000, ok: true, http_status: 200, error: null, attempts: 1 } }] },
-  // Nucleus Co-op in the folder the user chose (rust/core/src/nucleus/install.rs VERSION and RELEASE_PAGE);
+  // Co-op helper in the folder the user chose;
   // SHOT_COOP=missing shows it not set up yet, SHOT_COOP=failed a folder with another release, SHOT_COOP=blocked
   // one Windows still marks as downloaded, SHOT_COOP=notice another release kept, so the earlier install runs.
-  '/api/coop': { mode: { setting: 'nucleus', mode: 'nucleus', label: 'Nucleus Co-op', reason: '' },
+  '/api/coop': { mode: { setting: 'nucleus', mode: 'nucleus', label: 'Co-op helper', reason: '' },
     install: { release: { version: '2.4.2', page: 'https://github.com/SplitScreen-Me/splitscreenme-nucleus/releases/tag/v2.4.2' }, ...{
-      configured: { state: 'configured', path: 'C:\\Program Files\\Nucleus Co-op', chosen: 'C:\\Program Files\\Nucleus Co-op',
+      configured: { state: 'configured', path: 'C:\\Program Files\\Co-op helper', chosen: 'C:\\Program Files\\Co-op helper',
         version: '2.4.2', problem: null, error: null },
       missing: { state: 'missing', path: null, chosen: '', version: null, problem: null, error: null },
-      failed: { state: 'failed', path: null, chosen: 'C:\\Program Files\\Nucleus Co-op', version: null, problem: 'version',
-        error: 'The NucleusCoop.exe in C:\\Program Files\\Nucleus Co-op isn\'t Nucleus Co-op 2.4.2\'s: download 2.4.2 from its release page and choose its folder' },
-      blocked: { state: 'failed', path: null, chosen: 'C:\\Program Files\\Nucleus Co-op', version: null, problem: 'blocked',
-        error: 'C:\\Program Files\\Nucleus Co-op\\NucleusCoop.exe is marked as downloaded from the internet. Unblock the zip before extracting: right-click NucleusApp.zip, choose Properties, tick Unblock, then unpack it again into a new folder' },
-      notice: { state: 'configured', path: 'C:\\ProgramData\\Butterpollo\\nucleus\\2.4.2', chosen: 'C:\\Program Files\\Nucleus Co-op',
+      failed: { state: 'failed', path: null, chosen: 'C:\\Program Files\\Co-op helper', version: null, problem: 'version',
+        error: 'The CoopHelper.exe in C:\\Program Files\\Co-op helper isn\'t Co-op helper 2.4.2\'s: download 2.4.2 from its release page and choose its folder' },
+      blocked: { state: 'failed', path: null, chosen: 'C:\\Program Files\\Co-op helper', version: null, problem: 'blocked',
+        error: 'C:\\Program Files\\Co-op helper\\CoopHelper.exe is marked as downloaded from the internet. Unblock the zip before extracting: right-click CoopHelper.zip, choose Properties, tick Unblock, then unpack it again into a new folder' },
+      notice: { state: 'configured', path: 'C:\\ProgramData\\Butterpollo\\coop\\2.4.2', chosen: 'C:\\Program Files\\Co-op helper',
         version: '2.4.2', problem: null, error: null,
-        notice: 'The NucleusCoop.exe in C:\\Program Files\\Nucleus Co-op isn\'t Nucleus Co-op 2.4.2\'s: download 2.4.2 from its release page and choose its folder. Until then Rubylight runs the Nucleus Co-op 2.4.2 an earlier Rubylight installed, in C:\\ProgramData\\Butterpollo\\nucleus\\2.4.2' },
+        notice: 'The CoopHelper.exe in C:\\Program Files\\Co-op helper isn\'t Co-op helper 2.4.2\'s: download 2.4.2 from its release page and choose its folder. Until then Rubylight runs the Co-op helper 2.4.2 an earlier Rubylight installed, in C:\\ProgramData\\Butterpollo\\coop\\2.4.2' },
     }[process.env.SHOT_COOP || 'configured'] },
     available: true, reason: null, elevates: true, admin_protection: false, open_refusal: null, opened: false,
     games: [{ app: 'steam-620', name: 'Skybound', status: 'unknown', reason: null, handler: null, players: null, entry: 'Skybound (Co-op)' }],
@@ -318,6 +322,44 @@ function power(ready = false) {
   };
 }
 
+if (stress === 'de') {
+  metadata.host_name = 'Wohnzimmer-Streamingrechner';
+  replies['/api/config'].sunshine_name = metadata.host_name;
+  replies['/api/clients/list'].clients[0].name = 'Tragbares Handheld-Gerät';
+  replies['/api/clients/list'].clients[1].name = 'Wohnzimmer-Fernseher (Bildschirmeinstellungen)';
+  replies['/api/apps'].apps[2].name = 'Himmelsstürmer: Überarbeitete Gesamtausgabe';
+  replies['/api/apps'].apps[3].name = 'Schattenkrone-Chroniken';
+  replies['/api/apps'].apps[7].name = 'Sternenfall-Vorhut';
+  replies['/api/apps'].apps[8].name = 'Nachtkurier-Geschwindigkeitsrausch';
+  sessionHistory[0].device_name = 'Tragbares Handheld-Gerät';
+  sessionHistory[0].app = 'Himmelsstürmer: Überarbeitete Gesamtausgabe';
+  sessionHistory[1].device_name = 'Wohnzimmer-Fernseher (Bildschirmeinstellungen)';
+  sessionHistory[1].app = 'Jadeschaltkreis-Erweiterung';
+  sessionHistory[1].end_detail = 'Netzwerkverbindungsunterbrechungsprotokoll: Übertragungsrate überschritten';
+  clipFixture[0].app_title = 'Himmelsstürmer: Überarbeitete Gesamtausgabe';
+  clipFixture[1].app_title = 'Jadeschaltkreis-Erweiterung';
+  clipFixture[2].app_title = 'Sternenfall-Vorhut';
+  clipFixture[3].app_title = 'Schattenkrone-Chroniken';
+} else if (stress === 'cjk') {
+  metadata.host_name = 'リビングゲーム配信サーバー';
+  replies['/api/config'].sunshine_name = metadata.host_name;
+  replies['/api/clients/list'].clients[0].name = '携帯ゲーム端末・黒';
+  replies['/api/clients/list'].clients[1].name = 'リビング有機ELテレビ4K';
+  replies['/api/apps'].apps[2].name = '蒼穹の境界：完全版エディション';
+  replies['/api/apps'].apps[3].name = '灰燼の王冠・特別収録版';
+  replies['/api/apps'].apps[7].name = '星降る前衛戦記';
+  replies['/api/apps'].apps[8].name = '夜明けの宅配人DX';
+  sessionHistory[0].device_name = '携帯ゲーム端末・黒';
+  sessionHistory[0].app = '蒼穹の境界：完全版エディション';
+  sessionHistory[1].device_name = 'リビング有機ELテレビ4K';
+  sessionHistory[1].app = '翡翠回路リマスター';
+  sessionHistory[1].end_detail = 'ストリーム終了：帯域幅制限およびエンコーダ再初期化タイムアウト';
+  clipFixture[0].app_title = '蒼穹の境界：完全版エディション';
+  clipFixture[1].app_title = '翡翠回路リマスター';
+  clipFixture[2].app_title = '星降る前衛戦記';
+  clipFixture[3].app_title = '灰燼の王冠・特別収録版';
+}
+
 (async () => {
   fs.mkdirSync(out, { recursive: true });
   const { createServer } = await import('vite');
@@ -331,7 +373,7 @@ function power(ready = false) {
   try {
     for (const [form, viewport] of Object.entries(forms)) {
       for (const theme of themes) {
-        const page = await browser.newPage({ viewport, colorScheme: theme });
+        const page = await browser.newPage({ viewport, colorScheme: theme, ...(locale ? { locale } : {}) });
         await page.route('**/*', async route => {
           const url = new URL(route.request().url());
           if (url.origin !== base) return route.abort();
@@ -346,7 +388,7 @@ function power(ready = false) {
           }
           return route.fulfill({ json: dynamic(url.pathname) ?? replies[url.pathname] ?? { status: true, available: false, enabled: false } });
         });
-        if (process.env.SHOT_STREAM) await page.addInitScript(fakeStream.install, { state: process.env.SHOT_STREAM, pad: process.env.SHOT_PAD || '' });
+        if (process.env.SHOT_STREAM) await page.addInitScript(fakeStream.install, { state: process.env.SHOT_STREAM, pad: process.env.SHOT_PAD || '', stress });
         for (const where of pages) {
           clientLists = 0;
           await page.goto(base + where);
@@ -377,7 +419,7 @@ function power(ready = false) {
           // SHOT_SCROLL=<selector> brings that element to the top of a desktop shot.
           if (process.env.SHOT_SCROLL) await page.locator(process.env.SHOT_SCROLL).first().evaluate(el => el.scrollIntoView({ block: "start" }));
           if (process.env.SHOT_SETTLE) await page.waitForTimeout(Number(process.env.SHOT_SETTLE));
-          const name = where === '/' ? 'home' : where.slice(1).replace(/#.*$/, '').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-');
+          const name = where === '/' ? 'home' : where.slice(1).replace(/[?#].*$/, '').replace(/\/$/, '').replace(/\.html$/, '').replace(/\//g, '-') || 'home';
           const file = path.join(out, `${label}-${name}-${theme}-${form}.png`);
           await page.screenshot({ path: file, fullPage: viewport.width < 900 || !!process.env.SHOT_FULL });
           console.log(file);

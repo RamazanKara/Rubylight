@@ -50,6 +50,15 @@ pub(super) fn run_drivers(
     restart_needed
 }
 
+/// Outcome of a single driver installation/repair step.
+pub(super) struct DriverStepOutcome {
+    pub(super) restart: bool,
+    pub(super) own_notes: usize,
+    /// True once `system::run_as_system` actually launched and completed execution (even if
+    /// the script itself returned warnings/errors); false when task creation/launch failed.
+    pub(super) executed: bool,
+}
+
 /// Rubylight's virtual gamepad driver, then the removal of the earlier virtual
 /// gamepad driver it replaces. Returns whether Windows must restart and how
 /// many notes the driver's own step added.
@@ -58,8 +67,17 @@ pub(super) fn gamepad_step(
     progress: &Progress,
     notes: &mut Vec<String>,
 ) -> (bool, usize) {
+    let outcome = gamepad_step_outcome(install, progress, notes);
+    (outcome.restart, outcome.own_notes)
+}
+
+pub(super) fn gamepad_step_outcome(
+    install: &Path,
+    progress: &Progress,
+    notes: &mut Vec<String>,
+) -> DriverStepOutcome {
     let before = notes.len();
-    let mut restart_needed = rubylight_gamepad_driver(install, progress, notes);
+    let (mut restart_needed, executed) = rubylight_gamepad_driver(install, progress, notes);
     let gamepad_notes = notes.len() - before;
     // Rubylight's own driver uses Root\RubylightVirtualGamepad cleanly alongside
     // another host. Remove the legacy virtual gamepad driver only when not
@@ -67,7 +85,11 @@ pub(super) fn gamepad_step(
     if libvirtualdisplay_replaced(detect::side_by_side(), gamepad_notes > 0, restart_needed) {
         restart_needed |= remove_libvirtualgamepad(progress, notes);
     }
-    (restart_needed, gamepad_notes)
+    DriverStepOutcome {
+        restart: restart_needed,
+        own_notes: gamepad_notes,
+        executed,
+    }
 }
 
 /// The installer of Rubylight's own virtual gamepad driver in a package.
@@ -79,14 +101,14 @@ pub(super) fn rubylight_gamepad_driver(
     install: &Path,
     progress: &Progress,
     notes: &mut Vec<String>,
-) -> bool {
+) -> (bool, bool) {
     let script = install.join(RUBYLIGHT_GAMEPAD_SCRIPT);
     if !script.is_file() {
         notes.push("The virtual gamepad driver is missing from this package. Run the complete Rubylight installer to add it.".into());
-        return false;
+        return (false, false);
     }
     progress.set("Installing the virtual gamepad driver…");
-    run_driver_script(
+    run_driver_script_outcome(
         install,
         &script,
         &["-InstallerBestEffort"],
@@ -110,24 +132,50 @@ pub(super) fn display_step(
     progress: &Progress,
     notes: &mut Vec<String>,
 ) -> (bool, usize) {
-    display_step_for_build(install, progress, notes, system::windows_build())
+    let outcome = display_step_outcome(install, progress, notes);
+    (outcome.restart, outcome.own_notes)
 }
+
+pub(super) fn display_step_outcome(
+    install: &Path,
+    progress: &Progress,
+    notes: &mut Vec<String>,
+) -> DriverStepOutcome {
+    display_step_for_build_outcome(install, progress, notes, system::windows_build())
+}
+
+#[cfg(test)]
 pub(super) fn display_step_for_build(
     install: &Path,
     progress: &Progress,
     notes: &mut Vec<String>,
     build: Option<u32>,
 ) -> (bool, usize) {
+    let outcome = display_step_for_build_outcome(install, progress, notes, build);
+    (outcome.restart, outcome.own_notes)
+}
+
+pub(super) fn display_step_for_build_outcome(
+    install: &Path,
+    progress: &Progress,
+    notes: &mut Vec<String>,
+    build: Option<u32>,
+) -> DriverStepOutcome {
     if !system::virtual_display_supported(build) {
         line(format!(
             "skipping virtual display driver: Windows build {} is below IddCx 1.10 minimum ({})",
             build.unwrap_or_default(),
             system::IDDCX_1_10_BUILD
         ));
-        return (false, 0);
+        return DriverStepOutcome {
+            restart: false,
+            own_notes: 0,
+            executed: false,
+        };
     }
     let before = notes.len();
-    let mut restart_needed = rubylight_display_driver_for_build(install, progress, notes, build);
+    let (mut restart_needed, executed) =
+        rubylight_display_driver_for_build_outcome(install, progress, notes, build);
     let display_notes = notes.len() - before;
     // Rubylight's own driver replaced libvirtualdisplay. The old one goes
     // once the new device runs; where Windows refused the new driver or
@@ -136,7 +184,11 @@ pub(super) fn display_step_for_build(
     if libvirtualdisplay_replaced(detect::side_by_side(), display_notes > 0, restart_needed) {
         restart_needed |= remove_libvirtualdisplay(progress, notes);
     }
-    (restart_needed, display_notes)
+    DriverStepOutcome {
+        restart: restart_needed,
+        own_notes: display_notes,
+        executed,
+    }
 }
 /// The installer of Rubylight's own display driver in a package.
 pub(crate) const RUBYLIGHT_DISPLAY_SCRIPT: &str = "drivers\\rubylight-display\\install-local.ps1";
@@ -144,27 +196,37 @@ pub(crate) const RUBYLIGHT_DISPLAY_SCRIPT: &str = "drivers\\rubylight-display\\i
 pub(crate) const LIBVIRTUALDISPLAY: &str = "old libvirtualdisplay";
 /// Set up Rubylight's display driver (again, which also updates it) when `build`
 /// supports IddCx 1.10. Returns whether Windows needs a restart.
+#[cfg(test)]
 pub(super) fn rubylight_display_driver_for_build(
     install: &Path,
     progress: &Progress,
     notes: &mut Vec<String>,
     build: Option<u32>,
 ) -> bool {
+    rubylight_display_driver_for_build_outcome(install, progress, notes, build).0
+}
+
+fn rubylight_display_driver_for_build_outcome(
+    install: &Path,
+    progress: &Progress,
+    notes: &mut Vec<String>,
+    build: Option<u32>,
+) -> (bool, bool) {
     if !system::virtual_display_supported(build) {
         line(format!(
             "skipping virtual display driver: Windows build {} is below IddCx 1.10 minimum ({})",
             build.unwrap_or_default(),
             system::IDDCX_1_10_BUILD
         ));
-        return false;
+        return (false, false);
     }
     let script = install.join(RUBYLIGHT_DISPLAY_SCRIPT);
     if !script.is_file() {
         notes.push("The virtual display driver is missing from this package. Run the complete Rubylight installer to add it.".into());
-        return false;
+        return (false, false);
     }
     progress.set("Installing the virtual display driver…");
-    run_driver_script(
+    run_driver_script_outcome(
         install,
         &script,
         &["-InstallerBestEffort"],
@@ -216,6 +278,16 @@ pub(super) fn run_driver_script(
     notes: &mut Vec<String>,
     name: &str,
 ) -> bool {
+    run_driver_script_outcome(install, script, args, notes, name).0
+}
+
+pub(super) fn run_driver_script_outcome(
+    install: &Path,
+    script: &Path,
+    args: &[&str],
+    notes: &mut Vec<String>,
+    name: &str,
+) -> (bool, bool) {
     let script = script.display().to_string();
     let mut arguments = vec![
         "-NoLogo",
@@ -241,10 +313,10 @@ pub(super) fn run_driver_script(
         Err(error) => {
             line(format!("warning: {error:#}"));
             notes.push(driver_error_note(&error, name));
-            return false;
+            return (false, false);
         }
     };
-    driver_result(code, &output, notes, name)
+    (driver_result(code, &output, notes, name), true)
 }
 /// The note for a driver script that gave no result. One still running at
 /// the deadline goes on in the background and may yet succeed, so it is not

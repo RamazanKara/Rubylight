@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "Limitador de FPS",
-    "desc": "O Rubylight pode aplicar um limite global de fotogramas via RTSS (recomendado) ou NVIDIA Control Panel (experimental), e depois restaura as definições originais do controlador quando a transmissão para.",
+    "desc": "O Rubylight pode aplicar um limite global de fotogramas via RTSS durante a transmissão.",
     "frame_limiter_fps_limit": "Limite de FPS do limitador de FPS",
     "virtual_display_refresh": "Frequência do ecrã virtual",
     "virtual_display_refresh_desc": "Taxa de atualização de um ecrã virtual: duas vezes a taxa do stream é a predefinição; 1000 Hz espaça de forma mais uniforme os fotogramas de um jogo limitado. Desligado também termina o limite automático de FPS.",

@@ -152,12 +152,17 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                         let learned = client
                             .extra
                             .contains_key(butterpollo_stream::display_session::LEARNED_OVER);
+                        let stale_extended = client
+                            .extra
+                            .get("virtual_display_layout")
+                            .and_then(Value::as_str)
+                            == Some("extended");
                         let set_by_user = client
                             .extra
                             .get(butterpollo_stream::display_session::SET_BY_USER)
                             .and_then(Value::as_bool)
                             == Some(true);
-                        if learned && !set_by_user {
+                        if !set_by_user && (learned || stale_extended) {
                             client.extra.remove("virtual_display_layout");
                             client
                                 .extra

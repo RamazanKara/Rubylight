@@ -182,7 +182,7 @@ public final class TrackpadPointer {
     public void moveBy(int dx, int dy) {
         if (touchLocalCursor) {
             moveLocalClamped(dx, dy);
-        } else if (absoluteMouseMode) {
+        } else if (absoluteMouseMode && referenceWidth > 1 && referenceHeight > 1) {
             conn.sendMouseMoveAsMousePosition((short) dx, (short) dy, (short) referenceWidth, (short) referenceHeight);
         } else {
             conn.sendMouseMove((short) dx, (short) dy);
@@ -198,7 +198,7 @@ public final class TrackpadPointer {
         stopMomentum();
         if (mouseLocalCursor && !hostCursorHidden) {
             moveLocalClamped(dx, dy);
-        } else if (!mouseLocalCursor && absoluteMouseMode) {
+        } else if (!mouseLocalCursor && absoluteMouseMode && referenceWidth > 1 && referenceHeight > 1) {
             conn.sendMouseMoveAsMousePosition((short) dx, (short) dy, (short) referenceWidth, (short) referenceHeight);
         } else {
             conn.sendMouseMove((short) dx, (short) dy);

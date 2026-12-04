@@ -76,6 +76,8 @@ def load(text, overrides=None):
     variables = {k: str(v) for k, v in (data.get('vars') or {}).items()}
     variables.update(overrides or {})
     variables.setdefault('repo', str(ROOT))
+    if 'release' in variables and 'package' not in variables:
+        variables['package'] = r'C:\src\butterpollo-release\{{release}}\release\butterpollo-rust-release'
     cases, seen = [], set()
     for i, raw in enumerate(data['cases']):
         where = f'case {raw.get("id", i)}' if isinstance(raw, dict) else f'case {i}'

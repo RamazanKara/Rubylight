@@ -1095,7 +1095,7 @@
   },
   "rtss": {
     "tab": "프레임 리미터",
-    "desc": "Rubylight은 RTSS(권장) 또는 NVIDIA 제어판(실험적)을 통해 전역 프레임 제한을 적용한 다음 스트리밍이 중지되면 원래 드라이버 설정을 복원할 수 있습니다.",
+    "desc": "Rubylight은 스트리밍 중 RTSS를 통해 전역 프레임 제한을 적용할 수 있습니다.",
     "frame_limiter_fps_limit": "프레임 제한기 FPS 제한",
     "virtual_display_refresh": "가상 디스플레이 주사율",
     "virtual_display_refresh_desc": "가상 디스플레이의 주사율: 스트림 속도의 2배가 기본값이며, 1000 Hz는 FPS가 제한된 게임의 프레임 간격을 더 고르게 유지합니다. 끄면 자동 FPS 제한도 끝납니다.",

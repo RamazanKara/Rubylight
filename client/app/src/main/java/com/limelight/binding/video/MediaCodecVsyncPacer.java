@@ -29,6 +29,7 @@ final class MediaCodecVsyncPacer {
 
     private long nextFrameTimeNanos;
     private int pacingFrameRateMilliHz;
+    private boolean missedDueVsync;
     // Fractional V-Sync: native hold stamp state and the refresh grid the phase report aims at
     // (0 and 1 without a hold), set where a frame is released as it comes out (holdStampNs).
     final FramePacingPolicy.HoldStamp holdStamp = new FramePacingPolicy.HoldStamp();
@@ -237,6 +238,7 @@ final class MediaCodecVsyncPacer {
     void resetPacingOnRecovery() {
         nextFrameTimeNanos = 0;
         pacingFrameRateMilliHz = 0;
+        missedDueVsync = false;
     }
 
     static long nextVsyncTimeNs(long nowNs, long vsyncNs, long intervalNs, long presentationDeadlineNs) {
@@ -312,6 +314,48 @@ final class MediaCodecVsyncPacer {
                 intervalNs = heldReportGridOut[1];
                 slackNs = latchSlackNs(readyNs, heldReportGridOut[0], intervalNs, r.vsyncPresentationDeadlineNs + roomNs);
             }
+        }
+        if (slackNs >= 0 && MoonBridge.reportFrameSlack(slackNs, intervalNs)) {
+            r.phaseReports++;
+            Handler handler = r.latencyHandler;
+            if (handler != null && r.telemetry.phaseFlushQueued.compareAndSet(false, true) &&
+                    !handler.post(r.telemetry.flushPhaseLockReport)) {
+                r.telemetry.phaseFlushQueued.set(false);
+            }
+        }
+    }
+
+    /**
+     * Phase lock for Balanced on-vsync pacing: reports when each rendered frame's decoded output
+     * became ready against the {@code refreshes * vsyncIntervalNs} Choreographer wakeup grid so
+     * host capture stays ahead of the polling tick instead of drifting across the refresh cliff.
+     */
+    private void reportBalancedPhaseSlack(long readyNs, long callbackFrameTimeNs) {
+        if (readyNs <= 0 || callbackFrameTimeNs <= 0 || r.stopping || !r.outputVsyncAvailable || !r.hostPhaseLock) {
+            return;
+        }
+        if (r.upscaler != null) {
+            r.telemetry.phaseLockOff = "upscaling";
+            return;
+        }
+        int refreshes = heldRefreshes(true);
+        if (refreshes <= 1) {
+            return;
+        }
+        long slackNs, intervalNs;
+        synchronized (r.vsyncMonitor) {
+            if (adaptiveInUse()) {
+                r.telemetry.phaseLockOff = "adaptive screen";
+                return;
+            }
+            if (r.vsyncIntervalNs <= 0) {
+                return;
+            }
+            FramePacingPolicy.heldReportGrid(callbackFrameTimeNs, r.vsyncIntervalNs,
+                    callbackFrameTimeNs, refreshes, heldReportGridOut);
+            intervalNs = heldReportGridOut[1];
+            slackNs = latchSlackNs(readyNs, heldReportGridOut[0], intervalNs,
+                    MediaCodecDecoderRenderer.SCHEDULED_LATCH_ROOM_NS);
         }
         if (slackNs >= 0 && MoonBridge.reportFrameSlack(slackNs, intervalNs)) {
             r.phaseReports++;
@@ -401,20 +445,24 @@ final class MediaCodecVsyncPacer {
         if (pacingFrameRateMilliHz != fpsMilliHz) {
             pacingFrameRateMilliHz = fpsMilliHz;
             nextFrameTimeNanos = 0;
+            missedDueVsync = false;
         }
 
         // Don't render unless a new frame is due. This prevents microstutter when streaming
         // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz): on a whole
         // multiple each frame gets the same number of refreshes, as fractional V-Sync holds them,
-        // so the setting does nothing here (SettingRules.fractionalVsyncApplies). Frames from this
-        // queue send no phase report (reportPhaseSlack runs for frames released as they come out).
+        // so the setting does nothing here (SettingRules.fractionalVsyncApplies). Phase lock
+        // reports decoder-ready arrival slack against this held render grid (reportBalancedPhaseSlack).
         if (FramePacingPolicy.isFrameDue(nextFrameTimeNanos, callbackVsyncNs, r.vsyncIntervalNs)) {
             int nextOutputBuffer;
             synchronized (r.outputBufferQueue) {
                 nextOutputBuffer = r.outputBufferQueue.poll();
             }
-            if (nextOutputBuffer != IntRing.EMPTY) {
+            if (nextOutputBuffer == IntRing.EMPTY) {
+                missedDueVsync = true;
+            } else {
                 long releaseNs = System.nanoTime();
+                long outputNs = r.frameLatencyStats.getOutputNs(nextOutputBuffer);
                 try {
                     if (r.framePresenter.displayQueueDropDue(releaseNs)) {
                         // The cadence goes on as if it was shown: the screen keeps the previous frame.
@@ -427,8 +475,14 @@ final class MediaCodecVsyncPacer {
                         r.framePresenter.releaseOutputFrame(nextOutputBuffer, displayAtNs);
                         r.noteFrameRendered();
                     }
+                    long intervalNs = r.vsyncIntervalNs;
+                    boolean lateVsync = missedDueVsync ||
+                            (nextFrameTimeNanos != 0 && intervalNs > 0 &&
+                                    callbackVsyncNs - nextFrameTimeNanos >= (intervalNs * 3L) / 4L);
+                    missedDueVsync = false;
                     nextFrameTimeNanos = FramePacingPolicy.nextFrameTimeNsMilliHz(
-                            nextFrameTimeNanos, callbackVsyncNs, fpsMilliHz);
+                            lateVsync ? 0L : nextFrameTimeNanos, callbackVsyncNs, fpsMilliHz);
+                    reportBalancedPhaseSlack(outputNs, frameTimeNanos);
                 } catch (IllegalStateException ignored) {
                     // The frame was counted as submitted before the release threw.
                     r.frameLatencyStats.onReleaseFailed(releaseNs);

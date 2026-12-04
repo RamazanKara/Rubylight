@@ -502,7 +502,7 @@ pub(crate) fn page_scroll_from(ui: &mut Ui, id: impl std::hash::Hash + std::fmt:
         if to_top == ToTop::Now {
             area = area.vertical_scroll_offset(0.0);
         }
-        area.show(ui, |ui| {
+        let list = area.show(ui, |ui| {
             crate::gui::follow_focus_under(ui, id, top);
             let page = ui.available_rect_before_wrap();
             if to_top == ToTop::Glide {
@@ -515,10 +515,9 @@ pub(crate) fn page_scroll_from(ui: &mut Ui, id: impl std::hash::Hash + std::fmt:
                 flush_group_run(ui.ctx());
                 ui.add_space(space::XXL);
             });
-        })
-        .state
-        .clamped_offset()
-        .y
+        });
+        scroll_bottom_fade(ui, &list, crate::theme::shade::TINT_FADE.get());
+        list.state.clamped_offset().y
     })
     .inner
 }
@@ -550,23 +549,37 @@ pub(super) fn scroll_fades<R>(ui: &Ui, list: &egui::scroll_area::ScrollAreaOutpu
     let view = list.inner_rect;
     let view = Rect::from_min_max(view.min, Pos2::new(view.right() - scroll.bar_width - scroll.bar_outer_margin, view.bottom()));
     let offset = list.state.clamped_offset().y;
-    let hidden = list.content_size.y - list.inner_rect.height();
-    let shade = |rect: Rect, down: bool| {
-        let (top, bottom) = if down { (Color32::TRANSPARENT, fill) } else { (fill, Color32::TRANSPARENT) };
+    if offset > 0.5 {
+        let rect = Rect::from_min_size(view.min, vec2(view.width(), space::XL));
         let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(rect.left_top(), top);
-        mesh.colored_vertex(rect.right_top(), top);
-        mesh.colored_vertex(rect.left_bottom(), bottom);
-        mesh.colored_vertex(rect.right_bottom(), bottom);
+        mesh.colored_vertex(rect.left_top(), fill);
+        mesh.colored_vertex(rect.right_top(), fill);
+        mesh.colored_vertex(rect.left_bottom(), Color32::TRANSPARENT);
+        mesh.colored_vertex(rect.right_bottom(), Color32::TRANSPARENT);
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(1, 3, 2);
         ui.painter().add(mesh);
-    };
-    if offset > 0.5 {
-        shade(Rect::from_min_size(view.min, vec2(view.width(), space::XL)), false);
     }
+    scroll_bottom_fade(ui, list, fill);
+}
+
+/// Shades only the bottom edge of a scroll area when more content lies below `list.inner_rect`.
+pub(super) fn scroll_bottom_fade<R>(ui: &Ui, list: &egui::scroll_area::ScrollAreaOutput<R>, fill: Color32) {
+    let scroll = ui.spacing().scroll;
+    let view = list.inner_rect;
+    let view = Rect::from_min_max(view.min, Pos2::new(view.right() - scroll.bar_width - scroll.bar_outer_margin, view.bottom()));
+    let offset = list.state.clamped_offset().y;
+    let hidden = list.content_size.y - list.inner_rect.height();
     if offset < hidden - 0.5 {
-        shade(Rect::from_min_max(Pos2::new(view.left(), view.bottom() - space::XL), view.max), true);
+        let rect = Rect::from_min_max(Pos2::new(view.left(), view.bottom() - space::XL), view.max);
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(rect.left_top(), Color32::TRANSPARENT);
+        mesh.colored_vertex(rect.right_top(), Color32::TRANSPARENT);
+        mesh.colored_vertex(rect.left_bottom(), fill);
+        mesh.colored_vertex(rect.right_bottom(), fill);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        ui.painter().add(mesh);
     }
 }
 

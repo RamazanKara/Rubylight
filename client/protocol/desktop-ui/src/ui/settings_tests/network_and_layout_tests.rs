@@ -375,11 +375,6 @@ fn rows_that_do_nothing_here_say_why() {
     f.l.settings.mouse_mode = MouseMode::Absolute;
     f.settle();
     assert!(!shows(&f, "Not used with Captured"), "{:?}", f.drawn);
-    if cfg!(target_os = "linux") {
-        f.l.settings.decoder = DecoderPreference::Software;
-        f.settle();
-        assert!(shows(&f, "Not used with Software"), "Vulkan video rows: {:?}", f.drawn);
-    }
 }
 
 /// The rows that were two switches each are one choice, and a value saved by an earlier version

@@ -3,7 +3,6 @@ package com.limelight.binding.video;
 import java.util.ArrayDeque;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import android.media.MediaCodec;
@@ -24,9 +23,10 @@ import com.limelight.nvstream.jni.MoonBridge;
  * inspired by Moonlight V+ and Punktfunk: eliminates synchronous
  * {@code dequeueInputBuffer}/{@code dequeueOutputBuffer} polling, removes
  * receive-thread input-wait stalls, avoids 50 ms shutdown/recovery waits, and
- * coalesces burst decoded outputs on a dedicated {@code URGENT_DISPLAY} callback
- * thread while preserving every Nightjar pacing, upscaling, HDR, and recovery
- * invariant.
+ * decouples {@link MediaCodec.Callback} dispatch ({@code Video - CodecAsync})
+ * from output release, pacing, phase-lock JNI, and ADPF work
+ * ({@code Video - CodecAsyncDrain}) while preserving every Nightjar pacing,
+ * upscaling, HDR, and recovery invariant.
  */
 final class MediaCodecAsyncMode {
     static final String ASYNC_SWITCH = "async_codec";
@@ -48,29 +48,23 @@ final class MediaCodecAsyncMode {
     private volatile boolean modeCommitted;
     private volatile HandlerThread callbackThread;
     private volatile Handler callbackHandler;
+    private volatile Thread drainThread;
     private volatile ArrayBlockingQueue<Integer> availableInputBuffers;
     private final AtomicInteger codecGeneration = new AtomicInteger();
     // Counts in-flight flush barriers posted to callbackHandler: any callback executing while > 0
     // was enqueued before MediaCodec.flush() and carries invalidated buffer indices.
     private final AtomicInteger pendingFlushCount = new AtomicInteger();
 
-    // Accessed only on callbackThread.
+    // Pending outputs shared between callbackThread (enqueue) and drainThread (drain/poll).
+    // Guarded by synchronized (pendingOutputs).
     private final ArrayDeque<PendingOutput> pendingOutputs = new ArrayDeque<>(16);
     private final ArrayDeque<PendingOutput> outputPool = new ArrayDeque<>(16);
+    private boolean drainWaiting;
+    private boolean quiesceRequested;
+    private boolean startHintsRequested;
+
+    // Accessed only on drainThread.
     private final BufferInfo drainInfo = new BufferInfo();
-    private boolean drainScheduled;
-    private DecoderPerformanceHints performanceHints;
-    private boolean hintsActive;
-    private boolean cpuTime;
-    private final AtomicBoolean quiescePosted = new AtomicBoolean();
-
-    private final Runnable drainOutputsRunnable = this::drainPendingOutputs;
-    private final Runnable quiesceRunnable = this::runQuiesce;
-
-    private void runQuiesce() {
-        quiescePosted.set(false);
-        r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
-    }
 
     MediaCodecAsyncMode(MediaCodecDecoderRenderer renderer) {
         this.r = renderer;
@@ -112,7 +106,13 @@ final class MediaCodecAsyncMode {
                 return;
             }
             modeCommitted = false;
-            quiescePosted.set(false);
+            synchronized (pendingOutputs) {
+                quiesceRequested = false;
+                startHintsRequested = false;
+                while (!pendingOutputs.isEmpty()) {
+                    recycleOutputLocked(pendingOutputs.pollFirst());
+                }
+            }
             if (callbackThread == null || !callbackThread.isAlive()) {
                 HandlerThread thread = new HandlerThread("Video - CodecAsync", Process.THREAD_PRIORITY_URGENT_DISPLAY);
                 thread.start();
@@ -125,6 +125,11 @@ final class MediaCodecAsyncMode {
                 availableInputBuffers.clear();
             }
             active = true;
+            if (drainThread == null || !drainThread.isAlive()) {
+                Thread thread = new Thread(this::drainLoop, "Video - CodecAsyncDrain");
+                drainThread = thread;
+                thread.start();
+            }
             LimeLog.info("MediaCodec async callback mode enabled");
         }
     }
@@ -176,7 +181,8 @@ final class MediaCodecAsyncMode {
                         if (r.codecRecoveryType.compareAndSet(
                                 MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
                                 MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH)) {
-                            r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+                            requestQuiesce();
+                            wakeInputWaiters();
                         }
                     }
                 }
@@ -187,7 +193,7 @@ final class MediaCodecAsyncMode {
                             generation != codecGeneration.get() || mc != r.videoDecoder) {
                         return;
                     }
-                    // Stamp availability at callback entry (like Punktfunk) before coalescing.
+                    // Stamp availability at callback entry (like Punktfunk) before handing to drainThread.
                     long outputNs = r.nowNs();
                     enqueuePendingOutput(index, info.presentationTimeUs, outputNs, null);
                 }
@@ -199,7 +205,6 @@ final class MediaCodecAsyncMode {
                         return;
                     }
                     r.recovery.handleDecoderException(e);
-                    r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
                 }
 
                 @Override
@@ -226,9 +231,7 @@ final class MediaCodecAsyncMode {
 
     private void enqueuePendingOutput(int index, long ptsUs, long outputNs, MediaFormat format) {
         synchronized (pendingOutputs) {
-            Handler h = callbackHandler;
-            if (h == null) {
-                drainScheduled = false;
+            if (!active) {
                 return;
             }
             PendingOutput item = outputPool.pollFirst();
@@ -240,31 +243,23 @@ final class MediaCodecAsyncMode {
             item.outputNs = outputNs;
             item.format = format;
             pendingOutputs.addLast(item);
-            if (!drainScheduled) {
-                drainScheduled = true;
-                if (!h.post(drainOutputsRunnable)) {
-                    pendingOutputs.removeLast();
-                    recycleOutputLocked(item);
-                    drainScheduled = false;
-                }
+            if (drainWaiting) {
+                pendingOutputs.notifyAll();
             }
         }
     }
 
-    /** Starts ADPF performance hints on the async callback thread when the stream begins. */
+    /** Starts ADPF performance hints on the dedicated output drain thread when the stream begins. */
     void startPerformanceHints() {
-        Handler handler = callbackHandler;
-        if (!active || handler == null) {
+        if (!active) {
             return;
         }
-        handler.post(() -> {
-            if (!active || r.stopping) return;
-            closePerformanceHintsLocked();
-            performanceHints = new DecoderPerformanceHints(r.context, r.prefs.phonePerformanceHints, r.refreshRate);
-            hintsActive = performanceHints.isActive();
-            cpuTime = hintsActive && r.prefs.phonePerformanceHints &&
-                    MediaCodecHelper.debugSwitch(DecoderPerformanceHints.CPU_TIME_SWITCH, true);
-        });
+        synchronized (pendingOutputs) {
+            startHintsRequested = true;
+            if (drainWaiting) {
+                pendingOutputs.notifyAll();
+            }
+        }
     }
 
     /** Non-blocking poll for an already-available input buffer index; -1 if none ready. */
@@ -289,8 +284,8 @@ final class MediaCodecAsyncMode {
     }
 
     /**
-     * Polls the next already-decoded output coalesced on {@code callbackThread} without invoking
-     * synchronous {@code dequeueOutputBuffer}. Called only on {@code callbackThread}.
+     * Polls the next already-decoded output coalesced on {@code drainThread} without invoking
+     * synchronous {@code dequeueOutputBuffer}. Called only on {@code drainThread}.
      */
     int pollPendingOutput(BufferInfo outInfo) {
         synchronized (pendingOutputs) {
@@ -317,10 +312,6 @@ final class MediaCodecAsyncMode {
             queue.clear();
         }
         clearPendingOutputsLocked();
-        Handler handler = callbackHandler;
-        if (handler != null) {
-            handler.removeCallbacks(drainOutputsRunnable);
-        }
     }
 
     /**
@@ -364,19 +355,19 @@ final class MediaCodecAsyncMode {
     }
 
     /**
-     * Prompts the callback thread to enter {@link MediaCodecRecovery#doCodecRecoveryIfRequired}
+     * Prompts the output drain thread to enter {@link MediaCodecRecovery#doCodecRecoveryIfRequired}
      * promptly even when no new output frames are arriving from the codec.
      */
     void requestQuiesce() {
         if (!active) return;
-        HandlerThread thread = callbackThread;
-        Handler handler = callbackHandler;
-        if (handler == null || thread == null || Thread.currentThread() == thread) {
+        Thread thread = drainThread;
+        if (thread == null || Thread.currentThread() == thread) {
             return;
         }
-        if (quiescePosted.compareAndSet(false, true)) {
-            if (!handler.post(quiesceRunnable)) {
-                quiescePosted.set(false);
+        synchronized (pendingOutputs) {
+            quiesceRequested = true;
+            if (drainWaiting) {
+                pendingOutputs.notifyAll();
             }
         }
     }
@@ -401,53 +392,71 @@ final class MediaCodecAsyncMode {
     }
 
     void stopAndJoin() {
-        HandlerThread thread;
-        Handler handler;
+        HandlerThread cbThread;
+        Handler cbHandler;
+        Thread dThread;
         synchronized (lifecycleLock) {
-            thread = callbackThread;
-            handler = callbackHandler;
+            cbThread = callbackThread;
+            cbHandler = callbackHandler;
+            dThread = drainThread;
             active = false;
             modeCommitted = false;
             codecGeneration.incrementAndGet();
             pendingFlushCount.set(0);
-            quiescePosted.set(false);
             callbackHandler = null;
             callbackThread = null;
+            drainThread = null;
             wakeInputWaiters();
             availableInputBuffers = null;
         }
-        if (handler != null && thread != null) {
-            if (!handler.post(() -> {
-                clearPendingOutputsLocked();
-                closePerformanceHintsLocked();
-                thread.quit();
-            })) {
-                clearPendingOutputsLocked();
-                thread.quit();
+        synchronized (pendingOutputs) {
+            quiesceRequested = false;
+            startHintsRequested = false;
+            while (!pendingOutputs.isEmpty()) {
+                recycleOutputLocked(pendingOutputs.pollFirst());
             }
-            boolean interrupted = false;
-            if (Thread.currentThread() != thread) {
-                long deadlineMs = android.os.SystemClock.uptimeMillis() + STOP_JOIN_TIMEOUT_MS;
-                while (thread.isAlive()) {
-                    long remainingMs = deadlineMs - android.os.SystemClock.uptimeMillis();
-                    if (remainingMs <= 0L) {
-                        LimeLog.warning("Timed out waiting for async MediaCodec callback thread to stop");
-                        thread.quit();
-                        break;
-                    }
-                    try {
-                        thread.join(remainingMs);
-                    } catch (InterruptedException e) {
-                        interrupted = true;
-                    }
-                }
-            }
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        } else {
-            clearPendingOutputsLocked();
+            pendingOutputs.notifyAll();
         }
+        if (cbHandler != null && cbThread != null) {
+            if (!cbHandler.post(cbThread::quit)) {
+                cbThread.quit();
+            }
+        } else if (cbThread != null) {
+            cbThread.quit();
+        }
+        long deadlineMs = android.os.SystemClock.uptimeMillis() + STOP_JOIN_TIMEOUT_MS;
+        boolean interrupted = joinBounded(dThread, deadlineMs, "async MediaCodec drain thread");
+        if (joinBounded(cbThread, deadlineMs, "async MediaCodec callback thread")) {
+            interrupted = true;
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static boolean joinBounded(Thread thread, long deadlineMs, String label) {
+        if (thread == null || Thread.currentThread() == thread) {
+            return false;
+        }
+        boolean interrupted = false;
+        while (thread.isAlive()) {
+            long remainingMs = deadlineMs - android.os.SystemClock.uptimeMillis();
+            if (remainingMs <= 0L) {
+                LimeLog.warning("Timed out waiting for " + label + " to stop");
+                if (thread instanceof HandlerThread) {
+                    ((HandlerThread) thread).quit();
+                } else {
+                    thread.interrupt();
+                }
+                break;
+            }
+            try {
+                thread.join(remainingMs);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        return interrupted;
     }
 
     private void disableAndReset() {
@@ -459,7 +468,6 @@ final class MediaCodecAsyncMode {
             while (!pendingOutputs.isEmpty()) {
                 recycleOutputLocked(pendingOutputs.pollFirst());
             }
-            drainScheduled = false;
         }
     }
 
@@ -470,63 +478,112 @@ final class MediaCodecAsyncMode {
         }
     }
 
-    private void closePerformanceHintsLocked() {
-        if (performanceHints != null) {
-            performanceHints.close();
-            performanceHints = null;
-        }
-        hintsActive = false;
-        cpuTime = false;
-    }
-
-    private void drainPendingOutputs() {
-        while (active && !r.stopping &&
-                r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
-            int outIndex;
-            long workStartNs;
-            MediaFormat formatChange;
-            synchronized (pendingOutputs) {
-                PendingOutput item = pendingOutputs.pollFirst();
-                if (item == null) {
-                    drainScheduled = false;
-                    break;
-                }
-                outIndex = item.index;
-                workStartNs = item.outputNs;
-                formatChange = item.format;
-                if (formatChange == null) {
-                    drainInfo.set(0, 0, item.ptsUs, 0);
-                }
-                recycleOutputLocked(item);
-            }
-
-            long workCpuStartNs = 0;
-            try {
-                if (formatChange != null) {
-                    r.framePresenter.onOutputFormatChanged(formatChange);
-                } else {
-                    if (cpuTime) workCpuStartNs = Debug.threadCpuTimeNanos();
-                    long outputDrainStartNs = r.elapsedNs();
-                    r.framePresenter.handleDecodedOutput(outIndex, workStartNs, drainInfo, outputDrainStartNs);
-                }
-            } catch (IllegalStateException e) {
-                r.recovery.handleDecoderException(e);
-            } finally {
-                if (formatChange == null && workStartNs != 0 && hintsActive && performanceHints != null) {
-                    long workNs = cpuTime ? Debug.threadCpuTimeNanos() - workCpuStartNs :
-                            System.nanoTime() - workStartNs;
-                    if (r.submitHints) {
-                        performanceHints.setSubmitThreads(r.submitWork.threadId(), r.submitWork.secondThreadId());
-                        workNs += r.submitWork.take();
+    private void drainLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        DecoderPerformanceHints performanceHints = null;
+        boolean hintsActive = false;
+        boolean cpuTime = false;
+        try {
+            while (active && !r.stopping) {
+                boolean initHints = false;
+                boolean doRecovery = false;
+                int outIndex = -1;
+                long workStartNs = 0;
+                long ptsUs = 0;
+                MediaFormat formatChange = null;
+                boolean haveItem = false;
+                synchronized (pendingOutputs) {
+                    while (active && !r.stopping &&
+                            r.codecRecoveryType.get() == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE &&
+                            !quiesceRequested &&
+                            !startHintsRequested &&
+                            pendingOutputs.isEmpty()) {
+                        drainWaiting = true;
+                        try {
+                            pendingOutputs.wait();
+                        } catch (InterruptedException e) {
+                            if (!active || r.stopping) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        } finally {
+                            drainWaiting = false;
+                        }
                     }
-                    performanceHints.reportWorkDuration(workNs, r.refreshRate);
+                    if (!active || r.stopping) {
+                        break;
+                    }
+                    if (startHintsRequested) {
+                        startHintsRequested = false;
+                        initHints = true;
+                    }
+                    if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE || quiesceRequested) {
+                        quiesceRequested = false;
+                        if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+                            doRecovery = true;
+                        }
+                    } else if (!initHints) {
+                        PendingOutput item = pendingOutputs.pollFirst();
+                        if (item != null) {
+                            outIndex = item.index;
+                            workStartNs = item.outputNs;
+                            ptsUs = item.ptsUs;
+                            formatChange = item.format;
+                            recycleOutputLocked(item);
+                            haveItem = true;
+                        }
+                    }
                 }
-                r.vulkanHelper.checkUpscaling();
-                r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+
+                if (initHints) {
+                    if (performanceHints != null) {
+                        performanceHints.close();
+                    }
+                    performanceHints = new DecoderPerformanceHints(r.context, r.prefs.phonePerformanceHints, r.refreshRate);
+                    hintsActive = performanceHints.isActive();
+                    cpuTime = hintsActive && r.prefs.phonePerformanceHints &&
+                            MediaCodecHelper.debugSwitch(DecoderPerformanceHints.CPU_TIME_SWITCH, true);
+                }
+
+                if (doRecovery) {
+                    r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+                    continue;
+                }
+
+                if (!haveItem) {
+                    continue;
+                }
+
+                long workCpuStartNs = 0;
+                try {
+                    if (formatChange != null) {
+                        r.framePresenter.onOutputFormatChanged(formatChange);
+                    } else {
+                        drainInfo.set(0, 0, ptsUs, 0);
+                        if (cpuTime) workCpuStartNs = Debug.threadCpuTimeNanos();
+                        long outputDrainStartNs = r.elapsedNs();
+                        r.framePresenter.handleDecodedOutput(outIndex, workStartNs, drainInfo, outputDrainStartNs);
+                    }
+                } catch (IllegalStateException e) {
+                    r.recovery.handleDecoderException(e);
+                } finally {
+                    if (formatChange == null && workStartNs != 0 && hintsActive && performanceHints != null) {
+                        long workNs = cpuTime ? Debug.threadCpuTimeNanos() - workCpuStartNs :
+                                System.nanoTime() - workStartNs;
+                        if (r.submitHints) {
+                            performanceHints.setSubmitThreads(r.submitWork.threadId(), r.submitWork.secondThreadId());
+                            workNs += r.submitWork.take();
+                        }
+                        performanceHints.reportWorkDuration(workNs, r.refreshRate);
+                    }
+                    r.vulkanHelper.checkUpscaling();
+                    r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+                }
             }
-        }
-        if (r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
-            r.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+        } finally {
+            if (performanceHints != null) {
+                performanceHints.close();
+            }
         }
     }
 }

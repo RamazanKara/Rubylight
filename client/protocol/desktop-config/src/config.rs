@@ -81,6 +81,9 @@ pub struct Settings {
     /// "Mute audio": the stream's audio is received and never opened on an output
     /// (`pipeline::audio_renderer`).
     pub mute_audio: bool,
+    /// "Mute in background": the stream's sound is silenced while the window is not focused
+    /// (`Streaming::audio_follows_focus`); the stream and its timing go on.
+    pub mute_on_focus_loss: bool,
     /// Ask the PC for PCM audio instead of Opus (`pipeline::passthrough_codecs`).
     pub audio_passthrough: bool,
     pub window_mode: WindowMode,

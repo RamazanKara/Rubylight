@@ -149,6 +149,13 @@ impl Streaming {
         }
     }
 
+    /// "Mute in background": the stream's sound is silenced while the window is not `focused`,
+    /// and comes back when it is. The audio keeps playing, as silence, so it stays in step.
+    pub fn audio_follows_focus(&self, focused: bool) {
+        let muted = self.settings.mute_on_focus_loss && !focused;
+        self.shared.background_muted.store(muted, Ordering::Relaxed);
+    }
+
     /// Handles one SDL event while streaming.
     pub fn handle(
         &mut self,
@@ -212,6 +219,7 @@ impl Streaming {
                 }
                 SDL_EVENT_WINDOW_FOCUS_LOST => {
                     self.focused = false;
+                    self.audio_follows_focus(false);
                     self.raise_all_keys();
                     if !self.settings.background_controllers {
                         pads.stop_rumble();
@@ -224,6 +232,7 @@ impl Streaming {
                 }
                 SDL_EVENT_WINDOW_FOCUS_GAINED => {
                     self.focused = true;
+                    self.audio_follows_focus(true);
                     if self.captured && !self.menu_visible {
                         self.set_capture(window, true);
                     }

@@ -873,6 +873,11 @@
             android:dialogMessage="@string/summary_checkbox_mute_audio"
             android:defaultValue="false" />
         <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_mute_on_focus_loss"
+            android:title="@string/title_checkbox_mute_on_focus_loss"
+            android:dialogMessage="@string/summary_checkbox_mute_on_focus_loss"
+            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
             android:key="checkbox_enable_audiofx"
             android:title="@string/title_checkbox_enable_audiofx"
             android:dialogMessage="@string/summary_checkbox_enable_audiofx"

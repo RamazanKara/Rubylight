@@ -363,6 +363,7 @@ final class PreferenceReader {
         config.enableAudioFx = prefs.getBoolean(ENABLE_AUDIO_FX_PREF_STRING, DEFAULT_ENABLE_AUDIO_FX);
         config.audioPassthrough = prefs.getBoolean(AUDIO_PASSTHROUGH_PREF_STRING, false);
         config.muteAudio = prefs.getBoolean(MUTE_AUDIO_PREF_STRING, false);
+        config.muteOnFocusLoss = prefs.getBoolean(MUTE_ON_FOCUS_LOSS_PREF_STRING, false);
         config.dualScreen = prefs.getBoolean(DUAL_SCREEN_PREF_STRING, false);
         config.secondScreenResolution = prefs.getString(SECOND_SCREEN_RESOLUTION_PREF_STRING, SECOND_SCREEN_NATIVE);
         config.reduceRefreshRate = prefs.getBoolean(REDUCE_REFRESH_RATE_PREF_STRING, DEFAULT_REDUCE_REFRESH_RATE);

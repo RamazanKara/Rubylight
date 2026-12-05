@@ -85,6 +85,9 @@ final class SettingRules {
             case "checkbox_onscreen_own_player":
                 // ControllerHandler.onscreenOwnsPlayerOne: L3 and R3 alone only join a pad.
                 return prefs.getBoolean("checkbox_only_show_L3R3", false) ? unusedWith(context, R.string.title_only_l3r3) : null;
+            case "checkbox_mute_on_focus_loss":
+                // GameConnection.renderers: muted audio plays nothing to silence.
+                return prefs.getBoolean("checkbox_mute_audio", false) ? unusedWith(context, R.string.title_checkbox_mute_audio) : null;
             case "checkbox_audio_passthrough":
                 // NvConnection.audioPassthroughCodecs: muted audio asks for nothing to pass through.
                 return prefs.getBoolean("checkbox_mute_audio", false) ? unusedWith(context, R.string.title_checkbox_mute_audio) : null;

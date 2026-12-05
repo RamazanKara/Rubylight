@@ -833,3 +833,34 @@ fn set_device_frames_updates_cushion_for_hotplugged_device() {
     assert_eq!(playout.lead, 1024);
     assert!(playout.max_queued >= 2 * 1024 + 240);
 }
+
+#[test]
+fn muted_playout_is_silent_and_the_sound_comes_back_in_step() {
+    let packets = packets(12);
+    let mut p = playout(0);
+    let loud = |pcm: &[f32]| pcm.iter().any(|s| s.abs() > 1e-3);
+    assert!(matches!(p.packet(Some(&packets[0]), 0), Fed::Play { .. }));
+    assert!(matches!(p.packet(Some(&packets[1]), 480), Fed::Play { .. }));
+    assert!(loud(p.pcm()), "the tone plays unmuted");
+
+    p.set_muted(true);
+    for packet in &packets[2..6] {
+        assert!(matches!(p.packet(Some(packet), 480), Fed::Play { .. }), "packets still play, as silence");
+        assert!(!p.pcm().is_empty() && !loud(p.pcm()), "muted: silence");
+    }
+    // Concealment for a starved device is silent too, and still counted.
+    assert!(!p.starve(240).is_empty());
+    assert!(!loud(p.pcm()), "muted concealment: silence");
+    assert_eq!(p.take_concealed(), 1);
+    // Concealment stood in for that packet's time: it is skipped as ever.
+    assert_eq!(p.packet(Some(&packets[6]), 480), Fed::Dropped);
+
+    p.set_muted(false);
+    let mut sound = false;
+    for packet in &packets[7..] {
+        if matches!(p.packet(Some(packet), 480), Fed::Play { .. }) {
+            sound |= loud(p.pcm());
+        }
+    }
+    assert!(sound, "the tone comes back once unmuted");
+}

@@ -214,6 +214,9 @@ public final class NightjarJni {
 
     public static native long audioConcealer();
 
+    /** Mute in background: the stream's sound plays as silence while {@code muted}. */
+    public static native void setBackgroundAudioMuted(boolean muted);
+
     public static native int getPendingVideoFrames();
 
     public static native long getDecoderDrops();

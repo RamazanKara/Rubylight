@@ -103,6 +103,9 @@ pub struct Playout {
     /// The start of the packet trimmed last (interleaved), which the next one fades in from: it
     /// continues what already played.
     trim_head: Vec<f32>,
+    /// "Mute in background" while the window is not focused: what is put out is silence, while
+    /// decoding, timing and concealment go on, so the sound comes back in step.
+    muted: bool,
 }
 
 /// Baseline lead, low-jitter minimum lead, maximum burst-grown lead, and maximum queued samples
@@ -148,6 +151,7 @@ impl Playout {
             bursts: false,
             bursts_started: false,
             trim_head: Vec::new(),
+            muted: false,
         }
     }
 
@@ -178,6 +182,11 @@ impl Playout {
         let _ = self
             .decoder
             .decode(Some(packet), &mut self.pcm[..5760 * channels]);
+    }
+
+    /// Silences what is put out from the next call on, or stops silencing it.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
     }
 
     /// What the last call put out, interleaved.
@@ -282,6 +291,9 @@ impl Playout {
         self.trim_head.clear();
         self.pcm[..lead * channels].fill(0.0);
         self.len = lead + samples;
+        if self.muted {
+            self.pcm[..self.len * channels].fill(0.0);
+        }
         if packet.is_some() {
             self.run = 0;
             self.primed = true;
@@ -356,6 +368,9 @@ impl Playout {
         }
         self.owed += packets;
         self.concealed += packets as u64;
+        if self.muted {
+            self.pcm[..samples * channels].fill(0.0);
+        }
         self.pcm()
     }
 

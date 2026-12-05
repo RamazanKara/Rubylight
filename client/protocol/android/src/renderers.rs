@@ -4,7 +4,7 @@
 //! in one buffer, and Opus is decoded here so Java receives PCM. Passthrough PCM goes on as
 //! shorts the same way; AC3 and E-AC3 frames go to `bridgeArPlayEncoded` as bytes.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use jni::objects::{GlobalRef, JShortArray};
@@ -479,6 +479,19 @@ enum AudioMode {
 /// The largest AC3 or E-AC3 frame: E-AC3's 11-bit `frmsiz` counts up to 2048 16-bit words.
 const MAX_ENCODED_FRAME: usize = 4096;
 
+/// "Mute in background" while another app is in front (`GameLifecycle.followFocusForAudio`):
+/// decoded and concealed audio is handed on as silence, and AC3 or E-AC3 frames are left out as
+/// lost ones, so the output keeps its timing and the sound comes back in step.
+static BACKGROUND_MUTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_background_muted(muted: bool) {
+    BACKGROUND_MUTED.store(muted, Ordering::Relaxed);
+}
+
+fn background_muted() -> bool {
+    BACKGROUND_MUTED.load(Ordering::Relaxed)
+}
+
 /// The stream's Opus decoder and its channel count. The decode thread decodes with it; the
 /// AAudio callback conceals a stall with it ([`conceal`]) while that thread waits for packets.
 static DECODER: Mutex<Option<(opus::Decoder, usize)>> = Mutex::new(None);
@@ -507,7 +520,11 @@ pub unsafe extern "C" fn conceal(pcm: *mut i16, frames: i32) -> i32 {
     }
     // SAFETY: caller guarantees `pcm` holds `frames * 2` writable samples.
     let pcm = unsafe { std::slice::from_raw_parts_mut(pcm, frames as usize * 2) };
-    decoder.decode(None, pcm, frames as usize).max(0)
+    let concealed = decoder.decode(None, pcm, frames as usize).max(0);
+    if background_muted() {
+        pcm.fill(0);
+    }
+    concealed
 }
 
 pub struct Audio {
@@ -688,6 +705,9 @@ impl AudioRenderer for Audio {
                 let Some(frame) = playable_frame(packet, &mut self.oversized_logged) else {
                     return;
                 };
+                if background_muted() {
+                    return;
+                }
                 b.with_env(|env| {
                     env.set_byte_array_region(byte_array(array), 0, bridge::jbytes(frame))?;
                     b.void(
@@ -716,6 +736,9 @@ impl AudioRenderer for Audio {
                 (decoded as usize * self.channels).min(self.pcm.len())
             }
         };
+        if background_muted() {
+            self.pcm[..samples].fill(0);
+        }
         let pcm = &self.pcm[..samples];
         let pending_ms = crate::engine::pending_audio_ms() as i32;
         let try_direct = &mut self.try_direct_audio;

@@ -31,6 +31,16 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_getPendingAud
     engine::pending_audio_ms() as jint
 }
 
+/// "Mute in background": the stream's sound is silenced while `muted` (`renderers::set_background_muted`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_setBackgroundAudioMuted(
+    _: JNIEnv,
+    _: JClass,
+    muted: jboolean,
+) {
+    renderers::set_background_muted(muted != JNI_FALSE);
+}
+
 /// The Opus concealer for the AAudio callback (`aaudio_output.c`), as a C function pointer.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_audioConcealer(

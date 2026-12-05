@@ -159,6 +159,7 @@ settings_fields!(
     bool sdr_10bit,
     bool play_audio_on_host,
     bool mute_audio,
+    bool mute_on_focus_loss,
     bool audio_passthrough,
     bool windowed_launcher,
     bool align_video_top,

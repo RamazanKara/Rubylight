@@ -1986,3 +1986,5 @@
 ["Stream & device diagnostics", "Diagnostics du flux et de l’appareil"]
 ["Copy diagnostics", "Copier les diagnostics"]
 ["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Maintient chaque image de façon régulière sur les écrans à fréquence fixe à 2x–4x les FPS du flux (ex. 60 FPS sur 120 Hz) pour réduire les saccades avec un léger délai supplémentaire. Sans effet ni délai sur les écrans 1:1, non multiples ou VRR."]
+["Mute in background", "Couper le son en arrière-plan"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Coupe le son du flux tant qu’une autre app ou fenêtre est au premier plan ; le son revient dès que vous revenez. Activez-le si vous laissez un flux tourner pendant que vous faites autre chose."]

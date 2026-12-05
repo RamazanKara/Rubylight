@@ -59,6 +59,8 @@ const HIDDEN: &[&str] = &[
     "mic_auto_gain",
     "mic_gain",
     "mute_audio",
+    // Always in front on the TV.
+    "mute_on_focus_loss",
     "audio_passthrough",
     // Streaming
     "overlay_position",

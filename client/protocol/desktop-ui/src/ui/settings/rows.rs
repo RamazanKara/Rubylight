@@ -262,6 +262,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("audio", "list_audio_config"), ("play_audio_on_host", "checkbox_host_audio"), ("microphone", "checkbox_enable_mic"),
     ("mic_echo_cancel", "list_mic_echo_cancel"), ("mic_noise_suppression", "checkbox_mic_noise_suppression"),
     ("mic_auto_gain", "checkbox_mic_auto_gain"), ("mic_gain", "seekbar_mic_gain"), ("mute_audio", "checkbox_mute_audio"),
+    ("mute_on_focus_loss", "checkbox_mute_on_focus_loss"),
     ("audio_passthrough", "checkbox_audio_passthrough"),
     // Streaming
     ("overlay", "checkbox_enable_perf_overlay"), ("overlay_position", "performance_overlay_position"),

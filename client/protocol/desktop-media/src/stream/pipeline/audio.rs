@@ -506,6 +506,7 @@ impl AudioRenderer for Audio {
         // The output's lock first, as SDL takes it before calling `conceal`.
         let mut sink = self.sink();
         let mut playout = lock(playout);
+        playout.set_muted(self.shared.background_muted.load(Ordering::Relaxed));
         let channels = playout.channels();
         let bytes_per_sample = 4 * channels as i32;
         let queued = sink.queued();

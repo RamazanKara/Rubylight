@@ -58,7 +58,7 @@ public class SettingsKeysTest {
             "checkbox_usb_dualsense_haptics", "checkbox_usb_bind_all",
             "checkbox_disable_warnings", "export_latency_csv", "checkbox_quick_resume",
             com.limelight.console.HomeSettings.PREF_KEY,
-            "list_virtual_display_dpi", "checkbox_mute_audio", "checkbox_dual_screen", "list_resolution_screen2",
+            "list_virtual_display_dpi", "checkbox_mute_audio", "checkbox_mute_on_focus_loss", "checkbox_dual_screen", "list_resolution_screen2",
             "automatic_bitrate", "checkbox_system_keys_fullscreen_only",
     };
     // Rows that open a screen or a dialog and store nothing under their key.
@@ -383,6 +383,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_audio_passthrough", new Read(false, true, c -> c.audioPassthrough));
         reads.put("audio_output_device", new Read("auto", "hdmi", c -> c.audioOutputDevice));
         reads.put("checkbox_mute_audio", new Read(false, true, c -> c.muteAudio));
+        reads.put("checkbox_mute_on_focus_loss", new Read(false, true, c -> c.muteOnFocusLoss));
         reads.put("checkbox_dual_screen", new Read(false, true, c -> c.dualScreen));
         reads.put("list_resolution_screen2", new Read("native", "1920x1080", c -> c.secondScreenResolution));
         reads.put("checkbox_enable_perf_overlay", new Read(false, true, c -> c.enablePerfOverlay));

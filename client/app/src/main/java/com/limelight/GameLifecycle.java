@@ -27,7 +27,7 @@ final class GameLifecycle {
     private final Game game;
     private boolean restoreInputOnResume;
     private boolean wasInPictureInPicture;
-    // Mute in background silences the engine's audio now (followFocusForAudio).
+    // What followFocusForAudio last told the engine, for tests and the log.
     private boolean backgroundMuted;
 
     GameLifecycle(Game game) {
@@ -224,7 +224,10 @@ final class GameLifecycle {
      */
     void followFocusForAudio(boolean inFront) {
         boolean muted = !inFront && game.prefConfig != null && game.prefConfig.muteOnFocusLoss;
-        if (muted == backgroundMuted || !com.limelight.nvstream.jni.NightjarJni.isAvailable()) return;
+        // Every screen sets it whenever it gains or loses the front: a stream screen that takes over from another
+        // (a recovery hand-off) never trusts an older screen to have cleared it.
+        if (!com.limelight.nvstream.jni.NightjarJni.isAvailable()) return;
+        if (muted != backgroundMuted) LimeLog.info("Mute in background: " + (muted ? "silenced" : "sound back"));
         backgroundMuted = muted;
         com.limelight.nvstream.jni.NightjarJni.setBackgroundAudioMuted(muted);
     }

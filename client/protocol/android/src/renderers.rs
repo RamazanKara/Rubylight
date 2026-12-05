@@ -597,6 +597,9 @@ impl AudioRenderer for Audio {
     fn init(&mut self, setup: &AudioSetup) -> Result<(), i32> {
         use rubylight_protocol::audio_ext::{CODEC_AC3, CODEC_EAC3, CODEC_OPUS, CODEC_PCM};
         let b = Arc::clone(&self.bridge);
+        if background_muted() {
+            platform::info("Mute in background: the stream's audio starts silenced");
+        }
         *shared_decoder() = None;
         let configuration = bridge::int(audio_configuration_to_int(setup.configuration));
         self.mode = match setup.codec {

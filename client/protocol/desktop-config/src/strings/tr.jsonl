@@ -1986,3 +1986,5 @@
 ["Stream & device diagnostics", "Akış ve cihaz tanılaması"]
 ["Copy diagnostics", "Tanılamayı kopyala"]
 ["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Akış FPS’sinin 2x-4x katında çalışan sabit yenilemeli ekranlarda (ör. 120 Hz’de 60 FPS) hafif ek gecikmeyle takılmayı azaltmak için her kareyi eşit süre tutar. 1:1, tam kat olmayan veya VRR ekranlarda etkisi ya da gecikmesi yoktur."]
+["Mute in background", "Arka planda sessize al"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Başka bir uygulama veya pencere öndeyken akışın sesini kapatır; geri döndüğünüzde ses geri gelir. Akış açıkken başka bir şeyle uğraşıyorsanız açın."]

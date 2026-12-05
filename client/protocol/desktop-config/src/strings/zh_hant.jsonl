@@ -1986,3 +1986,5 @@
 ["Stream & device diagnostics", "串流與裝置診斷"]
 ["Copy diagnostics", "複製診斷資訊"]
 ["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "在更新率為串流 FPS 2 至 4 倍的固定更新率顯示器上（例如 120 Hz 顯示 60 FPS），均勻維持每個影格以減少卡頓，延遲略增。在 1:1、非倍數或 VRR 顯示器上無作用也不會增加延遲。"]
+["Mute in background", "背景時靜音"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "其他應用程式或視窗位於前景時將串流靜音；切回後聲音立即恢復。如果你在串流執行時去做別的事，請開啟。"]

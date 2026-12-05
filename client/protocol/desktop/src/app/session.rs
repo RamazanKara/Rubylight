@@ -161,6 +161,8 @@ impl App {
         }
         // SAFETY: a live window.
         let focused = unsafe { SDL_GetWindowFlags(self.window) & SDL_WINDOW_INPUT_FOCUS != 0 };
+        // A stream that opens behind another window starts silent with Mute in background.
+        streaming.audio_follows_focus(focused);
         // The launch curtain's buttons keep the pointer; the stream takes it as the curtain lifts.
         let curtain = streaming.curtain_down();
         if focused && !curtain {

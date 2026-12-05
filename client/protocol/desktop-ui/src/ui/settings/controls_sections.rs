@@ -201,6 +201,7 @@ pub(super) fn draw_controls_sections(
             .response
     });
     setting_row(ui, s, rows, &["mute_audio"], "Mute audio", "Mutes stream playback on this device while keeping microphone forwarding and PC audio active.", |ui, s| toggle(ui, &mut s.mute_audio));
+    setting_row(ui, s, rows, &["mute_on_focus_loss"], "Mute in background", "Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", |ui, s| toggle(ui, &mut s.mute_on_focus_loss));
     setting_row(ui, s, rows, &["audio_passthrough"], "Audio passthrough", "Receive uncompressed PCM audio from the PC (~1.5 Mbps stereo, up to 6 Mbps for 7.1). Leave off on slow networks; requires PC support.", |ui, s| {
         toggle(ui, &mut s.audio_passthrough)
     });

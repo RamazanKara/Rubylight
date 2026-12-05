@@ -1986,3 +1986,5 @@
 ["Stream & device diagnostics", "Діагностика потоку та пристрою"]
 ["Copy diagnostics", "Копіювати діагностику"]
 ["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "На екранах із фіксованою частотою у 2x-4x вищою за FPS потоку (наприклад, 60 FPS на 120 Гц) рівномірно утримує кожен кадр, зменшуючи ривки з невеликою додатковою затримкою. Не має впливу й не додає затримки на екранах 1:1, некратних або з VRR."]
+["Mute in background", "Без звуку у фоні"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Вимикає звук потоку, поки на передньому плані інший застосунок або вікно; звук повертається, щойно ви повернетеся. Увімкніть, якщо залишаєте потік працювати, поки робите щось інше."]

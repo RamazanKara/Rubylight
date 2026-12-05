@@ -202,6 +202,8 @@ Nightjar plays stereo, 5.1 and 7.1 Opus, and 7.1.4 from a Rubylight 3.0 PC on a 
 
 **Mute audio** (**Settings → Audio**, off by default, on Android and desktop) streams without sound on this device; the microphone and **Play audio on the PC too** keep working.
 
+**Mute in background** (**Settings → Audio**, off by default, on Android and desktop) silences the stream while another app or window is in front and brings the sound back the moment you return. On desktop that is when the stream's window loses focus; on Android, when another app is in front in split screen or a freeform window, or the stream is in picture-in-picture. The stream keeps running, so the sound comes back in step, and what played meanwhile is not heard later. The desktop's `--mute-on-focus-loss` sets it for one run.
+
 **Audio passthrough** (**Settings → Audio**, off by default) is for a receiver, soundbar or TV that decodes Dolby Digital or Dolby Digital Plus, or takes multichannel PCM as is. Nightjar asks a Rubylight PC for a format the audio output reports it plays and keeps Opus otherwise, with a message. On Android it needs Android 10 or later. Nightjar for Windows and Linux asks for PCM. Dolby audio comes in frames of 32 ms where Opus uses 5 ms, so a sound reaches the network up to 27 ms later; with the codec delay that is about 30 ms at worst before the client, plus the receiver's own buffering ([measured 2026-10-27](https://github.com/RamazanKara/Rubylight/blob/main/rust/PERFORMANCE.md#october-27-audio-passthrough-encode-cost)). Opus stays the default for that reason.
 
 The microphone and its effects are under [controls](controls.md#microphone).

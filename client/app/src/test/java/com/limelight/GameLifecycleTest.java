@@ -31,6 +31,28 @@ import static org.junit.Assert.*;
 @Config(sdk = 29, application = Application.class)
 public class GameLifecycleTest {
     @Test
+    public void muteInBackgroundSilencesOnlyWhileAnotherAppIsInFront() {
+        Game activity = Robolectric.buildActivity(Game.class).get();
+        PreferenceConfiguration prefs = new PreferenceConfiguration();
+        ReflectionHelpers.setField(activity, "prefConfig", prefs);
+        GameLifecycle lifecycle = ReflectionHelpers.getField(activity, "lifecycle");
+
+        lifecycle.followFocusForAudio(false);
+        assertFalse("off: the sound stays", ReflectionHelpers.<Boolean>getField(lifecycle, "backgroundMuted"));
+
+        prefs.muteOnFocusLoss = true;
+        lifecycle.followFocusForAudio(false);
+        assertTrue(ReflectionHelpers.<Boolean>getField(lifecycle, "backgroundMuted"));
+        activity.onTopResumedActivityChanged(true);
+        assertFalse("back in front", ReflectionHelpers.<Boolean>getField(lifecycle, "backgroundMuted"));
+        activity.onTopResumedActivityChanged(false);
+        assertTrue(ReflectionHelpers.<Boolean>getField(lifecycle, "backgroundMuted"));
+        prefs.muteOnFocusLoss = false;
+        lifecycle.followFocusForAudio(false);
+        assertFalse("turned off: the sound comes back", ReflectionHelpers.<Boolean>getField(lifecycle, "backgroundMuted"));
+    }
+
+    @Test
     public void invalidBitrateStaysInTheDialogForCorrection() {
         Game activity = Robolectric.buildActivity(Game.class).get();
         activity.setTheme(com.limelight.R.style.AppTheme);

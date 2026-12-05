@@ -1986,3 +1986,5 @@
 ["Stream & device diagnostics", "ストリームとデバイスの診断"]
 ["Copy diagnostics", "診断をコピー"]
 ["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "ストリーム FPS の2〜4倍の固定リフレッシュ画面（120 Hz で 60 FPS など）で、各フレームを均等に保持してわずかな遅延でカクつきを抑えます。1:1、非整数倍、または VRR 画面では効果も遅延もありません。"]
+["Mute in background", "バックグラウンドでミュート"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "別のアプリやウィンドウが前面にある間はストリームの音を消し、戻るとすぐに音が戻ります。ストリームを流したまま別の作業をするときにオンにします。"]

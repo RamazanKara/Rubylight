@@ -200,6 +200,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public int mouseMode;
     public boolean enableAudioFx;
     public boolean muteAudio;
+    /** Mute in background: silence while another app is in front ({@code GameLifecycle.followFocusForAudio}). */
+    public boolean muteOnFocusLoss;
     public boolean dualScreen;
     public String secondScreenResolution = SECOND_SCREEN_NATIVE;
     public boolean audioPassthrough;

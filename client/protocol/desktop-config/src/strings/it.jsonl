@@ -1986,3 +1986,5 @@
 ["Stream & device diagnostics", "Diagnostica stream e dispositivo"]
 ["Copy diagnostics", "Copia diagnostica"]
 ["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Mantiene ogni fotogramma in modo uniforme sui display a frequenza fissa a 2x-4x gli FPS dello stream (es. 60 FPS su 120 Hz) per ridurre gli scatti con un lieve ritardo extra. Non ha effetto né ritardo su display 1:1, non multipli o VRR."]
+["Mute in background", "Silenzia in background"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Silenzia lo stream mentre un’altra app o finestra è in primo piano; l’audio torna quando ritorni. Attivalo se lasci uno stream in esecuzione mentre fai altro."]

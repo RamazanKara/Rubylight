@@ -184,6 +184,9 @@ pub struct Shared {
     /// device and codec context are kept for the session that follows it, when they serve it
     /// (`Decoder::cleanup`).
     pub keep_decoder: std::sync::atomic::AtomicBool,
+    /// "Mute in background": the window is not focused, and the audio plays silence
+    /// (`Streaming::audio_follows_focus`, `Playout::set_muted`).
+    pub background_muted: std::sync::atomic::AtomicBool,
     waker: Waker,
 }
 
@@ -223,6 +226,7 @@ impl Shared {
             present_refused: AtomicU64::new(0),
             audio_devices_changed: AtomicU64::new(0),
             keep_decoder: std::sync::atomic::AtomicBool::new(false),
+            background_muted: std::sync::atomic::AtomicBool::new(false),
             waker,
         })
     }

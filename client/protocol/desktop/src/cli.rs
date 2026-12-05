@@ -45,7 +45,7 @@ stream options, as moonlight-qt's: --resolution <W>x<H>, --720, --1080, --1440, 
   --packet-size <bytes>, --video-codec auto|H.264|HEVC|AV1, --video-decoder auto|software|hardware, --audio-config stereo|5.1-surround|7.1-surround,
   --display-mode fullscreen|windowed|borderless, --capture-system-keys never|fullscreen|always, and these with their --no- forms:
   --hdr, --vsync, --frame-pacing, --performance-overlay, --quit-after, --yuv444, --audio-on-host, --absolute-mouse,
-  --game-optimization, --multi-controller, --swap-gamepad-buttons, --background-gamepad
+  --game-optimization, --multi-controller, --swap-gamepad-buttons, --background-gamepad, --mute-on-focus-loss
   --kms, --no-kms: on Linux, draw straight to the display (DRM/KMS) or through the desktop, whatever Display output says
 wake-relay: wake the paired PCs that offer Away wake relay for their devices that are away, until stopped (Ctrl-C); --name names
   this relay on the PCs, --enroll enrolls again with PCs that refused it, --leave leaves every PC and deletes the saved keys";
@@ -86,7 +86,7 @@ pub struct Launch {
 /// moonlight-qt's stream options (its `app/cli/commandlineparser.cpp`), as given: None leaves the
 /// saved setting. They change the settings of one run's streams and are never saved. Options
 /// Nightjar has no setting for (`--mouse-buttons-swap`, `--touchscreen-trackpad`,
-/// `--mute-on-focus-loss`, `--reverse-scroll-direction`, `--keep-awake`) are taken and change
+/// `--reverse-scroll-direction`, `--keep-awake`) are taken and change
 /// nothing, so a command line written for moonlight-qt still starts.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct StreamOptions {
@@ -114,6 +114,8 @@ pub struct StreamOptions {
     pub multi_controller: Option<bool>,
     pub swap_face_buttons: Option<bool>,
     pub background_gamepad: Option<bool>,
+    /// `--mute-on-focus-loss`: "Mute in background" for this run.
+    pub mute_on_focus_loss: Option<bool>,
     /// `--quit-after`: leaving the stream quits the game on the PC; `--no-quit-after`: it does
     /// not, whatever the game's own choice says.
     pub quit_after: Option<bool>,
@@ -132,11 +134,11 @@ const TOGGLES: [&str; 17] = [
     "multi-controller",
     "swap-gamepad-buttons",
     "background-gamepad",
+    "mute-on-focus-loss",
     "quit-after",
     // Taken, and nothing changes: Nightjar has no such setting.
     "mouse-buttons-swap",
     "touchscreen-trackpad",
-    "mute-on-focus-loss",
     "reverse-scroll-direction",
     "keep-awake",
 ];
@@ -216,6 +218,7 @@ impl StreamOptions {
         set(self.multi_controller, &mut settings.multi_controller);
         set(self.swap_face_buttons, &mut settings.swap_face_buttons);
         set(self.background_gamepad, &mut settings.background_controllers);
+        set(self.mute_on_focus_loss, &mut settings.mute_on_focus_loss);
     }
 
     fn toggle(&mut self, name: &str, on: bool) {
@@ -231,6 +234,7 @@ impl StreamOptions {
             "multi-controller" => &mut self.multi_controller,
             "swap-gamepad-buttons" => &mut self.swap_face_buttons,
             "background-gamepad" => &mut self.background_gamepad,
+            "mute-on-focus-loss" => &mut self.mute_on_focus_loss,
             "quit-after" => &mut self.quit_after,
             _ => return,
         };

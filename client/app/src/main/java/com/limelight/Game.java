@@ -515,6 +515,12 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     @Override public boolean keepsCornersClear() { return prefConfig != null && VideoScaling.keepsCornersClear(prefConfig.videoScaling); }
 
     @Override
+    public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+        super.onTopResumedActivityChanged(isTopResumedActivity);
+        lifecycle.followFocusForAudio(isTopResumedActivity);
+    }
+
+    @Override
     public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
         super.onMultiWindowModeChanged(isInMultiWindowMode);
         lifecycle.onMultiWindowModeChanged(isInMultiWindowMode);

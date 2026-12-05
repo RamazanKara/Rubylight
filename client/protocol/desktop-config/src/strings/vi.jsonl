@@ -1986,3 +1986,5 @@
 ["Stream & device diagnostics", "Chẩn đoán luồng & thiết bị"]
 ["Copy diagnostics", "Sao chép chẩn đoán"]
 ["Holds each frame evenly on fixed-refresh displays running at 2x-4x stream FPS (such as 60 FPS on 120 Hz) to reduce stutter for slight extra delay. Has no effect or delay on 1:1, non-multiple, or VRR displays.", "Giữ mỗi khung hình đều nhau trên màn hình tần số cố định chạy ở 2x-4x FPS luồng (như 60 FPS trên 120 Hz) để giảm giật với thêm chút độ trễ. Không có tác dụng hay độ trễ trên màn hình 1:1, không bội số hoặc VRR."]
+["Mute in background", "Tắt tiếng khi ở nền"]
+["Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else.", "Tắt tiếng luồng phát khi một ứng dụng hoặc cửa sổ khác ở phía trước; âm thanh trở lại khi bạn quay lại. Bật nếu bạn để luồng chạy trong khi làm việc khác."]

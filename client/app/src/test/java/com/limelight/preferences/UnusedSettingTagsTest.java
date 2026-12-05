@@ -61,8 +61,10 @@ public class UnusedSettingTagsTest {
         assertTrue(reason("checkbox_onscreen_own_player").startsWith("Not used with "));
 
         assertNull(reason("checkbox_audio_passthrough"));
+        assertNull(reason("checkbox_mute_on_focus_loss"));
         prefs.edit().putBoolean("checkbox_mute_audio", true).commit();
         assertTrue(reason("checkbox_audio_passthrough").startsWith("Not used with "));
+        assertTrue(reason("checkbox_mute_on_focus_loss").startsWith("Not used with "));
     }
 
     /**

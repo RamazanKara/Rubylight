@@ -199,9 +199,9 @@ pub(super) fn draw_video_sections(
             .response
     });
     if let Some(custom) = chose { *custom_size_on = custom.then_some(screen); }
-    // Read again after the menu: a row drawn at Native or Display would clamp it to its range.
-    // Stepping onto a preset keeps the row.
-    if !is_native && (*custom_size_on == Some(screen) || !RESOLUTIONS.contains(&(s.width, s.height))) {
+    // Read again after the menu: a row drawn at Native or Display would clamp it to its range
+    // (Native's 0x0 to 320x240, saved as a custom size). Stepping onto a preset keeps the row.
+    if s.width != 0 && s.height != 0 && (*custom_size_on == Some(screen) || !RESOLUTIONS.contains(&(s.width, s.height))) {
         let before = (s.width, s.height);
         setting_row(ui, s, rows, &["width", "height", "native_scale"], "Custom resolution", "Width and height in pixels.", |ui, s| {
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

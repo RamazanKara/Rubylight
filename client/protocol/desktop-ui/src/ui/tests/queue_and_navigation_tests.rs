@@ -566,6 +566,25 @@ fn resolution_and_frame_rate_offer_presets_and_custom_with_its_row() {
 }
 
 #[test]
+fn native_from_a_custom_size_is_native_again() {
+    let mut f = Frames::new(record("PC", true, false), Reach::Online);
+    f.size = vec2(1280.0, 12000.0);
+    video_settings(&mut f);
+    for (pick, scale) in [("Native (1920x1080)", 100), ("Native 75% (1440x810)", 75)] {
+        (f.l.settings.width, f.l.settings.height) = (1720, 720);
+        f.settle();
+        assert!(shows(&f, "Custom (1720x720)") && shows(&f, "Custom resolution"), "{:?}", f.drawn);
+        click_text(&mut f, "Custom (1720x720)");
+        click_text(&mut f, pick);
+        f.settle();
+        // Not the Custom row's floor: drawn once more at 0x0, it clamped Native to 320x240 and
+        // kept that as a custom size.
+        assert_eq!((f.l.settings.width, f.l.settings.height, f.l.settings.native_scale), (0, 0, scale), "{pick}");
+        assert!(!shows(&f, "Custom resolution"), "{pick}: {:?}", f.drawn);
+    }
+}
+
+#[test]
 fn the_pc_render_resolution_is_named_and_ranged_as_on_android() {
     let mut f = Frames::new(record("PC", true, false), Reach::Online);
     f.size = vec2(1280.0, 12000.0);

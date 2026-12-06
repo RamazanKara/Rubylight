@@ -119,11 +119,22 @@ pub fn game_grids_any_url(game: u64) -> String {
 
 /// The search for a game by name, or `None` for a name with nothing to search for.
 pub fn search_url(name: &str) -> Option<String> {
-    let name = name.trim();
-    if normalized(name).is_empty() {
+    let name = without_marks(name);
+    if normalized(&name).is_empty() {
         return None;
     }
-    Some(format!("{API}/search/autocomplete/{}", path_segment(name)))
+    Some(format!("{API}/search/autocomplete/{}", path_segment(&name)))
+}
+
+/// `name` without the trademark marks a launcher lists a game with ("DOOM Eternal™",
+/// "Rainbow Six® Siege", "Game(TM)"): SteamGridDB names no game by them, so a search with one
+/// finds nothing. A mark becomes a space, so the words around it stay apart.
+fn without_marks(name: &str) -> String {
+    let mut text = name.replace(['™', '®', '©', '℠'], " ");
+    for mark in ["(TM)", "(tm)", "(R)", "(r)", "(C)", "(c)"] {
+        text = text.replace(mark, " ");
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `text` as one URL path segment: every byte but the unreserved ones percent-encoded.
@@ -347,6 +358,32 @@ mod tests {
             None
         );
         assert_eq!(best_grid(b"not json"), None);
+    }
+
+    #[test]
+    fn a_search_leaves_out_trademark_marks() {
+        let plain = search_url("DOOM Eternal");
+        assert!(plain.is_some());
+        assert_eq!(search_url("DOOM Eternal™"), plain);
+        assert_eq!(search_url("DOOM™ Eternal(TM)"), plain);
+        assert_eq!(search_url("DOOM®Eternal"), plain);
+        assert_eq!(search_url("™"), None);
+        assert_eq!(
+            search_url("Battlefield™ 6"),
+            search_url("Battlefield 6")
+        );
+        assert_eq!(
+            search_url("STAR WARS™ Battlefront™ II"),
+            search_url("STAR WARS Battlefront II")
+        );
+        let body = br#"{"success":true,"data":[
+            {"id":1,"name":"Battlefield"},
+            {"id":2,"name":"Battlefield 6"},
+            {"id":3,"name":"STAR WARS Battlefront II (Classic, 2005)"},
+            {"id":4,"name":"STAR WARS Battlefront II"}
+        ]}"#;
+        assert_eq!(matching_game(body, "Battlefield™ 6"), Some(2));
+        assert_eq!(matching_game(body, "STAR WARS™ Battlefront™ II"), Some(4));
     }
 
     #[test]

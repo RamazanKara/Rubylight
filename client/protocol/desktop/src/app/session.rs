@@ -24,7 +24,7 @@ impl App {
         }
         let settings = connecting.settings.clone();
         self.pads.configure(&settings);
-        let display = display_of(self.window);
+        let display = stream_display(self.window, settings.window_mode);
         let pacing = connecting.pacing;
         eprintln!(
             "nightjar: streaming {}x{}@{} {} at {} kbps, pacing {:?}",
@@ -675,7 +675,7 @@ impl App {
         #[cfg(windows)]
         streaming.follow_tab_chord(window);
         streaming.pump();
-        streaming.follow_display(display);
+        streaming.follow_display(stream_display(window, streaming.window_mode()));
         if streaming.export_statistics {
             streaming.save_statistics(&self.store.dir().join("statistics"));
         }

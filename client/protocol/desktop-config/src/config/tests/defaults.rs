@@ -67,7 +67,7 @@ fn native_in_a_space_stops_below_a_macbooks_notch() {
     use crate::stream_types::{Display, below_notch, stream_mode};
     let mbp = Display { width: 3024, height: 1964, refresh_hz: 120.0, refresh_reported: true };
     // Own Space: a fullscreen Space stops below the notch's 64 rows (32 points at 2x).
-    let space = below_notch(mbp, 64);
+    let space = below_notch(mbp, 64, WindowMode::Space);
     assert_eq!((space.width, space.height), (3024, 1900), "the area below the notch");
     assert_eq!(space.refresh_hz, 120.0, "the refresh rate stays the display's");
     let (w, h, fps, _) = stream_mode(&Settings::default(), space);
@@ -76,11 +76,16 @@ fn native_in_a_space_stops_below_a_macbooks_notch() {
     assert_eq!((w, h), (1512, 950), "a Native step scales the area below the notch");
     let fixed = Settings { width: 2560, height: 1600, ..Settings::default() };
     assert_eq!(stream_mode(&fixed, space).0, 2560, "a chosen size stays as chosen");
-    // Borderless covers the notch, and a display without one has nothing to leave out.
-    let whole = below_notch(mbp, 0);
+    assert_eq!(below_notch(mbp, 64, WindowMode::Borderless).height, 1900, "Borderless goes to the Space too");
+    // A PC or game set to Fullscreen gets an exclusive display mode over the whole panel, which
+    // never goes to a Space.
+    assert_eq!(below_notch(mbp, 64, WindowMode::Fullscreen).height, 1964, "Fullscreen keeps the whole panel");
+    // Without Own Space Borderless covers the notch, and a display without one has nothing to
+    // leave out: no rows either way.
+    let whole = below_notch(mbp, 0, WindowMode::Borderless);
     assert_eq!((whole.width, whole.height), (3024, 1964));
-    assert_eq!(below_notch(mbp, 65).height, 1898, "an odd count keeps the height even, inside the area");
-    assert_eq!(below_notch(mbp, 1964).height, 1964, "rows that would leave nothing are no notch");
+    assert_eq!(below_notch(mbp, 65, WindowMode::Space).height, 1898, "an odd count keeps the height even, inside the area");
+    assert_eq!(below_notch(mbp, 1964, WindowMode::Space).height, 1964, "rows that would leave nothing are no notch");
 }
 
 #[test]

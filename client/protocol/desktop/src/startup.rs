@@ -18,15 +18,24 @@ pub(crate) fn display_of(window: *mut SDL_Window) -> Display {
             return display_from_mode(None, None);
         }
         let m = &*mode;
-        let display = display_from_mode(Some((m.w, m.h, m.pixel_density, m.refresh_rate)), panel_pixels(id));
-        stream_types::below_notch(display, space_notch_rows(window, id, display.height))
+        display_from_mode(Some((m.w, m.h, m.pixel_density, m.refresh_rate)), panel_pixels(id))
     }
 }
 
+/// The display a stream in window `mode` sizes Native from: `display_of`, without the rows beside
+/// a MacBook's notch where the stream's window goes to a Space (`stream_types::below_notch`).
+pub(crate) fn stream_display(window: *mut SDL_Window, mode: WindowMode) -> Display {
+    let display = display_of(window);
+    // SAFETY: a live window.
+    let id = unsafe { SDL_GetDisplayForWindow(window) };
+    stream_types::below_notch(display, space_notch_rows(window, id, display.height), mode)
+}
+
 /// macOS with Own Space (`sdl::fullscreen_spaces_on`): the rows of the window's panel, `height`
-/// pixels tall, beside a MacBook's camera notch (`mac_display::notch_rows`). The stream's
-/// fullscreen Space stops below them, so Native leaves them out. 0 without Own Space, where
-/// Borderless is SDL's own fullscreen over the whole panel. Kept once read, for the last display.
+/// pixels tall, beside a MacBook's camera notch (`mac_display::notch_rows`). A stream's fullscreen
+/// Space stops below them, so its Native leaves them out (`stream_display`). 0 without Own Space,
+/// where Borderless is SDL's own fullscreen over the whole panel. Kept once read, for the last
+/// display.
 #[cfg(target_os = "macos")]
 pub(crate) fn space_notch_rows(window: *mut SDL_Window, id: SDL_DisplayID, height: u32) -> u32 {
     /// The display last read, its panel's height, and the rows beside its notch.
@@ -186,9 +195,9 @@ pub(crate) fn log_display(window: *mut SDL_Window, display: Display) {
         (true, Some((w, h))) => format!(", native mode {w}x{h}"),
         (true, None) => ", no native mode listed".to_owned(),
     };
-    // Own Space's Native stops below a MacBook's notch (`space_notch_rows`).
-    let notch = match panel_pixels(id).map(|(_, h)| space_notch_rows(window, id, h)) {
-        Some(rows) if rows > 0 => format!(", {rows} rows beside the notch left out for Own Space"),
+    // Own Space's Native stops below a MacBook's notch (`stream_display`).
+    let notch = match panel_pixels(id) {
+        Some((_, h)) if display.height < h => format!(", {} rows beside the notch left out for Own Space", h - display.height),
         _ => String::new(),
     };
     eprintln!(

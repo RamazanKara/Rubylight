@@ -604,6 +604,11 @@ pub struct Streaming {
 }
 
 impl Streaming {
+    /// The window mode the stream was launched in, which decides the display its Native follows.
+    pub fn window_mode(&self) -> config::WindowMode {
+        self.settings.window_mode
+    }
+
     /// Whether the compact overlay appends device battery percentage and local clock time.
     pub fn compact_overlay_device_info(&self) -> bool {
         self.settings.compact_overlay_device_info

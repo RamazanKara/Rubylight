@@ -79,7 +79,7 @@ impl App {
 
     /// A plan made earlier, with this moment's display and controllers.
     pub(crate) fn refresh_plan(&mut self, plan: &mut LaunchPlan) {
-        plan.display = display_of(self.window);
+        plan.display = stream_display(self.window, plan.settings.window_mode);
         // The renderer's device now: SDL makes it again after a driver reset, and the old one is
         // only kept alive, not drawn on.
         plan.hardware = self.hardware(&plan.settings);
@@ -213,7 +213,7 @@ impl App {
                     settings = overrides.apply(&settings);
                 }
             if let Some(cli) = self.cli.as_ref().filter(|cli| cli.host == host_id) { cli.launch.options.apply(&mut settings); }
-            Some(stream::stream_mode(&settings, display_of(self.window)))
+            Some(stream::stream_mode(&settings, stream_display(self.window, settings.window_mode)))
         });
         let view = ConnectingView {
             app: name.or_else(|| host.and_then(|h| app_name_of(h, app_id))).unwrap_or_default(),
@@ -543,7 +543,7 @@ impl App {
             match full_chroma::gpu_check(&for_renderer, |need| self.gpu_missing(need)) {
                 Ok(left_out) => left_out,
                 Err(advice) => {
-                    let mode = stream::stream_mode(&settings, display_of(self.window));
+                    let mode = stream::stream_mode(&settings, stream_display(self.window, settings.window_mode));
                     self.start_failed((host_id, app_id, resume, kind), Some(app.name.clone()), Some(mode), advice);
                     return;
                 }
@@ -726,9 +726,10 @@ impl App {
         // All probe/guard early returns passed: consume any one-shot V4L2 base probe so the next
         // launch re-probes at most once while this launch proceeds with `base_decodable`.
         consume_non_sticky_base_probe(&mut self.base_probed, &mut self.base_probe_retried, base_key);
-        let display = display_of(self.window);
+        let display = stream_display(self.window, settings.window_mode);
         log_display(self.window, display);
-        self.launcher.display = display;
+        // The settings show Native for the main Window setting, whatever this stream's override.
+        self.launcher.display = stream_display(self.window, self.launcher.settings.window_mode);
         // SAFETY: a live window.
         self.launcher.fullscreen_modes = fullscreen_modes(unsafe { SDL_GetDisplayForWindow(self.window) });
         let (pacing, vrr) = stream::present::pacing_for(&settings, self.launcher.tearing_supported, packed_modes != 0);

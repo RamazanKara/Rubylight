@@ -3,7 +3,9 @@
 use crate::config::{self, Settings};
 use crate::strings::trf;
 
-/// What the display offers, for "native" resolution and "display" refresh.
+/// What the display offers, for "native" resolution and "display" refresh. On a notched MacBook
+/// whose fullscreen goes to a Space of its own (Own Space), the size is the part of the panel
+/// below the notch ([`below_notch`]), where macOS keeps that window.
 #[derive(Clone, Copy, Debug)]
 pub struct Display {
     pub width: u32,
@@ -67,6 +69,17 @@ pub const NATIVE_SCALES: [u32; 4] = {
 /// smaller values stay within `25..=100`.
 pub fn normalize_native_scale(scale_percent: u32) -> u32 {
     nightjar_policy::resolution_scale::normalize(scale_percent)
+}
+
+/// `display` without the `notch_rows` at the top of its panel that sit beside a MacBook's camera
+/// notch: what a window in a fullscreen Space gets, since macOS keeps it below the notch (3024x1964
+/// gives 3024x1900 on a 14-inch MacBook Pro). The height stays even, as encoders want it. The
+/// whole display when there are no such rows.
+pub fn below_notch(display: Display, notch_rows: u32) -> Display {
+    if notch_rows == 0 || notch_rows >= display.height {
+        return display;
+    }
+    Display { height: (display.height - notch_rows) & !1, ..display }
 }
 
 /// Even-aligned stream resolution for `scale_percent` of `display`'s native size.

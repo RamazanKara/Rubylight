@@ -38,7 +38,7 @@ windows-core = "0.62"
 [target.'cfg(target_os = "macos")'.dependencies]
 sdl3-sys = { version = "0.7", default-features = false, features = ["use-pkg-config"] }
 system-configuration = "0.8"
-objc2-app-kit = { version = "0.2", default-features = false, features = ["NSWorkspace"] }
+objc2-app-kit = { version = "0.2", default-features = false, features = ["NSScreen", "NSWorkspace"] }
 objc2 = "0.5"
 
 [target.'cfg(target_os = "linux")'.dependencies]

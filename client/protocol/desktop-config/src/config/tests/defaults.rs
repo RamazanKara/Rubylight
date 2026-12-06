@@ -63,6 +63,27 @@ fn native_scale_defaults_normalizes_and_scales_preserving_aspect() {
 }
 
 #[test]
+fn native_in_a_space_stops_below_a_macbooks_notch() {
+    use crate::stream_types::{Display, below_notch, stream_mode};
+    let mbp = Display { width: 3024, height: 1964, refresh_hz: 120.0, refresh_reported: true };
+    // Own Space: a fullscreen Space stops below the notch's 64 rows (32 points at 2x).
+    let space = below_notch(mbp, 64);
+    assert_eq!((space.width, space.height), (3024, 1900), "the area below the notch");
+    assert_eq!(space.refresh_hz, 120.0, "the refresh rate stays the display's");
+    let (w, h, fps, _) = stream_mode(&Settings::default(), space);
+    assert_eq!((w, h, fps), (3024, 1900, 120), "Native streams the window's own size");
+    let (w, h, _, _) = stream_mode(&Settings { native_scale: 50, ..Settings::default() }, space);
+    assert_eq!((w, h), (1512, 950), "a Native step scales the area below the notch");
+    let fixed = Settings { width: 2560, height: 1600, ..Settings::default() };
+    assert_eq!(stream_mode(&fixed, space).0, 2560, "a chosen size stays as chosen");
+    // Borderless covers the notch, and a display without one has nothing to leave out.
+    let whole = below_notch(mbp, 0);
+    assert_eq!((whole.width, whole.height), (3024, 1964));
+    assert_eq!(below_notch(mbp, 65).height, 1898, "an odd count keeps the height even, inside the area");
+    assert_eq!(below_notch(mbp, 1964).height, 1964, "rows that would leave nothing are no notch");
+}
+
+#[test]
 fn windowed_launcher_defaults_on_macos_and_round_trips() {
     let expected = cfg!(target_os = "macos");
     assert_eq!(Settings::default().windowed_launcher, expected);

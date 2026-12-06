@@ -18,8 +18,47 @@ pub(crate) fn display_of(window: *mut SDL_Window) -> Display {
             return display_from_mode(None, None);
         }
         let m = &*mode;
-        display_from_mode(Some((m.w, m.h, m.pixel_density, m.refresh_rate)), panel_pixels(id))
+        let display = display_from_mode(Some((m.w, m.h, m.pixel_density, m.refresh_rate)), panel_pixels(id));
+        stream_types::below_notch(display, space_notch_rows(window, id, display.height))
     }
+}
+
+/// macOS with Own Space (`sdl::fullscreen_spaces_on`): the rows of the window's panel, `height`
+/// pixels tall, beside a MacBook's camera notch (`mac_display::notch_rows`). The stream's
+/// fullscreen Space stops below them, so Native leaves them out. 0 without Own Space, where
+/// Borderless is SDL's own fullscreen over the whole panel. Kept once read, for the last display.
+#[cfg(target_os = "macos")]
+pub(crate) fn space_notch_rows(window: *mut SDL_Window, id: SDL_DisplayID, height: u32) -> u32 {
+    /// The display last read, its panel's height, and the rows beside its notch.
+    static NOTCH: std::sync::Mutex<Option<(SDL_DisplayID, u32, u32)>> = std::sync::Mutex::new(None);
+    if !sdl::fullscreen_spaces_on() {
+        return 0;
+    }
+    let mut notch = NOTCH.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((known, known_height, rows)) = *notch
+        && known == id
+        && known_height == height
+    {
+        return rows;
+    }
+    let mut bounds = SDL_Rect { x: 0, y: 0, w: 0, h: 0 };
+    // SAFETY: a display query with a valid out-pointer; SDL's live window, on the main thread.
+    let top = unsafe {
+        if !SDL_GetDisplayBounds(id, &mut bounds) {
+            return 0;
+        }
+        mac_display::notch_points(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, std::ptr::null_mut()))
+    };
+    // Not kept without a screen to read: the next call asks again.
+    let Some(top) = top else { return 0 };
+    let rows = mac_display::notch_rows(top, f64::from(bounds.h), height);
+    *notch = Some((id, height, rows));
+    rows
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn space_notch_rows(_: *mut SDL_Window, _: SDL_DisplayID, _: u32) -> u32 {
+    0
 }
 
 /// macOS: the panel's own size in pixels, from its native mode (`mac_display::native_pixels`),
@@ -147,8 +186,13 @@ pub(crate) fn log_display(window: *mut SDL_Window, display: Display) {
         (true, Some((w, h))) => format!(", native mode {w}x{h}"),
         (true, None) => ", no native mode listed".to_owned(),
     };
+    // Own Space's Native stops below a MacBook's notch (`space_notch_rows`).
+    let notch = match panel_pixels(id).map(|(_, h)| space_notch_rows(window, id, h)) {
+        Some(rows) if rows > 0 => format!(", {rows} rows beside the notch left out for Own Space"),
+        _ => String::new(),
+    };
     eprintln!(
-        "nightjar: display {}x{}@{} ({mode}, scaling {scale}{panel})",
+        "nightjar: display {}x{}@{} ({mode}, scaling {scale}{panel}{notch})",
         display.width, display.height, display.refresh_hz
     );
 }

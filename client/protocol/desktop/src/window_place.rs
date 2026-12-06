@@ -3,7 +3,7 @@
 
 use sdl3_sys::everything::*;
 
-pub use nightjar_desktop_config::window_place_types::{restore, Placement, Rect};
+pub use nightjar_desktop_config::window_place_types::{record, restore, Placement, Rect, Seen};
 
 /// Each display's name and usable bounds (without the taskbar).
 fn displays() -> Vec<(SDL_DisplayID, String, Rect)> {
@@ -68,9 +68,13 @@ pub fn apply(window: *mut SDL_Window, saved: Option<&Placement>) {
         .map(|(_, name, rect)| (name, rect))
         .collect();
     let (mut top, mut left, mut bottom, mut right) = (0, 0, 0, 0);
-    // SAFETY: a live window on the main thread; on failure the borders stay 0.
-    unsafe { SDL_GetWindowBordersSize(window, &mut top, &mut left, &mut bottom, &mut right) };
-    let Some(rect) = restore(saved, &named, (top, left, bottom, right)) else {
+    let (mut w, mut h) = (0, 0);
+    // SAFETY: a live window on the main thread; on failure the borders and size stay 0.
+    unsafe {
+        SDL_GetWindowBordersSize(window, &mut top, &mut left, &mut bottom, &mut right);
+        SDL_GetWindowSize(window, &mut w, &mut h);
+    }
+    let Some(rect) = restore(saved, &named, (top, left, bottom, right), (w, h)) else {
         eprintln!(
             "nightjar: window: display \"{}\" is gone, opening on the primary display",
             saved.display
@@ -87,8 +91,8 @@ pub fn apply(window: *mut SDL_Window, saved: Option<&Placement>) {
     }
 }
 
-/// The window's place now, to save at exit. A minimized or fullscreen window keeps the windowed
-/// place saved before (`previous`) and only records the display it is on.
+/// The window's place now, to save at exit (see [`record`]); None when it is minimized or its
+/// display is not found.
 pub fn current(window: *mut SDL_Window, previous: Option<&Placement>) -> Option<Placement> {
     // SAFETY: a live window on the main thread.
     unsafe {
@@ -98,22 +102,15 @@ pub fn current(window: *mut SDL_Window, previous: Option<&Placement>) -> Option<
         }
         let id = SDL_GetDisplayForWindow(window);
         let (_, display, bounds) = displays().into_iter().find(|(d, _, _)| *d == id)?;
-        let mut placement = previous.cloned().unwrap_or_default();
-        if placement.display != display || placement.display_bounds != bounds {
-            placement.window = Rect { x: 0, y: 0, w: placement.window.w, h: placement.window.h };
-        }
-        placement.display = display;
-        placement.display_bounds = bounds;
-        if flags & SDL_WINDOW_FULLSCREEN == 0 {
-            placement.maximized = flags & SDL_WINDOW_MAXIMIZED != 0;
-        }
-        if flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED) == 0 {
-            let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
-            SDL_GetWindowPosition(window, &mut x, &mut y);
-            SDL_GetWindowSize(window, &mut w, &mut h);
-            placement.window = Rect { x: x - bounds.x, y: y - bounds.y, w, h };
-        }
-        (placement.window.w > 0 && placement.window.h > 0).then_some(placement)
+        let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
+        SDL_GetWindowPosition(window, &mut x, &mut y);
+        SDL_GetWindowSize(window, &mut w, &mut h);
+        let seen = Seen {
+            fullscreen: flags & SDL_WINDOW_FULLSCREEN != 0,
+            maximized: flags & SDL_WINDOW_MAXIMIZED != 0,
+            window: Rect { x, y, w, h },
+        };
+        Some(record(previous, display, bounds, seen))
     }
 }
 

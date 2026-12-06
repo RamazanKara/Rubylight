@@ -368,10 +368,7 @@ mod tests {
         assert_eq!(search_url("DOOM™ Eternal(TM)"), plain);
         assert_eq!(search_url("DOOM®Eternal"), plain);
         assert_eq!(search_url("™"), None);
-        assert_eq!(
-            search_url("Battlefield™ 6"),
-            search_url("Battlefield 6")
-        );
+        assert_eq!(search_url("Battlefield™ 6"), search_url("Battlefield 6"));
         assert_eq!(
             search_url("STAR WARS™ Battlefront™ II"),
             search_url("STAR WARS Battlefront II")

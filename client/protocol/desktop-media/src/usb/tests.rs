@@ -17,6 +17,17 @@ fn busids_follow_linux() {
     assert!(wire::valid_busid(&busid(255, &[15, 15, 15, 15, 15, 15, 15])));
 }
 
+#[test]
+fn a_device_is_named_by_its_vendor_and_product_strings() {
+    let name = |maker: Option<&str>, product: Option<&str>| full_name(maker.map(str::to_owned), product.map(str::to_owned));
+    assert_eq!(name(Some("Thrustmaster"), Some("T.16000M")).as_deref(), Some("Thrustmaster T.16000M"));
+    // A product that names its vendor already is not given it twice.
+    assert_eq!(name(Some("Wacom"), Some("Wacom Intuos Pro")).as_deref(), Some("Wacom Intuos Pro"));
+    assert_eq!(name(None, Some("T.16000M")).as_deref(), Some("T.16000M"));
+    assert_eq!(name(Some("Thrustmaster"), None).as_deref(), Some("Thrustmaster"));
+    assert_eq!(name(None, None), None);
+}
+
 fn plugged(busid: &str, vid: u16, pid: u16, blocked: Option<Blocked>) -> Local {
     Local { busid: busid.into(), vid, pid, name: format!("{vid:04x}:{pid:04x}"), blocked, kernel: false, usbipd: UsbipdOffer::None }
 }

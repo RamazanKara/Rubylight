@@ -5,6 +5,8 @@
 //! the picker explains why). On Linux isochronous devices prefer the kernel's USB/IP server
 //! ([`usb_linux`](crate::usb_linux)) when available and fall back to libusb's asynchronous
 //! isochronous transfers ([`iso`]) otherwise; macOS serves all devices through libusb ([`iso`]).
+//! The picker names each device without opening it: from Windows' device list, Linux's sysfs or
+//! macOS's I/O Registry ([`usb_macos`](crate::usb_macos)).
 //! A Linux device libusb may not open goes to the kernel's USB/IP server instead when the user
 //! attaches it by hand (or automatically when polkit authorizes it without a password prompt); a
 //! Windows device another driver holds goes through usbipd-win when the user asks for it, or
@@ -162,14 +164,21 @@ fn has_isochronous(config: &rusb::ConfigDescriptor) -> bool {
     config.interfaces().flat_map(|i| i.descriptors().collect::<Vec<_>>()).any(|setting| setting.endpoint_descriptors().any(|e| e.transfer_type() == TransferType::Isochronous))
 }
 
-#[cfg(target_os = "linux")]
-fn sysfs_name(busid: &str) -> Option<String> {
-    let read = |field: &str| std::fs::read_to_string(format!("/sys/bus/usb/devices/{busid}/{field}")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-    match (read("manufacturer"), read("product")) {
+/// A device's name from the vendor and product strings it reported: the product, after the
+/// vendor unless it starts with it already.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn full_name(maker: Option<String>, product: Option<String>) -> Option<String> {
+    match (maker, product) {
         (Some(maker), Some(product)) if !product.starts_with(&maker) => Some(format!("{maker} {product}")),
         (_, Some(product)) => Some(product),
         (maker, None) => maker,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn sysfs_name(busid: &str) -> Option<String> {
+    let read = |field: &str| std::fs::read_to_string(format!("/sys/bus/usb/devices/{busid}/{field}")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
+    full_name(read("manufacturer"), read("product"))
 }
 
 /// The devices plugged in here, hubs left out, without opening any of them; on Windows, with
@@ -225,6 +234,8 @@ fn list_with(context: &rusb::Context) -> Result<Vec<Local>, String> {
     let nodes = crate::usb_winusb::nodes()?;
     #[cfg(target_os = "linux")]
     let missing = crate::usb_linux::System::real().missing();
+    #[cfg(target_os = "macos")]
+    let nodes = crate::usb_macos::nodes();
     let mut out = Vec::new();
     for device in devices.iter() {
         let Ok(descriptor) = device.device_descriptor() else { continue };
@@ -239,8 +250,8 @@ fn list_with(context: &rusb::Context) -> Result<Vec<Local>, String> {
         );
         #[cfg(target_os = "linux")]
         let (name, blocked) = (sysfs_name(&busid), None);
-        #[cfg(not(any(windows, target_os = "linux")))]
-        let (name, blocked) = (None::<String>, None);
+        #[cfg(target_os = "macos")]
+        let (name, blocked) = (crate::usb_macos::name(&nodes, vid, pid, device.bus_number(), &ports), None);
         #[cfg(target_os = "linux")]
         let kernel = {
             let isochronous = device.active_config_descriptor().is_ok_and(|c| has_isochronous(&c));

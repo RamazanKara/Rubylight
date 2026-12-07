@@ -50,6 +50,8 @@ pub mod usb;
 #[path = "usb_ios.rs"]
 pub mod usb;
 pub mod usb_arbitration;
+#[cfg(any(target_os = "macos", test))]
+pub mod usb_macos;
 #[cfg(any(windows, test))]
 pub mod usb_windows;
 #[cfg(target_os = "linux")]

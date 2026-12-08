@@ -823,6 +823,7 @@
 ["The device was unplugged.", "Thiết bị đã bị rút ra."]
 ["Windows refused to open the device; another program may be using it.", "Windows từ chối mở thiết bị; có thể chương trình khác đang dùng nó."]
 ["No permission to open the device. Add a udev rule that gives your user access to it.", "Không có quyền mở thiết bị. Hãy thêm quy tắc udev cấp quyền truy cập cho người dùng của bạn."]
+["macOS refused to open the device: its own driver or another program is using it.", "macOS từ chối mở thiết bị: trình điều khiển của chính macOS hoặc chương trình khác đang dùng nó."]
 ["Another driver or program holds the device.", "Trình điều khiển hoặc chương trình khác đang giữ thiết bị."]
 ["The device could not be opened: {}", "Không thể mở thiết bị: {}"]
 ["The device was no longer attached.", "Thiết bị không còn được gắn."]

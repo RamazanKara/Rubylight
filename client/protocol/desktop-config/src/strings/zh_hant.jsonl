@@ -823,6 +823,7 @@
 ["The device was unplugged.", "裝置已拔出。"]
 ["Windows refused to open the device; another program may be using it.", "Windows 拒絕開啟裝置；可能有其他程式正在使用它。"]
 ["No permission to open the device. Add a udev rule that gives your user access to it.", "沒有開啟裝置的權限。請新增一條 udev 規則，允許你的使用者存取它。"]
+["macOS refused to open the device: its own driver or another program is using it.", "macOS 拒絕開啟裝置：它自己的驅動程式或其他程式正在使用它。"]
 ["Another driver or program holds the device.", "其他驅動程式或程式佔用了該裝置。"]
 ["The device could not be opened: {}", "無法開啟裝置：{}"]
 ["The device was no longer attached.", "裝置已不再連線。"]

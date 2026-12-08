@@ -662,6 +662,9 @@ fn kernel_by_hand<T>(unattended: bool, kernel: impl FnOnce() -> Result<T, String
 fn open_error(e: rusb::Error) -> String {
     match e {
         rusb::Error::Access if cfg!(windows) => tr("Windows refused to open the device; another program may be using it.").to_owned(),
+        // libusb takes a device from a macOS driver only as root or with Apple's
+        // com.apple.vm.device-access entitlement, which Nightjar's build doesn't carry.
+        rusb::Error::Access if cfg!(target_os = "macos") => tr("macOS refused to open the device: its own driver or another program is using it.").to_owned(),
         rusb::Error::Access => tr("No permission to open the device. Add a udev rule that gives your user access to it.").to_owned(),
         rusb::Error::Busy => tr("Another driver or program holds the device.").to_owned(),
         rusb::Error::NoDevice | rusb::Error::NotFound => tr("The device was unplugged.").to_owned(),

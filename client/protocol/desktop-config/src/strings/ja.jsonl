@@ -823,6 +823,7 @@
 ["The device was unplugged.", "デバイスが取り外されました。"]
 ["Windows refused to open the device; another program may be using it.", "Windowsがデバイスを開くことを拒否しました。別のプログラムが使用している可能性があります。"]
 ["No permission to open the device. Add a udev rule that gives your user access to it.", "デバイスを開く権限がありません。ユーザーにアクセスを与えるudevルールを追加してください。"]
+["macOS refused to open the device: its own driver or another program is using it.", "macOSがデバイスを開くことを拒否しました。macOS自身のドライバーまたは別のプログラムが使用しています。"]
 ["Another driver or program holds the device.", "別のドライバーまたはプログラムがデバイスを使用しています。"]
 ["The device could not be opened: {}", "デバイスを開けませんでした：{}"]
 ["The device was no longer attached.", "デバイスはもう接続されていませんでした。"]

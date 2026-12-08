@@ -823,6 +823,7 @@
 ["The device was unplugged.", "Urządzenie zostało odłączone."]
 ["Windows refused to open the device; another program may be using it.", "Windows odmówił otwarcia urządzenia; może używać go inny program."]
 ["No permission to open the device. Add a udev rule that gives your user access to it.", "Brak uprawnień do otwarcia urządzenia. Dodaj regułę udev, która daje dostęp Twojemu użytkownikowi."]
+["macOS refused to open the device: its own driver or another program is using it.", "macOS odmówił otwarcia urządzenia: używa go jego własny sterownik lub inny program."]
 ["Another driver or program holds the device.", "Inny sterownik lub program trzyma urządzenie."]
 ["The device could not be opened: {}", "Nie udało się otworzyć urządzenia: {}"]
 ["The device was no longer attached.", "Urządzenie nie było już podłączone."]

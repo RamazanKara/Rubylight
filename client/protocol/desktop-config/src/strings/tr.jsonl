@@ -823,6 +823,7 @@
 ["The device was unplugged.", "Cihaz çıkarıldı."]
 ["Windows refused to open the device; another program may be using it.", "Windows cihazı açmayı reddetti; başka bir program kullanıyor olabilir."]
 ["No permission to open the device. Add a udev rule that gives your user access to it.", "Cihazı açma izni yok. Kullanıcınıza erişim veren bir udev kuralı ekleyin."]
+["macOS refused to open the device: its own driver or another program is using it.", "macOS cihazı açmayı reddetti: kendi sürücüsü veya başka bir program onu kullanıyor."]
 ["Another driver or program holds the device.", "Cihazı başka bir sürücü veya program tutuyor."]
 ["The device could not be opened: {}", "Cihaz açılamadı: {}"]
 ["The device was no longer attached.", "Cihaz artık bağlı değildi."]

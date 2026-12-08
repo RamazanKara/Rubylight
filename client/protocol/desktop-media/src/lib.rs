@@ -52,6 +52,8 @@ pub mod usb;
 pub mod usb_arbitration;
 #[cfg(any(target_os = "macos", test))]
 pub mod usb_macos;
+#[cfg(target_os = "macos")]
+pub mod usb_macos_root;
 #[cfg(any(windows, test))]
 pub mod usb_windows;
 #[cfg(target_os = "linux")]

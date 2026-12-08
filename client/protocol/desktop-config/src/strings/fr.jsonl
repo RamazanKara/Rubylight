@@ -2127,3 +2127,7 @@
 ["Mirror pairs", "Miroir des paires"]
 ["Done", "Terminé"]
 ["Enthusiast", "Enthousiaste"]
+["The device could not be taken from macOS: {}.", "Impossible de prendre l’appareil à macOS : {}."]
+["macOS doesn’t let the USB helper read Nightjar where it is now. Move Nightjar to the Applications folder, then try again.", "macOS ne laisse pas l’assistant USB lire Nightjar là où il se trouve. Déplacez Nightjar dans le dossier Applications, puis réessayez."]
+["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjar veut transférer {} vers le PC. macOS l’utilise, et seul un administrateur peut prendre un périphérique à macOS. macOS le récupère quand vous le détachez ou que le stream se termine."]
+["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "Nightjar le demande de lui-même, car Automatique est coché pour ce périphérique. Annulez pour le laisser à macOS."]

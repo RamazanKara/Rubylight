@@ -2127,3 +2127,7 @@
 ["Mirror pairs", "Đối xứng cặp nút"]
 ["Done", "Xong"]
 ["Enthusiast", "Hiệu năng tối đa"]
+["The device could not be taken from macOS: {}.", "Không thể lấy thiết bị từ macOS: {}."]
+["macOS doesn’t let the USB helper read Nightjar where it is now. Move Nightjar to the Applications folder, then try again.", "macOS không cho trình trợ giúp USB đọc Nightjar ở vị trí hiện tại. Hãy chuyển Nightjar vào thư mục Ứng dụng rồi thử lại."]
+["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjar muốn chuyển tiếp {} tới PC. macOS đang dùng thiết bị này, và chỉ quản trị viên mới có thể lấy thiết bị từ macOS. macOS sẽ nhận lại thiết bị khi bạn tháo nó hoặc luồng kết thúc."]
+["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "Nightjar tự hỏi vì Tự động được chọn cho thiết bị này. Hãy hủy để để thiết bị lại cho macOS."]

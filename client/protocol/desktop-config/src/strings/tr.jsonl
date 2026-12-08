@@ -2127,3 +2127,7 @@
 ["Mirror pairs", "Çiftleri yansıt"]
 ["Done", "Bitti"]
 ["Enthusiast", "Tutkun"]
+["The device could not be taken from macOS: {}.", "Cihaz macOS’ten alınamadı: {}."]
+["macOS doesn’t let the USB helper read Nightjar where it is now. Move Nightjar to the Applications folder, then try again.", "macOS, USB yardımcısının Nightjar’ı şu an bulunduğu yerde okumasına izin vermiyor. Nightjar’ı Uygulamalar klasörüne taşıyın, sonra yeniden deneyin."]
+["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjar, {} cihazını bilgisayara yönlendirmek istiyor. Cihazı macOS kullanıyor ve bir cihazı macOS’ten yalnızca bir yönetici alabilir. Cihazı ayırdığınızda veya yayın sona erdiğinde macOS onu geri alır."]
+["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "Bu cihaz için Otomatik işaretli olduğundan Nightjar kendiliğinden soruyor. Cihazı macOS’te bırakmak için iptal edin."]

@@ -2127,3 +2127,7 @@
 ["Mirror pairs", "對稱鏡像"]
 ["Done", "完成"]
 ["Enthusiast", "發燒友"]
+["The device could not be taken from macOS: {}.", "無法從 macOS 接管裝置：{}。"]
+["macOS doesn’t let the USB helper read Nightjar where it is now. Move Nightjar to the Applications folder, then try again.", "macOS 不允許 USB 輔助程式讀取目前位置的 Nightjar。請將 Nightjar 移到「應用程式」檔案夾，然後再試一次。"]
+["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjar 想將 {} 轉發到電腦。macOS 正在使用該裝置，只有管理員才能從 macOS 接管裝置。中斷裝置連線或串流結束後，macOS 會重新接管它。"]
+["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "此裝置已勾選「自動」，因此 Nightjar 會自行詢問。取消即可讓裝置留給 macOS。"]

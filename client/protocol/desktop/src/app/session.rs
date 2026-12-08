@@ -934,6 +934,11 @@ impl App {
             &mut self.save_failed_told,
             streaming,
         );
+        // macOS asks for the password for a USB device, and its prompt may not say why: the
+        // stream does, again and again for as long as the prompt is up.
+        if let Some(why) = streaming.usb.as_mut().and_then(crate::usb::Panel::take_notice) {
+            streaming.add_toast(why);
+        }
         if let Some((_, at)) = &streaming.toast {
             // The lost-network notice stays until a network returns.
             if at.elapsed() > stream::TOAST_SHOWN && !streaming.network_lost {

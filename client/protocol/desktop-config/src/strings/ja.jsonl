@@ -2127,3 +2127,7 @@
 ["Mirror pairs", "左右対称に配置"]
 ["Done", "完了"]
 ["Enthusiast", "エンスージアスト"]
+["The device could not be taken from macOS: {}.", "デバイスをmacOSから引き取れませんでした：{}。"]
+["macOS doesn’t let the USB helper read Nightjar where it is now. Move Nightjar to the Applications folder, then try again.", "macOSは、現在の場所にあるNightjarをUSBヘルパーに読み取らせません。Nightjarを「アプリケーション」フォルダに移動してから、もう一度お試しください。"]
+["Nightjar wants to forward {} to the PC. macOS is using it, and only an administrator can take a device from macOS. macOS gets it back when you detach it or the stream ends.", "Nightjarは{}をPCに転送しようとしています。このデバイスはmacOSが使用中で、macOSからデバイスを引き取れるのは管理者だけです。切断するかストリームが終了すると、デバイスはmacOSに戻ります。"]
+["Nightjar is asking by itself because Automatic is ticked for this device. Cancel to leave it with macOS.", "このデバイスは「自動」にチェックが入っているため、Nightjarが自動的に確認しています。キャンセルすると、デバイスはmacOSに残ります。"]

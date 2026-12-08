@@ -181,6 +181,16 @@ pub(crate) fn full_name(maker: Option<String>, product: Option<String>) -> Optio
     }
 }
 
+/// `name` as it goes to the PC, which takes at most
+/// [`MAX_NAME_BYTES`](rubylight_protocol::usb::MAX_NAME_BYTES) of it and refuses an attach with
+/// more. A device's own vendor and product strings can be longer together: such a name is cut
+/// at a character for the PC, and the list here keeps it whole.
+fn sent_name(name: &str) -> &str {
+    let mut end = name.len().min(rubylight_protocol::usb::MAX_NAME_BYTES);
+    while !name.is_char_boundary(end) { end -= 1; }
+    name[..end].trim_end()
+}
+
 #[cfg(target_os = "linux")]
 fn sysfs_name(busid: &str) -> Option<String> {
     let read = |field: &str| std::fs::read_to_string(format!("/sys/bus/usb/devices/{busid}/{field}")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
@@ -1071,7 +1081,7 @@ fn attach_now(forwarder: &Forwarder, owner: u64, route: Route, by_hand: bool, lo
         }
         (Err(e), None) => Err(e),
     };
-    let attached = opened.and_then(|device| forwarder.attach(Arbitrated::wrap(device, claim), &local.name).map_err(|e| attach_error(&e)));
+    let attached = opened.and_then(|device| forwarder.attach(Arbitrated::wrap(device, claim), sent_name(&local.name)).map_err(|e| attach_error(&e)));
     match &attached {
         Ok(request_id) => eprintln!("nightjar: USB {}: asked the PC to attach {} ({:04x}:{:04x}), request {request_id}", local.busid, local.name, local.vid, local.pid),
         Err(e) => eprintln!("nightjar: USB {}: attaching {} failed: {e}", local.busid, local.name),

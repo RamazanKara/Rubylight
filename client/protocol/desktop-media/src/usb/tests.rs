@@ -28,6 +28,31 @@ fn a_device_is_named_by_its_vendor_and_product_strings() {
     assert_eq!(name(None, None), None);
 }
 
+/// The PC takes at most 64 bytes of a device's name and refuses an attach with more. A device's
+/// own vendor and product strings can be longer together, so the name is cut at a character
+/// for the PC instead of failing the attach.
+#[test]
+fn a_name_too_long_for_the_pc_is_cut_at_a_character() {
+    use nightjar_core::control::ClientMessage;
+    use nightjar_core::usb::UsbMessage;
+    use rubylight_protocol::usb::MAX_NAME_BYTES;
+
+    let fits = |name: &str| ClientMessage::Usb(UsbMessage::AttachRequest { request_id: 1, vid: 0x044f, pid: 0xb10a, class: 0, speed: 2, busid: "1-1.3.2".to_owned(), name: name.to_owned() }).is_valid();
+    assert_eq!(sent_name("Thrustmaster T.16000M"), "Thrustmaster T.16000M");
+    let exact = "x".repeat(MAX_NAME_BYTES);
+    assert_eq!(sent_name(&exact), exact);
+    let long = full_name(Some("A Vendor With A Long Registered Company Name Ltd.".to_owned()), Some("Its Product With A Longer Descriptive Name Still".to_owned())).unwrap();
+    assert!(long.len() > MAX_NAME_BYTES && !fits(&long), "as the device reported it, the PC refuses it");
+    let sent = sent_name(&long);
+    assert!(sent.len() <= MAX_NAME_BYTES && long.starts_with(sent) && !sent.ends_with(' '), "{sent:?}");
+    assert!(fits(sent));
+    // A character that lies across the limit is left out whole.
+    let wide = format!("{}é and more", "x".repeat(MAX_NAME_BYTES - 1));
+    assert_eq!(sent_name(&wide), "x".repeat(MAX_NAME_BYTES - 1));
+    assert!(fits(sent_name(&wide)));
+    assert_eq!(sent_name(""), "");
+}
+
 fn plugged(busid: &str, vid: u16, pid: u16, blocked: Option<Blocked>) -> Local {
     Local { busid: busid.into(), vid, pid, name: format!("{vid:04x}:{pid:04x}"), blocked, kernel: false, usbipd: UsbipdOffer::None }
 }

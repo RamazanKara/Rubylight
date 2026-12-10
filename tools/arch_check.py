@@ -984,7 +984,7 @@ def compute_baselines(root):
                 else:
                     family_legacy[rel] = sorted(_hit_hashes(text, hits))
 
-        if rel.startswith(('client/protocol/desktop/', 'client/protocol/desktop-config/', 'client/protocol/desktop-ui/', 'client/protocol/desktop-media/')) and rel.endswith('.rs'):
+        if rel.startswith(('client/protocol/desktop/', 'client/protocol/desktop-config/', 'client/protocol/desktop-ui/', 'client/protocol/desktop-media/', 'client/protocol/desktop-usb/')) and rel.endswith('.rs'):
             hits = find_unannotated_cfg_unix(text)
             if hits:
                 cfg_unix[rel] = sorted(_hit_hashes(text, hits))
@@ -1066,7 +1066,7 @@ def check_repo(root):
                 ))
 
         # 4. Rule 3: unannotated-cfg-unix
-        if rel.startswith(('client/protocol/desktop/', 'client/protocol/desktop-config/', 'client/protocol/desktop-ui/', 'client/protocol/desktop-media/')) and rel.endswith('.rs'):
+        if rel.startswith(('client/protocol/desktop/', 'client/protocol/desktop-config/', 'client/protocol/desktop-ui/', 'client/protocol/desktop-media/', 'client/protocol/desktop-usb/')) and rel.endswith('.rs'):
             hits = find_unannotated_cfg_unix(text)
             excess = _unpinned_lines(hits, _hit_hashes(text, hits), cfg_unix_allow.get(rel))
             for line_no in excess:

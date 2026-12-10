@@ -72,8 +72,8 @@ class Plan(unittest.TestCase):
         planned, _ = checks('client/protocol/policy/src/lib.rs')
         self.assertEqual(planned['client-protocol'].items, [
             'nightjar-android', 'nightjar-cli', 'nightjar-core', 'nightjar-desktop',
-            'nightjar-desktop-config', 'nightjar-desktop-media', 'nightjar-desktop-ui', 'nightjar-policy',
-            'nightjar-webos',
+            'nightjar-desktop-config', 'nightjar-desktop-media', 'nightjar-desktop-ui', 'nightjar-desktop-usb',
+            'nightjar-policy', 'nightjar-webos',
         ])
         self.assertNotIn('host', planned)
         planned, _ = checks('client/protocol/desktop/src/main.rs')

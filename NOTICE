@@ -645,6 +645,15 @@ stateless codec parsers, used with default features only (no VA-API/V4L2 backend
 Copyright 2022 The ChromiumOS Authors. BSD 3-Clause; the full notice ships with the crate
 (its LICENSE file) and is recorded in rust/THIRD_PARTY.md.
 
+rav1d
+
+Nightjar desktop's last-resort software AV1 decoder (client/protocol/desktop-media/src/media/sw_av1.rs)
+runs rav1d 1.1.0 (https://github.com/memorysafety/rav1d), a pure-Rust port of dav1d behind
+dav1d's C ABI, pinned in client/protocol/desktop-media/Cargo.toml and used only when FFmpeg
+has no AV1 software decoder to open. Copyright (c) 2018-2019, VideoLAN and dav1d authors;
+Copyright (c) 2023-2024, VideoLAN, dav1d authors, and Internet Security Research Group.
+BSD 2-Clause; the full license text is third-party/licenses/rav1d-COPYING.txt.
+
 Snapdragon Game Super Resolution 1 (SGSR 1)
 
 Nightjar's SGSR 1 upscaler adapts the mobile RGBA shader of Qualcomm's Snapdragon Game Super

@@ -713,7 +713,12 @@ fn the_wait_runs_to_the_earliest_deadline_and_never_below_one_millisecond() {
         READ_POLL
     );
     assert_eq!(
-        audio_wait(now, now + Duration::from_micros(1500), None, Some(READ_POLL)),
+        audio_wait(
+            now,
+            now + Duration::from_micros(1500),
+            None,
+            Some(READ_POLL)
+        ),
         Duration::from_micros(1500)
     );
     assert_eq!(audio_wait(now, now - ms(4), None, Some(READ_POLL)), ms(1));

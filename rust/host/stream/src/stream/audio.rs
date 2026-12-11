@@ -1044,10 +1044,7 @@ mod tests {
             burst_send_at(start, Duration::from_millis(8), 3, 4),
             Some(start + Duration::from_millis(24))
         );
-        assert_eq!(
-            burst_send_at(start, Duration::from_millis(32), 2, 3),
-            None
-        );
+        assert_eq!(burst_send_at(start, Duration::from_millis(32), 2, 3), None);
     }
 }
 

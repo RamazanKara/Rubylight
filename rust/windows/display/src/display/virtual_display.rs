@@ -382,12 +382,16 @@ impl VirtualDisplay {
     /// Finish only after virtual HDR settings have settled. Afterwards the
     /// user is free to change displays without a stream overriding them.
     pub(super) fn finish_hotplug(&mut self, stage: &str) -> Result<()> {
-        // The stream's mode goes on first, so the settle's protection applies
-        // retain the owned path already at that mode instead of the timing
-        // Windows chose on arrival; what the settle still retimes is put back
-        // below.
-        self.apply_mode(stage);
         if self.startup_protection.is_some() {
+            // Refresh the owned display's name first: on a recovery retry it
+            // may be stale, and applying the mode under it could retime
+            // whatever display now bears that name. The stream's mode then
+            // goes on before the settle, so protection applies retain the
+            // owned path already at that mode instead of the timing Windows
+            // chose on arrival; what the settle still retimes is put back
+            // below.
+            self.refresh_name()?;
+            self.apply_mode(stage);
             let before_settle = current_timing(&self.name).ok();
             let owned = self.hotplug_monitor()?.clone();
             let skip_settle = self.options.skip_hotplug_settle;
@@ -403,9 +407,15 @@ impl VirtualDisplay {
             }
             self.refresh_name()?;
             self.startup_protection = None;
-            if timing_drifted(before_settle, current_timing(&self.name).ok()) {
+            // Re-apply only on a positive post-settle read that drifted: a
+            // failed read leaves the pre-settle apply standing instead of
+            // clobbering its outcome with an unknown-mode retry.
+            let after_settle = current_timing(&self.name).ok();
+            if after_settle.is_some() && timing_drifted(before_settle, after_settle) {
                 self.apply_mode(stage);
             }
+        } else {
+            self.apply_mode(stage);
         }
         Ok(())
     }

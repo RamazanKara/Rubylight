@@ -97,6 +97,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private static native int nativeAudioBuffer(long handle, int frames);
     private static native int nativeAudioReserve(long handle, int frames);
     private static native void nativeAudioReserveLimit(long handle, int frames);
+    private static native int nativeAudioLatencyMillis(long handle);
     private static native int nativeAudioQueued(long handle);
     private static native boolean nativeAudioSkipLate(long handle, int frames, int pendingFrames);
     private static native int nativeAudioCheckAndQueued(long handle, int frames, int pendingFrames);
@@ -141,6 +142,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
         this.samplesPerFrame = samplesPerFrame;
         this.channels = audioConfiguration.channelCount;
         this.passthroughPcm = isPassthroughPcm();
+        // A fresh stream re-derives the offset in refreshRoute(); never carry a prior route's delay in.
+        AvSyncOffset.clearAvOffset();
         audioTrack.resetSessionState();
         stopped = false;
         stopRequested = false;
@@ -557,6 +560,35 @@ public class AndroidAudioRenderer implements AudioRenderer {
         routes = AudioDiagnostics.route(routed, types);
         routeResolved = routed >= 0;
         routeRetries = 0;
+        updateAvSyncOffset(routed);
+    }
+
+    /**
+     * Pushes the Bluetooth A/V-sync candidate offset for this route to the video presentation seam:
+     * the routed kind decides Bluetooth, the AAudio stream's measured latency (0 = unavailable, every
+     * route today) decides how much. Wired and unmeasured routes push 0, which is the unchanged path.
+     * The seam latches what it applies at the first presented frame (AvSyncOffset), so a mid-stream
+     * route change only changes the candidate for the next stream; this logs that applied offset.
+     */
+    private void updateAvSyncOffset(int routedType) {
+        int measuredMs = measuredLatencyMillis();
+        int previousApplied = AvSyncOffset.appliedOffsetMs();
+        AvSyncOffset.updateAvOffset(AudioDiagnostics.isBluetoothType(routedType), measuredMs);
+        int applied = AvSyncOffset.appliedOffsetMs();
+        if (applied != previousApplied) {
+            LimeLog.info("Bluetooth A/V sync: video presentation offset " + applied +
+                    " ms (measured output latency " + measuredMs + " ms, route " + routes + ")");
+        }
+    }
+
+    /** The AAudio stream's measured output latency in ms, 0 when unknown (AudioTrack path included). */
+    int measuredLatencyMillis() {
+        if (nativeAudio == 0) return 0;
+        try {
+            return Math.max(0, nativeAudioLatencyMillis(nativeAudio));
+        } catch (UnsatisfiedLinkError | RuntimeException e) {
+            return 0;
+        }
     }
 
     // A track is often not routed yet right after play(); look again in a few reports before giving up.
@@ -681,6 +713,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
     public synchronized int setupEncoded(MoonBridge.AudioConfiguration audioConfiguration, int codec) {
         stopped = false;
         stopRequested = false;
+        // A fresh stream re-derives the offset in refreshRoute(); never carry a prior route's delay in.
+        AvSyncOffset.clearAvOffset();
         return encodedOutput.setup(audioConfiguration, codec);
     }
 
@@ -731,6 +765,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     private synchronized void cleanupLocked() {
         stopped = true;
+        AvSyncOffset.clearAvOffset();
         logSummary();
         closeNativeAudio();
         reservePolicy = null;

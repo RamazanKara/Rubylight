@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use ash::vk;
 
-use crate::media::ffi::{av_frame_free, AVFrame};
+use crate::media::ffi::{AVFrame, av_frame_free};
+
+use super::device::picture_format;
 
 /// How long the presenter waits for its copy of the picture before last to finish.
 pub(super) const COPY_WAIT: Duration = Duration::from_secs(1);
@@ -83,7 +85,11 @@ impl Drop for HeldFrame {
 /// `VaapiMap`) is acquired from outside Vulkan by the renderer's `family`, from GENERAL when it
 /// was left UNDEFINED (whose contents a transition may drop), and released back after the copy
 /// (`release`); FFmpeg's own images are shared and need no transfer.
-pub(super) fn acquire(owner: u32, layout: vk::ImageLayout, family: u32) -> (vk::ImageLayout, u32, u32) {
+pub(super) fn acquire(
+    owner: u32,
+    layout: vk::ImageLayout,
+    family: u32,
+) -> (vk::ImageLayout, u32, u32) {
     if owner == vk::QUEUE_FAMILY_EXTERNAL {
         let layout = if layout == vk::ImageLayout::UNDEFINED {
             vk::ImageLayout::GENERAL
@@ -188,14 +194,20 @@ pub const SAMPLED_HELD: i32 = MAPPED_HELD + 1;
 /// The surfaces a VAAPI pool that maps keeps beyond the decoder's: `SAMPLED_HELD` when pictures are
 /// sampled in place (`SAMPLE_ENVIRONMENT`), else `MAPPED_HELD`.
 pub fn mapped_held() -> i32 {
-    if sample_switched_on(std::env::var_os(SAMPLE_ENVIRONMENT).as_deref()) { SAMPLED_HELD } else { MAPPED_HELD }
+    if sample_switched_on(std::env::var_os(SAMPLE_ENVIRONMENT).as_deref()) {
+        SAMPLED_HELD
+    } else {
+        MAPPED_HELD
+    }
 }
 
 /// How the log says the route.
 pub fn describe_route(route: Route) -> String {
     match route {
         Route::Sample => "VA-API and Vulkan video pictures are sampled in place".into(),
-        Route::Copy(why) => format!("VA-API and Vulkan video pictures are copied into the presenter's planes: {why}"),
+        Route::Copy(why) => format!(
+            "VA-API and Vulkan video pictures are copied into the presenter's planes: {why}"
+        ),
     }
 }
 
@@ -236,7 +248,12 @@ pub struct Sampled<P> {
 
 impl<P> Sampled<P> {
     pub fn new(slots: usize) -> Self {
-        Self { slots, next: 0, shown: None, returning: Vec::new() }
+        Self {
+            slots,
+            next: 0,
+            shown: None,
+            returning: Vec::new(),
+        }
     }
 
     /// Pictures held: the shown one and those not yet given back.
@@ -289,7 +306,8 @@ impl<P> Sampled<P> {
 
     /// Drops released pictures whose fence has finished in place without allocating.
     fn collect(&mut self, gpu: &impl SampleGpu) {
-        self.returning.retain_mut(|&mut (_, slot)| !gpu.finished(slot));
+        self.returning
+            .retain_mut(|&mut (_, slot)| !gpu.finished(slot));
     }
 }
 
@@ -306,6 +324,89 @@ pub(super) fn swap_same_frame(
     gpu.acquire(acquire_slot)
 }
 
+/// The aspects a Vulkan-video picture's plane views are made with: `PLANE_0` and `PLANE_1` of
+/// the one multi-planar image, or `COLOR` of each of the two single-plane images.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn plane_view_aspects(separate: bool) -> [vk::ImageAspectFlags; 2] {
+    if separate {
+        [vk::ImageAspectFlags::COLOR; 2]
+    } else {
+        [vk::ImageAspectFlags::PLANE_0, vk::ImageAspectFlags::PLANE_1]
+    }
+}
+
+/// How many images a Vulkan-video picture is made of: one multi-planar image, or one per plane.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn vk_video_sources(separate: bool) -> usize {
+    if separate { 2 } else { 1 }
+}
+
+/// Whether an image its owner field calls `owner` may be sampled on the renderer's queue
+/// (`family`) in place: shared with every family, or already the renderer's. Any other owner
+/// needs an ownership transfer the sampled acquire does not queue, so the picture is copied
+/// instead (the copy refuses it visibly, as before).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn vk_video_family_sampleable(owner: u32, family: u32) -> bool {
+    owner == vk::QUEUE_FAMILY_IGNORED || owner == family
+}
+
+/// Whether a native Vulkan Video picture (a `native_decode::vk_decode::OutputLease`: one
+/// multi-planar 4:2:0 output image, 8-bit or 10-bit) may be sampled in place by a presenter
+/// whose own plane images are `planes_width` x `planes_height` of `ten_bit`/`chroma444`
+/// shape — the presenter-side checks of `Planes::sample_vk_image`, pure so the matrix is
+/// testable without a GPU. The whole-picture format must be exactly the two-plane 4:2:0
+/// format of the planes' depth (`picture_format`, the same constant the FFmpeg Vulkan path
+/// produces and copies: `G8_B8R8_2PLANE_420_UNORM` or
+/// `G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16`, viewed by the probe and the wrap through
+/// `plane_format` as `R8`/`R8G8` or `R16`/`R16G16`); a 4:4:4 presenter never takes a native
+/// picture (the native sessions decode 4:2:0 only). `Err` says why not; the caller fails
+/// the picture visibly (there is no copy fallback for a native picture). The queue family
+/// is not a condition: the sampled acquire queues the ownership transfer when the decode
+/// family differs from the presenter's (`native_vk_barrier_families`).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn native_vk_sampleable(
+    format: vk::Format,
+    width: u32,
+    height: u32,
+    planes_width: u32,
+    planes_height: u32,
+    ten_bit: bool,
+    chroma444: bool,
+) -> Result<(), &'static str> {
+    if chroma444 {
+        Err("native Vulkan pictures are 4:2:0 two-plane, which these 4:4:4 planes do not draw")
+    } else if format != picture_format(ten_bit, false) {
+        Err(if ten_bit {
+            "the native Vulkan picture is not the 10-bit 4:2:0 two-plane image"
+        } else {
+            "the native Vulkan picture is not the 8-bit 4:2:0 two-plane image"
+        })
+    } else if (width, height) != (planes_width, planes_height) {
+        Err("the native Vulkan picture is not the size of the presenter's planes")
+    } else {
+        Ok(())
+    }
+}
+
+/// The queue-family pairs of a native Vulkan picture's sampled acquire and release: the
+/// image is exclusive to its decode family (`decode_family`), so when that is not the
+/// presenter's family the acquire transfers ownership to the presenter and the release
+/// transfers it back; on one family both barriers stay inside it (`IGNORED`).
+/// `[acquire_src, acquire_dst, release_src, release_dst]`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn native_vk_barrier_families(decode_family: u32, presenter_family: u32) -> [u32; 4] {
+    if decode_family == presenter_family {
+        [vk::QUEUE_FAMILY_IGNORED; 4]
+    } else {
+        [
+            decode_family,
+            presenter_family,
+            presenter_family,
+            decode_family,
+        ]
+    }
+}
+
 /// Whether a cached VA-API import with `lent` active `Lent` frames can safely be mutated by
 /// `ready_for_reuse` and lent again without aliasing a frame still held by the presenter/pacer.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -318,4 +419,69 @@ pub(super) fn can_reuse_cached_import(lent: usize) -> bool {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn should_evict_pool(current: Option<u64>, incoming: u64) -> bool {
     current.is_some_and(|prev| prev != incoming)
+}
+
+/// Surfaces/images whose pictures are wrapped as SDL textures at most, per cache; a stream's
+/// pool has a few dozen at the most.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) const WRAPPED_LIMIT: usize = 64;
+
+/// Whether the native Vulkan texture cache must evict its entries because the incoming picture
+/// belongs to a new decode session: entries of a dead session hold their slots (image, memory,
+/// semaphore) alive, so without eviction each successive session's images accumulate past
+/// `WRAPPED_LIMIT` and sampling then fails for the rest of the stream. Pure, like
+/// `should_evict_pool`, so the decision is testable without SDL or a GPU.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn should_evict_native_generation(current: Option<u64>, incoming: u64) -> bool {
+    current.is_some_and(|prev| prev != incoming)
+}
+
+/// Whether a cached native entry stamped with `entry_generation` belongs to another session
+/// than the incoming picture's `incoming_generation` and may be evicted once no sampled picture
+/// uses it (the caller ends sampling first, exactly as the VA-API eviction does).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn native_entry_stale(entry_generation: u64, incoming_generation: u64) -> bool {
+    entry_generation != incoming_generation
+}
+
+/// The image keys of `entries` (image key, session generation) belonging to a session other
+/// than `incoming_generation`: the entries `Planes::evict_native_wrapped` releases. Pure so the
+/// selection is testable without SDL textures or a GPU.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn native_eviction_keys(
+    entries: impl Iterator<Item = (usize, u64)>,
+    incoming_generation: u64,
+) -> Vec<usize> {
+    entries
+        .filter(|&(_, generation)| native_entry_stale(generation, incoming_generation))
+        .map(|(key, _)| key)
+        .collect()
+}
+
+/// Whether a wrapped-texture cache holding `entries` entries may take one more under `limit`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn native_cache_has_room(entries: usize, limit: usize) -> bool {
+    entries < limit
+}
+
+/// What a sampled draw does to its plane pass when wrapped textures were evicted: the pass's
+/// cached render states (keyed by the destroyed textures' pointers, which SDL may recycle for
+/// the new textures) must be cleared before the draw, and a failed draw invalidates the pass
+/// (back to copies) when the frame was evicted, sampled, or replaced a sampled frame. Returns
+/// `(clear_states_before_draw, invalidate_if_draw_fails)`. Pure, so both presenter routes (the
+/// VA-API draw in `stream::present::planes`, the native draw in `stream::present::upload`)
+/// share one decision and it is testable without SDL or a GPU.
+pub fn sampled_pass_actions(evicted: bool, had_sampled: bool, sampled_hit: bool) -> (bool, bool) {
+    (evicted, evicted || had_sampled || sampled_hit)
+}
+
+/// Output images a native session of `dpb_slots` DPB slots leases over its life: the DPB ring
+/// plus the session's output/display ring (`slots + 2`). With the session-side DPB cap of 60
+/// that is 62 output images, inside the presenter's `WRAPPED_LIMIT` of 64 for one session —
+/// the cache only stays bounded across sessions because a generation change evicts the dead
+/// session's entries (`should_evict_native_generation`). Test-only arithmetic: the presenter
+/// itself never needs the count, only the cap it checks entries against.
+#[cfg(test)]
+pub(super) fn native_output_count(dpb_slots: usize) -> usize {
+    dpb_slots + 2
 }

@@ -545,6 +545,9 @@ impl ControlSeqMemory {
 }
 /// The first video ping from the path a client roamed to: the client needs a keyframe,
 /// and what the link-rate controller learned about the old path no longer holds.
+/// The FEC share is re-evaluated too (before the link-rate rebuild reads it):
+/// the wired-LAN default was taken from a link hint that described the path
+/// just left, so it lapses back to the configured share on the new path.
 fn restart_on_new_path(s: &Session, c: &Config) {
     s.new_network_path();
     let remote_unknown = !crate::network::local_network(s.client_ip()) && s.client_link_mbps() == 0;
@@ -553,6 +556,17 @@ fn restart_on_new_path(s: &Session, c: &Config) {
     s.configure_automatic_pacing(c.adaptive_packet_pacing(s.config.codec, wireless));
     s.configure_adaptive_pacing_on_loss(c.adaptive_pacing_after_loss(s.config.codec, wireless));
     s.configure_keyframe_loss(c.keyframe_loss_pacing(s.config.codec, wireless));
+    // Re-running the start-of-stream FEC configuration on the new path: the
+    // link hint is gone after a roam (`client_link_mbps` is 0), so the
+    // wired-LAN default no longer applies and ordinary frames return to the
+    // configured share, while an explicit `fec_percentage` or a client's own
+    // `rlFecPercentage` comes out unchanged. Host-adaptive FEC is re-based on
+    // the restored share, exactly as at stream start.
+    if let Err(error) = configure_video_fec(s, c) {
+        tracing::warn!(client = %s.launch.client.name, error = %format!("{error:#}"), "video fec re-evaluation after roam failed; keeping the previous share");
+    } else {
+        s.configure_host_adaptive_fec(c.link_rate_adaptation());
+    }
     s.request_host_keyframe();
     let mut stream = s.config.clone();
     s.requested_mode()
@@ -574,9 +588,31 @@ pub(in crate::stream) fn restart_roamed_session(h: &Shared, s: &Session) {
     });
     restart_on_new_path(s, &config);
 }
+/// Whether the link-aware FEC default applies to a stream: a measured wired
+/// hint from the client (`client_link_mbps() > 0`), not its wireless route,
+/// on a conventional codec, with no explicit `fec_percentage` at any layer;
+/// an unmeasured client is unknown, not wired.
+pub(crate) fn wired_lan_fec_default(
+    codec: u8,
+    client_link_mbps: u32,
+    client_wireless: bool,
+    fec_explicit: bool,
+) -> bool {
+    codec != 3 && client_link_mbps > 0 && !client_wireless && !fec_explicit
+}
 /// The stream's video FEC at its start: the configured percentage, for every
 /// frame (`fec_percentage`, PyroWave included unless it keeps a share of its
 /// own), unless the client chose its own with `rlFecPercentage`.
+///
+/// Link-aware default: with no explicit `fec_percentage` at any layer, a
+/// stream whose client reported a measured wired link (`client_link_mbps()
+/// > 0`, not its wireless route) sends half the default share on ordinary
+/// frames (10 % at the default 20 %), while recovery frames keep flooring
+/// at the configured percentage. An unmeasured client — stock Moonlight
+/// sends neither a wireless flag nor a link hint, and a tunnel address can
+/// look local — is unknown, not wired, and keeps the configured share, as
+/// do wireless, PyroWave and explicitly configured streams; a client's own
+/// `rlFecPercentage` is untouched either way.
 fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
     let requested_fec = config::fec_percentage(c);
     // A conventional codec's FEC stops at 80, the share the bitrate budget
@@ -593,7 +629,21 @@ fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
     // A client's `rlFecPercentage` was checked at /launch.
     let choice = butterpollo_media_policy::extensions::fec_choice(&s.launch.options)?;
     let maximum = butterpollo_config::config::FEC_MAX_PERCENTAGE;
-    let start = s.configure_fec_choice(choice, fec_ceiling, maximum);
+    let wired_lan_default = wired_lan_fec_default(
+        s.config.codec,
+        s.client_link_mbps(),
+        s.config.client_wireless,
+        config::setting_explicit(c, "fec_percentage"),
+    );
+    let start = s.configure_fec_choice_link_aware(choice, fec_ceiling, maximum, wired_lan_default);
+    if wired_lan_default {
+        tracing::info!(
+            client = %s.launch.client.name,
+            percent = start,
+            recovery_percent = fec_ceiling,
+            "wired lan fec default: measured wired client link, no explicit fec_percentage, ordinary frames below the configured share, recovery frames keep it"
+        );
+    }
     if choice != butterpollo_media_policy::extensions::FecChoice::Host {
         tracing::info!(
             client = %s.launch.client.name,
@@ -607,8 +657,21 @@ fn configure_video_fec(s: &Session, c: &Config) -> Result<()> {
     Ok(())
 }
 /// Packet-level congestion control from the client's arrival feedback: `(enabled, shadow)`.
-/// `congestion_control` turns it on; `BUTTERPOLLO_CONGESTION_SHADOW=1` runs it measure-only
-/// for the A/B (`rust/release/congestion_ab.py`): it logs what it would do, applies nothing.
+/// `enabled` offers 0x5547 and arms the controller, which applies nothing until
+/// a valid report actually arrives (the send ledger stays off until then, and
+/// stock Moonlight, which never sends 0x5547, is unaffected):
+///
+/// - Adaptive bitrate `delay` (explicit): on.
+/// - Adaptive bitrate unset at every layer (the default `on`): NOT armed.
+///   Congestion control stays off by default until the A/B recorded in
+///   `docs/status.md` runs on the Retroid and the 780M laptop over Wi-Fi; an
+///   earlier default-arming was reverted on that decision rule.
+/// - Adaptive bitrate explicitly `on`: left exactly as chosen (link-rate
+///   adaptation only, no 0x5547 offer).
+/// - Adaptive bitrate `off`: never offered, never armed.
+///
+/// `BUTTERPOLLO_CONGESTION_SHADOW=1` runs it measure-only for the A/B
+/// (`rust/release/congestion_ab.py`): it logs what it would do, applies nothing.
 pub(crate) fn congestion_mode(c: &Config) -> (bool, bool) {
     let shadow = std::env::var("BUTTERPOLLO_CONGESTION_SHADOW").is_ok_and(|v| v == "1");
     (c.congestion_control() || shadow, shadow)
@@ -1068,6 +1131,57 @@ mod roam_pacing_tests {
         restart_on_new_path(&s, &config);
         assert!(!s.automatic_pacing_enabled());
         assert!(s.keyframe_loss.lock().unwrap().enabled());
+    }
+
+    #[test]
+    fn restart_on_new_path_restores_the_configured_fec_share_after_roam() {
+        let f = Fixture::new();
+        let client = f.client(u32::MAX);
+        let wired_session = |link_mbps| {
+            Session::new(
+                f.launch(client.clone(), Role::Stream),
+                butterpollo_media_policy::rtsp::Negotiated {
+                    codec: 1,
+                    pyrowave_client_link_mbps: link_mbps,
+                    ..Default::default()
+                },
+            )
+        };
+
+        // A measured wired client with no explicit `fec_percentage` starts
+        // at the wired-LAN default: 10 % ordinary frames, 20 % recovery
+        // floor (the configured default share).
+        let config = Config::default();
+        let s = wired_session(1000);
+        configure_video_fec(&s, &config).unwrap();
+        assert_eq!(s.client_link_mbps(), 1000);
+        assert_eq!(s.fec_percent(), 10);
+        assert_eq!(s.fec_ceiling(), 20);
+        assert_eq!(s.frame_fec_percent(false), 10);
+        assert_eq!(s.frame_fec_percent(true), 20);
+
+        // Roaming invalidates the hint (`client_link_mbps` is 0 after a
+        // roam): the lowered share must lapse back to the configured one on
+        // the new path, not ride along until the next stream.
+        s.roamed("203.0.113.10".parse().unwrap(), Instant::now());
+        assert_eq!(s.client_link_mbps(), 0);
+        restart_on_new_path(&s, &config);
+        assert_eq!(s.fec_percent(), 20);
+        assert_eq!(s.frame_fec_percent(false), 20);
+        assert_eq!(s.frame_fec_percent(true), 20);
+
+        // An explicit `fec_percentage` is a user setting, not the wired
+        // default: it stands before and after the roam.
+        let mut explicit = Config::default();
+        explicit.values.insert("fec_percentage".into(), "30".into());
+        let s = wired_session(1000);
+        configure_video_fec(&s, &explicit).unwrap();
+        assert_eq!(s.fec_percent(), 30);
+        assert_eq!(s.fec_ceiling(), 30);
+        s.roamed("203.0.113.10".parse().unwrap(), Instant::now());
+        restart_on_new_path(&s, &explicit);
+        assert_eq!(s.fec_percent(), 30);
+        assert_eq!(s.frame_fec_percent(false), 30);
     }
 
     #[test]

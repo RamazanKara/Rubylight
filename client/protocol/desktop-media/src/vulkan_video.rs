@@ -73,8 +73,8 @@ pub use device::{
 };
 pub use planes::Planes;
 pub use sample_state::{
-    describe_route, mapped_held, route, sample_switched_on, Eligibility, Route, SampleGpu, Sampled,
-    MAPPED_HELD, SAMPLED_HELD, SAMPLE_ENVIRONMENT,
+    describe_route, mapped_held, route, sample_switched_on, sampled_pass_actions, Eligibility,
+    Route, SampleGpu, Sampled, MAPPED_HELD, SAMPLED_HELD, SAMPLE_ENVIRONMENT,
 };
 pub use vaapi_cuda::{cuda_plan, same_gpu, CudaMap, VaapiMap};
 // Linux: `stream::vulkan_tests_unix` reads this test counter.
@@ -103,7 +103,9 @@ use sample_state::{HeldFrame, COPY_WAIT, SLOTS};
 #[cfg(any(target_os = "linux", test))]
 use sample_state::{acquire, can_reuse_cached_import, should_evict_pool, swap_same_frame};
 #[cfg(test)]
-use sample_state::{after_copy, release, Held};
+use sample_state::{
+    after_copy, plane_view_aspects, release, vk_video_family_sampleable, vk_video_sources, Held,
+};
 #[cfg(target_os = "linux")]
 use vaapi_cuda::DRM_FORMAT_MOD_INVALID;
 #[cfg(any(target_os = "linux", test))]

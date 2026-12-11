@@ -39,6 +39,53 @@ impl FrameSource<'_> {
     }
 }
 
+/// An NT shared handle returned by `CreateSharedHandle`, closed once here (the opened
+/// `ID3D11Texture2D` holds its own reference to the resource after the open).
+#[cfg(windows)]
+struct OwnedSharedHandle(windows::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for OwnedSharedHandle {
+    fn drop(&mut self) {
+        // SAFETY: Owned handle created by `CreateSharedHandle` and closed once here.
+        if !self.0.is_invalid() {
+            let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
+        }
+    }
+}
+
+/// `DXGI_FORMAT_NV12`'s value (the only format the D3D12VA rung opens), compared as a
+/// number so the shape gate below stays pure.
+#[cfg(windows)]
+const D3D12_NV12_FORMAT: u32 = 103;
+
+/// The pure gate for presenting a native D3D12VA picture: 8-bit NV12 only, a positive
+/// display size inside the coded extent, and a leased/opened texture of exactly the coded
+/// size in NV12. Anything else fails visibly in `upload_d3d12`, never by a fallback copy.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn d3d12_texture_shape_ok(
+    coded_width: i32,
+    coded_height: i32,
+    display_width: i32,
+    display_height: i32,
+    ten_bit: bool,
+    format: u32,
+    width: u32,
+    height: u32,
+) -> bool {
+    !ten_bit
+        && format == D3D12_NV12_FORMAT
+        && coded_width > 0
+        && coded_height > 0
+        && display_width > 0
+        && display_height > 0
+        && display_width <= coded_width
+        && display_height <= coded_height
+        && width == coded_width as u32
+        && height == coded_height as u32
+}
+
 impl VideoTexture {
     pub(super) fn ensure(
         &mut self,
@@ -78,8 +125,10 @@ impl VideoTexture {
         // Each VideoToolbox picture has its own backing. A later CPU upload must also
         // replace an imported/pooled texture before writing to it.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        let reusable =
-            pixel_buffer.is_null() && self.held.is_none() && self.held_vt.is_none() && self.importer.is_none();
+        let reusable = pixel_buffer.is_null()
+            && self.held.is_none()
+            && self.held_vt.is_none()
+            && self.importer.is_none();
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let reusable = pixel_buffer.is_null();
         if reusable
@@ -193,6 +242,7 @@ impl VideoTexture {
         space: SDL_Colorspace,
         white_level: f32,
         pixel_buffer: *mut c_void,
+        dynamic_peak_nits: Option<f32>,
     ) -> bool {
         // SAFETY: Caller passes a live `CVPixelBufferRef` on a live Metal renderer.
         let Some(surface_id) = (unsafe { macos_cache::surface_id(pixel_buffer) }) else {
@@ -213,6 +263,18 @@ impl VideoTexture {
             white_level,
             metadata,
         );
+        // A direct-VT picture's own HDR10+/Dolby Vision peak stands in for the static
+        // metadata's headroom only when the stream carries none: static wins, and the
+        // caller quantizes the peak so this key (and the texture) does not churn per frame.
+        // The cache key already includes `format`, so a 4:4:4 surface never reuses a
+        // 4:2:0 texture cached under the same IOSurface.
+        let headroom = hdr.headroom.or_else(|| {
+            dynamic_peak_nits
+                .filter(|peak| {
+                    self.hdr_frame && white_level > 0.0 && peak.is_finite() && *peak > 0.0
+                })
+                .map(|peak| peak / (80.0 * white_level))
+        });
         let key = macos_cache::CacheKey {
             renderer: renderer as usize,
             decoder_generation: super::super::pipeline::decoder_generation(),
@@ -222,7 +284,7 @@ impl VideoTexture {
             space: space.0,
             white_level_bits: white_level.to_bits(),
             white_point_bits: hdr.white_point.map(f32::to_bits),
-            headroom_bits: hdr.headroom.map(f32::to_bits),
+            headroom_bits: headroom.map(f32::to_bits),
         };
         let cache_valid = self
             .importer
@@ -277,7 +339,7 @@ impl VideoTexture {
                     white_point,
                 );
             }
-            if let Some(headroom) = hdr.headroom {
+            if let Some(headroom) = headroom {
                 SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_HDR_HEADROOM_FLOAT, headroom);
             }
             SDL_SetPointerProperty(
@@ -339,6 +401,30 @@ impl VideoTexture {
             media::Picture::VtPixelBuffer { buffer, meta } => {
                 this.upload_vt(renderer, buffer.clone_ref(), *meta)
             }
+            media::Picture::VkVideo { lease, meta } => this.upload_vk(renderer, lease, *meta),
+            #[cfg(windows)]
+            media::Picture::D3d12Video { lease, meta } => this.upload_d3d12(renderer, lease, *meta),
+            #[cfg(target_os = "linux")]
+            media::Picture::V4l2Video { lease, meta } => match lease.clone_ref() {
+                // Retain a dup lease in `held_v4l2` (mirroring `upload_v4l2_take`) so
+                // dropping the borrowed `Decoded` picture cannot requeue the capture
+                // buffer under the texture just bound from it; the buffer requeues only
+                // once BOTH leases drop (see `lease_count_after_drop`).
+                Some(retained) => {
+                    let shown = this.upload_v4l2(renderer, lease, *meta);
+                    if shown {
+                        this.held_v4l2 = Some(retained);
+                    }
+                    shown
+                }
+                None => {
+                    let detail = "retaining a native V4L2 picture failed (dup of an \
+                         exported DMA-BUF fd); falling back to FFmpeg"
+                        .to_owned();
+                    this.fail(detail.clone(), detail);
+                    false
+                }
+            },
             media::Picture::Frame(frame) => {
                 this.upload_frame(renderer, setup, FrameSource::Ref(frame))
             }
@@ -361,6 +447,14 @@ impl VideoTexture {
                 .picture
                 .take_vt()
                 .is_some_and(|(buffer, meta)| this.upload_vt(renderer, buffer, meta)),
+            media::Picture::VkVideo { lease, meta } => this.upload_vk(renderer, lease, *meta),
+            #[cfg(windows)]
+            media::Picture::D3d12Video { lease, meta } => this.upload_d3d12(renderer, lease, *meta),
+            #[cfg(target_os = "linux")]
+            media::Picture::V4l2Video { .. } => decoded
+                .picture
+                .take_v4l2()
+                .is_some_and(|(lease, meta)| this.upload_v4l2_take(renderer, lease, meta)),
             media::Picture::Frame(_) => {
                 this.upload_frame(renderer, setup, FrameSource::Owned(&mut decoded.picture))
             }
@@ -427,10 +521,19 @@ impl VideoTexture {
             return false;
         }
         let hdr = shows_hdr(self.hdr_mode, self.hdr_stream, info.color_trc);
-        self.hdr_frame =
-            hdr_pq_frame(hdr, &info);
+        self.hdr_frame = hdr_pq_frame(hdr, &info);
         self.hlg_frame = hdr && info.color_trc == TRC_HLG;
         self.centred_chroma = info.centred_chroma;
+        // The picture's dynamic HDR peaks, as the FFmpeg D3D11 branch reads them from side
+        // data beside its hdr_pq_frame: Dolby Vision first (a profile-5 IPT picture's DV
+        // peak is dropped, its pictures drawing as HDR10), then HDR10+. Quantized to
+        // 100-nit steps: the peak feeds the texture cache key, which must not churn as
+        // per-frame metadata breathes.
+        let dynamic_peak = match meta.dolby_vision {
+            Some(dv) if !dv.ipt => dv.peak.or(meta.hdr10_plus_peak),
+            _ => meta.hdr10_plus_peak,
+        }
+        .map(|peak| (peak / 100.0).round() * 100.0);
         let white_level = if hdr {
             // SAFETY: The live renderer belongs to the presenting thread.
             unsafe { hdr_white_level(renderer) }
@@ -438,22 +541,570 @@ impl VideoTexture {
             1.0
         };
         let space = colorspace_for(&info, hdr);
-        let format = if info.ten_bit == 0 {
-            SDL_PIXELFORMAT_NV12
-        } else {
-            SDL_PIXELFORMAT_P010
+        // The buffer's own stored format decides (native 4:4:4 included); only a legacy
+        // meta without one falls back to inferring NV12/P010 from the bit depth.
+        let format = match super::super::macos_vt::VtPixelFormat::from_fourcc(meta.pixel_format) {
+            Some(super::super::macos_vt::VtPixelFormat::Nv12Video)
+            | Some(super::super::macos_vt::VtPixelFormat::Nv12Full) => SDL_PIXELFORMAT_NV12,
+            Some(super::super::macos_vt::VtPixelFormat::P010Video)
+            | Some(super::super::macos_vt::VtPixelFormat::P010Full) => SDL_PIXELFORMAT_P010,
+            Some(super::super::macos_vt::VtPixelFormat::Yuv444_8Video) => {
+                SDL_PixelFormat(SDL_DEFINE_PIXELFOURCC(b'4', b'4', b'4', b'v') as std::ffi::c_int)
+            }
+            Some(super::super::macos_vt::VtPixelFormat::Yuv444_8Full) => {
+                SDL_PixelFormat(SDL_DEFINE_PIXELFOURCC(b'4', b'4', b'4', b'f') as std::ffi::c_int)
+            }
+            Some(super::super::macos_vt::VtPixelFormat::Yuv444_10Video) => {
+                SDL_PixelFormat(SDL_DEFINE_PIXELFOURCC(b'x', b'4', b'4', b'4') as std::ffi::c_int)
+            }
+            Some(super::super::macos_vt::VtPixelFormat::Yuv444_10Full) => {
+                SDL_PixelFormat(SDL_DEFINE_PIXELFOURCC(b'x', b'f', b'4', b'4') as std::ffi::c_int)
+            }
+            None if info.ten_bit == 0 => SDL_PIXELFORMAT_NV12,
+            None => SDL_PIXELFORMAT_P010,
         };
         // Keep the previous `held_vt` alive until `ensure_videotoolbox` succeeds (or calls
         // `self.destroy()`, which destroys `self.texture` before releasing `self.held_vt`).
         // SAFETY: `ptr` is a live retained `CVPixelBufferRef` on a live Metal renderer.
         if unsafe {
-            self.ensure_videotoolbox(renderer, format, info.width, info.height, space, white_level, ptr)
+            self.ensure_videotoolbox(
+                renderer,
+                format,
+                info.width,
+                info.height,
+                space,
+                white_level,
+                ptr,
+                dynamic_peak,
+            )
         } {
             self.held = None;
             self.held_vt = Some((buffer, meta));
             return true;
         }
         false
+    }
+
+    /// Shows a native Vulkan Video picture: on Linux the presenter samples the session's
+    /// leased output image in place on the renderer's Vulkan device (the session decodes
+    /// on that same device, `Session::open_on_device`) and the plane shader draws it,
+    /// like a Vulkan-video picture (`upload_vulkan`). A picture whose device, shape or
+    /// sampling the presenter cannot take fails loudly here, which the decoder takes as
+    /// `present_refused` and falls back from stickily — copying pixels out would silently
+    /// substitute a readback for the zero-copy path. The rung also refuses at setup
+    /// (`vk_direct::presenter_wired`) on platforms without this presenter path, so no
+    /// GPU decode runs where nothing could show its pictures.
+    fn upload_vk(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        lease: &std::sync::Arc<crate::native_decode::vk_decode::OutputLease>,
+        meta: media::VkMeta,
+    ) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.upload_vk_linux(renderer, lease, meta)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (renderer, lease);
+            let detail = format!(
+                "native vulkan video present not wired on this platform: the {}x{} picture ({}-bit, session generation {}) cannot be sampled by this presenter; falling back to FFmpeg",
+                meta.width,
+                meta.height,
+                if meta.ten_bit { 10 } else { 8 },
+                lease.generation(),
+            );
+            self.fail(detail.clone(), detail);
+            false
+        }
+    }
+
+    /// The Linux native Vulkan picture: sampled in place by the presenter's planes
+    /// (`Planes::sample_vk_image`, which refuses a picture on another device or of
+    /// another shape) and drawn by the plane pass over the RGBA64F texture, with the
+    /// colour constants the picture's metadata gives (8/10-bit 4:2:0 — the ten-bit
+    /// flag bit 4 as for FFmpeg Vulkan-video pictures, no packed-chroma flag; the
+    /// vulkan flag 256 as for Vulkan-video pictures).
+    #[cfg(target_os = "linux")]
+    fn upload_vk_linux(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        lease: &std::sync::Arc<crate::native_decode::vk_decode::OutputLease>,
+        meta: media::VkMeta,
+    ) -> bool {
+        let coded = u32::try_from(meta.coded_width)
+            .ok()
+            .filter(|width| *width > 0)
+            .zip(
+                u32::try_from(meta.coded_height)
+                    .ok()
+                    .filter(|height| *height > 0),
+            );
+        let Some((coded_width, coded_height)) = coded else {
+            let detail = format!(
+                "native Vulkan picture has no usable coded size ({}x{})",
+                meta.coded_width, meta.coded_height
+            );
+            self.fail(detail.clone(), detail);
+            return false;
+        };
+        let hdr = shows_hdr(self.hdr_mode, self.hdr_stream, 0);
+        if hdr && !crate::sdl::hdr_available(renderer) {
+            self.destroy();
+            self.fail(
+                format!(
+                    "an HDR {coded_width}x{coded_height} native Vulkan picture needs HDR output, which the renderer {} does not offer",
+                    crate::sdl::renderer_name(renderer)
+                ),
+                "the display has no HDR output".into(),
+            );
+            return false;
+        }
+        // SAFETY: The live renderer belongs to the presenting thread.
+        let white_level = if hdr {
+            unsafe { hdr_white_level(renderer) }
+        } else {
+            1.0
+        };
+        let matrix = match meta.color_space {
+            5 | 6 => 0,
+            9 | 10 => 2,
+            _ => 1,
+        };
+        let flags = u32::from(meta.color_range == 2)
+            | (u32::from(hdr) << 1)
+            | (matrix << 2)
+            | (u32::from(meta.ten_bit) << 4)
+            | 256;
+        let parameters = [
+            coded_width,
+            coded_height,
+            coded_width,
+            coded_height,
+            0,
+            3,
+            flags,
+            white_level.to_bits(),
+        ];
+        if self
+            .pyrowave_format
+            .is_some_and(|previous| previous != parameters)
+        {
+            self.destroy();
+        }
+        if !self.ensure_with(
+            renderer,
+            SDL_PIXELFORMAT_RGBA64_FLOAT,
+            coded_width as i32,
+            coded_height as i32,
+            SDL_COLORSPACE_SRGB_LINEAR,
+            white_level,
+            None,
+            std::ptr::null_mut(),
+        ) {
+            return false;
+        }
+        if planes_mode_mismatch(self.planes_mode, PlanesMode::Vulkan) {
+            self.planes = None;
+            self.planes_mode = None;
+            self.planes_invalidated = true;
+        }
+        if self.vulkan.is_none() {
+            let device =
+                crate::sdl::renderer_pointer(renderer, SDL_PROP_RENDERER_GPU_DEVICE_POINTER);
+            // SAFETY: The renderer's live GPU device, which outlives the texture.
+            match unsafe {
+                crate::vulkan_video::Planes::new(
+                    device.cast(),
+                    coded_width,
+                    coded_height,
+                    meta.ten_bit,
+                    false,
+                )
+            } {
+                Ok(planes) => self.vulkan = Some(planes),
+                Err(error) => {
+                    self.fail(
+                        format!("the planes of a native Vulkan picture cannot be made: {error}"),
+                        error,
+                    );
+                    return false;
+                }
+            }
+        }
+        if self.planes.is_none() {
+            let textures = self
+                .vulkan
+                .as_ref()
+                .map_or([std::ptr::null_mut(); 2], |planes| planes.textures());
+            // SAFETY: The live renderer of the presenting thread; the textures live in `vulkan`,
+            // which is dropped after the pass.
+            match unsafe { super::super::planes_gpu::PlanesPass::for_vulkan(renderer, textures) } {
+                Ok(pass) => {
+                    self.planes = Some(pass);
+                    self.planes_mode = Some(PlanesMode::Vulkan);
+                    self.pyrowave_format = Some(parameters);
+                }
+                Err(error) => {
+                    self.fail(
+                        format!("the plane shader pass cannot be made: {error}"),
+                        format!("the plane shader pass cannot be made: {error}"),
+                    );
+                    return false;
+                }
+            }
+        }
+        let texture = self.planes_target();
+        let (Some(planes), Some(pass)) = (self.vulkan.as_mut(), self.planes.as_mut()) else {
+            return false;
+        };
+        let had_sampled = pass.is_sampling();
+        // SAFETY: The lease is a live picture of a session on this renderer's device
+        // (the rung opens it there); `sample_vk_image` itself refuses any picture whose
+        // device or shape is not this planes'.
+        let sampled = unsafe { planes.sample_vk_image(renderer, lease, coded_width, coded_height) };
+        let sampled_hit = sampled.is_ok();
+        // A new decode session's picture evicted the dead session's wrapped textures inside
+        // `sample_vk_image` (which waited for the GPU idle before returning, so clearing the
+        // pass's states here, before the draw of the new textures, is safe — the cached
+        // states are keyed by the destroyed textures' pointers, which SDL may have recycled).
+        // The flag is taken on every path out of `sample_vk_image`, success or error, so it
+        // is never left set after this draw; mirror the VA-API route in `planes.rs`.
+        let evicted = planes.take_wrapped_evicted();
+        let (clear_states, invalidate) =
+            crate::vulkan_video::sampled_pass_actions(evicted, had_sampled, sampled_hit);
+        if clear_states {
+            // SAFETY: Eviction inside `sample_vk_image` already waited for the GPU to go
+            // idle (or failed visibly); the states were made on this renderer.
+            unsafe { pass.clear_sampled_states() };
+        }
+        let drawn = sampled.and_then(|textures| unsafe {
+            pass.draw_sampled_textures(renderer, texture, textures, &parameters)
+        });
+        match drawn {
+            Ok(()) => {
+                self.planes_drawn(texture, parameters);
+                true
+            }
+            Err(error) => {
+                if invalidate {
+                    self.planes_invalidated = true;
+                    pass.use_copy();
+                }
+                self.fail(
+                    format!("drawing a native Vulkan picture failed: {error}"),
+                    error,
+                );
+                false
+            }
+        }
+    }
+
+    /// Shows a native D3D12VA picture: waits the lease's decode fence (bounded), opens the
+    /// leased resource's shared handle as an `ID3D11Texture2D` on the presenter device
+    /// (the same adapter the session decoded on) and copies slice 0 into the video
+    /// texture — exactly the copy the shared D3D11VA branch makes (`copy_to_d3d11` from
+    /// `SharedFrame::copy_to_renderer_texture`), so everything after the copy is the same
+    /// downstream: `d3d11_picture` with `copied` set feeds `picture()` (direct pass over
+    /// the copied texture, or SDL drawing it), `sdl_texture`/`copy_held` (no-ops once
+    /// copied) and the texture-based enhancement source. The held zero-copy branch is the
+    /// part that cannot be shared here: it requires a `media::Frame` in `held`
+    /// (`d3d11_surface`/`wait_d3d11_ready`/`with_decoder_lock`, all `SharedFrame`-shaped),
+    /// so a D3D12VA picture always takes the copy downstream instead. Any failure — fence
+    /// timeout, a refused shared open, a shape mismatch — fails visibly here, which the
+    /// decoder takes as `present_refused` and falls back from stickily; pixels are never
+    /// read back through the CPU as a substitute.
+    // `pub(crate)` (not `pub(super)`, which stops at `present`): the pipeline rung
+    // tests pin this entry by name through `VideoTexture` so deleting it fails to
+    // compile there. The `upload` module itself stays private to `present`.
+    #[cfg(windows)]
+    pub(crate) fn upload_d3d12(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        lease: &crate::native_decode::d3d12_decode::OutputLease,
+        meta: media::D3d12Meta,
+    ) -> bool {
+        self.d3d11_picture = false;
+        self.held = None;
+        self.converted_current = false;
+        if !d3d12_texture_shape_ok(
+            meta.coded_width,
+            meta.coded_height,
+            meta.width,
+            meta.height,
+            meta.ten_bit,
+            lease.format().0 as u32,
+            lease.width(),
+            lease.height(),
+        ) {
+            let detail = format!(
+                "native D3D12VA picture's lease does not match its metadata ({}x{} display, {}x{} coded, {}-bit, {}; lease {}x{} format {}): refusing to present it",
+                meta.width,
+                meta.height,
+                meta.coded_width,
+                meta.coded_height,
+                if meta.ten_bit { 10 } else { 8 },
+                meta.format_name,
+                lease.width(),
+                lease.height(),
+                lease.format().0,
+            );
+            self.fail(detail.clone(), detail);
+            return false;
+        }
+        let info = media::FrameInfo {
+            width: meta.coded_width,
+            height: meta.coded_height,
+            kind: media::FRAME_D3D11,
+            ten_bit: i32::from(meta.ten_bit),
+            pts: meta.pts,
+            data: [std::ptr::null_mut(); 3],
+            linesize: [0; 3],
+            color_space: meta.color_space,
+            color_range: meta.color_range,
+            color_trc: meta.color_trc,
+            centred_chroma: meta.centred_chroma,
+        };
+        let hdr = shows_hdr(self.hdr_mode, self.hdr_stream, info.color_trc);
+        // SAFETY: The live renderer belongs to the presenting thread.
+        let white_level = if hdr {
+            unsafe { hdr_white_level(renderer) }
+        } else {
+            1.0
+        };
+        let space = colorspace_for(&info, hdr);
+        self.hdr_frame = hdr_pq_frame(hdr, &info);
+        self.hlg_frame = hdr && info.color_trc == TRC_HLG;
+        self.centred_chroma = info.centred_chroma;
+        if !self.ensure(
+            renderer,
+            SDL_PIXELFORMAT_NV12,
+            meta.coded_width,
+            meta.coded_height,
+            space,
+            white_level,
+        ) {
+            return false;
+        }
+        self.d3d11_picture = true;
+        self.copied = false;
+        self.hdr10_plus = meta.hdr10_plus_peak;
+        self.dolby_vision = match meta.dolby_vision.map(|raw| {
+            media::DolbyVision::of(
+                raw.vdr_rpu_profile,
+                u8::from(raw.bl_video_full_range_flag),
+                raw.l1_max_pq,
+                raw.source_max_pq,
+            )
+        }) {
+            Some(rpu) if rpu.ipt => {
+                if !self.dolby_vision_ipt_said {
+                    eprintln!(
+                        "nightjar: the stream's Dolby Vision is profile 5 (IPT), which has no HDR10 base layer; its pictures are drawn as HDR10"
+                    );
+                    self.dolby_vision_ipt_said = true;
+                }
+                None
+            }
+            rpu => rpu.and_then(|rpu| rpu.peak),
+        };
+        if self.d3d11.is_null() {
+            self.fail(
+                format!(
+                    "the {} video texture has no Direct3D 11 texture to copy the native D3D12VA decoder's pictures into (renderer {})",
+                    pixel_format_name(SDL_PIXELFORMAT_NV12),
+                    crate::sdl::renderer_name(renderer),
+                ),
+                "the video texture is not a Direct3D 11 texture".into(),
+            );
+            return false;
+        }
+        // The decode fence, bounded at the session's wait (5 s), before the shared handle
+        // is opened on the presenter device: a timeout refuses visibly, never by copying
+        // a texture the decoder may still be writing.
+        if let Err(error) = lease.wait() {
+            let detail = format!(
+                "waiting for the native D3D12VA decode of the {}x{} picture ran out (fence {}): {error}",
+                meta.coded_width,
+                meta.coded_height,
+                lease.fence_value(),
+            );
+            self.fail(detail.clone(), detail);
+            return false;
+        }
+        match copy_d3d12_lease(renderer, lease, &meta, self.d3d11) {
+            Ok(()) => {
+                self.copied = true;
+                true
+            }
+            Err(detail) => {
+                self.fail(detail.clone(), detail);
+                false
+            }
+        }
+    }
+
+    /// Shows a native V4L2 picture: imports the lease's exported DMA-BUFs into the
+    /// NV12 texture through the same EGL importer a VA-API picture's use
+    /// (`import_descriptor` on the lease's descriptor — the adaptation point, since
+    /// `Importer::import` is keyed on a VA-API `Export`). No sync is waited on: a
+    /// VA-API picture syncs its surface (`vaSyncSurface` in `dmabuf::export`) because
+    /// its decode finishes asynchronously on the GPU, while a V4L2 capture buffer is
+    /// only dequeued after the driver signalled it finished (the session's poll +
+    /// `DQBUF`) — that completion is the sync, and the EXPBUF fds carry whatever
+    /// reservation the exporting driver attached. Any failure — a 10-bit (P010)
+    /// picture the NV12-only importer refuses, a lease/metadata shape mismatch, an
+    /// import error — fails visibly here, which the decoder takes as
+    /// `present_refused` and falls back from stickily; pixels are never mapped
+    /// through the CPU as a substitute.
+    // `pub(crate)` (not `pub(super)`, which stops at `present`): the pipeline rung
+    // tests pin this entry by name through `VideoTexture` so deleting it fails to
+    // compile there. The `upload` module itself stays private to `present`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn upload_v4l2(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        lease: &crate::native_decode::V4l2OutputLease,
+        meta: media::V4l2Meta,
+    ) -> bool {
+        macro_rules! fail {
+            ($detail:expr) => {{
+                let detail = $detail;
+                self.fail(detail.clone(), detail);
+                return false;
+            }};
+        }
+        if meta.ten_bit || lease.capture_fourcc() == crate::native_decode::v4l2_decode::PIX_FMT_P010
+        {
+            fail!(format!(
+                "a 10-bit native V4L2 picture ({}x{}) cannot be imported: the DMA-BUF importer takes NV12 (R8/GR88) layers only; falling back to FFmpeg",
+                meta.coded_width, meta.coded_height
+            ));
+        }
+        let (lease_w, lease_h) = lease.coded_size();
+        if (lease_w, lease_h)
+            != (
+                meta.coded_width.max(0) as u32,
+                meta.coded_height.max(0) as u32,
+            )
+            || meta.coded_width <= 0
+            || meta.coded_height <= 0
+        {
+            fail!(format!(
+                "native V4L2 picture's lease does not match its metadata ({}x{} coded, {}x{} display, lease {lease_w}x{lease_h}): refusing to present it",
+                meta.coded_width, meta.coded_height, meta.width, meta.height
+            ));
+        }
+        let Some(descriptor) = lease.descriptor() else {
+            fail!(format!(
+                "native V4L2 picture ({lease_w}x{lease_h}) has no importable DMA-BUF descriptor ({} capture plane(s)); falling back to FFmpeg",
+                lease.planes().len()
+            ));
+        };
+        let info = media::FrameInfo {
+            width: meta.coded_width,
+            height: meta.coded_height,
+            kind: media::FRAME_DMABUF,
+            ten_bit: 0,
+            pts: meta.pts,
+            data: [std::ptr::null_mut(); 3],
+            linesize: [0; 3],
+            color_space: meta.color_space,
+            color_range: meta.color_range,
+            color_trc: meta.color_trc,
+            centred_chroma: meta.centred_chroma,
+        };
+        let hdr = shows_hdr(self.hdr_mode, self.hdr_stream, info.color_trc);
+        if hdr && info.color_trc == TRC_HLG {
+            // An HLG picture draws through the plane shader from memory-mapped planes
+            // (`upload_hlg`); an imported NV12 texture cannot take that path.
+            fail!("an HLG native V4L2 picture cannot be drawn through the DMA-BUF import; falling back to FFmpeg".to_owned());
+        }
+        // SAFETY: The live renderer belongs to the presenting thread.
+        let white_level = if hdr {
+            unsafe { hdr_white_level(renderer) }
+        } else {
+            1.0
+        };
+        let space = colorspace_for(&info, hdr);
+        self.hdr_frame = hdr_pq_frame(hdr, &info);
+        self.hlg_frame = false;
+        self.centred_chroma = info.centred_chroma;
+        // The dynamic HDR peaks ride in `meta` (as the other native rungs' do); the
+        // peak fields this texture carries are Windows/D3D11-shaped, and the VA-API
+        // DMA-BUF import above sets none either.
+        if !self.imported && !self.texture.is_null() {
+            self.destroy();
+        }
+        // The hint is read when SDL makes the texture: only textures for imports get it.
+        let hint = c"SDL_RENDER_OPENGL_NV12_RG_SHADER";
+        crate::sdl::set_hint(hint.as_ptr(), c"1");
+        let made = self.ensure(
+            renderer,
+            SDL_PIXELFORMAT_NV12,
+            meta.coded_width,
+            meta.coded_height,
+            space,
+            white_level,
+        );
+        // SAFETY: a hint name.
+        unsafe { SDL_ResetHint(hint.as_ptr()) };
+        if !made {
+            let detail = self
+                .failure
+                .take()
+                .unwrap_or_else(|| "SDL made no NV12 texture".into());
+            self.fail(detail.clone(), detail);
+            return false;
+        }
+        self.imported = true;
+        if self.importer.is_none() {
+            match crate::dmabuf::Importer::new() {
+                Ok(importer) => self.importer = Some(importer),
+                Err(error) => {
+                    fail!(format!(
+                        "importing a native V4L2 picture failed (no DMA-BUF importer: {error}); falling back to FFmpeg"
+                    ));
+                }
+            }
+        }
+        let importer = self.importer.as_mut().expect("made above");
+        // SAFETY: on the renderer's thread, with its live texture; the descriptor's
+        // fds are the lease's dup'd EXPBUF fds, open for the call.
+        let result = unsafe {
+            importer.import_descriptor(
+                renderer,
+                self.texture,
+                &descriptor,
+                meta.coded_width as u32,
+                meta.coded_height as u32,
+            )
+        };
+        match result {
+            Ok(()) => true,
+            Err(error) => {
+                fail!(format!(
+                    "importing a native V4L2 picture as DMA-BUF failed ({error}); falling back to FFmpeg"
+                ));
+            }
+        }
+    }
+
+    /// `upload_v4l2` for the taken picture: on success the texture keeps the lease
+    /// (`held_v4l2`, replacing the previous picture's only once this one is bound),
+    /// so the capture buffer cannot be requeued under the picture being sampled.
+    #[cfg(target_os = "linux")]
+    fn upload_v4l2_take(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        lease: crate::native_decode::V4l2OutputLease,
+        meta: media::V4l2Meta,
+    ) -> bool {
+        let shown = self.upload_v4l2(renderer, &lease, meta);
+        if shown {
+            self.held_v4l2 = Some(lease);
+        }
+        shown
     }
 
     fn upload_frame(
@@ -678,8 +1329,7 @@ impl VideoTexture {
             }
             return success;
         }
-        self.hdr_frame =
-            hdr_pq_frame(hdr, &info);
+        self.hdr_frame = hdr_pq_frame(hdr, &info);
         self.hlg_frame = hdr && info.color_trc == TRC_HLG;
         self.centred_chroma = source.frame().centred_chroma();
         if let Some(layout) = media::PlanarLayout::of(&info) {
@@ -786,6 +1436,7 @@ impl VideoTexture {
                                 space,
                                 white_level,
                                 buffer,
+                                None,
                             )
                             && let Some(held) = source.take_or_ref()
                         {
@@ -1043,4 +1694,262 @@ impl VideoTexture {
 
     #[cfg(not(windows))]
     pub fn copy_held(&mut self) {}
+}
+
+/// Whether `copy_d3d12_lease` must mark the lease copy-signalled: exactly once the
+/// copy is queued (`copy_queued`), whatever the `Signal` that follows it did
+/// (`signal_queued`). Before the copy is queued a failure leaves nothing reading
+/// the transient, so reuse needs no wait; after it, marking is what makes the
+/// session wait (bounded) on the presenter fence instead of overwriting the
+/// transient under the queued copy. Pure, so the ordering invariant is testable
+/// without D3D12 execution.
+#[cfg(windows)]
+fn d3d12_presenter_must_mark(copy_queued: bool, signal_queued: bool) -> bool {
+    let _ = signal_queued;
+    copy_queued
+}
+
+/// Opens `lease`'s shared resource as an `ID3D11Texture2D` on the presenter device and
+/// copies slice 0 into the video texture at `target_raw`, the same copy
+/// `SharedFrame::copy_to_renderer_texture` makes for a bridged D3D11VA picture (region
+/// clamped to whole texels). The caller has already waited the lease's fence. Errors are
+/// the visible refusal `upload_d3d12` records; nothing here reads pixels back.
+///
+/// Fence handshake with the decoder session: the session fence and this lease's
+/// per-transient fence are opened here as `ID3D11Fence`s
+/// (`ID3D11Device5::OpenSharedFence` on their shared handles). The copy is queued
+/// behind a context wait on the decode fence (`ID3D11DeviceContext4::Wait`), and a
+/// signal on the per-transient fence (`Context4::Signal`, then `Flush`) is queued
+/// behind the copy — the decoder waits that signal before reusing the transient,
+/// so its D3D12 copy-in can never overwrite this texture while the D3D11 copy
+/// still reads it. The lease is only released (by the caller dropping the picture)
+/// after this returns, with the signal already queued.
+///
+/// Ordering invariant: every fallible setup step (casts, both fence exports and
+/// opens) runs before anything is queued, so a setup failure leaves nothing
+/// queued and the lease's reuse state unambiguous (no copy, no mark). Once the
+/// copy is queued the lease is always marked (`d3d12_presenter_must_mark`): if
+/// the `Signal` itself then fails, the session's bounded reuse wait on the
+/// presenter fence times out and its decode fails visibly instead of
+/// overwriting the transient under the queued copy.
+///
+/// The open is `ID3D11Device1::OpenSharedResource1` — the NT-handle open the windows
+/// crate (0.62) exposes for a `CreateSharedHandle` handle (the SDK's older
+/// `ID3D11Device::OpenSharedHandle` name has no counterpart there) — with
+/// `ID3D11Device::OpenSharedResource` as the fallback when the presenter device has no
+/// `ID3D11Device1`.
+#[cfg(windows)]
+fn copy_d3d12_lease(
+    renderer: *mut SDL_Renderer,
+    lease: &crate::native_decode::d3d12_decode::OutputLease,
+    meta: &media::D3d12Meta,
+    target_raw: *mut c_void,
+) -> Result<(), String> {
+    use windows::Win32::Graphics::Direct3D11::*;
+    use windows::core::Interface;
+
+    let raw_device = crate::render_device::live_renderer_pointer(
+        renderer,
+        SDL_PROP_RENDERER_D3D11_DEVICE_POINTER,
+    );
+    if raw_device.is_null() {
+        return Err(
+            "the renderer has no Direct3D 11 device to open the native D3D12VA picture on".into(),
+        );
+    }
+    // SAFETY: `raw_device` is the live renderer's device, read on the presenting thread.
+    let device = unsafe { ID3D11Device::from_raw_borrowed(&raw_device) }
+        .ok_or("the renderer has no Direct3D 11 device to open the native D3D12VA picture on")?;
+    let handle = OwnedSharedHandle(
+        lease
+            .shared_handle()
+            .map_err(|e| format!("exporting the native D3D12VA picture's shared handle: {e}"))?,
+    );
+    let opened: Result<ID3D11Texture2D, String> = match device.cast::<ID3D11Device1>() {
+        Ok(device1) => {
+            // SAFETY: `handle` is the NT handle just exported from the lease's resource.
+            unsafe { device1.OpenSharedResource1(handle.0) }.map_err(|e| {
+                format!("opening the native D3D12VA picture on the presenter device: {e}")
+            })
+        }
+        Err(_) => {
+            let mut opened: Option<ID3D11Texture2D> = None;
+            // SAFETY: `handle` as above; `opened` receives the texture or stays None.
+            match unsafe { device.OpenSharedResource(handle.0, &mut opened) } {
+                Ok(()) => opened.ok_or_else(|| {
+                    "opening the native D3D12VA picture returned no texture".to_owned()
+                }),
+                Err(e) => Err(format!(
+                    "opening the native D3D12VA picture on the presenter device: {e}"
+                )),
+            }
+        }
+    };
+    let opened = opened?;
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    // SAFETY: `opened` is a live texture on the presenter device.
+    unsafe { opened.GetDesc(&mut desc) };
+    if !d3d12_texture_shape_ok(
+        meta.coded_width,
+        meta.coded_height,
+        meta.width,
+        meta.height,
+        meta.ten_bit,
+        desc.Format.0 as u32,
+        desc.Width,
+        desc.Height,
+    ) {
+        return Err(format!(
+            "the opened native D3D12VA picture is {}x{} format {}, not the {}x{} NV12 its metadata describes",
+            desc.Width, desc.Height, desc.Format.0, meta.coded_width, meta.coded_height,
+        ));
+    }
+    // SAFETY: `target_raw` is the live video texture's `ID3D11Texture2D` (`self.d3d11`).
+    let Some(target) = (unsafe { ID3D11Texture2D::from_raw_borrowed(&target_raw) }) else {
+        return Err("the video texture has no Direct3D 11 texture to copy into".into());
+    };
+    // SAFETY: `device` is the live presenter device on the presenting thread.
+    let context = unsafe { device.GetImmediateContext() }
+        .map_err(|e| format!("the presenter device's immediate context: {e}"))?;
+    let region = D3D11_BOX {
+        left: 0,
+        top: 0,
+        front: 0,
+        right: (meta.coded_width as u32 & !1).min(desc.Width),
+        bottom: (meta.coded_height as u32 & !1).min(desc.Height),
+        back: 1,
+    };
+    // Shared-fence handshake (see the doc above), in two phases: first every
+    // fallible setup step — casts, both fence exports and opens — with nothing
+    // queued yet, so a failure here cannot leave a copy queued behind no signal.
+    let device5 = device.cast::<ID3D11Device5>().map_err(|e| {
+        format!(
+            "the presenter device has no ID3D11Device5 to open the native D3D12VA fences with: {e}"
+        )
+    })?;
+    let context4 = context.cast::<ID3D11DeviceContext4>().map_err(|e| {
+        format!(
+            "the presenter context has no ID3D11DeviceContext4 to order the native D3D12VA copy with: {e}"
+        )
+    })?;
+    let session_fence_handle = OwnedSharedHandle(
+        lease
+            .shared_fence_handle()
+            .map_err(|e| format!("exporting the native D3D12VA session fence: {e}"))?,
+    );
+    let mut session_fence11: Option<ID3D11Fence> = None;
+    // SAFETY: `session_fence_handle` is the NT handle just exported from the shared fence.
+    unsafe { device5.OpenSharedFence(session_fence_handle.0, &mut session_fence11) }.map_err(
+        |e| format!("opening the native D3D12VA session fence on the presenter device: {e}"),
+    )?;
+    let session_fence11 =
+        session_fence11.ok_or("opening the native D3D12VA session fence returned no fence")?;
+    let presenter_fence_handle = OwnedSharedHandle(
+        lease
+            .presenter_fence_shared_handle()
+            .map_err(|e| format!("exporting the native D3D12VA presenter fence: {e}"))?,
+    );
+    let mut presenter_fence11: Option<ID3D11Fence> = None;
+    // SAFETY: `presenter_fence_handle` is the NT handle just exported from the shared fence.
+    unsafe { device5.OpenSharedFence(presenter_fence_handle.0, &mut presenter_fence11) }.map_err(
+        |e| format!("opening the native D3D12VA presenter fence on the presenter device: {e}"),
+    )?;
+    let presenter_fence11 =
+        presenter_fence11.ok_or("opening the native D3D12VA presenter fence returned no fence")?;
+    // Second phase: queue Wait, copy, Signal. A failed Wait queued nothing (the
+    // copy is not queued yet); once the copy is queued the lease is marked below
+    // whatever the Signal does, so the session can never reuse the transient
+    // under the copy (see the doc above).
+    // SAFETY: both fences are live on the presenter device for this call.
+    unsafe { context4.Wait(&session_fence11, lease.fence_value()) }.map_err(|e| {
+        format!("waiting the native D3D12VA decode fence on the presenter context: {e}")
+    })?;
+    // SAFETY: Both textures live on the presenter device, the source is its slice 0, the
+    // region fits both (shape-checked above), and the caller waited the decode fence.
+    unsafe {
+        context.CopySubresourceRegion(target, 0, 0, 0, 0, &opened, 0, Some(&region));
+    }
+    // SAFETY: `presenter_fence11` is live on the presenter device; the signal queues
+    // on the immediate context behind the copy above.
+    let signalled = unsafe { context4.Signal(&presenter_fence11, lease.presenter_fence_value()) };
+    // SAFETY: `context` is the live presenter immediate context on this thread.
+    unsafe { context.Flush() };
+    if d3d12_presenter_must_mark(true, signalled.is_ok()) {
+        lease.mark_presenter_copy_signalled();
+    }
+    signalled.map_err(|e| format!("signalling the native D3D12VA presenter fence: {e}"))?;
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod d3d12_tests {
+    use super::*;
+
+    #[test]
+    fn d3d12_shape_gate_accepts_only_the_coded_nv12_lease() {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
+        assert_eq!(
+            D3D12_NV12_FORMAT, DXGI_FORMAT_NV12.0 as u32,
+            "the pure gate's NV12 value is DXGI_FORMAT_NV12's"
+        );
+        let ok = |coded: (i32, i32),
+                  display: (i32, i32),
+                  ten_bit: bool,
+                  format: u32,
+                  size: (u32, u32)| {
+            d3d12_texture_shape_ok(
+                coded.0, coded.1, display.0, display.1, ten_bit, format, size.0, size.1,
+            )
+        };
+        let nv12 = DXGI_FORMAT_NV12.0 as u32;
+        assert!(
+            ok((1920, 1088), (1920, 1080), false, nv12, (1920, 1088)),
+            "the coded NV12 lease"
+        );
+        assert!(
+            ok((1920, 1080), (1920, 1080), false, nv12, (1920, 1080)),
+            "uncropped is its own display"
+        );
+        assert!(
+            !ok((1920, 1088), (1920, 1080), true, nv12, (1920, 1088)),
+            "10-bit is refused"
+        );
+        assert!(
+            !ok((1920, 1088), (1920, 1080), false, 104, (1920, 1088)),
+            "P010 is not this rung's format"
+        );
+        assert!(
+            !ok((1920, 1088), (1920, 1080), false, nv12, (1280, 720)),
+            "a smaller lease is not this picture"
+        );
+        assert!(
+            !ok((1920, 1088), (1920, 1080), false, nv12, (1920, 1080)),
+            "display-sized lease is not the coded resource"
+        );
+        assert!(
+            !ok((1920, 1088), (2560, 1440), false, nv12, (1920, 1088)),
+            "display past the coded extent"
+        );
+        assert!(
+            !ok((0, 1088), (1920, 1080), false, nv12, (0, 1088)),
+            "no coded size"
+        );
+        assert!(
+            !ok((1920, 1088), (0, 0), false, nv12, (1920, 1088)),
+            "no display size"
+        );
+    }
+
+    #[test]
+    fn a_queued_d3d12_copy_always_marks_the_lease_for_reuse_waiting() {
+        // Before the copy is queued (setup/Wait failure): nothing reads the
+        // transient, so no mark and the session's reuse waits nothing.
+        assert!(!d3d12_presenter_must_mark(false, false));
+        assert!(!d3d12_presenter_must_mark(false, true));
+        // Once queued: always mark, whatever the Signal did — a failed Signal
+        // then costs the session a bounded reuse-wait timeout (visible decode
+        // failure), never an overwrite of the transient under the queued copy.
+        assert!(d3d12_presenter_must_mark(true, true));
+        assert!(d3d12_presenter_must_mark(true, false));
+    }
 }

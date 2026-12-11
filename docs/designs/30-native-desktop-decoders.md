@@ -1,6 +1,8 @@
 # Item 30: Native FFmpeg-Free Desktop Decoders (Windows & Linux) and Hot-Path Optimizations
 
-Status: engineering design (Track A hot-path optimizations + Track B phased FFmpeg exit), rebased onto `main` after [`21-desktop-perf-and-nvenc.md`](21-desktop-perf-and-nvenc.md).
+Status: implemented and env-gated (not yet default): Track A landed (`c2d8028aaf`); macOS VT-direct was already wired and gained HDR10+/DV extraction (its decode-side 4:4:4 code stays internally, but direct 4:4:4 pictures are refused in `direct_eligible` until a Metal presenter exists, with FFmpeg handling them); Phase 1 bitstream layer (`native_decode/`, cros-codecs H.264/HEVC/AV1 parsers + POC + 0-reorder DPB + HDR extraction); Phase 2 native Vulkan Video sessions (H.264/HEVC/AV1, shared SDL device pool, Linux in-place plane sampling presenter, 8/10-bit 4:2:0) behind `NIGHTJAR_NATIVE_DECODER=1` with sticky FFmpeg fallback; Windows D3D12VA H.264 session + shared-handle presenter copy branch; Linux V4L2 session + dmabuf/EGL presenter rung. Full host and Linux test suites are being rerun at this HEAD — exact counts are omitted while that rerun is in flight — but **no GPU decode execution has been verified** — the `#[ignore]`d hash gates have never run (HOMEPC's AMD Windows Vulkan driver crashes the host; NUC Iris 655 exposes no Vulkan video). Run those gates on a suitable machine before any default enablement or FFmpeg removal.
+
+A driver-conformance crash-fix wave for that crash is landing in this branch after the first GPU attempt: picture images carry the session's Vulkan video profile list, the DPB picture format is probed for DPB usage and DPB images are created with exactly that usage, image views state their usage explicitly, frame pictures carry clear field flags instead of both set, the setup slot is always present with its begin-coding binding inactive when the frame requests no reference setup, and AV1 keeps a transient DPB image for pictures that refresh nothing but still need a setup slot. This wave does not change the verification blocker above: the GPU hash gates still have not run, and no GPU execution is claimed for it.
 
 ## 1. Motivation & Audit Findings
 
@@ -18,7 +20,7 @@ Keeping FFmpeg in the video decode hot path imposes five concrete costs across W
    - Sharing SDL's Vulkan device with FFmpeg requires hand-maintained ABI structs (`DeviceContext60` / `DeviceContext61`, `FramesContext`, `VkFrame`) that break across distro FFmpeg major upgrades (e.g. Arch FFmpeg 9 / `libavutil` 61).
    - `dmabuf::export` / `SurfaceImports::map` calls `vaSyncSurface()` synchronously on the CPU decoder thread instead of chaining DMA-BUF `sync_file` / Vulkan timeline semaphores on the GPU.
 3. **Unwired native stubs from Item 21:**
-   - `stream/macos_vt.rs`, `stream/win_d3d12_decode.rs`, and `stream/v4l2_m2m.rs` currently hold framing/policy logic only and are not wired into `stream/pipeline.rs` because `pipeline.rs` and `present/upload.rs` still assume `media::Frame` wraps `NonNull<AVFrame>`.
+   - Resolved since: `stream/macos_vt.rs` is wired end-to-end (direct `VTDecompressionSession` via `stream/pipeline/macos_vt_direct.rs`, presenting through `media::Picture::VtPixelBuffer` zero-copy); `stream/win_d3d12_decode.rs` and `stream/v4l2_m2m.rs` were pruned rather than wired.
 4. **Distribution & build footprint:**
    - Windows ships ~21+ MB of FFmpeg DLLs (`avcodec-62.dll` 19.5 MB + `avutil-60.dll` 1.2 MB + transitive codec DLLs) and requires MSYS2 `clang` + `bindgen` at build time. Linux AppImage/Flatpak bundles FFmpeg `.so`s or fights distro `libavutil` ABI drift.
 5. **Reference architecture (Punktfunk):**
@@ -122,8 +124,7 @@ Zero-risk wins that improve current Windows/Linux streaming latency and establis
 - **Native VA-API (`libloading` `libva.so.2`, already loaded in `dmabuf/linux.rs`):**
   - Reuses Phase 1 `nightjar-bitstream` parser + DPB -> `VAPictureParameterBuffer*` / `VASliceParameterBuffer*` -> `vaBeginPicture`/`vaRenderPicture`/`vaEndPicture`.
   - **Key Linux win over FFmpeg VA-API:** Replace CPU-blocking `vaSyncSurface()` with `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` -> `vkImportSemaphoreFdKHR` (async GPU-to-GPU sync between VA-API decode and Vulkan/Wayland scanout, with safe fallback to `vaSyncSurface` on kernels `< 5.20` or drivers lacking implicit fence export).
-- **Wire existing `stream/v4l2_m2m.rs` (Linux ARM/SBC) and `stream/macos_vt.rs` (macOS):**
-  - Both emit `media::Frame` (`raw: None`) directly into `stream/pipeline.rs`!
+- **macOS VideoToolbox is already wired** (`stream/macos_vt.rs` + `stream/pipeline/macos_vt_direct.rs` emit `media::Picture::VtPixelBuffer` directly, no `media::Frame`). **The Linux V4L2 rung has landed** as `stream/pipeline/v4l2_direct.rs` (decode session in `native_decode/v4l2_decode.rs`), replacing the pruned `stream/v4l2_m2m.rs`; it is env-gated behind `NIGHTJAR_NATIVE_DECODER=1` with FFmpeg remaining the default and the fallback on refusal, and no GPU execution is claimed for it (see the status blocker above).
 - **Software floor & FFmpeg retirement:**
   - Wire `rav1d` (AV1) + `openh264` (H.264) for headless/VM/CI fallback, then move FFmpeg behind an opt-in Cargo feature (`--features ffmpeg-fallback`, default OFF once H.264/HEVC/AV1 pass full hardware + soak matrices), eliminating `avcodec`/`avutil` DLL/SO bundling and `bindgen` from default Nightjar Desktop builds!
 

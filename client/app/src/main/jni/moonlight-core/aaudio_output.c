@@ -460,6 +460,21 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeAudioStats(JNIEnv* e
     return result;
 }
 
+// The stream's measured output latency in milliseconds, for the Java side's Bluetooth A/V-sync
+// offset. Always 0 (unknown) today: there is no AAudio latency query with a published prototype
+// in the NDK 27/29 <aaudio/AAudio.h>, and the caller treats 0 as unknown and delays video by
+// nothing. Do not resolve a same-named symbol under a guessed signature (a future libaaudio
+// could export that name with a different ABI, e.g. a result plus an out-parameter); reintroduce
+// a real query only behind the prototype the target NDK actually declares. The JNI entry stays
+// so the Java side's contract (0 = unmeasured) is unchanged.
+JNIEXPORT jint JNICALL
+Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeAudioLatencyMillis(JNIEnv* env, jclass clazz, jlong handle) {
+    (void)env;
+    (void)clazz;
+    (void)handle;
+    return 0;
+}
+
 // The device buffer, sized for hardware xruns only: the callback keeps it full, with silence if it must,
 // so a larger one adds latency without covering a network stall.
 JNIEXPORT jint JNICALL

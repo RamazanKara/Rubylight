@@ -91,9 +91,12 @@ impl<P, A> Session<P, A> {
             congestion => configured_bps.min(congestion),
         }
     }
-    /// Starts packet-level congestion control for the stream: `enabled` is
-    /// `Config::congestion_control`, `maximum_kbps` the user's `max_bitrate`, `shadow` the A/B's
-    /// measure-only mode.
+    /// Starts packet-level congestion control for the stream: `enabled` is the
+    /// host's congestion mode (`Control` armed on the client's feedback, or on
+    /// from the start under `delay`; never under an explicit `off`), `maximum_kbps`
+    /// the user's `max_bitrate`, `shadow` the A/B's measure-only mode. Armed is
+    /// not active in effect: until the first valid 0x5547 report arrives,
+    /// [`Self::tick_congestion`] applies no limit and no pace.
     pub fn configure_congestion(&self, enabled: bool, maximum_kbps: u32, shadow: bool) {
         self.rebuild_congestion(&self.config, enabled, maximum_kbps, shadow);
     }
@@ -117,13 +120,15 @@ impl<P, A> Session<P, A> {
         }
         self.congestion_pacing_bps.store(0, Ordering::Release);
     }
-    /// Whether congestion control runs for this stream (0x5547 is offered to it).
+    /// Whether congestion control is configured for this stream (0x5547 is
+    /// offered to it). Armed is not yet acting: it applies nothing until a
+    /// valid report arrives ([`butterpollo_media_policy::congestion::Control::feedback_seen`]).
     pub fn congestion_active(&self) -> bool {
         self.congestion.lock().unwrap().active()
     }
-    /// A 0x5547 report from the client. The first one turns the sender's ledger on, so a
-    /// client that never reports costs the sender nothing; later ones are joined with it.
-    /// Returns whether the report was valid.
+    /// A 0x5547 report from the client. The first valid one turns the sender's ledger on, so a
+    /// client that never reports (or reports only malformed ones) costs the sender nothing;
+    /// later ones are joined with it. Returns whether the report was valid.
     pub fn record_transport_feedback(&self, payload: &[u8]) -> bool {
         self.record_transport_feedback_at(payload, Instant::now())
     }
@@ -132,13 +137,23 @@ impl<P, A> Session<P, A> {
         if !congestion.active() {
             return false;
         }
+        // Validate before turning the ledger on: a malformed or stale report
+        // must not start recording (in shadow mode either).
+        let Some(report) = butterpollo_media_policy::congestion::TransportFeedback::decode(payload)
+        else {
+            return false;
+        };
+        if !congestion.accepts(&report) {
+            return false;
+        }
         if !self.transport_sent.live() {
             self.transport_sent.enable(self.config.encryption & 2 != 0);
         }
-        congestion.on_report(
+        congestion.on_report_parsed(
             &self.transport_sent,
             self.transport_sent.micros(now),
-            payload,
+            &report,
+            payload.len(),
         )
     }
     pub fn congestion_snapshot(&self) -> serde_json::Value {

@@ -3,16 +3,17 @@
 //! set tracking, and stall/error fallback signaling.
 
 use std::collections::VecDeque;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nightjar_core::sdp::{COLOR_RANGE_FULL, VIDEO_FORMAT_MASK_10BIT};
+use nightjar_core::sdp::{COLOR_RANGE_FULL, VIDEO_FORMAT_MASK_10BIT, VIDEO_FORMAT_MASK_YUV444};
 use nightjar_core::session::{self, DecodeStatus, VideoSetup};
 use nightjar_core::video::{Frame, FrameType};
 
 use super::super::macos_vt::native::{RetainedPixelBuffer, VtSession};
 use super::super::macos_vt::{
-    VtCodec, VtFrameMeta, is_vt_session_invalidated, parameter_set_key, select_pixel_format,
+    VtCodec, VtDolbyVision, VtFrameMeta, VtPixelFormat, extract_dynamic_metadata,
+    is_vt_session_invalidated, parameter_set_key, select_pixel_format, vt_actual_format_matches,
 };
 use super::ffmpeg::IN_FLIGHT_LIMIT;
 use super::{Decoded, Shared, lock};
@@ -21,6 +22,16 @@ use crate::media::Picture;
 /// Maximum time without any decoded output while frames are being submitted before declaring
 /// direct VideoToolbox stalled and falling back to FFmpeg.
 const SILENT_STALL_US: u64 = 1_500_000;
+
+/// Arms the stall clock at `started_us` when it is not already running: a submit
+/// that produces no picture starts/continues the clock (never restarts it), and a
+/// decoded picture clears it in the sink submit path. Pure (mirroring
+/// `vk_direct::arm_stall_since`) so the arming rule tests without a VT session.
+fn arm_stall_since(stall_since_us: &mut Option<u64>, started_us: u64) {
+    if stall_since_us.is_none() {
+        *stall_since_us = Some(started_us);
+    }
+}
 
 #[derive(Clone, Copy)]
 struct VtInFlight {
@@ -31,12 +42,17 @@ struct VtInFlight {
     input_us: u64,
     host_latency: u16,
     capture_start_host_us: u64,
+    hdr10_plus_peak: Option<f32>,
+    dolby_vision: Option<VtDolbyVision>,
 }
 
 /// Live direct VideoToolbox decoder state owned by [`super::Decoder`] on macOS.
 pub(super) struct VtDirect {
     codec: VtCodec,
     setup: VideoSetup,
+    /// The CVPixelBuffer format every session is created with (420 or native 444, 8- or
+    /// 10-bit, from the negotiated setup): carried into each frame's meta by the sink.
+    pixel_format: VtPixelFormat,
     shared: Arc<Shared>,
     session: Option<VtSession>,
     param_key: Vec<u8>,
@@ -45,14 +61,24 @@ pub(super) struct VtDirect {
     last_decoded_count: u64,
     last_dropped_count: u64,
     stall_since_us: Option<u64>,
+    /// Set by the sink when a decoded buffer's actual pixel format differs from the
+    /// session-requested one: the next [`Self::submit_frame`] refuses visibly (the
+    /// caller's FFmpeg fallback) instead of ever presenting that buffer.
+    format_mismatch: Arc<AtomicBool>,
 }
 
 impl VtDirect {
     pub(super) fn new(codec: VtCodec, setup: VideoSetup, shared: Arc<Shared>) -> Self {
         let last_decoded_count = shared.counters.decoded.load(Ordering::Relaxed);
+        let pixel_format = select_pixel_format(
+            setup.format & VIDEO_FORMAT_MASK_10BIT != 0,
+            setup.format & VIDEO_FORMAT_MASK_YUV444 != 0,
+            setup.color_range == COLOR_RANGE_FULL,
+        );
         Self {
             codec,
             setup,
+            pixel_format,
             shared,
             session: None,
             param_key: Vec::new(),
@@ -61,6 +87,7 @@ impl VtDirect {
             last_decoded_count,
             last_dropped_count: 0,
             stall_since_us: None,
+            format_mismatch: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -76,6 +103,7 @@ impl VtDirect {
             .clear();
         self.last_dropped_count = 0;
         self.stall_since_us = None;
+        self.format_mismatch.store(false, Ordering::Relaxed);
     }
 
     /// Submits one access unit to VideoToolbox. Returns `Err(reason)` when the direct hardware
@@ -93,6 +121,14 @@ impl VtDirect {
                 self.last_dropped_count = dropped_now;
                 self.stall_since_us = None;
             }
+        }
+        if self.format_mismatch.load(Ordering::Relaxed) {
+            return Err(
+                "direct VideoToolbox produced a CVPixelBuffer whose actual pixel format \
+                 does not match the session-requested format; refusing to present it, \
+                 falling back to FFmpeg"
+                    .into(),
+            );
         }
 
         // Skip full Annex-B / OBU parameter-set scanning on steady-state non-keyframe P-frames
@@ -156,9 +192,10 @@ impl VtDirect {
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
 
-            let ten_bit = self.setup.format & VIDEO_FORMAT_MASK_10BIT != 0;
-            let full_range = self.setup.color_range == COLOR_RANGE_FULL;
-            let pixel_format = select_pixel_format(ten_bit, false, full_range);
+            // The negotiated format, 4:4:4 included: if VideoToolbox refuses it, creation
+            // errors out through `?` and the caller's fallback ladder engages visibly
+            // (fallback_from_vt_direct logs the reason) — never a silent 4:2:0 downconvert.
+            let pixel_format = self.pixel_format;
             let sink = self.make_sink();
             let session = VtSession::from_keyframe_with_sink(
                 self.codec,
@@ -186,6 +223,9 @@ impl VtDirect {
         self.next_seq = self.next_seq.saturating_add(1).max(1);
         let seq = self.next_seq;
         let started = session::now_us();
+        // Dynamic HDR metadata rides the same AU this thread is about to submit (bounded
+        // NAL scan in extract_dynamic_metadata); the sink matches it back by sequence.
+        let dynamic = extract_dynamic_metadata(self.codec, frame.data());
         {
             let mut flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             if flight.len() >= IN_FLIGHT_LIMIT {
@@ -201,19 +241,23 @@ impl VtDirect {
                     input_us: started,
                     host_latency: frame.host_processing_latency,
                     capture_start_host_us: frame.capture_start_host_us,
+                    hdr10_plus_peak: dynamic.hdr10_plus_peak,
+                    dolby_vision: dynamic.dolby_vision,
                 },
             ));
         }
         match session.decode(frame.data(), seq) {
             Ok(true) => {
-                if self.stall_since_us.is_none() {
-                    self.stall_since_us = Some(started);
-                }
+                arm_stall_since(&mut self.stall_since_us, started);
                 Ok(DecodeStatus::Ok)
             }
             Ok(false) => {
                 // Parameter-set-only AU (or temporal delimiter only): remove the placeholder
-                // in-flight entry and continue cleanly without requesting an IDR.
+                // in-flight entry and continue cleanly without requesting an IDR. Arm the
+                // stall clock like the Ok(true) path, though: a stream that becomes
+                // parameter-set-only pictures must still trip the 1.5 s bound and fall
+                // back instead of freezing forever.
+                arm_stall_since(&mut self.stall_since_us, started);
                 let mut flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
                 if flight.back().is_some_and(|&(s, _)| s == seq) {
                     flight.pop_back();
@@ -250,6 +294,8 @@ impl VtDirect {
         let shared = Arc::clone(&self.shared);
         let in_flight = Arc::clone(&self.in_flight);
         let setup = self.setup;
+        let pixel_format = self.pixel_format;
+        let format_mismatch = Arc::clone(&self.format_mismatch);
         Box::new(move |seq, buffer| {
             let ready = session::now_us();
             let own = {
@@ -270,6 +316,23 @@ impl VtDirect {
             let Some(own) = own else {
                 return;
             };
+            // The buffer's actual format must be the one the session was created with:
+            // a mismatch is dropped here and refused visibly on the next submit, never
+            // presented under the requested format's interpretation.
+            let color = buffer.color_info();
+            if !vt_actual_format_matches(pixel_format, color.pixel_format) {
+                shared
+                    .counters
+                    .decode_errors
+                    .fetch_add(1, Ordering::Relaxed);
+                eprintln!(
+                    "nightjar: direct VideoToolbox CVPixelBuffer actual format {:#010x} differs from session-requested {:#010x}; dropping the picture and falling back to FFmpeg",
+                    color.pixel_format,
+                    pixel_format.fourcc()
+                );
+                format_mismatch.store(true, Ordering::Relaxed);
+                return;
+            }
             let counters = &shared.counters;
             counters.decoded.fetch_add(1, Ordering::Relaxed);
             counters
@@ -290,8 +353,11 @@ impl VtDirect {
             let width = if raw_w > 0 { raw_w } else { setup.width };
             let height = if raw_h > 0 { raw_h } else { setup.height };
             let pts = (i64::from(own.number) << 32) | i64::from(own.rtp);
-            let color = buffer.color_info();
-            let meta = VtFrameMeta::from_buffer_or_setup(width, height, color, &setup, pts);
+            let mut meta = VtFrameMeta::from_buffer_or_setup(width, height, color, &setup, pts);
+            // Stamp the buffer's actual format (verified equal to the requested one above).
+            meta.pixel_format = color.pixel_format;
+            meta.hdr10_plus_peak = own.hdr10_plus_peak;
+            meta.dolby_vision = own.dolby_vision;
             let visible = buffer
                 .clean_size()
                 .filter(|&(cw, ch)| cw < width || ch < height);
@@ -312,5 +378,30 @@ impl VtDirect {
             };
             shared.queue(decoded);
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stall_arming_starts_once_and_never_restarts() {
+        let mut stall_since_us = None;
+        arm_stall_since(&mut stall_since_us, 100);
+        assert_eq!(stall_since_us, Some(100), "first pictureless submit arms");
+        arm_stall_since(&mut stall_since_us, 5_000);
+        assert_eq!(
+            stall_since_us,
+            Some(100),
+            "a later pictureless submit must not restart the 1.5 s bound"
+        );
+        arm_stall_since(&mut stall_since_us, 9_000);
+        assert_eq!(stall_since_us, Some(100));
+    }
+
+    #[test]
+    fn stall_bound_is_the_shared_one_and_a_half_seconds() {
+        assert_eq!(SILENT_STALL_US, 1_500_000);
     }
 }

@@ -414,7 +414,7 @@ pub(super) fn reopen_check(check: Instant, opened: Instant) -> Instant {
 /// How often the audio thread reads a capture that sends no events: WASAPI
 /// shared mode delivers in periods, and the read takes whatever is queued, so
 /// no packet waits longer for its read than this.
-pub(super) const READ_POLL: Duration = Duration::from_millis(5);
+pub(super) const READ_POLL: Duration = Duration::from_millis(2);
 
 /// How long the audio thread waits before its next pass: until the earliest of
 /// the next packet deadline `due` and the next housekeeping deadline `check`,

@@ -106,6 +106,10 @@ export interface StreamSession {
   video_format: 0 | 1 | 2 | 3;
   hdr: boolean;
   vrr: boolean;
+  /** Chroma format of the coded picture: native YUV 4:4:4, packed 4:4:4 (carried in a 4:2:0 picture) or 4:2:0. Absent from older hosts. */
+  chroma?: '420' | '444' | 'packed_444';
+  /** Bits per sample the stream is coded at. Absent from older hosts. */
+  bit_depth?: 8 | 10;
   encoder_bitrate_kbps: number;
   /** The host's network bitrate control: `limited` and `floor` mean the picture runs below `ceiling_kbps` because the network lost packets. */
   link_rate?: {

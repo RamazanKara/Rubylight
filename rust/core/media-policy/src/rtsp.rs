@@ -345,6 +345,21 @@ impl Negotiated {
     pub fn ten_bit(&self) -> bool {
         self.hdr || self.sdr_10bit
     }
+    /// The stream's chroma format as the console names it: `packed_444`
+    /// (4:4:4 carried in a 4:2:0 picture), `444` (native YUV 4:4:4) or `420`.
+    pub fn chroma(&self) -> &'static str {
+        if self.chroma_packing != 0 {
+            "packed_444"
+        } else if self.yuv444 {
+            "444"
+        } else {
+            "420"
+        }
+    }
+    /// Bits per sample the stream is coded at: 10 for HDR and 10-bit SDR, else 8.
+    pub fn bit_depth(&self) -> u8 {
+        if self.ten_bit() { 10 } else { 8 }
+    }
     /// An HDR stream with the HLG transfer (ARIB STD-B67) instead of PQ: HLG,
     /// and Dolby Vision 8.4, whose base layer is HLG.
     pub fn hlg(&self) -> bool {

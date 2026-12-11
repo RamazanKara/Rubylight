@@ -223,7 +223,7 @@ impl VirtualDisplay {
                 routes.extend(duplicated.iter().map(|m| (m.adapter, m.target)));
                 if duplicated.is_some() || connected(&routes) {
                     let since = *connected_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() >= Duration::from_secs(1) {
+                    if since.elapsed() >= Duration::from_millis(250) {
                         next_check = Instant::now() + Duration::from_secs(1);
                         match activate_target(&routes) {
                             Ok(Some(kept_timings)) => {

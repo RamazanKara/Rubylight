@@ -47,6 +47,16 @@ test('the pills name the picture, the range, the codec, the encoder and the capt
   assert.deepEqual(telemetry.specPills(stream({ hdr: false, encoder: 'future', capture_backend: 'future' })), ['2400×1080', '120 fps', 'HEVC']);
 });
 
+test('the pills name the colour format after the codec when the host reports it', () => {
+  assert.deepEqual(telemetry.specPills(stream({ chroma: 'packed_444', bit_depth: 10 })),
+    ['2400×1080', '120 fps', 'HDR', 'HEVC', 'Packed 4:4:4 10-bit', 'AMD AMF']);
+  assert.equal(telemetry.colorFormat(stream({ chroma: '444', bit_depth: 8 })), '4:4:4 8-bit');
+  assert.equal(telemetry.colorFormat(stream({ chroma: '420', bit_depth: 10 })), '4:2:0 10-bit');
+  // An older host that sends neither, or a chroma format the console does not know, shows nothing.
+  assert.equal(telemetry.colorFormat(stream()), null);
+  assert.equal(telemetry.colorFormat(stream({ chroma: 'future', bit_depth: 8 })), null);
+});
+
 test('the pipeline groups the host’s stages into four phases, proportional, and never invents one', () => {
   const phases = telemetry.pipelinePhases(stages(), true);
   assert.deepEqual(phases.map(phase => [phase.id, phase.label, Number(phase.ms.toFixed(2))]), [

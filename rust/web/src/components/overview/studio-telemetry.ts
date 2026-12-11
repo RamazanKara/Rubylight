@@ -24,12 +24,23 @@ export function codecName(stream: StreamSession): string {
   return (CODEC_NAMES as readonly string[])[stream.video_format] ?? 'Unknown video format';
 }
 
-/** The short facts under the stage's title: picture, rate, range, codec, encoder, capture. */
+const CHROMA: Record<string, string> = { '420': '4:2:0', '444': '4:4:4', packed_444: 'Packed 4:4:4' };
+
+/** A stream's colour format, such as `Packed 4:4:4 10-bit`; null when the host did not report it. */
+export function colorFormat(stream: StreamSession): string | null {
+  const chroma = stream.chroma ? CHROMA[stream.chroma] : undefined;
+  if (!chroma) return null;
+  return stream.bit_depth ? `${chroma} ${stream.bit_depth}-bit` : chroma;
+}
+
+/** The short facts under the stage's title: picture, rate, range, codec, colour format, encoder, capture. */
 export function specPills(stream: StreamSession): string[] {
   const pills = [`${stream.width}×${stream.height}`, `${stream.fps} fps`];
   if (stream.hdr) pills.push('HDR');
   if (stream.vrr) pills.push('VRR');
   pills.push(codecName(stream));
+  const color = colorFormat(stream);
+  if (color) pills.push(color);
   const encoder = ENCODERS[stream.encoder];
   if (encoder) pills.push(encoder);
   const capture = captureName(stream);

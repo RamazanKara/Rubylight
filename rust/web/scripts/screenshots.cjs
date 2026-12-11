@@ -160,7 +160,7 @@ function liveStream() {
     present_to_sent: timed(3.2), moonlight_host: timed(2.9) };
   return {
     uuid: 'phone', device_name: 'Pixel 9', role: 'stream', state: 'RUNNING', width: 2400, height: 1080, fps: 120,
-    video_format: 1, hdr: false, vrr: false, encoder: 'amf', capture_backend: 'idd-push', rtt_ms: 3.8, jitter_ms: 0.6,
+    video_format: 1, hdr: false, vrr: false, chroma: '420', bit_depth: 8, encoder: 'amf', capture_backend: 'idd-push', rtt_ms: 3.8, jitter_ms: 0.6,
     encoder_bitrate_kbps: 50_000, pyrowave_minimum_kbps: null,
     pyrowave_recommended_kbps: null, audio_channels: 2, frames_sent: 10_800, bytes_sent: 0, idr_requests: 1,
     uptime_seconds: 754, warnings: [],

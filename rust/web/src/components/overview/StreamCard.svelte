@@ -4,6 +4,7 @@
   import { CODEC_NAMES, type StreamSession, type StutterStageId } from '../../lib/api';
   import { duration, ms } from '../../lib/format';
   import Sparkline from './Sparkline.svelte';
+  import { colorFormat } from './studio-telemetry';
 
   let {
     stream,
@@ -20,6 +21,7 @@
     measured && perf.stages && perf.stages.frames > 0 ? perf.stages.present_to_sent : null,
   );
   const codec = $derived((CODEC_NAMES as readonly string[])[stream.video_format] ?? 'Unknown video format');
+  const color = $derived(colorFormat(stream));
   const mbps = $derived(stream.encoder_bitrate_kbps / 1000);
   const starved = $derived(
     stream.pyrowave_minimum_kbps != null && stream.encoder_bitrate_kbps < stream.pyrowave_minimum_kbps,
@@ -94,6 +96,7 @@
         (display {stream.display_width}×{stream.display_height}){/if}
     </li>
     <li>{codec}</li>
+    {#if color}<li>{color}</li>{/if}
     {#if stream.encoder}<li>Encoder: {encoders[stream.encoder] ?? 'Other encoder'}</li>{/if}
     {#if stream.hdr}<li><abbr title="High dynamic range">HDR</abbr></li>{/if}
     {#if stream.vrr}<li><abbr title="Variable refresh rate">VRR</abbr></li>{/if}

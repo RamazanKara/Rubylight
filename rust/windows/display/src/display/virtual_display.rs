@@ -3,7 +3,7 @@
 
 use super::modes::{
     ModeOutcome, Timing, current_timing, format_timing, lists_rate, mode_outcome, offered_rates,
-    refresh_retry, supported_modes, timing_matches,
+    refresh_retry, supported_modes, timing_drifted, timing_matches,
 };
 use super::rubylight_vdd::{self, Control};
 use super::topology::{Route, activate_target, is_rubylight_monitor, is_virtual_monitor};
@@ -382,7 +382,13 @@ impl VirtualDisplay {
     /// Finish only after virtual HDR settings have settled. Afterwards the
     /// user is free to change displays without a stream overriding them.
     pub(super) fn finish_hotplug(&mut self, stage: &str) -> Result<()> {
+        // The stream's mode goes on first, so the settle's protection applies
+        // retain the owned path already at that mode instead of the timing
+        // Windows chose on arrival; what the settle still retimes is put back
+        // below.
+        self.apply_mode(stage);
         if self.startup_protection.is_some() {
+            let before_settle = current_timing(&self.name).ok();
             let owned = self.hotplug_monitor()?.clone();
             let skip_settle = self.options.skip_hotplug_settle;
             let protection = self.startup_protection.as_mut().unwrap();
@@ -397,8 +403,10 @@ impl VirtualDisplay {
             }
             self.refresh_name()?;
             self.startup_protection = None;
+            if timing_drifted(before_settle, current_timing(&self.name).ok()) {
+                self.apply_mode(stage);
+            }
         }
-        self.apply_mode(stage);
         Ok(())
     }
     /// Set the stream's mode on the display. The driver offers it, but

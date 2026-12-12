@@ -12,6 +12,7 @@ Rubylight now keeps held controls while a virtual USB DualSense connects. Help &
 
 #### Fixes
 
+- If Windows reports a device failure while saving an exclusive virtual display layout, Rubylight stops repeating the save and limits attempts to switch a returning monitor back off. The stream card warns you if the monitor stays on.
 - When you select the USB DualSense profile, buttons and sticks held during connection now take effect as soon as the controller is ready.
 - The log analysis now shows when the game, desktop or virtual display delivered fewer frames than the stream could show.
 - A growing network queue now gets its own explanation. Previously the console reported packet loss even when the log only showed rising delay.

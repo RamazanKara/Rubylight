@@ -670,6 +670,19 @@ corresponding source is the pinned release tarball named above, and the Nightjar
 linking it can be relinked against a modified libde265 by rebuilding with that build in the
 prefix (or NIGHTJAR_LIBDE265_DIR), as licenses-libde265/SOURCE.txt in the packages says.
 
+openh264
+
+Nightjar desktop's last-resort software H.264 decoder (client/protocol/desktop-media/src/media/sw_h264.rs)
+runs the openh264 crate 0.9.10 (https://github.com/ralfbiedert/openh264-rust), pinned in
+client/protocol/desktop-media/Cargo.toml and used only when FFmpeg has no H.264 software
+decoder to open. Its default `source` feature compiles the bundled Cisco OpenH264 from source
+(https://github.com/cisco/openh264, commit 1bca62311e447fd9c39fc93de2c4b96cd5ce971c in
+openh264-sys2 0.9.10's upstream/VERSION) with cc — plus nasm assembly when `nasm` is on PATH,
+plain C++ without — and never Cisco's prebuilt binary (the crate's `libloading` feature stays
+off). Copyright (c) 2013, Cisco Systems (the OpenH264 core library); the Rust wrapper is
+Copyright (c) Ralf Biedert. Both BSD 2-Clause; the full license texts are
+third-party/licenses/openh264-COPYING.txt.
+
 Snapdragon Game Super Resolution 1 (SGSR 1)
 
 Nightjar's SGSR 1 upscaler adapts the mobile RGBA shader of Qualcomm's Snapdragon Game Super

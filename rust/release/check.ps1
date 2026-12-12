@@ -37,6 +37,9 @@ param(
     # Machine settings, dot-sourced: the Rust build environment (PATH,
     # PyroWave, ...) and BUTTERPOLLO_TEST_PYTHON.
     [string] $Settings = (Join-Path $Work 'settings.ps1'),
+    # Give the HDR receiver an HDR source even when the workstation monitor
+    # is in SDR. Requires the Rubylight virtual display driver.
+    [switch] $VirtualHdr,
     # Stream cases to leave out, e.g. 'pyrowave','pyrowave-hdr-444' when a
     # shared machine cannot sustain them; recorded in VALIDATION.json.
     [string[]] $SkipStreams = @(),
@@ -162,6 +165,10 @@ foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behi
     if ($codec.StartsWith('pyrowave')) {
         $stream = @('--package', $package, '--work', $run, '--client', "$fixtures\moonlight-pyrowave-client.exe",
                     '--codec', $codec, '--mode', '1920x1080x60', '--seconds', '12', '--bitrate', '400000')
+        if ($VirtualHdr -and $case -eq 'pyrowave-hdr-444') {
+            $stream += '--config', 'virtual_display_mode=per_client', '--config', 'virtual_display_refresh=legacy',
+                       '--config', 'dd_configuration_option=verify_only', '--config', 'dd_hdr_option=auto'
+        }
     }
     Step "stream $case"
     Invoke-StreamCase $case $stream $run

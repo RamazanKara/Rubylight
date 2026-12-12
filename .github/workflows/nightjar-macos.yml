@@ -62,6 +62,8 @@ jobs:
           persist-credentials: false
       - name: Install build tools
         run: |
+          # Intel image's preinstalled framework Python symlinks block Homebrew's python@3.15 link.
+          rm -f /usr/local/bin/idle3.15 /usr/local/bin/pip3.15 /usr/local/bin/pip3 || true
           brew install cmake meson ninja pkg-config nasm
           rustup toolchain install 1.98.1 --profile minimal --component clippy --no-self-update
       - uses: taiki-e/install-action@2b545d4fd42fdd72ed2a44eab8fedd1850e8f731 # nextest

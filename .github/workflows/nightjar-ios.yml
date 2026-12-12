@@ -53,8 +53,9 @@ jobs:
           persist-credentials: false
       - name: Install build tools
         run: |
-          # Intel image's preinstalled framework Python symlinks block Homebrew's python@3.15 link.
-          rm -f /usr/local/bin/idle3.15 /usr/local/bin/pip3.15 /usr/local/bin/pip3 || true
+          # Intel image's preinstalled framework Python symlinks block Homebrew's python@3.15 link;
+          # sweep only symlinks into the framework Python tree (idle/pip/pydoc/python3.15* etc.).
+          find /usr/local/bin -maxdepth 1 -type l -lname '/Library/Frameworks/Python.framework/*' -delete 2>/dev/null || true
           brew install cmake meson ninja pkg-config nasm
           rustup toolchain install 1.98.1 --profile minimal --no-self-update
           if [ "${{ runner.arch }}" = "ARM64" ]; then

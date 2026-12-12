@@ -136,6 +136,11 @@ Copy-Item "$fixtures\target\fixture\audio_probe.exe", "$fixtures\target\fixture\
     "$fixtures\target\fixture\udp_shaper.exe" $fixtures
 $client = "$fixtures\moonlight-client.exe"
 
+function Get-CheckPrimaryDisplayId {
+    $diagnostics = & "$package\butterpollo.exe" --diagnostics | ConvertFrom-Json
+    ($diagnostics.monitors | Where-Object primary | Select-Object -First 1).device_id
+}
+
 foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behind', 'hevc-120', 'hevc-144', 'hevc-warp', 'pyrowave', 'pyrowave-hdr-444') {
     if ($SkipStreams -contains $case) { Write-Warning "stream $case skipped (-SkipStreams); recorded in VALIDATION.json"; continue }
     $codec = $case -replace '-(vrr|recovery|behind|120|144|warp)$'
@@ -166,12 +171,24 @@ foreach ($case in 'h264', 'hevc', 'av1', 'hevc-vrr', 'hevc-recovery', 'hevc-behi
         $stream = @('--package', $package, '--work', $run, '--client', "$fixtures\moonlight-pyrowave-client.exe",
                     '--codec', $codec, '--mode', '1920x1080x60', '--seconds', '12', '--bitrate', '400000')
         if ($VirtualHdr -and $case -eq 'pyrowave-hdr-444') {
+            $originalPrimary = Get-CheckPrimaryDisplayId
+            if (-not $originalPrimary) { throw 'No primary monitor before the virtual HDR test.' }
             $stream += '--config', 'virtual_display_mode=per_client', '--config', 'virtual_display_refresh=legacy',
                        '--config', 'dd_configuration_option=verify_only', '--config', 'dd_hdr_option=auto'
         }
     }
     Step "stream $case"
     Invoke-StreamCase $case $stream $run
+    if ($VirtualHdr -and $case -eq 'pyrowave-hdr-444') {
+        # The virtual display can still be primary after its test process exits. Otherwise
+        # protocol.py can bind its host to a monitor which vanishes before /launch.
+        Step 'wait for original primary display'
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-CheckPrimaryDisplayId) -ne $originalPrimary) {
+            if ((Get-Date) -ge $deadline) { throw 'Primary monitor did not return after virtual HDR.' }
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
 Step 'protocol checks'
 & $python "$tools\protocol.py" --package $package --work $run

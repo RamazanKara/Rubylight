@@ -38,7 +38,7 @@ impl SafeInsets {
         if window.is_null() {
             return Self::default();
         }
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
         {
             // SAFETY: live window on main thread.
             let ui_win = unsafe {
@@ -282,7 +282,7 @@ impl MobileRuntime {
     /// # Safety
     /// `window` must be null or a live `SDL_Window` on the main thread.
     pub unsafe fn safe_insets_for(&self, window: *mut SDL_Window) -> SafeInsets {
-        if !cfg!(target_os = "ios") {
+        if !cfg!(any(target_os = "ios", target_os = "tvos")) {
             return SafeInsets::default();
         }
         if self.has_cached_safe_insets {

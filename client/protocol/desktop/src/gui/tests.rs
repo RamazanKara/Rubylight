@@ -565,7 +565,7 @@ fn focus_on_a_header_above_a_scrolled_area_does_not_scroll_it() {
 fn gui_event_updates_egui_modifiers_and_clipboard_shortcuts() {
     let scale = Scale { pixels_per_point: 1.0, density: 1.0, size: Vec2::new(800.0, 600.0) };
     let mut gui = Gui::new();
-    let cmd_mod = if cfg!(any(target_os = "macos", target_os = "ios")) { SDL_KMOD_GUI } else { SDL_KMOD_CTRL };
+    let cmd_mod = if cfg!(any(target_os = "macos", target_os = "ios", target_os = "tvos")) { SDL_KMOD_GUI } else { SDL_KMOD_CTRL };
 
     let key_event = |kind: SDL_EventType, key: SDL_Keycode, mods: SDL_Keymod, down: bool| -> SDL_Event {
         // SAFETY: an all-zero SDL_Event is a valid value of the C union.

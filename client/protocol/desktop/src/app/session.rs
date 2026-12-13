@@ -146,7 +146,7 @@ impl App {
         {
             streaming.mobile.pad_layout_portrait = layout;
         }
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
         {
             let ui_win = ios_bridge::uikit_window(self.window);
             let with_mic = settings.microphone
@@ -296,21 +296,35 @@ impl App {
         } else {
             None
         };
-        let pad = handheld::gamescope()
+        // Under gamescope the controller is the input; on an Apple TV the controller's combo is
+        // named when a controller was the last thing pressed, and the remote's Play/Pause
+        // (`stream::input`) when the remote was.
+        let source = self.launcher.input_source;
+        let pad = (handheld::gamescope() || (cfg!(target_os = "tvos") && matches!(source, input_source::InputSource::Pad(_))))
             .then(|| {
                 let style =
                     crate::glyphs::Style::of_brands(self.pads.pads.iter().map(gamepad::Pad::brand));
-                pad_menu_hint(self.pads.menu_combo(), self.pads.quit_combo(), |combo| {
+                // Start+Back as a PlayStation or Switch controller names them (Options+Share).
+                let start_back = (style != crate::glyphs::Style::Xbox)
+                    .then(|| style.chord(&[style.start(), style.select()]));
+                pad_menu_hint(self.pads.menu_combo(), self.pads.quit_combo(), start_back, |combo| {
                     style.quit_combo(combo)
                 })
             })
-            .flatten();
+            .flatten()
+            .or_else(|| {
+                (cfg!(target_os = "tvos") && source == input_source::InputSource::Remote)
+                    .then(|| tr("Play/Pause on the remote opens the Control Center").to_owned())
+            });
         let toast = start_toast(
             warning,
             (!notices.is_empty()).then_some(notices.as_str()),
             pad,
+            source.names_keys(),
         );
-        streaming.show_toast(toast);
+        if !toast.is_empty() {
+            streaming.show_toast(toast);
+        }
         // Controllers this PC has no player slot for: said below the start's own notice.
         if let Some(refused) = self.pads.refused_notice() {
             streaming.add_toast(refused);
@@ -620,7 +634,7 @@ impl App {
         self.overlay.pc_keyboard.visible = false;
         let (stop, teardown) = streaming.finish(self.window, &mut self.pads);
         self.ui_feedback.resume_after_stream();
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
         {
             let ui_win = ios_bridge::uikit_window(self.window);
             ios_bridge::request_orientation(
@@ -718,9 +732,9 @@ impl App {
         self.second_screen_step();
         let window = self.window;
         let renderer = self.renderer;
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
         let ios_info = ios_bridge::display_info(ios_bridge::uikit_window(window));
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
         let ios_info: Option<ios_bridge::DisplayInfo> = None;
         let display = startup::display_of_with_info(window, ios_info);
         self.overlay.cached_ios_info = ios_info;
@@ -734,7 +748,7 @@ impl App {
         let Some((streaming, _)) = self.streaming.as_mut() else {
             return;
         };
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
         if let Some(info) = ios_info {
             streaming
                 .mobile
@@ -1090,7 +1104,7 @@ impl App {
         // The stream ends on it (`render_device_ended`); the launcher then makes the renderer again.
         // SAFETY: reading the event type.
         self.note_render_device(SDL_EventType(unsafe { event.r#type }));
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         if self.take_pairing_url(event) {
             return;
         }
@@ -1445,32 +1459,39 @@ pub(crate) const HDR_OFF_NOTE: &str =
 
 /// The toast a stream starts with: a network warning, the PyroWave fallback and what became of
 /// 4:4:4 and 10-bit SDR, else the way to the Control Center: `pad`, the controller's
-/// ([`pad_menu_hint`], under gamescope), or the stream hotkeys.
+/// ([`pad_menu_hint`], under gamescope and on an Apple TV), or the stream hotkeys where `keys`
+/// (a keyboard in hand, `InputSource::names_keys`); else nothing.
 pub(crate) fn start_toast(
     warning: Option<&str>,
     color: Option<&str>,
     pad: Option<String>,
+    keys: bool,
 ) -> String {
     let lines: Vec<&str> = warning.into_iter().chain(color).collect();
     if !lines.is_empty() {
         lines.join("\n")
     } else {
-        pad.unwrap_or_else(controls_hint)
+        pad.or_else(|| keys.then(controls_hint)).unwrap_or_default()
     }
 }
 
 /// Under gamescope, where the controller is the input and Steam keeps the Guide button, the
 /// start toast names the chosen "Buttons to show/hide the Control Center" (`name`, as the controller
-/// names its buttons); None when it is Unset (the hotkeys then), or the same as the quit combo.
+/// names its buttons; `start_back`, Start+Back in the names of a controller that is no Xbox's);
+/// None when it is Unset (the hotkeys then), or the same as the quit combo.
 pub(crate) fn pad_menu_hint(
     menu: crate::config::GamepadMenuCombo,
     quit: crate::config::GamepadQuitCombo,
+    start_back: Option<String>,
     name: impl Fn(crate::config::GamepadQuitCombo) -> String,
 ) -> Option<String> {
     use crate::config::GamepadMenuCombo;
     match (menu, menu.quit()) {
         (GamepadMenuCombo::Unset, _) => None,
-        (_, None) => Some(tr("Start+Back opens the Control Center").to_owned()),
+        (_, None) => Some(match start_back {
+            Some(names) => trf("{} opens the Control Center", &[&names]),
+            None => tr("Start+Back opens the Control Center").to_owned(),
+        }),
         (_, Some(combo)) if combo == quit => None,
         (_, Some(combo)) => Some(trf("{} opens the Control Center", &[&name(combo)])),
     }

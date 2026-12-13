@@ -231,6 +231,13 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
     gui.set_over_video(true);
     // A stream started from the command line never drew the launcher, which loads these too.
     ensure_overlay_fonts(&gui.ctx, strings::current(), &s.facts.app_name, &s.facts.host_name);
+    // The Control Center's rows name their keys only with a keyboard in hand, as the launcher's.
+    nightjar_desktop_ui::menu_style::set_keys_named(&gui.ctx, overlay.input.names_keys());
+    // The tiles' buttons as the controllers in hand label them, none without one.
+    nightjar_desktop_ui::stream_menu::set_pad_style(
+        &gui.ctx,
+        (pads.connected_count() > 0).then(|| glyphs::Style::of_brands(pads.pads.iter().map(gamepad::Pad::brand))),
+    );
     gui.follow_overlay_zoom(window, s.menu_visible, overlay.ui_zoom, overlay.control_center_scale);
     s.mobile.ui_zoom_factor = gui.ctx.zoom_factor().max(0.1);
     ui::safe_area::set_mobile_context(
@@ -642,11 +649,14 @@ fn overlay_digest(
 /// Where the overlay sits: its corner, 16 points in from both edges.
 pub(crate) fn overlay_anchor(corner: config::OverlayCorner) -> (egui::Align2, egui::Vec2) {
     use config::OverlayCorner;
+    // On an Apple TV too: a TV set to show the whole picture (as Apple TV asks) has no overscan
+    // to keep clear of, and the stream's own corners reach the edge anyway.
+    let (x, y) = (16.0, 16.0);
     match corner {
-        OverlayCorner::TopLeft => (egui::Align2::LEFT_TOP, egui::vec2(16.0, 16.0)),
-        OverlayCorner::TopRight => (egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0)),
-        OverlayCorner::BottomLeft => (egui::Align2::LEFT_BOTTOM, egui::vec2(16.0, -16.0)),
-        OverlayCorner::BottomRight => (egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0)),
+        OverlayCorner::TopLeft => (egui::Align2::LEFT_TOP, egui::vec2(x, y)),
+        OverlayCorner::TopRight => (egui::Align2::RIGHT_TOP, egui::vec2(-x, y)),
+        OverlayCorner::BottomLeft => (egui::Align2::LEFT_BOTTOM, egui::vec2(x, -y)),
+        OverlayCorner::BottomRight => (egui::Align2::RIGHT_BOTTOM, egui::vec2(-x, -y)),
     }
 }
 

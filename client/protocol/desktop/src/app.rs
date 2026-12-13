@@ -92,7 +92,7 @@ impl App {
     /// Synchronizes the optional system tray icon with `minimize_to_tray` and live wake relay state.
     pub(crate) fn sync_tray(&mut self) {
         let want_active = self.launcher.settings.minimize_to_tray
-            && !cfg!(target_os = "ios")
+            && !cfg!(any(target_os = "ios", target_os = "tvos"))
             && !handheld::fills_screen()
             && !second_screen::this_process()
             && !cfg!(feature = "demo-library")
@@ -693,7 +693,7 @@ impl App {
     /// Loops internally across 16 ms joystick poll slices until either a waking event arrives or
     /// `timeout` elapses, avoiding redundant launcher redraws while a controller sits idle (#179).
     pub(super) fn wait_launcher_events(&mut self, timeout: i32, seen: bool) {
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
         {
             let _ = timeout;
             let now = Instant::now();
@@ -714,7 +714,7 @@ impl App {
             }
             return;
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
         {
             let deadline = if timeout > 0 {
                 Some(Instant::now() + Duration::from_millis(timeout as u64))
@@ -777,7 +777,7 @@ impl App {
     ) {
         let now = Instant::now();
         self.pad_poll.sync_direct(direct_pad_us, now);
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
         {
             let _ = (wait, menu_frame, menu_visible);
             let pads_open = !self.pads.pads.is_empty();
@@ -797,7 +797,7 @@ impl App {
             }
             return;
         }
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
         // SAFETY: event calls on the main thread.
         unsafe {
             let mut event: SDL_Event = std::mem::zeroed();

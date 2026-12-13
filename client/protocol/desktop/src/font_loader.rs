@@ -34,7 +34,7 @@ pub fn os_reduces_motion() -> bool {
     unsafe { objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() }
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
 pub fn os_reduces_motion() -> bool {
     crate::ios_bridge::reduces_motion()
 }
@@ -205,10 +205,10 @@ mod faces {
     ];
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 type Face = &'static str;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 mod faces {
     use super::Face;
     pub const SANS: &[Face] = &["HelveticaNeue", "ArialMT"];
@@ -228,7 +228,7 @@ mod faces {
     ];
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 fn load(&name: &Face) -> Option<FontData> {
     use skrifa::{string::StringId, MetadataProvider};
     let font = core_text::font::new_from_name(name, 14.0).ok()?;

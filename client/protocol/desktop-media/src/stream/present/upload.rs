@@ -3,7 +3,7 @@
 
 use super::*;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 #[path = "macos_cache.rs"]
 mod macos_cache;
 
@@ -216,12 +216,12 @@ impl VideoTexture {
     ) -> bool {
         // Each VideoToolbox picture has its own backing. A later CPU upload must also
         // replace an imported/pooled texture before writing to it.
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let reusable = pixel_buffer.is_null()
             && self.held.is_none()
             && self.held_vt.is_none()
             && self.importer.is_none();
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
         let reusable = pixel_buffer.is_null();
         if reusable
             && !self.texture.is_null()
@@ -323,7 +323,7 @@ impl VideoTexture {
     }
 
     /// Pools Metal `SDL_Texture` wrappers per VideoToolbox `IOSurfaceID` (up to 16 entries).
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     #[allow(clippy::too_many_arguments)]
     unsafe fn ensure_videotoolbox(
         &mut self,
@@ -489,7 +489,7 @@ impl VideoTexture {
             }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             media::Picture::GpuPlanes { .. } => false,
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
             media::Picture::VtPixelBuffer { buffer, meta } => {
                 this.upload_vt(renderer, buffer.clone_ref(), *meta)
             }
@@ -548,7 +548,7 @@ impl VideoTexture {
             }
             #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
             media::Picture::GpuPlanes { .. } => false,
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
             media::Picture::VtPixelBuffer { .. } => decoded
                 .picture
                 .take_vt()
@@ -582,13 +582,13 @@ impl VideoTexture {
         // Planes copied for the last picture are not this one's, unless this one fails without
         // invalidating them: then the last picture stays on screen from its planes while the pass
         // and texture that hold them survive.
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let last_planes = {
             self.planes_invalidated = false;
             self.planes_pending.take()
         };
         let uploaded = upload(self);
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "tvos"))]
         {
             let held = !self.planes_invalidated && self.planes.is_some() && !self.texture.is_null();
             self.planes_pending = planes_after_upload(
@@ -610,7 +610,7 @@ impl VideoTexture {
         uploaded
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     fn upload_vt(
         &mut self,
         renderer: *mut SDL_Renderer,
@@ -795,7 +795,7 @@ impl VideoTexture {
     /// fallback presents on, so no renderer switch is needed (or safe) to use it.
     /// Any failure fails visibly here, which the decoder takes as `present_refused`
     /// and falls back from stickily.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     fn upload_vt444_gpu(
         &mut self,
         renderer: *mut SDL_Renderer,
@@ -1741,7 +1741,7 @@ impl VideoTexture {
         if std::mem::take(&mut self.pyrowave_stages_open) {
             self.pyrowave_stages.reset();
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         if self.held_vt.is_some() {
             // Destroy `self.texture` before releasing the retained `CVPixelBuffer` backing its
             // IOSurface so early failures in `upload_frame` never leave a dangling Metal texture.
@@ -2036,7 +2036,7 @@ impl VideoTexture {
                     }
                     copied
                 }
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
                 media::FRAME_VIDEOTOOLBOX => {
                     if crate::sdl::renderer_is(renderer, "metal") {
                         let format = if info.ten_bit == 0 {

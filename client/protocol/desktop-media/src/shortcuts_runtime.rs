@@ -83,7 +83,7 @@ impl ChordSdlExt for Chord {
         let has = |flag: SDL_Keymod| mods.0 & flag.0 != 0;
         let ctrl_ok = !self.ctrl
             || has(SDL_KMOD_CTRL)
-            || (self.command && cfg!(any(target_os = "macos", target_os = "ios")) && has(SDL_KMOD_GUI));
+            || (self.command && cfg!(any(target_os = "macos", target_os = "ios", target_os = "tvos")) && has(SDL_KMOD_GUI));
         ctrl_ok
             && (!self.alt || has(SDL_KMOD_ALT))
             && (!self.shift || has(SDL_KMOD_SHIFT))

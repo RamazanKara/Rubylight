@@ -110,7 +110,7 @@ fn decode(hardware: media::Hardware, codec: media::Codec, data: &[u8], ten_bit: 
         media::Received::None => return Err("decoder produced no fixture frame".into()),
         media::Received::Error => return Err("fixture decoding failed".into()),
     };
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     let frame = if frame.info().kind == media::FRAME_VIDEOTOOLBOX {
         frame.map_to_memory().ok_or("VideoToolbox could not map the packed picture")?
     } else { frame };
@@ -566,9 +566,9 @@ impl Reconstruction {
         frame: &media::Frame,
         parameters: &[u32; 12],
     ) -> bool {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let mapped = (frame.info().kind == media::FRAME_VIDEOTOOLBOX).then(|| frame.map_to_memory());
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         let frame = match &mapped {
             Some(Some(frame)) => frame,
             Some(None) => return false,

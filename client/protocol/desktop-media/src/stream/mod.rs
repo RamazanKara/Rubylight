@@ -45,20 +45,20 @@ pub use present::macos_video_check::run as check_metal;
 
 mod shader;
 mod upscale;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 mod metalfx;
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 pub(crate) mod macos_activity;
 pub mod session_lock;
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")), allow(dead_code))]
 pub mod macos_vt;
-#[cfg(any(target_os = "macos", target_os = "ios", test, feature = "test-support"))]
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", test, feature = "test-support"))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")), allow(dead_code))]
 pub mod macos_metal_present;
 pub fn metalfx_supported() -> bool {
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     return metalfx::supported();
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
     false
 }
 static AUDIO_DEVICE_CACHE_GEN: std::sync::atomic::AtomicU64 =
@@ -268,19 +268,19 @@ pub struct Streaming {
     pub pacer: Pacer,
     pub texture: VideoTexture,
     upscaler: Option<upscale::Upscaler>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     metalfx: Option<metalfx::Spatial>,
     /// Why MetalFX does not draw the current picture (`metalfx::blocker`), for the overlay.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     metalfx_blocked: Option<&'static str>,
     /// Apple `CADisplayLink` latch reader for phase lock (#116) on macOS 14+ and iOS 16+.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     macos_display_link: Option<macos_metal_present::native::DisplayLinkLatch>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     macos_display_link_probed: bool,
     /// `NSProcessInfo` latency-critical activity token inhibiting App Nap and timer coalescing
     /// while streaming (nightjar#274).
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     _macos_activity: Option<macos_activity::LatencyActivity>,
     /// AI enhancement (`config::Upscaling::Ai`) for the current picture shape and output size.
     #[cfg(windows)]
@@ -611,7 +611,8 @@ pub struct Streaming {
 impl Streaming {
     /// Whether the compact overlay appends device battery percentage and local clock time.
     pub fn compact_overlay_device_info(&self) -> bool {
-        self.settings.compact_overlay_device_info
+        // An Apple TV has no battery and shows the time itself: the row is hidden there too.
+        !cfg!(target_os = "tvos") && self.settings.compact_overlay_device_info
     }
 
     /// Whether the pictures are on a display plane now, so the overlay draws into its own plane.
@@ -870,7 +871,7 @@ impl Streaming {
             self.phase_first_miss_us = None;
             self.gamescope_fifo.restart();
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         {
             self.macos_display_link = None;
             self.macos_display_link_probed = false;
@@ -943,7 +944,7 @@ impl Streaming {
             }
             resolved.map(|(timing, _)| timing)
         }
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         {
             let _ = log_phase;
             if !self.macos_display_link_probed {
@@ -954,7 +955,7 @@ impl Streaming {
                     if window.is_null() {
                         std::ptr::null_mut()
                     } else {
-                        #[cfg(target_os = "ios")]
+                        #[cfg(any(target_os = "ios", target_os = "tvos"))]
                         let prop = SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER;
                         #[cfg(target_os = "macos")]
                         let prop = SDL_PROP_WINDOW_COCOA_WINDOW_POINTER;
@@ -978,7 +979,7 @@ impl Streaming {
             }
             phase::timing(renderer, refresh_hz, report_held, &mut self.held_anchor)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "tvos")))]
         {
             let _ = (now_us, log_phase);
             phase::timing(renderer, refresh_hz, report_held, &mut self.held_anchor)

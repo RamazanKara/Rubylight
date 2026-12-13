@@ -124,7 +124,7 @@ impl OverlaySprite {
 /// default. `dst_w` is the picture's width in render pixels.
 fn os_cursor_scale(dst_w: f32, stream_w: i32, pixel_density: f32) -> f32 {
     let pixels = dst_w / stream_w as f32;
-    if cfg!(any(target_os = "macos", target_os = "ios")) {
+    if cfg!(any(target_os = "macos", target_os = "ios", target_os = "tvos")) {
         // Render pixels per point: an NSImage cursor is sized in points.
         let density = if pixel_density.is_finite() {
             pixel_density.clamp(1.0, 4.0)

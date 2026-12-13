@@ -2162,3 +2162,5 @@
 ["Remove the USB helper", "Удалить USB-помощник"]
 ["Nightjar’s USB helper takes the devices you allowed from macOS without asking for your password. Removing it forgets them, and takes your password.", "USB-помощник Nightjar забирает у macOS разрешённые устройства, не спрашивая пароль. При удалении они забываются, и для этого нужен ваш пароль."]
 ["Nightjar wants to remove its USB helper and forget the devices you allowed it. Only an administrator can do that.", "Nightjar хочет удалить свой USB-помощник и забыть устройства, которые вы ему разрешили. Это может сделать только администратор."]
+["Choose an app", "Выберите приложение"]
+["Play/Pause on the remote opens the Control Center", "Кнопка «Воспроизведение/Пауза» на пульте открывает Центр управления"]

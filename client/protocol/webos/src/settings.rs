@@ -3,7 +3,6 @@
 
 use nightjar_desktop_config::config::{AudioChannels, CodecPreference, HostDisplay, Settings};
 use nightjar_desktop_config::stream_types::{Display, stream_mode};
-use nightjar_policy::viewport_scale::{FormFactor, Viewport, scale};
 
 /// The panel assumed when the TV does not say: 4K at 60 Hz.
 const FALLBACK_DISPLAY: Display = Display {
@@ -101,23 +100,9 @@ impl StreamOptions {
     }
 }
 
-/// The interface size a TV's 1920×1080 plane gets on a first start: Nightjar's TV rule
-/// (`nightjar_policy::viewport_scale`, as on Android TV), rounded to an Interface size step.
+/// The interface size a TV's 1920×1080 plane gets on a first start (`viewport_scale::tv_percent`).
 pub fn tv_zoom_percent() -> u32 {
-    let viewport = Viewport {
-        width_dp: 1920.0,
-        height_dp: 1080.0,
-        dpi: 0.0,
-        form: FormFactor::Tv,
-        user_scale_pct: 100,
-        tv_compact: false,
-    };
-    let percent = (scale(&viewport).ui * 100.0).round() as u32;
-    nightjar_policy::settings_catalog_gen::UI_ZOOM_STEPS
-        .iter()
-        .copied()
-        .min_by_key(|step| step.abs_diff(percent))
-        .unwrap_or(150)
+    nightjar_desktop_ui::ui::viewport_scale::tv_percent()
 }
 
 #[cfg(test)]

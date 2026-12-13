@@ -2162,3 +2162,5 @@
 ["Remove the USB helper", "USB yardımcısını kaldır"]
 ["Nightjar’s USB helper takes the devices you allowed from macOS without asking for your password. Removing it forgets them, and takes your password.", "Nightjar’ın USB yardımcısı, izin verdiğiniz cihazları parolanızı sormadan macOS’ten alır. Kaldırıldığında bunlar unutulur ve kaldırmak için parolanız gerekir."]
 ["Nightjar wants to remove its USB helper and forget the devices you allowed it. Only an administrator can do that.", "Nightjar, USB yardımcısını kaldırmak ve ona izin verdiğiniz cihazları unutmak istiyor. Bunu yalnızca bir yönetici yapabilir."]
+["Choose an app", "Uygulama seçin"]
+["Play/Pause on the remote opens the Control Center", "Uzaktan kumandadaki Oynat/Duraklat, Kontrol Merkezi'ni açar"]

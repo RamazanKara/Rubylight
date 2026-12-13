@@ -2162,3 +2162,5 @@
 ["Remove the USB helper", "USB-Hilfsprogramm entfernen"]
 ["Nightjar’s USB helper takes the devices you allowed from macOS without asking for your password. Removing it forgets them, and takes your password.", "Das USB-Hilfsprogramm von Nightjar übernimmt die erlaubten Geräte von macOS, ohne nach deinem Passwort zu fragen. Beim Entfernen werden sie vergessen, und dafür wird dein Passwort gebraucht."]
 ["Nightjar wants to remove its USB helper and forget the devices you allowed it. Only an administrator can do that.", "Nightjar möchte sein USB-Hilfsprogramm entfernen und die Geräte vergessen, die du ihm erlaubt hast. Das kann nur ein Administrator."]
+["Choose an app", "App auswählen"]
+["Play/Pause on the remote opens the Control Center", "Play/Pause auf der Fernbedienung öffnet das Kontrollzentrum"]

@@ -319,11 +319,12 @@ pub(super) fn draw_video_sections(
             }).response
         });
     }
-    // A TV decodes in its video hardware, which has no PyroWave: it is left off the list, and a
-    // PyroWave saved on another device reads as the Automatic the TV streams with.
+    // A TV without PyroWave (`tv::pyrowave_offered`) leaves it off the list, and a PyroWave saved
+    // on another device reads as the Automatic the TV streams with.
     let tv = rows.tv;
+    let pyrowave = super::tv::pyrowave_offered(tv);
     setting_row(ui, s, rows, &["codec"], "Video codec", "Video compression format. Leave on Automatic unless video stalls; try H.264 for widest compatibility.", |ui, s| {
-        let shown = if tv && s.codec.is_pyrowave() { tv_codec_name(s.codec) } else { codec_name(s.codec).to_owned() };
+        let shown = if !pyrowave && s.codec.is_pyrowave() { tv_codec_name(s.codec) } else { codec_name(s.codec).to_owned() };
         Combo::from_id_salt("codec")
             .selected_text(shown)
             .show_ui(ui, |ui| {
@@ -331,8 +332,8 @@ pub(super) fn draw_video_sections(
                     ui.selectable_value(&mut s.codec, codec, codec_name(codec));
                 }
                 // Apple devices decode PyroWave on the processor where the GPU decoder cannot.
-                let menu_error = if tv || cfg!(any(target_os = "macos", target_os = "ios")) { None } else { gpu_probe(ui) };
-                if !tv && menu_error.is_none() {
+                let menu_error = if tv || cfg!(any(target_os = "macos", target_os = "ios", target_os = "tvos")) { None } else { gpu_probe(ui) };
+                if pyrowave && menu_error.is_none() {
                     for codec in [CodecPreference::PyroWave, CodecPreference::PyroWave444] {
                         ui.selectable_value(&mut s.codec, codec, codec_name(codec));
                     }
@@ -590,7 +591,7 @@ pub(super) fn draw_video_sections(
     rows.group(en("Image"));
     // The card follows the sharpness of the row under it too.
     rows.preview(Preview::Upscaling);
-    setting_row(ui, s, rows, &["upscaling"], "Upscaling", &if cfg!(any(target_os = "macos", target_os = "ios")) { format!("{} {}", tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only)."), tr("MetalFX also sharpens edges with a few milliseconds of extra latency.")) } else { tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only).").to_owned() }, |ui, s| {
+    setting_row(ui, s, rows, &["upscaling"], "Upscaling", &if cfg!(any(target_os = "macos", target_os = "ios", target_os = "tvos")) { format!("{} {}", tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only)."), tr("MetalFX also sharpens edges with a few milliseconds of extra latency.")) } else { tr("How lower-resolution streams are scaled up. FSR and SGSR sharpen edges using slightly more GPU power (SDR only).").to_owned() }, |ui, s| {
         Combo::from_id_salt("upscaling").selected_text(tr(s.upscaling.label())).show_ui(ui, |ui| {
             // AI enhancement is offered only where the GPU's probe finds the vendor's super
             // resolution or RTX Video HDR. It loads the AMF runtime, so it runs once per

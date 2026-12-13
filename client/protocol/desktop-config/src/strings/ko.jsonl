@@ -2162,3 +2162,5 @@
 ["Remove the USB helper", "USB 도우미 제거"]
 ["Nightjar’s USB helper takes the devices you allowed from macOS without asking for your password. Removing it forgets them, and takes your password.", "Nightjar의 USB 도우미는 허용한 기기를 암호를 묻지 않고 macOS에서 가져옵니다. 제거하면 허용한 기기를 잊으며, 제거하려면 암호가 필요합니다."]
 ["Nightjar wants to remove its USB helper and forget the devices you allowed it. Only an administrator can do that.", "Nightjar가 USB 도우미를 제거하고 허용한 기기를 잊으려고 합니다. 관리자만 할 수 있습니다."]
+["Choose an app", "앱 선택"]
+["Play/Pause on the remote opens the Control Center", "리모컨의 재생/일시정지 버튼으로 제어 센터를 엽니다"]

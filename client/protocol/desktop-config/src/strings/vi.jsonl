@@ -2162,3 +2162,5 @@
 ["Remove the USB helper", "Gỡ trình trợ giúp USB"]
 ["Nightjar’s USB helper takes the devices you allowed from macOS without asking for your password. Removing it forgets them, and takes your password.", "Trình trợ giúp USB của Nightjar lấy các thiết bị bạn đã cho phép từ macOS mà không hỏi mật khẩu. Gỡ nó sẽ quên các thiết bị đó và cần mật khẩu của bạn."]
 ["Nightjar wants to remove its USB helper and forget the devices you allowed it. Only an administrator can do that.", "Nightjar muốn gỡ trình trợ giúp USB của mình và quên các thiết bị bạn đã cho phép. Chỉ quản trị viên mới làm được việc này."]
+["Choose an app", "Chọn ứng dụng"]
+["Play/Pause on the remote opens the Control Center", "Nút Phát/Tạm dừng trên điều khiển từ xa mở Trung tâm điều khiển"]

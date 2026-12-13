@@ -360,13 +360,22 @@ impl Launcher {
                         ui.add_space(space::M);
                         ui.label(RichText::new(body).font(regular(text::BODY)).color(*ON_SURFACE));
                         ui.add_space(space::L);
-                        let retry = button_at_least(ui, Some(Id::unique("launch-retry")), None, tr("Try again"), None, Tone::Primary, Size::CONTROL, ui.available_width());
+                        // The game it would resume has gone: what is left is to choose another, from
+                        // the PC's apps under the card. Another try and a network test change nothing.
+                        let gone = body == nightjar_policy::continue_here::APP_GONE || body == tr(nightjar_policy::continue_here::APP_GONE);
+                        let (label, id) = if gone { (tr("Choose an app"), "launch-choose") } else { (tr("Try again"), "launch-retry") };
+                        let retry = button_at_least(ui, Some(Id::unique(id)), None, label, None, Tone::Primary, Size::CONTROL, ui.available_width());
                         if first {
                             retry.request_focus();
                         }
                         if retry.clicked() {
-                            commands.push(Command::RetryLaunch);
+                            if !gone {
+                                commands.push(Command::RetryLaunch);
+                            }
                             close = true;
+                        }
+                        if gone {
+                            return;
                         }
                         ui.add_space(space::M);
                         let running = matches!(test, Some(None));

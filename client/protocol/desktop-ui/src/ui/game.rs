@@ -373,7 +373,7 @@ impl Launcher {
                 _ => None,
             },
         };
-        let page_top = (origin.y - chrome::PAGE_TOP - chrome::BACK_SIZE - space::L).min(window.top());
+        let page_top = (origin.y - chrome::page_top(&ctx) - chrome::BACK_SIZE - space::L).min(window.top());
         let banner_h = (window.height() * 0.48).clamp(280.0, 420.0);
         if let Some(tex) = banner_tex {
             let banner = Rect::from_min_max(

@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} hazırda bekletiliyor"]
 ["{} may still hibernate", "{} yine de hazırda bekletilebilir"]
 ["Could not hibernate {}", "{} hazırda bekletilemedi"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "Giriş bilgisayardayken Command+Tab, Command+Boşluk, Command+Q, Mission Control ve Command tuşu bilgisayara gider. Giriş bırakılınca veya Kontrol Merkezi açılınca bu Mac'te yeniden çalışırlar; \"Tam ekranda\" bunları yalnızca tam ekranda gönderir."]

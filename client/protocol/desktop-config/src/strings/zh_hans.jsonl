@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} 正在休眠"]
 ["{} may still hibernate", "{} 仍可能会休眠"]
 ["Could not hibernate {}", "无法让 {} 休眠"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "电脑接管输入时，Command+Tab、Command+空格、Command+Q、调度中心和 Command 键会发送到电脑。释放输入或打开控制中心后，它们在这台 Mac 上恢复作用；“全屏时”只在全屏时发送。"]

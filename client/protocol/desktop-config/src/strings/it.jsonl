@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} è in ibernazione"]
 ["{} may still hibernate", "{} potrebbe comunque ibernarsi"]
 ["Could not hibernate {}", "Impossibile ibernare {}"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "Command+Tab, Command+Spazio, Command+Q, Mission Control e il tasto Command vanno al PC finché ha l’input. Tornano a funzionare su questo Mac quando l’input viene rilasciato o si apre il Centro di controllo; «A schermo intero» li invia solo a schermo intero."]

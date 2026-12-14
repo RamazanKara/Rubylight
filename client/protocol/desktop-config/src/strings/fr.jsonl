@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} passe en veille prolongée"]
 ["{} may still hibernate", "{} peut encore passer en veille prolongée"]
 ["Could not hibernate {}", "Impossible de mettre {} en veille prolongée"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "Command+Tab, Command+Espace, Command+Q, Mission Control et la touche Command vont au PC tant qu’il a la saisie. Ils agissent de nouveau sur ce Mac dès que la saisie est libérée ou le Centre de contrôle ouvert ; « En plein écran » ne les envoie qu’en plein écran."]

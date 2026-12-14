@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} переходить у режим гібернації"]
 ["{} may still hibernate", "{} усе ще може перейти в гібернацію"]
 ["Could not hibernate {}", "Не вдалося перевести {} у режим гібернації"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "Command+Tab, Command+Пробіл, Command+Q, Mission Control і клавіша Command ідуть на ПК, поки введення в нього. На цьому Mac вони знову працюють після звільнення введення або відкриття Центру керування; «На повному екрані» надсилає їх лише на повному екрані."]

@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} está hibernando"]
 ["{} may still hibernate", "{} podría seguir hibernando"]
 ["Could not hibernate {}", "No se pudo hibernar {}"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "Command+Tab, Command+Espacio, Command+Q, Mission Control y la tecla Command van al PC mientras tiene la entrada. Vuelven a funcionar en este Mac al liberar la entrada o abrir el Centro de control; «En pantalla completa» solo los envía en pantalla completa."]

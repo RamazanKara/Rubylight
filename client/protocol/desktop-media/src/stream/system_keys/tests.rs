@@ -756,3 +756,21 @@ fn system_keys_can_wait_for_full_screen() {
     assert!(sent(true, true, true) && !sent(true, true, false), "only in full screen");
     assert!(!sent(false, true, true) && !sent(false, false, true), "Send system keys off");
 }
+
+#[test]
+fn macs_global_shortcuts_go_to_the_pc_while_the_stream_holds_the_keyboard() {
+    assert_eq!(mac_global_shortcuts(false, true, true), Some(true), "grabbed: Command+Tab goes to the PC");
+    assert_eq!(mac_global_shortcuts(true, false, true), Some(false), "released or out of focus: the Mac's again");
+    assert_eq!(mac_global_shortcuts(true, true, true), None, "already off");
+    assert_eq!(mac_global_shortcuts(false, false, true), None, "already on");
+}
+
+#[test]
+fn a_frozen_stream_gives_the_macs_global_shortcuts_back_until_it_beats_again() {
+    assert_eq!(mac_global_shortcuts(true, true, false), Some(false), "frozen: Command+Tab leaves it");
+    assert_eq!(mac_global_shortcuts(false, true, false), None, "still frozen");
+    assert_eq!(mac_global_shortcuts(false, true, true), Some(true), "beating again");
+    assert!(mac_global_shortcuts_watched(false, true), "a frozen loop is watched until it beats");
+    assert!(mac_global_shortcuts_watched(true, false), "off with nothing holding them: until they are on");
+    assert!(!mac_global_shortcuts_watched(false, false), "on and released: the watcher ends");
+}

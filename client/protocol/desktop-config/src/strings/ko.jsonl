@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{}이(가) 최대 절전 모드로 전환 중입니다"]
 ["{} may still hibernate", "{}이(가) 최대 절전 모드로 전환될 수 있습니다"]
 ["Could not hibernate {}", "{}을(를) 최대 절전 모드로 전환할 수 없습니다"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "입력이 PC에 있는 동안 Command+Tab, Command+Space, Command+Q, Mission Control과 Command 키가 PC로 갑니다. 입력을 해제하거나 제어 센터를 열면 이 Mac에서 다시 작동합니다. '전체 화면에서'는 전체 화면일 때만 보냅니다."]

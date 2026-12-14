@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} đang vào chế độ ngủ đông"]
 ["{} may still hibernate", "{} vẫn có thể đang vào chế độ ngủ đông"]
 ["Could not hibernate {}", "Không thể cho {} ngủ đông"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "Command+Tab, Command+Space, Command+Q, Mission Control và phím Command được gửi đến PC khi PC đang nhận đầu vào. Chúng hoạt động lại trên máy Mac này khi giải phóng đầu vào hoặc mở Trung tâm điều khiển; \"Khi toàn màn hình\" chỉ gửi chúng khi toàn màn hình."]

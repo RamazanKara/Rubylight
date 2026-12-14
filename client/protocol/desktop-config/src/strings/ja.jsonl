@@ -2174,3 +2174,4 @@
 ["{} is hibernating", "{} を休止状態にしています"]
 ["{} may still hibernate", "{} は休止状態になる可能性があります"]
 ["Could not hibernate {}", "{} を休止状態にできませんでした"]
+["Command+Tab, Command+Space, Command+Q, Mission Control and the Command key go to the PC while it has your input. They work on this Mac again once you release input or open the Control Center; In full screen sends them only in full screen.", "入力を PC に渡している間、Command+Tab、Command+Space、Command+Q、Mission Control、Command キーは PC に送られます。入力を解放するかコントロールセンターを開くと、この Mac で再び使えます。「全画面のとき」は全画面のときだけ送ります。"]

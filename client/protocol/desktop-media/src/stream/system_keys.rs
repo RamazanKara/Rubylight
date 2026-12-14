@@ -27,6 +27,11 @@
 //! menu open, input released or "Send system keys" off: the hook keeps that one Tab ([`tab_guard`],
 //! [`ShellKeyHook::guard`]). A stream that never grabbed has the hook only while the guard is on,
 //! so its window in front, and any key but Tab goes straight on ([`passes_by`]).
+//!
+//! On macOS ([`macos`]) the keyboard grab sends the Mac's own shortcuts too: the menu bar's
+//! Command+Q, Command+W, Command+H and Command+M, and WindowServer's Command+Tab, Command+Space,
+//! Mission Control, Spaces and screenshot keys, with the same rule for a main loop that stopped
+//! beating ([`mac_global_shortcuts`]).
 
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering};
@@ -399,6 +404,23 @@ pub fn sent(system_keys: bool, fullscreen_only: bool, fullscreen: bool) -> bool 
     system_keys && (!fullscreen_only || fullscreen)
 }
 
+/// macOS: the change WindowServer's global shortcuts (Command+Tab, Command+Space, Mission Control,
+/// the screenshot keys) need, if any. They are off, going to the PC, while the stream holds the
+/// keyboard (`wanted`) and its main loop beats; a frozen stream gives them back to the Mac, as the
+/// Windows hook lets keys through. `off`: as they are now. Some(off) changes them.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn mac_global_shortcuts(off: bool, wanted: bool, beating: bool) -> Option<bool> {
+    let to_pc = wanted && beating;
+    (to_pc != off).then_some(to_pc)
+}
+
+/// macOS: whether the watcher keeps looking at the beat: the global shortcuts are off, or the
+/// stream still holds the keyboard and a stopped loop may beat again.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn mac_global_shortcuts_watched(off: bool, wanted: bool) -> bool {
+    off || wanted
+}
+
 /// Logs an SDL keyboard-grab result and returns it unchanged, for the grab call sites: a
 /// discarded `SDL_SetWindowKeyboardGrab` failure used to pass silently, so "Send system keys"
 /// promised Alt+Tab/Super the compositor never handed over (Wayland especially). Callers keep
@@ -460,10 +482,13 @@ fn now_ms() -> u64 {
     unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
 }
 
-/// The main loop beats once per pass: the hook keeps keys only while it does.
+/// The main loop beats once per pass: the hook keeps keys only while it does, and macOS's
+/// shortcuts go to the PC only while it does.
 pub fn alive() {
     #[cfg(windows)]
     BEAT.store(now_ms(), Ordering::Release);
+    #[cfg(target_os = "macos")]
+    macos::alive();
 }
 
 /// Sets each key from Windows' state when the hook starts: a key already down is Windows' until
@@ -773,6 +798,9 @@ impl Drop for ShellKeyHook {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+pub mod macos;
 
 #[cfg(test)]
 mod tests;

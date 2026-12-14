@@ -214,6 +214,9 @@ impl NodeProbe {
 
 struct Shared {
     socket: UdpSocket,
+    /// The socket is IPv6, so an IPv4 destination goes out in its mapped form
+    /// ([`outgoing`]). Kept here so a send costs no `getsockname`.
+    ipv6: bool,
     clock: Instant,
     stop: AtomicBool,
     id: Id,
@@ -262,8 +265,10 @@ impl Node {
             }
         };
         socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+        let ipv6 = socket.local_addr()?.is_ipv6();
         let shared = Arc::new(Shared {
             socket,
+            ipv6,
             clock: Instant::now(),
             stop: AtomicBool::new(false),
             id: crate::crypto::random(),
@@ -292,7 +297,10 @@ impl Node {
 
     pub fn send(&self, to: SocketAddr, datagram: &[u8]) {
         // A lost datagram is like one lost on the way; the protocols above resend.
-        let _ = self.shared.socket.send_to(datagram, to);
+        let _ = self
+            .shared
+            .socket
+            .send_to(datagram, outgoing(self.shared.ipv6, to));
     }
 
     pub fn set_handler(&self, handler: Handler) {
@@ -702,9 +710,9 @@ fn receive(shared: Arc<Shared>) {
         let received = shared.socket.recv_from(&mut buffer);
         refresh(&mut handler);
         let (length, from) = match received {
-            Ok(received) => {
+            Ok((length, from)) => {
                 consecutive_errors = 0;
-                received
+                (length, canonical(from))
             }
             Err(e) => {
                 if let Some(delay) = recv_error_backoff(&e, &mut consecutive_errors) {
@@ -758,6 +766,30 @@ pub fn any_ipv4() -> SocketAddr {
 /// at [`Node::bind`]).
 pub fn any_dual_stack() -> SocketAddr {
     SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), 0)
+}
+
+/// Where `send_to` sends a datagram for `to`. An IPv6 socket takes an IPv4 destination only
+/// in its mapped form (`::ffff:a.b.c.d`): macOS refuses a plain one with EINVAL and Windows
+/// with WSAEFAULT, so a dual-stack node would send IPv4 nothing at all.
+fn outgoing(socket_ipv6: bool, to: SocketAddr) -> SocketAddr {
+    match to {
+        SocketAddr::V4(v4) if socket_ipv6 => {
+            SocketAddr::new(IpAddr::V6(v4.ip().to_ipv6_mapped()), v4.port())
+        }
+        _ => to,
+    }
+}
+
+/// A sender as the DHT, STUN and the punched paths compare it: an IPv4 peer reached through a
+/// dual-stack socket arrives as `::ffff:a.b.c.d` and is named by its IPv4 address.
+fn canonical(from: SocketAddr) -> SocketAddr {
+    match from {
+        SocketAddr::V6(v6) => v6
+            .ip()
+            .to_ipv4_mapped()
+            .map_or(from, |v4| SocketAddr::new(IpAddr::V4(v4), v6.port())),
+        SocketAddr::V4(_) => from,
+    }
 }
 
 /// Unix time in seconds.
@@ -1080,6 +1112,125 @@ mod tests {
             elapsed < Duration::from_millis(1_500),
             "put waited {elapsed:?} after stop"
         );
+    }
+
+    /// A dual-stack node on IPv4 loopback (`[::ffff:127.0.0.1]`): an IPv6 socket that carries
+    /// IPv4, as [`any_dual_stack`] binds one, without a wildcard listen. None where the
+    /// platform will not bind it.
+    fn dual_stack_loopback_node(bootstrap: Vec<String>) -> Option<Node> {
+        let node = Node::bind("[::ffff:127.0.0.1]:0".parse().unwrap(), bootstrap).ok()?;
+        node.local_addr()
+            .is_ok_and(|local| local.is_ipv6())
+            .then_some(node)
+    }
+
+    #[test]
+    fn ipv4_destinations_are_mapped_only_on_an_ipv6_socket_and_unmapped_on_receipt() {
+        let v4: SocketAddr = "203.0.113.5:40000".parse().unwrap();
+        let mapped: SocketAddr = "[::ffff:203.0.113.5]:40000".parse().unwrap();
+        let v6: SocketAddr = "[2001:db8::5]:40000".parse().unwrap();
+        let link_local: SocketAddr = "[fe80::5%3]:40000".parse().unwrap();
+        assert_eq!(outgoing(true, v4), mapped);
+        assert_eq!(outgoing(false, v4), v4);
+        assert_eq!(outgoing(true, v6), v6);
+        assert_eq!(canonical(mapped), v4);
+        assert_eq!(canonical(v4), v4);
+        assert_eq!(canonical(v6), v6);
+        assert_eq!(canonical(link_local), link_local, "a scope id is kept");
+    }
+
+    fn wire_datagram(fill: u8) -> Vec<u8> {
+        let mut datagram = vec![fill; crate::wire::OVERHEAD];
+        datagram[..3].copy_from_slice(&crate::wire::MAGIC);
+        datagram[3] = crate::wire::VERSION;
+        datagram
+    }
+
+    /// macOS (EINVAL) and Windows (WSAEFAULT) refuse a plain IPv4 destination on an IPv6
+    /// socket: the node sends IPv4 peers their mapped address, and names a peer that answers
+    /// from `::ffff:a.b.c.d` by its IPv4 address, as the DHT, STUN and the paths compare them.
+    #[test]
+    fn dual_stack_node_reaches_ipv4_peers_and_names_them_by_ipv4() {
+        let Some(node) = dual_stack_loopback_node(Vec::new()) else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        node.set_handler(Box::new(move |_datagram, from| {
+            let _ = tx.send(from);
+        }));
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let peer_address = peer.local_addr().unwrap();
+        assert!(peer_address.is_ipv4());
+
+        node.send(peer_address, &wire_datagram(1));
+        let mut buffer = [0u8; 64];
+        let (length, _) = peer
+            .recv_from(&mut buffer)
+            .expect("an IPv4 peer receives what a dual-stack node sends it");
+        assert_eq!(&buffer[..length], &wire_datagram(1)[..]);
+
+        let node_port = node.local_addr().unwrap().port();
+        peer.send_to(&wire_datagram(2), ("127.0.0.1", node_port))
+            .unwrap();
+        let from = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the node receives the IPv4 peer");
+        assert_eq!(
+            from, peer_address,
+            "an IPv4 peer is named by its IPv4 address"
+        );
+        node.stop();
+    }
+
+    /// A put through a dual-stack node to an IPv4 DHT node is confirmed: its get and put reach
+    /// the node, and the answers count although they arrive from `::ffff:127.0.0.1`.
+    #[test]
+    fn dual_stack_node_stores_an_item_on_an_ipv4_dht_node() {
+        let dht = UdpSocket::bind("127.0.0.1:0").unwrap();
+        dht.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let dht_address = dht.local_addr().unwrap();
+        let Some(node) = dual_stack_loopback_node(vec![dht_address.to_string()]) else {
+            return;
+        };
+        // The bootstrap name is a literal IPv4 address the IPv6 socket does not resolve:
+        // seed the lookup with the node as one that answered before.
+        node.shared.state.lock().unwrap().known.push(dht_address);
+        let server = thread::spawn(move || {
+            let mut buffer = [0u8; 2048];
+            for _ in 0..8 {
+                let Ok((length, from)) = dht.recv_from(&mut buffer) else {
+                    return false;
+                };
+                let Some(message) = crate::bencode::decode(&buffer[..length]) else {
+                    continue;
+                };
+                let Some(tid) = message.get(b"t").and_then(crate::bencode::Value::as_bytes) else {
+                    continue;
+                };
+                let query = message.get(b"q").and_then(crate::bencode::Value::as_bytes);
+                let mut answer = vec![("id", crate::bencode::Value::bytes([7u8; 20]))];
+                if query == Some(&b"get"[..]) {
+                    answer.push(("token", crate::bencode::Value::bytes(*b"tok")));
+                }
+                let reply = crate::bencode::Value::dict([
+                    ("t", crate::bencode::Value::bytes(tid)),
+                    ("y", crate::bencode::Value::bytes(*b"r")),
+                    ("r", crate::bencode::Value::dict(answer)),
+                ])
+                .encode();
+                let _ = dht.send_to(&reply, from);
+                if query == Some(&b"put"[..]) {
+                    return true;
+                }
+            }
+            false
+        });
+        let item = Item::sign(&[3; 32], b"salt".to_vec(), 1, b"value".to_vec());
+        let confirmed = node.put(&item);
+        assert!(server.join().unwrap(), "the IPv4 DHT node received the put");
+        assert_eq!(confirmed, 1, "the IPv4 DHT node's confirmation counts");
+        node.stop();
     }
 
     #[test]

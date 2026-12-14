@@ -115,13 +115,19 @@ pub enum Mapping {
 }
 
 /// The mapping two or more STUN servers' answers for one socket show; `local` is the socket's
-/// own address. On a dual-stack socket the answers may span both families: only the ones in
-/// `local`'s family judge its mapping, so an IPv4 and an IPv6 answer never read as a
-/// destination-dependent (symmetric) NAT.
+/// own address. The answers of one family judge it, so an IPv4 and an IPv6 answer never read
+/// as a destination-dependent (symmetric) NAT: `local`'s own family, except on a dual-stack
+/// socket (bound at `::`), whose IPv4 answers judge whenever there are any, since IPv4 is
+/// where a NAT sits and punching happens. On an IPv4-only network those are all it gets.
 pub fn mapping(local: SocketAddr, answers: &[SocketAddr]) -> Mapping {
+    let judged_v6 = if local.is_ipv6() && local.ip().is_unspecified() {
+        !answers.iter().any(SocketAddr::is_ipv4)
+    } else {
+        local.is_ipv6()
+    };
     let same_family: Vec<SocketAddr> = answers
         .iter()
-        .filter(|answer| answer.is_ipv6() == local.is_ipv6())
+        .filter(|answer| answer.is_ipv6() == judged_v6)
         .copied()
         .collect();
     let answers = &same_family[..];
@@ -223,5 +229,23 @@ mod tests {
         assert_eq!(mapping(local, &[a]), Mapping::Unknown);
         assert_eq!(mapping(a, &[a, a]), Mapping::None);
         assert_eq!(mapping(local, &[]), Mapping::Unknown);
+    }
+
+    /// A dual-stack socket (`[::]`) on an IPv4-only network gets only IPv4 answers: they
+    /// judge its mapping. With both families, IPv4 judges and the two are never mixed.
+    #[test]
+    fn a_dual_stack_socket_is_judged_by_its_ipv4_answers() {
+        let local: SocketAddr = "[::]:50000".parse().unwrap();
+        let a: SocketAddr = "203.0.113.5:40000".parse().unwrap();
+        let b: SocketAddr = "203.0.113.5:40001".parse().unwrap();
+        let v6: SocketAddr = "[2001:db8::5]:50000".parse().unwrap();
+        let v6_other: SocketAddr = "[2001:db8::5]:50001".parse().unwrap();
+        assert_eq!(mapping(local, &[a, a]), Mapping::Independent);
+        assert_eq!(mapping(local, &[a, b]), Mapping::Dependent);
+        assert_eq!(mapping(local, &[a, v6, a, v6]), Mapping::Independent);
+        assert_eq!(mapping(local, &[a, v6, a, v6_other]), Mapping::Independent);
+        assert_eq!(mapping(local, &[v6, v6]), Mapping::Independent);
+        assert_eq!(mapping(local, &[v6, v6_other]), Mapping::Dependent);
+        assert_eq!(mapping(local, &[a]), Mapping::Unknown);
     }
 }

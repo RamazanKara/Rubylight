@@ -93,7 +93,7 @@ impl App {
 
     /// A plan made earlier, with this moment's display and controllers.
     pub(crate) fn refresh_plan(&mut self, plan: &mut LaunchPlan) {
-        plan.display = display_of(self.window);
+        plan.display = stream_display_of(self.window);
         // The renderer's device now: SDL makes it again after a driver reset, and the old one is
         // only kept alive, not drawn on.
         plan.hardware = self.hardware(&plan.settings);
@@ -297,7 +297,7 @@ impl App {
             if let Some(cli) = self.cli.as_ref().filter(|cli| cli.host == host_id) {
                 cli.launch.options.apply(&mut settings);
             }
-            Some(stream::stream_mode(&settings, display_of(self.window)))
+            Some(stream::stream_mode(&settings, stream_display_of(self.window)))
         });
         let view = ConnectingView {
             app: name
@@ -767,7 +767,7 @@ impl App {
             match full_chroma::gpu_check(&for_renderer, |need| self.gpu_missing(need)) {
                 Ok(left_out) => left_out,
                 Err(advice) => {
-                    let mode = stream::stream_mode(&settings, display_of(self.window));
+                    let mode = stream::stream_mode(&settings, stream_display_of(self.window));
                     self.start_failed(
                         (host_id, app_id, resume, kind),
                         Some(app.name.clone()),
@@ -1054,7 +1054,7 @@ impl App {
             &mut self.base_probe_retried,
             base_key,
         );
-        let display = display_of(self.window);
+        let display = stream_display_of(self.window);
         log_display(self.window, display);
         self.launcher.display = display;
         // SAFETY: a live window.

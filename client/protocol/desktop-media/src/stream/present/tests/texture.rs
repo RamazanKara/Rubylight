@@ -1306,3 +1306,22 @@ fn invalidated_planes_are_not_restored_after_failed_upload() {
         Some(params)
     );
 }
+
+#[test]
+fn a_duo_draws_a_picture_nearly_as_large_as_the_screen_pixel_for_pixel() {
+    use crate::config::VideoScaling::{Fill, Fit, Native};
+    let (inner, outer) = ((2670, 1878), (2034, 1398));
+    let on = |picture, area| super::super::geometry::duo_scaling(picture, area, Fit);
+    for picture in [(2560, 1600), (2670, 1808), (2560, 1440), inner] {
+        assert_eq!(on(picture, inner), Native, "{picture:?} open");
+        assert_eq!(on(picture, outer), Fit, "{picture:?} shrinks on the outer screen");
+        assert_eq!(on(picture, (inner.1, inner.0)), Fit, "{picture:?} shrinks on the upright screen");
+    }
+    for area in [inner, outer] {
+        assert_eq!(on((1920, 1080), area), Fit, "1080p still grows");
+    }
+    assert_eq!(super::super::geometry::duo_scaling((2560, 1600), inner, Fill), Fill, "only Fit");
+    // The size the Resolution list offers on Duo: as wide as the screen, bars above and below only.
+    let r = viewport((2670, 1808), inner, on((2670, 1808), inner), false);
+    assert_eq!((r.x, r.y, r.w, r.h), (0.0, 35.0, 2670.0, 1808.0));
+}

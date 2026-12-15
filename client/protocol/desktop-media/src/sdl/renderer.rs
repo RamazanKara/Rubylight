@@ -439,7 +439,7 @@ pub fn create_renderer_with(window: *mut SDL_Window, shaders: bool, _: bool) -> 
         }
         // iPhone Duo: an HDR stream keeps its white at full brightness and only its highlights bend
         // (`vendor/sdl3-src/patches/metal-highlight-shoulder.patch`), and a picture drawn smaller, as
-        // on the outer screen, keeps its small text (`metal-sharp-downscale.patch`).
+        // on the outer screen, or a little larger keeps its small text (`metal-sharp-downscale.patch`).
         #[cfg(target_os = "ios")]
         let shoulder = !shaders
             && crate::ios_bridge::is_foldable(crate::ios_bridge::uikit_window(window));

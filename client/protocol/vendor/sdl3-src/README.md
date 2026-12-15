@@ -52,7 +52,9 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
 - `patches/metal-sharp-downscale.patch` (the same patched shaders, so iPhone Duo only) draws a
   video picture that is made smaller, as on the folded phone's outer screen, through a Catmull-Rom
   filter of 6x6 texels for its brightness, held between the four nearest texels. SDL's linear
-  filter skips texels there and small text loses strokes. At its own size or larger nothing changes.
+  filter skips texels there and small text loses strokes. A picture made up to a tenth larger, as
+  2560x1600 on the open phone, goes through the same filter, where the linear one blurs small text.
+  At its own size or larger still nothing changes.
 - `patches/window-target.patch` (GPU renderer only) draws a frame straight into its swapchain
   image instead of the backbuffer, which SDL 3.4.20 blits to the swapchain at present. The image
   is acquired on the frame's first draw into the window's target (a clear before it is folded into

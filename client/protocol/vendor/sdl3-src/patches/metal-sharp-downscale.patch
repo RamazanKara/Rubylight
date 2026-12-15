@@ -1,14 +1,15 @@
 --- a/src/render/metal/SDL_shaders_metal.metal
 +++ b/src/render/metal/SDL_shaders_metal.metal
-@@ -341,6 +341,55 @@
+@@ -341,6 +341,57 @@
      return GetOutputColor(rgba, c) * vert.color;
  }
  
 +/* Nightjar: a video picture's brightness at `uv`. Drawn smaller, linear filtering reads only the four
 +   nearest texels and small text loses strokes; there a Catmull-Rom filter as wide as the pixel reads
 +   the 6x6 texels around it, for pictures down to two thirds of their size (a smaller one gets the
-+   filter of two thirds). The result stays between the four nearest texels, so edges get no halo.
-+   Drawn at its own size or larger, the sampler's own filter is right. */
++   filter of two thirds). Drawn up to a tenth larger, linear filtering blurs small text, and the same
++   filter at its plain width keeps it sharper. The result stays between the four nearest texels, so
++   edges get no halo. Drawn at its own size or larger still, the sampler's own filter is right. */
 +half3 CatmullRom(half3 x)
 +{
 +    x = abs(x);
@@ -21,7 +22,8 @@
 +{
 +    float2 size = float2(tex.get_width(), tex.get_height());
 +    float2 across = fwidth(uv) * size;
-+    if (max(across.x, across.y) < 1.02) {
++    float step = max(across.x, across.y);
++    if (step < 0.9 || (step > 0.98 && step < 1.02)) {
 +        return tex.sample(s, uv).r;
 +    }
 +    half2 narrow = half2(1.0 / clamp(across, 1.0, 1.5));
@@ -56,7 +58,7 @@
  fragment float4 SDL_YUV_fragment(CopyVertexOutput vert [[stage_in]],
                                   constant ShaderConstants &c [[buffer(0)]],
                                   constant YUVDecode &decode [[buffer(1)]],
-@@ -349,7 +398,7 @@
+@@ -349,7 +400,7 @@
                                   sampler s [[sampler(0)]])
  {
      float3 yuv;
@@ -65,7 +67,7 @@
      yuv.y = texUV.sample(s, vert.texcoord, 0).r;
      yuv.z = texUV.sample(s, vert.texcoord, 1).r;
  
-@@ -370,13 +419,13 @@
+@@ -370,13 +421,13 @@
      float4 rgba;
      if (c.texture_type == TEXTURETYPE_NV12) {
          float3 yuv;

@@ -58,12 +58,12 @@ pub fn letterbox(picture: (i32, i32), area: (i32, i32)) -> SDL_FRect {
 }
 
 /// The most an iPhone Duo leaves a picture short of the screen instead of enlarging it.
-const DUO_UNSCALED_UP_TO: f32 = 1.05;
+const DUO_UNSCALED_UP_TO: f32 = 1.01;
 
-/// iPhone Duo: how Fit draws this picture. One that would be enlarged by 5 % or less to fill `area`
-/// is drawn one pixel to one pixel instead: so little enlargement only blurs its text, and puts its
-/// corners under the screen's round ones. A larger picture still shrinks, as on the outer screen,
-/// and a smaller one still grows. Asked for every frame, so a fold takes effect at once.
+/// iPhone Duo: how Fit draws this picture. One already within 1 % of filling `area` is drawn one
+/// pixel to one pixel, so its text is not resampled for a bar of a few pixels. Any other picture is
+/// Fit's as usual: a smaller one grows until it reaches two sides, a larger one shrinks, as on the
+/// outer screen. Asked for every frame, so a fold takes effect at once.
 pub(super) fn duo_scaling(
     picture: (i32, i32),
     area: (i32, i32),

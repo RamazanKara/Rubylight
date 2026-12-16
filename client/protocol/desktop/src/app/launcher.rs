@@ -164,12 +164,14 @@ pub(crate) fn refreshes_hdr_display(kind: SDL_EventType) -> bool {
 }
 
 impl App {
-    /// iPhone Duo: keeps the screen at its full refresh rate during a stream, and while a page is
-    /// under a finger, coasts or animates (the launcher drew within the last moment).
+    /// iPhone Duo: keeps the screen at its full refresh rate while a page is under a finger, coasts or
+    /// animates (the launcher drew within the last moment), and in a stream without a display link of
+    /// its own. A real Duo kept 120 Hz in a stream without this hold.
     #[cfg(target_os = "ios")]
     pub(crate) fn hold_full_rate(&self) {
         let moving = LAUNCHER_DREW.with(Cell::get).is_some_and(|drew| drew.elapsed() < Duration::from_millis(500));
-        ios_bridge::hold_full_rate(self.streaming.is_some() || moving);
+        let unasked = self.streaming.as_ref().is_some_and(|(streaming, _)| !streaming.asks_for_full_rate());
+        ios_bridge::hold_full_rate(unasked || moving);
     }
 
     /// Refreshes `launcher.hdr_display` from the single-source-of-truth display HDR probe.

@@ -511,6 +511,12 @@ impl Streaming {
         self.retry_now = true;
     }
 
+    /// Whether the stream's own display link runs, which asks iOS for the full refresh rate.
+    #[cfg(target_os = "ios")]
+    pub fn asks_for_full_rate(&self) -> bool {
+        self.macos_display_link.is_some()
+    }
+
     /// iPhone Duo, once a pass: moving to its other screen takes the focus for a moment, and the
     /// stream drops every touch until it is back. Where the app stands in front and the focus did not
     /// return by itself, the stream takes it again.

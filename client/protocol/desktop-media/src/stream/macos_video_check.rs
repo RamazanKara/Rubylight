@@ -126,12 +126,17 @@ fn check_surfaces(renderer: *mut SDL_Renderer) {
                 super::super::metalfx::Spatial::new(renderer, input, (input.0 * 2, input.1 * 2))
                     .expect("MetalFX scaler");
             // Submit twice: catches output IOSurface lifetime and command ordering regressions.
-            for _ in 0..2 {
+            for submission in 0..2 {
                 unsafe {
                     let scaled = pass
                         .draw(renderer, buffer, &info)
                         .expect("MetalFX submission");
-                    assert!(pass.gpu_ms.is_finite() && pass.gpu_ms > 0.0);
+                    // The shared queue reports the last completed draw. The readback
+                    // below completes the first submission before we sample again.
+                    assert!(pass.gpu_ms.is_finite() && pass.gpu_ms >= 0.0);
+                    if submission != 0 {
+                        assert!(pass.gpu_ms > 0.0);
+                    }
                     assert!(SDL_RenderTexture(
                         renderer,
                         scaled,

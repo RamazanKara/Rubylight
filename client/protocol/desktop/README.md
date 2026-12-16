@@ -120,6 +120,12 @@ checks passed on Apple Silicon and on an Intel MacBook Pro with a Radeon Pro 560
 physical controllers still need hardware verification.
 The launcher opens Core Audio when a stream starts, so pairing and browsing work while an audio device is unavailable.
 
+To compare the native PyroWave decoder on Apple silicon, build with
+`python3 protocol/desktop/package-macos.py --pyrowave-metal` and choose **GPU** for **PyroWave decoder**.
+This build uses the Metal decoder from the same SDK revision in place of KosmicKrisp. It writes
+the three textures the renderer samples, on the same Metal queue. The stream reports
+`PyroWave (Metal, zero-copy)`. **CPU** remains the default.
+
 ### MetalFX spatial upscaling
 
 On macOS 13+, **Settings → Display & image → Image → Upscaling → MetalFX** appears when

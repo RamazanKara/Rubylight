@@ -1,0 +1,37 @@
+--- a/src/gpu/metal/SDL_gpu_metal.m
++++ b/src/gpu/metal/SDL_gpu_metal.m
+@@ -1570,4 +1570,7 @@
+         container->textures[container->textureCount] = METAL_INTERNAL_CreateTexture(
+             renderer,
+             &container->header.info);
++        if (!container->textures[container->textureCount]) {
++            return NULL;
++        }
+         container->textureCount += 1;
+@@ -4517,6 +4520,17 @@
+     SDL_free(renderer->blitPipelines);
+ }
+ 
++// A decoder writing on our queue may reuse a texture whose last draw is
++// still in an unsubmitted command buffer. Cycle it as for an SDL upload.
++static void *METAL_TextureForWrite(SDL_GPUDevice *device, SDL_GPUTexture *texture)
++{
++    @autoreleasepool {
++        MetalTexture *plane = METAL_INTERNAL_PrepareTextureForWrite(
++            (MetalRenderer *)device->driverData, (MetalTextureContainer *)texture, true);
++        return plane ? (__bridge void *)plane->handle : NULL;
++    }
++}
++
+ static SDL_GPUDevice *METAL_CreateDevice(bool debugMode, bool preferLowPower, SDL_PropertiesID props)
+ {
+     @autoreleasepool {
+@@ -4593,6 +4607,8 @@
+         renderer->queue = [device newCommandQueue];
+ 
+         renderer->props = SDL_CreateProperties();
++        SDL_SetPointerProperty(renderer->props, "SDL.gpu.device.metal.command_queue", (__bridge void *)renderer->queue);
++        SDL_SetPointerProperty(renderer->props, "SDL.gpu.device.metal.texture_for_write", (void *)METAL_TextureForWrite);
+         if (verboseLogs) {
+             SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "SDL_GPU Driver: Metal");
+         }

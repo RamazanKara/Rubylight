@@ -79,7 +79,7 @@ jobs:
         id: media-cache
         with:
           path: client/protocol/target/macos-native/*/prefix
-          key: macos-media-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
+          key: macos-media-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/metal-gpu-textures.patch', 'client/protocol/desktop-media/pyrowave-sdk.pin') }}
       - name: Build the application and verify a relocated copy
         run: |
           python3 desktop/package-macos.py --debug
@@ -124,6 +124,14 @@ jobs:
           python3 desktop/tests/verify_macos_bundle.py --arch universal "$dmg"
           python3 -m unittest discover -s desktop/tests -p "test_package_macos_universal.py"
           python3 -m unittest discover -s ../scripts -p "test_gen_homebrew_cask.py"
+      - name: Package the native Metal PyroWave decoder
+        if: runner.arch == 'ARM64'
+        run: |
+          python3 desktop/package-macos.py --debug --pyrowave-metal
+          python3 desktop/tests/verify_macos_bundle.py --arch arm64 target/debug/Nightjar.app
+          test -s target/debug/Nightjar.app/Contents/Resources/Licenses/PyroWave-SDK-MIT
+          # The virtual Mac may have no Metal device (2). A load failure (1) fails the job.
+          target/debug/Nightjar.app/Contents/MacOS/nightjar --check-pyrowave "$RUNNER_TEMP/metal.txt" || test "$?" = 2
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.media-cache.outputs.cache-hit != 'true'

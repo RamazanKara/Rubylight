@@ -18,16 +18,34 @@ fn draw(
     format: u32,
 ) -> Vec<[u8; 3]> {
     let info = frame.info();
+    draw_picture(
+        renderer,
+        texture,
+        Picture::Frame(frame),
+        format,
+        info.width,
+        info.height,
+    )
+}
+
+fn draw_picture(
+    renderer: *mut SDL_Renderer,
+    texture: &mut VideoTexture,
+    picture: Picture,
+    format: u32,
+    width: i32,
+    height: i32,
+) -> Vec<[u8; 3]> {
     let decoded = Decoded {
-        picture: Picture::Frame(frame),
+        picture,
         setup: VideoSetup {
             format,
-            width: info.width,
-            height: info.height,
+            width,
+            height,
             fps: 60,
             chroma_packing: 0,
-            logical_width: info.width,
-            logical_height: info.height,
+            logical_width: width,
+            logical_height: height,
             color_space: 1,
             color_range: 0,
         },
@@ -43,11 +61,7 @@ fn draw(
         first_block_us: 0,
         visible: None,
     };
-    assert!(
-        texture.upload(renderer, &decoded),
-        "{:?}",
-        texture.failure
-    );
+    assert!(texture.upload(renderer, &decoded), "{:?}", texture.failure);
     drop(decoded);
     // The renderer, texture and readback surface are live on the main thread.
     unsafe {
@@ -207,6 +221,91 @@ fn check_surfaces(renderer: *mut SDL_Renderer) {
     texture.destroy();
 }
 
+// Read through the same presenter as a stream. Alternating two different pictures with
+// two sets forces reuse and catches a stale or prematurely returned texture.
+#[cfg(pyrowave_metal)]
+fn check_pyrowave(renderer: *mut SDL_Renderer) {
+    use crate::stream::pyrowave::{GpuStream, Pyrowave};
+    use nightjar_core::sdp::{
+        VIDEO_FORMAT_PYROWAVE, VIDEO_FORMAT_PYROWAVE_444, VIDEO_FORMAT_PYROWAVE_MAIN10,
+        VIDEO_FORMAT_PYROWAVE_MAIN10_444,
+    };
+
+    let device = crate::sdl::renderer_pointer(renderer, SDL_PROP_RENDERER_GPU_DEVICE_POINTER);
+    for (full, width, height, formats, frames) in [
+        (
+            false,
+            132,
+            98,
+            [VIDEO_FORMAT_PYROWAVE, VIDEO_FORMAT_PYROWAVE_MAIN10],
+            [
+                include_bytes!("../../tests/fixtures/pyrowave-420-8.bin").as_slice(),
+                include_bytes!("../../tests/fixtures/pyrowave-420-10.bin").as_slice(),
+            ],
+        ),
+        (
+            true,
+            131,
+            97,
+            [VIDEO_FORMAT_PYROWAVE_444, VIDEO_FORMAT_PYROWAVE_MAIN10_444],
+            [
+                include_bytes!("../../tests/fixtures/pyrowave-444-8.bin").as_slice(),
+                include_bytes!("../../tests/fixtures/pyrowave-444-10.bin").as_slice(),
+            ],
+        ),
+    ] {
+        for (ten, format) in [false, true].into_iter().zip(formats) {
+            let mut decoder = GpuStream::new(device, width, height, full, ten, 2).unwrap();
+            let mut cpu = Pyrowave::cpu(width, height, full).unwrap();
+            let mut texture = VideoTexture::new(false, false);
+            let mut reference = VideoTexture::new(false, false);
+            // Reuse both plane sets, then reconnect with the last picture still on screen.
+            for (index, data) in [frames[0], frames[1], frames[0], frames[1]]
+                .into_iter()
+                .enumerate()
+            {
+                if index == 2 {
+                    decoder.flush();
+                    cpu.flush();
+                }
+                let gpu = decoder.frame(data, &mut || false).unwrap();
+                let expected = cpu.frame(data, &mut || false).unwrap();
+                let got = draw_picture(
+                    renderer,
+                    &mut texture,
+                    gpu.picture,
+                    format,
+                    width as i32,
+                    height as i32,
+                );
+                let want = draw_picture(
+                    renderer,
+                    &mut reference,
+                    expected.picture,
+                    format,
+                    width as i32,
+                    height as i32,
+                );
+                assert!(got.windows(2).any(|pair| pair[0] != pair[1]));
+                let error = got
+                    .iter()
+                    .flatten()
+                    .zip(want.iter().flatten())
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap();
+                assert!(
+                    error <= 3,
+                    "PyroWave Metal {width}x{height} 10-bit={ten}: {error} codes from CPU"
+                );
+            }
+            texture.destroy();
+            reference.destroy();
+            println!("PyroWave Metal {width}x{height} 10-bit={ten} passed");
+        }
+    }
+}
+
 pub fn run() {
     upscale::check_scalers();
     // The test subprocess owns SDL and all its resources until this check exits.
@@ -231,6 +330,8 @@ pub fn run() {
             pyrowave_gpu::probe(renderer, depth).expect("PyroWave fixture reconstruction");
             color_probe::planes_drawable(renderer, depth).expect("Metal plane shader");
         }
+        #[cfg(pyrowave_metal)]
+        check_pyrowave(renderer);
         let modes = packed444::probe(renderer, Hardware::VideoToolbox)
             .expect("packed 4:4:4 pixel comparison");
         assert_ne!(modes, 0, "no packed format passed");

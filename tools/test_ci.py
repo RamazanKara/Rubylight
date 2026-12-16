@@ -462,6 +462,76 @@ class NightjarPlayWorkflow(unittest.TestCase):
 
 
 class MirrorAndReleaseWorkflows(unittest.TestCase):
+    def test_retry_only_unassigned_apple_jobs_before_publication(self):
+        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/retry-apple-runner.yml').read_text())
+        step, = workflow['jobs']['retry']['steps']
+        self.assertEqual(step['shell'], 'python')
+        self.assertEqual(workflow['permissions'], {'actions': 'write', 'checks': 'read'})
+        run = dict(id=42, event='workflow_dispatch', head_branch='main', run_attempt=1,
+                   conclusion='failure', html_url='https://example.org/run')
+        mac = dict(id=7, name='desktop-macos-universal', conclusion='cancelled',
+                   runner_name='', steps=[], labels=['macos-26'])
+        ios = dict(mac, id=8, name='ios', labels=['macos-15'])
+        message = 'The job was not acquired by Runner of type hosted even after multiple attempts'
+
+        def replay(*jobs, annotation=message, release='skipped', stale=False, **changes):
+            event = dict(run, **changes)
+            jobs = [*jobs, dict(name='release', conclusion=release), dict(name='android', conclusion='success')]
+            responses = {
+                'actions/runs/42/jobs?per_page=100': dict(total_count=len(jobs), jobs=jobs),
+                'check-runs/7/annotations': [dict(message=annotation)],
+                'check-runs/8/annotations': [dict(message=annotation)],
+                'actions/runs/42': dict(event, run_attempt=event['run_attempt'] + int(stale)),
+                'actions/runs/42/rerun-failed-jobs': {},
+            }
+
+            def gh(command):
+                self.assertEqual(command[:2], ['gh', 'api'])
+                return json.dumps(responses[command[2].removeprefix('repos/test/nightjar/')])
+
+            with tempfile.TemporaryDirectory() as folder:
+                path = pathlib.Path(folder) / 'event.json'
+                path.write_text(json.dumps(dict(workflow_run=event)))
+                with mock.patch.dict(os.environ, GITHUB_EVENT_PATH=str(path), GITHUB_REPOSITORY='test/nightjar'), \
+                     mock.patch.object(subprocess, 'check_output', side_effect=gh) as api, \
+                     contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(SystemExit):
+                    exec(step['run'], {})
+            return [c.args[0][2:] for c in api.call_args_list if 'POST' in c.args[0]]
+
+        retry = [['repos/test/nightjar/actions/runs/42/rerun-failed-jobs', '--method', 'POST']]
+        self.assertEqual(replay(mac, ios), retry)
+        self.assertEqual(replay(mac, event='push', head_branch='v7.9.1', run_attempt=3), retry)
+        self.assertEqual(replay(mac, head_branch='v7.9.1-rc.1'), [])
+        self.assertEqual(replay(mac, run_attempt=4), [])
+        self.assertEqual(replay(mac, stale=True), [])
+        self.assertEqual(replay(mac, release='success'), [])
+        self.assertEqual(replay(mac, annotation='Cancelled by user'), [])
+        self.assertEqual(replay(mac, dict(ios, conclusion='failure')), [])
+        self.assertEqual(replay(dict(mac, runner_name='Mac', steps=[{}])), [])
+        self.assertEqual(replay(dict(mac, labels=['ubuntu-latest'])), [])
+
+    def test_stable_dry_run_requires_both_apple_packages_even_with_override(self):
+        workflow = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text())
+        steps = workflow['jobs']['release']['steps']
+        audit = next(s['run'] for s in steps if s.get('name') == 'Check the release packages')
+        script = audit.split("python3 - <<'PY'\n")[1].split('\nPY\n')[0]
+
+        def check(missing='', version='7.9.3', publish='false', override='false'):
+            env = dict(VERSION=version, PUBLISH=publish, ALLOW_INCOMPLETE=override)
+            with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()), \
+                 mock.patch.object(pathlib.Path, 'is_file', lambda p: not (missing and p.name.endswith(missing))), \
+                 mock.patch.object(pathlib.Path, 'stat', return_value=mock.Mock(st_size=1)):
+                exec(script, {})
+
+        check()
+        for suffix in ('macos-universal.dmg', '.ipa'):
+            with self.assertRaises(SystemExit):
+                check(suffix, override='true')
+            with self.assertRaises(SystemExit):
+                check(suffix, publish='true')
+            check(suffix, publish='true', override='true')
+            check(suffix, version='7.9.3-rc.1', publish='true')
+
     def test_promoted_releases_reach_the_feeds_and_play_despite_skipped_builds(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))
         jobs = release['jobs']

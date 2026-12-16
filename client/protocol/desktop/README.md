@@ -155,6 +155,12 @@ version and dylib references. The opt-in hardware check needs a Metal-capable di
 VideoToolbox HEVC Main10 decoder. It compares pixels from native NV12 and P010 imports with their
 mapped planes, then exercises FSR1, SGSR1, PyroWave and packed chroma.
 
+For the native PyroWave check, set `NIGHTJAR_PYROWAVE_METAL=1` before running
+`desktop-media/macos-deps.sh` and the hardware test below. Use the prefix the script
+prints for `NIGHTJAR_FFMPEG_DIR` and its `lib/pkgconfig` for `PKG_CONFIG_PATH`.
+The check compares 8- and 10-bit 4:2:0 and 4:4:4 with CPU decode, reuses the decoder
+and switches to packed chroma on the same renderer.
+
 ```sh
 cargo test --locked -p nightjar-desktop -p nightjar-core -p nightjar-policy
 cargo test --locked --manifest-path core/Cargo.toml

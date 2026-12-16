@@ -35,3 +35,44 @@
          if (verboseLogs) {
              SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "SDL_GPU Driver: Metal");
          }
+--- a/src/render/SDL_sysrender.h
++++ b/src/render/SDL_sysrender.h
+@@ -28,2 +28,5 @@
+ #include "SDL_yuv_sw_c.h"
++#ifdef SDL_VIDEO_RENDER_GPU
++#include "gpu/SDL_pipeline_gpu.h"
++#endif
+ 
+@@ -140,2 +143,5 @@
+     SDL_GPUShader *fragment_shader;
++#ifdef SDL_VIDEO_RENDER_GPU
++    GPU_PipelineCache pipeline_cache;
++#endif
+ 
+--- a/src/render/gpu/SDL_render_gpu.c
++++ b/src/render/gpu/SDL_render_gpu.c
+@@ -1000,3 +1000,13 @@
+ 
+-    SDL_GPUGraphicsPipeline *pipe = GPU_GetPipeline(&data->pipeline_cache, &data->shaders, data->device, &pipe_params);
++    // The renderer caches by shader address. A later stream (e.g. packed
++    // 4:4:4 after PyroWave) can reuse that address for a different shader.
++    // Keep custom pipelines only as long as the state that binds the shader.
++    GPU_PipelineCache *cache = &data->pipeline_cache;
++    if (custom_frag_shader) {
++        cache = &custom_state->pipeline_cache;
++        if (!cache->table && !GPU_InitPipelineCache(cache, data->device)) {
++            return;
++        }
++    }
++    SDL_GPUGraphicsPipeline *pipe = GPU_GetPipeline(cache, &data->shaders, data->device, &pipe_params);
+     if (!pipe) {
+--- a/src/render/SDL_render.c
++++ b/src/render/SDL_render.c
+@@ -6214,2 +6214,7 @@
+     }
++#ifdef SDL_VIDEO_RENDER_GPU
++    if (state->pipeline_cache.table) {
++        GPU_DestroyPipelineCache(&state->pipeline_cache);
++    }
++#endif
+     SDL_free(state->sampler_bindings);

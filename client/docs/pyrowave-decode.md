@@ -38,8 +38,9 @@ They exclude any remaining delay to scanout. CPU is the Nightjar process as a pe
 | 60 | KosmicKrisp | 60.0 | 22.07 | 27.49 | 22.6% |
 | 60 | Metal | 60.1 | 15.97 | 21.57 | 13.3% |
 
-CPU and Metal used the same local release build based on `b138e533a`. KosmicKrisp
-used the installed Nightjar 7.9.4. The exact revisions may differ. The host was an
+CPU and Metal used the same local release build based on `b138e533a`, before the fix
+to SDL's pipeline cache on a change of shader. KosmicKrisp used the installed
+Nightjar 7.9.4. The exact revisions may differ. The host was an
 installed Rubylight 7.9.4. Its send stage limited one 60 fps KosmicKrisp run to 52 fps.
 The host also warned that the bitrate was below the recommendation. These runs measure
 presentation and CPU use on one Mac. They do not establish picture quality at that rate.

@@ -321,12 +321,39 @@ pub fn run() {
         let native = crate::sdl::create_renderer_with(window, false, false);
         assert!(!native.is_null(), "{}", crate::sdl::error());
         assert_eq!(crate::sdl::renderer_name(native), "metal");
+        #[cfg(pyrowave_metal)]
+        {
+            // The launcher uses the Metal renderer until a stream needs the GPU renderer.
+            let device = crate::sdl::renderer_pointer(native, SDL_PROP_RENDERER_GPU_DEVICE_POINTER);
+            assert!(device.is_null());
+            for ten_bit in [false, true] {
+                (0..500)
+                    .find_map(|_| {
+                        crate::stream::pyrowave_mode::settings_probe_with_auto(
+                            device, ten_bit, true,
+                        )
+                        .or_else(|| {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                            None
+                        })
+                    })
+                    .expect("the PyroWave settings probe timed out")
+                    .expect("Auto offers PyroWave before the renderer switch");
+            }
+            crate::stream::pyrowave_mode::settings_probe_reset();
+        }
         check_surfaces(native);
         let _ = crate::sdl::destroy_renderer(native);
 
         let renderer = crate::sdl::create_renderer_with(window, true, false);
         assert!(!renderer.is_null(), "{}", crate::sdl::error());
         for depth in [false, true] {
+            #[cfg(pyrowave_metal)]
+            crate::stream::pyrowave_mode::gpu_probe(
+                crate::sdl::renderer_pointer(renderer, SDL_PROP_RENDERER_GPU_DEVICE_POINTER),
+                depth,
+            )
+            .expect("PyroWave on the stream renderer");
             pyrowave_gpu::probe(renderer, depth).expect("PyroWave fixture reconstruction");
             color_probe::planes_drawable(renderer, depth).expect("Metal plane shader");
         }

@@ -412,16 +412,23 @@ static const unsigned kLooksToHold = 4;
 static void nj_ios_watch_the_hand(void) {
     static dispatch_source_t timer;
     static unsigned looks = 0;
+    // Nothing to look for while the window may turn, as after a stream.
+    if (!g_stay_sideways) {
+        if (timer) {
+            dispatch_source_cancel(timer);
+            timer = nil;
+        }
+        looks = 0;
+        g_turning_around = false;
+        return;
+    }
     if (timer) {
         return;
     }
     timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
     dispatch_source_set_event_handler(timer, ^{
-        if (!g_stay_sideways) {
-            looks = 0;
-            g_turning_around = false;
-        } else if (g_turning_around) {
+        if (g_turning_around) {
             // By then the window has turned, and is held there.
             if (++looks >= kLooksToHold) {
                 looks = 0;
@@ -442,13 +449,15 @@ static void nj_ios_watch_the_hand(void) {
 void nj_ios_orientations_changed(void *ui_window, bool stay_sideways) {
     @autoreleasepool {
         g_stay_sideways = stay_sideways;
+        if (@available(iOS 26.0, *)) {
+            nj_ios_watch_the_hand();
+        }
         UIViewController *controller = nj_ios_active_window(ui_window).rootViewController;
         if (!controller) {
             return;
         }
         if (@available(iOS 26.0, *)) {
             class_addMethod([controller class], @selector(prefersInterfaceOrientationLocked), (IMP)nj_ios_prefers_lock, "B@:");
-            nj_ios_watch_the_hand();
             // By name, as the iOS 18 SDK does not declare it.
             [controller performSelector:@selector(setNeedsUpdateOfPrefersInterfaceOrientationLocked)];
         }

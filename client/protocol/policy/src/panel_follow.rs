@@ -77,6 +77,12 @@ pub fn pane_below_fold(window: (f32, f32), safe: Insets, fold: Rect) -> Option<I
     (fold.w > fold.h && fold.y > safe.top && top < window.1 - safe.bottom).then_some(Insets { top, ..safe })
 }
 
+/// The insets of the pane above a fold that lies across the window, the picture's while
+/// [`pane_below_fold`] is the controls': whichever of the two is larger, they never share one.
+pub fn pane_above_fold(window: (f32, f32), safe: Insets, fold: Rect) -> Option<Insets> {
+    pane_below_fold(window, safe, fold).map(|_| Insets { bottom: window.1 - fold.y, ..safe })
+}
+
 /// Where a picture of `picture` size goes above a fold that lies across the window (iPhone Duo half
 /// open): the whole picture, as large as it can be between the top of `pane` and the far edge of the
 /// fold, `fold_bottom`. The fold's own strip takes the few rows by which a picture a little taller
@@ -126,6 +132,21 @@ mod tests {
         assert_eq!(pane_below_fold((669.0, 951.0), safe, across), Some(Insets { top: 495.5, ..safe }));
         let upright = Rect { x: 455.5, y: 0.0, w: 40.0, h: 669.0 };
         assert_eq!(pane_below_fold((951.0, 669.0), safe, upright), None, "a landscape stream keeps the screen");
+    }
+
+    #[test]
+    fn the_picture_stays_above_the_fold_also_where_the_side_below_is_larger() {
+        let window = (669.0, 951.0);
+        let across = Rect { x: 0.0, y: 455.5, w: 669.0, h: 40.0 };
+        // A camera or status bar at the top leaves less room there than below.
+        let safe = Insets { top: 62.0, bottom: 34.0, ..Insets::default() };
+        assert_eq!(pane_beside_fold(window, safe, across).top, 495.5, "the larger side is below");
+        let above = pane_above_fold(window, safe, across).unwrap();
+        let below = pane_below_fold(window, safe, across).unwrap();
+        assert_eq!(above, Insets { top: 62.0, bottom: 495.5, ..Insets::default() });
+        assert!(window.1 - above.bottom <= below.top);
+        let upright = Rect { x: 455.5, y: 0.0, w: 40.0, h: 669.0 };
+        assert_eq!(pane_above_fold((951.0, 669.0), safe, upright), None);
     }
 
     #[test]

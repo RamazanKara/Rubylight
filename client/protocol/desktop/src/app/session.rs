@@ -796,7 +796,8 @@ impl App {
                     unsafe { SDL_GetWindowSize(window, &mut w, &mut h) };
                     let size = (w as f32, h as f32);
                     (
-                        nightjar_policy::panel_follow::pane_beside_fold(size, safe, fold),
+                        nightjar_policy::panel_follow::pane_above_fold(size, safe, fold)
+                            .unwrap_or_else(|| nightjar_policy::panel_follow::pane_beside_fold(size, safe, fold)),
                         nightjar_policy::panel_follow::pane_below_fold(size, safe, fold),
                     )
                 }

@@ -14,12 +14,18 @@ class MemoryStorage {
   removeItem(key) { this.map.delete(key); }
 }
 
-test('a touch screen on desktop Linux counts as a car browser, a desktop without touch does not', () => {
-  assert.equal(carBrowser(TESLA_UA, 10), true);
-  assert.equal(carBrowser(TESLA_UA, 0), false);
-  assert.equal(carBrowser('Mozilla/5.0 (Linux; Android 14) Chrome/148.0', 5), false);
-  assert.equal(carBrowser('Mozilla/5.0 (X11; CrOS x86_64 15000.0.0) Chrome/148.0', 5), false);
-  assert.equal(carBrowser('Mozilla/5.0 (X11; Linux) Tesla/2026.44', 0), true);
+test('desktop Linux with only a touch screen counts as a car browser; a mouse, a trackpad or no touch does not', () => {
+  assert.equal(carBrowser(TESLA_UA, 10, false), true);
+  // A laptop with a touch screen also reports its trackpad.
+  assert.equal(carBrowser(TESLA_UA, 10, true), false);
+  assert.equal(carBrowser(TESLA_UA, 0, false), false);
+  assert.equal(carBrowser('Mozilla/5.0 (Linux; Android 14) Chrome/148.0', 5, false), false);
+  assert.equal(carBrowser('Mozilla/5.0 (X11; CrOS x86_64 15000.0.0) Chrome/148.0', 5, false), false);
+});
+
+test('a user agent that names the car counts whatever its pointers are', () => {
+  assert.equal(carBrowser('Mozilla/5.0 (X11; Linux) Tesla/2026.44', 0, true), true);
+  assert.equal(carBrowser('Mozilla/5.0 (X11; Linux x86_64) QtCarBrowser Safari/534.34', 1, true), true);
 });
 
 test('the address switch reads on, off and auto, even after a second question mark', () => {

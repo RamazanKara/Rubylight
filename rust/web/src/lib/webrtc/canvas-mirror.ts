@@ -21,12 +21,23 @@ export const CANVAS_KEY = 'rubylight.canvas';
 const MODES: readonly CanvasMode[] = ['auto', 'on', 'off'];
 
 /**
- * Whether the user agent looks like a car's browser. A Tesla sends a desktop Linux Chrome agent
- * without "Tesla" in it, so a touch screen on desktop X11 Linux (not Android or ChromeOS) counts.
+ * Whether this looks like a car's browser. A Tesla sends a desktop Linux Chrome agent without
+ * "Tesla" in it, so desktop X11 Linux (not Android or ChromeOS) whose only pointer is a touch
+ * screen counts. `mouse` says the browser reports a mouse or trackpad as well ({@link hasMouse}):
+ * that is a laptop or desktop with a touch screen, which shows its video as usual.
  */
-export function carBrowser(ua: string, maxTouchPoints: number): boolean {
+export function carBrowser(ua: string, maxTouchPoints: number, mouse: boolean): boolean {
   if (/Tesla|QtCarBrowser/i.test(ua)) return true;
-  return /X11; Linux/.test(ua) && !/Android|CrOS/.test(ua) && maxTouchPoints > 0;
+  return /X11; Linux/.test(ua) && !/Android|CrOS/.test(ua) && maxTouchPoints > 0 && !mouse;
+}
+
+/** Whether the browser reports a mouse or trackpad: a pointer that is precise or can hover. */
+export function hasMouse(): boolean {
+  try {
+    return window.matchMedia('(any-pointer: fine), (any-hover: hover)').matches;
+  } catch {
+    return false;
+  }
 }
 
 /** Reads `canvas=` from an address, tolerating `?a=1?canvas=on` as typed by hand on a car screen. */
@@ -64,7 +75,7 @@ export function wantsCanvas(): boolean {
     storage = null;
   }
   const mode = canvasMode(location.href, storage);
-  return mode === 'on' || (mode === 'auto' && carBrowser(navigator.userAgent, navigator.maxTouchPoints ?? 0));
+  return mode === 'on' || (mode === 'auto' && carBrowser(navigator.userAgent, navigator.maxTouchPoints ?? 0, hasMouse()));
 }
 
 interface TrackFrame {
@@ -74,8 +85,12 @@ interface TrackFrame {
 }
 type Processor = new (init: { track: MediaStreamTrack }) => { readable: ReadableStream<TrackFrame> };
 
-/** Polls for a new video track this often; a stream's tracks arrive after `srcObject` is set. */
-const WATCH_MS = 500;
+/**
+ * The video element's own events after which another track may be the one to draw. A stream's
+ * tracks arrive after `srcObject` is set, and `timeupdate` keeps coming while the element plays,
+ * so the mirror needs no timer of its own.
+ */
+const WATCH_EVENTS = ['loadedmetadata', 'emptied', 'resize', 'timeupdate', 'ended'] as const;
 
 /**
  * Svelte action: `<video use:canvasMirror={enabled}>`. Adds a canvas after the video and keeps it
@@ -86,7 +101,6 @@ export function canvasMirror(video: HTMLVideoElement, enabled: boolean = wantsCa
   let ctx: CanvasRenderingContext2D | null = null;
   let trackId = '';
   let stopPump: (() => void) | null = null;
-  let watch = 0;
 
   const currentTrack = (): MediaStreamTrack | null => {
     const media = video.srcObject;
@@ -122,6 +136,8 @@ export function canvasMirror(video: HTMLVideoElement, enabled: boolean = wantsCa
         } catch {
           // The track ended or the reader was cancelled.
         }
+        // A track that ended by itself (the connection closed) leaves its last frame: look again.
+        if (!stopped) check();
       })();
       return () => {
         stopped = true;
@@ -170,22 +186,12 @@ export function canvasMirror(video: HTMLVideoElement, enabled: boolean = wantsCa
     ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) as CanvasRenderingContext2D | null;
     video.after(canvas);
     check();
-    // Looks at the video element only, never at the host, and re-arms itself so it stops with the mirror.
-    const tick = () => {
-      check();
-      watch = window.setTimeout(tick, WATCH_MS);
-    };
-    watch = window.setTimeout(tick, WATCH_MS);
-    video.addEventListener('loadedmetadata', check);
-    video.addEventListener('emptied', check);
+    for (const name of WATCH_EVENTS) video.addEventListener(name, check);
     console.info('Rubylight: drawing the stream on a canvas (?canvas=off turns it off on this device).');
   };
 
   const stop = () => {
-    clearTimeout(watch);
-    watch = 0;
-    video.removeEventListener('loadedmetadata', check);
-    video.removeEventListener('emptied', check);
+    for (const name of WATCH_EVENTS) video.removeEventListener(name, check);
     stopPump?.();
     stopPump = null;
     trackId = '';

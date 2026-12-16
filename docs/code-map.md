@@ -104,7 +104,7 @@ Built with Svelte 5 and Vite into three bundles (`dist/` admin console, `dist/gu
 | App shell, routing, state | `App.svelte`, `lib/navigation.ts`, `lib/session.svelte.ts`, `lib/api.ts`, `lib/api/`, `lib/errors.ts`, `lib/feedback.svelte.ts`, `styles/tokens.css` (synced to `site/tokens.css` via `tools/sync_site_tokens.py`) |
 | Settings schema | `lib/schema/` (`*.gen.ts` generated from `rust/core/config/settings.toml`; `lib/schema/tiers.ts` and `lib/schema/main.ts` wrap them), `pages/Settings.svelte`, `pages/SettingsHome.svelte`, `components/settings/` |
 | Pages & feature panels | `pages/` (`pages/Overview.svelte`, `pages/Library.svelte`, `pages/Devices.svelte`, `pages/Sessions.svelte`, `pages/Clips.svelte`, `pages/Stream.svelte`, `pages/Tokens.svelte`, `pages/Logs.svelte`, `pages/Webhooks.svelte`), `components/` (`components/library/`, `components/devices/`, `components/dvr/`, `components/overview/`, `components/tokens/scopes.ts`, `components/maintenance/`, `components/network/`) |
-| WebRTC browser players | `lib/webrtc/` (`lib/webrtc/client.ts`, `lib/webrtc/guest.ts`, `lib/webrtc/play.ts`, `lib/webrtc/input.ts`, `lib/webrtc/surface-input.ts` shared pointer-lock/keyboard/pointer/wheel plumbing), `pages/Stream.svelte`, `guest/Guest.svelte`, `play/Play.svelte` |
+| WebRTC browser players | `lib/webrtc/` (`lib/webrtc/client.ts`, `lib/webrtc/guest.ts`, `lib/webrtc/play.ts`, `lib/webrtc/input.ts`, `lib/webrtc/surface-input.ts` shared pointer-lock/keyboard/pointer/wheel plumbing, `lib/webrtc/canvas-mirror.ts` canvas picture for car browsers that hide video elements), `pages/Stream.svelte`, `guest/Guest.svelte`, `play/Play.svelte` |
 
 ## Checklists
 

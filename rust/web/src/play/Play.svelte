@@ -17,6 +17,7 @@
   import PlayStatsCapsule from './PlayStatsCapsule.svelte';
   import { activePad, firstSource, hints, keySource, pointerSource, type HintContext, type InputSource } from './play-input-source';
   import { CODECS, codecName, defaultChoice, fitChoice, hardwareCodecs, optionFor, receivableCodecs, streamOptions, type AppEntry, type Choice, type StreamOption } from '../lib/webrtc/client';
+  import { canvasMirror } from '../lib/webrtc/canvas-mirror';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { CachedRect, cropPadding, exitPointerLock, requestPointerLock, shownSize } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
@@ -738,7 +739,7 @@
       oncontextmenu={(event) => event.preventDefault()}
       onblur={blurred}
     >
-      <video id="play-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
+      <video id="play-video" bind:this={video} use:canvasMirror autoplay playsinline onresize={syncCursor}></video>
       {#if showOverlayCursor && overlayCursor}
         <img
           class="remote-cursor"

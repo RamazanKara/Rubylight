@@ -108,6 +108,17 @@ jobs:
           mkdir -p "$NIGHTJAR_SHOTS"
           # Keep the exact same -p package set as the nextest step above so Cargo reuses its feature-unified test binaries without recompiling.
           cargo nextest run --config-file ../../.config/nextest.toml --profile ci --locked --no-fail-fast -p nightjar-desktop -p nightjar-desktop-config -p nightjar-desktop-ui -p nightjar-desktop-media -p nightjar-desktop-usb -p nightjar-core -p nightjar-policy -p rubylight-protocol --run-ignored ignored-only -E '(package(nightjar-desktop) | package(nightjar-desktop-ui)) & test(screenshot)'
+      - name: Package the native Metal PyroWave decoder
+        if: runner.arch == 'ARM64'
+        run: |
+          python3 desktop/package-macos.py --debug --pyrowave-metal
+          python3 desktop/tests/verify_macos_bundle.py --arch arm64 --pyrowave-metal target/debug/Nightjar.app
+          # Compile the hardware check and exercise decoder selection without a display.
+          export NIGHTJAR_PYROWAVE_METAL=1
+          native_prefix=$(desktop-media/macos-deps.sh "$PWD/target/macos-native")
+          export NIGHTJAR_FFMPEG_DIR="$native_prefix" PKG_CONFIG_PATH="$native_prefix/lib/pkgconfig"
+          # Include the desktop crate for the same objc2 features as the packaged app.
+          cargo test --locked -p nightjar-desktop -p nightjar-desktop-media --features demo-library --lib pyrowave_mode::tests
       - name: Cross-package Intel and build/verify the Universal .dmg on Apple Silicon
         if: runner.arch == 'ARM64'
         run: |
@@ -121,31 +132,9 @@ jobs:
             --x86_64 "$RUNNER_TEMP/intel-archive/Nightjar.app" \
             --out-dir "$RUNNER_TEMP/universal"
           dmg=$(ls "$RUNNER_TEMP"/universal/Nightjar-*-macos-universal.dmg)
-          python3 desktop/tests/verify_macos_bundle.py --arch universal "$dmg"
+          python3 desktop/tests/verify_macos_bundle.py --arch universal --pyrowave-metal "$dmg"
           python3 -m unittest discover -s desktop/tests -p "test_package_macos_universal.py"
           python3 -m unittest discover -s ../scripts -p "test_gen_homebrew_cask.py"
-      - name: Package the native Metal PyroWave decoder
-        if: runner.arch == 'ARM64'
-        run: |
-          python3 desktop/package-macos.py --debug --pyrowave-metal
-          python3 desktop/tests/verify_macos_bundle.py --arch arm64 target/debug/Nightjar.app
-          test -s target/debug/Nightjar.app/Contents/Resources/Licenses/PyroWave-SDK-MIT
-          # Only PYROWAVE_ERROR_UNSUPPORTED_DEVICE (-5) is expected on a virtual Mac.
-          report="$RUNNER_TEMP/metal.txt"
-          status=0
-          target/debug/Nightjar.app/Contents/MacOS/nightjar --check-pyrowave "$report" || status=$?
-          grep -Fx 'load: ok' "$report"
-          if [ "$status" = 2 ]; then
-            grep -Fx 'probe: the processor decodes: the PyroWave Metal decoder did not start (error -5)' "$report"
-          else
-            test "$status" = 0
-            grep -Fx 'probe: ok' "$report"
-          fi
-          # Compile the hardware check and exercise decoder selection without a display.
-          export NIGHTJAR_PYROWAVE_METAL=1
-          native_prefix=$(desktop-media/macos-deps.sh "$PWD/target/macos-native")
-          export NIGHTJAR_FFMPEG_DIR="$native_prefix" PKG_CONFIG_PATH="$native_prefix/lib/pkgconfig"
-          cargo test --locked -p nightjar-desktop-media --features demo-library --lib pyrowave_mode::tests
       # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.ref == 'refs/heads/main' && steps.media-cache.outputs.cache-hit != 'true'
@@ -153,7 +142,7 @@ jobs:
           path: client/protocol/target/macos-native/*/prefix
           key: ${{ steps.media-cache.outputs.cache-primary-key }}
 
-  # PyroWave's GPU decoder on Apple silicon: Mesa's KosmicKrisp Vulkan driver (Metal 4, macOS 26)
+  # The optional Vulkan build on Apple silicon: Mesa's KosmicKrisp Vulkan driver (Metal 4, macOS 26)
   # and the Vulkan loader, built and cached here, then a check that the loader finds the driver
   # through the manifest the app ships. The runner is a virtual Mac: whether its GPU takes
   # KosmicKrisp is printed, not required.
@@ -237,7 +226,6 @@ jobs:
         with:
           path: client/protocol/target/macos-native/*/prefix
           key: macos-media-${{ runner.arch }}-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch') }}
-      # As release.yml's arm64 leg packages it: a release build, zipped, then unpacked and checked.
       - name: Package the release Nightjar.app with KosmicKrisp and the PyroWave SDK
         run: |
           python3 desktop/package-macos.py --arch arm64 --zip --vulkan "$VULKAN_PREFIX" --pyrowave-sdk "$GITHUB_WORKSPACE/pyrowave-sdk"

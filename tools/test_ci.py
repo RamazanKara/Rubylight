@@ -95,10 +95,17 @@ class Filters(unittest.TestCase):
             self.assertNotEqual(run_key(), base)
         for wf_path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml',
                         'client/.github/workflows/release.yml'):
-            text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
-            for line in text.splitlines():
-                if 'key: macos-media-' in line:
-                    self.assertIn('metal-command-queue.patch', line, f'{wf_path}: {line}')
+            workflow = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
+            for job in workflow['jobs'].values():
+                steps = job.get('steps', [])
+                metal = any('--pyrowave-metal' in step.get('run', '') for step in steps)
+                for step in steps:
+                    key = step.get('with', {}).get('key', '')
+                    if key.startswith('macos-media-'):
+                        self.assertIn('metal-command-queue.patch', key, wf_path)
+                        if metal:
+                            self.assertIn('metal-gpu-textures.patch', key, wf_path)
+                            self.assertIn('pyrowave-sdk.pin', key, wf_path)
         for wf_path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml'):
             text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
             for line in text.splitlines():

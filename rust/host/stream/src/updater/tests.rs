@@ -281,7 +281,7 @@ fn disabling_automatic_updates_cancels_an_automatic_queue_only() {
         );
     }
     assert!(!status(h)["install_supported"].as_bool().unwrap());
-    assert_eq!(status(h)["update_check_interval"], 86400);
+    assert_eq!(status(h)["update_check_interval"], 3600);
     h.config
         .write()
         .unwrap()
@@ -362,10 +362,14 @@ fn repeated_failures_back_off_up_to_the_interval() {
 fn a_changed_interval_applies_without_a_restart_and_a_failed_check_is_retried() {
     let f = Fixture::new();
     let h = &f.host;
-    // Checked two hours ago with the default daily interval: not due.
+    // Checked two hours ago: due with the default hourly interval.
     let t = now();
     *h.updates.lock().unwrap() =
         json!({"checking":false,"check_failed":false,"checked_at":t - 7200});
+    assert!(check_due(h));
+    assert_eq!(status(h)["next_check_at"], t - 7200 + 3600);
+    // A daily interval is not due yet.
+    set_interval(h, "86400");
     assert!(!check_due(h));
     assert_eq!(status(h)["next_check_at"], t - 7200 + 86400);
     // The user picks the minimum: due now, same running host.
@@ -448,7 +452,8 @@ fn a_time_of_day_decides_the_check_in_place_of_the_interval() {
     };
     assert!(status(h)["update_check_time"].is_null());
     // The time was four hours ago and the last check eight hours ago: due,
-    // although the daily interval has not passed.
+    // although a daily interval has not passed.
+    set_interval(h, "86400");
     let time = hours_ago(4);
     set_time(h, &time);
     checked(8 * 3600);

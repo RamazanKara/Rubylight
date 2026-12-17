@@ -520,13 +520,13 @@ impl Config {
             self.integer("fec_percentage", 20)
         }
     }
-    /// Seconds between automatic update checks (`update_check_interval`, a day
-    /// unless set); 0 or less is no check, as is Updates `off`.
+    /// Seconds between automatic update checks (`update_check_interval`, an
+    /// hour unless set); 0 or less is no check, as is Updates `off`.
     pub fn update_check_interval(&self) -> i64 {
         if self.updates() == UpdatesMode::Off {
             0
         } else {
-            self.integer(UPDATE_CHECK_INTERVAL, 86400)
+            self.integer(UPDATE_CHECK_INTERVAL, 3600)
         }
     }
     /// `update_check_time`: the time of day (`HH:MM` on this PC's clock) of

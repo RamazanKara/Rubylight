@@ -483,7 +483,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         ios = dict(mac, id=8, name='ios', labels=['xcode-27'])
         message = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 
-        def replay(*jobs, annotation=message, release='skipped', stale=False, latest=42, **changes):
+        def replay(*jobs, annotation=message, release='skipped', stale=False, latest=42, newer=None, **changes):
             event = dict(run, **changes)
             jobs = [*jobs, dict(name='desktop', conclusion='success')]
             if release_build:
@@ -496,6 +496,12 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                 'actions/runs/42': dict(event, run_attempt=event['run_attempt'] + int(stale)),
                 'actions/runs/42/rerun-failed-jobs': {},
             }
+
+            if newer is not None:
+                responses['actions/workflows/release.yml/runs?per_page=100'] = dict(workflow_runs=[
+                    dict(id=42, run_number=263, head_branch=event['head_branch']),
+                    dict(id=43, run_number=264, head_branch=newer),
+                ])
 
             def gh(command):
                 self.assertEqual(command[:2], ['gh', 'api'])
@@ -525,7 +531,12 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
     def test_retry_only_unassigned_apple_jobs_before_publication(self):
         replay, mac, retry = self._apple_retry('client/.github/workflows/retry-apple-runner.yml', release_build=True)
         self.assertEqual(replay(mac, event='push', head_branch='v7.9.1', run_attempt=3), retry)
-        self.assertEqual(replay(mac, head_branch='v7.9.1-rc.1'), [])
+        rc = 'v7.9.3-rc.8'
+        self.assertEqual(replay(mac, head_branch=rc, newer='main'), retry)
+        self.assertEqual(replay(mac, head_branch=rc, newer='v7.9.3-rc.9'), [])
+        self.assertEqual(replay(mac, head_branch=rc, newer='v7.9.3'), [])
+        self.assertEqual(replay(mac, head_branch=rc, event='push'), [])
+        self.assertEqual(replay(mac, head_branch='v7.9.3-beta.1'), [])
         self.assertEqual(replay(mac, release='success'), [])
 
     def test_retry_unassigned_apple_jobs_on_latest_main_push(self):

@@ -139,7 +139,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | Sleep after idle — `sleep_after_idle_minutes` | `0` (off) | The PC sleeps only when you ask it to. |
 | Lock Windows when the last device leaves — `lock_on_last_disconnect` | `false` | Locking changes what you find at the PC after a stream, so it waits for you to ask. |
 | Updates — `updates` | `tell_me` | The host checks for a new release and tells you; you install it when you choose. |
-| Check how often — `update_check_interval` | `86400` seconds | Once a day. |
+| Check how often — `update_check_interval` | `3600` seconds | Once an hour. |
 | Daily check time — `update_check_time` | empty | The interval decides when the host checks, not a time of day. |
 | Include pre-releases — `notify_pre_releases` | `false` | Release candidates are offered only when you ask for them. |
 
@@ -1139,7 +1139,7 @@ For multiseat use, launch each process in its intended Windows session through y
 
 If you choose **Install automatically**, the installed Windows service waits for one minute without active streams, pending connections, remote-monitor sessions or running host apps. The updater validates the selected installer against the release's size and SHA-256. A download that a stream pauses, or that breaks off, goes on from where it stopped the next time (an HTTP range request, for the same installer only; a server that does not resume it gets a fresh download), and it counts as broken off only after 60 seconds without data, so a slow link finishes in time. An automatic installation that fails, also one setup rolled back, shows a warning in the console with the reason until you dismiss it; that release is not tried again automatically, and **Install when idle** or **Install now** on **Settings → Updates** installs it. Portable installations use the release download page instead.
 
-**Check how often** (`update_check_interval`, default `86400` seconds, at least `3600`) sets how often the host checks; it shows unless Updates is **Off**. With Updates **Off** there are no scheduled checks and no automatic installation; manual checks remain available.
+**Check how often** (`update_check_interval`, default `3600` seconds, which is also the minimum) sets how often the host checks; it shows unless Updates is **Off**. With Updates **Off** there are no scheduled checks and no automatic installation; manual checks remain available.
 
 To check at a time of day instead, choose **Daily at a set time** under **Check how often** (**All settings → This PC → Updates**) and enter a time on the 24-hour clock such as `03:00`; it is stored in `update_check_time`. The host then checks once a day, at the first moment it is free at or after that time on the PC's own clock, and with Updates on **Install automatically** a new release installs after that check under the same idle rule. If the PC is off, asleep or streaming at that time, the check runs as soon as it can afterwards, not a day later. The time follows the PC's time zone and daylight saving time. While a time is set the interval's length is not used, and Updates **Off** still turns scheduled checks off. A value that is not a time (`3am`, `25:00`) is reported in the host log and ignored, and the interval decides. An empty value, the default, keeps the interval.
 
@@ -1171,7 +1171,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | **Name and language: PC name** | `sunshine_name` | empty | Name shown to client devices. Leave empty to use the Windows computer name; discovery updates after a restart. |
 | Name and language: Couch-menu and fallback console language | `locale` | `en` (English) | Language for the Couch Menu and the fallback HTML console and connected tools. The main web console is English only. |
 | **Updates: Automatic updates** | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
-| Updates: Update check frequency | `update_check_interval` | `86400` s | How often to check for new releases, or check daily at a set time. |
+| Updates: Update check frequency | `update_check_interval` | `3600` s | How often to check for new releases, or check daily at a set time. |
 | Updates: Daily check time | `update_check_time` | empty | Local time (24-hour clock) for the daily update check when Update check frequency is set to daily. |
 | Updates: Include pre-releases | `notify_pre_releases` | `false` | Check for beta and pre-release builds. They receive fixes earlier but may contain bugs. |
 | Sleep and wake: Sleep after idle | `sleep_after_idle_minutes` | `0` min | Minutes of inactivity before putting this PC to sleep (0 disables). |

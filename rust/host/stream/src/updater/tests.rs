@@ -281,7 +281,7 @@ fn disabling_automatic_updates_cancels_an_automatic_queue_only() {
         );
     }
     assert!(!status(h)["install_supported"].as_bool().unwrap());
-    assert_eq!(status(h)["update_check_interval"], 86400);
+    assert_eq!(status(h)["update_check_interval"], 3600);
     h.config
         .write()
         .unwrap()

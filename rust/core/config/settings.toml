@@ -720,14 +720,14 @@ rust_accessor = { kind = "enum_ci", method = "updates", ret = "UpdatesMode", var
 key = "update_check_interval"
 part = "basics_core"
 type = "int"
-default = 86400
+default = 3600
 category = "general"
 group = "Updates"
 label = "Update check frequency"
 description = "How often to check for new releases, or check once daily at a fixed time."
 details = "Daily mode uses this PC's local clock and runs on the next wake or idle window if missed. Custom intervals are in seconds (minimum 3600)."
 inactive_hint = "Set Automatic updates to Notify only or Install automatically to use this setting."
-control = { kind = "number", min = 3600, step = 1, unit = "s", presets = [{ value = 21600, label = "Every 6 hours" }, { value = 86400, label = "Daily" }, { value = 604800, label = "Weekly" }], daily = { key = "update_check_time", label = "Daily at a set time" } }
+control = { kind = "number", min = 3600, step = 1, unit = "s", presets = [{ value = 3600, label = "Hourly" }, { value = 21600, label = "Every 6 hours" }, { value = 86400, label = "Daily" }, { value = 604800, label = "Weekly" }], daily = { key = "update_check_time", label = "Daily at a set time" } }
 visible_when = { text_neq = "updates", default = "tell_me", value = "off" }
 doc_summary = "How often to check for new releases, or check daily at a set time."
 

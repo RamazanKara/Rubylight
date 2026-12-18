@@ -1,0 +1,1 @@
+- **A quicker Logs page.** The console's Logs page draws only the lines in view of the 5000 it keeps, so it opens sooner and changing the level or searching no longer stalls on slower PCs. In Chrome with the CPU slowed 4x, going back to All levels took 40 ms instead of 270 ms, and a search keystroke 28 ms instead of 129 ms.

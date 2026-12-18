@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick, untrack } from 'svelte';
   import Button from '../Button.svelte';
   import EmptyState from '../EmptyState.svelte';
   import { indexOfId, markedRange, pieces, type LogLine } from './logtext';
@@ -30,8 +31,37 @@
   /** How far the view moves before other lines are marked: more than half a tall window stays covered. */
   const MARK_SLACK = 60;
 
+  /** Lines drawn above and below the view, so a fast scroll does not show blank rows. */
+  const OVERSCAN = 40;
+  /** Where lines wrap (LogView's narrow layout), they have no fixed height and all of them are drawn. */
+  const WRAPS = '(max-width: 520px)';
+
   let scroller = $state<HTMLDivElement>();
   let height = $state(480);
+  let top = $state(0);
+  /** Height of one line in px, measured once one is drawn. */
+  let row = $state(20.8);
+  let wraps = $state(typeof matchMedia === 'function' && matchMedia(WRAPS).matches);
+  $effect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const query = matchMedia(WRAPS);
+    const change = () => (wraps = query.matches);
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  });
+
+  // Up to 5000 lines: drawing all of them made each update, filter and search lay out every one.
+  const end = $derived(wraps ? lines.length : Math.min(lines.length, Math.ceil((top + height) / row) + OVERSCAN));
+  const start = $derived(wraps ? 0 : Math.max(0, Math.min(end, Math.floor(top / row) - OVERSCAN)));
+  const drawn = $derived(wraps ? lines : lines.slice(start, end));
+  /** The longest line in characters: the font is monospaced, so lines not drawn still set the scroll width. */
+  const widest = $derived(lines.reduce((most, line) => Math.max(most, line.text.length), 0));
+
+  function measure() {
+    const line = scroller?.querySelector<HTMLElement>('.line');
+    const size = line?.getBoundingClientRect().height;
+    if (size && Math.abs(size - row) > 0.01) row = size;
+  }
   /** Id of the line the marked lines are centred on. */
   let anchor = $state(0);
   const marked = $derived(markedRange(lines, anchor, MARK_SPAN));
@@ -49,10 +79,11 @@
   // Fill the window below the toolbar; the page itself should not scroll.
   function fit() {
     if (!scroller) return;
-    const top = scroller.getBoundingClientRect().top + window.scrollY;
+    const offset = scroller.getBoundingClientRect().top + window.scrollY;
     const main = scroller.closest('main');
     const bottom = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 24;
-    height = Math.max(280, Math.floor(window.innerHeight - top - bottom));
+    height = Math.max(280, Math.floor(window.innerHeight - offset - bottom));
+    measure();
   }
 
   $effect(() => {
@@ -75,19 +106,37 @@
     void lines;
     void height;
     void pattern;
-    if (follow && scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (follow && scroller) {
+      scroller.scrollTop = scroller.scrollHeight;
+      // Drawn before the scroll event comes, or the new lines show blank for a frame.
+      top = scroller.scrollTop;
+    }
+    measure();
     // New lines push the old ones up without a scroll event.
     locate();
   });
 
   $effect(() => {
-    if (current && scroller) scroller.querySelector('mark.current')?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    if (!current || !scroller) return;
+    const at = current;
+    // The current match may be on a line that is not drawn: bring it into the drawn range first.
+    // Untracked, so scrolling away from the match does not pull the view back to it.
+    untrack(() => {
+      if (wraps || !scroller) return;
+      const index = indexOfId(lines, at.id);
+      if (index < start || index >= end) {
+        scroller.scrollTop = index * row - (height - row) / 2;
+        top = scroller.scrollTop;
+      }
+    });
+    tick().then(() => scroller?.querySelector('mark.current')?.scrollIntoView({ block: 'center', inline: 'nearest' }));
   });
 
   let locating = 0;
 
   function onscroll() {
     if (!scroller) return;
+    top = scroller.scrollTop;
     const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 8;
     if (atBottom !== follow) follow = atBottom;
     cancelAnimationFrame(locating);
@@ -109,9 +158,15 @@
     {:else if empty}
       <div class="placeholder"><EmptyState icon="logs" title={empty.title}><p>{empty.text}</p></EmptyState></div>
     {:else}
-      <div class="lines">
+      <div
+        class="lines"
+        class:windowed={!wraps}
+        style:padding-top={wraps ? null : `calc(var(--space-2) + ${start * row}px)`}
+        style:padding-bottom={wraps ? null : `calc(var(--space-2) + ${(lines.length - end) * row}px)`}
+        style:min-width={wraps ? null : `max(100%, calc(${widest}ch + 2 * var(--space-3)))`}
+      >
         <!-- Lines keep their spacing (white-space: pre), so nothing may sit between these tags. -->
-        {#each lines as line (line.id)}
+        {#each drawn as line (line.id)}
           <div class="line" class:warn={line.level === 'WARN'} class:error={line.level === 'ERROR'} data-id={line.id}>{#if pattern && matched.has(line.id) && ((line.id >= marked.from && line.id <= marked.to) || current?.id === line.id)}{@render highlighted(line, pattern)}{:else}<span class="time">{line.text.slice(0, line.time)}</span>{line.text.slice(line.time)}{/if}</div>
         {/each}
       </div>
@@ -148,6 +203,10 @@
     white-space: pre;
     min-height: 1.6em;
     padding: 0 var(--space-3);
+  }
+  /* Drawn lines stand in for all of them by count, so each is exactly one line high. */
+  .windowed .line {
+    height: 1.6em;
   }
   .line:hover {
     background: var(--sunken);

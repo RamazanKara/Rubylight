@@ -2241,3 +2241,48 @@ test('console motion is brief, turns off immediately, and Work stays opaque on n
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('main, main *')].some(node => getComputedStyle(node).backdropFilter !== 'none')), false);
   assert.equal(await page.getByRole('button', { name: /^Start/ }).count(), 0);
 });
+
+test('Logs draws only the lines in view of 5000 and still reaches every one', async t => {
+  const text = Array.from({ length: 5200 }, (_, i) =>
+    `2026-12-18T10:00:00.${String(i).padStart(6, '0')}Z  ${i % 50 ? 'INFO' : 'WARN'} butterpollo::stream: line ${i}${i === 300 ? ' needle' : ''}${i === 4000 ? ' ' + 'x'.repeat(400) : ''}`).join('\n') + '\n';
+  let more = '';
+  const { page } = await fixture(t, {
+    api: (_, path, request) => {
+      if (path !== '/api/logs/tail') return null;
+      if (new URL(request.url()).searchParams.get('offset') === '-1') return { json: { offset: text.length, text, reset: false, head: 'h' } };
+      const chunk = more; more = '';
+      return { json: { offset: text.length + chunk.length, text: chunk, reset: false } };
+    },
+  });
+  await page.goto(base + '/logs');
+  const log = page.getByRole('log', { name: 'Host log' });
+  await log.getByText('line 5199', { exact: false }).waitFor();
+  // The newest 5000 lines are kept, a few dozen are drawn, and the view follows the latest.
+  assert(await log.locator('.line').count() < 200);
+  const shown = () => log.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return [...element.querySelectorAll('.line')].filter(line => {
+      const r = line.getBoundingClientRect();
+      return r.bottom > box.top && r.top < box.bottom;
+    }).map(line => line.textContent);
+  });
+  assert.match((await shown()).at(-1), /line 5199$/);
+  more = '2026-12-18T10:00:01.000000Z  INFO butterpollo::stream: line 5200\n';
+  await log.getByText('line 5200', { exact: false }).waitFor();
+  assert.match((await shown()).at(-1), /line 5200$/);
+  // The longest line sets the scroll width though it is not drawn.
+  assert(await log.evaluate(element => element.scrollWidth > element.clientWidth + 1000));
+  // A match far above the drawn lines is brought into view.
+  await page.getByLabel('Search the log').fill('needle');
+  await page.getByText('1 match', { exact: true }).waitFor();
+  await page.keyboard.press('Enter');
+  await log.locator('mark.current').waitFor();
+  assert((await shown()).some(line => line.endsWith('line 300 needle')));
+  assert.equal(await page.getByRole('switch', { name: 'Follow latest' }).isChecked(), false);
+  // Scrolled to the top, the oldest kept line (5201 read, 5000 kept) is drawn.
+  await log.evaluate(element => { element.scrollTop = 0; element.dispatchEvent(new Event('scroll')); });
+  await page.waitForFunction(() => /line 201$/.test(document.querySelector('[role=log] .line')?.textContent ?? ''));
+  // Where lines wrap, every line is drawn as before.
+  await page.setViewportSize({ width: 480, height: 800 });
+  await page.waitForFunction(() => document.querySelectorAll('[role=log] .line').length === 5000);
+});

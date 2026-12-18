@@ -8,6 +8,7 @@
   import Badge from '../components/Badge.svelte';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
+  import { canvasMirror } from '../lib/webrtc/canvas-mirror';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
   import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
   import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
@@ -415,7 +416,7 @@
         oncontextmenu={(event) => event.preventDefault()}
         onblur={blurred}
       >
-        <video id="guest-video" bind:this={video} autoplay playsinline onresize={syncCursor}></video>
+        <video id="guest-video" bind:this={video} use:canvasMirror autoplay playsinline onresize={syncCursor}></video>
         {#if overlayCursor && phase === 'streaming' && !pointerLocked && (!typing || !surfaceFocused)}
           <img
             class="remote-cursor"

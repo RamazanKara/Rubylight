@@ -1,0 +1,2 @@
+# Car browser canvas
+- **A picture in car browsers that hide video.** A Tesla's browser keeps decoding a stream but stops showing video elements once the car is in gear, so the play page held its first frame while the sound played on. In a car browser the play page, the Stream page and guest links now draw the stream on a canvas over the video. It turns on by itself for a car browser's user agent and for desktop Linux whose only pointer is a touch screen; `?canvas=on` or `?canvas=off` on the page's address chooses for one device, and `?canvas=auto` goes back. For passengers.

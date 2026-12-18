@@ -29,6 +29,7 @@
     type Codec,
     type StreamOption,
   } from '../lib/webrtc/client';
+  import { canvasMirror } from '../lib/webrtc/canvas-mirror';
   import { CursorController } from '../lib/webrtc/cursor';
   import { CachedRect, cropPadding, exitPointerLock } from '../lib/webrtc/input';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
@@ -530,7 +531,7 @@
       oncontextmenu={(event) => event.preventDefault()}
       onblur={blurred}
     >
-      <video id="stream-video" bind:this={video} autoplay playsinline></video>
+      <video id="stream-video" bind:this={video} use:canvasMirror autoplay playsinline></video>
     </div>
     <p class="muted hint">
       {#if pointerLocked}

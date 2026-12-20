@@ -331,7 +331,7 @@ pub(crate) fn run(
             latency,
         )?;
         let sending = Instant::now();
-        send(&media, &packets, stream.bitrate_kbps);
+        send(&media, &packets, stream.bitrate_kbps, stream.fps_millihz());
 
         let total = captured.elapsed();
         totals.frames += 1;
@@ -408,8 +408,20 @@ pub(crate) fn timestamp(elapsed: Duration) -> u32 {
     (elapsed.as_micros() * 9 / 100) as u32
 }
 
-/// Sends one frame, spread out enough not to overflow the buffers on the way.
-fn send(media: &Media, packets: &[Vec<u8>], bitrate_kbps: u32) {
+/// How long a frame's packets may wait for room in a full socket queue: half a frame period of
+/// the stream, and at most 8 ms. Without a frame rate, 4 ms.
+fn send_budget(fps_millihz: u32) -> media::Budget {
+    let wait = match fps_millihz {
+        0 => Duration::from_millis(4),
+        millihz => Duration::from_secs_f64(500. / f64::from(millihz)).min(Duration::from_millis(8)),
+    };
+    media::Budget::within(wait)
+}
+
+/// Sends one frame, spread out enough not to overflow the buffers on the way. Packets dropped
+/// for lack of room still count towards the pacing, so later ones are not sent in a burst.
+fn send(media: &Media, packets: &[Vec<u8>], bitrate_kbps: u32, fps_millihz: u32) {
+    let mut budget = send_budget(fps_millihz);
     let bytes_per_second = (f64::from(bitrate_kbps) * 1000. * 6.).max(200e6) / 8.;
     let began = Instant::now();
     let mut sent = 0_usize;
@@ -427,7 +439,7 @@ fn send(media: &Media, packets: &[Vec<u8>], bitrate_kbps: u32) {
             }
         };
         let (batch, later) = media::batch(rest, limit);
-        media.send_all(batch);
+        media.send_all(batch, &mut budget);
         sent += batch.iter().map(Vec::len).sum::<usize>();
         rest = later;
     }

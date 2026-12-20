@@ -582,7 +582,7 @@ proptest! {
             prop_assert!(!batch.is_empty());
             let bytes = batch.iter().map(Vec::len).sum::<usize>();
             prop_assert!(batch.len() == 1 || bytes <= limit);
-            media.send_all(batch);
+            media.send_all(batch, &mut media::Budget::within(Duration::from_millis(8)));
             rest = later;
         }
         prop_assert!(media.batches(), "the system took no batch");

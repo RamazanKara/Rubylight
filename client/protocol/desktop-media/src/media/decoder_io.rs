@@ -234,6 +234,7 @@ impl VideoDecoder {
     pub fn route(&self) -> &'static str {
         match self.hardware {
             Hardware::Vaapi if self.vulkan_map.is_some() => "mapped into the renderer's Vulkan images",
+            Hardware::V4l2m2m if self.dmabuf.is_some() => "DRM PRIME for KMS",
             Hardware::Vaapi if self.dmabuf.is_some() => "imported as DMA-BUFs",
             Hardware::Vulkan(_) => "Vulkan images on the renderer's device",
             Hardware::D3d11(_) => "D3D11 textures on the renderer's device",
@@ -289,9 +290,13 @@ impl VideoDecoder {
         false
     }
 
-    /// Hands VAAPI pictures to the presenter as DMA-BUFs instead of CPU mappings, and says whether
-    /// it does: only a VAAPI decoder on Linux.
+    /// Hands supported hardware pictures to the presenter as DMA-BUFs.
     pub fn export_dmabuf(&mut self) -> bool {
+        #[cfg(target_os = "linux")]
+        if self._format.hardware == AV_PIX_FMT_DRM_PRIME {
+            self.dmabuf = Some(Default::default());
+            return true;
+        }
         // Linux and macOS (unix): enables DMA-BUF export on VAAPI decoders.
         #[cfg(unix)]
         if self.hardware == Hardware::Vaapi {
@@ -473,6 +478,20 @@ impl VideoDecoder {
             *decoded = Some(std::time::Instant::now());
             let format = (*raw.as_ptr()).format;
             self.refused |= refused_by(self._format.hardware, format);
+            #[cfg(target_os = "linux")]
+            if format == AV_PIX_FMT_DRM_PRIME {
+                if let Some(decline) = self.dmabuf.as_ref().filter(|d| !d.load(std::sync::atomic::Ordering::Relaxed)) {
+                    // SAFETY: the received frame owns the DRM descriptor until it is unreferenced.
+                    if let Some(export) = crate::dmabuf::prime_export(raw.as_ref(), decline) {
+                        *synced = Some(std::time::Instant::now());
+                        frame.dmabuf = Some(Box::new(export));
+                        return Received::Frame(frame);
+                    }
+                    decline.store(true, std::sync::atomic::Ordering::Relaxed);
+                    eprintln!("nightjar: unsupported DRM PRIME layout, transferring pictures to memory");
+                }
+                return frame.map_to_memory().map_or(Received::Error, Received::Frame);
+            }
             if format == AV_PIX_FMT_VAAPI {
                 // Linux and macOS (unix): export VAAPI surface as DMA-BUF when OpenGL import is active.
                 #[cfg(unix)]

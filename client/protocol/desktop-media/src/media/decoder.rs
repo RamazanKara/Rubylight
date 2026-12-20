@@ -390,7 +390,16 @@ impl VideoDecoder {
                 Codec::Hevc => AV_CODEC_ID_HEVC,
                 Codec::Av1 => AV_CODEC_ID_AV1,
             };
-            let mut found = if hardware == Hardware::V4l2m2m {
+            // The Pi FFmpeg build exposes stateless HEVC through the native decoder's
+            // DRM hwaccel. Leave the stateful M2M and non-KMS paths unchanged by default.
+            #[cfg(target_os = "linux")]
+            let prime = hardware == Hardware::V4l2m2m && codec == Codec::Hevc
+                && !pictures.ten_bit && !pictures.chroma444 && !pictures.packed
+                && crate::kms::active()
+                && std::env::var("NIGHTJAR_HEVC_DRM_PRIME").as_deref() == Ok("1");
+            #[cfg(not(target_os = "linux"))]
+            let prime = false;
+            let mut found = if hardware == Hardware::V4l2m2m && !prime {
                 // The V4L2 M2M decoders are decoders of their own, not hwaccels of FFmpeg's.
                 let name = match codec {
                     Codec::H264 => c"h264_v4l2m2m",
@@ -436,7 +445,7 @@ impl VideoDecoder {
                 lent_packets: 0,
                 _format: Box::new(Format {
                     hardware: AV_PIX_FMT_NONE,
-                    required: require_hardware,
+                    required: require_hardware || prime,
                     software: Default::default(),
                     #[cfg(windows)]
                     bind_textures: false,
@@ -489,6 +498,8 @@ impl VideoDecoder {
                 Hardware::Vulkan(_) => Some(AV_HWDEVICE_TYPE_VULKAN),
                 Hardware::Cuda => Some(AV_HWDEVICE_TYPE_CUDA),
                 Hardware::Auto(..) => return Err("the hardware order is not a backend of its own".into()),
+                #[cfg(target_os = "linux")]
+                Hardware::V4l2m2m if prime => Some(AV_HWDEVICE_TYPE_DRM),
                 Hardware::None | Hardware::V4l2m2m => None,
             };
             if let Some(kind) = device_type {
@@ -535,6 +546,14 @@ impl VideoDecoder {
                         } else {
                             video.vaapi_on_renderer = Ok(());
                         }
+                    }
+                    #[cfg(target_os = "linux")]
+                    Hardware::V4l2m2m if prime => {
+                        if video._format.hardware != AV_PIX_FMT_DRM_PRIME {
+                            return Err("HEVC DRM device does not export PRIME frames".into());
+                        }
+                        open_default_device(context, kind)?;
+                        video.name.push_str("_drm_prime");
                     }
                     Hardware::Vaapi | Hardware::Cuda => open_default_device(context, kind)?,
                     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]

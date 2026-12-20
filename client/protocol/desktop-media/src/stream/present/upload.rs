@@ -2237,7 +2237,7 @@ impl VideoTexture {
         if source.frame().dmabuf().is_none() {
             return false;
         }
-        if !self.dmabuf_declined {
+        if !self.dmabuf_declined && source.frame().dmabuf().is_some_and(|e| e.prime_inodes.is_none()) {
             let result = {
                 let export = source.frame().dmabuf().expect("checked above");
                 self.import(renderer, export, info, space, white_level)

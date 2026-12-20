@@ -13,8 +13,9 @@ pub(super) const FB_CACHE_CAPACITY: usize = crate::dmabuf::CACHE_LIMIT;
 /// empties the cache, and the pool is held while its framebuffers are kept, so no other pool can
 /// take its place unseen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FbKey {
-    pub surface: u32,
+pub(super) enum FbKey {
+    Vaapi(u32),
+    Prime([u64; 2]),
 }
 
 /// The kept framebuffers (`V`: the framebuffer and what goes with it), most recently used last.
@@ -71,7 +72,7 @@ mod tests {
     use super::*;
 
     fn key(surface: u32) -> FbKey {
-        FbKey { surface }
+        FbKey::Vaapi(surface)
     }
 
     #[test]

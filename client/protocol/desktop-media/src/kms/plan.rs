@@ -25,6 +25,9 @@ pub const XRGB2101010: u32 = fourcc(b"XR30");
 pub const XBGR2101010: u32 = fourcc(b"XB30");
 /// `DRM_FORMAT_MOD_LINEAR`.
 pub const MOD_LINEAR: u64 = 0;
+/// drm_fourcc.h: IN_FORMATS advertises SAND128 without the per-buffer column height.
+pub(crate) const SAND128: u64 = 0x0700_0000_0000_0004;
+pub(crate) const SAND_HEIGHT_MASK: u64 = 0x00ff_ffff_ffff_ff00;
 /// `DRM_FORMAT_MOD_INVALID`: a buffer whose layout the driver knows without a modifier.
 pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 
@@ -194,7 +197,8 @@ impl Plane {
     /// Whether the plane scans out `format` with `modifier` (`MOD_INVALID`: an implicit layout).
     pub fn takes(&self, format: u32, modifier: u64) -> bool {
         self.formats.iter().any(|(f, mods)| {
-            *f == format && ((mods.is_empty() && (modifier == MOD_LINEAR || modifier == MOD_INVALID)) || mods.contains(&modifier))
+            *f == format && ((mods.is_empty() && (modifier == MOD_LINEAR || modifier == MOD_INVALID)) || mods.contains(&modifier)
+                || (format == NV12 && modifier & !SAND_HEIGHT_MASK == SAND128 && mods.contains(&SAND128)))
         })
     }
 

@@ -1763,6 +1763,7 @@ dependencies = [
  "objc2-app-kit",
  "openh264",
  "pkg-config",
+ "proptest",
  "rav1d",
  "rubylight-native-api",
  "rubylight-protocol",

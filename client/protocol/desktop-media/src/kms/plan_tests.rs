@@ -473,3 +473,14 @@ fn the_edid_says_hdr10_in_its_hdr_static_metadata_block() {
     assert!(!edid_supports_pq(&[0u8; 128]), "no extension");
     assert!(!edid_supports_pq(&[]));
 }
+
+proptest::proptest! {
+    #[test]
+    fn sand_scanout_preserves_column_height(height in 1u32..65536, other in 0u8..=255) {
+        let modifier = SAND128 | (u64::from(height) << 8);
+        let p = plane(1, PlaneKind::Overlay, &[(NV12, &[SAND128])], None);
+        proptest::prop_assert!(p.takes(NV12, modifier));
+        proptest::prop_assert_eq!(p.takes(NV12, (modifier & !255) | u64::from(other)), other == 4);
+        proptest::prop_assert_eq!(fb_layout(&nv12_export(false, modifier)).map(|f| f.modifier), Ok(modifier));
+    }
+}

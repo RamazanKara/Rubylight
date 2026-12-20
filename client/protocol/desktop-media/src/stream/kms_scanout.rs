@@ -363,11 +363,12 @@ impl Scanout {
 
     fn prepare_inner(&mut self, decoded: &Decoded, hdr: Option<HdrMetadata>, viewport: &Viewport<'_>) -> Result<(), String> {
         let frame = decoded.picture.frame().ok_or("the picture is not a decoded frame")?;
-        let export = frame.dmabuf().ok_or("the picture is not a VA-API DMA-BUF export")?;
+        let export = frame.dmabuf().ok_or("the picture has no DMA-BUF export")?;
         let info = frame.info();
         let visible = decoded.visible.unwrap_or((info.width, info.height));
         // A kept framebuffer is found without exporting the surface again: only a new one exports.
-        let (key, generation) = (FbKey { surface: export.surface() }, export.generation());
+        let key = export.prime_inodes.map_or_else(|| FbKey::Vaapi(export.surface()), FbKey::Prime);
+        let generation = export.generation();
         let color = (decoded.setup.color_space, decoded.setup.color_range);
         if self.engaged.is_none() {
             let (layout, fds, n) = Self::export_layout(export)?;

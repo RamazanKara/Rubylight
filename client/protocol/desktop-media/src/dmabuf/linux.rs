@@ -77,12 +77,114 @@ fn libva() -> Result<&'static Libva, String> {
 pub struct Export {
     display: *mut c_void,
     surface: c_uint,
+    /// PRIME objects in plane order, independent of transient fd numbers.
+    pub(crate) prime_inodes: Option<[u64; 2]>,
     /// The picture's frames context, borrowed from the frame this export belongs to.
     frames: *mut AVBufferRef,
     generation: Generation,
     exported: std::cell::OnceCell<Result<Descriptor, String>>,
     /// Set when the presenter cannot import: the decoder maps its pictures to memory from then on.
     decline: Arc<AtomicBool>,
+}
+
+/// Validate both SAND layouts before taking ownership of any file descriptors.
+#[cfg(target_os = "linux")]
+fn sand_descriptor(
+    drm: &crate::media::ffi::AVDRMFrameDescriptor,
+    width: u32,
+    height: u32,
+) -> Option<Descriptor> {
+    use crate::kms::plan::{NV12, SAND128, SAND_HEIGHT_MASK};
+    let count = usize::try_from(drm.nb_objects).ok()?;
+    let src = &drm.layers[0];
+    if !(1..=2).contains(&count) || drm.nb_layers != 1 || src.format != NV12
+        || src.nb_planes != 2 || width == 0 || height == 0
+    {
+        return None;
+    }
+    let modifier = drm.objects[0].format_modifier;
+    if modifier & !SAND_HEIGHT_MASK != SAND128 {
+        return None;
+    }
+    let mut descriptor = Descriptor {
+        fourcc: NV12, width, height, num_objects: u32::try_from(count).ok()?,
+        num_layers: 1, ..Descriptor::default()
+    };
+    for (dst, obj) in descriptor.objects.iter_mut().zip(&drm.objects[..count]) {
+        if obj.fd < 0 || obj.format_modifier != modifier {
+            return None;
+        }
+        *dst = Object { fd: obj.fd, size: u32::try_from(obj.size).ok()?, drm_format_modifier: modifier };
+    }
+    let mut layer = Layer { drm_format: NV12, num_planes: 2, ..Layer::default() };
+    for (index, plane) in src.planes[..2].iter().enumerate() {
+        let object = usize::try_from(plane.object_index).ok()?;
+        let size = descriptor.objects.get(..count)?.get(object)?.size;
+        let pitch = u32::try_from(plane.pitch).ok()?;
+        let offset = u32::try_from(plane.offset).ok()?;
+        // Nc12 with separate objects stores column heights in pitch. A single
+        // object instead encodes its column height in the modifier.
+        let rows = if index == 0 { height } else { height.div_ceil(2) };
+        let required = if modifier == SAND128 {
+            if count != 2 || pitch < rows { return None; }
+            width.checked_next_multiple_of(128)?.checked_mul(pitch)?
+        } else {
+            if count != 1 || pitch < width { return None; }
+            let column = u32::try_from((modifier & SAND_HEIGHT_MASK) >> 8).ok()?;
+            width.div_ceil(128).checked_sub(1)?.checked_mul(column)?.checked_add(rows)?.checked_mul(128)?
+        };
+        if offset.checked_add(required)? > size { return None; }
+        layer.object_index[index] = u32::try_from(object).ok()?;
+        layer.offset[index] = offset;
+        layer.pitch[index] = pitch;
+    }
+    if count == 2 && layer.object_index[0] == layer.object_index[1] { return None; }
+    descriptor.layers[0] = layer;
+    Some(descriptor)
+}
+
+/// FFmpeg has waited for the decode request. Duplicate handles, never the pixels.
+///
+/// # Safety
+/// The caller holds a live DRM PRIME frame for the lifetime of this export.
+#[cfg(target_os = "linux")]
+pub(crate) unsafe fn prime_export(frame: &AVFrame, decline: &Arc<AtomicBool>) -> Option<Export> {
+    use crate::media::ffi::AVDRMFrameDescriptor;
+    use std::os::fd::{BorrowedFd, IntoRawFd};
+    use std::os::unix::fs::MetadataExt;
+
+    // SAFETY: FFmpeg defines data[0] as AVDRMFrameDescriptor for this format.
+    let drm = unsafe { frame.data[0].cast::<AVDRMFrameDescriptor>().as_ref()? };
+    // SAFETY: the frame retains this buffer throughout the hand-off.
+    let pool = unsafe { frame.hw_frames_ctx.as_ref()? };
+    if pool.data.is_null() { return None; }
+    let width = u32::try_from(frame.width).ok()?;
+    let height = u32::try_from(frame.height).ok()?;
+    let mut descriptor = sand_descriptor(drm, width, height)?;
+    let mut files = [None, None];
+    let mut inodes = [0; 2];
+    for (index, object) in descriptor.objects[..usize::try_from(descriptor.num_objects).ok()?].iter().enumerate() {
+        // SAFETY: the AVFrame owns each validated fd during this call.
+        let fd = unsafe { BorrowedFd::borrow_raw(object.fd) }.try_clone_to_owned().ok()?;
+        let file = std::fs::File::from(fd);
+        inodes[index] = file.metadata().ok()?.ino();
+        files[index] = Some(file);
+    }
+    let [y, uv, ..] = descriptor.layers[0].object_index;
+    let pair = [inodes[usize::try_from(y).ok()?], inodes[usize::try_from(uv).ok()?]];
+    // Transfer ownership only after every fallible operation. Export::drop closes both.
+    for (obj, file) in descriptor.objects.iter_mut().zip(files.into_iter().flatten()) {
+        obj.fd = file.into_raw_fd();
+    }
+    Some(Export {
+        display: std::ptr::null_mut(),
+        surface: 0,
+        prime_inodes: Some(pair),
+        frames: frame.hw_frames_ctx,
+        generation: Generation { frames: pool.data as usize, width, height },
+        exported: std::cell::OnceCell::from(Ok(descriptor)),
+        decline: decline.clone(),
+    })
 }
 
 impl Export {
@@ -224,7 +326,7 @@ pub unsafe fn export_timed_typed(
         sync_surface_typed(display, surface)?;
         let synced_at = std::time::Instant::now();
         let generation = Generation { frames: (*frame.hw_frames_ctx).data as usize, width: frame.width.max(0) as u32, height: frame.height.max(0) as u32 };
-        let export = Export { display, surface, frames: frame.hw_frames_ctx, generation, exported: std::cell::OnceCell::new(), decline: decline.clone() };
+        let export = Export { display, surface, prime_inodes: None, frames: frame.hw_frames_ctx, generation, exported: std::cell::OnceCell::new(), decline: decline.clone() };
         if !caching() {
             export.descriptor().map_err(ExportError::Export)?;
         }
@@ -630,6 +732,45 @@ impl Drop for Importer {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    proptest::proptest! {
+        #[test]
+        fn split_sand_preserves_plane_order_and_rejects_short_buffers(
+            columns in 1u32..=64, half_height in 1u32..=2160, swap in proptest::bool::ANY,
+            short in 0usize..2,
+        ) {
+            use crate::kms::plan::{NV12, SAND128, fb_layout};
+            use crate::media::ffi::{AVDRMFrameDescriptor, AVDRMLayerDescriptor, AVDRMObjectDescriptor, AVDRMPlaneDescriptor};
+            let width = columns * 128;
+            let height = half_height * 2;
+            let order = [usize::from(swap), usize::from(!swap)];
+            let mut drm = AVDRMFrameDescriptor {
+                nb_objects: 2,
+                objects: [AVDRMObjectDescriptor { fd: 0, size: 0, format_modifier: SAND128 }; 4],
+                nb_layers: 1,
+                layers: [AVDRMLayerDescriptor {
+                    format: NV12, nb_planes: 2,
+                    planes: [AVDRMPlaneDescriptor { object_index: 0, offset: 0, pitch: 0 }; 4],
+                }; 4],
+            };
+            for (i, object) in order.into_iter().enumerate() {
+                let pitch = height >> i;
+                drm.objects[object].size = usize::try_from(width * pitch)?;
+                drm.layers[0].planes[i].object_index = i32::try_from(object)?;
+                drm.layers[0].planes[i].pitch = isize::try_from(pitch)?;
+            }
+            let descriptor = sand_descriptor(&drm, width, height)
+                .ok_or_else(|| proptest::test_runner::TestCaseError::fail("valid split frame rejected"))?;
+            let layout = fb_layout(&descriptor).map_err(proptest::test_runner::TestCaseError::fail)?;
+            proptest::prop_assert_eq!(layout.planes.len(), 2);
+            for (i, plane) in layout.planes.iter().enumerate() {
+                proptest::prop_assert_eq!(plane.object, order[i]);
+                proptest::prop_assert_eq!(plane.pitch, height >> i);
+            }
+            drm.objects[short].size -= 1;
+            proptest::prop_assert!(sand_descriptor(&drm, width, height).is_none());
+        }
+    }
 
     thread_local! {
         static DESTROYED_IMAGES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };

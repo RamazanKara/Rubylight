@@ -559,7 +559,7 @@ impl Decoder {
     pub(super) fn install(&mut self, mut decoder: media::VideoDecoder, setup: &VideoSetup) {
         let exported = exports_dmabuf(self.dmabuf, self.kms_planes, setup) && decoder.export_dmabuf();
         let mut mapped = if exported {
-            eprintln!("nightjar: VAAPI pictures go to the renderer as DMA-BUFs");
+            eprintln!("nightjar: hardware pictures go to the renderer as DMA-BUFs");
             false
         } else {
             map_to_vulkan(self.hardware, &mut decoder)

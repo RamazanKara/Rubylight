@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a1351b8b42bb27b0ea86539b95c129bcfa0c25543b0d428c406ff4b495256841 # shrinks to client = 58554, phase = 0, shifts = [0, 1, 0]
+cc f2b4b578bafd16c98955f7049edfca4570506f301fd9faa9debda5da60256cb0 # shrinks to client = 24000, phase = 0, shifts = [1, 0, 0]
+cc f3704f2319980b7de85ece51a70b7c6debbe596e005277af97a6aa3e9aca2316 # shrinks to client = 24000, phase = 0, shifts = [-1, 1, 0, 0, 0, 0, 0, 0, -1]
+cc 7614a4111ed4e768e7b72af5bebe645d303ccfd15fad63e3a8359bad8cb2bcc7 # shrinks to client = 24000, phase = 0, shifts = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

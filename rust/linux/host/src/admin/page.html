@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Rubylight</title>
+<link rel="stylesheet" href="/page.css">
+<script type="module" src="/page.js"></script>
+</head>
+<body>
+<header>
+  <h1 id="name">Rubylight</h1>
+  <div class="status">
+    <span id="link" class="pill" data-tone="idle">Loading</span>
+    <p id="summary" class="muted">Asking the PC…</p>
+  </div>
+  <p id="offline" class="problem" role="status" hidden>No answer from the PC. It may be asleep or off the network. Trying again…</p>
+</header>
+
+<main id="approval" hidden>
+  <h2>Approve this browser</h2>
+  <p id="approval-text"></p>
+  <p id="code" class="code" aria-live="polite"></p>
+  <button id="ask" type="button" class="main" hidden>Get a new code</button>
+</main>
+
+<main id="page" hidden>
+  <section id="waiting-section" class="wide notice" aria-labelledby="waiting-title" hidden>
+    <h2 id="waiting-title" tabindex="-1">A device wants to pair</h2>
+    <p>Type the PIN the device shows.</p>
+    <ul id="waiting"></ul>
+  </section>
+  <section class="wide" aria-labelledby="now-title">
+    <h2 id="now-title" tabindex="-1">Now playing</h2>
+    <div id="now"></div>
+    <ul id="streams" class="streams"></ul>
+  </section>
+  <section aria-labelledby="devices-title">
+    <h2 id="devices-title" tabindex="-1">Paired devices</h2>
+    <ul id="devices"></ul>
+  </section>
+  <section aria-labelledby="browsers-title">
+    <h2 id="browsers-title" tabindex="-1">Approved browsers</h2>
+    <ul id="browsers"></ul>
+    <form id="approve">
+      <label for="approve-code">Approve another browser with the code it shows</label>
+      <div class="row">
+        <input id="approve-code" inputmode="numeric" autocomplete="off" enterkeyhint="go" pattern="[0-9]{6}" placeholder="6 digits" required>
+        <button type="submit">Approve</button>
+      </div>
+    </form>
+  </section>
+  <section class="wide" aria-labelledby="games-title">
+    <div class="head">
+      <h2 id="games-title">Games</h2>
+      <button id="games-reload" type="button" class="small" hidden>Reload list</button>
+    </div>
+    <div id="games-tools" class="tools" hidden>
+      <label class="sr" for="games-filter">Filter games by name</label>
+      <input id="games-filter" type="search" autocomplete="off" placeholder="Filter games">
+    </div>
+    <p id="games-note" class="muted" role="status">Loading games…</p>
+    <ul id="games" class="games"></ul>
+  </section>
+  <section class="wide">
+    <details>
+      <summary>Log</summary>
+      <pre id="log" tabindex="0" aria-label="Recent log lines"></pre>
+    </details>
+  </section>
+</main>
+
+<p id="said" role="status" aria-atomic="true" hidden></p>
+<p id="announce" class="sr" role="status" aria-atomic="true"></p>
+
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <div class="row end">
+    <button id="confirm-no" type="button" autofocus>Cancel</button>
+    <button id="confirm-yes" type="button" class="danger"></button>
+  </div>
+</dialog>
+</body>
+</html>

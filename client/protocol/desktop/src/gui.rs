@@ -5,6 +5,7 @@
 mod ime;
 mod overlay_bounds;
 mod stage;
+mod sw_raster;
 
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -42,6 +43,8 @@ const HOLD_OK: std::time::Duration = std::time::Duration::from_millis(500);
 pub struct Gui {
     pub ctx: egui::Context,
     textures: HashMap<TextureId, *mut SDL_Texture>,
+    /// CPU-resident textures used when painting directly to a KMS software overlay canvas.
+    sw_textures: sw_raster::SwTextures,
     /// Queried once per renderer, including when switching between the launcher and a stream.
     max_texture_side: Option<usize>,
     events: Vec<Event>,
@@ -116,7 +119,7 @@ struct OverlayShown {
     digest: Option<u64>,
     primitives: Vec<egui::epaint::ClippedPrimitive>,
     ppp: f32,
-    bounds: Option<[i32; 4]>,
+    regions: Vec<[i32; 4]>,
     /// `live_glass::frame_print` of the shapes, kept only by [`Gui::overlay_paint_unchanged`].
     print: Option<u64>,
 }
@@ -391,6 +394,7 @@ impl Gui {
         Self {
             ctx,
             textures: HashMap::new(),
+            sw_textures: sw_raster::SwTextures::default(),
             max_texture_side: None,
             events: Vec::new(),
             modifiers: Modifiers::NONE,
@@ -432,6 +436,7 @@ impl Gui {
     pub fn release_renderer(&mut self) {
         self.chain.release();
         self.overlay.digest = None;
+        self.sw_textures.clear();
         for (_, texture) in self.textures.drain() {
             // SAFETY: textures we created, on the renderer still alive.
             unsafe { SDL_DestroyTexture(texture) };
@@ -1143,8 +1148,14 @@ impl Gui {
     }
 
     /// Pixel bounding box `[x0, y0, x1, y1]` of the shapes the last overlay pass drew, if any.
+    #[cfg(target_os = "linux")]
     pub fn overlay_bounds(&self) -> Option<[i32; 4]> {
-        self.overlay.bounds
+        overlay_bounds::union_regions(&self.overlay.regions)
+    }
+
+    /// Per-primitive pixel bounding boxes `[x0, y0, x1, y1]` of the last overlay pass.
+    pub fn overlay_regions(&self) -> &[[i32; 4]] {
+        &self.overlay.regions
     }
 
     /// Whether input reached egui since its last pass.
@@ -1185,9 +1196,104 @@ impl Gui {
         self.on_screen = None;
         let ppp = output.pixels_per_point;
         let primitives = self.ctx.tessellate(std::mem::take(&mut output.shapes), ppp);
-        let bounds = overlay_bounds::primitive_bounds(&primitives, ppp);
-        self.overlay = OverlayShown { digest: Some(digest), primitives, ppp, bounds, print: None };
+        let regions = overlay_bounds::primitive_regions(&primitives, ppp);
+        self.overlay = OverlayShown { digest: Some(digest), primitives, ppp, regions, print: None };
         self.paint_stored_overlay(renderer, output);
+    }
+
+    /// Repaints the last overlay shapes directly onto a KMS `ARGB8888` software canvas without
+    /// going through SDL's software triangle fallback.
+    pub fn overlay_repaint_software(
+        &mut self,
+        canvas: nightjar_desktop_media::stream::kms_overlay::SoftwareCanvas,
+        clear: impl FnOnce(Option<[i32; 4]>),
+    ) {
+        self.on_screen = None;
+        let (width, height) = (canvas.width as usize, canvas.height as usize);
+        let cover = sw_raster::leading_solid_cover(
+            &self.overlay.primitives,
+            &self.sw_textures,
+            self.overlay.ppp,
+            width,
+            height,
+        );
+        clear(cover);
+        // SAFETY: `canvas` is a valid live ARGB8888 surface buffer of `height * pitch` bytes.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(canvas.pixels, canvas.pitch * height) };
+        let mut target = sw_raster::CanvasMut { pixels, pitch: canvas.pitch, width, height };
+        sw_raster::paint_primitives(
+            &mut target,
+            &self.sw_textures,
+            &self.overlay.primitives,
+            self.overlay.ppp,
+            true,
+        );
+    }
+
+    /// Paints a KMS overlay pass directly onto `canvas` unconditionally (used by KMS HDR
+    /// calibration, which always repaints when its HUD changes).
+    #[cfg(target_os = "linux")]
+    pub fn overlay_paint_software(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        mut output: egui::FullOutput,
+        digest: u64,
+        canvas: nightjar_desktop_media::stream::kms_overlay::SoftwareCanvas,
+        clear: impl FnOnce(Option<[i32; 4]>),
+    ) {
+        self.on_screen = None;
+        let ppp = output.pixels_per_point;
+        let primitives = self.ctx.tessellate(std::mem::take(&mut output.shapes), ppp);
+        let regions = overlay_bounds::primitive_regions(&primitives, ppp);
+        self.apply_textures_set(renderer, &mut output.textures_delta, true);
+        let (width, height) = (canvas.width as usize, canvas.height as usize);
+        let cover = sw_raster::leading_solid_cover(&primitives, &self.sw_textures, ppp, width, height);
+        clear(cover);
+        // SAFETY: `canvas` is a valid live ARGB8888 surface buffer of `height * pitch` bytes.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(canvas.pixels, canvas.pitch * height) };
+        let mut target = sw_raster::CanvasMut { pixels, pitch: canvas.pitch, width, height };
+        sw_raster::paint_primitives(&mut target, &self.sw_textures, &primitives, ppp, true);
+        self.apply_textures_free(&mut output.textures_delta);
+        self.overlay = OverlayShown { digest: Some(digest), primitives, ppp, regions, print: None };
+    }
+
+    /// Direct-rasterization counterpart of [`Self::overlay_paint_unchanged`] for KMS software
+    /// overlay canvases: skips clearing and painting when the plane already shows identical shapes,
+    /// and otherwise rasterizes straight into the `ARGB8888` canvas with premultiplied alpha.
+    pub fn overlay_paint_software_unchanged(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        mut output: egui::FullOutput,
+        digest: u64,
+        keeps_frame: bool,
+        canvas: nightjar_desktop_media::stream::kms_overlay::SoftwareCanvas,
+        clear: impl FnOnce(Option<[i32; 4]>),
+    ) -> bool {
+        let ppp = output.pixels_per_point;
+        let primitives = self.ctx.tessellate(std::mem::take(&mut output.shapes), ppp);
+        let (width, height) = (canvas.width as usize, canvas.height as usize);
+        let print = live_glass::frame_print(&primitives, ppp, (width as i32, height as i32));
+        let skip = overlay_paint_skippable(keeps_frame, self.overlay.print, print, !output.textures_delta.is_empty());
+        let regions = if skip {
+            std::mem::take(&mut self.overlay.regions)
+        } else {
+            overlay_bounds::primitive_regions(&primitives, ppp)
+        };
+        if skip {
+            self.overlay = OverlayShown { digest: Some(digest), primitives, ppp, regions, print: Some(print) };
+            return false;
+        }
+        self.on_screen = None;
+        self.apply_textures_set(renderer, &mut output.textures_delta, true);
+        let cover = sw_raster::leading_solid_cover(&primitives, &self.sw_textures, ppp, width, height);
+        clear(cover);
+        // SAFETY: `canvas` is a valid live ARGB8888 surface buffer of `height * pitch` bytes.
+        let pixels = unsafe { std::slice::from_raw_parts_mut(canvas.pixels, canvas.pitch * height) };
+        let mut target = sw_raster::CanvasMut { pixels, pitch: canvas.pitch, width, height };
+        sw_raster::paint_primitives(&mut target, &self.sw_textures, &primitives, ppp, true);
+        self.apply_textures_free(&mut output.textures_delta);
+        self.overlay = OverlayShown { digest: Some(digest), primitives, ppp, regions, print: Some(print) };
+        true
     }
 
     /// Like [`Self::overlay_paint`] for the KMS software canvas, where a repaint costs a full
@@ -1209,8 +1315,12 @@ impl Gui {
         unsafe { SDL_GetCurrentRenderOutputSize(renderer, &mut w, &mut h) };
         let print = live_glass::frame_print(&primitives, ppp, (w, h));
         let skip = overlay_paint_skippable(keeps_frame, self.overlay.print, print, !output.textures_delta.is_empty());
-        let bounds = if skip { self.overlay.bounds } else { overlay_bounds::primitive_bounds(&primitives, ppp) };
-        self.overlay = OverlayShown { digest: Some(digest), primitives, ppp, bounds, print: Some(print) };
+        let regions = if skip {
+            std::mem::take(&mut self.overlay.regions)
+        } else {
+            overlay_bounds::primitive_regions(&primitives, ppp)
+        };
+        self.overlay = OverlayShown { digest: Some(digest), primitives, ppp, regions, print: Some(print) };
         if skip {
             return false;
         }
@@ -1245,6 +1355,7 @@ impl Gui {
         self.a11y = None;
         self.chain.release();
         self.overlay.digest = None;
+        self.sw_textures.clear();
         for (_, texture) in self.textures.drain() {
             // SAFETY: textures we created.
             unsafe { SDL_DestroyTexture(texture) };

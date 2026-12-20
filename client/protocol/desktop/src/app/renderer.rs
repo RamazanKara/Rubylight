@@ -374,11 +374,25 @@ impl App {
                 return;
             }
             let pattern = self.launcher.hdr_calibration.pattern();
-            if let Some(cal) = self.kms_hdr_cal.as_mut() {
+            let canvas = if let Some(cal) = self.kms_hdr_cal.as_mut() {
                 cal.update_pattern(&pattern);
-                cal.clear_overlay_canvas();
+                cal.overlay_canvas()
+            } else {
+                None
+            };
+            if let Some(canvas) = canvas {
+                let cal = &mut self.kms_hdr_cal;
+                self.gui.overlay_paint_software(ui_renderer, output, 0, canvas, |cover| {
+                    if let Some(cal) = cal.as_mut() {
+                        cal.clear_overlay_canvas_except(cover);
+                    }
+                });
+            } else {
+                if let Some(cal) = self.kms_hdr_cal.as_mut() {
+                    cal.clear_overlay_canvas();
+                }
+                self.gui.overlay_paint(ui_renderer, output, 0);
             }
-            self.gui.overlay_paint(ui_renderer, output, 0);
             let bounds = self.gui.overlay_bounds();
             let commit_err = if let Some(cal) = self.kms_hdr_cal.as_mut() {
                 cal.overlay_drawn(bounds);

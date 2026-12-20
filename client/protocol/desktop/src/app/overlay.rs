@@ -438,9 +438,13 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
             gui.platform(window, &egui::PlatformOutput::default());
         }
         if !s.kms_overlay_keeps_frame() {
-            s.kms_clear_overlay_canvas();
-            gui.overlay_repaint(renderer);
-            s.kms_overlay_drawn(gui.overlay_bounds());
+            if let Some(canvas) = s.kms_overlay_canvas() {
+                gui.overlay_repaint_software(canvas, |cover| s.kms_clear_overlay_canvas_except(cover));
+            } else {
+                s.kms_clear_overlay_canvas();
+                gui.overlay_repaint(renderer);
+            }
+            s.kms_overlay_drawn(gui.overlay_regions());
         }
         return false;
     }
@@ -668,13 +672,25 @@ pub(crate) fn draw_overlay(gui: &mut Gui, window: *mut SDL_Window, renderer: *mu
         // egui ran (input, layout and the pointer stay live), but the software canvas repaints
         // only when the shapes changed: an open, untouched menu keeps the plane's buffer.
         let keeps = s.kms_overlay_keeps_frame();
-        if gui.overlay_paint_unchanged(renderer, output, digest, keeps, || s.kms_clear_overlay_canvas()) {
-            s.kms_overlay_drawn(gui.overlay_bounds());
+        let painted = if let Some(canvas) = s.kms_overlay_canvas() {
+            gui.overlay_paint_software_unchanged(
+                renderer,
+                output,
+                digest,
+                keeps,
+                canvas,
+                |cover| s.kms_clear_overlay_canvas_except(cover),
+            )
+        } else {
+            gui.overlay_paint_unchanged(renderer, output, digest, keeps, || s.kms_clear_overlay_canvas())
+        };
+        if painted {
+            s.kms_overlay_drawn(gui.overlay_regions());
         }
     } else {
         s.kms_clear_overlay_canvas();
         gui.overlay_paint(renderer, output, digest);
-        s.kms_overlay_drawn(gui.overlay_bounds());
+        s.kms_overlay_drawn(gui.overlay_regions());
     }
     shortcuts_changed
 }

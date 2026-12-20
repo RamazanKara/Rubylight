@@ -10,6 +10,34 @@ use super::{premultiplied_blend, Gui};
 use crate::live_glass::{Chain, Stage, LIVE_BACKDROP};
 
 impl Gui {
+    pub(super) fn apply_textures_set(
+        &mut self,
+        renderer: *mut SDL_Renderer,
+        delta: &mut egui::TexturesDelta,
+        update_sw: bool,
+    ) {
+        for (id, deltas) in delta.set.drain() {
+            for image_delta in deltas {
+                if update_sw {
+                    self.sw_textures.apply_image_delta(id, &image_delta);
+                }
+                if !renderer.is_null() {
+                    self.set_texture(renderer, id, &image_delta);
+                }
+            }
+        }
+    }
+
+    pub(super) fn apply_textures_free(&mut self, delta: &mut egui::TexturesDelta) {
+        for id in delta.free.drain() {
+            self.sw_textures.remove(&id);
+            if let Some(texture) = self.textures.remove(&id) {
+                // SAFETY: a texture we created.
+                unsafe { SDL_DestroyTexture(texture) };
+            }
+        }
+    }
+
     pub(super) fn paint_tessellated(
         &mut self,
         renderer: *mut SDL_Renderer,
@@ -17,11 +45,11 @@ impl Gui {
         primitives: &[egui::ClippedPrimitive],
     ) {
         let textures_changed = !output.textures_delta.set.is_empty();
-        for (id, deltas) in output.textures_delta.set.drain() {
-            for delta in deltas {
-                self.set_texture(renderer, id, &delta);
-            }
-        }
+        self.apply_textures_set(
+            renderer,
+            &mut output.textures_delta,
+            cfg!(test) || crate::kms::active(),
+        );
         let ppp = output.pixels_per_point;
         let mut stage = SdlStage {
             renderer,
@@ -41,12 +69,7 @@ impl Gui {
         }
         // SAFETY: a live renderer.
         unsafe { SDL_SetRenderClipRect(renderer, std::ptr::null()) };
-        for id in output.textures_delta.free.drain() {
-            if let Some(texture) = self.textures.remove(&id) {
-                // SAFETY: a texture we created.
-                unsafe { SDL_DestroyTexture(texture) };
-            }
-        }
+        self.apply_textures_free(&mut output.textures_delta);
     }
 
     fn set_texture(

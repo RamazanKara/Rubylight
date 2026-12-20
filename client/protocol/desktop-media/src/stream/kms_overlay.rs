@@ -31,6 +31,153 @@ impl DirtyRect {
         let y1 = clamp_u32(bounds[3], height);
         (x0 < x1 && y0 < y1).then_some(Self { x0, y0, x1, y1 })
     }
+
+    /// True when `other` lies completely inside `self`.
+    pub fn contains(self, other: Self) -> bool {
+        self.x0 <= other.x0 && self.y0 <= other.y0 && self.x1 >= other.x1 && self.y1 >= other.y1
+    }
+
+    /// Smallest rectangle covering both `self` and `other`.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+
+    fn area(self) -> u64 {
+        u64::from(self.x1 - self.x0) * u64::from(self.y1 - self.y0)
+    }
+
+    fn touches_within(self, other: Self, gap: u32) -> bool {
+        self.x0 <= other.x1.saturating_add(gap)
+            && other.x0 <= self.x1.saturating_add(gap)
+            && self.y0 <= other.y1.saturating_add(gap)
+            && other.y0 <= self.y1.saturating_add(gap)
+    }
+}
+
+/// Maximum disjoint dirty rectangles tracked per KMS overlay buffer before merging the closest pair.
+pub const MAX_DIRTY_RECTS: usize = 4;
+
+/// Pixel gap within which adjacent HUD rectangles merge into one span (avoids fragmenting
+/// elements inside a single capsule while keeping a corner HUD and bottom toast disjoint).
+const MERGE_GAP_PX: u32 = 16;
+
+/// Bounded set of dirty rectangles on a KMS overlay surface or dumb buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DirtyRegion {
+    rects: [DirtyRect; MAX_DIRTY_RECTS],
+    len: usize,
+}
+
+impl Default for DirtyRegion {
+    fn default() -> Self {
+        Self {
+            rects: [DirtyRect { x0: 0, y0: 0, x1: 0, y1: 0 }; MAX_DIRTY_RECTS],
+            len: 0,
+        }
+    }
+}
+
+impl DirtyRegion {
+    /// Clamps and coalesces raw `[x0, y0, x1, y1]` bounds into at most [`MAX_DIRTY_RECTS`] boxes.
+    pub fn from_bounds(bounds: &[[i32; 4]], width: u32, height: u32) -> Self {
+        let mut region = Self::default();
+        for &b in bounds {
+            if let Some(rect) = DirtyRect::clamped(b, width, height) {
+                region.push(rect);
+            }
+        }
+        region
+    }
+
+    /// Inserts `rect`, merging with any nearby/overlapping box or collapsing the lowest-waste pair
+    /// when all [`MAX_DIRTY_RECTS`] slots are full.
+    pub fn push(&mut self, mut rect: DirtyRect) {
+        if rect.x0 >= rect.x1 || rect.y0 >= rect.y1 {
+            return;
+        }
+        // Absorb any existing rects that overlap or sit within MERGE_GAP_PX; repeat since merging
+        // may bridge two previously separate boxes.
+        loop {
+            let mut merged = false;
+            let mut i = 0;
+            while i < self.len {
+                if rect.touches_within(self.rects[i], MERGE_GAP_PX) {
+                    rect = rect.union(self.rects[i]);
+                    self.len -= 1;
+                    self.rects[i] = self.rects[self.len];
+                    merged = true;
+                } else {
+                    i += 1;
+                }
+            }
+            if !merged {
+                break;
+            }
+        }
+        if self.len < MAX_DIRTY_RECTS {
+            self.rects[self.len] = rect;
+            self.len += 1;
+            return;
+        }
+        // All slots full: pick the pair among the existing rects and `rect` whose union adds the
+        // fewest extra pixels.
+        let mut candidates = [rect; MAX_DIRTY_RECTS + 1];
+        candidates[..MAX_DIRTY_RECTS].copy_from_slice(&self.rects);
+        candidates[MAX_DIRTY_RECTS] = rect;
+        let mut best = (0usize, 1usize, u64::MAX);
+        for i in 0..candidates.len() {
+            for j in (i + 1)..candidates.len() {
+                let u = candidates[i].union(candidates[j]);
+                let waste = u.area().saturating_sub(candidates[i].area() + candidates[j].area());
+                if waste < best.2 {
+                    best = (i, j, waste);
+                }
+            }
+        }
+        let (a, b, _) = best;
+        candidates[a] = candidates[a].union(candidates[b]);
+        let mut out = 0;
+        for (idx, &c) in candidates.iter().enumerate() {
+            if idx != b {
+                self.rects[out] = c;
+                out += 1;
+            }
+        }
+        self.len = MAX_DIRTY_RECTS;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn as_slice(&self) -> &[DirtyRect] {
+        &self.rects[..self.len]
+    }
+
+    /// True when every rectangle in `self` is completely contained inside `cover`.
+    pub fn covered_by(&self, cover: DirtyRect) -> bool {
+        self.as_slice().iter().all(|&r| cover.contains(r))
+    }
+
+    /// Removes all rectangles from `self` and returns the previous value.
+    pub fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+}
+
+/// Raw writable `ARGB8888` pixel buffer for direct CPU overlay painting without SDL's software
+/// triangle fallback.
+#[derive(Clone, Copy, Debug)]
+pub struct SoftwareCanvas {
+    pub pixels: *mut u8,
+    pub pitch: usize,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Whether the KMS overlay plane already holds the current frame on screen with no pending hide/flip.
@@ -180,6 +327,193 @@ pub unsafe fn sync_overlay_rect(
     }
 }
 
+/// Zeroes every rectangle in `region` (clamped to `width` x `height`) in an ARGB8888 buffer.
+///
+/// # Safety
+/// `dst` must be valid for `height` rows of `width * 4` bytes at stride `dst_pitch`.
+pub unsafe fn clear_region_bytes(
+    dst: *mut u8,
+    dst_pitch: usize,
+    width: u32,
+    height: u32,
+    region: &DirtyRegion,
+) {
+    for &rect in region.as_slice() {
+        // SAFETY: caller guarantees `dst` covers `width` x `height` at `dst_pitch`.
+        unsafe { clear_rect_bytes(dst, dst_pitch, width, height, rect) };
+    }
+}
+
+/// Merges a small unsorted list of `(x0, x1)` spans into disjoint, sorted spans in-place.
+fn merge_spans(spans: &mut [(u32, u32)], len: usize) -> usize {
+    if len <= 1 {
+        return len;
+    }
+    spans[..len].sort_unstable_by_key(|&(x0, x1)| (x0, x1));
+    let mut out = 0usize;
+    for i in 1..len {
+        let (x0, x1) = spans[i];
+        if x0 <= spans[out].1 {
+            spans[out].1 = spans[out].1.max(x1);
+        } else {
+            out += 1;
+            spans[out] = (x0, x1);
+        }
+    }
+    out + 1
+}
+
+/// Multi-rectangle counterpart of [`sync_overlay_rect`]: copies every pixel in `next_src` from
+/// `buffers.src` into `buffers.dst` and zeroes any stale pixel in `prev_dst \ next_src`, touching
+/// no bytes outside `prev_dst ∪ next_src` and writing each touched byte at most once in ascending
+/// address order.
+///
+/// # Safety
+/// `buffers.src` and `buffers.dst` must be valid for `buffers.height` rows of `buffers.width * 4`
+/// bytes at `buffers.src_pitch` and `buffers.dst_pitch` respectively, and must not overlap.
+pub unsafe fn sync_overlay_region(
+    buffers: OverlayBuffers,
+    prev_dst: &DirtyRegion,
+    next_src: &DirtyRegion,
+) {
+    let OverlayBuffers { src, src_pitch, dst, dst_pitch, width, height } = buffers;
+    let mut old_rects = [DirtyRect { x0: 0, y0: 0, x1: 0, y1: 0 }; MAX_DIRTY_RECTS];
+    let mut old_len = 0usize;
+    for &r in prev_dst.as_slice() {
+        if let Some(c) = clamp_rect(r, width, height) {
+            old_rects[old_len] = c;
+            old_len += 1;
+        }
+    }
+    let mut new_rects = [DirtyRect { x0: 0, y0: 0, x1: 0, y1: 0 }; MAX_DIRTY_RECTS];
+    let mut new_len = 0usize;
+    for &r in next_src.as_slice() {
+        if let Some(c) = clamp_rect(r, width, height) {
+            new_rects[new_len] = c;
+            new_len += 1;
+        }
+    }
+    if old_len == 0 && new_len == 0 {
+        return;
+    }
+    let mut ys = [0u32; MAX_DIRTY_RECTS * 4];
+    let mut y_len = 0usize;
+    for &r in &old_rects[..old_len] {
+        ys[y_len] = r.y0;
+        ys[y_len + 1] = r.y1;
+        y_len += 2;
+    }
+    for &r in &new_rects[..new_len] {
+        ys[y_len] = r.y0;
+        ys[y_len + 1] = r.y1;
+        y_len += 2;
+    }
+    ys[..y_len].sort_unstable();
+    let mut unique_y = 0usize;
+    for i in 0..y_len {
+        if unique_y == 0 || ys[i] != ys[unique_y - 1] {
+            ys[unique_y] = ys[i];
+            unique_y += 1;
+        }
+    }
+    for band in ys[..unique_y].windows(2) {
+        let (by0, by1) = (band[0], band[1]);
+        if by0 >= by1 {
+            continue;
+        }
+        let mut copies = [(0u32, 0u32); MAX_DIRTY_RECTS];
+        let mut copy_len = 0usize;
+        for &r in &new_rects[..new_len] {
+            if r.y0 <= by0 && r.y1 >= by1 {
+                copies[copy_len] = (r.x0, r.x1);
+                copy_len += 1;
+            }
+        }
+        copy_len = merge_spans(&mut copies, copy_len);
+
+        let mut olds = [(0u32, 0u32); MAX_DIRTY_RECTS];
+        let mut old_x_len = 0usize;
+        for &r in &old_rects[..old_len] {
+            if r.y0 <= by0 && r.y1 >= by1 {
+                olds[old_x_len] = (r.x0, r.x1);
+                old_x_len += 1;
+            }
+        }
+        old_x_len = merge_spans(&mut olds, old_x_len);
+        if copy_len == 0 && old_x_len == 0 {
+            continue;
+        }
+
+        // Subtract `copies` from `olds` to obtain disjoint zero spans.
+        let mut zeros = [(0u32, 0u32); MAX_DIRTY_RECTS * 2];
+        let mut zero_len = 0usize;
+        for &(mut ox0, ox1) in &olds[..old_x_len] {
+            for &(cx0, cx1) in &copies[..copy_len] {
+                if cx1 <= ox0 {
+                    continue;
+                }
+                if cx0 >= ox1 {
+                    break;
+                }
+                if ox0 < cx0 {
+                    zeros[zero_len] = (ox0, cx0);
+                    zero_len += 1;
+                }
+                ox0 = cx1.min(ox1);
+                if ox0 >= ox1 {
+                    break;
+                }
+            }
+            if ox0 < ox1 {
+                zeros[zero_len] = (ox0, ox1);
+                zero_len += 1;
+            }
+        }
+
+        // Merge sorted `copies` and `zeros` into strictly ascending x order for WC-friendly writes.
+        let mut ops = [(0u32, 0u32, false); MAX_DIRTY_RECTS * 3];
+        let mut op_len = 0usize;
+        let (mut ci, mut zi) = (0usize, 0usize);
+        while ci < copy_len || zi < zero_len {
+            let take_copy = match (ci < copy_len, zi < zero_len) {
+                (true, true) => copies[ci].0 < zeros[zi].0,
+                (true, false) => true,
+                _ => false,
+            };
+            if take_copy {
+                ops[op_len] = (copies[ci].0, copies[ci].1, true);
+                ci += 1;
+            } else {
+                ops[op_len] = (zeros[zi].0, zeros[zi].1, false);
+                zi += 1;
+            }
+            op_len += 1;
+        }
+
+        for row in by0 as usize..by1 as usize {
+            for &(x0, x1, is_copy) in &ops[..op_len] {
+                let start = (x0 as usize) * 4;
+                let bytes = ((x1 - x0) as usize) * 4;
+                if is_copy {
+                    // SAFETY: `x0..x1 <= width`, `row < height`; `src` and `dst` do not overlap.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            src.add(row * src_pitch + start),
+                            dst.add(row * dst_pitch + start),
+                            bytes,
+                        );
+                    }
+                } else {
+                    // SAFETY: `x0..x1 <= width`, `row < height`.
+                    unsafe {
+                        std::ptr::write_bytes(dst.add(row * dst_pitch + start), 0, bytes);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,6 +633,121 @@ mod tests {
                     );
                 }
                 assert_eq!(dst, src, "mismatch for old={old:?}, new={new:?}");
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn sync_overlay_region_matches_reference_and_preserves_untouched_pixels(
+            old_raw in proptest::collection::vec((0i32..64, 0i32..48, 1i32..24, 1i32..16), 0..6),
+            new_raw in proptest::collection::vec((0i32..64, 0i32..48, 1i32..24, 1i32..16), 0..6),
+        ) {
+            let (w, h) = (64u32, 48u32);
+            let pitch = (w as usize) * 4;
+            let to_bounds = |v: &[(i32, i32, i32, i32)]| -> Vec<[i32; 4]> {
+                v.iter().map(|&(x, y, rw, rh)| [x, y, x + rw, y + rh]).collect()
+            };
+            let old_region = DirtyRegion::from_bounds(&to_bounds(&old_raw), w, h);
+            let new_region = DirtyRegion::from_bounds(&to_bounds(&new_raw), w, h);
+
+            let in_region = |region: &DirtyRegion, x: u32, y: u32| {
+                region.as_slice().iter().any(|r| r.x0 <= x && x < r.x1 && r.y0 <= y && y < r.y1)
+            };
+
+            let sentinel = [0xAAu8; 4];
+            let mut dst = vec![0xAAu8; pitch * h as usize];
+            let mut src = vec![0u8; pitch * h as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let off = y as usize * pitch + x as usize * 4;
+                    if in_region(&old_region, x, y) {
+                        dst[off..off + 4].copy_from_slice(&[0xCC; 4]);
+                    }
+                    if in_region(&new_region, x, y) {
+                        src[off..off + 4].copy_from_slice(&[(x as u8).wrapping_mul(3), (y as u8).wrapping_mul(5), 0x77, 0xEE]);
+                    }
+                }
+            }
+
+            unsafe {
+                sync_overlay_region(
+                    OverlayBuffers {
+                        src: src.as_ptr(),
+                        src_pitch: pitch,
+                        dst: dst.as_mut_ptr(),
+                        dst_pitch: pitch,
+                        width: w,
+                        height: h,
+                    },
+                    &old_region,
+                    &new_region,
+                );
+            }
+
+            for y in 0..h {
+                for x in 0..w {
+                    let off = y as usize * pitch + x as usize * 4;
+                    let got = &dst[off..off + 4];
+                    if in_region(&new_region, x, y) {
+                        proptest::prop_assert_eq!(got, &src[off..off + 4]);
+                    } else if in_region(&old_region, x, y) {
+                        proptest::prop_assert_eq!(got, &[0u8; 4]);
+                    } else {
+                        proptest::prop_assert_eq!(got, &sentinel);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn dirty_region_covers_all_clamped_inputs_within_cap_and_matches_covered_by(
+            raw in proptest::collection::vec((-16i32..80, -16i32..64, -8i32..40, -8i32..32), 0..16),
+            cover_raw in (-16i32..80, -16i32..64, 1i32..96, 1i32..80),
+        ) {
+            let (w, h) = (64u32, 48u32);
+            let bounds: Vec<[i32; 4]> = raw
+                .iter()
+                .map(|&(x, y, rw, rh)| [x, y, x + rw, y + rh])
+                .collect();
+            let region = DirtyRegion::from_bounds(&bounds, w, h);
+
+            proptest::prop_assert!(region.as_slice().len() <= MAX_DIRTY_RECTS);
+            for &r in region.as_slice() {
+                proptest::prop_assert!(r.x0 < r.x1 && r.y0 < r.y1);
+                proptest::prop_assert!(r.x1 <= w && r.y1 <= h);
+            }
+
+            let clamped_inputs: Vec<DirtyRect> = bounds
+                .iter()
+                .filter_map(|&b| DirtyRect::clamped(b, w, h))
+                .collect();
+            proptest::prop_assert_eq!(region.is_empty(), clamped_inputs.is_empty());
+
+            // Every pixel in any clamped input rect must be covered by the resulting DirtyRegion.
+            for input in &clamped_inputs {
+                for y in input.y0..input.y1 {
+                    for x in input.x0..input.x1 {
+                        let covered = region
+                            .as_slice()
+                            .iter()
+                            .any(|r| r.x0 <= x && x < r.x1 && r.y0 <= y && y < r.y1);
+                        proptest::prop_assert!(
+                            covered,
+                            "pixel ({x},{y}) from {input:?} missing from {:?}",
+                            region.as_slice()
+                        );
+                    }
+                }
+            }
+
+            if let Some(cover) = DirtyRect::clamped(
+                [cover_raw.0, cover_raw.1, cover_raw.0 + cover_raw.2, cover_raw.1 + cover_raw.3],
+                w,
+                h,
+            ) {
+                let expected = region.as_slice().iter().all(|&r| cover.contains(r));
+                proptest::prop_assert_eq!(region.covered_by(cover), expected);
             }
         }
     }

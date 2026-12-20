@@ -361,7 +361,15 @@ impl Streaming {
         false
     }
 
-    /// Clears the dirty rectangle of the KMS software overlay canvas before a repaint.
+    /// Raw writable `ARGB8888` pixel buffer of the KMS overlay plane's software canvas, when active.
+    pub fn kms_overlay_canvas(&mut self) -> Option<super::kms_overlay::SoftwareCanvas> {
+        #[cfg(target_os = "linux")]
+        return self.kms.as_mut().and_then(kms_scanout::Scanout::overlay_canvas);
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    /// Clears the dirty regions of the KMS software overlay canvas before a repaint.
     pub fn kms_clear_overlay_canvas(&mut self) {
         #[cfg(target_os = "linux")]
         if let Some(kms) = self.kms.as_mut() {
@@ -369,14 +377,25 @@ impl Streaming {
         }
     }
 
-    /// Syncs the newly painted `[x0, y0, x1, y1]` bounds from the KMS overlay canvas to its plane.
-    pub fn kms_overlay_drawn(&mut self, bounds: Option<[i32; 4]>) {
+    /// Clears the dirty regions of the KMS software overlay canvas unless `covered_by` already
+    /// covers every previously painted rectangle.
+    pub fn kms_clear_overlay_canvas_except(&mut self, covered_by: Option<[i32; 4]>) {
         #[cfg(target_os = "linux")]
         if let Some(kms) = self.kms.as_mut() {
-            kms.overlay_drawn(bounds);
+            kms.clear_overlay_canvas_except(covered_by);
         }
         #[cfg(not(target_os = "linux"))]
-        let _ = bounds;
+        let _ = covered_by;
+    }
+
+    /// Syncs the newly painted `[x0, y0, x1, y1]` regions from the KMS overlay canvas to its plane.
+    pub fn kms_overlay_drawn(&mut self, regions: &[[i32; 4]]) {
+        #[cfg(target_os = "linux")]
+        if let Some(kms) = self.kms.as_mut() {
+            kms.overlay_drawn(regions);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = regions;
     }
 
     /// Hides the KMS overlay plane when nothing draws over the picture this frame.

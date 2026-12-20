@@ -20,8 +20,8 @@ use nightjar_core::control::HdrMetadata;
 use sdl3_sys::everything::*;
 
 use super::kms_overlay::{
-    clear_rect_bytes, overlay_commit_mode, overlay_keeps_frame, sync_overlay_rect, DirtyRect,
-    OverlayBuffers, OverlayCommit,
+    clear_region_bytes, overlay_commit_mode, overlay_keeps_frame, sync_overlay_region, DirtyRect,
+    DirtyRegion, OverlayBuffers, OverlayCommit, SoftwareCanvas,
 };
 use super::pipeline::Decoded;
 use super::present::Pending;
@@ -150,9 +150,9 @@ struct OverlayPlane {
     shown: bool,
     /// What the next commit does to it: Some(true) shows the other buffer, Some(false) hides it.
     change: Option<bool>,
-    /// Non-transparent rectangle currently written in each dumb buffer, so updates zero only stale
+    /// Non-transparent regions currently written in each dumb buffer, so updates zero only stale
     /// spans from two updates ago instead of touching the whole 4K write-combined mapping.
-    buffer_dirty: [Option<DirtyRect>; 2],
+    buffer_dirty: [DirtyRegion; 2],
 }
 
 /// The card's state the stream started from: its planes, connector and CRTC with their values.
@@ -272,7 +272,7 @@ pub struct Scanout {
     /// The software renderer and its canvas the overlay is painted on.
     canvas: *mut SDL_Surface,
     overlay_renderer: *mut SDL_Renderer,
-    canvas_dirty: Option<DirtyRect>,
+    canvas_dirty: DirtyRegion,
     engaged: Option<Engaged>,
     off: Option<String>,
 }
@@ -323,7 +323,7 @@ impl Scanout {
             mode.refresh_hz(),
             if async_cap { "available" } else { "unavailable" }
         );
-        Ok(Self { card, output, wishes, async_cap, async_failed: false, async_retention: AsyncRetention::default(), commit_times: plan::CommitTimes::default(), commit_sets: Vec::new(), commit_buffers: plan::AtomicBuffers::default(), canvas, overlay_renderer, canvas_dirty: None, engaged: None, off: None })
+        Ok(Self { card, output, wishes, async_cap, async_failed: false, async_retention: AsyncRetention::default(), commit_times: plan::CommitTimes::default(), commit_sets: Vec::new(), commit_buffers: plan::AtomicBuffers::default(), canvas, overlay_renderer, canvas_dirty: DirtyRegion::default(), engaged: None, off: None })
     }
 
     /// The planes show the stream.
@@ -468,23 +468,63 @@ impl Scanout {
             .is_some_and(|e| overlay_keeps_frame(self.off.is_none(), e.overlay.shown, e.overlay.change))
     }
 
-    /// Clears only the rectangle the previous overlay pass painted onto the software canvas.
+    /// Raw `ARGB8888` pixel buffer of the overlay plane's cached software canvas, for direct CPU
+    /// rasterization without going through SDL's software triangle fallback.
+    pub fn overlay_canvas(&mut self) -> Option<SoftwareCanvas> {
+        if !self.engaged() {
+            return None;
+        }
+        // SAFETY: our own live ARGB8888 surface and software renderer.
+        unsafe {
+            SDL_FlushRenderer(self.overlay_renderer);
+            let canvas = &*self.canvas;
+            let width = canvas.w.max(0) as u32;
+            let height = canvas.h.max(0) as u32;
+            let pitch = canvas.pitch.max(0) as usize;
+            if canvas.pixels.is_null() || width == 0 || height == 0 || pitch < (width as usize) * 4 {
+                return None;
+            }
+            Some(SoftwareCanvas {
+                pixels: canvas.pixels.cast::<u8>(),
+                pitch,
+                width,
+                height,
+            })
+        }
+    }
+
+    /// Clears only the regions the previous overlay pass painted onto the software canvas.
     pub fn clear_overlay_canvas(&mut self) {
-        let Some(dirty) = self.canvas_dirty.take() else { return };
+        self.clear_overlay_canvas_except(None);
+    }
+
+    /// Clears `canvas_dirty` unless every previously dirty rectangle lies inside `covered_by`
+    /// (e.g. a full-screen scrim that will overwrite the entire region on the first quad).
+    pub fn clear_overlay_canvas_except(&mut self, covered_by: Option<[i32; 4]>) {
+        let dirty = self.canvas_dirty.take();
+        if dirty.is_empty() {
+            return;
+        }
         // SAFETY: our own live software renderer and ARGB8888 surface.
         unsafe {
             SDL_FlushRenderer(self.overlay_renderer);
             let canvas = &*self.canvas;
             let width = canvas.w.max(0) as u32;
             let height = canvas.h.max(0) as u32;
-            clear_rect_bytes(canvas.pixels.cast::<u8>(), canvas.pitch.max(0) as usize, width, height, dirty);
+            if covered_by
+                .and_then(|b| DirtyRect::clamped(b, width, height))
+                .is_some_and(|cover| dirty.covered_by(cover))
+            {
+                return;
+            }
+            clear_region_bytes(canvas.pixels.cast::<u8>(), canvas.pitch.max(0) as usize, width, height, &dirty);
         }
     }
 
-    /// Syncs the newly painted `bounds` (`[x0, y0, x1, y1]` in pixels) from the software canvas
-    /// into the back dumb buffer, zeroing any stale region left in that buffer from two updates ago.
-    /// `None` hides the overlay plane if it was shown.
-    pub fn overlay_drawn(&mut self, bounds: Option<[i32; 4]>) {
+    /// Syncs the newly painted `regions` (`[x0, y0, x1, y1]` pixel boxes) from the software canvas
+    /// into the back dumb buffer, zeroing any stale spans left in that buffer from two updates ago.
+    /// An empty slice hides the overlay plane if it was shown.
+    pub fn overlay_drawn(&mut self, regions: &[[i32; 4]]) {
         if self.off.is_some() {
             return;
         }
@@ -492,15 +532,15 @@ impl Scanout {
         let back = 1 - engaged.overlay.front;
         let buffer = &engaged.overlay.buffers[back];
         // SAFETY: our renderer and canvas; the buffer's mapping is `pitch` x `height` bytes and the
-        // canvas `pitch` x `h`; `DirtyRect::clamped` bounds both to the shared `width` x `height`.
+        // canvas `pitch` x `h`; `DirtyRegion::from_bounds` bounds every box to `width` x `height`.
         let next = unsafe {
             SDL_FlushRenderer(self.overlay_renderer);
             let canvas = &*self.canvas;
             let width = (canvas.w.max(0) as u32).min(buffer.width);
             let height = (canvas.h.max(0) as u32).min(buffer.height);
-            let next = bounds.and_then(|b| DirtyRect::clamped(b, width, height));
-            if next.is_some() {
-                sync_overlay_rect(
+            let next = DirtyRegion::from_bounds(regions, width, height);
+            if !next.is_empty() {
+                sync_overlay_region(
                     OverlayBuffers {
                         src: canvas.pixels.cast::<u8>(),
                         src_pitch: canvas.pitch.max(0) as usize,
@@ -509,21 +549,18 @@ impl Scanout {
                         width,
                         height,
                     },
-                    engaged.overlay.buffer_dirty[back],
-                    next,
+                    &engaged.overlay.buffer_dirty[back],
+                    &next,
                 );
             }
             next
         };
         self.canvas_dirty = next;
-        match next {
-            Some(_) => {
-                engaged.overlay.buffer_dirty[back] = next;
-                engaged.overlay.change = Some(true);
-            }
-            None => {
-                engaged.overlay.change = engaged.overlay.shown.then_some(false);
-            }
+        if !next.is_empty() {
+            engaged.overlay.buffer_dirty[back] = next;
+            engaged.overlay.change = Some(true);
+        } else {
+            engaged.overlay.change = engaged.overlay.shown.then_some(false);
         }
     }
 

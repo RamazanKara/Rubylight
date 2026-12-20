@@ -99,7 +99,7 @@ impl Scanout {
                 front: 0,
                 shown: false,
                 change: None,
-                buffer_dirty: [None, None],
+                buffer_dirty: [super::DirtyRegion::default(); 2],
             },
             background: None,
             hdr,

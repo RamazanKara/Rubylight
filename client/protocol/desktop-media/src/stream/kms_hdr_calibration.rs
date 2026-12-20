@@ -521,8 +521,8 @@ mod live {
     use crate::kms::drm::{self, Card, DumbBuffer, Props};
     use crate::kms::plan::{self, Layout, Object, Plane, PlaneRect, Value};
     use crate::stream::kms_overlay::{
-        DirtyRect, OverlayBuffers, OverlayCommit, clear_rect_bytes, overlay_commit_mode,
-        sync_overlay_rect,
+        DirtyRect, OverlayBuffers, OverlayCommit, SoftwareCanvas, clear_rect_bytes,
+        overlay_commit_mode, sync_overlay_rect,
     };
     use crate::stream::kms_scanout;
 
@@ -1094,6 +1094,27 @@ mod live {
             self.overlay_renderer
         }
 
+        /// Raw writable `ARGB8888` pixel buffer of the HUD canvas, for direct CPU rasterization.
+        pub fn overlay_canvas(&mut self) -> Option<SoftwareCanvas> {
+            // SAFETY: our own live ARGB8888 surface and software renderer.
+            unsafe {
+                SDL_FlushRenderer(self.overlay_renderer);
+                let canvas = &*self.canvas;
+                let width = canvas.w.max(0) as u32;
+                let height = canvas.h.max(0) as u32;
+                let pitch = canvas.pitch.max(0) as usize;
+                if canvas.pixels.is_null() || width == 0 || height == 0 || pitch < (width as usize) * 4 {
+                    return None;
+                }
+                Some(SoftwareCanvas {
+                    pixels: canvas.pixels.cast::<u8>(),
+                    pitch,
+                    width,
+                    height,
+                })
+            }
+        }
+
         /// Rasterizes `pattern` into the back dumb buffer only when step, slider, or size changed.
         pub fn update_pattern(&mut self, pattern: &PatternLevels) {
             let key = PatternKey::of(self.width, self.height, pattern);
@@ -1111,6 +1132,11 @@ mod live {
 
         /// Clears only the rectangle the previous HUD pass painted on the software canvas.
         pub fn clear_overlay_canvas(&mut self) {
+            self.clear_overlay_canvas_except(None);
+        }
+
+        /// Clears `canvas_dirty` unless `covered_by` completely contains it.
+        pub fn clear_overlay_canvas_except(&mut self, covered_by: Option<[i32; 4]>) {
             let Some(dirty) = self.canvas_dirty.take() else {
                 return;
             };
@@ -1120,6 +1146,12 @@ mod live {
                 let canvas = &*self.canvas;
                 let width = canvas.w.max(0) as u32;
                 let height = canvas.h.max(0) as u32;
+                if covered_by
+                    .and_then(|b| DirtyRect::clamped(b, width, height))
+                    .is_some_and(|cover| cover.contains(dirty))
+                {
+                    return;
+                }
                 clear_rect_bytes(
                     canvas.pixels.cast::<u8>(),
                     canvas.pitch.max(0) as usize,

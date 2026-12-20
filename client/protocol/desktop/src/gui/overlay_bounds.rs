@@ -5,11 +5,26 @@ use egui::ClippedPrimitive;
 
 /// Pixel bounding box `[x0, y0, x1, y1]` (`x0 < x1`, `y0 < y1`) covering everything [`SdlStage`]
 /// can rasterize for `primitives` at `ppp` pixels per point, or `None` when nothing draws.
+#[cfg(test)]
 pub(super) fn primitive_bounds(primitives: &[ClippedPrimitive], ppp: f32) -> Option<[i32; 4]> {
+    let regions = primitive_regions(primitives, ppp);
+    union_regions(&regions)
+}
+
+/// Union bounding box `[x0, y0, x1, y1]` of `regions`, or `None` when empty.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn union_regions(regions: &[[i32; 4]]) -> Option<[i32; 4]> {
+    regions.iter().copied().reduce(union)
+}
+
+/// Per-primitive pixel bounding boxes `[x0, y0, x1, y1]` for `primitives` at `ppp` pixels per
+/// point, so KMS overlays can track disjoint elements (such as a corner HUD capsule and a bottom
+/// toast) without uniting the empty screen between them.
+pub(super) fn primitive_regions(primitives: &[ClippedPrimitive], ppp: f32) -> Vec<[i32; 4]> {
     if !ppp.is_finite() || ppp <= 0.0 {
-        return None;
+        return Vec::new();
     }
-    let mut acc: Option<[i32; 4]> = None;
+    let mut regions = Vec::new();
     for ClippedPrimitive { clip_rect, primitive } in primitives {
         if !clip_rect.min.x.is_finite()
             || !clip_rect.min.y.is_finite()
@@ -39,12 +54,9 @@ pub(super) fn primitive_bounds(primitives: &[ClippedPrimitive], ppp: f32) -> Opt
             }
             egui::epaint::Primitive::Callback(_) => clip,
         };
-        acc = Some(match acc {
-            Some(prev) => union(prev, rect),
-            None => rect,
-        });
+        regions.push(rect);
     }
-    acc
+    regions
 }
 
 fn mesh_bounds(mesh: &egui::epaint::Mesh, ppp: f32) -> Option<[i32; 4]> {
@@ -80,13 +92,14 @@ fn intersect(a: [i32; 4], b: [i32; 4]) -> Option<[i32; 4]> {
     (r[0] < r[2] && r[1] < r[3]).then_some(r)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::primitive_bounds;
+    use super::{primitive_bounds, primitive_regions};
     use egui::epaint::{ClippedPrimitive, Color32, Mesh, Primitive, Vertex};
     use egui::{Pos2, Rect};
 
@@ -135,6 +148,7 @@ mod tests {
             primitive: Primitive::Mesh(quad((800.0, 980.0), (1120.0, 1020.0))),
         };
         assert_eq!(primitive_bounds(std::slice::from_ref(&clipped), 1.0), Some([19, 19, 101, 51]));
-        assert_eq!(primitive_bounds(&[clipped, toast], 1.0), Some([19, 19, 1122, 1022]));
+        assert_eq!(primitive_bounds(&[clipped.clone(), toast.clone()], 1.0), Some([19, 19, 1122, 1022]));
+        assert_eq!(primitive_regions(&[clipped, toast], 1.0), vec![[19, 19, 101, 51], [798, 978, 1122, 1022]]);
     }
 }

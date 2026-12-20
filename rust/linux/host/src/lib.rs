@@ -182,6 +182,7 @@ pub fn main() -> ExitCode {
 
 fn run(options: Options) -> Result<()> {
     priority::configure(options.thread_priority);
+    app::warn_orphans();
     let folder = DataFolder::open(&options.data_dir)?;
     let host = Arc::new(Host::open(
         &folder,

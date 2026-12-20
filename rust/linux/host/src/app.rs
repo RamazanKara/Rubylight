@@ -175,10 +175,7 @@ impl App {
         let runtime = PathBuf::from(
             std::env::var_os("XDG_RUNTIME_DIR").context("no desktop session: XDG_RUNTIME_DIR")?,
         );
-        ensure!(
-            running("gamescope-wl")?.is_empty() && running("gamescope")?.is_empty(),
-            "another game session is open on this PC"
-        );
+        free_the_display()?;
         if entry.store == Store::Heroic {
             close_heroic()?;
         }
@@ -193,7 +190,7 @@ impl App {
             );
         }
         let sink = Sink::open(speakers)?;
-        let unit = format!("rubylight-app-{}.scope", uuid::Uuid::new_v4().simple());
+        let unit = scope_name(std::process::id());
         let (width, height, refresh, fps) = (
             mode.width.to_string(),
             mode.height.to_string(),
@@ -440,6 +437,181 @@ fn processes(wanted: impl Fn(&Path) -> bool) -> Result<Vec<u32>> {
     Ok(found)
 }
 
+/// The unit named by a line of `/proc/<pid>/cgroup` (`hierarchy:controllers:path`) when the
+/// process runs in one of our `rubylight-app-*.scope` units.
+fn app_scope(line: &str) -> Option<&str> {
+    let path = line.splitn(3, ':').nth(2)?;
+    path.split('/').find(|part| {
+        part.strip_prefix("rubylight-app-")
+            .and_then(|rest| rest.strip_suffix(".scope"))
+            .is_some_and(|id| !id.is_empty())
+    })
+}
+
+/// The unit among `cgroup`'s lines that is one of ours.
+fn scope_in(cgroup: &str) -> Option<&str> {
+    cgroup.lines().find_map(app_scope)
+}
+
+/// The name of a new app scope: it carries the host process that owns it, so that another
+/// host running beside this one, or this one, never takes it for a crash's leftover.
+fn scope_name(host: u32) -> String {
+    format!(
+        "rubylight-app-{host}-{}.scope",
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+/// The host process named in an app scope's unit; `None` for a scope named by an earlier
+/// build, which did not record it.
+fn scope_host(unit: &str) -> Option<u32> {
+    let id = unit
+        .strip_prefix("rubylight-app-")?
+        .strip_suffix(".scope")?;
+    id.split_once('-')?.0.parse().ok()
+}
+
+/// Whose a running gamescope is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Owner {
+    /// It ended while it was looked at.
+    Gone,
+    /// Not in one of our scopes, or its scope cannot be read: someone's own session.
+    Foreign,
+    /// In this app scope.
+    Scope(String),
+}
+
+/// Whose the gamescope with process id `pid` is.
+fn owner(pid: u32) -> Owner {
+    match std::fs::read_to_string(format!("/proc/{pid}/cgroup")) {
+        Ok(cgroup) => scope_in(&cgroup).map_or(Owner::Foreign, |unit| Owner::Scope(unit.into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Owner::Gone,
+        Err(_) => Owner::Foreign,
+    }
+}
+
+/// What a launch does about the gamescopes that run.
+#[derive(Debug, PartialEq, Eq)]
+enum Room {
+    /// Someone's own session runs: the launch is refused.
+    Taken,
+    /// Stop these scopes, left by a host that is not running any more, then wait until no
+    /// gamescope runs (the others are this host's own app still ending).
+    Free { stop: Vec<String> },
+}
+
+/// Decides [`Room`] from the owners of the gamescopes that run. `alive` says whether a
+/// host process other than this one, `me`, still runs.
+fn room(owners: &[Owner], me: u32, alive: impl Fn(u32) -> bool) -> Room {
+    let mut stop = Vec::new();
+    for owner in owners {
+        match owner {
+            Owner::Gone => {}
+            Owner::Foreign => return Room::Taken,
+            Owner::Scope(unit) => match scope_host(unit) {
+                Some(host) if host == me => {}
+                Some(host) if alive(host) => return Room::Taken,
+                // A crashed host's, or one named by an earlier build: only one host ran then.
+                Some(_) | None => stop.push(unit.clone()),
+            },
+        }
+    }
+    stop.sort();
+    stop.dedup();
+    Room::Free { stop }
+}
+
+/// Whether process `pid` runs and is a host like this one.
+fn host_alive(pid: u32) -> bool {
+    let comm = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/comm"));
+    match (comm(&pid.to_string()), comm("self")) {
+        (Ok(theirs), Ok(mine)) => theirs == mine,
+        // A host that cannot be checked is taken to run: its game is not stopped.
+        (Err(error), _) => error.kind() != std::io::ErrorKind::NotFound,
+        (_, Err(_)) => true,
+    }
+}
+
+/// This user's gamescope processes.
+fn gamescopes() -> Result<Vec<u32>> {
+    let mut pids = running("gamescope-wl")?;
+    pids.extend(running("gamescope")?);
+    Ok(pids)
+}
+
+/// Warns about app scopes left by a host that crashed. Stops nothing: a game may be in one.
+pub(crate) fn warn_orphans() {
+    let Ok(pids) = gamescopes() else {
+        return;
+    };
+    let owners = pids.into_iter().map(owner).collect::<Vec<_>>();
+    if let Room::Free { stop } = room(&owners, std::process::id(), host_alive)
+        && !stop.is_empty()
+    {
+        tracing::warn!(
+            "app scopes from an earlier run are still alive and will be stopped at the next launch: {}",
+            stop.join(", ")
+        );
+    }
+}
+
+/// Makes room for a launch. A gamescope that is not in one of our scopes, or in the scope of
+/// another host that runs, is someone's own session and refuses the launch. One in the scope
+/// of a host that crashed is stopped; one of this host's own app that is still ending is
+/// waited for.
+fn free_the_display() -> Result<()> {
+    let pids = gamescopes()?;
+    if pids.is_empty() {
+        return Ok(());
+    }
+    let owners = pids.into_iter().map(owner).collect::<Vec<_>>();
+    let Room::Free { stop } = room(&owners, std::process::id(), host_alive) else {
+        bail!("another game session is open on this PC");
+    };
+    // All at once, so that several leftovers take no longer than one.
+    let mut stopping = Vec::new();
+    for unit in stop {
+        // The systemctl run that `Drop` uses: the service's own user and session.
+        let child = Command::new("systemctl")
+            .args(["--user", "stop", &unit])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("could not run systemctl to stop an earlier game session")?;
+        stopping.push((unit, child));
+    }
+    let began = Instant::now();
+    for (unit, mut child) in stopping {
+        let stopped = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.success(),
+                Ok(None) if began.elapsed() <= Duration::from_secs(20) => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Ok(None) | Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break false;
+                }
+            }
+        };
+        tracing::warn!(
+            unit,
+            stopped,
+            "stopping a game session left by an earlier run"
+        );
+    }
+    ensure!(
+        wait(Duration::from_secs(15), || {
+            gamescopes().is_ok_and(|found| found.is_empty())
+        }),
+        "an earlier game session did not stop"
+    );
+    Ok(())
+}
+
 /// Waits until `done`; false if that takes longer than `time`.
 fn wait(time: Duration, done: impl Fn() -> bool) -> bool {
     let began = Instant::now();
@@ -454,3 +626,74 @@ fn wait(time: Duration, done: impl Fn() -> bool) -> bool {
 
 /// The app shared by the streams that show it.
 pub(crate) type SharedApp = Arc<App>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        /// A cgroup file names exactly the `rubylight-app-*.scope` unit placed in it, the
+        /// host in a new scope's name is read back, and segments that only look like one of
+        /// ours never match.
+        #[test]
+        fn scope_in_finds_only_our_units(
+            host in any::<u32>(),
+            parent in "(/[a-z0-9@.-]{1,12}){0,3}",
+            other in prop::collection::vec(
+                prop_oneof![
+                    "[a-z0-9@.-]{1,20}",
+                    "[a-z]{1,4}-rubylight-app-[0-9a-f]{1,8}\\.scope",
+                    "rubylight-app-[0-9a-f]{1,8}\\.scope[.a-z]{1,3}",
+                    Just("rubylight-app-.scope".to_owned()),
+                ],
+                0..5,
+            ),
+        ) {
+            let unit = scope_name(host);
+            prop_assert_eq!(scope_host(&unit), Some(host));
+            let ours = format!("0::{parent}/{unit}/sub");
+            prop_assert_eq!(scope_in(&ours), Some(unit.as_str()));
+            let two = format!("1:name=x:/a\n{ours}");
+            prop_assert_eq!(scope_in(&two), Some(unit.as_str()));
+            let none = format!("0::/{}", other.join("/"));
+            prop_assert_eq!(scope_in(&none), None);
+        }
+
+        /// A launch is refused whenever a gamescope is someone else's, and never stops the
+        /// scope of this host or of another host that runs; every other scope of ours is
+        /// stopped.
+        #[test]
+        fn room_never_stops_a_running_hosts_game(
+            me in 1u32..6,
+            alive in prop::collection::vec(any::<bool>(), 8),
+            owners in prop::collection::vec(
+                prop_oneof![
+                    Just(Owner::Gone),
+                    Just(Owner::Foreign),
+                    (0u32..8).prop_map(|host| Owner::Scope(scope_name(host))),
+                    "[0-9a-f]{32}".prop_map(|id| Owner::Scope(format!("rubylight-app-{id}.scope"))),
+                ],
+                0..6,
+            ),
+        ) {
+            let runs = |host: u32| alive[host as usize % alive.len()];
+            let foreign = owners.iter().any(|owner| match owner {
+                Owner::Gone => false,
+                Owner::Foreign => true,
+                Owner::Scope(unit) => scope_host(unit).is_some_and(|host| host != me && runs(host)),
+            });
+            match room(&owners, me, runs) {
+                Room::Taken => prop_assert!(foreign),
+                Room::Free { stop } => {
+                    prop_assert!(!foreign);
+                    for owner in &owners {
+                        if let Owner::Scope(unit) = owner {
+                            prop_assert_eq!(scope_host(unit) != Some(me), stop.contains(unit));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

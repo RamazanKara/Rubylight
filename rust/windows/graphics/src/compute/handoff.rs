@@ -405,6 +405,9 @@ impl Returns {
             compute_read,
         ))
     }
+    pub(crate) fn is_stuck(&self) -> bool {
+        self.compute.is_stuck()
+    }
     /// Release `mutex` with `key`. When `compute_read` is true, waits for all
     /// compute work submitted so far before releasing; otherwise no compute
     /// work read the texture, so D3D11 releases the mutex without queueing a
@@ -609,6 +612,9 @@ impl Handoff {
     pub(crate) fn forget_key(&mut self, key: usize) {
         let _ = forget_local_key(&mut self.imported, &mut self.readers, &mut self.opened, key);
         self.compute.forget_key(key);
+    }
+    pub(crate) fn is_stuck(&self) -> bool {
+        self.compute.is_stuck()
     }
     pub(crate) fn device_removed(&self) -> Option<crate::device_loss::DeviceLost> {
         crate::device_loss::DeviceLost::d3d12(&self.compute.device)

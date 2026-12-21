@@ -81,19 +81,22 @@ impl PartyTap {
             return;
         };
         let now = Instant::now();
-        let talker = self
-            .talkers
-            .entry(session.launch.id.clone())
-            .or_insert_with(|| Talker {
-                bus_index,
-                slot_id,
-                generation,
-                sequencer: Sequencer::default(),
-                decoder: None,
-                last_packet: now,
-                last_owner_check: now,
-                idle: false,
-            });
+        let talker = if let Some(existing) = self.talkers.get_mut(&session.launch.id) {
+            existing
+        } else {
+            self.talkers
+                .entry(session.launch.id.clone())
+                .or_insert_with(|| Talker {
+                    bus_index,
+                    slot_id,
+                    generation,
+                    sequencer: Sequencer::default(),
+                    decoder: None,
+                    last_packet: now,
+                    last_owner_check: now,
+                    idle: false,
+                })
+        };
         talker.bus_index = bus_index;
         talker.slot_id = slot_id;
         talker.generation = generation;

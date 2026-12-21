@@ -5,8 +5,8 @@ export function displayPath(path: string): string {
   return path.replace(/\[\^\/\]\+/g, '{id}').replace(/\[0-9\]\+/g, '{number}');
 }
 
-/** Scope paths an API token may never use: each enrolls a device, so each needs the signed-in host session. The host enforces this and also reports it in `/api/token/routes`. */
-export const SESSION_ONLY_SCOPES: readonly string[] = ['/api/pin', '/api/otp', '/api/pairing/qr'];
+/** Only the signed-in console can decide pairing requests. Mirrors the host's session-only list. */
+export const SESSION_ONLY_SCOPES: readonly string[] = ['/api/pin', '/api/otp', '/api/pairing/qr', '/api/clients/pending/deny'];
 
 /** Whether a scope path needs the host sign-in session, by the host's own list when given. */
 export function isSessionOnlyScope(path: string, sessionOnly: readonly string[] = SESSION_ONLY_SCOPES): boolean {

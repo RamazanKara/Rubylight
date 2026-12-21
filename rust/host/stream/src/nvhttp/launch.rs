@@ -27,7 +27,7 @@ pub(super) async fn blocking(work: impl FnOnce() -> Response + Send + 'static) -
 }
 pub fn check_streaming_session(h: &Shared, phase: &'static str) -> Result<()> {
     #[cfg(any(test, feature = "test-support"))]
-    let result = match &h.reconnect_fixture {
+    let result = match h.reconnect_fixture() {
         Some(fixture) => fixture.check_streaming_session(),
         None => ensure_windows_streaming_session(),
     };
@@ -294,8 +294,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         butterpollo_media_policy::rate_change::launch_choice(&launch.options)?;
         // And a display scale Windows does not offer (`rlDisplayScale`).
         butterpollo_media_policy::display_policy::client_display_scale(&launch.options)?;
-        // A co-op launch is no background stream; a background stream runs
-        // in a Nucleus Co-op session of its own ([`launch_back_half`]).
+        // Co-op entries keep their dedicated path regardless of background settings.
         launch.background = Some(coop.is_none() && validate_background_launch(&h, &launch)?);
         // Beside another device's game a Moonlight stream never ends what that device streams,
         // whether it joins by `/resume` or by a `/launch` of the Resume or Running Game tile.
@@ -379,9 +378,7 @@ pub fn keep_background_sound_off_the_pc(launch: &mut Launch) {
 /// Moonlight and a WebRTC launch: end the sessions it replaces, wait for their resources, begin
 /// the session state, queue the launch, prepare the display, controllers and app, and keep the
 /// app. The caller holds `launch_transition`. The launch stays queued until its transport starts it.
-/// A co-op launch (`coop`) takes a slot of Nucleus Co-op's session instead, and a background
-/// launch (`Launch::background`) a private session of its app: the game it streams is
-/// Nucleus's, so the host's own app is neither replaced, started nor kept.
+/// Co-op and private background games leave the host's own app running.
 #[allow(
     clippy::too_many_arguments,
     reason = "the launch's parts, as both transports parse them"
@@ -407,6 +404,34 @@ fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
+    // Select before supersede, display preparation, controller parking
+    // or any co-op probing. A refusal must leave existing streams alone.
+    if coop.is_none()
+        && launch.background == Some(true)
+        && background_provider(h)? == butterpollo_session::nucleus::mode::Mode::Workstation
+    {
+        let (provider, game) = crate::workstation::games::checked(h, &launch)
+            .map_err(|why| LaunchFailure(503, why))?;
+        if app
+            .as_ref()
+            .is_none_or(|app| app.id() != game.id() || app.cmd.trim().is_empty())
+        {
+            return Err(LaunchFailure(
+                400,
+                "Choose an approved game executable for background streaming.",
+            )
+            .into());
+        }
+        let size = launch_size(args, &crate::stream::effective_config(h, &launch)?)?;
+        keep_background_sound_off_the_pc(&mut launch);
+        let permission = required_permission.ok_or(LaunchFailure(403, CLIENT_NOT_PERMITTED))?;
+        recheck_launch_client(
+            &h.paired.read().unwrap().clients,
+            &launch.client,
+            permission,
+        )?;
+        return provider.start(h, launch, game, size, resume);
+    }
     // A stream of Nucleus Co-op's (a co-op or a background launch) streams a
     // game window of its own: it neither ends the other transport's streams
     // nor takes the host's session from whoever owns it.
@@ -481,8 +506,7 @@ fn launch_back_half(
     });
     let game = match (&coop, launch.background == Some(true)) {
         (Some(coop), _) => Some(crate::nucleus::Game::Coop(coop)),
-        // A background stream runs only in Nucleus Co-op: an app it can't
-        // run is refused, never streamed from the PC's displays.
+        // Only an explicit helper selection reaches this path.
         (None, true) => Some(crate::nucleus::Game::Background(app.as_ref().ok_or_else(
             || anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)),
         )?)),
@@ -542,27 +566,7 @@ fn launch_back_half(
         let paired = required_permission.map(|_| h.paired.read().unwrap());
         let mut sessions = h.sessions.lock().unwrap();
         if let (Some(permission), Some(paired)) = (required_permission, paired.as_ref()) {
-            let uuid = butterpollo_session::state::device_uuid(&launch.client.uuid);
-            // Not paired, paired but disabled, and paired without the permission are three
-            // different fixes on the PC, so each refuses with its own status and words.
-            let mut refusal = client_launch_refusal(None);
-            for c in paired.clients.iter().filter(|c| {
-                c.uuid == uuid && crypto::equal(c.cert.as_bytes(), launch.client.cert.as_bytes())
-            }) {
-                let permitted = if permission == 1 << 25 {
-                    c.perm & VIEW != 0
-                } else {
-                    c.allows(permission)
-                };
-                if c.enabled && permitted {
-                    refusal = None;
-                    break;
-                }
-                refusal = client_launch_refusal(Some((c.enabled, permitted)));
-            }
-            if let Some(refusal) = refusal {
-                return Err(refusal.into());
-            }
+            recheck_launch_client(&paired.clients, &launch.client, permission)?;
         }
         sessions.queue(launch.clone())?
     };
@@ -577,7 +581,7 @@ fn launch_back_half(
     };
     if role != Role::InputOnly {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(fixture) = &h.reconnect_fixture {
+        if let Some(fixture) = h.reconnect_fixture() {
             fixture.prepare(&launch);
         }
         if launch.preparation.lock().unwrap().is_none() {
@@ -655,6 +659,9 @@ fn launch_back_half(
                 &launch,
                 resume,
                 pre_display_audio.as_ref(),
+                prepared_controllers
+                    .as_ref()
+                    .map_or(0, |pads| pads.vhf_xbox),
             )
         })
     };
@@ -674,7 +681,7 @@ fn launch_back_half(
     // so the stream uses the new size without a stale display_resolution warning (#229).
     let recheck_display = if prepared_app.is_some() {
         #[cfg(any(test, feature = "test-support"))]
-        let real_display = h.reconnect_fixture.is_none();
+        let real_display = h.reconnect_fixture().is_none();
         #[cfg(not(any(test, feature = "test-support")))]
         let real_display = true;
         if real_display {
@@ -776,17 +783,28 @@ fn launch_back_half(
     Ok(launch)
 }
 /// The width and height a launch asks for (`mode`, else `fallback_mode`),
-/// even like the stream's.
+/// even like the stream's and validated against the same bounds as `prepare_launch_display`.
 fn launch_size(args: &Args, config: &Config) -> Result<(u32, u32)> {
     let mode = args
         .get("mode")
         .map(String::as_str)
         .unwrap_or(config.get("fallback_mode", "1920x1080x60"));
-    let mut dimensions = mode.split('x').map(str::parse::<u32>);
-    match (dimensions.next(), dimensions.next()) {
-        (Some(Ok(width)), Some(Ok(height))) => Ok((width & !1, height & !1)),
-        _ => bail!("launch mode must be WIDTHxHEIGHTxFPS"),
+    let mut dimensions = mode.split('x');
+    let (Some(width), Some(height), Some(fps), None) = (
+        dimensions.next(),
+        dimensions.next(),
+        dimensions.next(),
+        dimensions.next(),
+    ) else {
+        bail!("launch mode must be WIDTHxHEIGHTxFPS");
+    };
+    let width = width.parse::<u32>().context("invalid launch width")? & !1;
+    let height = height.parse::<u32>().context("invalid launch height")? & !1;
+    let _rate = parse_launch_mode_rate(fps)?;
+    if !(64..=16384).contains(&width) || !(64..=16384).contains(&height) {
+        bail!("invalid stream dimensions");
     }
+    Ok((width, height))
 }
 /// What a WebRTC start-session asks the launch for. The settings are the validated ones.
 pub struct WebRtcLaunch {
@@ -946,6 +964,11 @@ pub fn launch_webrtc(
         Some(LaunchFailure(404, _)) => WebRtcLaunchError::InvalidApplication,
         Some(LaunchFailure(409, message)) => WebRtcLaunchError::SessionActive((*message).into()),
         Some(LaunchFailure(503, message))
+            if *message == butterpollo_session::nucleus::mode::UNAVAILABLE =>
+        {
+            WebRtcLaunchError::Failed((*message).into())
+        }
+        Some(LaunchFailure(503, message))
             if *message != butterpollo_media_policy::encoder_gpu::NO_ENCODER_LAUNCH =>
         {
             WebRtcLaunchError::HostBusy
@@ -1034,6 +1057,31 @@ fn effective_resume(
         || matches!(control, Some(Control::Resume | Control::RunningGame))
         || (control == Some(Control::Monitor) && owner == remote::Owner::Monitor)
         || has_guest
+}
+
+/// Check the live roster at the last hand-off to either launch path. The
+/// provider must also check again when it publishes a prepared game.
+fn recheck_launch_client(clients: &[Client], device: &Client, permission: u32) -> Result<()> {
+    let uuid = device_uuid(&device.uuid);
+    let mut current = None;
+    for c in clients
+        .iter()
+        .filter(|c| c.uuid == uuid && crypto::equal(c.cert.as_bytes(), device.cert.as_bytes()))
+    {
+        let permitted = if permission == butterpollo_session::state::VIEW_STREAMS {
+            c.perm & VIEW != 0
+        } else {
+            c.allows(permission)
+        };
+        current = Some((c.enabled, permitted));
+        if c.enabled && permitted {
+            break;
+        }
+    }
+    if let Some(refusal) = client_launch_refusal(current) {
+        return Err(refusal.into());
+    }
+    Ok(())
 }
 
 /// This device has no pairing record (or presents another device's certificate).
@@ -1338,5 +1386,28 @@ mod tests {
             "expected 401 XML refusal, got: {xml_body}"
         );
         assert!(f.host.current_app.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn launch_size_validates_all_mode_fields_and_bounds() {
+        let cfg = Config::default();
+        let size = |mode: &str| {
+            let mut args = Args::new();
+            args.insert("mode".into(), mode.into());
+            launch_size(&args, &cfg)
+        };
+        assert_eq!(size("1920x1080x60").unwrap(), (1920, 1080));
+        assert_eq!(size("2557x1179x59.94").unwrap(), (2556, 1178));
+        for bad in [
+            "0x0x60",
+            "1x1x60",
+            "62x1080x60",
+            "1920x16386x60",
+            "1920x1080",
+            "1920x1080x60x1",
+            "1920x1080xabc",
+        ] {
+            assert!(size(bad).is_err(), "expected error for mode {bad:?}");
+        }
     }
 }

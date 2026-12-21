@@ -106,10 +106,9 @@ fn every_status_badges_the_bottom_right_corner_at_every_size() {
                 badge.iter().any(|p| p.iter().all(|c| *c >= 0xd0)),
                 "{size}px light hairline"
             );
-            // Per-shape probes: every badge shares the bounding box above, but
-            // Streaming is a circle, Attention a triangle (apex up) and Error a
-            // diamond, so only the circle/diamond are pure fill at the shared
-            // centre and reach the right edge at centre height.
+            // Per-shape probes: every badge fits strictly inside the shared
+            // `[box_edge, size)` corner box (no vertex clips off the canvas),
+            // with Streaming a circle, Attention a triangle and Error a diamond.
             match status {
                 Status::Streaming | Status::Error => {
                     assert_eq!(
@@ -117,18 +116,23 @@ fn every_status_badges_the_bottom_right_corner_at_every_size() {
                         status.color(),
                         "{status:?} at {size}px"
                     );
-                    // The badge is (nearly) opaque where it covers the transparent margin.
-                    assert!(
-                        pixels[(centre * size + size - 1) * 4 + 3] >= 0xf0,
-                        "{status:?} at {size}px right edge"
-                    );
-                    // The circle stays inside the box; the diamond's top vertex
-                    // pokes one pixel above it.
+                    // Both circle and diamond stay cleanly inside the badge box:
+                    // nothing above `box_edge` is overwritten.
                     let above = rgb_at(&pixels, size, centre, box_edge - 1);
+                    assert_eq!(above, BRAND, "{status:?} at {size}px stays inside box");
+                    // Circle reaches the diagonal of the box; the diamond's
+                    // corners leave the box corner untouched (`BRAND`).
                     if status == Status::Error {
-                        assert_ne!(above, BRAND, "{status:?} at {size}px diamond vertex");
+                        assert_eq!(
+                            rgb_at(&pixels, size, box_edge, box_edge),
+                            BRAND,
+                            "Error at {size}px diamond top-left corner stays clear"
+                        );
                     } else {
-                        assert_eq!(above, BRAND, "{status:?} at {size}px above the circle");
+                        assert!(
+                            pixels[(centre * size + size - 1) * 4 + 3] >= 0xf0,
+                            "Streaming at {size}px right edge"
+                        );
                     }
                 }
                 Status::Attention => {
@@ -161,16 +165,17 @@ fn every_status_badges_the_bottom_right_corner_at_every_size() {
                         BRAND,
                         "Attention at {size}px triangle base"
                     );
-                    // Pure fill at the triangle's centroid (`centre` height plus
-                    // a fifth of the radius), where the rings leave any: at
-                    // 16 px the 1.75 px of rings span the triangle's ~2.2 px
-                    // inradius, so no pixel there is pure fill.
+                    // Even at 16 px the tightened polygon rings leave a vivid
+                    // amber core at the triangle's centroid; at >= 24 px it is
+                    // exact `MEDIA_WARN`.
+                    let centroid = (size as f32 - radius * 0.8) as usize;
+                    let core = rgb_at(&pixels, size, centre, centroid);
                     if size >= 24 {
-                        let centroid = (size as f32 - radius * 0.8) as usize;
-                        assert_eq!(
-                            rgb_at(&pixels, size, centre, centroid),
-                            status.color(),
-                            "Attention at {size}px centroid"
+                        assert_eq!(core, status.color(), "Attention at {size}px centroid");
+                    } else {
+                        assert!(
+                            core[0] >= 0xc0 && core[1] >= 0x80 && core[2] <= 0x60,
+                            "Attention at 16px should show vivid amber, got {core:?}"
                         );
                     }
                 }

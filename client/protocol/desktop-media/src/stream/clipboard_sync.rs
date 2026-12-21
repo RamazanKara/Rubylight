@@ -23,6 +23,7 @@ use rubylight_protocol::clipboard_sync::{
 
 use crate::clipboard_files::{ClientStagingGuard, LocalFileOffer};
 use crate::strings::tr;
+use crate::workstation::clipboard::exclude_browser_code;
 
 /// Platform clipboard abstraction used by live clipboard sync (SDL3 + OS file helpers in
 /// production; an in-memory fake in tests).
@@ -417,7 +418,7 @@ impl<C: Clipboard> Sync<C> {
                 startup_actions.push(AsyncAction::PrepareBaselineFiles { paths });
             }
         } else {
-            match clipboard.text() {
+            match clipboard.text().map(exclude_browser_code) {
                 Ok(text) => rules.baseline((!text.is_empty()).then_some(ClipboardItem::Text(text))),
                 Err(error) => eprintln!(
                     "nightjar: clipboard sync: could not read the clipboard at the start: {error}"
@@ -471,7 +472,10 @@ impl<C: Clipboard> Sync<C> {
             self.last_change_count = Some(count);
         }
         // 1. OS clipboard files: read path list quickly and walk/hash files off the main thread.
-        if self.clipboard.holds_files_for_sync(self.rules.files_upload()) {
+        if self
+            .clipboard
+            .holds_files_for_sync(self.rules.files_upload())
+        {
             self.last_pixel_hash = None;
             if !self.rules.files_upload() {
                 eprintln!("nightjar: clipboard sync: copied files stay here; not synced");
@@ -499,7 +503,7 @@ impl<C: Clipboard> Sync<C> {
         let text = if !self.clipboard.should_read_text() {
             String::new()
         } else {
-            match self.clipboard.text() {
+            match self.clipboard.text().map(exclude_browser_code) {
                 Ok(text) => text,
                 Err(error) => {
                     eprintln!("nightjar: clipboard sync: could not read the clipboard: {error}");
@@ -576,7 +580,9 @@ impl<C: Clipboard> Sync<C> {
     pub fn received(&mut self, frame: Frame, now: Instant) -> Step {
         let refused = match self.rules.received(frame, now) {
             Received::Apply(ClipboardItem::Text(text)) => {
-                if self.clipboard.holds_files_for_sync(self.rules.files_upload())
+                if self
+                    .clipboard
+                    .holds_files_for_sync(self.rules.files_upload())
                     && !self.rules.files()
                 {
                     eprintln!(
@@ -615,9 +621,7 @@ impl<C: Clipboard> Sync<C> {
                 let (prepared, pixel_hash) = match crate::clipboard::prepare_png_with_hash(&png) {
                     Ok(ready) => ready,
                     Err(error) => {
-                        eprintln!(
-                            "nightjar: clipboard sync: rejected inline PNG from PC: {error}"
-                        );
+                        eprintln!("nightjar: clipboard sync: rejected inline PNG from PC: {error}");
                         let toast = self.tell(
                             TOLD_REFUSED,
                             tr("Clipboard sync could not use a copy from the PC."),
@@ -674,6 +678,9 @@ impl<C: Clipboard> Sync<C> {
                 self.rules
                     .record_content_hash(content_hash_text(&text), now);
                 self.rules.record_content_hash(pixel_hash, now);
+                self.local_seq = self.local_seq.wrapping_add(1);
+                self.baseline_valid = false;
+                self.baseline_file_hash = None;
                 self.last_pixel_hash = Some(pixel_hash);
                 self.staging = None;
                 return match self
@@ -1153,8 +1160,7 @@ fn apply_bmp_reserved_alpha(bmp: &[u8], image: &mut image::RgbaImage) {
         return;
     };
     let bits = bmp.get(FILE_HEADER + 14..FILE_HEADER + 16);
-    if bits != Some(&32u16.to_le_bytes()[..]) || bmp_u32_at(bmp, FILE_HEADER + 16) != Some(BI_RGB)
-    {
+    if bits != Some(&32u16.to_le_bytes()[..]) || bmp_u32_at(bmp, FILE_HEADER + 16) != Some(BI_RGB) {
         return;
     }
     let (width, rows) = image.dimensions();
@@ -1252,9 +1258,9 @@ pub fn run_async_action(
         AsyncAction::PrepareBaselineImage { local } => {
             let pixel_hash = match local {
                 crate::clipboard::Local::Png(png) => crate::clipboard::png_pixel_hash(&png),
-                crate::clipboard::Local::Bmp(bmp) => {
-                    decode_local_bmp_rgba(&bmp).ok().map(|rgba| rgba_pixel_hash(&rgba))
-                }
+                crate::clipboard::Local::Bmp(bmp) => decode_local_bmp_rgba(&bmp)
+                    .ok()
+                    .map(|rgba| rgba_pixel_hash(&rgba)),
             };
             AsyncDone::BaselineImage { pixel_hash }
         }
@@ -1572,6 +1578,18 @@ mod tests {
     }
 
     #[test]
+    fn game_sync_skips_a_copied_work_browser_invitation() {
+        let mut fake = Fake::default();
+        let (mut sync, _, _) = Sync::start(&mut fake);
+        let now = Instant::now();
+        crate::workstation::clipboard::remember_browser_code("invite-for-local-browser");
+        sync.clipboard.text = "invite-for-local-browser".into();
+        assert_eq!(changed_sync(&mut sync, now), Step::default());
+        sync.clipboard.text = "ordinary text".into();
+        assert_eq!(sent_frame(&mut sync, now).payload, b"ordinary text");
+    }
+
+    #[test]
     fn failed_send_keeps_local_clipboard_retryable() {
         let mut fake = Fake::default();
         let (mut sync, _, _) = Sync::start(&mut fake);
@@ -1701,7 +1719,14 @@ mod tests {
         let mut fake = Fake::default();
         let (mut sync, _, startup) = Sync::start_with_caps(&mut fake, true, true, true);
         let now = Instant::now();
-        drain_local(&mut sync, Step { actions: startup, ..Step::default() }, now);
+        drain_local(
+            &mut sync,
+            Step {
+                actions: startup,
+                ..Step::default()
+            },
+            now,
+        );
         let png = tiny_png([10, 20, 30, 255]);
 
         // 1. Outbound compound text + inline PNG shares one non-zero token after async prepare.
@@ -1817,7 +1842,14 @@ mod tests {
             startup.as_slice(),
             [AsyncAction::PrepareBaselineFiles { .. }]
         ));
-        drain_local(&mut sync, Step { actions: startup, ..Step::default() }, now);
+        drain_local(
+            &mut sync,
+            Step {
+                actions: startup,
+                ..Step::default()
+            },
+            now,
+        );
         assert_eq!(changed_sync(&mut sync, now), Step::default());
 
         // Switching to a new file queues PrepareLocalFiles off the main thread, then sends KIND_FILES.
@@ -1921,7 +1953,11 @@ mod tests {
         let file1 = staging1.safe_join("a.txt").unwrap();
         {
             use std::io::Write;
-            staging1.create_file("a.txt").unwrap().write_all(b"v1").unwrap();
+            staging1
+                .create_file("a.txt")
+                .unwrap()
+                .write_all(b"v1")
+                .unwrap();
         }
         sync.async_done(
             AsyncDone::FilesDownloaded {
@@ -1937,7 +1973,11 @@ mod tests {
         let file2 = staging2.safe_join("a.txt").unwrap();
         {
             use std::io::Write;
-            staging2.create_file("a.txt").unwrap().write_all(b"v2").unwrap();
+            staging2
+                .create_file("a.txt")
+                .unwrap()
+                .write_all(b"v2")
+                .unwrap();
         }
         sync.async_done(
             AsyncDone::FilesDownloaded {
@@ -2059,7 +2099,9 @@ mod tests {
         let (mut sync, _, startup) = Sync::start_with_caps(&mut raw_clip, true, false, false);
         assert!(matches!(
             startup.as_slice(),
-            [AsyncAction::PrepareBaselineImage { local: crate::clipboard::Local::Bmp(_) }]
+            [AsyncAction::PrepareBaselineImage {
+                local: crate::clipboard::Local::Bmp(_)
+            }]
         ));
         let now = Instant::now();
         for action in startup {
@@ -2070,7 +2112,10 @@ mod tests {
         // First changed() queues seq 1, then a second changed() supersedes it with seq 2.
         let mut bmp2 = Vec::new();
         image::RgbaImage::from_pixel(1, 1, image::Rgba([200, 100, 50, 255]))
-            .write_to(&mut std::io::Cursor::new(&mut bmp2), image::ImageFormat::Bmp)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bmp2),
+                image::ImageFormat::Bmp,
+            )
             .unwrap();
         sync.clipboard.raw = Some(crate::clipboard::Local::Bmp(bmp2));
         let step1 = sync.changed(now);
@@ -2160,5 +2205,48 @@ mod tests {
         giant_bmp[18..22].copy_from_slice(&((MAX_IMAGE_SIDE as i32) + 1).to_le_bytes());
         giant_bmp[22..26].copy_from_slice(&1i32.to_le_bytes());
         assert!(decode_local_bmp_rgba(&giant_bmp).is_err());
+    }
+
+    #[test]
+    fn inbound_compound_text_and_png_invalidates_stale_local_prep() {
+        let mut fake = Fake {
+            text: "local".into(),
+            png: Some(tiny_png([200, 10, 20, 255])),
+            ..Fake::default()
+        };
+        let (mut sync, _, startup) = Sync::start_with_caps(&mut fake, true, true, true);
+        let now = Instant::now();
+        drain_local(
+            &mut sync,
+            Step {
+                actions: startup,
+                ..Step::default()
+            },
+            now,
+        );
+        sync.local_seq = 7;
+        sync.baseline_valid = true;
+        sync.baseline_file_hash = Some(12345);
+        let png = tiny_png([10, 200, 30, 255]);
+        assert_eq!(sync.received(from_pc(55, "hi"), now), Step::default());
+        // Re-arm stale baseline after the leading Text frame so this asserts TextAndPng itself.
+        let seq_before_compound = sync.local_seq;
+        sync.baseline_valid = true;
+        sync.baseline_file_hash = Some(12345);
+        assert_eq!(
+            sync.received(
+                Frame {
+                    kind: KIND_PNG,
+                    token: 55,
+                    payload: png,
+                },
+                now
+            ),
+            Step::default()
+        );
+        assert_eq!(sync.clipboard.compound_writes, 1);
+        assert_eq!(sync.local_seq, seq_before_compound + 1);
+        assert!(!sync.baseline_valid);
+        assert_eq!(sync.baseline_file_hash, None);
     }
 }

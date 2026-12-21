@@ -51,14 +51,10 @@ final class MediaCodecLowLatencyOptions {
 
     static boolean decoderSupportsKnownVendorLowLatencyOption(String decoderName) {
         List<String> params = MediaCodecHelper.getIntegerVendorParameters(decoderName);
-        if (params == null) {
-            return false;
-        }
-        for (String key : VendorLowLatencyKeys.forSupported(decoderName, params).keySet()) {
-            if (VendorLowLatencyKeys.isCoreSwitch(key)) {
-                LimeLog.info(decoderName + " supports low latency option: " + key);
-                return true;
-            }
+        String key = VendorLowLatencyKeys.detectLowLatencyParameter(decoderName, params);
+        if (key != null) {
+            LimeLog.info(decoderName + " supports low latency option: " + key);
+            return true;
         }
         return false;
     }
@@ -153,6 +149,14 @@ final class MediaCodecLowLatencyOptions {
     static boolean setDecoderLowLatencyOptions(MediaFormat videoFormat, MediaCodecInfo decoderInfo, int tryNumber,
                                                boolean lowLatency, boolean vendorLowLatency, boolean performanceHints,
                                                int hevcLowLatencyMode, boolean logOverrides) {
+        return setDecoderLowLatencyOptions(videoFormat, decoderInfo, tryNumber, lowLatency, vendorLowLatency,
+                performanceHints, hevcLowLatencyMode, PreferenceConfiguration.MTK_LOW_LATENCY_AUTO, logOverrides);
+    }
+
+    /** As above with explicit MediaTek tuning mode ({@link PreferenceConfiguration#MTK_LOW_LATENCY_AUTO}..OFF). */
+    static boolean setDecoderLowLatencyOptions(MediaFormat videoFormat, MediaCodecInfo decoderInfo, int tryNumber,
+                                               boolean lowLatency, boolean vendorLowLatency, boolean performanceHints,
+                                               int hevcLowLatencyMode, int mtkLowLatencyMode, boolean logOverrides) {
         // Options here should be tried in the order of most to least risky. The decoder will use
         // the first MediaFormat that doesn't fail in configure().
 
@@ -172,19 +176,40 @@ final class MediaCodecLowLatencyOptions {
                         ": if video updates about once a second, set HEVC low-latency flags to Auto (erratum 22)");
             }
         }
-        boolean useVendorOptions = vendorLowLatency && !disableLowLatency;
+        boolean isMediaTek = MediaCodecHelper.isMediaTekDecoder(decoderInfo.getName());
+        String mtkPreset = isMediaTek ? MediaCodecHelper.debugProperty("mtk_preset") : "";
+        boolean mtkBoost = isMediaTek && mtkLowLatencyMode == PreferenceConfiguration.MTK_LOW_LATENCY_BOOST;
+        boolean mtkPresetOff = isMediaTek && ("off".equals(mtkPreset)
+                || (mtkPreset.isEmpty() && mtkLowLatencyMode == PreferenceConfiguration.MTK_LOW_LATENCY_OFF));
+        boolean useVendorOptions = vendorLowLatency && !disableLowLatency && !mtkPresetOff;
+        List<String> vendorParams = useVendorOptions ? MediaCodecHelper.getIntegerVendorParameters(decoderInfo.getName()) : null;
+        // MediaTek TV Codec2 stacks declare vendor.mtk-codec2.* (not mobile vendor.mtk.vdec.*).
+        // In Auto mode without an explicit preset override, skip the ignored mobile preset,
+        // vdec-lowlatency, operating-rate=32767 and declared vendor keys so the decoder runs with
+        // KEY_LOW_LATENCY=1 + KEY_PRIORITY=0 (exploratory debug-APK sweeps on TCL C6K MT9689; see
+        // client/docs/measurements.md). Boost and debug.nightjar.mtk_preset still apply the mobile
+        // preset explicitly.
+        boolean mtkTvAutoClean = isMediaTek && useVendorOptions && !mtkBoost && mtkPreset.isEmpty()
+                && VendorLowLatencyKeys.isMediaTekTvCodec2(vendorParams);
+        if (logOverrides && tryNumber == 0 && isMediaTek && !mtkPreset.isEmpty()) {
+            LimeLog.info("debug.nightjar.mtk_preset=" + mtkPreset + " on " + decoderInfo.getName());
+        }
         // Keep this exception local to Dolby Vision configuration. Disabling vendor keys
         // after a hang must also restore the generic priority hint instead of the top rate.
         boolean qualcomm = VendorLowLatencyKeys.isQualcommDecoder(decoderInfo.getName()) ||
                 (useVendorOptions && HdrFormatPolicy.MIME_DOLBY_VISION.equals(mime) &&
                         isQualcommDolbyVision(decoderInfo.getName()));
-        if (lowLatency && !disableLowLatency && tryNumber < 1) {
+        int lowLatencyMaxTry = (mtkBoost && useVendorOptions) ? 2 : 1;
+        if (lowLatency && !disableLowLatency && tryNumber < lowLatencyMaxTry) {
             // Official Android 11+ low latency option (KEY_LOW_LATENCY). Many decoders honour it
             // without advertising FEATURE_LowLatency, and decoders that don't know it ignore it.
             // Artemis (ClassicOldSong) sends it on every Android version, because some vendor
             // builds read the "low-latency" key before Android 11; older frameworks ignore it.
             // Vendor keys stay on as well: on Snapdragon 8 Gen 2 and newer the standard flag alone
             // leaves the output fence in place, which costs several milliseconds per frame.
+            // In MediaTek Boost mode try 0 sends the risky operating-rate + priority=0 + ULL set,
+            // so try 1 retains KEY_LOW_LATENCY after dropping that pair instead of losing Android
+            // low-latency mode on decoders that reject the pair (observed on TCL C6K).
             videoFormat.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
             setNewOption = true;
         }
@@ -209,12 +234,14 @@ final class MediaCodecLowLatencyOptions {
             // count as another optional tuning attempt, so configure failures still terminate.
             setNewOption |= !requiredVdec || tryNumber == 0;
         }
-        else if (useVendorOptions && tryNumber < 1 &&
+        else if (useVendorOptions && !mtkTvAutoClean && tryNumber < (mtkBoost ? 2 : 1) &&
                 decoderInfo.getName().toLowerCase(Locale.ROOT).startsWith("c2.mtk") &&
-                !VendorLowLatencyKeys.isMediaTekAv1(mime, decoderInfo.getName())) {
+                !VendorLowLatencyKeys.isMediaTekAv1(mime, decoderInfo.getName()) &&
+                MediaCodecHelper.debugSwitch("mtk_vdec_ll", true)) {
             // Try 0 automatic MediaTek Codec2 AVC/HEVC probe (retired opt-in toggle); protected by
             // configure fallback on try >= 1 and VendorKeyHangs per-(decoder, mime, build) quarantine.
             // Excluded on MediaTek AV1 / AV1 Dolby Vision where only MEDIATEK_AV1 switches apply.
+            // Opt-in Boost mode keeps it on try 1 as Artemide's fallback does.
             videoFormat.setInteger("vdec-lowlatency", 1);
             setNewOption = true;
         }
@@ -222,13 +249,26 @@ final class MediaCodecLowLatencyOptions {
         // Without low-latency flags, fall back to an untuned format after the first rejected hint.
         if (performanceHints && tryNumber < (disableLowLatency ? 1 : 3)) {
             // Artemis asks Tegra decoders for the top operating rate, and the derflacco fork
-            // (moonlight-noir, GPL-3.0) MediaTek decoders too. They get the rate only, like Snapdragon:
-            // the real-time priority next to a rate the decoder cannot meet is the pair that crashes
-            // decoders after start(), outside the fallback ladder, so it is not sent to them (the fork
-            // does send it to MediaTek).
-            boolean rateOnly = useVendorOptions && (MediaCodecHelper.isDecoderInList(MediaCodecCapabilities.tegraDecoderPrefixes, decoderInfo.getName()) ||
-                    MediaCodecHelper.isDecoderInList(MediaCodecCapabilities.mediaTekDecoderPrefixes, decoderInfo.getName()));
-            if (rateOnly || decoderSupportsMaxOperatingRate(qualcomm)) {
+            // (moonlight-noir, GPL-3.0) MediaTek decoders too. Auto sends the rate only, like
+            // Snapdragon: real-time priority next to an unattainable operating rate crashes some
+            // decoders after start() or fails configure() (observed on TCL C6K c2.mtk.hevc.decoder).
+            // Boost tries both on try 0 and drops operating-rate on try >= 1 while keeping
+            // priority=0 so fallback stays fast.
+            boolean tegraRateOnly = useVendorOptions &&
+                    MediaCodecHelper.isDecoderInList(MediaCodecCapabilities.tegraDecoderPrefixes, decoderInfo.getName());
+            if (isMediaTek && useVendorOptions && !mtkTvAutoClean) {
+                boolean sendRate = !mtkBoost || tryNumber == 0;
+                boolean sendPriority = MediaCodecHelper.debugSwitch("mtk_priority", mtkBoost);
+                if (sendRate) {
+                    videoFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE);
+                    setNewOption = true;
+                }
+                if (sendPriority) {
+                    videoFormat.setInteger(MediaFormat.KEY_PRIORITY, 0);
+                    setNewOption = true;
+                }
+            }
+            else if (tegraRateOnly || decoderSupportsMaxOperatingRate(qualcomm)) {
                 videoFormat.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE);
                 setNewOption = true;
             }
@@ -274,10 +314,27 @@ final class MediaCodecLowLatencyOptions {
         // Android 8 and newer, like Tegra: older builds (Fire OS 5 OMX.MTK on 5.1) have no vendor
         // key support.
         // Experimental: we have no MediaTek device to run the preset on.
-        if (useVendorOptions && tryNumber < 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        if (useVendorOptions && !mtkTvAutoClean && tryNumber < 2 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                 MediaCodecHelper.isDecoderInList(MediaCodecCapabilities.mediaTekDecoderPrefixes, decoderInfo.getName())) {
-            for (Map.Entry<String, Integer> key : VendorLowLatencyKeys.mediaTekKeys(tryNumber, mime, decoderInfo.getName()).entrySet()) {
+            boolean av1 = VendorLowLatencyKeys.isMediaTekAv1(mime, decoderInfo.getName());
+            Map<String, Integer> mtkKeys;
+            if ("full".equals(mtkPreset) && !av1) {
+                mtkKeys = VendorLowLatencyKeys.MEDIATEK;
+            } else if ("switches".equals(mtkPreset)) {
+                mtkKeys = VendorLowLatencyKeys.MEDIATEK_AV1;
+            } else if (("ull".equals(mtkPreset) || (mtkPreset.isEmpty() && mtkBoost && tryNumber == 0)) && !av1) {
+                mtkKeys = VendorLowLatencyKeys.MEDIATEK_ULL;
+            } else {
+                mtkKeys = VendorLowLatencyKeys.mediaTekKeys(tryNumber, mime, decoderInfo.getName());
+            }
+            for (Map.Entry<String, Integer> key : mtkKeys.entrySet()) {
                 videoFormat.setInteger(key.getKey(), key.getValue());
+            }
+            // Generic low-latency aliases from derflacco's Artemide_Experimental_Async try 0.
+            // Opt-in behind Boost mode (or debug.nightjar.mtk_generic_ll=1 for A/B sweeps).
+            if (tryNumber == 0 && MediaCodecHelper.debugSwitch("mtk_generic_ll", mtkBoost)) {
+                videoFormat.setInteger("media.low-latency.enable", 1);
+                videoFormat.setInteger("vendor.low-latency.enable", 1);
             }
             setNewOption = true;
         }
@@ -313,8 +370,7 @@ final class MediaCodecLowLatencyOptions {
             setNewOption = true;
         }
 
-        List<String> vendorParams = useVendorOptions ? MediaCodecHelper.getIntegerVendorParameters(decoderInfo.getName()) : null;
-        if (vendorParams != null && !vendorParams.isEmpty() && tryNumber < 5) {
+        if (!mtkTvAutoClean && vendorParams != null && !vendorParams.isEmpty() && tryNumber < 5) {
             // Android 12+: set exactly the low-latency keys this decoder declares. The full set goes
             // first; the last vendor try keeps only the low-latency switches themselves. The
             // declared-only Snapdragon extras go on the first try alone, so a decoder that rejects
@@ -487,13 +543,14 @@ final class MediaCodecLowLatencyOptions {
         List<String> keys = new ArrayList<>(VendorLowLatencyKeys.KNOWN.keySet());
         keys.add(0, MediaFormat.KEY_LOW_LATENCY);
         keys.add(1, "vdec-lowlatency");
+        keys.add("media.low-latency.enable");
         keys.add("vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy");
         for (String key : VendorLowLatencyKeys.TEGRA.keySet()) {
             if (!keys.contains(key)) {
                 keys.add(key);
             }
         }
-        for (String key : VendorLowLatencyKeys.MEDIATEK.keySet()) {
+        for (String key : VendorLowLatencyKeys.MEDIATEK_ULL.keySet()) {
             if (!keys.contains(key)) {
                 keys.add(key);
             }
@@ -540,10 +597,19 @@ final class MediaCodecLowLatencyOptions {
     static List<String> vendorAddedKeys(List<String> configured, MediaFormat keyless, MediaCodecInfo decoderInfo,
                                         int tryNumber, boolean lowLatency, boolean performanceHints,
                                         int hevcLowLatencyMode, List<String> vendorParams) {
+        return vendorAddedKeys(configured, keyless, decoderInfo, tryNumber, lowLatency, performanceHints,
+                hevcLowLatencyMode, PreferenceConfiguration.MTK_LOW_LATENCY_AUTO, vendorParams);
+    }
+
+    static List<String> vendorAddedKeys(List<String> configured, MediaFormat keyless, MediaCodecInfo decoderInfo,
+                                        int tryNumber, boolean lowLatency, boolean performanceHints,
+                                        int hevcLowLatencyMode, int mtkLowLatencyMode, List<String> vendorParams) {
         setDecoderLowLatencyOptions(keyless, decoderInfo, tryNumber, lowLatency, false, performanceHints,
-                hevcLowLatencyMode, false);
+                hevcLowLatencyMode, mtkLowLatencyMode, false);
         List<String> added = new ArrayList<>(configured);
         added.removeAll(requestedTuningKeys(keyless, vendorParams));
+        // Android's platform KEY_LOW_LATENCY is never a vendor key (Boost keeps it on try 1).
+        added.remove(MediaFormat.KEY_LOW_LATENCY + "=1");
         return added;
     }
 

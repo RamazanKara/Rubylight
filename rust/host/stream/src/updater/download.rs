@@ -84,10 +84,15 @@ pub(super) async fn download(h: &Shared, id: &str, candidate: &Installer) -> Res
         .to_path_buf();
     let result = transfer(h, id, candidate, &path).await;
     if let Err(error) = &result {
+        let keep_partial = !error.is::<InstallerRejected>()
+            && tokio::fs::metadata(&path).await.is_ok_and(|metadata| {
+                metadata.is_file() && metadata.len() > 0 && metadata.len() < candidate.size
+            });
         let should_remove = {
             let mut state = h.updates.lock().unwrap();
-            // Not a cancelled download, nor an installer refused for its release.
-            if state["download_id"] == id && !error.is::<InstallerRejected>() {
+            // Not a cancelled download, an installer refused for its release,
+            // or a file that was removed, never created, or already full size.
+            if state["download_id"] == id && keep_partial {
                 state["partial"] = json!({
                     "path": path,
                     "url": candidate.url,
@@ -335,15 +340,14 @@ fn ensure_download_active(
     downloaded_bytes: Option<u64>,
 ) -> Result<()> {
     let (now, held_by, cancelled) = poll_download_control(h, id, check_cancel, downloaded_bytes);
-    let held_other = held_by
-        .as_deref()
-        .and_then(|by| crate::power_action::streaming(h, Some(by)))
-        .is_some();
-    if (!now && busy(h)) || held_other {
-        return Err(DownloadPaused.into());
-    }
     if cancelled {
         bail!("Download cancelled");
+    }
+    let held_other = held_by.as_deref().is_some_and(|by| {
+        crate::power_action::streaming(h, Some(by)).is_some() || h.workstation_busy()
+    });
+    if (!now && busy(h)) || held_other {
+        return Err(DownloadPaused.into());
     }
     Ok(())
 }
@@ -527,6 +531,15 @@ mod hsc23_tests {
 
         let err = ensure_download_active(&f.host, "dl-other", true, Some(8192)).unwrap_err();
         assert!(err.to_string().contains("Download cancelled"));
+
+        // Work busy pauses a device-initiated Install now download too, while cancellation
+        // still wins over DownloadPaused when both apply.
+        f.host.work_setup.set_busy_for_test(true);
+        let paused = ensure_download_active(&f.host, "dl-1", true, None).unwrap_err();
+        assert!(paused.is::<DownloadPaused>());
+        let cancelled = ensure_download_active(&f.host, "dl-other", true, None).unwrap_err();
+        assert!(cancelled.to_string().contains("Download cancelled"));
+        f.host.work_setup.set_busy_for_test(false);
     }
 
     #[tokio::test]

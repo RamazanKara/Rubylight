@@ -90,6 +90,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <VirtualDisplayDriverReady>true</VirtualDisplayDriverReady>\
              <ControllerPreparation>1</ControllerPreparation>\
              <VirtualDisplayHDRCapable>true</VirtualDisplayHDRCapable>\
+             <PairingGuide>1</PairingGuide>\
              <PowerActionVersion>1</PowerActionVersion>\
              <SleepSupported>{sleep}</SleepSupported>\
              <SleepAllowed>0</SleepAllowed>\
@@ -100,7 +101,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <BandwidthProbeVersion>1</BandwidthProbeVersion>\
              <AudioCodecs>3</AudioCodecs>\
              <AudioLayouts>15</AudioLayouts>\
-             <TextInputVersion>2</TextInputVersion>\
+             <TextInputVersion>3</TextInputVersion>\
              <KeyboardLayoutVersion>1</KeyboardLayoutVersion>\
              <PenBarrelRollVersion>1</PenBarrelRollVersion>\
              <PipelineRatesVersion>1</PipelineRatesVersion>\
@@ -118,6 +119,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <LtrAckVersion>1</LtrAckVersion>\
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
+             <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\
              </root>"
         ),
         "{paired}"
@@ -169,13 +171,14 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <VirtualDisplayDriverReady>false</VirtualDisplayDriverReady>\
              <ControllerPreparation>1</ControllerPreparation>\
              <VirtualDisplayHDRCapable>true</VirtualDisplayHDRCapable>\
+             <PairingGuide>1</PairingGuide>\
              <Packed444Modes>0</Packed444Modes>\
              <HdrFormats>79</HdrFormats><MaxVideoPacket>8192</MaxVideoPacket>\
              <FecControlVersion>1</FecControlVersion>\
              <BandwidthProbeVersion>1</BandwidthProbeVersion>\
              <AudioCodecs>3</AudioCodecs>\
              <AudioLayouts>15</AudioLayouts>\
-             <TextInputVersion>2</TextInputVersion>\
+             <TextInputVersion>3</TextInputVersion>\
              <KeyboardLayoutVersion>1</KeyboardLayoutVersion>\
              <PenBarrelRollVersion>1</PenBarrelRollVersion>\
              <PipelineRatesVersion>1</PipelineRatesVersion>\
@@ -193,10 +196,46 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <LtrAckVersion>1</LtrAckVersion>\
              <HdrCalibrationVersion>1</HdrCalibrationVersion>\
              <GamepadOverrideVersion>1</GamepadOverrideVersion>\
+             <WifiKeepAwakeVersion>1</WifiKeepAwakeVersion>\
              </root>"
         ),
         "{unpaired}"
     );
+}
+
+#[tokio::test]
+async fn serverinfo_keeps_pq_and_hlg_without_promising_dolby_vision_on_quick_sync() {
+    use rubylight_protocol::hdr;
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    for backend in ["qsv", "", "nvenc", "amf"] {
+        *f.host.probed_encoder.lock().unwrap() = backend;
+        let root = document(serverinfo_response(
+            &f.host,
+            &f.connection(true),
+            &axum::http::HeaderMap::new(),
+            &butterpollo_config::config::Config::default(),
+            None,
+            Some(&client),
+            true,
+            String::new(),
+            0,
+            false,
+        ))
+        .await;
+        let formats: u8 = root
+            .get_child("HdrFormats")
+            .unwrap()
+            .get_text()
+            .unwrap()
+            .parse()
+            .unwrap();
+        if matches!(backend, "amf" | "nvenc") {
+            assert_ne!(formats & hdr::DOLBY_VISION, 0);
+        } else {
+            assert_eq!(formats, hdr::PQ | hdr::HLG);
+        }
+    }
 }
 
 #[tokio::test]

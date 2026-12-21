@@ -74,8 +74,15 @@ impl RtssPipe {
         };
         use windows::core::{BOOL, PCWSTR};
 
-        let sid = crate::process::user_sid().context("helper needs a signed-in user")?;
-        let sddl = to_wide(&format!("D:P(A;;GA;;;SY)(A;;GRGW;;;{sid})"));
+        // Under SYSTEM the RTSS helper runs as `Target::SystemSession` (also SYSTEM), so grant
+        // pipe access only to SYSTEM. Otherwise grant access to SYSTEM and this process's own SID.
+        let sddl_text = if crate::process::is_system() {
+            String::from("D:P(A;;GA;;;SY)")
+        } else {
+            let sid = crate::process::own_sid().context("reading helper pipe owner SID")?;
+            format!("D:P(A;;GA;;;SY)(A;;GRGW;;;{sid})")
+        };
+        let sddl = to_wide(&sddl_text);
         let mut descriptor = Descriptor(PSECURITY_DESCRIPTOR::default());
         let event = Self::new_event()?;
         // SAFETY: `sddl` and `wide` stay alive through the Win32 calls; `descriptor` owns the
@@ -291,8 +298,8 @@ impl RtssPipe {
     ) -> Result<u32> {
         use windows::Win32::{
             Foundation::{
-                ERROR_BROKEN_PIPE, ERROR_IO_PENDING, HANDLE, WAIT_EVENT, WAIT_OBJECT_0,
-                WAIT_TIMEOUT,
+                ERROR_BROKEN_PIPE, ERROR_IO_PENDING, HANDLE, WAIT_EVENT, WAIT_FAILED,
+                WAIT_OBJECT_0, WAIT_TIMEOUT,
             },
             System::{
                 IO::{CancelIoEx, GetOverlappedResult},
@@ -334,6 +341,7 @@ impl RtssPipe {
         };
         // SAFETY: `handles` holds open handles for the duration of the wait.
         let waited = unsafe { WaitForMultipleObjects(slice, false, timeout_ms) };
+        let wait_error = (waited == WAIT_FAILED).then(windows::core::Error::from_thread);
         if waited == WAIT_OBJECT_0 {
             // SAFETY: the event signaled; retrieve the completed byte count without blocking.
             return unsafe {
@@ -371,7 +379,9 @@ impl RtssPipe {
                 .into());
             }
             let _ = drained;
-            Err(windows::core::Error::from_thread().into())
+            Err(wait_error
+                .unwrap_or_else(windows::core::Error::from_thread)
+                .into())
         }
     }
 }

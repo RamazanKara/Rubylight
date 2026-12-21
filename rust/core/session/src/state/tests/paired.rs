@@ -73,14 +73,12 @@ fn an_empty_certificate_never_matches_a_tls_peer() {
     for der in [&b""[..], b"\0", b"abc"] {
         assert!(s.client_by_certificate(der).is_none());
     }
-    let identity = crypto::Identity::generate().unwrap();
-    let der = crypto::certificate_der(&identity.certificate).unwrap();
+    let cert = crate::test_cert(0);
+    let der = crypto::certificate_der(&cert).unwrap();
     assert!(s.client_by_certificate(&der).is_none());
     // A real certificate still matches next to them.
-    s.clients.push(
-        serde_json::from_value(json!({"name":"Phone","uuid":"phone","cert":identity.certificate}))
-            .unwrap(),
-    );
+    s.clients
+        .push(serde_json::from_value(json!({"name":"Phone","uuid":"phone","cert":cert})).unwrap());
     assert_eq!(s.client_by_certificate(&der).unwrap().uuid, "phone");
 }
 #[test]
@@ -227,14 +225,11 @@ fn file_transfer_given_by_a_test_build_is_taken_back_once() {
 fn a_learned_demotion_from_extended_primary_is_dropped_once() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("state.json");
-    let cert = |name: &str| {
-        let identity = crypto::Identity::generate().unwrap();
-        (name.to_owned(), identity.certificate)
-    };
-    let (demoted, demoted_cert) = cert("Demoted");
-    let (only, only_cert) = cert("Only on 2");
-    let (picked, picked_cert) = cert("Picked");
-    let (host, host_cert) = cert("Host");
+    let cert = |name: &str, index: usize| (name.to_owned(), crate::test_cert(index));
+    let (demoted, demoted_cert) = cert("Demoted", 0);
+    let (only, only_cert) = cert("Only on 2", 1);
+    let (picked, picked_cert) = cert("Picked", 2);
+    let (host, host_cert) = cert("Host", 3);
     write_json(
         &p,
         &json!({"root":{"named_devices":[
@@ -416,14 +411,14 @@ fn a_device_without_a_certificate_or_valid_webrtc_credentials_is_still_skipped()
 fn malformed_devices_are_preserved_without_blocking_usable_pairings() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("state.json");
-    let identity = crypto::Identity::generate().unwrap();
+    let cert = crate::test_cert(0);
     let malformed = json!({"name":"Malformed","uuid":"broken","perm":[]});
     let unreadable =
         json!({"name":"Unreadable","uuid":"bad-cert","cert":"bad","perm":1,"enabled":true});
     write_json(
         &p,
         &json!({"root":{"named_devices":[malformed, unreadable,
-            {"name":"Phone","uuid":"valid","cert":identity.certificate}
+            {"name":"Phone","uuid":"valid","cert":cert}
         ]}}),
     )
     .unwrap();
@@ -559,10 +554,10 @@ fn atomic_state_replacement_and_unknown_fields() {
 fn pairing_a_known_certificate_again_keeps_the_device_and_duplicates_load() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("state.json");
-    let identity = crypto::Identity::generate().unwrap();
+    let cert = crate::test_cert(0);
     let client = |name: &str, uuid: &str| Client {
         name: name.into(),
-        cert: identity.certificate.clone(),
+        cert: cert.clone(),
         uuid: uuid.into(),
         perm: 0x0300_0000,
         enabled: true,
@@ -589,13 +584,13 @@ fn pairing_a_known_certificate_again_keeps_the_device_and_duplicates_load() {
 fn a_device_with_a_vigembus_controller_type_gets_its_vhf_pad() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("state.json");
-    let identity = crypto::Identity::generate().unwrap();
+    let cert = crate::test_cert(0);
     let mut s = PairedState::load(&p).unwrap();
     s.add(
         &p,
         Client {
             name: "Phone".into(),
-            cert: identity.certificate.clone(),
+            cert,
             uuid: "a".into(),
             perm: 0x071f_1f00,
             enabled: true,
@@ -621,10 +616,10 @@ fn property_tree_empty_lists_and_unreadable_certificates_load() {
     let s = PairedState::load(&p).unwrap();
     assert!(s.clients.is_empty());
     assert_eq!(s.unique_id, "same-id");
-    let identity = crypto::Identity::generate().unwrap();
+    let cert = crate::test_cert(0);
     write(json!({"root":{"uniqueid":"same-id","named_devices":[
             {"name":"Broken","cert":"not a certificate","uuid":"a"},
-            {"name":"Phone","cert":identity.certificate,"uuid":"b",
+            {"name":"Phone","cert":cert,"uuid":"b",
              "do":"","undo":"","config_overrides":"","other":""}
         ],"devices":[{"certs":""}]}}));
     let s = PairedState::load(&p).unwrap();
@@ -649,13 +644,12 @@ fn corrupt_state_copy_fallback_replaces_corrupt_file_so_saves_keep_working() {
     .unwrap();
     assert_eq!(std::fs::read(&backup).unwrap(), b"{corrupt");
     let mut state = PairedState::load(&p).unwrap();
-    let identity = crypto::Identity::generate().unwrap();
     state
         .add(
             &p,
             Client {
                 name: "Recovered".into(),
-                cert: identity.certificate.clone(),
+                cert: crate::test_cert(0),
                 uuid: "rec".into(),
                 perm: FIRST_DEVICE_PERMISSION,
                 enabled: true,
@@ -667,10 +661,9 @@ fn corrupt_state_copy_fallback_replaces_corrupt_file_so_saves_keep_working() {
     assert_eq!(state.client_by_certificate(&der).unwrap().uuid, "rec");
 
     // Cache stays valid even after direct mutation of `clients`.
-    let id2 = crypto::Identity::generate().unwrap();
     state.clients.push(Client {
         name: "Direct".into(),
-        cert: id2.certificate.clone(),
+        cert: crate::test_cert(1),
         uuid: "dir".into(),
         perm: FIRST_DEVICE_PERMISSION,
         enabled: true,
@@ -685,14 +678,12 @@ fn cloned_paired_state_owns_independent_cert_cache() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("state.json");
     let mut state = PairedState::load(&p).unwrap();
-    let id1 = crypto::Identity::generate().unwrap();
-    let id2 = crypto::Identity::generate().unwrap();
     state
         .add(
             &p,
             Client {
                 name: "One".into(),
-                cert: id1.certificate.clone(),
+                cert: crate::test_cert(0),
                 uuid: "one".into(),
                 perm: FIRST_DEVICE_PERMISSION,
                 enabled: true,
@@ -701,7 +692,7 @@ fn cloned_paired_state_owns_independent_cert_cache() {
         )
         .unwrap();
     let mut cloned = state.clone();
-    cloned.clients[0].cert = id2.certificate.clone();
+    cloned.clients[0].cert = crate::test_cert(1);
     let der1 = state.clients[0].der().unwrap();
     let der2 = cloned.clients[0].der().unwrap();
     assert!(cloned.client_by_certificate(&der2).is_some());

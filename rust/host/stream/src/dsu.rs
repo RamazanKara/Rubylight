@@ -17,7 +17,7 @@ use butterpollo_input_policy::{
 };
 use butterpollo_session::session::Warnings;
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -38,9 +38,9 @@ struct Server {
     state: Mutex<State>,
     /// The clients that asked for pad data: never touched by [`observe`].
     clients: Mutex<Clients>,
-    /// When each source last got Ports-info replies, so a spoofed source cannot
-    /// reflection-amplify a small Ports request into replies without bound.
-    ports_replies: Mutex<std::collections::HashMap<SocketAddr, Instant>>,
+    /// When each source IP last got Ports-info replies, so a spoofed source or
+    /// varying source ports cannot reflection-amplify Ports requests or grow memory unboundedly.
+    ports_replies: Mutex<PortsReplies>,
     /// Whether at least one emulator subscriber is registered; updated under `clients`.
     has_subscribers: AtomicBool,
     wake: Condvar,
@@ -113,7 +113,7 @@ pub fn start(port: Option<u16>, lan: bool, warnings: &Warnings) {
         started: Instant::now(),
         state: Mutex::new(State::default()),
         clients: Mutex::new(Clients::default()),
-        ports_replies: Mutex::new(std::collections::HashMap::new()),
+        ports_replies: Mutex::new(PortsReplies::default()),
         has_subscribers: AtomicBool::new(false),
         wake: Condvar::new(),
     });
@@ -158,24 +158,44 @@ pub fn forget(session: &str) {
     server.forget_on(session);
 }
 
-/// How often one source may get a batch of Ports-info replies.
+/// How often one source IP may get a batch of Ports-info replies.
 const PORTS_REPLY_INTERVAL: Duration = Duration::from_secs(1);
+/// Maximum distinct source IPs tracked for Ports-info rate limiting.
+const MAX_PORTS_REPLY_SOURCES: usize = 64;
+const PORTS_REPLY_TTL: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct PortsReplies {
+    seen: std::collections::HashMap<IpAddr, Instant>,
+    last_prune: Option<Instant>,
+}
 
 /// Whether `from` may get Ports-info replies now; records the allowance when it may.
-fn ports_reply_allowed(
-    at: &mut std::collections::HashMap<SocketAddr, Instant>,
-    from: SocketAddr,
-    now: Instant,
-) -> bool {
-    // Forgotten sources leave the map, so it stays the size of the LAN's emulators.
-    at.retain(|_, seen| now.saturating_duration_since(*seen) < Duration::from_secs(60));
-    if at
-        .get(&from)
+/// Keyed by canonical source IP with a hard capacity cap and throttled pruning to prevent
+/// source-port rate-limit bypass, memory DoS, and per-packet O(N) scans.
+fn ports_reply_allowed(state: &mut PortsReplies, from: SocketAddr, now: Instant) -> bool {
+    let ip = from.ip().to_canonical();
+    let should_prune = state.seen.len() >= MAX_PORTS_REPLY_SOURCES
+        || state
+            .last_prune
+            .is_none_or(|t| now.saturating_duration_since(t) >= PORTS_REPLY_INTERVAL);
+    if should_prune {
+        state
+            .seen
+            .retain(|_, seen| now.saturating_duration_since(*seen) < PORTS_REPLY_TTL);
+        state.last_prune = Some(now);
+    }
+    if state
+        .seen
+        .get(&ip)
         .is_some_and(|seen| now.saturating_duration_since(*seen) < PORTS_REPLY_INTERVAL)
     {
         return false;
     }
-    at.insert(from, now);
+    if !state.seen.contains_key(&ip) && state.seen.len() >= MAX_PORTS_REPLY_SOURCES {
+        return false;
+    }
+    state.seen.insert(ip, now);
     true
 }
 
@@ -317,27 +337,65 @@ impl Server {
             }
             Request::PadData { flags, slot, mac } => {
                 // The clients have their own lock: registering never
-                // delays [`observe`] on the control thread.
-                {
+                // delays [`observe`] on the control thread. Only lock `self.state`
+                // and wake `dsu-send` when a *new* slot subscription was actually added
+                // (never on keepalive refreshes or cap-rejected floods).
+                let now = Instant::now();
+                let newly_subscribed_mask = {
                     let mut clients = self.clients.lock().unwrap();
-                    clients.register(from, flags, slot, mac, Instant::now());
+                    let target_mask: u8 = if flags == 0 {
+                        0x0f
+                    } else {
+                        let mut m = 0u8;
+                        if flags & 1 != 0 && usize::from(slot) < SLOTS {
+                            m |= 1 << slot;
+                        }
+                        if flags & 2 != 0 {
+                            for s in 0..SLOTS {
+                                if dsu::mac(s as u8) == mac {
+                                    m |= 1 << s;
+                                }
+                            }
+                        }
+                        m
+                    };
+                    let subscribed_mask = |clients: &mut Clients| -> u8 {
+                        let mut mask = 0u8;
+                        for s in 0..SLOTS {
+                            if target_mask & (1 << s) != 0
+                                && clients.subscribers(s as u8, now).contains(&from)
+                            {
+                                mask |= 1 << s;
+                            }
+                        }
+                        mask
+                    };
+                    let before = subscribed_mask(&mut clients);
+                    clients.register(from, flags, slot, mac, now);
                     self.has_subscribers
                         .store(!clients.is_empty(), Ordering::Release);
-                }
-                // A new subscriber gets the current state now, not at the
-                // controller's next change.
-                let notify = {
-                    let mut state = self.state.lock().unwrap();
-                    let mut any = false;
-                    for slot in 0..SLOTS {
-                        let active = state.slots.pad(slot as u8).is_some();
-                        state.dirty[slot] |= active;
-                        any |= state.dirty[slot];
-                    }
-                    any
+                    let after = subscribed_mask(&mut clients);
+                    after & !before
                 };
-                if notify {
-                    self.wake.notify_one();
+                if newly_subscribed_mask != 0 {
+                    // A new subscriber gets the current state now, not at the
+                    // controller's next change.
+                    let notify = {
+                        let mut state = self.state.lock().unwrap();
+                        let mut any = false;
+                        for slot in 0..SLOTS {
+                            if newly_subscribed_mask & (1 << slot) != 0
+                                && state.slots.pad(slot as u8).is_some()
+                            {
+                                state.dirty[slot] = true;
+                                any = true;
+                            }
+                        }
+                        any
+                    };
+                    if notify {
+                        self.wake.notify_one();
+                    }
                 }
             }
         }
@@ -755,20 +813,24 @@ mod tests {
 
 #[cfg(test)]
 mod ports_reply_tests {
-    use super::{Instant, SocketAddr, ports_reply_allowed};
-    use std::collections::HashMap;
+    use super::{Instant, MAX_PORTS_REPLY_SOURCES, PortsReplies, SocketAddr, ports_reply_allowed};
     use std::time::Duration;
 
     #[test]
     fn one_source_gets_one_ports_batch_a_second() {
-        let mut at = HashMap::new();
+        let mut at = PortsReplies::default();
         let from: SocketAddr = "192.0.2.10:12345".parse().unwrap();
+        let same_ip_other_port: SocketAddr = "192.0.2.10:54321".parse().unwrap();
         let other: SocketAddr = "192.0.2.11:12345".parse().unwrap();
         let now = Instant::now();
         assert!(ports_reply_allowed(&mut at, from, now));
         assert!(
             !ports_reply_allowed(&mut at, from, now),
             "a second batch at once is refused"
+        );
+        assert!(
+            !ports_reply_allowed(&mut at, same_ip_other_port, now),
+            "varying source ports on the same IP cannot bypass the limit"
         );
         assert!(
             ports_reply_allowed(&mut at, other, now),
@@ -778,5 +840,14 @@ mod ports_reply_tests {
             ports_reply_allowed(&mut at, from, now + Duration::from_secs(2)),
             "the same source may ask again later"
         );
+
+        // Hard capacity cap bounds memory under spoofed-IP floods.
+        let mut capped = PortsReplies::default();
+        for i in 0..MAX_PORTS_REPLY_SOURCES {
+            let addr: SocketAddr = format!("192.0.2.{}:1000", (i % 250) + 1).parse().unwrap();
+            assert!(ports_reply_allowed(&mut capped, addr, now));
+        }
+        let overflow: SocketAddr = "198.51.100.99:1000".parse().unwrap();
+        assert!(!ports_reply_allowed(&mut capped, overflow, now));
     }
 }

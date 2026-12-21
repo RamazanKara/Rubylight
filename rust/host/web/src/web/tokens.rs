@@ -3,13 +3,27 @@ use butterpollo_crypto::auth;
 use butterpollo_session::state;
 use butterpollo_stream::state::Shared;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Endpoints a scoped API token may never use: each enrolls a device (a PIN, a
-/// one-time PIN or a pairing QR hands out a new pairing), so each needs the
-/// signed-in console session, not an automation token. The guard in `web.rs`
-/// refuses these for `api_token` callers, and `/api/token/routes` reports this
-/// list so the console can label the scopes.
-pub(super) const SESSION_ONLY: [&str; 3] = ["/api/pin", "/api/otp", "/api/pairing/qr"];
+/// Monotonic counter bumped whenever API tokens are issued, revoked, or invalidated.
+static TOKEN_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn generation() -> u64 {
+    TOKEN_GENERATION.load(Ordering::Acquire)
+}
+
+pub(super) fn bump_generation() {
+    TOKEN_GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// The console labels the legacy enrollment scopes as session-only. Declining a
+/// pending request is also session-only and has no issuable token scope at all.
+pub(super) const SESSION_ONLY: [&str; 4] = [
+    "/api/pin",
+    "/api/otp",
+    "/api/pairing/qr",
+    "/api/clients/pending/deny",
+];
 
 pub(super) fn catalog() -> Vec<auth::Scope> {
     [
@@ -145,6 +159,7 @@ pub(super) fn issue(h: &Shared, data: &Value) -> anyhow::Result<Value> {
     next["root"]["api_tokens"] = serde_json::to_value(tokens)?;
     state::write_json(&h.aliases_path, &next)?;
     *document = next;
+    bump_generation();
     Ok(json!({"status":true,"token":secret}))
 }
 
@@ -156,5 +171,6 @@ pub(super) fn revoke(h: &Shared, hash: &str) -> anyhow::Result<Value> {
     next["root"]["api_tokens"] = serde_json::to_value(tokens)?;
     state::write_json(&h.aliases_path, &next)?;
     *document = next;
+    bump_generation();
     Ok(json!({"status":true}))
 }

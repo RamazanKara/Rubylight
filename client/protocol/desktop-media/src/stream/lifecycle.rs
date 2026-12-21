@@ -242,6 +242,17 @@ impl Streaming {
                 .with_sync_forced(sync_set);
         let mut doctor = doctor::Doctor::default();
         doctor.receive_buffer = session.video_receive_buffer();
+        #[cfg(windows)]
+        let wlan = facts
+            .wlan_streaming
+            .then(|| wlan::StreamingMode::begin(session.remote_address()))
+            .flatten();
+        #[cfg(windows)]
+        {
+            doctor.wlan_status = wlan
+                .as_ref()
+                .map_or(wlan::Status::Inactive, wlan::StreamingMode::status);
+        }
         let direct_motion = direct_motion::DirectMotion::new(session.input_handle(), facts.touch);
         let warp_presenter = facts.frame_warp.clone().map(|warp| {
             if facts.fps > 0 {
@@ -292,7 +303,7 @@ impl Streaming {
             usb_refused,
             direct_motion,
             #[cfg(windows)]
-            _wlan: facts.wlan_streaming.then(wlan::StreamingMode::begin).flatten(),
+            wlan,
             session,
             mobile: {
                 let mut m = super::mobile_runtime::MobileRuntime::new();
@@ -323,6 +334,8 @@ impl Streaming {
             _macos_activity: macos_activity::LatencyActivity::begin(),
             #[cfg(windows)]
             enhancer: None,
+            #[cfg(windows)]
+            ai_enhance_reason: None,
             #[cfg(windows)]
             waitable_swapchain: None,
             #[cfg(windows)]
@@ -374,6 +387,12 @@ impl Streaming {
             keeper_repeats: lfc_repeats,
             flip_guard: present::FlipGuard::default(),
             overlay_visible: settings.overlay,
+            virtual_keyboard_visible: false,
+            radial_wheel_visible: false,
+            agent_banner_visible: false,
+            agent_approval_holds_cursor: false,
+            agent_banner_pointer_active: false,
+            overlay_capture: OverlayCaptureState::default(),
             #[cfg(target_os = "linux")]
             kms: None,
             overlay_mode: settings.overlay_mode,
@@ -382,6 +401,8 @@ impl Streaming {
             overlay_opacity_kept: settings.overlay_opacity,
             overlay_kept: (settings.overlay, settings.overlay_mode, settings.overlay_position),
             overlay: Overlay::default(),
+            last_measures: overlay::Measures::default(),
+            decoder_fallback_notice: None,
             hardware_poll: HardwarePoll::default(),
             hardware: None,
             link_notice: None,
@@ -678,10 +699,7 @@ impl Streaming {
         // `Session::stop` joins the receive, decode and audio threads, which can wait on a socket
         // timeout or a decoder call: a reaper thread stops it while the launcher comes back.
         let session = self.session;
-        (
-            self.host_abr_stop.take(),
-            reap_session(session),
-        )
+        (self.host_abr_stop.take(), reap_session(session))
     }
 
     /// Advances mobile touch momentum, Audio-to-Haptics DSP -> CoreHaptics, CoreMotion gyro
@@ -710,10 +728,9 @@ impl Streaming {
         let (mut win_w, mut win_h) = (0, 0);
         // SAFETY: `window` is the live stream window on the main thread.
         unsafe { SDL_GetWindowSize(window, &mut win_w, &mut win_h) };
-        let viewport = self.mobile.video_viewport(
-            None,
-            ((win_w.max(1)) as f32, (win_h.max(1)) as f32),
-        );
+        let viewport = self
+            .mobile
+            .video_viewport(None, ((win_w.max(1)) as f32, (win_h.max(1)) as f32));
         let ref_size = (
             self.facts.width.clamp(1, i32::from(i16::MAX)) as i16,
             self.facts.height.clamp(1, i32::from(i16::MAX)) as i16,

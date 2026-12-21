@@ -193,7 +193,8 @@ impl Sc26Keepalive {
         let Some(timer) = &self.timer else {
             return false;
         };
-        let due_100ns = -(i64::try_from(delay_us.max(1)).unwrap_or(4_000) * 10);
+        let clamped_us = delay_us.clamp(1, (i64::MAX / 10) as u64) as i64;
+        let due_100ns = -(clamped_us * 10);
         // SAFETY: `timer.0` lives until `Self::drop` (worker joined before drop).
         unsafe { SetWaitableTimer(timer.0, &due_100ns, 0, None, None, false).is_ok() }
     }

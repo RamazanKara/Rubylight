@@ -139,7 +139,7 @@ fn route_attempt(
                 .find(|(now, before)| {
                     !now.is_empty()
                         && !is_sink(now)
-                        && !now.eq_ignore_ascii_case(&app.applied)
+                        && !app.matches_applied(now)
                         && !now.eq_ignore_ascii_case(before)
                 })
                 .map(|(now, _)| now.clone())
@@ -153,6 +153,9 @@ fn route_attempt(
                 if now.is_empty() && !before.is_empty() {
                     before.clear();
                 }
+            }
+            if !app.applied.is_empty() && !app.applied.eq_ignore_ascii_case(sink) {
+                app.previous_applied = Some(app.applied.clone());
             }
             app.applied = sink.into();
         }
@@ -168,6 +171,7 @@ fn route_attempt(
                 }
             }),
             applied: sink.into(),
+            previous_applied: None,
         }),
     }
     let id = NEXT_ROUTE_ID.fetch_add(1, Ordering::Relaxed);
@@ -201,6 +205,14 @@ fn route_attempt(
             error,
             need_restore,
         });
+    }
+    if let Some(app) = journal
+        .apps
+        .iter_mut()
+        .find(|app| same_program(&app.exe, exe))
+        && app.previous_applied.take().is_some()
+    {
+        let _ = save(directory, &journal);
     }
     Ok(Attempt::Done(Routed::Sink(id)))
 }
@@ -414,7 +426,7 @@ fn restore_running(
                 .zip(&app.before)
                 .try_for_each(|(role, before)| -> Result<()> {
                     // A device the user chose for the game meanwhile stays.
-                    if !apps.get(pid, role)?.eq_ignore_ascii_case(&app.applied) {
+                    if !app.matches_applied(&apps.get(pid, role)?) {
                         return Ok(());
                     }
                     if let Err(error) = apps.set(pid, role, before) {

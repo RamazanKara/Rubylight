@@ -246,12 +246,6 @@ public final class ClipboardSync {
         return pushLocal(text) == MoonBridge.CLIPBOARD_COPY_SENT;
     }
 
-    /** Reads the local clipboard and pushes it immediately when clipboard sync is running. */
-    public boolean pushNow() {
-        if (!running) return false;
-        return send(false);
-    }
-
     /** Reads the clipboard and sends text and/or image unless the rules know it. */
     private boolean send(boolean noticed) {
         String text;
@@ -538,6 +532,9 @@ public final class ClipboardSync {
             if (manager == null) return new ClipSnapshot(null, null);
             ClipData clip = manager.getPrimaryClip();
             if (clip == null) return new ClipSnapshot(null, null);
+            if (BrowserInviteClipboard.containsCode(clip.getDescription())) {
+                return new ClipSnapshot("", null);
+            }
             String text = (clip.getItemCount() == 0 || clip.getItemAt(0).getText() == null)
                     ? "" : clip.getItemAt(0).getText().toString();
             return new ClipSnapshot(text, needClip ? clip : null);

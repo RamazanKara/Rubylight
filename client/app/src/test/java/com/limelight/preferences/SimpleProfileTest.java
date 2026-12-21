@@ -195,6 +195,10 @@ public class SimpleProfileTest {
 
     /** An HDR10 screen and 10-bit HEVC decoder, as an HDR TV or phone reports. */
     private void hdrDisplay() {
+        hdrDisplay(context);
+    }
+
+    static void hdrDisplay(android.content.Context context) {
         android.view.Display display = PreferenceConfiguration.defaultDisplay(context);
         assertNotNull(display);
         org.robolectric.Shadows.shadowOf(display).setDisplayHdrCapabilities(display.getDisplayId(),
@@ -324,6 +328,21 @@ public class SimpleProfileTest {
         assertEquals(Integer.valueOf(1500), SimpleProfile.current(context).bitrateMilli);
         assertFalse(SimpleProfile.custom(context, SimpleProfile.PICTURE));
         assertEquals("Best", pictureRow.getEntry().toString());
+    }
+
+    @Test
+    public void defaultOffPhonePerformanceHintsDoesNotMarkSmoothnessCustomOrFlipOnApply() {
+        prefs.edit()
+                .putBoolean("checkbox_phone_performance_hints", false)
+                .putInt(PreferenceConfiguration.PREFS_VERSION_PREF_STRING,
+                        PreferenceConfiguration.FOLLOW_SCREEN_VERSION)
+                .commit();
+
+        assertFalse("Default-off phone performance hints must keep Smoothness on Auto",
+                SimpleProfile.custom(context, SimpleProfile.SMOOTHNESS));
+        assertTrue(SimpleProfile.applyRecommended(context));
+        assertFalse("Applying Recommended must leave opt-in phone performance hints off",
+                prefs.getBoolean("checkbox_phone_performance_hints", true));
     }
 
     @Test

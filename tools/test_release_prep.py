@@ -58,6 +58,7 @@ def _init_fixture_repo(dest: pathlib.Path) -> tuple[str, int]:
         "tools/nightjar_notes.py",
         "client/app/build.gradle",
         "client/notes.d/README.md",
+        "client/scripts/extract_release_notes.py",
     ]
     # Copy all rust/service files so service_inputs.digest matches inputs.txt cleanly.
     for p in (ROOT / "rust/service").rglob("*"):
@@ -601,6 +602,100 @@ class ReleasePrepUnitTests(unittest.TestCase):
         self.assertEqual(res["steps"]["audit"]["contributor_credits"]["external_pr_count"], 1)
         self.assertEqual(res["steps"]["audit"]["contributor_credits"]["credited_above_fold"], [456])
         self.assertFalse(self.manifest.exists())
+
+    def test_client_release_notes_are_audited_for_credits_and_port_leaks(self):
+        self._add_commit(
+            "client/protocol/policy/src/fix.rs",
+            "//! fix\n",
+            "fix(nightjar): tweak (#789)",
+            author_name="Alice Example",
+            author_email="alice@example.com",
+        )
+        # Full cross-repo URL credit after a `## 5.1 surround` heading must be seen and pass.
+        self._add_commit(
+            "client/RELEASE_NOTES.md",
+            (
+                f"# Nightjar release notes\n\n## New in {self.next_ver}\n\n"
+                "Summary.\n\n## 5.1 surround\n\n"
+                "- Fixed tweak. Thanks to **Alice Example** "
+                "(@alice, https://github.com/RamazanKara/Rubylight/pull/789).\n"
+            ),
+            "Add Nightjar release notes",
+        )
+        res = release_prep.run_release_prep(
+            root=self.root,
+            version=self.next_ver,
+            manifest_path=self.manifest,
+            audit_only=True,
+            dry_run=True,
+            no_gh=True,
+            skip_gates=True,
+        )
+        self.assertTrue(res["ok"], res["errors"])
+        self.assertEqual(res["steps"]["audit"]["contributor_credits"]["credited_above_fold"], [789])
+        risk_codes = {r["code"] for r in res["review_summary"]["risk_flags"]}
+        self.assertNotIn("missing_nightjar_notes", risk_codes)
+
+        # Retained draft / Play text must NOT mask a missing credit in finalized client/RELEASE_NOTES.md.
+        self._add_commit(
+            "client/notes.d/a-alice.md",
+            "## en\n- Fixed tweak. Thanks to **Alice Example** (@alice, #789).\n",
+            "Add fragment",
+        )
+        (self.root / "client/RELEASE_NOTES.md").write_text(
+            f"# Nightjar release notes\n\n## New in {self.next_ver}\n\n"
+            "- Fixed tweak without contributor credit.\n",
+            encoding="utf-8",
+        )
+        res_uncredited = release_prep.run_release_prep(
+            root=self.root,
+            version=self.next_ver,
+            manifest_path=self.manifest,
+            audit_only=True,
+            dry_run=True,
+            no_gh=True,
+            skip_gates=True,
+        )
+        self.assertFalse(res_uncredited["ok"])
+        self.assertEqual(len(res_uncredited["steps"]["audit"]["contributor_credits"]["missing"]), 1)
+
+        # Explicit wrong-repo credit (`nightjar#789` or nightjar URL) must NOT satisfy a Rubylight PR.
+        for wrong_ref in ("nightjar#789", "https://github.com/RamazanKara/nightjar/pull/789"):
+            (self.root / "client/RELEASE_NOTES.md").write_text(
+                f"# Nightjar release notes\n\n## New in {self.next_ver}\n\n"
+                f"- Fixed tweak. Thanks to **Alice Example** (@alice, {wrong_ref}).\n",
+                encoding="utf-8",
+            )
+            res_wrong_repo = release_prep.run_release_prep(
+                root=self.root,
+                version=self.next_ver,
+                manifest_path=self.manifest,
+                audit_only=True,
+                dry_run=True,
+                no_gh=True,
+                skip_gates=True,
+            )
+            self.assertFalse(res_wrong_repo["ok"], wrong_ref)
+            self.assertEqual(len(res_wrong_repo["steps"]["audit"]["contributor_credits"]["missing"]), 1, wrong_ref)
+
+        # Port credit leaked into client/RELEASE_NOTES.md must fail audit.
+        (self.root / "client/RELEASE_NOTES.md").write_text(
+            f"# Nightjar release notes\n\n## New in {self.next_ver}\n\n"
+            "- Ported from LizardByte Sunshine. Thanks to **Alice Example** "
+            "(@alice, [Rubylight#789](https://github.com/RamazanKara/Rubylight/pull/789)).\n",
+            encoding="utf-8",
+        )
+        res_leak = release_prep.run_release_prep(
+            root=self.root,
+            version=self.next_ver,
+            manifest_path=self.manifest,
+            audit_only=True,
+            dry_run=True,
+            no_gh=True,
+            skip_gates=True,
+        )
+        self.assertFalse(res_leak["ok"])
+        self.assertTrue(any("client/RELEASE_NOTES.md" in e for e in res_leak["errors"]))
 
 
 if __name__ == "__main__":

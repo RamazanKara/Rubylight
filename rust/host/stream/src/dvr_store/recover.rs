@@ -10,7 +10,22 @@ use butterpollo_media_policy::dvr::{quota, recover::salvage};
 use rubylight_native_api::dvr::{ClipKind, ClipSummary};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Serializes concurrent startup recovery and replay-arm sweeps so two threads never
+/// race on the same `.mp4.tmp` or `.json.tmp` file.
+static RECOVER_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SalvageOutcome {
+    /// Complete fragments were recovered and renamed to `<id>-recovered.mp4`.
+    Salvaged,
+    /// The file had zero complete fragments (or an invalid recovered id) and can be deleted.
+    Empty,
+    /// A transient I/O, sidecar, or rename failure occurred; keep `.tmp` files for retry.
+    Failed,
+}
 
 /// What [`recover`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +54,7 @@ pub fn recover_before(dir: &Path, cutoff: SystemTime) -> Recovered {
     if super::refused(dir) {
         return Recovered::default();
     }
+    let _recover = RECOVER_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let old = |path: &Path| {
         std::fs::metadata(path)
             .and_then(|meta| meta.modified())
@@ -68,18 +84,31 @@ pub fn recover_before(dir: &Path, cutoff: SystemTime) -> Recovered {
         }
         if sidecar_path(dir, id).exists() {
             match std::fs::rename(temp_path(dir, id), video_path(dir, id)) {
-                Ok(()) => done.completed += 1,
+                Ok(()) => {
+                    done.completed += 1;
+                    let _ = std::fs::remove_file(draft_path(dir, id));
+                }
                 Err(error) => {
                     tracing::warn!(clip = id, %error, "stream dvr: a complete clip could not be renamed")
                 }
             }
-        } else if salvage_one(dir, id) {
-            done.salvaged += 1;
         } else {
-            let _ = std::fs::remove_file(temp_path(dir, id));
-            done.deleted += 1;
+            match salvage_one(dir, id) {
+                SalvageOutcome::Salvaged => {
+                    done.salvaged += 1;
+                    let _ = std::fs::remove_file(draft_path(dir, id));
+                }
+                SalvageOutcome::Empty => {
+                    let _ = std::fs::remove_file(temp_path(dir, id));
+                    let _ = std::fs::remove_file(draft_path(dir, id));
+                    done.deleted += 1;
+                }
+                SalvageOutcome::Failed => {
+                    // Keep both `<id>.mp4.tmp` and `<id>.json.tmp` so a later pass can
+                    // retry once the transient lock or disk error clears.
+                }
+            }
         }
-        let _ = std::fs::remove_file(draft_path(dir, id));
     }
     // Drafts without a video left (their recording never wrote a byte).
     for name in &names {
@@ -138,14 +167,16 @@ pub fn recover_before(dir: &Path, cutoff: SystemTime) -> Recovered {
     done
 }
 
-/// Keeps the complete fragments of `<id>.mp4.tmp` as `<id>-recovered.mp4`; `false` when none.
-fn salvage_one(dir: &Path, id: &str) -> bool {
+/// Keeps the complete fragments of `<id>.mp4.tmp` as `<id>-recovered.mp4`.
+/// Returns [`SalvageOutcome::Failed`] on transient I/O errors so the caller preserves
+/// salvageable recordings instead of deleting them.
+fn salvage_one(dir: &Path, id: &str) -> SalvageOutcome {
     const SUFFIX: &str = "-recovered";
     let max_stem = quota::MAX_CLIP_ID_LEN.saturating_sub(SUFFIX.len());
     let stem = &id[..id.len().min(max_stem)];
     let recovered = format!("{stem}{SUFFIX}");
     if !quota::valid_clip_id(&recovered) {
-        return false;
+        return SalvageOutcome::Empty;
     }
     let path = temp_path(dir, id);
     let result = (|| -> std::io::Result<Option<u64>> {
@@ -167,10 +198,10 @@ fn salvage_one(dir: &Path, id: &str) -> bool {
     })();
     let duration_us = match result {
         Ok(Some(duration_us)) => duration_us,
-        Ok(None) => return false,
+        Ok(None) => return SalvageOutcome::Empty,
         Err(error) => {
-            tracing::warn!(clip = id, %error, "stream dvr: a cut-short clip could not be read");
-            return false;
+            tracing::warn!(clip = id, %error, "stream dvr: a cut-short clip could not be read; keeping for retry");
+            return SalvageOutcome::Failed;
         }
     };
     let mut summary = std::fs::read(draft_path(dir, id))
@@ -205,14 +236,15 @@ fn salvage_one(dir: &Path, id: &str) -> bool {
     // Sidecar first, then the rename — the same order every writer uses, so a stop between
     // the two leaves an orphan sidecar for the sweep above, never a video no clip names.
     if let Err(error) = write_sidecar(dir, &summary) {
-        tracing::warn!(clip = id, %error, "stream dvr: a cut-short clip could not be kept");
-        return false;
+        let _ = std::fs::remove_file(draft_path(dir, &recovered));
+        tracing::warn!(clip = id, %error, "stream dvr: a cut-short clip could not be kept; keeping for retry");
+        return SalvageOutcome::Failed;
     }
     if let Err(error) = std::fs::rename(&path, video_path(dir, &recovered)) {
-        tracing::warn!(clip = id, %error, "stream dvr: a cut-short clip could not be kept");
+        tracing::warn!(clip = id, %error, "stream dvr: a cut-short clip could not be kept; keeping for retry");
         let _ = std::fs::remove_file(sidecar_path(dir, &recovered));
-        return false;
+        return SalvageOutcome::Failed;
     }
     tracing::info!(clip = %recovered, duration_ms = summary.duration_ms, "stream dvr: kept the complete part of a cut-short clip");
-    true
+    SalvageOutcome::Salvaged
 }

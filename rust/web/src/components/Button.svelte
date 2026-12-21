@@ -65,8 +65,7 @@
     font-weight: var(--weight-medium);
     font-size: var(--text-sm);
     line-height: 1.3;
-    padding: calc(var(--space-3) - 1px) var(--space-5);
-    box-shadow: var(--edge);
+    padding: var(--space-2) var(--space-4);
     min-height: var(--control-height);
     cursor: pointer;
     text-decoration: none;
@@ -80,7 +79,6 @@
       background var(--duration-fast) var(--ease-standard),
       border-color var(--duration-fast) var(--ease-standard),
       color var(--duration-fast) var(--ease-standard),
-      box-shadow var(--duration-fast) var(--ease-standard),
       transform var(--duration-fast) var(--ease-standard);
   }
   /* A press nudges the button down a pixel: feedback without a layout shift. */
@@ -88,7 +86,7 @@
     transform: translateY(1px);
   }
   .sm {
-    padding: calc(var(--space-2) + 1px) var(--space-4);
+    padding: var(--space-2) var(--space-3);
   }
   .button:hover:not(:disabled) {
     background: var(--sunken);
@@ -102,7 +100,6 @@
   .primary:hover:not(:disabled) {
     background: var(--accent-strong);
     border-color: var(--accent-strong);
-    box-shadow: var(--shadow-accent);
   }
   .danger {
     border-color: var(--danger-line);

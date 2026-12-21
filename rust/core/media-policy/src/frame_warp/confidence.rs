@@ -99,35 +99,68 @@ impl ThumbnailStats {
     }
 }
 
-/// Computes the luma histogram and coarse [`BLOCKS`] means of `t` in a single pass
-/// without heap allocations.
+/// Computes the luma histogram and coarse [`BLOCKS`] means of `t` without heap allocations.
 pub(crate) fn thumbnail_stats(t: &Thumbnail) -> Option<ThumbnailStats> {
     if t.width == 0 || t.height == 0 || t.luma.is_empty() || t.luma.len() != t.width * t.height {
         return None;
     }
+    const { assert!(BINS == 32) };
     let (columns, rows) = BLOCKS;
+
+    // 4-way unrolled histogram breaks store-to-load forwarding stalls on flat regions.
+    let mut h0 = [0u32; BINS];
+    let mut h1 = [0u32; BINS];
+    let mut h2 = [0u32; BINS];
+    let mut h3 = [0u32; BINS];
+    let (chunks, rem) = t.luma.as_chunks::<4>();
+    for &[a, b, c, d] in chunks {
+        h0[(a >> 3) as usize] += 1;
+        h1[(b >> 3) as usize] += 1;
+        h2[(c >> 3) as usize] += 1;
+        h3[(d >> 3) as usize] += 1;
+    }
+    for &v in rem {
+        h0[(v >> 3) as usize] += 1;
+    }
     let mut histogram = [0u32; BINS];
-    let mut sums = [0.0f32; BLOCK_COUNT];
-    let mut counts = [0u32; BLOCK_COUNT];
-    for y in 0..t.height {
-        let row = (y * rows / t.height).min(rows - 1);
-        let row_offset = y * t.width;
-        let block_row = row * columns;
-        for x in 0..t.width {
-            let value = t.luma[row_offset + x];
-            histogram[usize::from(value) * BINS / 256] += 1;
-            let column = (x * columns / t.width).min(columns - 1);
-            let idx = block_row + column;
-            sums[idx] += f32::from(value);
-            counts[idx] += 1;
+    for i in 0..BINS {
+        histogram[i] = h0[i] + h1[i] + h2[i] + h3[i];
+    }
+
+    // Exact block boundaries matching `idx = (coord * blocks) / dim` without per-pixel division.
+    let x_edges: [usize; BLOCKS.0 + 1] = core::array::from_fn(|c| (c * t.width).div_ceil(columns));
+    let y_edges: [usize; BLOCKS.1 + 1] = core::array::from_fn(|r| (r * t.height).div_ceil(rows));
+
+    let mut sums = [0u32; BLOCK_COUNT];
+    for r in 0..rows {
+        let y0 = y_edges[r];
+        let y1 = y_edges[r + 1];
+        let block_row = r * columns;
+        for y in y0..y1 {
+            let row_slice = &t.luma[y * t.width..(y + 1) * t.width];
+            for c in 0..columns {
+                let mut span_sum = 0u32;
+                for &value in &row_slice[x_edges[c]..x_edges[c + 1]] {
+                    span_sum += u32::from(value);
+                }
+                sums[block_row + c] += span_sum;
+            }
         }
     }
+
     let mut blocks = [0.0f32; BLOCK_COUNT];
     let mut sum_means = 0.0f32;
-    for ((dst, sum), count) in blocks.iter_mut().zip(sums).zip(counts) {
-        let mean = sum / count.max(1) as f32;
-        *dst = mean;
-        sum_means += mean;
+    for r in 0..rows {
+        let bh = y_edges[r + 1] - y_edges[r];
+        let block_row = r * columns;
+        for c in 0..columns {
+            let bw = x_edges[c + 1] - x_edges[c];
+            let count = (bw * bh).max(1) as f32;
+            let idx = block_row + c;
+            let mean = sums[idx] as f32 / count;
+            blocks[idx] = mean;
+            sum_means += mean;
+        }
     }
     let len = t.luma.len();
     Some(ThumbnailStats {
@@ -216,7 +249,6 @@ pub struct Confidence {
     cursor_recent: [[i32; 2]; 4],
     cursor_recent_len: usize,
     cursor_anchor: Option<[i32; 2]>,
-    cursor_anchor_since_us: Option<u64>,
     cursor_recenter_hits: u32,
     cursor_still_since_us: Option<u64>,
     cursor_pinned: bool,
@@ -245,7 +277,6 @@ impl Confidence {
             cursor_recent: [[0; 2]; 4],
             cursor_recent_len: 0,
             cursor_anchor: None,
-            cursor_anchor_since_us: None,
             cursor_recenter_hits: 0,
             cursor_still_since_us: None,
             cursor_pinned: false,
@@ -276,7 +307,6 @@ impl Confidence {
         self.cursor_pos = None;
         self.cursor_recent_len = 0;
         self.cursor_anchor = None;
-        self.cursor_anchor_since_us = None;
         self.cursor_recenter_hits = 0;
         self.cursor_still_since_us = None;
         self.cursor_pinned = false;
@@ -296,7 +326,6 @@ impl Confidence {
                 self.cursor_pos = None;
                 self.cursor_recent_len = 0;
                 self.cursor_anchor = None;
-                self.cursor_anchor_since_us = None;
                 self.cursor_recenter_hits = 0;
                 self.cursor_still_since_us = None;
                 self.cursor_pinned = false;
@@ -329,7 +358,6 @@ impl Confidence {
                     // an in-box pixel identifies the true recenter anchor without hijacking an
                     // already-confirmed anchor (`cursor_recenter_hits >= 2` returns above).
                     self.cursor_anchor = Some(p);
-                    self.cursor_anchor_since_us = self.cursor_anchor_since_us.or(Some(at_us));
                     self.cursor_recenter_hits = 1;
                     self.cursor_recent_len = 0;
                     self.cursor_pos = Some(p);
@@ -337,7 +365,6 @@ impl Confidence {
                 }
                 if !within_anchor || self.cursor_anchor.is_none() {
                     self.cursor_anchor = Some(p);
-                    self.cursor_anchor_since_us = Some(at_us);
                     self.cursor_recenter_hits = 0;
                     self.cursor_recent_len = 0;
                 } else {
@@ -391,11 +418,11 @@ impl Confidence {
             if self.pitch_misses >= SPIKES {
                 self.pitch_clamped_until_us = Some(at_us + SPIKE_HOLD_US);
             }
-        } else if predicted[1].abs() >= CHECK_MIN
-            && axis_share(measured[1], predicted[1]) >= CONFIRMED
-        {
+        } else if predicted[1].abs() >= CHECK_MIN {
             self.pitch_misses = 0;
-            self.pitch_clamped_until_us = None;
+            if axis_share(measured[1], predicted[1]) >= CONFIRMED {
+                self.pitch_clamped_until_us = None;
+            }
         }
 
         let yaw_ok =
@@ -406,6 +433,17 @@ impl Confidence {
             self.confirms += 1;
             if self.confirms >= CONFIRM {
                 self.spike_until_us = None;
+            }
+            if self.cursor
+                && !self.cursor_pinned
+                && self
+                    .cursor_still_since_us
+                    .is_some_and(|since| at_us.saturating_sub(since) >= CURSOR_PINNED_AFTER_US)
+            {
+                self.cursor_confirms += 1;
+                if self.cursor_confirms >= CONFIRM {
+                    self.cursor_pinned = true;
+                }
             }
             return;
         }

@@ -45,12 +45,12 @@ impl Injector {
         self.cursor_wake = true;
         if self.policy.mouse_mode.wants_virtual() {
             match vhf_input::VHF_MOUSE.acquire() {
-                virtual_hid::Availability::Ready => {
+                virtual_hid::Availability::Ready | virtual_hid::Availability::Plugging => {
                     self.vhf_mouse = true;
                     self.virtual_mouse = true;
                     tracing::info!(
                         mode = ?self.policy.mouse_mode,
-                        "mouse input uses the first-party VHF virtual mouse"
+                        "mouse input uses the first-party VHF virtual mouse once ready"
                     );
                 }
                 _ => {
@@ -130,9 +130,11 @@ impl Injector {
         if self.virtual_mouse
             && self
                 .virtual_mouse_routed
-                .swap(routed, std::sync::atomic::Ordering::Relaxed)
+                .load(std::sync::atomic::Ordering::Relaxed)
                 != routed
         {
+            self.virtual_mouse_routed
+                .store(routed, std::sync::atomic::Ordering::Relaxed);
             if routed {
                 tracing::info!("mouse input goes to the virtual mouse");
             } else {
@@ -153,7 +155,21 @@ impl Injector {
                 MouseRoute::Auto
             }
         };
-        let any_virtual = (kb_routed && forced != Some(MouseRoute::Injection))
+        let mut key_routes = HELD_KEY_ROUTES.lock().unwrap();
+        // A key pressed via VHF by any client must release through `deliver_virtual`
+        // (either releasing on VHF or dropping without an unmatched SendInput up),
+        // even if this releasing injector does not have `vhf_keyboard` enabled.
+        let has_vhf_key_release = !key_routes.is_empty()
+            && forced != Some(MouseRoute::Injection)
+            && inputs.iter().any(|input| {
+                input.r#type == INPUT_KEYBOARD
+                    // SAFETY: `input.Anonymous.ki` is valid for `INPUT_KEYBOARD`.
+                    && vhf_keyboard_event(unsafe { &input.Anonymous.ki }).is_some_and(
+                        |(hid_key, down)| !down && key_routes.get(&hid_key) == Some(&true),
+                    )
+            });
+        let any_virtual = has_vhf_key_release
+            || (kb_routed && forced != Some(MouseRoute::Injection))
             || match forced {
                 Some(MouseRoute::Virtual) => true,
                 Some(MouseRoute::Injection) => false,
@@ -163,21 +179,19 @@ impl Injector {
             };
         if !any_virtual {
             let sent = (self.inject)(inputs);
-            if self.vhf_keyboard && sent > 0 {
-                record_sendinput_keys(&inputs[..sent], &mut self.vhf_key_routes.borrow_mut());
+            if sent > 0 {
+                record_sendinput_keys(&inputs[..sent], &mut key_routes);
             }
+            drop(key_routes);
             if self.cursor_wake && sent > 0 {
-                self.vanish_wake_pending
-                    .set(virtual_hid::update_vanish_wake_pending(
-                        self.vanish_wake_pending.get(),
-                        &inputs[..sent],
-                        Instant::now(),
-                    ));
-                if virtual_hid::has_absolute_mouse_move(&inputs[..sent])
-                    && !virtual_hid::has_relative_mouse_move(&inputs[..sent])
-                {
+                let (next_vanish, has_abs, has_rel) = virtual_hid::scan_delivered_cursor_wake(
+                    self.vanish_wake_pending.get(),
+                    &inputs[..sent],
+                );
+                self.vanish_wake_pending.set(next_vanish);
+                if has_abs && !has_rel {
                     virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
-                } else if virtual_hid::has_mouse_move(&inputs[..sent]) {
+                } else if has_abs || has_rel {
                     virtual_hid::wake_suppressed_cursor_if_needed();
                 }
             }
@@ -210,7 +224,6 @@ impl Injector {
         let apply_key = |key: butterpollo_input_policy::hid_keymap::HidKey, down: bool| -> bool {
             vhf_input::VHF_KEYBOARD.submit_key(key, down)
         };
-        let mut key_routes = self.vhf_key_routes.borrow_mut();
         let sent = deliver_virtual(
             inputs,
             routed,
@@ -222,16 +235,14 @@ impl Injector {
             apply_mouse,
             apply_key,
         );
+        drop(key_routes);
         if self.cursor_wake && sent > 0 {
-            self.vanish_wake_pending
-                .set(virtual_hid::update_vanish_wake_pending(
-                    self.vanish_wake_pending.get(),
-                    &inputs[..sent],
-                    Instant::now(),
-                ));
-            if virtual_hid::has_absolute_mouse_move(&inputs[..sent])
-                && !virtual_hid::has_relative_mouse_move(&inputs[..sent])
-            {
+            let (next_vanish, has_abs, has_rel) = virtual_hid::scan_delivered_cursor_wake(
+                self.vanish_wake_pending.get(),
+                &inputs[..sent],
+            );
+            self.vanish_wake_pending.set(next_vanish);
+            if has_abs && !has_rel {
                 virtual_hid::wake_suppressed_cursor_for_absolute(&self.vanish_wake_pending);
             }
         }
@@ -494,6 +505,25 @@ fn deliver_virtual(
     mut apply_ops: impl FnMut(&[virtual_hid::Op]) -> usize,
     mut apply_key: impl FnMut(butterpollo_input_policy::hid_keymap::HidKey, bool) -> bool,
 ) -> usize {
+    // 1000 Hz gaming fast path: a lone relative mouse move avoids zeroing the
+    // 64-entry batch arrays on the stack.
+    if inputs.len() == 1 && routed && inputs[0].r#type == INPUT_MOUSE {
+        let route = route_of(0);
+        if route != MouseRoute::Injection {
+            // SAFETY: `inputs[0].Anonymous.mi` is valid for `INPUT_MOUSE`.
+            let mi = unsafe { inputs[0].Anonymous.mi };
+            if mi.dwFlags == MOUSEEVENTF_MOVE {
+                let op = [virtual_hid::Op::Motion(mi.dx, mi.dy)];
+                if apply_ops(&op) == 1 {
+                    return 1;
+                }
+                if route != MouseRoute::Virtual {
+                    return inject(inputs);
+                }
+                return 0;
+            }
+        }
+    }
     const BATCH_OPS: usize = 64;
     let mut single: Option<bool> = None;
     // One mouse input's steps, on the stack and reused across the pass.
@@ -558,7 +588,7 @@ fn deliver_virtual(
                     kb_routed && key_routes.get(&hid_key) != Some(&false)
                 } else {
                     match key_routes.get(&hid_key).copied() {
-                        Some(true) => kb_routed,
+                        Some(true) => true,
                         Some(false) => false,
                         None => kb_routed,
                     }

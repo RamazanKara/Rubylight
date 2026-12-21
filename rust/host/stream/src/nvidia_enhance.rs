@@ -15,6 +15,9 @@ use std::sync::{Arc, atomic::Ordering};
 /// The session warning naming an enhancement that was asked for and does
 /// not run.
 const WARNING: &str = "nvidia_enhancement";
+/// Prefix framing the single JSON payload line emitted by `--nvidia-probe` so
+/// unrelated stdout noise from DXGI/Vulkan layers or overlays is ignored.
+const PROBE_PREFIX: &str = "NVIDIA-PROBE ";
 
 /// Asks the GPU and driver which enhancements they offer, once at startup.
 /// NVIDIA's NGX runs in a process of its own (`--nvidia-probe`): a crash or
@@ -32,7 +35,9 @@ pub(crate) fn probe(h: &Shared) {
         elapsed_ms = started.elapsed().as_millis() as u64,
         "NVIDIA image enhancements checked"
     );
-    *h.nvidia_enhancement_errors.lock().unwrap() = errors;
+    *h.nvidia_enhancement_errors
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = errors;
 }
 
 /// The `--nvidia-probe` process: NGX's check, printed as one JSON line. A
@@ -58,10 +63,19 @@ pub fn probe_main(profile: &std::path::Path) -> i32 {
         .map(|(feature, error)| (feature.to_owned(), error.into()))
         .collect();
     println!(
-        "{}",
+        "{PROBE_PREFIX}{}",
         serde_json::json!({"offered": offered, "errors": errors})
     );
     0
+}
+
+fn extract_probe_line(lines: impl Iterator<Item = std::io::Result<String>>) -> Option<String> {
+    for line in lines.map_while(Result::ok) {
+        if let Some(payload) = line.strip_prefix(PROBE_PREFIX) {
+            return Some(payload.to_owned());
+        }
+    }
+    None
 }
 
 /// Runs NVIDIA's check in its own process, as this host's user.
@@ -82,13 +96,14 @@ fn probe_child(profile: &std::path::Path) -> nvidia_enhance::Offer {
         Ok(child) => child,
         Err(error) => return probe_failed(format!("NVIDIA's check could not start: {error}")),
     };
-    // The answer is one line. Read on its own thread: the crash reporter the
-    // check starts holds the pipe open after the check exits.
+    // The answer is one framed line; scan past any DXGI/Vulkan/overlay stdout
+    // noise. Read on its own thread: the crash reporter the check starts holds
+    // the pipe open after the check exits.
     let (sender, lines) = std::sync::mpsc::channel();
     if let Some(stdout) = child.stdout.take() {
         std::thread::spawn(move || {
-            if let Some(Ok(line)) = std::io::BufReader::new(stdout).lines().next() {
-                let _ = sender.send(line);
+            if let Some(payload) = extract_probe_line(std::io::BufReader::new(stdout).lines()) {
+                let _ = sender.send(payload);
             }
         });
     }
@@ -120,7 +135,7 @@ pub fn status(h: &Shared) -> serde_json::Value {
     let errors: serde_json::Map<String, serde_json::Value> = h
         .nvidia_enhancement_errors
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .map(|(feature, error)| ((*feature).to_owned(), error.as_str().into()))
         .collect();

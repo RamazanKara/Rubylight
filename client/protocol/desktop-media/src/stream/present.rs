@@ -37,7 +37,9 @@ pub use color::hdr_negotiated;
 pub(in crate::stream) use color::{
     SDL_COLORSPACE_BT2020_SDR_FULL, SDL_COLORSPACE_BT2020_SDR_LIMITED,
 };
-pub(super) use color::{hdr_white_level, interleaved_flags, planar_hlg, planar_parameters, vulkan_flags};
+pub(super) use color::{
+    hdr_white_level, interleaved_flags, planar_hlg, planar_parameters, vulkan_flags,
+};
 // Both Linux and macOS route HLG hardware surfaces through the plane shader (tested everywhere).
 #[cfg(any(unix, test))]
 pub(super) use color::hlg_through_planes;
@@ -207,6 +209,10 @@ pub struct VideoTexture {
         super::macos_vt::native::RetainedPixelBuffer,
         super::macos_vt::VtFrameMeta,
     )>,
+    /// Negotiated video setup for the current held FFmpeg frame so MetalFX re-applies setup
+    /// colour defaults if `Frame::info()` reports unspecified range or matrix.
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+    last_setup: Option<nightjar_core::session::VideoSetup>,
     /// A native V4L2 picture's lease, kept while the imported texture samples its
     /// capture buffer (dropping it would requeue the buffer for the driver to reuse).
     #[cfg(target_os = "linux")]
@@ -280,6 +286,12 @@ pub struct VideoTexture {
     converted_view: Option<windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView>,
     #[cfg(windows)]
     converted_current: bool,
+    /// Cached render-target view for the external 3D LUT intermediate texture (`raw_target` ptr).
+    #[cfg(windows)]
+    lut_target_view: Option<(
+        usize,
+        windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView,
+    )>,
     #[cfg(windows)]
     d3d12_cache: upload::D3d12LeaseCache,
     /// Frame Warp's shift for the next draw of the picture into the window (identity without it);
@@ -358,6 +370,8 @@ impl Default for VideoTexture {
             held: None,
             #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
             held_vt: None,
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+            last_setup: None,
             #[cfg(target_os = "linux")]
             held_v4l2: None,
             #[cfg(target_os = "linux")]
@@ -403,6 +417,8 @@ impl Default for VideoTexture {
             converted_view: None,
             #[cfg(windows)]
             converted_current: false,
+            #[cfg(windows)]
+            lut_target_view: None,
             #[cfg(windows)]
             d3d12_cache: Default::default(),
             warp: super::frame_warp::WarpDraw::default(),
@@ -762,8 +778,13 @@ impl VideoTexture {
         use windows::core::Interface;
         let picture = self.picture().ok_or("no picture to convert")?;
         // HLG becomes linear light relative to SDR white in a float texture, as the PyroWave and
-        // packed pictures SDL draws; 10-bit SDR gamma-coded RGB.
-        let linear = picture.transfer == super::direct::Transfer::Hlg;
+        // packed pictures SDL draws. On linear (scRGB) renderers, 10-bit SDR also converts
+        // directly to linear FP16 so SDL's D3D11 sampler (which leaves ABGR2101010 as
+        // INPUTTYPE_UNSPECIFIED without sRGB decoding) preserves exact SDR midtones.
+        // SAFETY: `renderer` is the presenting thread's live SDL renderer.
+        let output_linear = unsafe { super::upscale::renderer_is_linear(renderer) };
+        let hlg = picture.transfer == super::direct::Transfer::Hlg;
+        let linear = convert_uses_linear_target(hlg, output_linear);
         // SAFETY: A live texture of this renderer.
         let made_for = (!self.converted.is_null())
             .then(|| unsafe { ((*self.converted).w, (*self.converted).h) });
@@ -809,6 +830,12 @@ impl VideoTexture {
                     SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
                     i64::from(space.0),
                 );
+                if linear {
+                    SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_SDR_WHITE_POINT_FLOAT, 1.0);
+                }
+                if !hlg {
+                    SDL_SetFloatProperty(props, SDL_PROP_TEXTURE_CREATE_HDR_HEADROOM_FLOAT, 1.0);
+                }
                 self.converted = SDL_CreateTextureWithProperties(renderer, props);
                 self.converted_linear = linear;
                 SDL_DestroyProperties(props);
@@ -858,9 +885,15 @@ impl VideoTexture {
         let held = &self.held;
         // SAFETY: The picture's texture and the view belong to the renderer's device.
         unsafe {
-            pass.convert(&view, size, &picture, white_nits, headroom, |submit| {
-                lock_for(held, picture.texture, submit)
-            })
+            pass.convert(
+                &view,
+                size,
+                &picture,
+                linear,
+                white_nits,
+                headroom,
+                |submit| lock_for(held, picture.texture, submit),
+            )
         }
     }
 
@@ -961,6 +994,10 @@ impl VideoTexture {
         if !self.texture.is_null() {
             // SAFETY: a texture we created.
             unsafe { SDL_DestroyTexture(self.texture) };
+        }
+        #[cfg(windows)]
+        {
+            self.lut_target_view = None;
         }
         #[cfg(windows)]
         if !self.converted.is_null() {
@@ -1091,12 +1128,24 @@ impl VideoTexture {
             return (!ptr.is_null()).then_some((ptr, meta.to_frame_info()));
         }
         let frame = self.held.as_ref()?;
-        let info = frame.info();
+        let mut info = frame.info();
         if info.kind != media::FRAME_VIDEOTOOLBOX {
             return None;
+        }
+        if let Some(setup) = &self.last_setup {
+            apply_setup_color_defaults(&mut info, setup);
         }
         let raw = frame.raw_ptr()?;
         let buffer: *mut c_void = unsafe { (*raw).data[3].cast() };
         (!buffer.is_null()).then_some((buffer, info))
     }
+}
+
+/// Whether Windows D3D11 `VideoTexture::convert()` should render into a linear `RGBA64_FLOAT`
+/// (`SDL_COLORSPACE_SRGB_LINEAR`) texture instead of gamma-coded `ABGR2101010`: true for HLG
+/// and whenever the renderer composites in linear scRGB (so SDL's D3D11 sampler never skips
+/// sRGB-to-linear decoding on 10-bit SDR).
+#[cfg(any(windows, test))]
+pub(super) fn convert_uses_linear_target(hlg: bool, output_linear: bool) -> bool {
+    hlg || output_linear
 }

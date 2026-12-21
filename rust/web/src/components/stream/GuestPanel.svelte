@@ -224,12 +224,18 @@
     }
   }
 
+  let latestLoad = 0;
+
   async function load() {
+    const id = ++latestLoad;
     try {
-      status = await api.guests.status();
+      const next = await api.guests.status();
+      if (!alive || id !== latestLoad) return;
+      status = next;
       now = Date.now() / 1000;
       loadError = '';
     } catch (cause) {
+      if (!alive || id !== latestLoad) return;
       loadError = cause instanceof Error ? cause.message : String(cause);
     }
   }
@@ -340,9 +346,10 @@
     if (next) roomChoice = next;
     roomDialog = true;
     try {
-      monitors = await api.displays.devices();
+      const list = await api.displays.devices();
+      if (alive) monitors = list;
     } catch {
-      monitors = [];
+      if (alive) monitors = [];
     }
   }
 

@@ -77,7 +77,6 @@ import com.limelight.ui.MenuButton;
 import com.limelight.ui.MicButton;
 import com.limelight.ui.OverlayPlacement;
 import com.limelight.ui.StreamGlass;
-import com.limelight.utils.Dialog;
 import com.limelight.utils.HdrBrightness;
 import com.limelight.utils.HdrCalibrationStore;
 import com.limelight.utils.LaunchSource;
@@ -132,7 +131,10 @@ final class GameStreamUiSetup {
         game.getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(game);
         game.setVolumeControlStream(AudioManager.STREAM_MUSIC);
         game.setContentView(R.layout.activity_game);
-        game.spinner = conn.showConnecting(game.getString(R.string.conn_establishing_msg));
+        game.streamRecovery.readRecoveryBudget(SystemClock.elapsedRealtime());
+        boolean recovering = game.streamRecovery.isRecoveryAttempt();
+        game.spinner = conn.showConnecting(game.getString(recovering ? R.string.conn_stage_finding : R.string.conn_establishing_title),
+                recovering ? game.streamRecovery.attemptText(game.streamRecovery.isTripResume()) : null);
 
         StreamLayers.Network startNetwork = null;
         String seenNetwork = game.getIntent().getStringExtra(Game.EXTRA_STREAM_NETWORK);
@@ -145,13 +147,15 @@ final class GameStreamUiSetup {
         boolean appSupportsHdr = game.getIntent().getBooleanExtra(Game.EXTRA_APP_HDR, false);
         game.app = new NvApp(game.appName != null ? game.appName : "app", appId, appSupportsHdr);
         game.app.setAppUuid(game.getIntent().getStringExtra(Game.EXTRA_APP_UUID));
+        game.app.setStableId(game.getIntent().getStringExtra(Game.EXTRA_APP_STABLE_ID));
         game.app.setMonitorResume(game.getIntent().getBooleanExtra(Game.EXTRA_MONITOR_RESUME, false));
         game.app.setSmallStreamInputOnly(game.getIntent().getBooleanExtra(Game.EXTRA_SMALL_STREAM_INPUT_ONLY, false));
         HostCapabilities cachedCaps = HostCapabilityCache.load(game, game.getIntent().getStringExtra(Game.EXTRA_PC_UUID));
         game.app.setHostCapabilities(cachedCaps);
         game.prefConfig = PreferenceConfiguration.readPreferences(
                 game, game.getIntent().getStringExtra(Game.EXTRA_PC_UUID), cachedCaps,
-                AppStreamSettings.profileUuid(game.app), AppStreamSettings.profileId(game.app), startNetwork,
+                AppStreamSettings.profileUuid(game.app), AppStreamSettings.profileStableId(game.app),
+                AppStreamSettings.profileId(game.app), startNetwork,
                 startNetwork == null ? null : StreamScreen.from(game.getIntent()));
         if (DualScreen.isSecond(game.getIntent())) {
             DualScreen.configureSecond(game.prefConfig, game.getWindowManager().getDefaultDisplay());
@@ -162,7 +166,6 @@ final class GameStreamUiSetup {
         if (game.prefConfig.layers.screen != null) game.prefConfig.layers.screen.putInto(game.getIntent());
         HdrPolicy.setDebugHlgOnly(BuildConfig.DEBUG, game.prefConfig.debugHdrHlgOnly);
         game.overlays.showStreamLayers(game.prefConfig, startNetwork == null);
-        game.streamRecovery.readRecoveryBudget(SystemClock.elapsedRealtime());
         game.streamRecovery.restoreSessionBitrate();
         game.requestedFrameRate = game.prefConfig.fps;
         Display streamDisplay = game.videoOutput.getVideoDisplay();
@@ -564,6 +567,9 @@ final class GameStreamUiSetup {
             ((FrameLayout) game.streamView.getParent()).addView(game.menuButton, game.menuButton.layoutParams());
             game.touchInput.updateMenuButton();
         }
+        if (game.overlays != null) {
+            game.overlays.applyPassiveFrameRateCategory();
+        }
         // Always bind UsbDriverService for primary streams so plug-and-play Steam Controller (2026)
         // USB devices work with zero extra settings; UsbDriverService.shouldClaimDevice still gates
         // Xbox/DualSense/Switch Pro behind their existing preferences.
@@ -611,8 +617,8 @@ final class GameStreamUiSetup {
         if (mediaStream && !game.decoderRenderer.isAvcSupported()) {
             if (game.spinner != null) { game.spinner.dismiss(); game.spinner = null; }
             conn.streamFailed = true;
-            Dialog.displayDialog(game, game.getResources().getString(R.string.conn_error_title),
-                    game.getString(R.string.stream_h264_decoder_missing), true);
+            game.displayedFailureDialog = true;
+            game.streamRecovery.showUnavailableStart(R.string.stream_h264_decoder_missing);
             return true;
         }
         game.renderView.getHolder().addCallback(game);
@@ -627,6 +633,7 @@ final class GameStreamUiSetup {
      * grant for us. No promise is made that either keeps a stream alive.
      */
     static void maybeShowBatteryHint(Game game) {
+        if (game.prefConfig != null && game.prefConfig.disableWarnings) return;
         if (DualScreen.isSecond(game.getIntent())) return;
         android.content.SharedPreferences hints =
                 game.getSharedPreferences("stream_hints", Context.MODE_PRIVATE);

@@ -675,6 +675,10 @@ pub(super) fn collect_chunked_into<C: AudioCapture>(
 }
 
 /// RTP with FEC on the client's audio port.
+/// Re-check `Peers` at least this often even without a control-plane roam so
+/// silent NAT UDP port rebinds are picked up without per-packet mutex locking.
+const PEER_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+
 pub(super) struct GameStreamAudio<'a> {
     socket: &'a Arc<ReplySocket>,
     peers: &'a Mutex<super::Peers>,
@@ -683,6 +687,9 @@ pub(super) struct GameStreamAudio<'a> {
     qos: Tagged,
     use_qos: bool,
     peer: Option<SocketAddr>,
+    session: Option<&'a Session>,
+    last_roams: u32,
+    peer_checked_at: Option<Instant>,
     /// The last call's packets, handed back to the packetizer next call: no
     /// packet of a stream allocates its own buffer.
     packets: Vec<Vec<u8>>,
@@ -705,17 +712,40 @@ impl<'a> GameStreamAudio<'a> {
             qos: Tagged::default(),
             use_qos,
             peer: None,
+            session: None,
+            last_roams: 0,
+            peer_checked_at: None,
             packets: Vec::new(),
             pass: butterpollo_win_io::net::DatagramPass::new(
                 butterpollo_win_io::net::AUDIO_ENOBUFS_WAIT,
             ),
         }
     }
+
+    pub(super) fn with_session(mut self, session: &'a Session) -> Self {
+        self.last_roams = session.roams();
+        self.session = Some(session);
+        self
+    }
 }
 
 impl AudioSink for GameStreamAudio<'_> {
     fn ready(&mut self) -> bool {
-        self.peer = self.peers.lock().unwrap().get(self.launch, true);
+        if let Some(session) = self.session {
+            let roams = session.roams();
+            if self.peer.is_none()
+                || roams != self.last_roams
+                || self
+                    .peer_checked_at
+                    .is_none_or(|at| at.elapsed() >= PEER_REFRESH_INTERVAL)
+            {
+                self.peer = self.peers.lock().unwrap().get(self.launch, true);
+                self.last_roams = roams;
+                self.peer_checked_at = Some(Instant::now());
+            }
+        } else {
+            self.peer = self.peers.lock().unwrap().get(self.launch, true);
+        }
         if let (Some(peer), true) = (self.peer, self.use_qos) {
             self.qos.follow(self.socket, peer, true);
         }

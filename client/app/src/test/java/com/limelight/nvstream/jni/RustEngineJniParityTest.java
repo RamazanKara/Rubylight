@@ -481,17 +481,19 @@ public class RustEngineJniParityTest {
     }
 
     @Test public void frameWarpWritesTheShiftThenTheLensTermsEverywhere() throws IOException {
-        // Twelve floats: the centre's shift as fractions of the picture and in pixels, the lens terms, then the shader
-        // row. A renderer that read them in another order would turn the picture by its shift in pixels.
+        // Twelve floats: the centre's shift as fractions of the picture and in pixels, the lens terms
+        // [kx, ky, h00, h11], then the shader row [edge, probe, h01, h10]. A renderer that read them in
+        // another order would turn the picture by its shift in pixels.
         String rust = read("frame_warp.rs");
         assertTrue(rust.contains("pub const API_VERSION: u32 = 4;"));
         assertTrue(rust.contains("pub const WARP_FLOATS: usize = 12;"));
-        assertTrue(rust.contains("pub const WARP_STILL: [f32; WARP_FLOATS] = "
-                + "[0.0, 0.0, 0.0, 0.0, FLAT[0], FLAT[1], FLAT[2], FLAT[3], 0.0, 0.0, 0.0, 0.0];"));
-        assertTrue(rust.contains("let [kx, ky, nx, ny] = warp.lens;\n"
-                + "    let [edge, probe, confidence, flags] = warp.v2;\n"
-                + "    (code, [warp.uv[0], warp.uv[1], warp.pixels[0], warp.pixels[1], kx, ky, nx, ny, edge, probe, "
-                + "confidence, flags])"));
+        String rustCompact = rust.replaceAll("\\s+", " ");
+        assertTrue(rustCompact.contains("pub const WARP_STILL: [f32; WARP_FLOATS] = [ "
+                + "0.0, 0.0, 0.0, 0.0, FLAT[0], FLAT[1], FLAT[2], FLAT[3], 0.0, 0.0, 0.0, 0.0, ];"));
+        assertTrue(rustCompact.contains("let [kx, ky, h00, h11] = warp.lens; "
+                + "let [edge, probe, h01, h10] = warp.v2; "
+                + "( code, [ warp.uv[0], warp.uv[1], warp.pixels[0], warp.pixels[1], "
+                + "kx, ky, h00, h11, edge, probe, h01, h10, ], )"));
         assertTrue(rust.contains("unsafe fn write_shift(values: &[f32; WARP_FLOATS], out: *mut f32) {"));
         // Java's array is as long as Rust writes, and a shorter one draws the picture as it is.
         String lib = read("lib.rs");
@@ -654,18 +656,20 @@ public class RustEngineJniParityTest {
         // Not initialized: MoonBridge's static initializer loads the C library.
         Class<?> moonBridge = Class.forName("com.limelight.nvstream.jni.MoonBridge", false,
                 RustEngineJniParityTest.class.getClassLoader());
-        Map<String, String> callbacks = new TreeMap<>();
+        // JNI selects by name and descriptor. Reflection can list the bridgeClTextInput
+        // overloads in either order, so keep both signatures.
+        TreeSet<String> callbacks = new TreeSet<>();
         for (Method method : moonBridge.getDeclaredMethods()) {
-            if (method.getName().startsWith("bridge")) {
-                callbacks.put(method.getName(), descriptor(method));
+            if (method.getName().startsWith("bridge") && Modifier.isStatic(method.getModifiers())) {
+                callbacks.add(method.getName() + descriptor(method));
             }
         }
         Matcher lookup = Pattern.compile("id\\(\"(bridge\\w+)\",\\s*\"([^\"]+)\"\\)").matcher(read("bridge.rs"));
         int found = 0;
         while (lookup.find()) {
             found++;
-            assertEquals("signature of MoonBridge." + lookup.group(1), lookup.group(2),
-                    callbacks.get(lookup.group(1)));
+            String signature = lookup.group(1) + lookup.group(2);
+            assertTrue("missing static callback MoonBridge." + signature, callbacks.contains(signature));
         }
         assertTrue("expected the Rust bridge to look up its callbacks, found " + found, found >= 28);
     }

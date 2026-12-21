@@ -652,4 +652,69 @@ mod w24_tests {
             Ok(())
         }
     }
+
+    #[test]
+    fn switch_state_disassociates_replaced_stream_profile_without_removing_original() {
+        struct StackAssoc(RefCell<Vec<String>>);
+        impl Associations for StackAssoc {
+            fn get(&self, _: &Monitor, _: bool) -> Result<Option<String>> {
+                Ok(self.0.borrow().first().cloned())
+            }
+            fn add(&self, _: &Monitor, _: bool, name: &str) -> Result<()> {
+                let mut list = self.0.borrow_mut();
+                list.retain(|item| !item.eq_ignore_ascii_case(name));
+                list.insert(0, name.to_owned());
+                Ok(())
+            }
+            fn remove(&self, _: &Monitor, _: bool, name: &str) -> Result<()> {
+                self.0
+                    .borrow_mut()
+                    .retain(|item| !item.eq_ignore_ascii_case(name));
+                Ok(())
+            }
+        }
+
+        let display = crate::display::monitor("virtual", 0, true);
+        // No previous profile: switching A -> B removes A so teardown of B leaves none.
+        let api = StackAssoc(RefCell::new(vec!["a.icm".into()]));
+        let mut state = State {
+            users: 1,
+            previous: None,
+            applied: "a.icm".into(),
+            system: true,
+        };
+        switch_state(&api, &display, &mut state, "b.icm".into(), |_, _| Ok(())).unwrap();
+        assert_eq!(*api.0.borrow(), vec!["b.icm"]);
+        restore_with(
+            &api,
+            &display,
+            state.previous.as_deref(),
+            &state.applied,
+            true,
+        )
+        .unwrap();
+        assert!(api.0.borrow().is_empty());
+
+        // With previous profile "orig.icm": switching orig -> b keeps orig; switching b -> c drops b.
+        let api = StackAssoc(RefCell::new(vec!["orig.icm".into()]));
+        let mut state = State {
+            users: 1,
+            previous: Some("orig.icm".into()),
+            applied: "orig.icm".into(),
+            system: true,
+        };
+        switch_state(&api, &display, &mut state, "b.icm".into(), |_, _| Ok(())).unwrap();
+        assert_eq!(*api.0.borrow(), vec!["b.icm", "orig.icm"]);
+        switch_state(&api, &display, &mut state, "c.icm".into(), |_, _| Ok(())).unwrap();
+        assert_eq!(*api.0.borrow(), vec!["c.icm", "orig.icm"]);
+        restore_with(
+            &api,
+            &display,
+            state.previous.as_deref(),
+            &state.applied,
+            true,
+        )
+        .unwrap();
+        assert_eq!(*api.0.borrow(), vec!["orig.icm"]);
+    }
 }

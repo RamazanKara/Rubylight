@@ -81,8 +81,28 @@ impl Default for JointAxis {
     }
 }
 
+/// Whether any candidate saw excitation in this chunk on this axis or only on the orthogonal axis.
+#[derive(Clone, Copy)]
+enum Excitation {
+    None,
+    ThisAxis,
+    OtherAxis,
+}
+
+impl Excitation {
+    fn for_axis(any_excited: [bool; 2], axis: usize) -> Self {
+        if any_excited[axis] {
+            Self::ThisAxis
+        } else if any_excited[1 - axis] {
+            Self::OtherAxis
+        } else {
+            Self::None
+        }
+    }
+}
+
 impl JointAxis {
-    fn update(&mut self, us: f64, ug: f64, m: f64, lambda: f64, any_excited: bool) {
+    fn update(&mut self, us: f64, ug: f64, m: f64, lambda: f64, excitation: Excitation) {
         if !us.is_finite() || !ug.is_finite() || !m.is_finite() {
             return;
         }
@@ -92,20 +112,49 @@ impl JointAxis {
         let ug = if g_excited { ug } else { 0.0 };
 
         if !s_excited && !g_excited {
-            if any_excited && m.abs() > NOISE {
-                // Another axis, lag or curve in this chunk is excited while this axis/lag sees
-                // no excitation and non-trivial motion: freeze `(g, P)` against covariance
-                // windup, while recording the unexplained `m²` in the fit-score statistics.
-                self.s_ss *= lambda;
-                self.s_gg *= lambda;
-                self.s_sg *= lambda;
-                self.s_sm *= lambda;
-                self.s_gm *= lambda;
-                self.s_mm = lambda * self.s_mm + m * m;
-                self.input_s *= lambda;
-                self.input_g *= lambda;
-                self.chunks_s *= lambda;
-                self.chunks_g *= lambda;
+            if m.abs() > NOISE {
+                match excitation {
+                    Excitation::ThisAxis => {
+                        // Another lag or curve on this same axis is excited while this candidate
+                        // sees no excitation and non-trivial motion: freeze `(g, P)` against
+                        // covariance windup, while forgetting stale evidence and recording the
+                        // unexplained `m²`.
+                        self.s_ss *= lambda;
+                        self.s_gg *= lambda;
+                        self.s_sg *= lambda;
+                        self.s_sm *= lambda;
+                        self.s_gm *= lambda;
+                        self.s_mm = lambda * self.s_mm + m * m;
+                        self.input_s *= lambda;
+                        self.input_g *= lambda;
+                        self.chunks_s *= lambda;
+                        self.chunks_g *= lambda;
+                    }
+                    Excitation::OtherAxis => {
+                        // Only the orthogonal axis is excited while this axis has zero input
+                        // everywhere in this chunk and non-trivial motion: preserve any learned
+                        // regressor Gram matrix / evidence and forget only the orthogonal residual
+                        // subspace `R`, keeping PSD `residual(g_s, g_g) >= 0` while accumulating
+                        // `m²`.
+                        let energy = self.s_ss * self.s_gg;
+                        let det = self.s_ss * self.s_gg - self.s_sg * self.s_sg;
+                        let explained = if energy > 1e-18 && det > energy * 1e-12 {
+                            let num = self.s_gg * self.s_sm * self.s_sm
+                                - 2.0 * self.s_sg * self.s_sm * self.s_gm
+                                + self.s_ss * self.s_gm * self.s_gm;
+                            (num / det).clamp(0.0, self.s_mm)
+                        } else if self.s_ss > 1e-18 {
+                            (self.s_sm * self.s_sm / self.s_ss).clamp(0.0, self.s_mm)
+                        } else if self.s_gg > 1e-18 {
+                            (self.s_gm * self.s_gm / self.s_gg).clamp(0.0, self.s_mm)
+                        } else {
+                            0.0
+                        };
+                        let residual = (self.s_mm - explained).max(0.0);
+                        self.s_mm = explained + lambda * residual + m * m;
+                    }
+                    Excitation::None => {}
+                }
             }
             return;
         }
@@ -276,7 +325,7 @@ impl JointStickGyro {
         let stick_deadband = Kind::Stick.excitation_deadband();
         let gyro_deadband = Kind::Gyro.excitation_deadband();
         let mut fed = false;
-        let mut any_excited = false;
+        let mut any_excited = [false; 2];
         for (curve, lags) in CURVES.iter().zip(self.cells.iter_mut()) {
             let mut samples = [None; LAGS];
             for (lag, slot) in samples.iter_mut().enumerate() {
@@ -284,11 +333,12 @@ impl JointStickGyro {
                     continue;
                 };
                 fed = true;
-                if (0..2).any(|axis| {
-                    (u_s[axis].is_finite() && u_s[axis].abs() > stick_deadband)
+                for axis in 0..2 {
+                    if (u_s[axis].is_finite() && u_s[axis].abs() > stick_deadband)
                         || (u_g[axis].is_finite() && u_g[axis].abs() > gyro_deadband)
-                }) {
-                    any_excited = true;
+                    {
+                        any_excited[axis] = true;
+                    }
                 }
                 *slot = Some((u_s, u_g));
             }
@@ -297,12 +347,19 @@ impl JointStickGyro {
                     continue;
                 };
                 for axis in 0..2 {
-                    axes[axis].update(u_s[axis], u_g[axis], m[axis], lambda, any_excited);
+                    axes[axis].update(
+                        u_s[axis],
+                        u_g[axis],
+                        m[axis],
+                        lambda,
+                        Excitation::for_axis(any_excited, axis),
+                    );
                 }
             }
         }
+        let excited = any_excited[0] || any_excited[1];
         if fed {
-            if any_excited || hit.is_some() {
+            if excited || hit.is_some() {
                 self.lambda = lambda;
             }
             match hit {
@@ -310,7 +367,7 @@ impl JointStickGyro {
                 Some(false) => self.misses = self.misses.saturating_add(1),
                 None => {}
             }
-            if any_excited {
+            if excited {
                 self.motion = lambda * self.motion + m[0].abs() + m[1].abs();
                 self.select();
             }

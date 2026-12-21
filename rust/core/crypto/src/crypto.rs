@@ -69,9 +69,10 @@ pub fn matches_hash(input: &[u8], stored: &str) -> bool {
     digest_matches(&hash(input), stored)
 }
 pub fn pin_key(salt: &[u8; 16], pin: &str) -> [u8; 16] {
-    let mut b = salt.to_vec();
-    b.extend_from_slice(pin.as_bytes());
-    hash(&b)[..16].try_into().unwrap()
+    let mut hasher = Sha256::new();
+    hasher.update(salt);
+    hasher.update(pin.as_bytes());
+    hasher.finalize()[..16].try_into().unwrap()
 }
 pub fn ecb(key: &[u8; 16], data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
     if data.is_empty() || !data.len().is_multiple_of(16) {
@@ -108,25 +109,6 @@ pub fn gcm_seal_aad(key: &[u8; 16], nonce: &[u8; 12], aad: &[u8], bytes: &mut [u
     .as_ref()
     .try_into()
     .unwrap()
-}
-pub fn gcm_open_aad(
-    key: &[u8; 16],
-    nonce: &[u8; 12],
-    aad: &[u8],
-    tag: &[u8; 16],
-    bytes: &mut [u8],
-) -> bool {
-    let key = ring::aead::LessSafeKey::new(
-        ring::aead::UnboundKey::new(&ring::aead::AES_128_GCM, key).unwrap(),
-    );
-    key.open_in_place_separate_tag(
-        ring::aead::Nonce::assume_unique_for_key(*nonce),
-        ring::aead::Aad::from(aad),
-        ring::aead::Tag::from(*tag),
-        bytes,
-        0..,
-    )
-    .is_ok()
 }
 /// Video packets share a key but always have independent 96-bit nonces.
 pub struct PacketSealer(ring::aead::LessSafeKey);

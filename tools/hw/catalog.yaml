@@ -452,7 +452,7 @@ cases:
   - id: encoder-focus-amf-quality
     device: desktop
     title: Encoder focus, amf_quality --focus static for 60 s
-    command: 'cargo +1.98.1-x86_64-pc-windows-gnu run --release -p butterpollo-probes --bin amf_quality -- --codec hevc --width 1920 --height 1080 --fps 120 --bitrate 20000 --frames 7200 --focus static --out {{out}}\amf_quality.json; exit $LASTEXITCODE'
+    command: 'cargo +1.98.1-x86_64-pc-windows-gnu run --release -p butterpollo-probes --features dev-probes --bin amf_quality -- --codec hevc --width 1920 --height 1080 --fps 120 --bitrate 20000 --frames 7200 --focus static --out {{out}}\amf_quality.json; exit $LASTEXITCODE'
     preconditions: [idle, gpu-lock]
     pass: exit 0, focus_maps > 0 and the first map under the cap in the amf_quality JSON line and the "encoder focus check:" log
     output: '{{out}}\amf_quality.json'

@@ -15,7 +15,7 @@ fn oversized_state_is_rejected_before_parsing() {
 #[test]
 fn realistic_profiles_keep_pairings_credentials_settings_and_unknown_fields() -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let identity = crypto::Identity::generate()?;
+    let identity = crate::test_identity();
     let credentials = state::Credentials::new("admin".into(), "existing-password")?;
     for family in [
         "Vibepollo 2.0",
@@ -116,7 +116,7 @@ fn an_apollo_sign_in_kept_in_the_paired_state_still_signs_in() -> Result<()> {
     // sunshine_state.json unless credentials_file names another file,
     // hashed as SHA-256(password + salt) in C++ util::hex order.
     let temp = tempfile::tempdir()?;
-    let identity = crypto::Identity::generate()?;
+    let identity = crate::test_identity();
     let old = temp.path().join("Apollo/config");
     std::fs::create_dir_all(old.join("credentials"))?;
     std::fs::write(old.join("sunshine.conf"), "sunshine_name = Gaming PC\n")?;

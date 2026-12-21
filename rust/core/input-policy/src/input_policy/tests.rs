@@ -1,4 +1,23 @@
 use super::*;
+
+#[test]
+fn sdl_gamepad_compatibility_follows_attached_xbox_pads_and_explicit_choices() {
+    let config = Config::default();
+    for (count, automatic) in [(0, false), (1, true), (4, true), (5, false), (16, false)] {
+        assert_eq!(sdl_gamepad_compatibility(&config, count), automatic);
+        for (mode, expected) in [("auto", automatic), ("on", true), ("off", false)] {
+            let mut config = Config::parse(&format!("sdl_gamepad_compatibility={mode}\n")).unwrap();
+            assert_eq!(
+                sdl_gamepad_compatibility(&config, count),
+                expected,
+                "{mode} {count}"
+            );
+            config.values.insert("controller".into(), "false".into());
+            assert!(!sdl_gamepad_compatibility(&config, count));
+        }
+    }
+}
+
 /// #74: the chosen ViGEmBus pad is the only one its driver is asked for,
 /// whatever the client is, and the retired names stay VHF pads.
 #[test]
@@ -231,6 +250,72 @@ fn on_screen_steam_controls_never_pick_a_dualsense_by_their_touchpad() {
             Some(named)
         );
     }
+}
+
+#[test]
+fn individual_joycon_identities_select_joycon_profiles_and_fall_back_to_switch_pro() {
+    use rubylight_protocol::controller_identity::{
+        NINTENDO, SWITCH_JOYCON_LEFT, SWITCH_JOYCON_PAIR, SWITCH_JOYCON_RIGHT, SWITCH2_JOYCON_LEFT,
+        SWITCH2_JOYCON_RIGHT,
+    };
+    let policy = Policy::resolve(&Config::default()).unwrap();
+    let base_vhf = (1 << (VHF_XBOX_SERIES - 1))
+        | (1 << (VHF_DS4 - 1))
+        | (1 << (VHF_DUALSENSE - 1))
+        | (1 << (VHF_SWITCH - 1));
+    let full_vhf =
+        base_vhf | (1 << (VHF_SWITCH_JOYCON_LEFT - 1)) | (1 << (VHF_SWITCH_JOYCON_RIGHT - 1));
+
+    // Individual Joy-Con (L) / (R) get dedicated VHF Joy-Con profiles when the driver offers them.
+    for pid in [SWITCH_JOYCON_LEFT, SWITCH2_JOYCON_LEFT] {
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), full_vhf, false),
+            Some(VHF_SWITCH_JOYCON_LEFT)
+        );
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), base_vhf, false),
+            Some(VHF_SWITCH),
+            "older drivers without Joy-Con profiles fall back to Switch Pro before DualSense"
+        );
+        assert_eq!(
+            pad_back_grips(0, Some((NINTENDO, pid))),
+            PADDLES[1] | PADDLES[3]
+        );
+    }
+    for pid in [SWITCH_JOYCON_RIGHT, SWITCH2_JOYCON_RIGHT] {
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), full_vhf, false),
+            Some(VHF_SWITCH_JOYCON_RIGHT)
+        );
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), base_vhf, false),
+            Some(VHF_SWITCH),
+            "older drivers without Joy-Con profiles fall back to Switch Pro before DualSense"
+        );
+        assert_eq!(
+            pad_back_grips(0, Some((NINTENDO, pid))),
+            PADDLES[0] | PADDLES[2]
+        );
+    }
+    // Combined Joy-Con pair (0x2008) and Switch Pro (0x2009) stay on Switch Pro.
+    for pid in [SWITCH_JOYCON_PAIR, 0x2009] {
+        assert_eq!(
+            policy.controller_profile_for(0, 3, 0x30, Some((NINTENDO, pid)), full_vhf, false),
+            Some(VHF_SWITCH)
+        );
+    }
+    // Explicit host gamepad setting overrides Automatic Joy-Con selection.
+    assert_eq!(
+        policy.controller_profile_for(
+            VHF_SWITCH,
+            3,
+            0x30,
+            Some((NINTENDO, SWITCH_JOYCON_RIGHT)),
+            full_vhf,
+            false
+        ),
+        Some(VHF_SWITCH)
+    );
 }
 /// Under Automatic, on-screen Steam Controller controls get a Steam Controller when the
 /// stream's app starts through Steam, Steam was running as the controller connected and the
@@ -604,13 +689,11 @@ fn the_steam_deck_controller_setting_falls_back_to_auto() {
     assert_eq!(policy.steam_deck, DeckPad::Auto);
 }
 #[test]
-fn the_dualsense_gain_stays_at_the_games_own_strength() {
-    assert_eq!(
-        Policy::resolve(&Config::default())
-            .unwrap()
-            .dualsense_haptics_gain,
-        100
-    );
+fn retired_dualsense_gain_does_not_change_pad_hardware() {
+    let saved = Config::parse("dualsense_haptics_gain = 2.5\n").unwrap();
+    assert!(!saved.values.contains_key("dualsense_haptics_gain"));
+    let default = Policy::resolve(&Config::default()).unwrap();
+    assert!(default.same_pad_hardware(&Policy::resolve(&saved).unwrap()));
 }
 #[test]
 fn key_repeat_delay_follows_vibepollo() {
@@ -774,5 +857,172 @@ fn back_button_timeout_is_off_by_default_and_clamps_to_sixty_seconds() {
     assert_eq!(
         resolved("back_button_timeout = 999999\n"),
         Some(Duration::from_millis(60000))
+    );
+}
+
+#[test]
+fn guide_button_chord_parses_single_buttons_aliases_and_chords_and_rejects_invalid() {
+    assert_eq!(GuideButtonChord::default().buttons(), BACK_BUTTON_MASK);
+    assert_eq!(GuideButtonChord::default().to_string(), "back");
+    assert_eq!(
+        GuideButtonChord::parse("").unwrap(),
+        GuideButtonChord::default()
+    );
+    assert_eq!(
+        GuideButtonChord::parse("   ").unwrap(),
+        GuideButtonChord::default()
+    );
+    assert_eq!(
+        GuideButtonChord::parse("Select").unwrap(),
+        GuideButtonChord::default()
+    );
+
+    let quad = GuideButtonChord::parse(" LB + rb + Start + select ").unwrap();
+    assert_eq!(quad.buttons(), 0x0100 | 0x0200 | 0x0010 | 0x0020);
+    assert_eq!(quad.to_string(), "lb+rb+start+back");
+    assert_eq!(GuideButtonChord::parse("l1+r1+menu+view").unwrap(), quad);
+    assert_eq!(
+        GuideButtonChord::parse("r4+l4").unwrap().buttons(),
+        PADDLES[0] | PADDLES[1]
+    );
+    assert_eq!(
+        GuideButtonChord::parse("dpad_up+a+touchpad+misc")
+            .unwrap()
+            .buttons(),
+        0x0001 | 0x1000 | 0x10_0000 | 0x20_0000
+    );
+
+    // Invalid inputs fail with clear messages.
+    for bad in [
+        "guide", "lb+guide", "home", "steam", "lb+", "+rb", "lb++rb", "lt+rt", "bogus",
+    ] {
+        assert!(GuideButtonChord::parse(bad).is_err(), "{bad}");
+    }
+
+    // Invalid config value falls back to default Back/Select.
+    let cfg = Config::parse("guide_button_chord = bogus\n").unwrap();
+    assert_eq!(guide_button_chord(&cfg), GuideButtonChord::default());
+
+    // A paddle bound to guide_button_chord with back_button_timeout enabled suppresses the
+    // unmapped-back-grip hint, while keeping the hint when timeout is off.
+    let active = Policy::resolve(
+        &Config::parse("back_button_timeout = 500\nguide_button_chord = r4\n").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(active.unmapped_back_grips() & PADDLES[0], 0);
+    assert_ne!(active.unmapped_back_grips() & PADDLES[1], 0);
+    let inactive = Policy::resolve(
+        &Config::parse("back_button_timeout = -1\nguide_button_chord = r4\n").unwrap(),
+    )
+    .unwrap();
+    assert_ne!(inactive.unmapped_back_grips() & PADDLES[0], 0);
+}
+
+#[test]
+fn multi_button_guide_chord_fires_on_hold_and_suppresses_staggered_release() {
+    let chord = GuideButtonChord::parse("lb+rb+start+select")
+        .unwrap()
+        .buttons();
+    let mut state = BackButton::default();
+    let delay = Some(Duration::from_millis(500));
+    let at = Duration::from_millis;
+
+    // Staggered press of LB -> LB+RB -> LB+RB+Start passes through until the full chord is held.
+    assert_eq!(state.update_with_chord(0x0100, at(0), delay, chord), 0x0100);
+    assert_eq!(
+        state.update_with_chord(0x0300, at(10), delay, chord),
+        0x0300
+    );
+    assert_eq!(
+        state.update_with_chord(0x0310, at(20), delay, chord),
+        0x0310
+    );
+
+    // Full chord + unrelated button A arms at t=30.
+    assert_eq!(
+        state.update_with_chord(chord | 0x1000, at(30), delay, chord),
+        chord | 0x1000
+    );
+    assert_eq!(state.poll_with_chord(at(529), delay, chord), None);
+
+    // At t=530, Guide pulses on and all four chord buttons are suppressed while A stays held.
+    assert_eq!(
+        state.poll_with_chord(at(530), delay, chord),
+        Some(0x1000 | 0x0400)
+    );
+
+    // Staggered finger release (LB lifted first, then RB+Start still down) must NOT leak RB/Start/Select.
+    assert_eq!(
+        state.update_with_chord(0x0230 | 0x1000, at(560), delay, chord),
+        0x1000 | 0x0400
+    );
+    assert_eq!(state.poll_with_chord(at(630), delay, chord), Some(0x1000));
+    assert_eq!(
+        state.update_with_chord(0x0010, at(650), delay, chord),
+        0x0000,
+        "remaining Start stays suppressed until every button in the chord is released"
+    );
+
+    // Once all four chord buttons are released, pressing Start alone works normally again and the
+    // chord re-arms cleanly.
+    assert_eq!(state.update_with_chord(0, at(680), delay, chord), 0);
+    assert_eq!(
+        state.update_with_chord(0x0010, at(700), delay, chord),
+        0x0010
+    );
+
+    // 0 ms timeout fires immediately when the full chord is pressed.
+    assert_eq!(
+        state.update_with_chord(chord, at(800), Some(Duration::ZERO), chord),
+        0x0400
+    );
+    assert_eq!(
+        state.poll_with_chord(at(900), Some(Duration::ZERO), chord),
+        Some(0)
+    );
+
+    // Changing trigger_mask live while suppressed clears suppression so buttons never stick.
+    assert_eq!(
+        state.update_with_chord(0x0010, at(950), delay, 0x0040),
+        0x0010
+    );
+
+    // Enabling back_button_timeout live while the chord is already held arms immediately on poll:
+    // both 0 ms (immediate) and positive hold durations fire without waiting for a new report.
+    let mut live_zero = BackButton::default();
+    assert_eq!(
+        live_zero.update_with_chord(chord, at(0), None, chord),
+        chord
+    );
+    assert_eq!(
+        live_zero.poll_with_chord(at(50), Some(Duration::ZERO), chord),
+        Some(0x0400)
+    );
+    assert_eq!(
+        live_zero.poll_with_chord(at(150), Some(Duration::ZERO), chord),
+        Some(0)
+    );
+
+    let mut live_delayed = BackButton::default();
+    assert_eq!(
+        live_delayed.update_with_chord(chord, at(0), None, chord),
+        chord
+    );
+    assert_eq!(
+        live_delayed.poll_with_chord(at(100), Some(Duration::from_millis(500)), chord),
+        None
+    );
+    assert_eq!(
+        live_delayed.poll_with_chord(at(599), Some(Duration::from_millis(500)), chord),
+        None
+    );
+    assert_eq!(
+        live_delayed.poll_with_chord(at(600), Some(Duration::from_millis(500)), chord),
+        Some(0x0400)
+    );
+    // Disabling live restores held physical buttons once the 100 ms Guide pulse completes.
+    assert_eq!(
+        live_delayed.poll_with_chord(at(700), None, chord),
+        Some(chord)
     );
 }

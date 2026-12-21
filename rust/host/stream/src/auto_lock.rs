@@ -17,14 +17,15 @@ use std::{
 const LOCK: &str = "rundll32.exe user32.dll,LockWorkStation";
 
 /// Whether any device streams, is launching, is ending its stream, plays in a
-/// browser or holds a controller session: the PC is in use from afar.
+/// browser, holds a controller session, or uses an active Work session: the PC is
+/// in use from afar.
 pub(crate) fn devices_connected(h: &Host) -> bool {
     let sessions = h.sessions.lock().unwrap();
     let streams = !sessions.active.is_empty()
         || !sessions.pending.is_empty()
         || !sessions.teardown.is_empty();
     drop(sessions);
-    streams || !h.webrtc_links.is_empty() || h.controller_sessions.in_use()
+    streams || !h.webrtc_links.is_empty() || h.controller_sessions.in_use() || h.workstation_busy()
 }
 
 /// The maintenance loop's watch, looked at on every pass.

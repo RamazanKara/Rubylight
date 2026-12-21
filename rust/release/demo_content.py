@@ -257,6 +257,7 @@ class _PowerThrottling(ctypes.Structure):
 
 
 _kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+_kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
 
 
 def keep_timer_resolution(pid):

@@ -397,6 +397,7 @@ fn a_kept_entry_gives_its_originals_until_released() -> Result<()> {
         Pending {
             hdr: Some(false),
             mode: Some(((3840, 2160, 60000), (1920, 1080, 120000))),
+            mode_requested: false,
             profile: Some(None),
             rotation: Some(1),
             scale: Some(100),

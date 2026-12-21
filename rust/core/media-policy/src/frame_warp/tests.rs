@@ -387,6 +387,9 @@ fn learns_from_thumbnails_and_flags_the_camera_moving() {
     let mut measurer = Measurer::default();
     host.take_model();
     let h = thumbnail_height((1920, 1080));
+    let max_offset = ((16 * 375 - 16 * 5) as f32 * 0.125) as usize;
+    let strip_w = 256 + max_offset;
+    let strip = scene(strip_w, h, 0.0, 0.0, 0);
     // The camera pans 2 thumbnail pixels per 8 ms frame, for 40 ms of mouse input each.
     let mut t = 0u64;
     let mut offset = 0.0;
@@ -396,7 +399,24 @@ fn learns_from_thumbnails_and_flags_the_camera_moving() {
         sum += 16;
         let shown = (sum as f32 - 16.0 * 5.0).max(0.0);
         offset = shown * 0.125;
-        learn(&mut host, &mut measurer, scene(256, h, offset, 0.0, t), t);
+        let off = offset as usize;
+        debug_assert_eq!(off as f32, offset);
+        let mut luma = Vec::with_capacity(256 * h);
+        for y in 0..h {
+            let row = y * strip_w + off;
+            luma.extend_from_slice(&strip.luma[row..row + 256]);
+        }
+        learn(
+            &mut host,
+            &mut measurer,
+            Thumbnail {
+                width: 256,
+                height: h,
+                luma,
+                at_us: t,
+            },
+            t,
+        );
         t += 8_000;
     }
     assert!(offset > 100.0);

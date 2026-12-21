@@ -91,18 +91,46 @@ const HELPERS: &[&str] = &[
 
 /// The anti-cheat `name` belongs to, if any.
 pub fn anti_cheat(name: &str) -> Option<&'static str> {
-    crate::neural::anti_cheat(name).or_else(|| {
-        let lower = name.to_ascii_lowercase();
-        let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
-        match stem {
-            "vgtray" | "vgc" => Some("Riot Vanguard"),
-            "bedaisy" | "bedaisy.sys" => Some("BattlEye"),
-            _ if stem.starts_with("gamemon") => Some("nProtect GameGuard"),
-            "atvi-brynhildr" => Some("Ricochet"),
-            "hoyokprotect" => Some("HoYoKProtect"),
-            _ if stem.starts_with("eaanticheat") => Some("EA Javelin"),
-            _ => None,
+    let lower = name.to_ascii_lowercase();
+    let starts = |prefix: &str| lower.starts_with(prefix);
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    Some(match lower.as_str() {
+        _ if starts("easyanticheat")
+            || starts("eac_launcher")
+            || lower == "start_protected_game.exe" =>
+        {
+            "Easy Anti-Cheat"
         }
+        "battleye" => "BattlEye",
+        _ if starts("beservice")
+            || starts("beclient")
+            || lower.ends_with("_be.exe")
+            || matches!(stem, "bedaisy" | "bedaisy.sys") =>
+        {
+            "BattlEye"
+        }
+        "vgc.exe" | "vgk.sys" | "riot vanguard" => "Riot Vanguard",
+        _ if matches!(stem, "vgtray" | "vgc") => "Riot Vanguard",
+        _ if lower.contains("randgrid") || stem == "atvi-brynhildr" => "Ricochet",
+        _ if starts("mhyprot") => "mhyprot",
+        "gameguard" | "nprotect" | "gameguard.des" => "nProtect GameGuard",
+        _ if (starts("npgg") && lower.ends_with(".des")) || stem.starts_with("gamemon") => {
+            "nProtect GameGuard"
+        }
+        "x3.xem" => "XIGNCODE3",
+        _ if starts("xigncode") || starts("xhunter") => "XIGNCODE3",
+        "pbsvc.exe" | "punkbuster" => "PunkBuster",
+        _ if starts("pnkbstr") => "PunkBuster",
+        _ if starts("equ8") => "EQU8",
+        _ if starts("faceit") => "FACEIT",
+        "anticheatexpert" => "Anti-Cheat Expert",
+        _ if starts("sguard") || starts("ace-base") => "Anti-Cheat Expert",
+        _ if starts("eaanticheat") || stem.starts_with("eaanticheat") => "EA Javelin",
+        _ if lower.contains("denuvo") && lower.contains("anti") => "Denuvo Anti-Cheat",
+        _ if starts("neacsafe") || starts("neaccontroller") => "NetEase Anti-Cheat",
+        "hshield" | "ehsvc.dll" => "AhnLab HackShield",
+        _ if stem == "hoyokprotect" => "HoYoKProtect",
+        _ => return None,
     })
 }
 
@@ -112,7 +140,26 @@ fn listed(list: &[&str], name: &str) -> bool {
 
 /// A launcher or store client, never a game.
 fn launcher(name: &str) -> bool {
-    crate::neural::classify_non_game_exe(name) == Some("a launcher")
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    [
+        "steam",
+        "upc",
+        "ubisoftconnect",
+        "battle.net",
+        "eadesktop",
+        "origin",
+        "galaxyclient",
+        "amazon games",
+        "amazon games ui",
+        "itch",
+        "heroic",
+        "xboxpcapp",
+        "gamelaunchhelper",
+    ]
+    .contains(&stem)
+        || stem.contains("launcher")
+        || stem.starts_with("playnite.")
 }
 
 /// The processes to suspend for the game whose verified processes are `owned`

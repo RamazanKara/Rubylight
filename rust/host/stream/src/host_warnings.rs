@@ -204,7 +204,7 @@ fn show_automatic_gpu(
         Some(gpu) => warnings.set(
             AUTOMATIC_GPU,
             format!(
-                "Graphics card is on Automatic, so Rubylight streams from {gpu} rather than the GPU Windows lists first, unless the streamed display is connected to another AMD or NVIDIA GPU. To stream on another GPU, choose it under Graphics card in Settings."
+                "Graphics card is on Automatic, so Rubylight streams from {gpu} rather than the GPU Windows lists first, unless the streamed display is connected to another AMD, NVIDIA or Intel GPU. To stream on another GPU, choose it under Graphics card in Settings."
             ),
         ),
         None => warnings.clear(AUTOMATIC_GPU),

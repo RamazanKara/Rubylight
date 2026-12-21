@@ -368,7 +368,7 @@ fn measure_matches_zero_and_fractional_shift_with_stack_cells() {
     let base = textured(0.0, 0.0, 0);
     let moved = textured(2.25, -1.5, 16_667);
     let mut scratch = Scratch::default();
-    let motion = measure(&base, &moved, |_, _| true, &mut scratch)
+    let motion = measure(&base, &moved, None, &mut scratch)
         .expect("textured pan should produce valid motion");
     assert!((motion.dx - 2.25).abs() < 0.75, "dx={}", motion.dx);
     assert!((motion.dy - (-1.5)).abs() < 0.75, "dy={}", motion.dy);

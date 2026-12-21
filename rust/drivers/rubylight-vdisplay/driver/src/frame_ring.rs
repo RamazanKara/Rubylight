@@ -355,6 +355,9 @@ impl OpenRing12 {
         }
         // SAFETY: plain read of the host-released fence opened on this device.
         let released = unsafe { self.fences.released.GetCompletedValue() };
+        if released == u64::MAX {
+            return Self::device_failed(device, d3d12, &header);
+        }
         let Some(claim) = picker.claim_fenced(&header, released) else {
             if count_drop {
                 header.count_dropped();
@@ -468,6 +471,7 @@ impl OpenRing11 {
             let keyed = desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX.0 as u32 != 0;
             if (desc.Width, desc.Height, desc.Format.0 as u32)
                 != (handles.width, handles.height, handles.format)
+                || desc.MipLevels != 1
                 || desc.ArraySize != 1
                 || desc.SampleDesc.Count != 1
                 || keyed == fenced
@@ -682,6 +686,9 @@ impl OpenRing11 {
         }
         // SAFETY: plain read of the fence opened on this device.
         let released = unsafe { fences.released.GetCompletedValue() };
+        if released == u64::MAX {
+            return Self::device_failed(device, d3d11, &header);
+        }
         let Some(claim) = picker.claim_fenced(&header, released) else {
             if count_drop {
                 header.count_dropped();

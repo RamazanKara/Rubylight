@@ -447,4 +447,68 @@ mod mid_side_tests {
             assert!(max_err < 1e-5, "{channels}ch {mask:#x}: max_err={max_err}");
         }
     }
+
+    #[test]
+    fn simd_fir_kernels_match_scalar_reference_across_frame_lengths() {
+        let layout = Layout::new(8, super::SEVEN_ONE).unwrap();
+        let level = layout.level();
+        let pair_hrir = hrir::pair(30);
+        let center_hrir = hrir::pair(0);
+        let mut taps_l = [0f32; TAPS];
+        let mut taps_r = [0f32; TAPS];
+        let mut taps_mid = [0f32; TAPS];
+        let mut taps_side = [0f32; TAPS];
+        let mut taps_c = [0f32; TAPS];
+        for k in 0..TAPS {
+            let near = flush_tap(pair_hrir[0][TAPS - 1 - k] * level);
+            let far = flush_tap(pair_hrir[1][TAPS - 1 - k] * level);
+            taps_l[k] = near;
+            taps_r[k] = far;
+            taps_mid[k] = flush_tap(0.5 * (near + far));
+            taps_side[k] = flush_tap(0.5 * (near - far));
+            taps_c[k] = flush_tap(center_hrir[0][TAPS - 1 - k] * level);
+        }
+        let raw = super::noise(600, 0xfeed_face);
+        for frames in [1usize, 7, 8, 15, 16, 23, 31, 32, 33, 100, 240, 255] {
+            let line_a: Vec<f32> = (0..frames + TAPS).map(|i| raw[i * 8]).collect();
+            let line_b: Vec<f32> = (0..frames + TAPS).map(|i| raw[i * 8 + 1]).collect();
+
+            let (mut sl, mut sr) = (vec![0.1f32; frames], vec![-0.2f32; frames]);
+            let (mut vl, mut vr) = (sl.clone(), sr.clone());
+            convolve_mid_side_scalar(
+                &line_a, &line_b, &taps_mid, &taps_side, frames, &mut sl, &mut sr,
+            );
+            convolve_mid_side(
+                &line_a, &line_b, &taps_mid, &taps_side, frames, &mut vl, &mut vr,
+            );
+            for i in 0..frames {
+                assert!(
+                    (sl[i] - vl[i]).abs() < 1e-6,
+                    "mid_side L frames={frames} i={i}"
+                );
+                assert!(
+                    (sr[i] - vr[i]).abs() < 1e-6,
+                    "mid_side R frames={frames} i={i}"
+                );
+            }
+
+            let (mut sl, mut sr) = (vec![0.1f32; frames], vec![-0.2f32; frames]);
+            let (mut vl, mut vr) = (sl.clone(), sr.clone());
+            convolve_dual_scalar(&line_a, &taps_l, &taps_r, frames, &mut sl, &mut sr);
+            convolve_dual(&line_a, &taps_l, &taps_r, frames, &mut vl, &mut vr);
+            for i in 0..frames {
+                assert!((sl[i] - vl[i]).abs() < 1e-6, "dual L frames={frames} i={i}");
+                assert!((sr[i] - vr[i]).abs() < 1e-6, "dual R frames={frames} i={i}");
+            }
+
+            let (mut sl, mut sr) = (vec![0.1f32; frames], vec![-0.2f32; frames]);
+            let (mut vl, mut vr) = (sl.clone(), sr.clone());
+            convolve_mono_scalar(&line_a, &taps_c, frames, &mut sl, &mut sr);
+            convolve_mono(&line_a, &taps_c, frames, &mut vl, &mut vr);
+            for i in 0..frames {
+                assert!((sl[i] - vl[i]).abs() < 1e-6, "mono L frames={frames} i={i}");
+                assert!((sr[i] - vr[i]).abs() < 1e-6, "mono R frames={frames} i={i}");
+            }
+        }
+    }
 }

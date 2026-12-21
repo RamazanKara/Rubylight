@@ -163,20 +163,33 @@ pub fn hotkey(settings: &str) -> Option<(Vec<u16>, u16)> {
 /// The game's program names: the programs in `folder` (up to 256), or the
 /// programs that are running.
 fn filter(folder: Option<&Path>, running: &[String]) -> String {
+    const MAX_FILTER_ENTRIES: usize = 50_000;
     let mut names: BTreeSet<String> = running.iter().map(|n| n.to_ascii_lowercase()).collect();
     if let Some(folder) = folder {
         let mut pending = vec![(folder.to_owned(), 0)];
+        let mut visited = 0usize;
         'walk: while let Some((dir, depth)) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
             for entry in entries.flatten() {
+                visited += 1;
+                if visited > MAX_FILTER_ENTRIES {
+                    break 'walk;
+                }
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_symlink() {
+                    continue;
+                }
                 let path = entry.path();
-                if path.is_dir() && depth < 6 {
+                if kind.is_dir() && depth < 6 {
                     pending.push((path, depth + 1));
-                } else if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                } else if kind.is_file()
+                    && path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
                     && let Some(name) = path.file_name()
                 {
                     names.insert(name.to_string_lossy().to_ascii_lowercase());
@@ -736,14 +749,61 @@ fn refuse_reparse_points(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Runs a Lossless Scaling file operation as the signed-in Windows user so
+/// user-controlled AppData folders are never read, replaced, or deleted with
+/// SYSTEM privileges; unit tests run against temp directories as themselves.
+fn as_user<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    if cfg!(test) {
+        return work();
+    }
+    butterpollo_win_io::user_folder::as_user(work).map_err(|error| anyhow::anyhow!("{error}"))?
+}
+
+/// Pins the parent folder of `path` open without sharing deletion so it cannot
+/// be renamed or swapped to a junction between `refuse_reparse_points` and the
+/// file operation.
+fn hold_parent(path: &Path) -> Result<Option<butterpollo_win_io::process::Hold>> {
+    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Ok(None);
+    };
+    match butterpollo_win_io::process::Hold::new([parent]) {
+        Ok(hold) => Ok(Some(hold)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("opening {}", parent.display())),
+    }
+}
+
 fn read_bounded(path: &Path, max_bytes: usize) -> Result<Option<Vec<u8>>> {
     use std::io::Read;
 
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    let file = {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        match options.open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        }
     };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let meta = file
+            .metadata()
+            .with_context(|| format!("checking {}", path.display()))?;
+        anyhow::ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "refusing reparse point in {}",
+            path.display()
+        );
+    }
     let mut bytes = Vec::new();
     file.take(max_bytes as u64 + 1)
         .read_to_end(&mut bytes)
@@ -758,16 +818,24 @@ fn read_bounded(path: &Path, max_bytes: usize) -> Result<Option<Vec<u8>>> {
 }
 
 fn read_settings(path: &Path) -> Result<String> {
-    refuse_reparse_points(path)?;
-    let bytes = read_bounded(path, MAX_SETTINGS_BYTES)?
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "settings file missing"))
-        .with_context(|| format!("reading {}", path.display()))?;
-    String::from_utf8(bytes).with_context(|| format!("reading {}", path.display()))
+    as_user(|| {
+        let _hold = hold_parent(path)?;
+        refuse_reparse_points(path)?;
+        let bytes = read_bounded(path, MAX_SETTINGS_BYTES)?
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "settings file missing")
+            })
+            .with_context(|| format!("reading {}", path.display()))?;
+        String::from_utf8(bytes).with_context(|| format!("reading {}", path.display()))
+    })
 }
 
 fn write_settings(path: &Path, contents: &[u8]) -> Result<()> {
-    refuse_reparse_points(path)?;
-    butterpollo_session::state::atomic_write(path, contents)
+    as_user(|| {
+        let _hold = hold_parent(path)?;
+        refuse_reparse_points(path)?;
+        butterpollo_session::state::atomic_write(path, contents)
+    })
 }
 
 fn journal_path(settings: &Path) -> PathBuf {
@@ -784,21 +852,36 @@ fn is_lossless_program(path: &Path) -> bool {
         })
 }
 
+fn read_journal(settings: &Path) -> Result<Option<Vec<u8>>> {
+    let journal = journal_path(settings);
+    as_user(|| {
+        let _hold = hold_parent(&journal)?;
+        refuse_reparse_points(&journal)?;
+        read_bounded(&journal, MAX_JOURNAL_BYTES)
+    })
+}
+
 fn write_journal(settings: &Path, entry: &SettingsJournal) -> Result<()> {
     let journal = journal_path(settings);
-    refuse_reparse_points(&journal)?;
     let bytes = serde_json::to_vec(entry)?;
-    butterpollo_session::state::atomic_write(&journal, &bytes)
+    as_user(|| {
+        let _hold = hold_parent(&journal)?;
+        refuse_reparse_points(&journal)?;
+        butterpollo_session::state::atomic_write(&journal, &bytes)
+    })
 }
 
 fn remove_journal(settings: &Path) -> Result<()> {
     let journal = journal_path(settings);
-    refuse_reparse_points(&journal)?;
-    match std::fs::remove_file(&journal) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| format!("removing {}", journal.display())),
-    }
+    as_user(|| {
+        let _hold = hold_parent(&journal)?;
+        refuse_reparse_points(&journal)?;
+        match std::fs::remove_file(&journal) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error).with_context(|| format!("removing {}", journal.display())),
+        }
+    })
 }
 
 fn restore_settings_file(settings: &Path) -> Result<()> {
@@ -852,9 +935,7 @@ fn recover_from_journal_with_lock(
     if *active > 0 {
         return Ok(());
     }
-    let journal = journal_path(settings);
-    refuse_reparse_points(&journal)?;
-    let Some(bytes) = read_bounded(&journal, MAX_JOURNAL_BYTES)? else {
+    let Some(bytes) = read_journal(settings)? else {
         return Ok(());
     };
     if let Ok(entry) = serde_json::from_slice::<SettingsJournal>(&bytes)
@@ -867,16 +948,38 @@ fn recover_from_journal_with_lock(
     remove_journal(settings)
 }
 
-/// Removes an orphaned `Settings.xml` profile recorded by a crashed Lossless Scaling session.
-pub fn recover_on_startup() {
+fn recover_on_startup_once() -> bool {
     let Some(settings) = butterpollo_win_io::lossless::settings_path() else {
-        return;
+        return false;
     };
     if let Err(error) = recover_from_journal(&settings) {
         tracing::warn!(
             error = %format!("{error:#}"),
             "could not recover orphaned Lossless Scaling profile on startup"
         );
+    }
+    true
+}
+
+/// Removes an orphaned `Settings.xml` profile recorded by a crashed Lossless Scaling session.
+pub fn recover_on_startup() {
+    let _ = recover_on_startup_once();
+}
+
+/// Runs startup orphaned-profile recovery, waiting for an interactive user
+/// sign-in when the host boots as SYSTEM at the login screen.
+pub async fn recover_on_startup_task(h: crate::state::Shared) {
+    loop {
+        if h.stop.load(Ordering::Acquire) {
+            return;
+        }
+        let done = tokio::task::spawn_blocking(recover_on_startup_once)
+            .await
+            .unwrap_or(true);
+        if done || !butterpollo_win_io::process::is_system() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }
 
@@ -940,18 +1043,14 @@ fn apply_settings_and_journal_with_lock(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .is_some();
-    if let Err(error) = write_journal(
+    write_journal(
         settings,
         &SettingsJournal {
             program: program.to_owned(),
             session,
         },
-    ) {
-        tracing::warn!(
-            error = %format!("{error:#}"),
-            "could not persist Lossless Scaling crash journal"
-        );
-    }
+    )
+    .context("could not persist Lossless Scaling crash journal")?;
     if let Err(error) = write_fn(settings, updated.as_bytes()) {
         if !had_applied {
             let _ = remove_journal(settings);

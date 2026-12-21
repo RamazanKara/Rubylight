@@ -12,11 +12,12 @@ pub use registry::{
     Value, delete_key, delete_value, registry_dword, registry_string, registry_string_view,
     subkeys, values, write_key,
 };
+pub(crate) use security::other_writer;
 #[cfg(test)]
-pub(crate) use security::INHERIT_OPERATIONS;
+pub(crate) use security::{INHERIT_OPERATIONS, trusted_folder};
 pub use security::{
-    Untrusted, create_restricted, inherit_contents, no_reparse_points, restrict, restrict_except,
-    trusted_ancestors, trusted_folder, trusted_parents, trusted_tree,
+    Untrusted, create_restricted, inherit_contents, no_reparse_ancestors, no_reparse_points,
+    restrict, restrict_except, trusted_ancestors, trusted_parents, trusted_tree,
 };
 pub use services::{
     delete_service, install_service, service_program, service_running, set_service_display_name,
@@ -52,9 +53,63 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<(i32, Stri
     command.args(args);
     finish(command, program, timeout)
 }
+/// Run `program` directly via `CreateProcessW` (no `cmd.exe` shell parsing)
+/// with `raw_args` appended verbatim to the command line. Used for legacy
+/// uninstallers (including NSIS `_?=<folder>` with spaces or `&` in paths).
+pub fn run_raw(program: &str, raw_args: &str, timeout: Duration) -> Result<(i32, String)> {
+    line(format!("> {program} {raw_args}"));
+    let mut command = Command::new(program);
+    if !raw_args.is_empty() {
+        command.raw_arg(raw_args);
+    }
+    finish(command, program, timeout)
+}
+/// Split a registry uninstall command line into `(executable, raw_arguments)`
+/// without invoking `cmd.exe`. Relative `msiexec.exe` names are pinned to
+/// `System32` so a planted `msiexec.exe` in Downloads is never executed.
+pub fn split_command_line(command: &str) -> Option<(String, &str)> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (program, rest) = if let Some(after_quote) = trimmed.strip_prefix('"') {
+        let close = after_quote.find('"')?;
+        let prog = after_quote[..close].trim();
+        let rest = after_quote[close + 1..].trim_start();
+        (prog, rest)
+    } else {
+        let lower = trimmed.to_ascii_lowercase();
+        let exe_end = lower.match_indices(".exe").find_map(|(pos, _)| {
+            let end = pos + 4;
+            let boundary = trimmed[end..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace);
+            boundary.then_some(end)
+        });
+        if let Some(end) = exe_end {
+            (trimmed[..end].trim(), trimmed[end..].trim_start())
+        } else if let Some(space) = trimmed.find(char::is_whitespace) {
+            (&trimmed[..space], trimmed[space..].trim_start())
+        } else {
+            (trimmed, "")
+        }
+    };
+    if program.is_empty() {
+        return None;
+    }
+    let resolved =
+        if program.eq_ignore_ascii_case("msiexec.exe") || program.eq_ignore_ascii_case("msiexec") {
+            system32("msiexec.exe")
+        } else {
+            program.to_owned()
+        };
+    Some((resolved, rest))
+}
 /// Run `cmd.exe /D /S /C "<line>"` with `line` passed through untouched, so
 /// the quoted paths inside it reach cmd as written. `run` escapes embedded
 /// quotes as `\"`, which cmd does not understand.
+#[cfg(test)]
 pub fn run_cmd(line_text: &str, timeout: Duration) -> Result<(i32, String)> {
     let program = system32("cmd.exe");
     line(format!("> {program} /D /S /C \"{line_text}\""));
@@ -301,7 +356,7 @@ pub fn run_as_system(
 /// Non-recursive trust check for an existing directory: must be a real
 /// directory (no reparse point), owned by SYSTEM/Administrators/TrustedInstaller,
 /// and writable by no other account.
-fn trusted_dir_only(folder: &Path) -> Result<()> {
+pub(crate) fn trusted_dir_only(folder: &Path) -> Result<()> {
     use std::os::windows::fs::MetadataExt;
     let metadata = std::fs::symlink_metadata(folder)?;
     if metadata.file_attributes() & 0x400 != 0 {
@@ -383,6 +438,7 @@ fn run_as_system_in(
     let script = run_dir.join("run.cmd");
     let definition = run_dir.join("task.xml");
     let result = (|| -> Result<(i32, String)> {
+        validate_task_inputs(program, args, &log)?;
         write_new_file(&script, task_script(program, args, &log).as_bytes())?;
         write_new_file(&definition, &task_definition(&script))?;
         line(format!("as SYSTEM> {program} {args:?}"));
@@ -446,7 +502,21 @@ fn run_as_system_in(
 
 /// Whether the task run in `dir` has finished, per its log's completion marker.
 fn task_log_completed(dir: &Path) -> bool {
-    std::fs::read(dir.join("run.log"))
+    use std::os::windows::fs::MetadataExt;
+    let Ok(dir_meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if dir_meta.file_attributes() & 0x400 != 0 || !dir_meta.is_dir() {
+        return false;
+    }
+    let log_path = dir.join("run.log");
+    let Ok(log_meta) = std::fs::symlink_metadata(&log_path) else {
+        return false;
+    };
+    if log_meta.file_attributes() & 0x400 != 0 || !log_meta.is_file() {
+        return false;
+    }
+    std::fs::read(&log_path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .is_ok_and(|text| parse_completed_task_log(&text).is_some())
 }
@@ -489,6 +559,18 @@ fn task_definition(script: &Path) -> Vec<u8> {
         .chain(text.encode_utf16())
         .flat_map(u16::to_le_bytes)
         .collect()
+}
+fn validate_task_inputs(program: &str, args: &[&str], log: &Path) -> Result<()> {
+    let log_str = log.to_string_lossy();
+    for value in std::iter::once(program)
+        .chain(args.iter().copied())
+        .chain(std::iter::once(log_str.as_ref()))
+    {
+        if value.contains(['\r', '\n', '\0', '"']) {
+            bail!("unsafe character in SYSTEM task command: {value:?}");
+        }
+    }
+    Ok(())
 }
 fn task_script(program: &str, args: &[&str], log: &Path) -> String {
     let quote = |value: &str| format!("\"{}\"", value.replace('%', "%%"));
@@ -573,8 +655,9 @@ pub fn relaunch_elevated() -> Result<i32> {
             );
         }
         let mut code = 0u32;
-        GetExitCodeProcess(process, &mut code)?;
+        let exit = GetExitCodeProcess(process, &mut code);
         let _ = CloseHandle(process);
+        exit?;
         Ok(code as i32)
     }
 }
@@ -585,24 +668,68 @@ pub fn relaunch_elevated() -> Result<i32> {
 pub fn setup_lock_contended(error: &std::io::Error) -> bool {
     matches!(error.raw_os_error(), Some(32 | 33))
 }
+/// Held for a whole setup run (install, update, move, uninstall, repairs).
+/// Backed by a named kernel mutex in `Global\` restricted to SYSTEM and
+/// Administrators so unprivileged users (who lack `SeCreateGlobalPrivilege`)
+/// cannot squat, symlink, or DoS the setup lock in `%ProgramData%`.
+pub struct SetupLock(windows::Win32::Foundation::HANDLE);
+
+impl Drop for SetupLock {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` is owned by this guard and was acquired in `try_setup_lock`.
+        unsafe {
+            let _ = ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 /// Take the one setup at a time for a whole run (install, update, move,
-/// uninstall, repairs): a share-mode-0 file in `%ProgramData%` itself,
-/// released by the OS when its holder exits, as the driver and update
-/// locks are. There, not in the settings folder: `prepare_profile` may
-/// move that folder aside as untrusted, and the lock must not move with
-/// it. Held by `main` from dispatch to exit, so two setups never stage,
-/// switch or remove under each other; the service's unattended driver
-/// repair instead skips quietly when this is taken.
-pub fn try_setup_lock() -> std::io::Result<std::fs::File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    let folder = program_data();
-    std::fs::create_dir_all(&folder)?;
-    std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .share_mode(0)
-        .open(folder.join("RubylightSetup.lock"))
+/// uninstall, repairs). Held by `main` from dispatch to exit, so two setups
+/// never stage, switch or remove under each other; the service's unattended
+/// driver repair instead skips quietly when this is taken.
+pub fn try_setup_lock() -> std::io::Result<SetupLock> {
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+            Security::{
+                Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+            },
+        },
+        core::w,
+    };
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: `descriptor` is freed via `LocalFree` after `CreateMutexW`, which copies the
+    // descriptor; `handle` is either transferred to `SetupLock` or closed before returning.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            w!("D:P(A;;GA;;;SY)(A;;GA;;;BA)"),
+            1,
+            &mut descriptor,
+            None,
+        )
+        .map_err(std::io::Error::from)?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
+        let created = CreateMutexW(Some(&attributes), false, w!("Global\\RubylightSetup"));
+        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        let handle = created.map_err(std::io::Error::from)?;
+        let waited = WaitForSingleObject(handle, 0);
+        if waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED {
+            return Ok(SetupLock(handle));
+        }
+        let err = if waited == WAIT_TIMEOUT {
+            std::io::Error::from_raw_os_error(32)
+        } else {
+            std::io::Error::last_os_error()
+        };
+        let _ = CloseHandle(handle);
+        Err(err)
+    }
 }
 /// The `ButterpolloSetup-<guid>` task names in `schtasks /Query /FO CSV`
 /// output (the first quoted field of each row, a root task path).
@@ -620,13 +747,17 @@ pub(crate) fn setup_task_names(output: &str) -> Vec<String> {
 /// Whether a task folder (or, for an ephemeral root, the run folder inside
 /// it) holds a completed run log.
 fn task_folder_completed(dir: &Path) -> bool {
+    if trusted_dir_only(dir).is_err() {
+        return false;
+    }
     if task_log_completed(dir) {
         return true;
     }
     std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| task_log_completed(&entry.path()))
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            trusted_dir_only(&path).is_ok() && task_log_completed(&path)
+        })
     })
 }
 /// Sweep scheduled tasks and ephemeral folders an interrupted setup left
@@ -644,15 +775,26 @@ pub fn sweep_stale_setup_tasks() {
     let find_folder = |name: &str| -> Option<PathBuf> {
         for root in &roots {
             let direct = root.join(name);
-            if direct.is_dir() {
+            if trusted_dir_only(&direct).is_ok() {
                 return Some(direct);
             }
-            // An ephemeral root wraps the run folder: <root>\<id>\<id>.
+            // An ephemeral root wraps the run folder: <root>\ButterpolloSetup-<id>\<name>.
             if let Ok(entries) = std::fs::read_dir(root) {
                 for entry in entries.flatten() {
-                    let nested = entry.path().join(name);
-                    if nested.is_dir() {
-                        return Some(entry.path());
+                    if !entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("ButterpolloSetup-")
+                    {
+                        continue;
+                    }
+                    let outer = entry.path();
+                    if trusted_dir_only(&outer).is_err() {
+                        continue;
+                    }
+                    let nested = outer.join(name);
+                    if trusted_dir_only(&nested).is_ok() {
+                        return Some(outer);
                     }
                 }
             }
@@ -681,7 +823,9 @@ pub fn sweep_stale_setup_tasks() {
                     &["/Delete", "/TN", &name, "/F"],
                     Duration::from_secs(30),
                 );
-                if let Some(folder) = find_folder(&name) {
+                if let Some(folder) = find_folder(&name)
+                    && trusted_tree(&folder, &[]).is_ok()
+                {
                     let _ = std::fs::remove_dir_all(&folder);
                 }
             }
@@ -695,10 +839,12 @@ pub fn sweep_stale_setup_tasks() {
     if let Ok(entries) = std::fs::read_dir(program_data()) {
         for entry in entries.flatten() {
             let name = entry.file_name();
+            let path = entry.path();
             if name.to_string_lossy().starts_with("ButterpolloSetup-")
-                && task_folder_completed(&entry.path())
+                && trusted_dir_only(&path).is_ok()
+                && task_folder_completed(&path)
+                && trusted_tree(&path, &[]).is_ok()
             {
-                let path = entry.path();
                 let _ = std::fs::remove_dir_all(&path);
             }
         }
@@ -751,29 +897,59 @@ pub(crate) fn live_process_listed(output: &str, name: &str, gone: impl Fn(u32) -
     })
 }
 /// Whether Windows no longer lists this session (or lists it as down). A list
-/// that cannot be read says the session is still there.
+/// that cannot be read says the session is still there. Loads `wtsapi32.dll`
+/// strictly from System32 so a planted DLL beside setup.exe in Downloads is
+/// never loaded elevated (`wtsapi32.dll` is not a KnownDLL).
 fn session_gone(session: u32) -> bool {
-    use windows::Win32::System::RemoteDesktop::{
-        WTS_SESSION_INFOW, WTSDown, WTSEnumerateSessionsW, WTSFreeMemory,
+    use windows::{
+        Win32::{
+            Foundation::{FreeLibrary, HANDLE},
+            System::{
+                LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+                RemoteDesktop::{WTS_SESSION_INFOW, WTSDown},
+            },
+        },
+        core::{BOOL, s, w},
     };
+    type EnumerateSessionsW =
+        unsafe extern "system" fn(HANDLE, u32, u32, *mut *mut WTS_SESSION_INFOW, *mut u32) -> BOOL;
+    type FreeMemory = unsafe extern "system" fn(*mut std::ffi::c_void);
     let mut info: *mut WTS_SESSION_INFOW = std::ptr::null_mut();
-    let mut count = 0;
-    // SAFETY: WTS allocates `info` with `count` entries. Only the ID and state are
-    // copied out, and the buffer is freed exactly once afterwards.
+    let mut count = 0u32;
+    // SAFETY: `wtsapi32.dll` is loaded from System32; WTS allocates `info` with `count`
+    // entries which are copied out and freed once before freeing the library handle.
     let sessions = unsafe {
-        if WTSEnumerateSessionsW(None, 0, 1, &mut info, &mut count).is_err() {
+        let Ok(wtsapi) = LoadLibraryExW(w!("wtsapi32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+        else {
             return false;
-        }
-        let sessions = if info.is_null() {
-            Vec::new()
-        } else {
-            std::slice::from_raw_parts(info, count as usize)
-                .iter()
-                .map(|listed| (listed.SessionId, listed.State))
-                .collect::<Vec<_>>()
         };
-        WTSFreeMemory(info.cast());
-        sessions
+        let result = (|| {
+            let enumerate = std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                EnumerateSessionsW,
+            >(GetProcAddress(wtsapi, s!("WTSEnumerateSessionsW"))?);
+            let free = std::mem::transmute::<unsafe extern "system" fn() -> isize, FreeMemory>(
+                GetProcAddress(wtsapi, s!("WTSFreeMemory"))?,
+            );
+            if !enumerate(HANDLE::default(), 0, 1, &mut info, &mut count).as_bool() {
+                return None;
+            }
+            let sessions = if info.is_null() {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(info, count as usize)
+                    .iter()
+                    .map(|listed| (listed.SessionId, listed.State))
+                    .collect::<Vec<_>>()
+            };
+            free(info.cast());
+            Some(sessions)
+        })();
+        let _ = FreeLibrary(wtsapi);
+        match result {
+            Some(sessions) => sessions,
+            None => return false,
+        }
     };
     sessions_lack(&sessions, session, WTSDown)
 }
@@ -964,7 +1140,7 @@ pub fn program_files() -> PathBuf {
 
 #[cfg(test)]
 use security::{
-    administrator_account, not_found, other_writer, system_drive_root, trusted_owner, vanished,
+    administrator_account, not_found, parent_mutator, system_drive_root, trusted_owner, vanished,
 };
 #[cfg(test)]
 use services::{StartupPlan, open_service, service_start_type, startup_plan};

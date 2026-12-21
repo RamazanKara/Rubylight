@@ -46,7 +46,14 @@ GRADLE_VERSION_NAME_RE = re.compile(r'(?m)^([ \t]*versionName[ \t]+)"([^"]+)"')
 GRADLE_VERSION_CODE_RE = re.compile(r"(?m)^([ \t]*versionCode[ \t]*=?[ \t]*)(\d+)")
 DETAILS_BLOCK_RE = re.compile(r"(?is)<details\b[^>]*>.*?</details>")
 THANKS_CREDIT_RE = re.compile(
-    r"Thanks to \*\*([^*]+)\*\* \(@([A-Za-z0-9-]+),\s*#(\d+)\)\."
+    r"Thanks to \*\*([^*]+)\*\* \(@(?P<login>[A-Za-z0-9-]+),\s*"
+    r"(?:\[[^\]]+\]\(https://github\.com/RamazanKara/(?P<md_repo>Rubylight|nightjar)/(?:pull|issues)/(?P<md_num>\d+)\)"
+    r"|https://github\.com/RamazanKara/(?P<url_repo>Rubylight|nightjar)/(?:pull|issues)/(?P<url_num>\d+)"
+    r"|(?:(?P<short_repo>Rubylight|nightjar))?#(?P<short_num>\d+))\)\.",
+    re.IGNORECASE,
+)
+NIGHTJAR_VERSION_BOUNDARY_RE = (
+    r"^## (?:(?:New in )?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|Unreleased)[ \t]*$"
 )
 
 # Static port-credit patterns that must stay out of release notes and UI
@@ -621,11 +628,19 @@ def audit_contributor_credits(
     """Audit that every external merged PR has `Thanks to **Name** (@login, #N).` above the fold."""
     above_fold, inside_details = split_above_and_below_fold(combined_notes)
 
-    def find_credit(text: str, pr_number: int, login: str) -> bool:
+    def find_credit(
+        text: str, pr_number: int, login: str, expected_repo: str = "rubylight"
+    ) -> bool:
+        want_repo = expected_repo.lower()
         for m in THANKS_CREDIT_RE.finditer(text):
-            c_login = m.group(2).lower()
-            c_num = int(m.group(3))
+            c_login = m.group("login").lower()
+            c_num = int(m.group("md_num") or m.group("url_num") or m.group("short_num"))
+            c_repo = (
+                m.group("md_repo") or m.group("url_repo") or m.group("short_repo") or ""
+            ).lower()
             if c_num != pr_number:
+                continue
+            if c_repo and want_repo and c_repo != want_repo:
                 continue
             if not login or c_login == login.lower():
                 return True
@@ -640,8 +655,9 @@ def audit_contributor_credits(
             continue
         num = int(pr["number"])
         login = pr.get("author_login") or ""
-        in_above = find_credit(above_fold, num, login)
-        in_details = find_credit(inside_details, num, login)
+        repo_name = str(pr.get("repo") or "rubylight").split("/")[-1]
+        in_above = find_credit(above_fold, num, login, expected_repo=repo_name)
+        in_details = find_credit(inside_details, num, login, expected_repo=repo_name)
         pr["credited_above_fold"] = in_above
         pr["credited_inside_details"] = in_details
         if in_above:
@@ -1408,20 +1424,50 @@ def run_release_prep(
             )
 
     notes_sources: dict[str, str] = {}
+    credit_sources: dict[str, str] = {}
     if host_section_populated:
         notes_sources["rust/RELEASE_NOTES.md"] = host_section_now
+        credit_sources["rust/RELEASE_NOTES.md"] = host_section_now
     elif host_draft_text:
         notes_sources["host-changelog-draft.md"] = host_draft_text
-    if nightjar_draft_text:
-        notes_sources["nightjar-changelog-draft.md"] = nightjar_draft_text
-    if nightjar_whats_new_path.is_file():
-        notes_sources["nightjar-whats-new.md"] = nightjar_whats_new_path.read_text(
-            encoding="utf-8"
-        )
+        credit_sources["host-changelog-draft.md"] = host_draft_text
+
+    nightjar_release_notes_path = root / "client/RELEASE_NOTES.md"
+    nightjar_section_now = ""
+    if nightjar_release_notes_path.is_file():
+        nj_rn_text = nightjar_release_notes_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        extractor_path = root / "client/scripts/extract_release_notes.py"
+        if extractor_path.is_file():
+            extractor_mod = load_module("rubylight_extract_release_notes", extractor_path)
+            nightjar_section_now = extractor_mod.extract_section(nj_rn_text, version) or ""
+        else:
+            nj_sec_match = re.search(
+                rf"(?ms)^## (?:New in )?{re.escape(version)}[ \t]*\n(.*?)(?={NIGHTJAR_VERSION_BOUNDARY_RE}|\Z)",
+                nj_rn_text,
+            )
+            if nj_sec_match:
+                candidate = nj_sec_match.group(1).strip()
+                if candidate and candidate != "-":
+                    nightjar_section_now = candidate
+
+    if nightjar_section_now:
+        # Finalized Nightjar release notes supersede scratch drafts for contributor auditing.
+        notes_sources["client/RELEASE_NOTES.md"] = nightjar_section_now
+        credit_sources["client/RELEASE_NOTES.md"] = nightjar_section_now
+    else:
+        if nightjar_draft_text:
+            notes_sources["nightjar-changelog-draft.md"] = nightjar_draft_text
+            credit_sources["nightjar-changelog-draft.md"] = nightjar_draft_text
+        if nightjar_whats_new_path.is_file():
+            whats_new = nightjar_whats_new_path.read_text(encoding="utf-8")
+            notes_sources["nightjar-whats-new.md"] = whats_new
+            credit_sources["nightjar-whats-new.md"] = whats_new
     if play_text:
         notes_sources[play_changelog_rel] = play_text
+        if not nightjar_section_now and not nightjar_draft_text and not nightjar_whats_new_path.is_file():
+            credit_sources[play_changelog_rel] = play_text
 
-    combined_notes = "\n\n".join(notes_sources.values())
+    combined_notes = "\n\n".join(credit_sources.values())
     contributor_audit = audit_contributor_credits(merged_prs, combined_notes)
     if contributor_audit["missing"]:
         for item in contributor_audit["missing"]:
@@ -1460,7 +1506,9 @@ def run_release_prep(
         service_input_files=svc_files,
         combined_notes=combined_notes,
         has_host_notes=bool(host_section_populated or captured_host_bullets),
-        has_nightjar_notes=bool(all_nj_bullets or play_changelog_path.is_file()),
+        has_nightjar_notes=bool(
+            nightjar_section_now or all_nj_bullets or play_changelog_path.is_file()
+        ),
     )
     if not dry_run:
         atomic_write_text(

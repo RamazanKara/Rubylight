@@ -70,6 +70,7 @@ impl Session {
         Ok(true)
     }
     pub(super) fn collect(&mut self) -> Result<()> {
+        self.check_unmap_healthy()?;
         if self.pending.is_empty() {
             return Ok(());
         }
@@ -246,7 +247,19 @@ impl Session {
                 }
                 break;
             }
+            let readback_cap = self.slots[pending.slot]
+                .input
+                .d3d12
+                .as_ref()
+                .map(|d| d.size as usize);
             let result = (|| -> Result<(Encoded, bool)> {
+                if let Some(cap) = readback_cap
+                    && size >= cap
+                {
+                    bail!(
+                        "NVENC D3D12 bitstream filled its {cap}-byte readback buffer and may be truncated"
+                    );
+                }
                 if lock.outputTimeStamp != pending.frame
                     || lock.bitstreamBufferPtr.is_null()
                     || size == 0
@@ -312,32 +325,50 @@ impl Session {
                     "NVENC returned a keyframe for a frame sent slice by slice as a P-frame. Report this with the host log."
                 );
             }
-            self.check(
-                // SAFETY: `mapped` is the input mapped for this frame in `submit`, and its output
-                // has been collected.
-                unsafe {
-                    (self.functions.nvEncUnmapInputResource.unwrap())(
-                        self.raw,
-                        self.slots[index].mapped,
-                    )
-                },
-                "release completed input",
-            )?;
-            self.slots[index].mapped = ptr::null_mut();
-            let output = self.slots[index]
+            // Pop before unmapping so a failed `nvEncUnmapInputResource` leaves the slot
+            // non-pending with its mapped pointer still set (`has_unmap_failure()`), fatally
+            // blocking any subsequent surface reuse or remap (`nvEncodeAPI.h:4134`).
+            let pending = self.pending.pop_front().unwrap();
+            // SAFETY: `mapped` is the input mapped for this frame in `submit`, and its output
+            // has been collected.
+            let input_unmap = unsafe {
+                (self.functions.nvEncUnmapInputResource.unwrap())(
+                    self.raw,
+                    self.slots[index].mapped,
+                )
+            };
+            if input_unmap == SUCCESS {
+                self.slots[index].mapped = ptr::null_mut();
+            } else {
+                tracing::error!(
+                    status = input_unmap,
+                    "NVENC failed to unmap completed input; session must be recreated"
+                );
+            }
+            let output_mapped = self.slots[index]
                 .d3d12
                 .as_ref()
                 .map_or(ptr::null_mut(), |resources| resources.mapped);
-            if !output.is_null() {
-                self.check(
-                    // SAFETY: The D3D12 output mapped for this frame in `submit`, whose bitstream
-                    // has been read and unlocked.
-                    unsafe { (self.functions.nvEncUnmapInputResource.unwrap())(self.raw, output) },
-                    "release completed output",
-                )?;
-                self.slots[index].d3d12.as_mut().unwrap().mapped = ptr::null_mut();
-            }
-            let pending = self.pending.pop_front().unwrap();
+            let output_unmap = if !output_mapped.is_null() {
+                // SAFETY: The D3D12 output mapped for this frame in `submit`, whose bitstream
+                // has been read and unlocked.
+                let status = unsafe {
+                    (self.functions.nvEncUnmapInputResource.unwrap())(self.raw, output_mapped)
+                };
+                if status == SUCCESS {
+                    self.slots[index].d3d12.as_mut().unwrap().mapped = ptr::null_mut();
+                } else {
+                    tracing::error!(
+                        status,
+                        "NVENC failed to unmap completed D3D12 output; session must be recreated"
+                    );
+                }
+                status
+            } else {
+                SUCCESS
+            };
+            self.check(input_unmap, "release completed input")?;
+            self.check(output_unmap, "release completed output")?;
             if pending.measured {
                 let (width, height) = butterpollo_media_policy::nvenc::delta_grid(
                     self.stream.codec,
@@ -362,6 +393,14 @@ impl Session {
                 match self.reencode(&pending) {
                     // The loop collects the keyframe when it is done.
                     Ok(()) => continue,
+                    Err(error) if self.has_unmap_failure() => {
+                        tracing::error!(
+                            error = %format!("{error:#}"),
+                            frame = pending.frame,
+                            "NVENC failed to unmap a surface during scene-cut re-encode; session must be recreated"
+                        );
+                        return Err(error);
+                    }
                     Err(error) => {
                         let error = format!("{error:#}");
                         tracing::error!(%error, frame = pending.frame, bytes = encoded.bytes.len(), "NVENC could not encode an oversize scene cut again as a keyframe; sending the inter frame, which loses its FEC. Report this with the host log.");
@@ -442,24 +481,39 @@ impl Session {
                 presentation: Some(front.presentation),
             };
             encoder::ensure_static_hdr_frame(&self.stream, &front.hdr_metadata, &mut encoded);
-            self.check(
-                // SAFETY: `mapped` is the input mapped for this frame in `submit`, and the
-                // worker thread has already finished `nvEncUnlockBitstream`.
-                unsafe {
-                    (self.functions.nvEncUnmapInputResource.unwrap())(
-                        self.raw,
-                        self.slots[index].mapped,
-                    )
-                },
-                "release completed input",
-            )?;
-            self.slots[index].mapped = ptr::null_mut();
+            // Pop before unmapping so a failed `nvEncUnmapInputResource` poisons the session
+            // via `has_unmap_failure()` and blocks any further surface reuse/remap.
             let pending = self.pending.pop_front().unwrap();
+            // SAFETY: `mapped` is the input mapped for this frame in `submit`, and the
+            // worker thread has already finished `nvEncUnlockBitstream`.
+            let input_unmap = unsafe {
+                (self.functions.nvEncUnmapInputResource.unwrap())(
+                    self.raw,
+                    self.slots[index].mapped,
+                )
+            };
+            if input_unmap == SUCCESS {
+                self.slots[index].mapped = ptr::null_mut();
+            } else {
+                tracing::error!(
+                    status = input_unmap,
+                    "NVENC failed to unmap completed input; session must be recreated"
+                );
+            }
+            self.check(input_unmap, "release completed input")?;
             let idr = extracted.idr;
             let size = extracted.size;
             if self.reencodes(&pending, &encoded) {
                 match self.reencode(&pending) {
                     Ok(()) => continue,
+                    Err(error) if self.has_unmap_failure() => {
+                        tracing::error!(
+                            error = %format!("{error:#}"),
+                            frame = pending.frame,
+                            "NVENC failed to unmap a surface during scene-cut re-encode; session must be recreated"
+                        );
+                        return Err(error);
+                    }
                     Err(error) => {
                         let error = format!("{error:#}");
                         tracing::error!(%error, frame = pending.frame, bytes = encoded.bytes.len(), "NVENC could not encode an oversize scene cut again as a keyframe; sending the inter frame, which loses its FEC. Report this with the host log.");

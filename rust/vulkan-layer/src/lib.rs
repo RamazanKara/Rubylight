@@ -111,14 +111,19 @@ unsafe fn fill_known_pnext(mut next: *mut c_void) {
             break;
         }
         // SAFETY: callers guarantee each `pNext` node begins with `{ sType, pNext }`.
-        let header = unsafe { &*(next as *const VulkanHeader) };
-        if header.kind == IMAGE_COMPRESSION_PROPERTIES_EXT {
+        // Copy `kind` and `next` before creating any `&mut` to the same node so
+        // the shared reference does not stay alive across a mutable alias.
+        let (kind, next_ptr) = unsafe {
+            let header = &*(next as *const VulkanHeader);
+            (header.kind, header.next.cast::<c_void>())
+        };
+        if kind == IMAGE_COMPRESSION_PROPERTIES_EXT {
             // SAFETY: `sType == VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_PROPERTIES_EXT` identifies `ImageCompressionProperties`.
             let props = unsafe { &mut *(next as *mut ImageCompressionProperties) };
             props.flags = 0;
             props.fixed_rate_flags = 0;
         }
-        next = header.next.cast();
+        next = next_ptr;
     }
 }
 #[repr(C)]
@@ -471,12 +476,15 @@ unsafe extern "system" fn formats(
             Ok(b) => b,
             Err(code) => return code,
         };
-        let mut values = vec![Format::default(); base as usize];
-        let code = next(device, surface, &mut base, values.as_mut_ptr());
-        if !matches!(code, SUCCESS | INCOMPLETE) || base as usize > values.len() {
-            return next(device, surface, count, out);
+        let mut values = Vec::with_capacity(base as usize + 2);
+        if base > 0 {
+            values.resize(base as usize, Format::default());
+            let code = next(device, surface, &mut base, values.as_mut_ptr());
+            if !matches!(code, SUCCESS | INCOMPLETE) || base as usize > values.len() {
+                return next(device, surface, count, out);
+            }
+            values.truncate(base as usize);
         }
-        values.truncate(base as usize);
         extend(&mut values);
         if out.is_null() {
             *count = values.len() as u32;
@@ -510,12 +518,15 @@ unsafe extern "system" fn formats2(
             Err(code) => return code,
         };
         if out.is_null() {
-            let mut values = vec![Format2::default(); base as usize];
-            let code = next(device, info, &mut base, values.as_mut_ptr());
-            if !matches!(code, SUCCESS | INCOMPLETE) || base as usize > values.len() {
-                return next(device, info, count, out);
+            let mut values = Vec::with_capacity(base as usize + 2);
+            if base > 0 {
+                let mut raw = vec![Format2::default(); base as usize];
+                let code = next(device, info, &mut base, raw.as_mut_ptr());
+                if !matches!(code, SUCCESS | INCOMPLETE) || base as usize > raw.len() {
+                    return next(device, info, count, out);
+                }
+                values.extend(raw[..base as usize].iter().map(|v| v.format));
             }
-            let mut values: Vec<_> = values[..base as usize].iter().map(|v| v.format).collect();
             extend(&mut values);
             *count = values.len() as u32;
             return SUCCESS;
@@ -535,11 +546,14 @@ unsafe extern "system" fn formats2(
         // their `pNext` chains, before appending any injected HDR formats.
         let mut base_written = capacity as u32;
         let code = next(device, info, &mut base_written, out);
-        if !matches!(code, SUCCESS | INCOMPLETE) || base_written as usize > capacity {
+        if !matches!(code, SUCCESS | INCOMPLETE)
+            || base_written as usize > capacity
+            || base_written > MAX_FORMATS
+        {
             return next(device, info, count, out);
         }
         let base_written = base_written as usize;
-        if code == INCOMPLETE || base_written < base as usize {
+        if code == INCOMPLETE {
             *count = base_written as u32;
             return INCOMPLETE;
         }

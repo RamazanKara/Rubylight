@@ -414,23 +414,29 @@ fn preanalysis_depth_is_only_set_while_the_component_is_active() {
         "HevcEnablePreAnalysis",
         "Av1EnablePreAnalysis",
     ] {
-        for state in [Some(0), None] {
-            let guard = PreanalysisGuard::disable(name, state, |property, _| {
-                panic!("unexpected write to {property} with pre-analysis {state:?}")
-            });
+        for (requested, state) in [(false, Some(0)), (false, None), (true, Some(1))] {
+            let guard =
+                PreanalysisGuard::disable_if_unrequested(requested, name, state, |property, _| {
+                    panic!("unexpected write to {property} with pre-analysis {state:?}")
+                });
             assert!(!guard.still_on(state));
         }
 
         // Even a driver rejecting the depth must get the disable request.
         for refused in [None, Some("PALookAheadBufferDepth"), Some(name)] {
             let mut writes = Vec::new();
-            let guard = PreanalysisGuard::disable(name, Some(1), |property, value| {
-                writes.push((property.to_string(), value.type_));
-                if refused == Some(property) {
-                    bail!("mock rejected")
-                }
-                Ok(())
-            });
+            let guard = PreanalysisGuard::disable_if_unrequested(
+                false,
+                name,
+                Some(1),
+                |property, value| {
+                    writes.push((property.to_string(), value.type_));
+                    if refused == Some(property) {
+                        bail!("mock rejected")
+                    }
+                    Ok(())
+                },
+            );
             assert_eq!(
                 writes,
                 [

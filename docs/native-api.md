@@ -56,7 +56,6 @@ GET /api/native/v1/capabilities
 | `library`, `session`, `session.close_game`, `session.launcher`, `session.mic_only`, `session.continue_here` | always | [Library](#library), [Session](#session) |
 | `wake`, `audio.night_mode`, `audio.headphone_surround` | always | [Wake targets](#wake-targets-wake), [Audio processing](#audio-processing-audionight_mode-audioheadphone_surround) |
 | `power.restart`, `power.shutdown` | always | [Power and update](#power-and-update-powerrestart-powershutdown-update) |
-| `neural.frame_generation` | where one of the PC's GPUs is AMD's or NVIDIA's (whether one can run it is in the answer) | [Neural Rendering](#neural-rendering-neuralframe_generation) |
 | `radeon.read`, `radeon.write`, `radeon.profile` | where the host started its Radeon worker | [Radeon state and writes](#radeon-state-and-writes) |
 | `files.upload`, `files.download` | while the host's `file_transfer` setting is on | [Files](#files) |
 | `session.couch_menu` | to a device with View or Launch whose `couch_menu` setting (host or device) is on | [Session](#session) |
@@ -68,6 +67,9 @@ GET /api/native/v1/capabilities
 | `folders` | while the host shares at least one folder | [Shared folders](#shared-folders) |
 | `stream.dvr` | always on a host with Stream DVR (whether the replay buffer runs is in `GET /dvr`) | [Stream DVR](#stream-dvr-streamdvr) |
 | `wake.relay` | while `away_wake_relay` and `internet_play` are on | [Away wake relay](#away-wake-relay-wakerelay) |
+| `workstation.workspaces.v1` | only for the verified controller with View streams and an explicit Work control grant | [Workstation workspaces](#workstation-workspaces) |
+| `workstation.control.v1` | only while a real, verified Work provider is registered, for the paired device with a live Work grant (view or control) on its access path; never from a gaming grant or a second screen | [Workstation control](#workstation-control) |
+| `workstation_agent` | for a device with View, Launch or Host control | [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent) |
 | `stream.doctor_v2` | for a device with View or Launch | [Stream Doctor](#stream-doctor-streamdoctor_v2) |
 
 - `permissions` belongs to the calling device. `list`, `view` and `launch` are the List apps, View streams and Launch apps bits. `host_control` is the device's **Host control** grant (see [The host control permission](#the-host-control-permission)), and `usb` and `shared_folders` are described with their features. `file_upload` and `file_download` (bits `1 << 18` and `1 << 19`) are missing from hosts before file transfer and decode as `false`. `coop_join` is whether the device may join co-op games (Launch apps and its **Can join co-op games** setting, which follows Launch apps until set), never a permission bit; hosts before 3.0 leave it out, which decodes as `false`. `restart_shutdown` is the device's **Restart and shut down PC** grant (see Power and update); older hosts leave it out. `pairing_approve` is the device's **Approve new devices** grant (see Approve a device), which is not implied by Host control and is reported apart from it; older hosts leave it out. With a feature listed but its permission off, the client shows the control disabled, with the sentence from the matching error (for example "Turn on Host control for this device in the Rubylight console").
@@ -82,6 +84,16 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | GET | `/capabilities` | paired | Capabilities |
 | GET | `/library` | List apps | Library |
 | GET | `/appasset?appid=N&AssetType=2&AssetIdx=0` (existing) | List apps | Cover image |
+| POST | `/workstation/workspaces` | View streams and the active Work control attachment | Shared definitions and this device’s layouts |
+| GET | `/workstation/status` | a live Work grant (view or control) | Workstation Status: phase, members, effective caller grants, counts and scoped telemetry |
+| POST | `/workstation/session` | a live Work grant; control for `start`, `resume`, `handoff`, `restart`, `end` | `AttachmentTicket` or a structured refusal |
+| POST | `/workstation/viewers` | a live Work grant; control for `invite` and `remove` | Viewers (the exact visit id `remove` named) |
+| POST | `/workstation/displays` | a live Work grant; control for `apply` and `match_client` | Displays |
+| POST | `/workstation/apps` | a live Work grant; control for `launch`, `transfer`, `close_window` | Apps |
+| POST | `/workstation/manage` | a live Work grant; control, and `terminal` for `open_terminal` | Manage (processes, peripherals, terminal) |
+| POST | `/workstation/browser` | a live Work control grant | Browser attach grants; the issued token is answered once |
+| GET | `/workstation/agent` | View, Launch or **host control** | `WorkstationAgentStatus` (feature `workstation_agent`, see [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent)) |
+| POST | `/workstation/agent` `{"action": "approve" \| "deny" \| "pause" \| "takeover" \| "reset"}` | Launch + **host control** | Updated `WorkstationAgentStatus`; 400 `invalid_request`, 403 `permission_required` / `host_control_required`, 409 `no_session` / `session_busy`, 503 `temporarily_unavailable` when bridge is not active |
 | GET | `/session` | paired | Session. Details need View or Launch |
 | POST | `/session/disconnect` | View or Launch, owner | Session (now `suspended`) |
 | POST | `/session/end` | Launch, owner | Session |
@@ -98,8 +110,6 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | GET | `/radeon` | View or Launch | Radeon |
 | POST | `/radeon/settings` | View + **host control**, owner of a `streaming` or `suspended` session | Radeon |
 | POST | `/radeon/restore` | View + **host control**, owner | Radeon |
-| GET | `/neural?app=` | View | Neural: the game's switches, each with its state, and the job (feature `neural.frame_generation`) |
-| POST | `/neural/settings` `{"app", "switch", "on", "accept_notice"?}` | View + **host control**, no stream running | 202 Neural. 409 `host_in_use` while a stream runs, 422 `not_writable` (the notice, or this PC can't run it) or `invalid_value` (a switch the host doesn't have), 503 `temporarily_unavailable` while busy with the game |
 | GET | `/wake` | List, View or Launch | Wake (feature `wake`) |
 | GET | `/wake/relay` | Launch or **host control** | WakeRelayInfo: the relays, and with Launch the caller's keys (feature `wake.relay`) |
 | POST | `/wake/relay/enroll` `{"action", ...}` | **host control**; `enroll` and `refresh` also from the PC's own network | RelayEnrolled. 403 `forbidden` off or not on the PC's network, 404 `not_found` for a relay that is not enrolled |
@@ -313,6 +323,108 @@ GuestInvites is `{"links": [{"id", "permission", "created", "expires"}], "friend
 SessionGuests is `{"policy", "default_permission", "manage", "you", "owner", "max_guests", "version", "keyboard_mouse", "guests": [{"id", "name", "permission", "streaming", "since", "expires"}], "waiting": [{"id", "name", "seconds_left"}]}`. A permission is `view`, `controller` or `controller-keyboard-mouse`; any other is 422 `invalid_value`. `you` is the caller's own guest id, `keyboard_mouse` the guest holding them (null: the owner), `version` changes with every change, and `since` and `expires` are Unix seconds. An id no longer there is 404 `not_found`. Clients poll it about every 2 s while streaming, only while the feature is listed. When the host ends a guest's stream (kick, block, expiry, the game ending), the device's `/serverinfo` `RustHostLastFailure` says why, for example "The player removed you from the game".
 
 **Couch menu (`session.couch_menu`).** `POST /session/couch-menu` with `{"open": true}` opens the menu the host draws into the caller's own live stream, and `{"open": false}` closes it ([Couch menu](configuration.md#couch-menu)). It is idempotent and answers `{"open"}`, whether the menu is open now. The body takes no other field. Without a live stream of its own the caller gets 409 `no_session`; a stream that can't show the menu (the menu off for it, a stream too small, or its control stream not connected yet) gets 503 `temporarily_unavailable` with the reason. The feature is listed only to a device with View or Launch whose `couch_menu` setting, the host's or its own, is on.
+
+## Workstation workspaces
+
+**Development only.** The default host has no registered Work provider. The feature stays absent and ordinary gaming grants cannot authorize a request. See the [release criteria](designs/32-workstation-mode.md) and [shared types](../client/protocol/native-api/src/workstation_workspaces.rs).
+
+Use paired HTTPS and a fresh `workstation.workspaces.v1` listing. Send `POST /api/native/v1/workstation/workspaces` with at most 16 KiB of JSON. The device comes from the TLS certificate. The control attachment, current generation, certificate, live View permission, explicit Work control grant and provider evidence must still match. WAN use also needs the Work internet grant. A device requiring local approval needs the exact confirmed attachment. Neither a saved preference nor an earlier approval can satisfy that check. The host checks authority again before committing a change and returning private layouts. Second screens and spectators have no catalog access. Keep attachment tokens out of URLs, logs and durable client storage.
+
+A list request and the corresponding empty reply look like this.
+
+```json
+{"attachment":"opaque-attachment","generation":2,"request_id":3,"operation":{"op":"list"}}
+```
+
+```json
+{"generation":2,"request_id":3,"revision":0,"entries":[]}
+```
+
+| Operation | Fields in `operation` | Effect |
+|---|---|---|
+| `list` | `op` | Read the current revision and approved entries. |
+| `save` | `op`, `expected_revision`, `workspace`, optional `id` and `layout` | Omit the ID to create. The creation revision becomes the ID. An absent layout preserves this device’s saved placements for apps still in the workspace. |
+| `delete` | `op`, `expected_revision`, `id` | Remove the shared entry and all its device layouts. Running apps remain open. |
+
+Use one in-flight request per attachment and increasing nonzero request IDs. Retry a lost mutation reply with the same request. The host recognizes the latest matching mutation. On `revision_conflict`, list again before editing. A stale attachment returns `not_session_owner`. Lost access returns `permission_required`. Discard pending writes and private cached entries when the attachment or its grant ends.
+
+Nightjar can automatically save layout changes for one workspace on this device until disconnect. Consent stays local to the current control attachment. After 750 ms without a change, Nightjar rechecks the listing and sends a normal `save` with the existing ID, application list and latest acknowledged revision. It skips unchanged layouts, incomplete placements and mismatched reopen references. A conflict or uncertain reply stops autosave and requires a refresh and fresh consent.
+
+A profile holds up to 32 entries per account and 32 device layouts per entry. A [workspace](../client/protocol/native-api/src/workspace.rs) has a name of up to 128 UTF-8 bytes, a template and up to 32 approved application IDs with optional opaque reopen references. A layout holds up to 16 displays and 32 placements. A reply exposes only the requesting device’s layout. Sync never executes a command. After a monitor change, Nightjar computes a placement plan using the remaining displays, scale and orientation. Explicit restore can request missing apps separately.
+
+## Workstation control
+
+[Workstation Mode](workstation-mode.md) starts off. The host advertises it after local setup and verification of the Windows child session. Each paired device needs an explicit Work grant. Gaming permissions and second screens confer no Work access. See the [release criteria](designs/32-workstation-mode.md) and [shared types](../client/protocol/native-api/src/workstation.rs).
+
+The host serves these routes on the paired HTTPS port with the caller's certificate and checks the device's Work grant on every request. A view grant permits `status` and, with an invitation, `watch`. The actions `start`, `resume`, `handoff`, `restart` and `end` require control. Either role can use `disconnect` to end its own visit. `open_terminal` needs the separate `terminal` grant. The host checks peripheral grants again at execution. `restart` never reboots the PC.
+
+```http
+GET /api/native/v1/workstation/status
+```
+
+```json
+{
+  "revision": 7, "generation": 2, "phase": "active", "ready": true,
+  "controller": {"role": "control", "device": "Laptop", "since_unix_ms": 1792303200000},
+  "viewers": [{"role": "viewer", "device": "Tablet", "since_unix_ms": 1792303212000}],
+  "caller": {"role": "control", "wan": false, "control": true, "terminal": true,
+             "clipboard_read": true, "clipboard_write": false, "files_read": true,
+             "files_write": false, "notifications": true, "approval_required": false,
+             "peripherals": ["playback", "microphone"]},
+  "displays": 2, "apps": 3, "peripherals_attached": 2,
+  "telemetry": {"video_rate_millihz": 60000, "bitrate_kbps": 45000, "sample_age_ms": 120}
+}
+```
+
+`phase` is `active`, `detached`, `blocked` or `ended`; `ready` means a verified workstation can admit. Members carry the paired device name and role, never account or session details. `caller` is this device's effective grant; `telemetry` is present only while a workstation runs. Every answer is `application/json; charset=utf-8` with `Cache-Control: no-store`.
+
+**Session.** Every POST is at most 16 KiB of strict JSON: unknown fields fail with 400 `invalid_request`, and oversize bodies with 413 `too_large`.
+
+```http
+POST /api/native/v1/workstation/session
+{ "attachment": "", "generation": 1, "request_id": 1,
+  "expected_generation": 0, "expected_revision": 0,
+  "action": {"action": "start"} }
+```
+
+| Session action | Attachment sent | Result on success |
+| --- | --- | --- |
+| `start`, `resume`, `watch` | None | A new attachment ticket |
+| `handoff` from another paired device (**Continue here**) | None | After any required approval, control moves to a fresh ticket and the previous controller loses access to that visit |
+| `handoff` from the current controller (**Hand off control**) | The controller's live token | Acknowledgement with scope `released`. The apps keep running. |
+| `disconnect` | The caller's live token | Ends this visit |
+| `restart`, `end` | The controller's live token | Requires `confirm_restart` or `confirm_end`, respectively |
+
+A device already watching must disconnect that visit before requesting control. Every action carries the `expected_generation` and `expected_revision` last read from `status`. A mismatch returns `revision_conflict`. Use increasing nonzero `request_id` values and keep one request in flight per attachment. A verbatim retry of a lost reply replays the same answer. Reusing the ID with a different request returns 400 `invalid_request`.
+
+The reply is a ticket or a structured refusal, never a bare error:
+
+```json
+{"result": "ticket", "request_id": 1,
+ "ticket": {"attachment_token": "opaque", "generation": 2, "role": "control",
+            "resume_binding": "fee1471200c4413891d90e8c64980b17",
+            "scope": "e3f9c2a1b6d548e0", "work_alpn": "rubylight-work/1", "work_port": 47991}}
+{"result": "refused", "request_id": 1, "reason": "confirm_required",
+ "message": "Confirm that you want to end the workstation. Unsaved work may be lost."}
+```
+
+Live controller tickets may include `resume_binding`, a random, nonzero value of 32 lowercase hexadecimal characters. It identifies uninterrupted ownership for local resume decisions. Keep it in memory only. Never log it, send it back or use it to authorize an operation. Viewer tickets and release acknowledgements omit it.
+
+When the last device leaves, the host advances the public generation by one even if the same child session keeps running. A viewer who stays connected can leave the generation unchanged. A returning controller may retain local window state and paused transfers only with a fresh ticket, the same pairing, role and scope, and matching bindings across these two cases. If both tickets omit the field, require an unchanged generation. A missing, changed or malformed binding on either side of a bound session discards the old state. Handoff, revocation and replacing the child session break continuity. Resuming a transfer still requires fresh consent, current permissions and host verification of the transfer and file.
+
+A confirmed Apps or Desktop switch on the same live attachment updates the scope and rotates the binding. Keep the existing file handles and use the newly confirmed scope and binding on the next resume. Match the request, live attachment, generation, role and requested target before accepting that change. A viewer who stays through a controller handoff keeps the same presentation and remains visible to the incoming controller.
+
+When `capabilities.file_cancel` is true, use [authenticated file cancellation](designs/00-protocol-reservations.md#cancel-a-work-file-transfer) to retire an active or paused transfer. A clipboard download requires both Clipboard read and Files read throughout its lifetime. Uploads require both write permissions. A shared-folder transfer started independently of the clipboard needs only its matching file grant and current share approval.
+
+Refusal reasons: `not_active`, `already_attached`, `stale_attachment`, `not_permitted`, `wan_not_granted`, `revision_conflict`, `confirm_required`, `approval_required`, `invalid_request`; an unknown one reads as unknown. The attachment token is opaque, answered once and never logged or cached.
+
+**Viewers, displays, apps, manage, browser.** Each takes an `operation` object tagged `op` and answers the full state of that section (with the echoed `generation` and `request_id`), or a structured `ErrorBody` on refusal (403 `permission_required` without the grant, 409 `no_session` without a running workstation, 409 `revision_conflict` on a stale display apply). `viewers` accepts `list`, `invite` and `remove` for exactly one visit id. `displays` is `get`, `apply` of the whole canonical display list (validated for bounds, scale, orientation, overlap and exactly one primary) and `match_client` with the client panel's size, refresh and HDR preference. `apps` is `list`, `launch`, `transfer` between presentations and `close_window`, all by the opaque catalog app ids the workspaces sync exposes; no titles or paths travel. `manage` is `list_processes`, `terminate_process` (PID plus its start time, so a recycled PID is never terminated by mistake), `list_peripherals`, `attach_peripheral`, `detach_peripheral` and `open_terminal`; process summaries carry no names. `browser` is `issue` of an expiring browser attach grant (60 seconds to one week; the token is answered exactly once, like a guest invite) and `revoke` by token; these grants are distinct from `/play` and `/guest` and never launch a game or take a guest seat.
+
+A controller's `/workstation/viewers` response includes `invitees`, an array of eligible paired devices. Each entry has a display `name`, an opaque `device` handle and an `invited` flag. An empty array means no one else can be invited. Viewers and older hosts omit this field. Use the handle from the latest list in `{"op":"invite","device":"…"}`. It changes when the controller attachment or the target's saved grant changes. The host still accepts a legacy Work key from an older client. Never use a display name as an identifier.
+
+An invitation allows one `watch` request within 60 seconds. The host verifies the joining peer's certificate, current grant, connection path and any required approval. A controller handoff, revocation or a switch to a different presentation invalidates outstanding invitations. To remove an active viewer send `{"op":"remove","viewer":42}` with the exact `visit` from the current audience. Removal leaves the paired device's saved grant unchanged.
+
+The host checks the caller's grant again at execution, even after authorizing a request. Lost access, a handoff or an isolation failure answers `permission_required` or `not_session_owner` on the next call, and Nightjar discards pending writes and cached state when the attachment or its grant ends.
 
 ## Radeon state and writes
 
@@ -589,49 +701,6 @@ POST /api/native/v1/audio/party
 - Any live participant may update `own_mix` and `slot_updates` for their own stream.
 - Only the session owner (or a device with Host control) may change `host_output_mode`; a guest attempting to set `host_output_mode` receives `409 not_session_owner` with zero host speaker side effects. All writes return the updated `PartyAudioState` and broadcast `0x554C StateSync` to opted-in streams.
 
-## Neural Rendering (`neural.frame_generation`)
-
-A game's Neural Rendering switches, as the console's game page has them. Today the host has one, `frame_generation`: frame generation for a game that offers DLSS frame generation, through a third-party mod the host downloads at the user's request (about 14 MB, pinned by SHA-256) and puts into the game's folder. A client says so in a notice before the first write that turns it on.
-
-```http
-GET /api/native/v1/neural?app=6F1D2C3B-4A59-4E2B-9C1D-2B3A4C5D6E7F
-```
-
-```json
-{
-  "app": "6F1D2C3B-4A59-4E2B-9C1D-2B3A4C5D6E7F",
-  "accepted": true,
-  "gpu": "AMD Radeon RX 7900 XT",
-  "switches": [
-    { "id": "frame_generation", "state": "needs_external_setup", "on": false,
-      "why": "choose_program",
-      "reason": "Choose the game's program in the Rubylight console on the PC." }
-  ],
-  "replaces_earlier_upscaling": true,
-  "job": { "action": "install", "phase": "failed", "done": 0, "total": 0,
-           "error": "Rubylight doesn't know where this game is installed." }
-}
-```
-
-- `app` is the id `/library` lists. 400 `invalid_request` without one, 404 `not_found` for an id the host doesn't have.
-- `switches` lists what the host offers for the game; a client draws each id it knows and leaves out the rest. `state` is `configurable`, `unsupported` (none of this PC's GPUs can run it, or the game can't have it; `reason` says why), `read_only` (the device lacks Host control; `reason` says to turn it on), `temporarily_unavailable` (a stream runs, or the host is busy with the game) or `needs_external_setup` (the host could not tell which program is the game: the user chooses it in the console). `on` is whether it is in the game's folder.
-- `why` says the same as `reason` as a code, so a client can say it in its own words: `busy`, `streaming`, `no_host_control`, `gpu`, `runtime` (the PC lacks the Microsoft Visual C++ 2015-2022 Redistributable (x64): a client says to install it on the PC), `anti_cheat` (the game has an anti-cheat), `no_frame_generation` (the game has no DLSS frame generation), `choose_program` and `game` (something else about the game; only `reason` says what). It is absent while the switch can change and from hosts before it; a client shows `reason` for a code it doesn't know. A client shows whether the switch is on beside the reason.
-- While the switch is off and nothing runs for the game, the host checks the game itself before any write, as turning it on would before its download: its program, a known anti-cheat, Valve Anti-Cheat on Steam and DLSS frame generation. A game that fails shows `unsupported` with its `why` and `reason`, so a client says why before the user tries; a game whose program the host can't tell shows `needs_external_setup`. The check is held about 2 minutes per game. One check per game runs at a time; a read waits for it a few seconds at most and otherwise answers with the game's last result, however old, or without one before the first, so the switch stays usable; the check's answer serves the next read. While a stream runs no check starts and the last result stands, and `streaming` takes precedence over the game's own `why` and over `no_host_control`. The write's answer never waits for it.
-- `accepted` is whether the notice was accepted on this host, in the console or on a device. `gpu` names the PC's GPU that can run it: the streaming GPU when it can, else the first other that can, also when the host can't find the GPU it streams with. `gpu_note`, when `gpu` is another GPU than the one the host streams with, says in the host's words that frame generation runs when the game renders on it; a client shows it beside the switch, as the console does. It is absent otherwise and from hosts before it.
-- `mode` and `release`, only while `on`: `full` (the host's own package) or `addon` (only the frame generation add-on, put into an upscaler mod the user installed), and the release in the game's folder. A client shows both, as the console does. Absent from hosts before them.
-- `replaces_earlier_upscaling`: Rubylight 3.0's neural upscaling is still in the game's folder. Turning the switch on removes it first, in the same job; a client says so before the write. Turning the switch off removes both.
-- `job` is what the host is doing for the game, or how it last ended: `action` (`install`, `remove`, `update` for a launch's check), `phase` (`download`, `place`, `remove`, `done`, `failed`), `done` and `total` bytes while it downloads or copies, and `error` in words. A removal that finds the game running (outside a stream) fails with an `error` that says to close the game, with nothing in the game's folder changed. A client reads `GET /neural` about every 1.5 s while `phase` is neither `done` nor `failed`.
-
-```http
-POST /api/native/v1/neural/settings
-{"app": "6F1D2C3B-4A59-4E2B-9C1D-2B3A4C5D6E7F", "switch": "frame_generation", "on": true, "accept_notice": true}
-```
-
-- The write needs View streams and Host control, judged again right before it runs, and answers 202 with the state. It is refused with 409 `host_in_use` while any stream runs, both ways: turning on, the download and the copy would take the stream's network and disk; turning off, the streamed game may hold the mod loaded, so its removal would be left half done.
-- `accept_notice` records that the user accepted the notice on the device just now. Without it, a host where nobody accepted it yet answers 422 `not_writable`.
-- The body never names a file on the PC, and an unknown field (such as `exe`) is 400 `invalid_request`. When the host can't find the game's program, the job fails with the switch in `needs_external_setup`; the console's game page picks the program.
-- The host refuses games with a known anti-cheat, games without DLSS frame generation and a PC none of whose GPUs it can run on, as the console does; the switch's `why` and `reason` say which before the write, and the job's `error` if the game changed since.
-
 ## Files
 
 File transfer lets a paired device send files to the PC and fetch them back. It needs the host's `file_transfer` setting (off by default) and the device's Upload files or Download files bit, which no device has until the console grants it. Both are read on every request and every 250 ms while a transfer runs: turning either off ends a running upload with `403` and deletes its `.part` file, and ends a running download before its last byte. Files go to and come from `file_transfer_dir`, or the signed-in user's `Downloads\Rubylight` when that is empty, and are read and written as that Windows user.
@@ -786,6 +855,27 @@ Listed for devices with View or Launch. Reads and toggles the host's physical mo
   "can_toggle": false, "monitors_covered": 0 }
 ```
 
+## Workstation AI agent supervision (`workstation_agent`)
+
+Listed for paired devices with View, Launch, or Host control. Surfaces the host MCP bridge's live AI agent safety HUD (`available`, lifecycle `state`, action rate vs limit, panic hotkey registration, spectator isolation, pause cooldown, and the last 5 redacted audit rows) and lets a permitted remote controller approve, deny, pause, take over, or reset the host AI agent without opening the admin web console.
+
+- `GET /workstation/agent` (View, Launch, or Host control) returns `WorkstationAgentStatus` with `Cache-Control: no-store`. When the host MCP bridge is not running, it returns `200 OK` with `{"available": false, "state": "disabled", ...}`. While `awaiting_approval` is `true`, the response includes an opaque, monotonic, non-reusable `pending_request_id` (for example `"req-1"`); it is omitted in every other state.
+- `POST /workstation/agent` with `{"action": "approve" | "deny" | "pause" | "takeover" | "reset", "request_id": "..."}` (strict request schema, unknown fields or unknown actions return `400 invalid_request`; requires live Launch permission and live Host control, re-verified after reading the request body immediately before acting) executes the control on the active host MCP bridge and returns the updated `WorkstationAgentStatus` with `Cache-Control: no-store`. For `"action": "approve"`, `request_id` is required and must match the host's current `pending_request_id` atomically so a replacement requester can never be approved by a stale Approve click; `request_id` is omitted or ignored for `deny`, `pause`, `takeover`, and `reset`. All POST mutations also verify live agent-control enablement inside the dispatcher before mutating state or invoking the panic kill switch.
+- Errors: `403 permission_required` (missing View/Launch on GET, or missing Launch on POST), `403 host_control_required` (missing Host control on POST), `400 invalid_request` (unknown field or invalid action), `409 revision_conflict` / `no_session` / `session_busy` (approval refused because `request_id` is missing/blank/stale, no request is pending, or kill-switch/cooldown is active), `503 temporarily_unavailable` (POST while the host MCP bridge is not active or agent control is disabled; no state mutation or workstation interruption occurs).
+
+```json
+{ "available": true, "state": "active", "active": true, "paused": false,
+  "awaiting_approval": false, "killed": false, "control_session_id": "spectator-1",
+  "agent_name": "MCP Computer Use", "reason": "Inspecting desktop layout",
+  "actions_per_sec": 3, "max_actions_per_sec": 10, "panic_hotkey": "Ctrl+Alt+Esc",
+  "panic_hotkey_registered": true, "spectator_isolated": true,
+  "cooldown_remaining_ms": 0,
+  "audit_tail": [
+    { "timestamp_ms": 1795221890100, "tool": "screen_capture", "outcome": "allowed", "summary": "1280x720 webp" },
+    { "timestamp_ms": 1795221890450, "tool": "clipboard_set", "outcome": "allowed", "summary": "<redacted 18 bytes>" }
+  ] }
+```
+
 ## Approve a device (`pairing.approve`)
 
 A device with **Approve new devices** or Host control approves a new one from the couch: it reads the waiting devices and types the PIN the new device shows. The Moonlight key comes from the PIN, so the host needs it and one click cannot do; the protocol and `PROTOCOL_VERSION` stay as they are.
@@ -869,7 +959,7 @@ Which stage of the host lost the caller's stream time, and the remedies the host
 
 The caller's stream is the one its device plays or watches; without one, `session_active` is false and `encoder`, `host_stages` and both lists are empty. `host_stages` is null before the first measured picture, and `dominant_stage` null when too little time was lost to name a stage. A stage is `capture`, `convert`, `encode`, `packetize` or `send` (clients read an unknown one as `unknown`).
 
-The one remedy is `bitrate_stepdown`: the stream's live bitrate a fifth lower, never below 500 kbps, capped where a client's `/bitrate` request would be (`max_bitrate`, and the codec's runtime cap: 2 Gbps for PyroWave, 500 Mbps otherwise), so `target_kbps` is what the host applies. The step keeps the launch's FEC share inside the bitrate, so the encoder's own rate moves by the same fifth and an undo gives it back exactly. As a manual change does, the client's bitrate takes over from the host's own bitrate controllers for the rest of the stream, undo included. `POST /stream/doctor/apply` with `{"action": "apply", "remedy": "bitrate_stepdown"}` applies it; `{"action": "undo", "remedy": "bitrate_stepdown", "trial_id": "t-3"}` returns to `previous_value`. Trials live in the stream and end with it; nothing is saved. A trial whose bitrate something else changed since (the player, or another client request) has `can_undo` false, and its undo is refused with 422 `not_writable` so that change stays. An undo the host's limit now holds below `previous_value` is refused with 422 `not_writable` (`capped`) and the trial stays; a bitrate that moved between the host reading and setting it is refused the same way (`bitrate_changed`), with nothing changed. Only the stream's owner applies a remedy: a guest reads the snapshot with `caller_is_owner` false and each remedy's `reason` `not_owner`, and a device without Launch reads `permission_required`. Other refusals name `at_minimum`, `trial_active`, `bitrate_unknown`, `no_trial` (422 `invalid_value`) and `unknown_remedy` (422 `invalid_value`).
+The remedies are `bitrate_stepdown` and `wifi_keep_awake`. `bitrate_stepdown` lowers the stream's live bitrate by a fifth, never below 500 kbps, capped where a client's `/bitrate` request would be (`max_bitrate`, and the codec's runtime cap: 2 Gbps for PyroWave, 500 Mbps otherwise), so `target_kbps` is what the host applies. The step keeps the launch's FEC share inside the bitrate, so the encoder's own rate moves by the same fifth and an undo gives it back exactly. As a manual change does, the client's bitrate takes over from the host's own bitrate controllers for the rest of the stream, undo included. `wifi_keep_awake` turns on gap-only 4-byte (`RLKA`) video-port keep-awake datagrams at the default 2 ms interval for this stream so aggressive Wi-Fi power saving does not batch frames into stutters; its trial runs independently of `bitrate_stepdown` and refuses with `already_active` when keep-awake is already enabled. `POST /stream/doctor/apply` with `{"action": "apply", "remedy": "bitrate_stepdown"}` (or `"wifi_keep_awake"`) applies it; `{"action": "undo", "remedy": "bitrate_stepdown", "trial_id": "t-3"}` returns to `previous_value`. Trials live in the stream and end with it; nothing is saved. A trial whose bitrate something else changed since (the player, or another client request) has `can_undo` false, and its undo is refused with 422 `not_writable` so that change stays. An undo the host's limit now holds below `previous_value` is refused with 422 `not_writable` (`capped`) and the trial stays; a bitrate that moved between the host reading and setting it is refused the same way (`bitrate_changed`), with nothing changed. Only the stream's owner applies a remedy: a guest reads the snapshot with `caller_is_owner` false and each remedy's `reason` `not_owner`, and a device without Launch reads `permission_required`. Other refusals name `at_minimum`, `trial_active`, `already_active`, `bitrate_unknown`, `no_trial` (422 `invalid_value`) and `unknown_remedy` (422 `invalid_value`).
 
 ## Reserved features
 
@@ -972,6 +1062,7 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 | `quick_suspend` | `QuickSuspendStatus`, `SuspendState`, `QuickSuspendRequest` |
 | `curtain` | `LaunchCurtainSnapshot`, `CurtainPhase`, `CurtainPrompt`, `CurtainDismissRequest` |
 | `hub` | `HubSnapshot`, `HubCapabilitiesSnapshot`, `CoverEntry`, `SyncProfile`, `ProfileScope`, `NetworkMatcher`, `StreamProfileSpec`, `DisplayMatcher`, `InputDeckSummary`, `HostOverrideSummary`, `ProfileWrite`, `ProfileDeleteResult` |
+| `workstation_agent` | `PATH`, `MAX_AUDIT_TAIL`, `WorkstationAgentStatus`, `WorkstationAgentState`, `WorkstationAgentAuditRow`, `WorkstationAgentAction`, `WorkstationAgentActionRequest` |
 | `usb` | `TUNNEL_PATH`, `UPGRADE`, `TOKEN_HEADER`, `TOKEN_BYTES`, `TOKEN_TTL_SECS` |
 | `error` | `ErrorBody`, `ApiError`, `ErrorCode` with `ErrorCode::status()`, the table in [Errors](#errors) |
 

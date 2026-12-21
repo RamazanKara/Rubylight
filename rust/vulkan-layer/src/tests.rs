@@ -993,3 +993,21 @@ fn manifest_declares_vulkan_1_4_api_version() {
         "layer manifest should advertise Vulkan 1.4.0 to avoid loader version warnings"
     );
 }
+
+#[test]
+fn fill_known_pnext_walks_chain_and_zeros_image_compression_properties() {
+    let mut props = ImageCompressionProperties {
+        kind: IMAGE_COMPRESSION_PROPERTIES_EXT,
+        next: ptr::null_mut(),
+        flags: 0xDEAD_BEEF,
+        fixed_rate_flags: 0x1234,
+    };
+    let mut head = VulkanHeader {
+        kind: 999,
+        next: (&raw mut props).cast(),
+    };
+    // SAFETY: `head` and `props` are live aligned structs forming a valid pNext chain.
+    unsafe { fill_known_pnext((&raw mut head).cast()) };
+    assert_eq!(props.flags, 0);
+    assert_eq!(props.fixed_rate_flags, 0);
+}

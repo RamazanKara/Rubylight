@@ -420,7 +420,8 @@ impl Worker {
         {
             let now = Instant::now();
             self.tail_drops_handled = drops_before;
-            self.slices.reset();
+            self.slices.reset_recycling(&mut self.recycled);
+            self.drain_recycled();
             self.discontinuity(now);
         } else if s.dvr.video_drops() > self.video_drops_seen {
             self.keyframe_due(Instant::now());

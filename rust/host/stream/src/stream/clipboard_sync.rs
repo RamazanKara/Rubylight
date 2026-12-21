@@ -404,7 +404,13 @@ impl Outbox {
     fn put(&self, frame: Frame) {
         let mut q = self.frames.lock().unwrap();
         if q.len() >= OUTBOX_LIMIT {
-            q.pop_front();
+            // Never evict pending file chunk requests when text/image bursts overflow the queue;
+            // evict the oldest non-chunk-request entry instead.
+            if let Some(pos) = q.iter().position(|f| f.kind != KIND_FILE_CHUNK_REQ) {
+                q.remove(pos);
+            } else if frame.kind != KIND_FILE_CHUNK_REQ {
+                return;
+            }
         }
         q.push_back(frame);
         self.queued.store(true, Ordering::Release);
@@ -614,3 +620,56 @@ impl PeerSync {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
+
+#[cfg(test)]
+mod outbox_tests {
+    use super::*;
+
+    #[test]
+    fn outbox_never_evicts_file_chunk_requests_under_copy_bursts() {
+        let outbox = Outbox::default();
+        outbox.put(Frame {
+            kind: KIND_FILE_CHUNK_REQ,
+            token: 0,
+            payload: b"chunk-req-1".to_vec(),
+        });
+        for i in 1..=(OUTBOX_LIMIT * 2) {
+            outbox.put(Frame {
+                kind: KIND_TEXT,
+                token: i as u32,
+                payload: format!("copy-{i}").into_bytes(),
+            });
+        }
+        let mut saw_chunk_req = false;
+        let mut count = 0;
+        while let Some(frame) = outbox.take() {
+            count += 1;
+            if frame.kind == KIND_FILE_CHUNK_REQ {
+                assert_eq!(frame.payload, b"chunk-req-1");
+                saw_chunk_req = true;
+            }
+        }
+        assert!(
+            saw_chunk_req,
+            "file chunk request must survive text/image bursts"
+        );
+        assert_eq!(count, OUTBOX_LIMIT);
+
+        // When saturated strictly with chunk requests, a text burst must not evict any of them.
+        for i in 0..OUTBOX_LIMIT {
+            outbox.put(Frame {
+                kind: KIND_FILE_CHUNK_REQ,
+                token: 0,
+                payload: format!("req-{i}").into_bytes(),
+            });
+        }
+        outbox.put(Frame {
+            kind: KIND_TEXT,
+            token: 99,
+            payload: b"text".to_vec(),
+        });
+        let q = outbox.frames.lock().unwrap();
+        assert_eq!(q.len(), OUTBOX_LIMIT);
+        assert!(q.iter().all(|f| f.kind == KIND_FILE_CHUNK_REQ));
+    }
+}

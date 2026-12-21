@@ -60,6 +60,7 @@ Useful options:
 | `-FetchDependencies` | Download, verify and build the pinned SDKs and driver packages missing from the dependency folder. |
 | `-Package` | Build the portable package and installer (needs the `Build` stage). |
 | `-DebugBuild` | Build debug executables for development. Use release builds for streaming measurements. |
+| `-ValidationBuild` | Use 16 codegen units for the host workspace in disposable CI builds. Dependencies, drivers and the service keep their normal settings. Pushes to `main` use the shipping profile because a tag can promote their artifacts. |
 | `-PyrowaveRoot` | Reuse an existing PyroWave SDK. Its identity must match the pinned revision and patches. |
 | `-FfmpegRoot` | Reuse an existing `rust/tools/build_ffmpeg.sh` build. Its `build-info.txt` must name the pinned source and the LGPL. |
 | `-DriverRoot <path>` | Take `nefconc.exe` and the Playnite plugin from a Vibepollo 2.0.0 tools folder instead of fetching the pinned release. |
@@ -98,7 +99,7 @@ Cargo alone cannot build the Windows crates: `butterpollo-win-abi`'s build scrip
 | `BUTTERPOLLO_MSVC_ROOT` | `rust/build.ps1` | Default for `-MsvcSdk`. |
 | `BUTTERPOLLO_TEST_FFMPEG_ROOT` | the ignored FFmpeg tests | The FFmpeg build's `bin` folder; `rust/build.ps1` sets it and runs them. |
 
-The crates under `rust/core` build and test on any OS without the Windows SDKs. To run just the host library tests from the checkout root, use `python3 tools/dev.py cargo --incremental -- test -p butterpollo-session --locked --lib library::`.
+The crates under `rust/core` build and test on any OS without the Windows SDKs. To run just the host library tests from the checkout root, use `python3 tools/dev.py cargo -- test -p butterpollo-session --locked --lib library::` (add `--incremental` when iterating tightly on a single crate).
 
 ## Development checks
 
@@ -111,7 +112,7 @@ Development and release verification follow four tiers so fast cross-platform wo
 | **Tier 0** | Linux / local dev host | `python3 tools/dev.py check --local` — `rust/core/*` crates, Nightjar `client/protocol/*`, single-ABI Android `android-dev` / JVM tests (when Android SDK is installed), web console (`rust/web`), and Python/doc/architecture gates (`i18n.py`, `arch_check.py`, `code_map.py`, `generated_docs.py`, `generate-settings.py`, `gen_design_tokens.py`). Uses the pinned `rust-toolchain.toml` (`1.98.1`, native host triple, no `cargo +stable` overrides) and an NVMe-backed user cache directory (`~/.cache/rubylight-build` and `~/.cache/rubylight-target-pool`, respecting `XDG_CACHE_HOME`, `RUBYLIGHT_LOCK_DIRECTORY`, and `RUBYLIGHT_TARGET_POOL` — never `/tmp` tmpfs). Windows-only host/driver/service crates are explicitly reported as `windows-only` on Linux. |
 | **Tier 1** | Remote Windows build worker | Incremental/dirty remote checks for Windows host, driver, and service crates (`rust/windows/*`, `rust/host/*`, `rust/service`, `rust/setup`, Windows-only `rust/release` tests), full pre-push `tools\dev.ps1 check`, and `rust\build.ps1`. Keep short `TEMP`/`TMP` (e.g. `D:\t`), run process-launching/GUI checks in an interactive desktop session (not SSH session 0), and prefer loopback (`127.0.0.1`/`[::1]`) listens to avoid Windows Defender Firewall prompts. |
 | **Tier 2** | Radeon / hardware workstation | Isolated end-to-end streaming (`rust/release/e2e.py`, `protocol.py`), `rust/release/check.ps1`, `tools/hw/laptop-host.ps1`, and attached device checks. Exit code 3 is an AMD encoder hang: stop immediately and investigate, never retry. |
-| **Tier 3** | CI & release | `python3 tools/release_prep.py <version>` (idempotent manifest-backed prep, `service_inputs.py`, `bump.py`, `client/app/build.gradle` bump, 3-tier changelog drafts + 500-char Play changelog, contributor/port-credit audits, `prev-tag..HEAD` review packet, static gates), `python3 tools/ci.py --json`, single trusted Nightjar `dry_run=true` -> Windows Defender scan -> verified exact-SHA promotion on stable tag push, SignPath/Certum signing, `previous_service.py` reuse, and post-publish `check.ps1` + `smoke.ps1` remote asset verification (`VALIDATION.json` + `REAL-CLIENT.json`). |
+| **Tier 3** | CI & release | `python3 tools/release_prep.py <version>` (idempotent manifest-backed prep, `service_inputs.py`, `bump.py`, `client/app/build.gradle` bump, 3-tier changelog drafts + 500-char Play changelog, contributor/port-credit audits, `prev-tag..HEAD` review packet, static gates), `python3 tools/ci.py --json`, Nightjar `release.yml` stable tag build (with optional verified exact-SHA `dry_run=true` promotion), SignPath/Certum signing, `previous_service.py` reuse, and post-publish `check.ps1` + `smoke.ps1` remote asset verification (`VALIDATION.json` + `REAL-CLIENT.json`). |
 
 After the build script has configured the SDK paths in the same PowerShell session, the ordinary Rust checks are:
 
@@ -135,24 +136,28 @@ python3 tools/dev.py check --local --paths rust/core/session/src/library client/
 
 `--paths` replaces change detection. A directory includes tracked files and new files that Git does not ignore. You can also name a deleted file. Add `--dry-run` to see which crates get tests and which dependants get a compile check. Local host formatting covers the crates selected for testing. The full pre-push check still checks workspace formatting.
 
+On Linux, edits to Workstation policy, workspace contracts or the probe select a separate `workstation` check. Run it directly with `python3 tools/dev.py check --local --paths rust/probes/src/workstation.rs`. It runs the portable report and loopback tests in `workstation_probe` with simulated Windows sessions. The full `butterpollo-probes` package still appears under `host-windows` because other binaries require Windows.
+
 For Android, name a production class to select its tests or name a test file to run that class directly. For example, `python3 tools/dev.py check --local --paths client/app/src/main/java/com/limelight/AppView.java` selects AppView tests. Planning a folder reads each candidate test source at most once.
 
-Local Android checks keep generated classes, test results and lint reports under the locked Gradle target. Look for `-PrubylightAppBuildDir` in the app log to find the directory (normally `gradle-rust/app` in the target pool). Android Studio, CI and standalone Gradle builds still use `client/app/build`.
+Local Android checks keep generated classes, test results and lint reports in a separate directory for each checkout under the locked Gradle target. This keeps tests from another worktree out of the run. Look for `-PrubylightAppBuildDir` in the app log to find the directory (normally `gradle-rust/app-<checkout hash>` in the target pool). Android Studio, CI and standalone Gradle builds still use `client/app/build`.
 
 To measure library changes, run the two release benchmarks separately on an idle machine. Each reports the median of 11 runs and checks the result. The host imports 1,500 ROMs using one emulator. Nightjar merges 5,000 games and hides 500 of them. Both use synthetic, in-memory libraries, so the timings exclude disk scans, network requests and rendering.
 
 ```sh
-python3 tools/dev.py cargo --incremental -- test --locked --release -p butterpollo-session --lib library_import_benchmark -- --ignored --nocapture
-python3 tools/dev.py cargo --client --incremental -- test --locked --release -p nightjar-policy --lib library_merge_benchmark -- --ignored --nocapture
+python3 tools/dev.py cargo -- test --locked --release -p butterpollo-session --lib library_import_benchmark -- --ignored --nocapture
+python3 tools/dev.py cargo --client -- test --locked --release -p nightjar-policy --lib library_merge_benchmark -- --ignored --nocapture
 ```
 
 Use `tools\dev.ps1 check -DryRun` to preview the checks selected for this
 worktree's changes, `tools\dev.ps1 check -Local` for fast inner-loop checks
-(checkout-pinned `CARGO_INCREMENTAL=1` target slot, `nextest --profile local`,
-tests on directly edited crates, `cargo check --tests` on transitive dependants),
+(shared warm target-pool slots with `sccache` and `CARGO_INCREMENTAL=0`,
+`nextest --profile local`, tests on directly edited crates, `cargo check --tests`
+on transitive dependants, and narrowed Python test suites for non-plumbing edits),
 and `tools\dev.ps1 check` for the full pre-push check. Hand-run Cargo commands
-can pass `--incremental` (`python tools/dev.py cargo --incremental -- ...`) to
-use the same pinned incremental slot instead of shared `sccache` slots. Changes are
+and `check` both accept `--incremental` (or `RUBYLIGHT_INCREMENTAL=1`) as an
+explicit opt-in for a checkout-pinned `CARGO_INCREMENTAL=1` target slot instead
+of shared `sccache` slots. Changes are
 compared against the merge base with `-Base` (default `origin/main`), plus
 uncommitted files; `-Base HEAD` checks only uncommitted changes. Each build
 stage takes its own lane (below), so stages of different worktrees run side by
@@ -192,8 +197,10 @@ measured for a host stage on 2026-11-18), whichever is fewer (for example, 4 on
 a 16-thread / 64 GB desktop and 2 on a 16-thread / 32 GB laptop);
 `RUBYLIGHT_CARGO_SLOTS` overrides it. When fewer Cargo stages are active, Cargo
 scales `-j` up dynamically (up to 12; `RUBYLIGHT_CARGO_JOBS` overrides it).
-`dev.py` also auto-enables `sccache` when found on `PATH` (`RUBYLIGHT_NO_SCCACHE=1`
-disables it), defaults `CARGO_PROFILE_DEV_DEBUG=0` (matching CI), and reuses the
+`dev.py` also auto-enables `sccache` when found on `PATH` (starting its server
+detached with `SCCACHE_IDLE_TIMEOUT=3600`, plus `SCCACHE_CACHE_SIZE=40G` by
+default on Linux; `RUBYLIGHT_NO_SCCACHE=1` disables it), defaults
+`CARGO_PROFILE_DEV_DEBUG=0` (matching CI), and reuses the
 local Gradle daemon with scaled test forks (`RUBYLIGHT_GRADLE_NO_DAEMON=1` /
 `RUBYLIGHT_GRADLE_TEST_FORKS` override). A Cargo, target or web lane is a file
 held open without sharing: Windows closes it when its owner exits, so a crashed

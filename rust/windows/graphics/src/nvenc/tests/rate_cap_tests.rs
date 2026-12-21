@@ -69,7 +69,7 @@ fn a_five_frame_vbv_is_the_bound_until_the_host_caps_under_it() -> Result<()> {
     let mut encoder = session_with(
         &Negotiated::default(),
         ApiVersion(13, 0),
-        "stream_preset = reference\n",
+        "nvenc_vbv_increase = 400\n",
     )?;
     let ceiling = encoder.config.rcParams.vbvBufferSize;
     assert!(u64::from(ceiling).abs_diff(single * 5) <= 5, "{ceiling}");

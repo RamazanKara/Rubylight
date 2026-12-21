@@ -3,7 +3,7 @@
 
 use super::{
     Display, adapter_pnp_id, displays, gpus, hardware_adapter, headless_candidate, output,
-    preference_orders, probe_skips_display, select_display,
+    preference_orders, select_display,
 };
 use crate::text::from_wide;
 use anyhow::{Context, Result, bail};
@@ -29,7 +29,7 @@ pub struct Device {
     /// where the device can still encode.
     pub output: Option<IDXGIOutput1>,
     pub display: std::sync::Arc<Display>,
-    /// The PCI vendor of the device's adapter. Streams encode only on AMD and NVIDIA.
+    /// The PCI vendor of the device's adapter. Streams encode on AMD, NVIDIA or Intel.
     pub vendor: u32,
     // Capture and all encoder clones read one watched colour snapshot.
     color: Option<std::sync::Arc<output::Color>>,
@@ -141,16 +141,27 @@ impl Device {
             .map_or(Ok(None), |color| color.read().0.map_err(anyhow::Error::msg))
     }
     /// [`Self::new_adapter`] with no GPU chosen. With no display, or one on an
-    /// Intel or software adapter, that is the GPU a stream would encode on,
-    /// which on a PC with AMD and NVIDIA cards is the one with the most video
-    /// memory: the AMF tests and examples that open `Device::new("")` then get
-    /// an NVIDIA device there and fail in AMF.
+    /// unsupported or software adapter, that is the GPU a stream would encode
+    /// on, which on a PC with AMD and NVIDIA cards is the one with the most
+    /// video memory: the AMF tests and examples that open `Device::new("")`
+    /// then get an NVIDIA device there and fail in AMF. On a hybrid PC whose
+    /// display runs on Intel, Automatic still prefers AMD or NVIDIA when one
+    /// exists; Intel is used automatically only on Intel-only PCs.
     pub fn new(name: &str) -> Result<Self> {
         Self::new_adapter(name, "", "")
     }
     /// A device for work that needs a GPU, not a particular picture: encoder
     /// probes and tools. A display that is gone is replaced by the primary.
     pub fn new_adapter(name: &str, adapter_name: &str, pnp_id: &str) -> Result<Self> {
+        Self::for_probe(name, adapter_name, pnp_id, "auto")
+    }
+
+    pub(crate) fn for_probe(
+        name: &str,
+        adapter_name: &str,
+        pnp_id: &str,
+        capture: &str,
+    ) -> Result<Self> {
         let choices = displays()?;
         let display = match select_display(&choices, name) {
             Ok(display) => display,
@@ -171,19 +182,22 @@ impl Device {
             if !hardware_adapter(&desc) {
                 return Self::without_display(adapter_name, pnp_id);
             }
-            // With no GPU chosen, a monitor on an Intel card must not hide an
-            // AMD or NVIDIA card that can encode. The stream then captures and
-            // encodes on that card too (`stream_adapter`), so the probe
-            // promises what it delivers.
-            if gpus().is_ok_and(|all| {
-                let vendors: Vec<u32> = all.iter().map(|gpu| gpu.vendor).collect();
-                probe_skips_display(
-                    desc.VendorId,
-                    !adapter_name.is_empty() || !pnp_id.is_empty(),
-                    &vendors,
-                )
-            }) {
-                return Self::without_display(adapter_name, pnp_id);
+            // Match streaming on hybrid laptops and dual-Intel desktops. DDX
+            // captures on the display owner, whereas WGC can use another GPU.
+            if encoder_gpu::display_bound(capture) {
+                return Self::with_display(Some(display.clone()), "", "");
+            }
+            if adapter_name.is_empty() && pnp_id.is_empty() {
+                let all = gpus()?;
+                let ranked: Vec<_> = all.iter().map(super::Gpu::ranked).collect();
+                if let Some(index) = encoder_gpu::pinned(&ranked, Some(desc.VendorId)) {
+                    let chosen = &all[index];
+                    return Self::with_display(
+                        Some(display.clone()),
+                        &chosen.name,
+                        chosen.pnp_id.as_deref().unwrap_or_default(),
+                    );
+                }
             }
         }
         Self::with_display(display.cloned(), adapter_name, pnp_id)
@@ -308,9 +322,9 @@ impl Device {
                 bail!("{}", encoder_gpu::Refusal::NoGpu);
             }
             // With no GPU chosen, the adapter a stream pins to (on a PC with
-            // several GPUs the discrete AMD or NVIDIA one), else AMD first,
-            // then NVIDIA. Neither leaves the first one, which the encoder
-            // refuses.
+            // several GPUs an AMD or NVIDIA one when available, else Intel),
+            // else AMD first, then NVIDIA, then Intel. None leaves the first
+            // one, which the encoder refuses.
             let descs: Vec<DXGI_ADAPTER_DESC1> = candidates.iter().map(|c| c.2).collect();
             let orders = if descs.len() > 1 {
                 preference_orders()
@@ -378,7 +392,13 @@ impl Device {
             let context = context.unwrap();
             let multithread: ID3D11Multithread = context.cast()?;
             let _ = multithread.SetMultithreadProtected(true);
-            elevate_gpu_thread_priority(&device);
+            let vendor = adapter.GetDesc1()?.VendorId;
+            // Realtime GPU thread priority stays AMD-only (0x1002), matching
+            // `rubylight-vdisplay/driver/src/direct_3d_device.rs`: priority 7
+            // can starve an NVIDIA scheduler under HAGS (#249/#263/#315).
+            if vendor == 0x1002 {
+                elevate_gpu_thread_priority(&device);
+            }
             let color = output
                 .as_ref()
                 .map(|output| output::Color::open(output, &display.display_name))
@@ -393,7 +413,7 @@ impl Device {
                 context,
                 output,
                 display: std::sync::Arc::new(display),
-                vendor: adapter.GetDesc1()?.VendorId,
+                vendor,
                 color,
             })
         }
@@ -478,9 +498,9 @@ impl GpuMismatch {
 /// Desktop Duplication duplicates a display only on the GPU that renders it.
 /// A device on the selected GPU is replaced by one on that GPU: the encoder
 /// follows the captured frames, so the stream encodes there and says so
-/// instead of ending without a picture. Rubylight encodes only on AMD and
-/// NVIDIA, so a display driven by another vendor's GPU fails with the refusal,
-/// which suggests WGC capture, instead of moving there.
+/// instead of ending without a picture. Rubylight encodes on AMD, NVIDIA and
+/// Intel, so a display driven by an unsupported vendor's GPU fails with the
+/// refusal, which suggests WGC capture, instead of moving there.
 pub(super) fn duplication_device<D>(
     selected: D,
     mismatch: impl FnOnce(&D) -> Option<GpuMismatch>,

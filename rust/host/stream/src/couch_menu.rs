@@ -37,12 +37,8 @@ use rubylight_native_api::{
     error::ErrorCode, radeon::Value as ApiValue, session::State as ApiSessionState,
 };
 use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Weak,
-        atomic::Ordering,
-        mpsc::{self, RecvTimeoutError, TrySendError},
-    },
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Condvar, Mutex, Weak, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -72,6 +68,8 @@ pub struct PeerMenu {
     shared: Option<Arc<menu::Shared>>,
     /// `None` when the session cannot have the menu or it is off.
     filter: Option<Filter>,
+    /// The trigger configuration `filter` was constructed with.
+    open_with: Option<OpenWith>,
     size: [u32; 2],
     /// The configuration revision the filter and refusal were read at.
     config_version: Option<u64>,
@@ -139,32 +137,47 @@ impl PeerMenu {
         let mode = s.stream_mode();
         let size = [mode.width, mode.height];
         self.size = size;
-        self.filter = None;
         // Every way to open the menu turned off is the off state too: an
         // already-open menu would otherwise stay drawn (the worker draws
         // whatever the triggers now say) until its idle close.
         let mut nowhere_to_open = false;
+        let mut made_filter = false;
         let reason = if s.launch.role == Role::InputOnly {
+            self.filter = None;
+            self.open_with = None;
             refusal(s.launch.role, size)
         } else {
             match config() {
                 Err(error) => {
+                    self.filter = None;
+                    self.open_with = None;
                     tracing::warn!(error = %format!("{error:#}"), "couch menu: configuration unavailable; the menu is off for this stream");
                     Some("couch menu: the configuration did not load".into())
                 }
                 Ok(c) if !c.couch_menu() => {
+                    self.filter = None;
+                    self.open_with = None;
                     Some("couch menu: off for this stream (couch_menu)".into())
                 }
                 Ok(c) => {
                     let open_with = OpenWith::from_config(&c);
                     nowhere_to_open =
                         !open_with.controller && !open_with.keyboard && !open_with.touch;
-                    self.filter = Some(Filter::new(
-                        s.couch_menu.clone(),
-                        open_with,
-                        size[0],
-                        size[1],
-                    ));
+                    // Preserve an existing filter when its triggers did not change
+                    // so unrelated host config saves never wipe held/masked inputs
+                    // or reset an open menu back to its main page.
+                    if self.filter.is_none() || self.open_with != Some(open_with) {
+                        self.filter = Some(Filter::new(
+                            s.couch_menu.clone(),
+                            open_with,
+                            size[0],
+                            size[1],
+                        ));
+                        self.open_with = Some(open_with);
+                        made_filter = true;
+                    } else if let Some(filter) = &mut self.filter {
+                        filter.resize(size[0], size[1]);
+                    }
                     refusal(s.launch.role, size)
                 }
             }
@@ -175,7 +188,7 @@ impl PeerMenu {
         if refused || nowhere_to_open {
             s.couch_menu.close();
         }
-        self.filter.is_some()
+        made_filter
     }
     /// When the filter wants an empty batch: a hold completing.
     pub(crate) fn next_due(&self) -> Option<Instant> {
@@ -262,9 +275,177 @@ pub(crate) fn apply_batch(
     batch
 }
 
+#[derive(Default)]
+struct NavInbox {
+    queue: VecDeque<Nav>,
+    sender_dropped: bool,
+    worker_exited: bool,
+}
+
+/// Bounded navigation mailbox between the control loop and one menu worker.
+/// Coalesces consecutive pointer hovers and always preserves `Nav::Opened` and
+/// `Nav::Closed` in chronological order even if the queue fills while a
+/// blocking action runs.
+#[derive(Default)]
+struct NavChannel {
+    inbox: Mutex<NavInbox>,
+    wake: Condvar,
+}
+
+enum RecvNav {
+    Item(Nav),
+    Timeout,
+    Disconnected,
+}
+
+struct NavSender(Arc<NavChannel>);
+
+impl NavSender {
+    /// Returns `false` if the worker has already exited and must be respawned.
+    fn send(&self, navs: &[Nav]) -> bool {
+        let mut inbox = self
+            .0
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inbox.worker_exited {
+            return false;
+        }
+        for &next in navs {
+            if matches!(next, Nav::Hover { .. })
+                && matches!(inbox.queue.back(), Some(Nav::Hover { .. }))
+            {
+                *inbox.queue.back_mut().unwrap() = next;
+                continue;
+            }
+            let is_lifecycle = matches!(next, Nav::Opened | Nav::Closed);
+            if inbox.queue.len() >= NAV_QUEUE {
+                if !is_lifecycle {
+                    continue;
+                }
+                if let Some(pos) = inbox
+                    .queue
+                    .iter()
+                    .position(|queued| !matches!(queued, Nav::Opened | Nav::Closed))
+                {
+                    inbox.queue.remove(pos);
+                } else {
+                    inbox.queue.pop_front();
+                }
+            }
+            inbox.queue.push_back(next);
+        }
+        self.0.wake.notify_one();
+        true
+    }
+}
+
+impl Drop for NavSender {
+    fn drop(&mut self) {
+        let mut inbox = self
+            .0
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inbox.sender_dropped = true;
+        self.0.wake.notify_one();
+    }
+}
+
+struct NavReceiver(Arc<NavChannel>);
+
+impl NavReceiver {
+    fn try_recv(&self) -> Option<Nav> {
+        self.0
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .queue
+            .pop_front()
+    }
+
+    /// Drains stale navigation pressed while a blocking action ran, returning
+    /// the last `Nav::Opened` or `Nav::Closed` transition (if any) so menu and
+    /// frame state always resynchronize.
+    fn drain_preserving_lifecycle(&self) -> Option<Nav> {
+        let mut inbox = self
+            .0
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut last_lifecycle = None;
+        while let Some(queued) = inbox.queue.pop_front() {
+            if matches!(queued, Nav::Opened | Nav::Closed) {
+                last_lifecycle = Some(queued);
+            }
+        }
+        last_lifecycle
+    }
+
+    fn recv(&self) -> Option<Nav> {
+        let mut inbox = self
+            .0
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if let Some(next) = inbox.queue.pop_front() {
+                return Some(next);
+            }
+            if inbox.sender_dropped {
+                return None;
+            }
+            inbox = self
+                .0
+                .wake
+                .wait(inbox)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    fn recv_timeout(&self, timeout: Duration) -> RecvNav {
+        let deadline = Instant::now() + timeout;
+        let mut inbox = self
+            .0
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if let Some(next) = inbox.queue.pop_front() {
+                return RecvNav::Item(next);
+            }
+            if inbox.sender_dropped {
+                return RecvNav::Disconnected;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return RecvNav::Timeout;
+            }
+            let (next_inbox, result) = self
+                .0
+                .wake
+                .wait_timeout(inbox, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            inbox = next_inbox;
+            if result.timed_out() && inbox.queue.is_empty() && !inbox.sender_dropped {
+                return RecvNav::Timeout;
+            }
+        }
+    }
+
+    fn mark_worker_exited(&self) {
+        let mut inbox = self
+            .0
+            .inbox
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inbox.worker_exited = true;
+    }
+}
+
 struct Worker {
     shared: Arc<menu::Shared>,
-    nav: mpsc::SyncSender<Nav>,
+    nav: NavSender,
 }
 
 /// The menu workers of the control loop's sessions, by launch id: one per
@@ -280,30 +461,16 @@ impl Workers {
             return;
         }
         let id = &s.launch.id;
-        let mut nav = nav.into_iter().peekable();
         if let Some(worker) = self.0.get(id)
             && Arc::ptr_eq(&worker.shared, &s.couch_menu)
+            && worker.nav.send(&nav)
         {
-            while let Some(&next) = nav.peek() {
-                // A full queue drops this navigation, never blocks the
-                // control loop behind a running action.
-                match worker.nav.try_send(next) {
-                    Ok(()) => {
-                        nav.next();
-                    }
-                    Err(TrySendError::Full(_)) => return,
-                    Err(TrySendError::Disconnected(_)) => break,
-                }
-            }
-            if nav.peek().is_none() {
-                return;
-            }
+            return;
         }
         self.0.remove(id);
-        let Some(worker) = spawn(h, s) else { return };
-        for next in nav {
-            let _ = worker.nav.try_send(next);
-        }
+        let Some(worker) = spawn(h, s, &nav) else {
+            return;
+        };
         self.0.insert(id.clone(), worker);
     }
     /// Drops the workers of sessions `keep` refuses; each ends on its own.
@@ -312,8 +479,11 @@ impl Workers {
     }
 }
 
-fn spawn(h: &Shared, s: &Arc<Session>) -> Option<Worker> {
-    let (sender, receiver) = mpsc::sync_channel(NAV_QUEUE);
+fn spawn(h: &Shared, s: &Arc<Session>, initial: &[Nav]) -> Option<Worker> {
+    let channel = Arc::new(NavChannel::default());
+    let sender = NavSender(channel.clone());
+    let receiver = NavReceiver(channel);
+    let _ = sender.send(initial);
     let locale = h.config.read().unwrap().get("locale", "en").to_owned();
     let (host, session, shared) = (h.clone(), Arc::downgrade(s), s.couch_menu.clone());
     match std::thread::Builder::new()
@@ -373,6 +543,20 @@ fn ascii_name(text: &str) -> String {
     out
 }
 
+/// Ensures the shared overlay closes and drops its frame whenever the menu
+/// worker exits (disconnect, session stop, startup refusal, or panic).
+struct WorkerExitGuard<'a> {
+    shared: &'a menu::Shared,
+    navs: &'a NavReceiver,
+}
+
+impl Drop for WorkerExitGuard<'_> {
+    fn drop(&mut self) {
+        self.navs.mark_worker_exited();
+        self.shared.close();
+    }
+}
+
 /// The menu worker: waits while the menu is closed, draws pages while it is
 /// open and runs the actions, which can block for seconds. It ends when the
 /// control loop drops its sender or the session stops.
@@ -380,9 +564,10 @@ fn run(
     h: &Shared,
     session: &Weak<Session>,
     shared: &menu::Shared,
-    navs: &mpsc::Receiver<Nav>,
+    navs: &NavReceiver,
     locale: &str,
 ) {
+    let _exit_guard = WorkerExitGuard { shared, navs };
     let mut menu = match strings(locale, items::ITEMS) {
         Ok(strings) => Menu::new(strings),
         Err(reason) => {
@@ -394,13 +579,15 @@ fn run(
     };
     let mut shown: Option<Frame> = None;
     let mut digest: Option<u64> = None;
+    let mut published_state: Option<u64> = None;
     let mut cache = SnapshotCache::default();
     let mut locale = locale.to_owned();
     let mut locale_version = h.config_version.load(Ordering::Acquire);
     let mut refresh_at = Instant::now();
     let mut last_activity = Instant::now();
-    // A new worker draws an open menu before it waits.
-    let mut nav = None;
+    // Consume an initial queued event (typically Nav::Opened) if already sent;
+    // otherwise draw an already-open menu before waiting.
+    let mut nav = navs.try_recv();
     loop {
         let Some(s) = session.upgrade() else { return };
         if s.stopping() {
@@ -423,7 +610,7 @@ fn run(
         }
         // One page per iteration, for both the navigation and the draw.
         let open_at_top = menu::Shared::is_open(shared.load());
-        let page = if open_at_top {
+        let mut page = if open_at_top {
             Page::new(h, &s, shared, &locale, &mut cache)
         } else {
             None
@@ -433,32 +620,70 @@ fn run(
                 menu.reset_open();
                 shown = None;
                 digest = None;
+                published_state = None;
                 last_activity = now;
             }
             Some(Nav::Closed) => {
                 menu.reset();
                 shown = None;
                 digest = None;
+                published_state = None;
                 last_activity = now;
             }
             Some(nav) if open_at_top => {
                 last_activity = now;
-                if let Some(page) = &page
-                    && let Some(action) = menu.nav(nav, now, &page.snap, &page.layout)
+                if let Some(current_page) = &page
+                    && let Some(action) =
+                        menu.nav(nav, now, &current_page.snap, &current_page.layout)
                 {
                     if action == Action::Close {
                         shared.close();
+                        menu.reset();
+                        shown = None;
+                        digest = None;
+                        published_state = None;
+                        page = None;
                     } else {
                         // "Working..." while the action runs.
-                        page.draw(&menu, shared, &mut shown, &mut digest);
+                        current_page.draw(
+                            &menu,
+                            shared,
+                            &mut shown,
+                            &mut digest,
+                            &mut published_state,
+                        );
                         let result = act(h, &s, &action, menu.strings());
                         if let Err(failure) = &result {
                             tracing::warn!(?action, code = ?failure.code(), "couch menu: {}", failure.message());
                         }
                         menu.finish(result.map_err(|failure| failure.message().to_owned()));
                         // Navigation pressed while the action ran is stale:
-                        // drop it instead of replaying it onto the result.
-                        while navs.try_recv().is_ok() {}
+                        // drop it, but preserve close/open lifecycle events so
+                        // menu focus and frame state never get stuck stale.
+                        match navs.drain_preserving_lifecycle() {
+                            Some(Nav::Opened) => {
+                                menu.reset_open();
+                                shown = None;
+                                digest = None;
+                                published_state = None;
+                            }
+                            Some(Nav::Closed) => {
+                                menu.reset();
+                                shown = None;
+                                digest = None;
+                                published_state = None;
+                            }
+                            _ => {}
+                        }
+                        last_activity = Instant::now();
+                        // Rebuild the page from live post-action state so toggled
+                        // items (Night mode, Headphone surround, Privacy curtain,
+                        // Stream preset, Radeon settings) reflect immediately.
+                        page = if menu::Shared::is_open(shared.load()) {
+                            Page::new(h, &s, shared, &locale, &mut cache)
+                        } else {
+                            None
+                        };
                     }
                 }
             }
@@ -470,14 +695,24 @@ fn run(
             }
         }
         let open = menu::Shared::is_open(shared.load());
+        let now = Instant::now();
         if open && now.duration_since(last_activity) >= IDLE_CLOSE {
             tracing::info!("couch menu: idle open; closing");
             shared.close();
+            menu.reset();
+            shown = None;
+            digest = None;
+            published_state = None;
         } else if open {
             if let Some(page) = &page {
-                page.draw(&menu, shared, &mut shown, &mut digest);
+                page.draw(&menu, shared, &mut shown, &mut digest, &mut published_state);
             }
-            refresh_at = Instant::now() + REFRESH;
+            refresh_at = now + REFRESH;
+        } else if shown.is_some() || published_state.is_some() {
+            menu.reset();
+            shown = None;
+            digest = None;
+            published_state = None;
         }
         drop(s);
         nav = if open {
@@ -485,26 +720,42 @@ fn run(
                 .next_due()
                 .map_or(refresh_at, |due| due.min(refresh_at));
             match navs.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                Ok(nav) => Some(nav),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
+                RecvNav::Item(nav) => Some(nav),
+                RecvNav::Timeout => None,
+                RecvNav::Disconnected => return,
             }
         } else {
             match navs.recv() {
-                Ok(nav) => Some(nav),
-                Err(_) => return,
+                Some(nav) => Some(nav),
+                None => return,
             }
         };
     }
 }
 
-/// The PC command list, re-read only when the configuration revision (or
-/// the device) changes, instead of cloning the config and re-parsing the
-/// commands for every page.
+/// The PC command list, re-read only when the configuration revision, the
+/// device, or the running app generation changes, instead of cloning the
+/// config and re-parsing the commands for every page.
 #[derive(Default)]
 struct SnapshotCache {
-    key: Option<(u64, String)>,
+    key: Option<(u64, String, Option<String>)>,
     commands: Vec<String>,
+}
+
+/// Effective stream settings using the live paired client record so a
+/// mid-stream device override (such as `stream_preset` or
+/// `couch_menu_text_scale`) shows on the next draw instead of staying stuck on
+/// the launch-time client snapshot.
+fn live_effective_config(h: &Shared, s: &Session) -> Option<Config> {
+    let effective = match client(h, s, "") {
+        Ok(live) => {
+            let mut launch = s.launch.clone();
+            launch.client = live;
+            crate::stream::effective_config(h, &launch)
+        }
+        Err(_) => crate::stream::effective_config(h, &s.launch),
+    };
+    effective.ok()
 }
 
 /// What a page is drawn from.
@@ -527,7 +778,7 @@ impl Page {
         // The stream's settings as it resolves them now (host, device, app):
         // the preset row and the text-size scale read from here, so a saved
         // change shows from the next draw.
-        let effective = crate::stream::effective_config(h, &s.launch).ok();
+        let effective = live_effective_config(h, s);
         let scale = effective.as_ref().and_then(text_scale);
         match Layout::for_stream_with_scale(mode.width, mode.height, scale) {
             Ok(layout) => Some(Self {
@@ -548,16 +799,22 @@ impl Page {
         shared: &menu::Shared,
         shown: &mut Option<Frame>,
         digest: &mut Option<u64>,
+        published_state: &mut Option<u64>,
     ) {
-        // An unchanged page is not rendered again: the digest is over its
-        // text lines, cheaper than the canvas it would draw.
+        // An unchanged page is not rendered again unless the shared state moved
+        // (e.g. closed and reopened externally, clearing the published frame).
+        let current_state = shared.load();
         let now_digest = menu.lines_digest(&self.snap, &self.layout);
-        if *digest == Some(now_digest) && shown.is_some() {
+        if *digest == Some(now_digest) && shown.is_some() && *published_state == Some(current_state)
+        {
             return;
         }
         let frame = render(menu, &self.snap, &self.layout);
-        if shown.as_ref() != Some(&frame) && shared.publish(frame.clone()) {
+        if (shown.as_ref() != Some(&frame) || *published_state != Some(current_state))
+            && shared.publish(frame.clone())
+        {
             *shown = Some(frame);
+            *published_state = Some(shared.load());
         }
         *digest = Some(now_digest);
     }
@@ -617,8 +874,20 @@ fn act(h: &Shared, s: &Session, action: &Action, strings: &Strings) -> Result<()
                     &strings.fail_command_permission,
                 ));
             }
-            let run =
-                crate::process::pc_command(h, *index, Some(name.as_str())).ok_or_else(|| {
+            // Match against the atlas-transliterated display name so commands
+            // containing punctuation or non-Latin-1 characters (e.g. `—`, `…`)
+            // still resolve to their exact raw name for `pc_command`.
+            let raw_name = {
+                let config = h.config.read().unwrap().clone();
+                crate::process::pc_command_names(h, &config)
+                    .get(*index)
+                    .filter(|raw| ascii_name(raw) == *name)
+                    .cloned()
+            };
+            let run = raw_name
+                .as_deref()
+                .and_then(|raw| crate::process::pc_command(h, *index, Some(raw)))
+                .ok_or_else(|| {
                     Failure::new(ErrorCode::InvalidRequest, &strings.fail_command_changed)
                 })?;
             run.start().map_err(|error| {
@@ -866,9 +1135,16 @@ fn snapshot(
     // and no re-parse of the commands.
     let commands = match &device {
         Some(client) if client.allows(1 << 20) => {
+            let app_generation = h
+                .current_app
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|app| app.generation.clone());
             let key = (
                 h.config_version.load(Ordering::Acquire),
                 client.uuid.clone(),
+                app_generation,
             );
             if cache.key.as_ref() != Some(&key) {
                 let config = h.config.read().unwrap().clone();
@@ -885,14 +1161,14 @@ fn snapshot(
     let items = registry
         .iter()
         .filter_map(|item| {
-            let availability = item.available(h, s);
+            let availability = item.available(h, s, device.as_ref());
             (availability != Availability::Hidden).then(|| Setting {
                 id: item.key().to_owned(),
                 label: i18n::catalogue(locale, &couch_menu_model::items::label_path(item.key()))
                     .unwrap_or_else(|| item.key().to_owned()),
-                control: item.value(h, s),
+                control: item.value(h, s, locale),
                 availability,
-                applies: item.applies(),
+                applies: item.applies(h, s),
                 needs_host_control: item.needs_host_control(),
             })
         })
@@ -1099,7 +1375,11 @@ fn own_stream(h: &Shared, client: &Client) -> Result<Arc<Session>, Refusal> {
     let mut own: Vec<_> = live
         .filter(|s| s.launch.client.uuid == client.uuid)
         .collect();
-    own.sort_by_key(|s| s.launch.role != Role::Stream);
+    own.sort_by_key(|s| match s.launch.role {
+        Role::Stream => 0u8,
+        Role::RemoteMonitor => 1,
+        Role::InputOnly => 2,
+    });
     own.first().map(|s| Arc::clone(s)).ok_or(Refusal::NotOwner)
 }
 

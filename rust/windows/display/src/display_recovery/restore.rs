@@ -218,6 +218,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     let mut expired: Vec<(String, Entry)> = Vec::new();
     // Scales put back below, checked once the layout is restored.
     let mut scales = BTreeMap::new();
+    let has_pending_arrangements = !pending_arrangements.is_empty();
     for (id, (arrangement, stale)) in pending_arrangements {
         let kept_entry = kept.entries.entry(id).or_default();
         kept_entry.arrangement = arrangement;
@@ -237,7 +238,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     for (id, entry) in journal
         .entries
         .iter()
-        .filter(|(_, e)| !stale_only || e.stale)
+        .filter(|(_, e)| !stale_only || e.has_stale_pending())
     {
         let Some(m) = monitors.iter().find(|m| &m.device_id == id) else {
             // Absent from the active displays. Kept while it is still an
@@ -249,7 +250,9 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
             // display's entry expires on its second consecutive absence:
             // the stamp set on the first absence proves the driver took
             // the device with it.
-            if is_display_entry(entry)
+            // Never expire an entry that still has a live non-stale subsystem.
+            if (!stale_only || !entry.has_live_subsystem())
+                && is_display_entry(entry)
                 && let Some(available) = &available_ids
                 && !available.contains(id)
             {
@@ -279,14 +282,20 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
         let pending = kept.entries.get_mut(id).expect("copied display entry");
         pending.absent_since_unix_ms = None;
         let what = |setting: &str| format!("{} {setting}", m.display_name);
-        if let Some((previous, applied, system)) = &entry.profile {
-            step(
-                &what("colour profile"),
-                restored(
-                    &mut pending.profile,
-                    crate::hdr_profile::restore(m, previous.as_deref(), applied, *system),
-                ),
+        if (!stale_only || entry.is_profile_stale())
+            && let Some((previous, applied, system)) = &entry.profile
+        {
+            let result = restored(
+                &mut pending.profile,
+                crate::hdr_profile::restore(m, previous.as_deref(), applied, *system),
             );
+            if result.is_ok() {
+                pending.profile_stale = None;
+            }
+            step(&what("colour profile"), result);
+        }
+        if stale_only && !entry.stale {
+            continue;
         }
         if let Some((previous, applied)) = entry.hdr {
             let result = if crate::display::hdr_matches_applied(
@@ -414,7 +423,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
             let positions = journal
                 .entries
                 .iter()
-                .filter(|(_, entry)| !stale_only || entry.stale)
+                .filter(|(_, entry)| !stale_only || entry.is_position_stale())
                 .filter_map(|(id, entry)| {
                     let (before, applied) = entry.position?;
                     nodes
@@ -427,9 +436,11 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 topology.set_positions(&positions)?;
             }
             for (id, pending) in &mut kept.entries {
-                if (!stale_only || pending.stale) && nodes.iter().any(|node| &node.device_id == id)
+                if (!stale_only || pending.is_position_stale())
+                    && nodes.iter().any(|node| &node.device_id == id)
                 {
                     pending.position = None;
+                    pending.position_stale = None;
                 }
             }
             Ok(())
@@ -482,10 +493,41 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
             dpi::wait_for_virtual_displays(dpi::LEAVE_AFTER_CRASH, || false);
         }
         let outcome = dpi::settle(&scales, |_, set| set());
-        // Settled scales clear their baseline; a scale that drifted keeps
-        // its entry for the next recovery, like every other failed restore.
+        // Preserve per-display `entry.scale` for any display whose scale drifted
+        // back during settle (previously cleared when `set_dpi_scale` succeeded).
+        for id in &outcome.drifted {
+            if let Some(orig) = journal.entries.get(id)
+                && (!stale_only || orig.stale)
+                && let Some(scale_pair) = orig.scale
+            {
+                let kept_entry = kept.entries.entry(id.clone()).or_default();
+                if kept_entry.output.is_empty() {
+                    kept_entry.output = orig.output.clone();
+                }
+                kept_entry.scale = Some(scale_pair);
+                kept_entry.scale_requested = orig.scale_requested;
+                kept_entry.virtual_display |= orig.virtual_display;
+                if orig.stale {
+                    kept_entry.stale = true;
+                }
+            }
+        }
+        // Keep `dpi_baseline` entries for displays that drifted AND for absent
+        // displays that are still connected (e.g. waking/inactive) or while an
+        // arrangement restore is still pending so their baseline is not wiped.
+        let mut keep_baseline = outcome.drifted.clone();
+        for id in &outcome.absent {
+            if (has_pending_arrangements
+                || available_ids
+                    .as_ref()
+                    .is_none_or(|available| available.contains(id)))
+                && !keep_baseline.contains(id)
+            {
+                keep_baseline.push(id.clone());
+            }
+        }
         for entry in kept.entries.values_mut().filter(|e| !stale_only || e.stale) {
-            retain_drifted_baseline(&mut entry.dpi_baseline, &outcome.drifted);
+            retain_drifted_baseline(&mut entry.dpi_baseline, &keep_baseline);
         }
         if !outcome.drifted.is_empty() {
             step(
@@ -504,6 +546,20 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     if !stale_only {
         for entry in kept.entries.values_mut() {
             entry.stale = false;
+            entry.profile_stale = None;
+            entry.position_stale = None;
+        }
+    } else {
+        for entry in kept.entries.values_mut() {
+            if !entry.guard_pending() {
+                if entry.is_profile_stale() {
+                    entry.profile_stale = Some(true);
+                }
+                if entry.is_position_stale() {
+                    entry.position_stale = Some(true);
+                }
+                entry.stale = false;
+            }
         }
     }
     // Quarantine expired entries beside the journal, as corrupt journals
@@ -556,7 +612,7 @@ pub(super) fn restore_scale_needed(
 /// is then the requested or the original one, so the original comes back only
 /// when the resolution and the refresh each are. Any other mode, such as one
 /// the user set by hand after the crash, stays.
-pub(super) fn restore_mode_needed(
+pub(crate) fn restore_mode_needed(
     requested: bool,
     current: Mode,
     applied: Mode,

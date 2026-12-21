@@ -770,7 +770,7 @@ impl Media {
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
                     workers.coop_watch = crate::nucleus::Watch::start(&h, &s)?;
                     #[cfg(any(test, feature = "test-support"))]
-                    if let Some(fixture) = &h.reconnect_fixture {
+                    if let Some(fixture) = h.reconnect_fixture() {
                         workers.fixture_preparation = s.launch.preparation.lock().unwrap().take();
                         return fixture.stream(&m, &h, &s);
                     }

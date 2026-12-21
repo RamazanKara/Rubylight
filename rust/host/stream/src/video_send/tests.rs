@@ -193,6 +193,7 @@ pub(super) fn empty_state() -> State {
         next_wire_frame: 1,
         skipped: 0,
         dvr_discontinuity: false,
+        wake_idle: false,
         error: None,
     }
 }

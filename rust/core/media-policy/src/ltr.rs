@@ -283,6 +283,12 @@ impl References {
             return false;
         };
         self.acked[slot] = true;
+        if slot > 0 && self.mark_every > DEFAULT_MARK_EVERY {
+            let age = self.submitted.saturating_sub(frame);
+            if age < self.mark_every / 2 {
+                self.mark_every = (self.mark_every / 2).max(DEFAULT_MARK_EVERY);
+            }
+        }
         true
     }
     /// Hands over [`AckedRefs::for_repair`]: the confirmations since the last repair, and
@@ -565,3 +571,55 @@ impl References {
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod mark_every_decay_tests {
+    use super::*;
+
+    #[test]
+    fn mark_every_rises_on_high_jitter_and_decays_on_fresh_acks() {
+        let mut refs = References::new(4, Counter::Explicit);
+        let idr = refs.plan(1, true);
+        refs.accepted(1, &idr);
+        refs.acknowledge_all(&Repair {
+            engaged: true,
+            confirmed: Vec::new(),
+        });
+        assert_eq!(refs.mark_every(), DEFAULT_MARK_EVERY);
+
+        // Populate rotating slots and advance submission counter so an evicted
+        // ACK arrives with high jitter age.
+        for frame in 2..=100 {
+            let plan = refs.plan(frame, false);
+            refs.accepted(frame, &plan);
+        }
+        assert!(!refs.acknowledge(10));
+        assert_eq!(refs.mark_every(), MAX_MARK_EVERY);
+
+        // Live ACK on slot 0 (IDR) must not decay mark_every.
+        assert!(refs.acknowledge(1));
+        assert_eq!(refs.mark_every(), MAX_MARK_EVERY);
+
+        // Advance to the next mark at spacing 32 (frame 128), then acknowledge
+        // it with small ages (< mark_every / 2) to step 32 -> 16 -> 8 -> 4.
+        for frame in 101..=128 {
+            let plan = refs.plan(frame, false);
+            refs.accepted(frame, &plan);
+        }
+        let slot_128 = refs
+            .slots
+            .iter()
+            .position(|held| *held == Some(128))
+            .expect("frame 128 should occupy a rotating slot");
+        assert!(slot_128 > 0);
+        assert!(refs.acknowledge(128)); // age 0 < 16 -> 16
+        assert_eq!(refs.mark_every(), 16);
+        assert!(refs.acknowledge(128)); // age 0 < 8 -> 8
+        assert_eq!(refs.mark_every(), 8);
+        assert!(refs.acknowledge(128)); // age 0 < 4 -> 4
+        assert_eq!(refs.mark_every(), DEFAULT_MARK_EVERY);
+        // Never decays below DEFAULT_MARK_EVERY.
+        assert!(refs.acknowledge(128));
+        assert_eq!(refs.mark_every(), DEFAULT_MARK_EVERY);
+    }
+}

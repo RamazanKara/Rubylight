@@ -23,7 +23,7 @@ impl Snapshot {
         }
         let value = serde_json::from_slice(&std::fs::read(path)?)?;
         let mut snapshot = Self::decode(&value)?;
-        let available = Topology::query_all()?.monitors();
+        let available = Topology::query_all()?.basic_monitors();
         let normalized = |id: &str| {
             available
                 .iter()
@@ -181,7 +181,7 @@ impl Snapshot {
     }
     /// Whether every display this layout turns on is connected now.
     pub fn displays_connected(&self) -> bool {
-        let Ok(available) = Topology::query_all().map(|t| t.available_monitors()) else {
+        let Ok(available) = Topology::query_all().map(|t| t.available_basic_monitors()) else {
             return false;
         };
         self.displays_present(&available)
@@ -319,17 +319,18 @@ impl Snapshot {
         // set_active gave every display its own desktop source. Join clone
         // groups first: placing their members separately would put two
         // desktops at the same origin.
-        let mut topology = Topology::query()?;
-        topology
-            .restore_clone_groups(
-                &self
-                    .clone_groups
-                    .iter()
-                    .filter(|group| group.iter().all(|id| !preserve(id)))
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            )
-            .context("cannot restore the cloned displays")?;
+        let clone_groups: Vec<_> = self
+            .clone_groups
+            .iter()
+            .filter(|group| group.iter().all(|id| !preserve(id)))
+            .cloned()
+            .collect();
+        if !clone_groups.is_empty() {
+            let mut topology = Topology::query()?;
+            topology
+                .restore_clone_groups(&clone_groups)
+                .context("cannot restore the cloned displays")?;
+        }
         // Shift surviving node coordinates to `(0, 0)` when a saved origin monitor
         // is disconnected so Windows accepts the layout, accounting for live
         // preserved displays so they never collide at `(0, 0)` or overlap.
@@ -343,7 +344,7 @@ impl Snapshot {
                 present.push(m.device_id.clone());
             }
         }
-        topology = Topology::query()?;
+        let mut topology = Topology::query()?;
         let preserved_live = if excluded.is_empty() {
             Vec::new()
         } else {
@@ -470,6 +471,17 @@ pub(crate) fn restore_was_refused(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains(RESTORED_EXCEPT)
 }
 
+fn vertically_overlaps(
+    a: &butterpollo_media_policy::topology::Node,
+    b: &butterpollo_media_policy::topology::Node,
+) -> bool {
+    let ay0 = i64::from(a.desired_position.y);
+    let ay1 = ay0 + i64::from(a.mode.height.max(1));
+    let by0 = i64::from(b.desired_position.y);
+    let by1 = by0 + i64::from(b.mode.height.max(1));
+    ay0 < by1 && ay1 > by0
+}
+
 fn rects_overlap(
     a: &butterpollo_media_policy::topology::Node,
     b: &butterpollo_media_policy::topology::Node,
@@ -538,7 +550,13 @@ fn adjust_positions_for_restore(
             crate::display_arrangement::present_layout(&with_preserved, &norm_present);
         let Some(right_edge) = preserved_live
             .iter()
-            .filter(|p| p.active)
+            .filter(|p| {
+                p.active
+                    && adjusted
+                        .nodes
+                        .iter()
+                        .any(|n| n.active && !preserve(&n.device_id) && vertically_overlaps(n, p))
+            })
             .map(|p| i64::from(p.desired_position.x) + i64::from(p.mode.width.max(1)))
             .max()
         else {
@@ -606,7 +624,14 @@ fn adjust_positions_for_restore(
         if keeps_origin {
             let right_edge = preserved_nodes
                 .iter()
-                .filter(|p| p.active)
+                .filter(|p| {
+                    p.active
+                        && adjusted.nodes.iter().any(|n| {
+                            n.active
+                                && i64::from(n.desired_position.x) >= ox
+                                && vertically_overlaps(n, p)
+                        })
+                })
                 .map(|p| i64::from(p.desired_position.x) + i64::from(p.mode.width.max(1)))
                 .max()
                 .unwrap_or(ox);

@@ -494,6 +494,7 @@ fn journal_generation_refreshes_cached_exes_when_new_game_waits() -> Result<()> 
                         exe: GAME_2.into(),
                         before: [HEADSET.into(), String::new()],
                         applied: SINK.into(),
+                        previous_applied: None,
                     });
                     save(self.dir, &journal)?;
                     self.fake

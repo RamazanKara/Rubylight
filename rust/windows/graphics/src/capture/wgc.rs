@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod exact;
+pub use exact::ExactWindow;
+
 pub(super) const WGC_FRAME_POOL_CAPACITY: usize = 2;
 
 /// Select only within the current pool's capacity so a busy producer cannot
@@ -404,11 +407,66 @@ impl Wgc {
         cursor: bool,
         window_client: bool,
     ) -> Result<Self> {
+        let mut capture = Self::prepare_device(gpu, hdr, high_rate, window, cursor, window_client)?;
+        capture.start()?;
+        tracing::info!(
+            output = %capture.gpu.display.display_name,
+            window = window.is_some(),
+            width = capture.size.0,
+            height = capture.size.1,
+            format = capture.format.0,
+            pixel = ?Pixel::try_from_dxgi_raw(capture.format.0),
+            color_space = capture.gpu.color_space().map(|space| space.0),
+            in_hdr = capture.gpu.display_in_hdr(),
+            sdr_white_nits = capture.gpu.sdr_white_nits(),
+            "Windows Graphics Capture opened"
+        );
+        Ok(capture)
+    }
+
+    fn start(&mut self) -> Result<()> {
+        // Own the pool/session before starting so failure closes them
+        // just like normal capture teardown.
+        self.session
+            .StartCapture()
+            .context("Windows Graphics Capture did not start")?;
+        if let Err(error) = self.enable_notifications() {
+            tracing::debug!(%error, "WGC idle notifications unavailable; retaining capture polling");
+        }
+        Ok(())
+    }
+
+    fn prepare_device(
+        gpu: Device,
+        hdr: bool,
+        high_rate: bool,
+        window: Option<usize>,
+        cursor: bool,
+        window_client: bool,
+    ) -> Result<Self> {
+        Self::prepare_exact_device(gpu, hdr, high_rate, window, cursor, window_client, None)
+    }
+
+    fn prepare_exact_device(
+        gpu: Device,
+        hdr: bool,
+        high_rate: bool,
+        window: Option<usize>,
+        cursor: bool,
+        window_client: bool,
+        pinned_monitor: Option<usize>,
+    ) -> Result<Self> {
         // SAFETY: `output` and `gpu.device` are live, `d.Monitor` is that output's monitor, and
         // every call returns owned COM or WinRT objects.
         unsafe {
             let output = gpu.output()?.clone();
             let d = output.GetDesc()?;
+            if let Some(expected) = pinned_monitor {
+                ensure!(
+                    window.is_none() && expected != 0 && d.Monitor.0 as usize == expected,
+                    "Child monitor changed"
+                );
+            }
             let color_space = gpu.color_description()?.map(|desc| desc.color_space);
             let native_hdr = color_space
                 .map(|space| space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
@@ -457,7 +515,7 @@ impl Wgc {
                         match interop.CreateForMonitor::<GraphicsCaptureItem>(monitor) {
                             Ok(item) => break item,
                             Err(err)
-                                if err.code().0 == E_INVALIDARG && attempt < MAX_RETRIES =>
+                                if pinned_monitor.is_none() && err.code().0 == E_INVALIDARG && attempt < MAX_RETRIES =>
                             {
                                 attempt += 1;
                                 tracing::debug!(
@@ -478,6 +536,11 @@ impl Wgc {
                     (item, Source::Monitor(monitor.0 as usize))
                 }
             };
+            let size = item.Size()?;
+            ensure!(
+                size.Width > 0 && size.Height > 0,
+                "WGC returned an empty capture area"
+            );
             let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let flag = closed.clone();
             let closed_token = item
@@ -487,7 +550,6 @@ impl Wgc {
                 }))
                 .inspect_err(|error| tracing::warn!(%error, "WGC cannot report the display or window leaving; a capture that stops is found by its monitor or window check"))
                 .ok();
-            let size = item.Size()?;
             let format = if native_hdr {
                 DirectXPixelFormat::R16G16B16A16Float
             } else {
@@ -502,7 +564,7 @@ impl Wgc {
                 cursor,
                 high_rate,
             )?;
-            let mut capture = Self {
+            Ok(Self {
                 gpu,
                 pool,
                 session,
@@ -537,29 +599,7 @@ impl Wgc {
                 })),
                 source_keys: Vec::new(),
                 future_stamps: FutureStampFilter::default(),
-            };
-            // Own the pool/session before starting so failure closes them
-            // just like normal capture teardown.
-            capture
-                .session
-                .StartCapture()
-                .context("Windows Graphics Capture did not start")?;
-            if let Err(error) = capture.enable_notifications() {
-                tracing::debug!(%error, "WGC idle notifications unavailable; retaining capture polling");
-            }
-            tracing::info!(
-                output = %capture.gpu.display.display_name,
-                window = window.is_some(),
-                width = size.Width,
-                height = size.Height,
-                format = format.0,
-                pixel = ?Pixel::try_from_dxgi_raw(format.0),
-                color_space = capture.gpu.color_space().map(|space| space.0),
-                in_hdr = capture.gpu.display_in_hdr(),
-                sdr_white_nits = capture.gpu.sdr_white_nits(),
-                "Windows Graphics Capture opened"
-            );
-            Ok(capture)
+            })
         }
     }
     pub(super) fn frame_signal(&self) -> Option<&crate::timing::Signal> {
@@ -807,6 +847,25 @@ impl Wgc {
             self.high_rate,
         )
         .context("Windows Graphics Capture could not follow the game window's new size")?;
+        self.replace_session(pool, session)
+            .context("Windows Graphics Capture did not restart at the game window's new size")?;
+        tracing::info!(
+            from = ?self.size,
+            to = ?size,
+            "game window resized; WGC capture restarted at the new size"
+        );
+        self.size = size;
+        self.client_crop.clear();
+        Ok(())
+    }
+
+    /// Swap only the frame pool and its configured session. Keep the
+    /// original capture item, including its permanent Closed notification.
+    fn replace_session(
+        &mut self,
+        pool: Direct3D11CaptureFramePool,
+        session: GraphicsCaptureSession,
+    ) -> Result<()> {
         // Revoked before the old pool closes, as in `close`.
         let notifications = self.notifications.take();
         if let Some((_, token)) = &notifications {
@@ -819,16 +878,7 @@ impl Wgc {
         if let Some((arrived, _)) = notifications {
             self.notify(arrived)?;
         }
-        self.session
-            .StartCapture()
-            .context("Windows Graphics Capture did not restart at the game window's new size")?;
-        tracing::info!(
-            from = ?self.size,
-            to = ?size,
-            "game window resized; WGC capture restarted at the new size"
-        );
-        self.size = size;
-        self.client_crop.clear();
+        self.session.StartCapture()?;
         Ok(())
     }
     /// Whether the compositions since the last call changed the foreground

@@ -1128,4 +1128,92 @@ mod sign_in_tests {
             state.retarget_busy = false;
         }
     }
+
+    #[test]
+    fn live_retarget_stand_down_clears_follow_and_from_none_failure_records_state() {
+        use std::sync::Mutex;
+
+        let root = PathBuf::from(r"C:\RTSS");
+        let policy_on = sample_policy();
+        let mut policy_off = policy_on.clone();
+        policy_off.enabled = false;
+
+        let initial = State {
+            users: 1,
+            active: "rtss".into(),
+            rate: Some(Rate(120_000)),
+            follow: follow_for(&root, Rate(120_000), true, true),
+            ..State::default()
+        };
+        let state_lock = Mutex::new(initial);
+        let op_lock = Mutex::new(());
+
+        let generation = {
+            let mut state = state_lock.lock().unwrap();
+            begin_retarget(&mut state, &root, &policy_off, false, false).unwrap()
+        };
+        run_retarget_worker(
+            &state_lock,
+            &op_lock,
+            RetargetRequest {
+                generation,
+                root: root.clone(),
+                policy: policy_off,
+                clamp_on: false,
+                explicit: false,
+            },
+            RetargetOps {
+                rtss_available: |_: &Path| true,
+                stand_down: |_: &Path, _: &Path| Ok(()),
+                retarget_cap: |_: &Path, _: &Path, _| unreachable!(),
+                apply_from_none: |_: &Path, _: &Path, _, _: &mut ManagedProcess| unreachable!(),
+            },
+            || {},
+        );
+        {
+            let state = state_lock.lock().unwrap();
+            assert_eq!(state.rate, None);
+            assert!(state.follow.is_none());
+            assert!(!follows(&state));
+            assert_eq!(wanted_change(&state, Rate(1_000_000)), None);
+        }
+
+        // FromNone failure with restore_failed retains exclusive RTSS ownership and error message.
+        let failed_lock = Mutex::new(State {
+            users: 1,
+            active: "none".into(),
+            ..State::default()
+        });
+        let generation = {
+            let mut state = failed_lock.lock().unwrap();
+            begin_retarget(&mut state, &root, &policy_on, false, false).unwrap()
+        };
+        run_retarget_worker(
+            &failed_lock,
+            &op_lock,
+            RetargetRequest {
+                generation,
+                root,
+                policy: policy_on,
+                clamp_on: false,
+                explicit: false,
+            },
+            RetargetOps {
+                rtss_available: |_: &Path| true,
+                stand_down: |_: &Path, _: &Path| unreachable!(),
+                retarget_cap: |_: &Path, _: &Path, _| unreachable!(),
+                apply_from_none: |_: &Path, _: &Path, _, _: &mut ManagedProcess| {
+                    Some(FromNoneOutcome {
+                        applied: Err(anyhow::anyhow!("RTSS did not confirm")),
+                        restore_failed: true,
+                    })
+                },
+            },
+            || {},
+        );
+        let state = failed_lock.lock().unwrap();
+        assert_eq!(state.active, "rtss");
+        assert_eq!(state.rate, None);
+        assert!(state.message.contains("RTSS did not confirm"));
+    }
 }

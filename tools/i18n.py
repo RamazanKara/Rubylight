@@ -4,7 +4,7 @@ Spans all three localization surfaces in Rubylight / Nightjar:
   - Host JSONs:    rust/assets/locale/*.json (22 locales)
   - Desktop JSONL: client/protocol/desktop-config/src/strings/*.jsonl (14 tables, merge=union;
                    one ["english", "translated"] JSON array per line)
-  - Android XML:   client/app/src/main/res/values*/ (all 42 values* folders: base + TV + qualifiers)
+  - Android XML:   client/app/src/main/res/values*/ (base + TV + all resource qualifiers)
 
 Usage:
   python tools/i18n.py check [--surface all|host|desktop|android] [--strict-host] [--json]
@@ -766,7 +766,7 @@ def check_android(root):
         else:
             other_dirs.append(d)
 
-    # Validate XML well-formedness & LF across ALL qualifier values-* folders (all 42 folders covered!)
+    # Validate XML well-formedness and LF even in size- or version-specific folders.
     for d in other_dirs:
         _, dir_issues = load_android_dir(d)
         issues.extend(dir_issues)

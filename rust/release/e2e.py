@@ -64,7 +64,7 @@ import requests
 import demo_content
 from e2e_result import completed_motion_log, evaluate, host_frames, not_in_front, strip_behind, virtual_display_refresh_hz
 from e2e_host import installed_idle, prepare, receiver_environment, window_source_size
-from gpu_hang import EXIT_GPU_HANG, Guard, hang_result
+from gpu_hang import EXIT_GPU_HANG, Guard, exit_hang_process, hang_result
 from machine_load import load_since, snapshot
 from timing_report import case_report, wait_for_footer
 import user_idle
@@ -379,13 +379,13 @@ try:
             record_dir=record_dir,
             rust_log=host_env.get('RUST_LOG', ''),
         )
+        elevated_host = True
         res = _run_elevated_steps([
             {'args': ['/Create', '/TN', ELEVATED_TASK_NAME, '/TR', tr, '/SC', 'ONCE', '/ST', '23:59', '/RU', 'SYSTEM', '/RL', 'HIGHEST', '/F']},
             {'args': ['/Run', '/TN', ELEVATED_TASK_NAME]},
         ])
         if any(r.get('exit', 0) != 0 for r in res):
             raise RuntimeError(f'failed to start elevated VDD host: {res}')
-        elevated_host = True
     else:
         host = spawn([str(host_exe), '--config-dir', str(profile), '--assets', str(args.package / 'assets' / 'web'), '--bind', '127.0.0.1', '--no-tray'], 'host.stdout.log', cwd=case, env=host_env)
     deadline = time.monotonic() + 60
@@ -473,34 +473,57 @@ try:
 except Hang as error:
     hang = str(error)
 finally:
-    if elevated_host:
-        try:
-            _run_elevated_steps([
-                {'kill': True},
-                {'args': ['/End', '/TN', ELEVATED_TASK_NAME]},
-                {'args': ['/Delete', '/TN', ELEVATED_TASK_NAME, '/F']},
-            ])
-        except Exception as cleanup_err:
-            print(f'{name}: elevated cleanup failed: {cleanup_err}', file=sys.stderr)
-    for p, f in reversed(owned):
-        if p.poll() is None: p.terminate()
-        try: p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            # A host blocked in the driver exits only once the GPU reset returns its call.
-            try: p.wait(timeout=120)
-            except subprocess.TimeoutExpired: print(f'{name}: process {p.pid} did not exit', file=sys.stderr)
-        f.close()
-    if player:
-        player.stop()
-
-# A watchdog report can land after the receiver gave up on a frozen stream.
-hang = hang or guard.check()
-if hang:
-    result = dict(hang_result(name, args.codec, args.mode, args.vrr, hang), machine_load=stream_load, quiet_wait=quiet_wait, **audio_sink)
-    (case / 'result.json').write_text(json.dumps(result, indent=2))
-    print(json.dumps(result))
-    sys.exit(EXIT_GPU_HANG)
+    try:
+        if elevated_host:
+            try:
+                _run_elevated_steps([
+                    {'kill': True},
+                    {'args': ['/End', '/TN', ELEVATED_TASK_NAME]},
+                    {'args': ['/Delete', '/TN', ELEVATED_TASK_NAME, '/F']},
+                ])
+            except Exception as cleanup_err:
+                print(f'{name}: elevated cleanup failed: {cleanup_err}', file=sys.stderr)
+        for p, f in reversed(owned):
+            try:
+                if p.poll() is None:
+                    try:
+                        p.terminate()
+                    except OSError:
+                        pass
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    try:
+                        p.kill()
+                    except OSError:
+                        pass
+                    # A host blocked in the driver exits only once the GPU reset returns its call.
+                    try:
+                        p.wait(timeout=120)
+                    except subprocess.TimeoutExpired:
+                        print(f'{name}: process {p.pid} did not exit', file=sys.stderr)
+            finally:
+                f.close()
+        if player:
+            player.stop()
+    finally:
+        # Even a timeout or cleanup error can coincide with a late watchdog report.
+        hang = hang or guard.check()
+        if hang:
+            try:
+                log_error = getattr(guard, 'log_error', None)
+                result = dict(hang_result(name, args.codec, args.mode, args.vrr, hang,
+                                          log_error=log_error if isinstance(log_error, str) else None),
+                              machine_load=stream_load, quiet_wait=quiet_wait, **audio_sink)
+                (case / 'result.json').write_text(json.dumps(result, indent=2))
+                print(json.dumps(result))
+            except Exception as error:
+                try:
+                    print(f'{name}: GPU hang: {hang}. Cannot save report: {error}', file=sys.stderr)
+                except OSError:
+                    pass
+            finally:
+                exit_hang_process(EXIT_GPU_HANG, hard_exit=(__name__ == '__main__'))
 
 client = (case / 'client.log').read_text(errors='replace')
 config = dict(line.split('=', 1) for line in conf_path.read_text().splitlines() if '=' in line)
@@ -529,7 +552,13 @@ result = evaluate(client, rc, args.codec, args.mode, args.vrr, recovery=args.rec
 result = dict(case=name, **result, machine_load=stream_load, quiet_wait=quiet_wait, **audio_sink)
 if at_rate:
     # Keep the full log as the conservative fallback if no exit was observed.
-    motion_log = stream_motion if stream_motion is not None else (case / 'motion.log').read_text(errors='replace')
+    motion_log = (
+        stream_motion
+        if stream_motion is not None
+        else (case / 'motion.log').read_text(errors='replace')
+        if (case / 'motion.log').exists()
+        else ''
+    )
     behind = not_in_front(motion_log, 'repainter', 'the repainted window') if args.strip_behind else strip_behind(motion_log)
     if args.strip_behind or args.beside:
         result['repainted'] = args.strip_behind or f'beside:{args.beside}'

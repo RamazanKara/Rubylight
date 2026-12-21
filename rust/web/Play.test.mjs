@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
+import { WebIdlGamepad } from './test-gamepad.mjs';
 
 // The play page (docs/webrtc.md, "Play in a TV browser"): its sign-in, saved device and navigation.
 globalThis.location = new URL('https://192.168.4.69:47991/play/');
 globalThis.window = new EventTarget();
 const server = await createTestServer();
 const play = await server.ssrLoadModule('/src/lib/webrtc/play.ts');
-const { default: Play } = await server.ssrLoadModule('/src/play/Play.svelte');
+const playMod = await server.ssrLoadModule('/src/play/Play.svelte');
+const Play = playMod.default;
 const { render } = await server.ssrLoadModule('svelte/server');
 // Rubylight 7.0: the play page's parts.
 const source = await server.ssrLoadModule('/src/play/play-input-source.ts');
@@ -297,7 +299,20 @@ test('the capsule’s numbers come from two looks at the browser’s own count',
   ]);
   // The first look has no rate yet.
   const first = statsLib.readStats(report(1_000_000, 100), null, 10_000);
-  assert.deepEqual(first.stats, { fps: null, mbps: null, rttMs: 4, codec: 'H265', width: 1920, height: 1080 });
+  assert.deepEqual(first.stats, {
+    fps: null,
+    mbps: null,
+    rttMs: 4,
+    codec: 'H265',
+    width: 1920,
+    height: 1080,
+    lossPercent: null,
+    jitterMs: null,
+    decodeMs: null,
+    framesDropped: null,
+    chroma: null,
+    refreshHz: null,
+  });
   // One second later: 60 frames and 2.5 MB more are 60 fps and 20 Mbit/s.
   const second = statsLib.readStats(report(3_500_000, 160), first.look, 11_000);
   assert.equal(second.stats.fps, 60);
@@ -377,7 +392,9 @@ test('nothing blurs over the picture, and the capsule is this browser’s choice
   assert.match(page, /localStorage\.setItem\(STATS_KEY/);
   // The handle is the pointer's way in; it never takes the focus from the game.
   assert.match(page, /<button class="handle"[^>]*tabindex="-1"[^>]*aria-label="Stream menu"[^>]*onclick=\{openMenu\}/);
-  assert.match(page, /\{#if hint\}<PlayGlyphBar \{source\} context="stream" floating \/>\{\/if\}/);
+  // Stream start does not auto-flash a floating PlayGlyphBar hint; the autoplay-muted safety banner stays intact.
+  assert.doesNotMatch(page, /<PlayGlyphBar\b[^>]*context="stream"[^>]*floating/);
+  assert.match(page, /\{#if showAutoplayBanner\}/);
   // Library refreshes carry a generation token and quit() guards against re-entry and closed streams.
   assert.match(page, /const run = \+\+libraryRun;/);
   assert.match(page, /if \(quitting \|\| !from \|\| from\.closed\) return;/);
@@ -478,52 +495,15 @@ test('Play suppresses both cursors while pointer-locked and exits pointer lock o
   assert.match(page, /pointerLockPref && !pointerLocked && source === 'mouse'[\s\S]*?Mouse lock is on/);
 });
 
-/** Mimics a browser WebIDL `Gamepad`: attributes live on the prototype, not as own enumerable properties. */
-class WebIdlGamepad {
-  #index;
-  #id;
-  #mapping;
-  #buttons;
-  #axes;
-  #vibrationActuator;
-  constructor({
-    index = 2,
-    id = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
-    mapping = 'standard',
-    pressed = [],
-    axes = [0, 0, 0, 0],
-    vibrationActuator = { playEffect() {}, reset() {} },
-  } = {}) {
-    this.#index = index;
-    this.#id = id;
-    this.#mapping = mapping;
-    this.#buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 }));
-    this.#axes = axes;
-    this.#vibrationActuator = vibrationActuator;
-  }
-  get index() {
-    return this.#index;
-  }
-  get id() {
-    return this.#id;
-  }
-  get mapping() {
-    return this.#mapping;
-  }
-  get buttons() {
-    return this.#buttons;
-  }
-  get axes() {
-    return this.#axes;
-  }
-  get vibrationActuator() {
-    return this.#vibrationActuator;
-  }
-}
-
 test('released() and PlayStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on idle/menu/blur', () => {
   const actuator = { playEffect() {}, reset() {} };
-  const live = new WebIdlGamepad({ index: 2, pressed: [0, 8, 12], axes: [0.75, -0.5, 0.25, 1], vibrationActuator: actuator });
+  const live = new WebIdlGamepad({
+    index: 2,
+    id: 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)',
+    pressed: [0, 8, 12],
+    axes: [0.75, -0.5, 0.25, 1],
+    vibrationActuator: actuator,
+  });
   assert.deepEqual(Object.keys(live), [], 'WebIDL Gamepad exposes no own enumerable properties');
 
   // released() copies prototype getters explicitly instead of dropping them via `{ ...pad }`.
@@ -592,4 +572,75 @@ test('Play.svelte schedules rAF before poll logic with error isolation and clear
     blurredBody,
   );
   assert.match(blurredBody, /try\s*\{[\s\S]*?pollPads[\s\S]*?\}\s*catch/);
+});
+
+test('Play.svelte keeps gamepad input neutral while window is unfocused-but-visible until refocused', () => {
+  // Pure focus/visibility gating predicates exported from Play.svelte.
+  assert.equal(playMod.isPlayGamepadPaused(false, true), false);
+  assert.equal(playMod.isPlayGamepadPaused(false, false), true, 'unfocused-but-visible must pause gamepad');
+  assert.equal(playMod.isPlayGamepadPaused(true, true), true, 'hidden tab must pause gamepad');
+  assert.equal(playMod.shouldResumePlayGamepadLoop(1, false, false, false), false);
+  assert.equal(playMod.shouldResumePlayGamepadLoop(0, true, false, false), false);
+  assert.equal(playMod.shouldResumePlayGamepadLoop(1, false, false, true), true);
+
+  // Runtime lifecycle: focused -> live input -> window blur (document.hidden === false) ->
+  // unfocused poll & disconnect stay neutral -> refocus resumes live input.
+  const makeChannel = () => {
+    const sent = [];
+    return { sent, readyState: 'open', send: (text) => sent.push(JSON.parse(text)) };
+  };
+  const makePad = (index, pressed) => ({
+    index,
+    connected: true,
+    id: 'Xbox Wireless Controller',
+    buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 })),
+    axes: [0.6, 0, 0, 0],
+    vibrationActuator: null,
+  });
+  const [control, gamepads] = [makeChannel(), makeChannel()];
+  const stream = new play.PlayStream({ onclose: null, closeReason: '' });
+  Object.assign(stream, { control, pad: gamepads });
+  const pad0 = makePad(0, [0]);
+  const pad1 = makePad(1, [1]);
+
+  // 1. Focused & visible: sends live pressed state.
+  let hidden = false;
+  let windowFocused = true;
+  stream.pollPads([pad0, pad1], 0, playMod.isPlayGamepadPaused(hidden, windowFocused));
+  assert.equal(gamepads.sent.length, 2);
+  assert.notEqual(gamepads.sent[0].buttons, 0);
+
+  // 2. Window loses focus while staying visible (`hidden === false`, `windowFocused === false`).
+  windowFocused = false;
+  assert.equal(playMod.shouldResumePlayGamepadLoop(2, false, hidden, windowFocused), false);
+  stream.pollPads([pad0, pad1], 16, true); // blurred() sends neutral
+  assert.equal(gamepads.sent.length, 4);
+  assert.equal(gamepads.sent[2].buttons, 0);
+  assert.equal(gamepads.sent[3].buttons, 0);
+
+  // 3. Unfocused rAF tick or gamepad disconnect MUST NOT resume live input on remaining pad.
+  stream.pollPads([pad0], 32, playMod.isPlayGamepadPaused(hidden, windowFocused));
+  assert.equal(
+    gamepads.sent.slice(4).some((msg) => msg.buttons !== 0 || msg.leftStickX !== 0),
+    false,
+    'unfocused-but-visible window must never send live gamepad state',
+  );
+
+  // 4. Window regains focus: rAF resumes and live input flows again.
+  windowFocused = true;
+  assert.equal(playMod.shouldResumePlayGamepadLoop(1, false, hidden, windowFocused), true);
+  stream.pollPads([pad0], 48, playMod.isPlayGamepadPaused(hidden, windowFocused));
+  const resumed = gamepads.sent.at(-1);
+  assert.notEqual(resumed.buttons, 0);
+
+  // Source guards: Play.svelte tracks windowFocused on window blur/focus and gates loop + disconnect.
+  const page = readFileSync(new URL('./src/play/Play.svelte', import.meta.url), 'utf8');
+  assert.match(page, /<svelte:window[^>]*onblur=\{blurred\}[^>]*onfocus=\{focused\}/);
+  const blurredBody = page.slice(page.indexOf('function blurred()'), page.indexOf('function pointed('));
+  assert.match(blurredBody, /windowFocused = false;/);
+  const loopBody = page.slice(page.indexOf('function loop('), page.indexOf('$effect(() => {\n    if (video && choice)'));
+  assert.match(loopBody, /const paused = isPlayGamepadPaused\(document\.hidden, windowFocused\);/);
+  assert.match(loopBody, /if \(paused\) return;/);
+  const disconnectBody = page.slice(page.indexOf('function onGamepadDisconnected()'), page.indexOf('function loop('));
+  assert.match(disconnectBody, /isPlayGamepadPaused\(document\.hidden, windowFocused\)/);
 });

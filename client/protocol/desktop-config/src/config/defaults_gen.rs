@@ -74,6 +74,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "gamepad_menu_combo",
     "stream_menu_buttons",
     "controller_mouse",
+    "gamepad_radial_wheel",
     "analog_scrolling",
     "mouse_fixed_step",
     "mouse_emulation_sensitivity",
@@ -103,6 +104,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "client_roaming",
     "roaming_metered",
     "jumbo_frames",
+    "wifi_keepawake",
     "packet_size",
     "internet_play",
     "wake_on_lan",
@@ -140,6 +142,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "home_sort",
     "home_order",
     "settings_more_open",
+    "settings_more_sections",
     "setup_card_host",
     "setup_card_seen",
     "ui_zoom",
@@ -182,6 +185,12 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "hdr_max_brightness",
     "gamepad_motion_fallback",
     "mic_allow_bluetooth",
+    "work_shortcut_mode",
+    "mcp_computer_use_enabled",
+    "mcp_require_session_approval",
+    "mcp_human_takeover_cooldown_ms",
+    "mcp_max_actions_per_sec",
+    "mcp_spectator_virtual_display",
 ];
 
 /// Desktop `Settings` keys permitted in per-PC, per-game, or named profile overrides.
@@ -241,6 +250,7 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
     "gamepad_menu_combo",
     "stream_menu_buttons",
     "controller_mouse",
+    "gamepad_radial_wheel",
     "analog_scrolling",
     "mouse_fixed_step",
     "mouse_emulation_sensitivity",
@@ -266,6 +276,7 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
     "client_roaming",
     "roaming_metered",
     "jumbo_frames",
+    "wifi_keepawake",
     "usb_forwarding",
     "clipboard_sync",
     "keyboard_follows_text_fields",
@@ -311,12 +322,13 @@ pub const DESKTOP_OVERRIDE_KEYS: &[&str] = &[
     "hdr_max_brightness",
     "gamepad_motion_fallback",
     "mic_allow_bluetooth",
+    "work_shortcut_mode",
 ];
 
 /// Generated default values for [`Settings`].
 pub(super) fn default_settings() -> Settings {
     Settings {
-        settings_version: 2,
+        settings_version: 3,
         width: 0,
         height: 0,
         native_scale: 100,
@@ -374,6 +386,7 @@ pub(super) fn default_settings() -> Settings {
         gamepad_menu_combo: GamepadMenuCombo::StartSelect,
         stream_menu_buttons: Default::default(),
         controller_mouse: true,
+        gamepad_radial_wheel: false,
         analog_scrolling: AnalogScrolling::Right,
         mouse_fixed_step: false,
         mouse_emulation_sensitivity: 100,
@@ -399,10 +412,11 @@ pub(super) fn default_settings() -> Settings {
         mic_auto_gain: false,
         cursor_shapes: true,
         network_grace_ms: 3000,
-        hide_connection_warnings: false,
+        hide_connection_warnings: true,
         client_roaming: true,
         roaming_metered: false,
         jumbo_frames: false,
+        wifi_keepawake: true,
         packet_size: 0,
         internet_play: true,
         wake_on_lan: true,
@@ -440,6 +454,7 @@ pub(super) fn default_settings() -> Settings {
         home_sort: HomeSort::Title,
         home_order: HomeOrder::Ascending,
         settings_more_open: false,
+        settings_more_sections: Vec::new(),
         setup_card_host: None,
         setup_card_seen: false,
         ui_zoom: 0,
@@ -482,5 +497,11 @@ pub(super) fn default_settings() -> Settings {
         hdr_max_brightness: false,
         gamepad_motion_fallback: false,
         mic_allow_bluetooth: false,
+        work_shortcut_mode: super::WorkShortcutMode::Smart,
+        mcp_computer_use_enabled: false,
+        mcp_require_session_approval: true,
+        mcp_human_takeover_cooldown_ms: 5_000,
+        mcp_max_actions_per_sec: 10,
+        mcp_spectator_virtual_display: true,
     }
 }

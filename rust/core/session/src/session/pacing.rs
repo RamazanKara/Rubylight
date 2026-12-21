@@ -117,6 +117,7 @@ impl<P, A> Session<P, A> {
         self.ltr_acks.lock().unwrap().on_loss(Instant::now());
         let mut pending = self.invalidation.lock().unwrap();
         *pending = Some(pending.map_or((first, last), |(a, b)| (a.min(first), b.max(last))));
+        self.invalidation_pending.store(true, Ordering::Release);
         drop(pending);
         self.wake_recovery();
     }
@@ -571,5 +572,59 @@ impl<P, A> Session<P, A> {
             self.bitrate.load(Ordering::Acquire),
             rtt,
         )
+    }
+}
+
+#[cfg(test)]
+mod invalidation_pending_tests {
+    use super::*;
+
+    fn test_launch() -> Launch {
+        Launch {
+            id: "inv-flag".into(),
+            client: crate::state::Client {
+                name: "fixture".into(),
+                cert: String::new(),
+                uuid: "client".into(),
+                perm: u32::MAX,
+                enabled: true,
+                extra: Default::default(),
+            },
+            peer: "127.0.0.1".parse().unwrap(),
+            app_id: 1,
+            background: None,
+            key: [0; 16],
+            key_id: 1,
+            ping: "ping".into(),
+            connect_data: 1,
+            role: Role::Stream,
+            created: Instant::now(),
+            rtsp_encrypted: true,
+            rtsp_counter: Arc::new(AtomicU32::new(1)),
+            rtsp_received: Default::default(),
+            preparation: Default::default(),
+            limiter_policy: Default::default(),
+            vrr_requested: false,
+            host_audio: false,
+            requested_rate: 0,
+            options: Default::default(),
+            audio_preparation: Default::default(),
+            preparing: Default::default(),
+            transport: Default::default(),
+            roaming_offered: Default::default(),
+            claimed_until: None,
+            nucleus: None,
+            held: None,
+            warnings: Default::default(),
+        }
+    }
+
+    #[test]
+    fn request_invalidation_sets_atomic_pending_flag() {
+        let s = Session::new(test_launch(), Negotiated::default());
+        assert!(!s.invalidation_pending.load(Ordering::Acquire));
+        s.request_invalidation(2, 5);
+        assert!(s.invalidation_pending.load(Ordering::Acquire));
+        assert_eq!(*s.invalidation.lock().unwrap(), Some((2, 5)));
     }
 }

@@ -6,7 +6,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -186,6 +186,8 @@ pub struct Session<P = (), A = ()> {
     pub launch: Launch<P, A>,
     pub config: Negotiated,
     pub stop: AtomicBool,
+    /// Reopening a window must never reset the encrypted game packet counter.
+    pub(crate) game_video_claimed: AtomicBool,
     /// Set before `stop` when the stream ends on an error, so the client is
     /// told it failed rather than that the host closed it.
     pub failed: AtomicBool,
@@ -200,6 +202,9 @@ pub struct Session<P = (), A = ()> {
     pub source_checked: AtomicBool,
     pub idr: AtomicBool,
     pub invalidation: std::sync::Mutex<Option<(u64, u64)>>,
+    /// Lock-free mirror of `invalidation.is_some()`, set under the mutex when
+    /// pushed and cleared under the mutex when drained.
+    pub invalidation_pending: AtomicBool,
     /// The client's long-term reference confirmations (0x0350) and recent loss; the encode
     /// thread takes them when it plans a repair ([`butterpollo_media_policy::ltr::AckedRefs`]).
     pub ltr_acks: std::sync::Mutex<butterpollo_media_policy::ltr::AckedRefs>,
@@ -383,6 +388,12 @@ pub struct Session<P = (), A = ()> {
     pub audio_redundancy_active: AtomicBool,
     /// Last `stats.packets` count accounted for by `audio_redundancy`.
     pub(super) audio_redundancy_sent_packets: AtomicU64,
+    /// Opt-in Wi-Fi radio keep-awake gap-fill interval in ms (0 = off, 2..=10 = active),
+    /// initialized from RTSP ANNOUNCE and live-toggleable by Stream Doctor.
+    wifi_keepawake_ms: AtomicU16,
+    /// Wakes the active video/PyroWave transport thread immediately when `wifi_keepawake_ms`
+    /// transitions from 0 to active mid-stream.
+    keepawake_wake: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 /// The client's address after its roams.
 struct Roam {
@@ -435,18 +446,23 @@ impl<P, A> Session<P, A> {
             bitrate,
         );
         let audio_redundancy_active = audio_redundancy.active();
+        let wifi_keepawake_ms = rubylight_protocol::wifi_keepawake::clamp_interval_ms(u32::from(
+            config.wifi_keepawake_ms,
+        ));
         Arc::new(Self {
             encoder: Default::default(),
             capture_warnings: Default::default(),
             launch,
             config,
             stop: AtomicBool::new(false),
+            game_video_claimed: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             encoder_failed: AtomicBool::new(false),
             failure: std::sync::Mutex::new(None),
             source_checked: AtomicBool::new(false),
             idr: AtomicBool::new(true),
             invalidation: Default::default(),
+            invalidation_pending: AtomicBool::new(false),
             ltr_acks: Default::default(),
             recovery_wake: Default::default(),
             bitrate: AtomicU32::new(bitrate),
@@ -526,6 +542,8 @@ impl<P, A> Session<P, A> {
             audio_redundancy: std::sync::Mutex::new(audio_redundancy),
             audio_redundancy_active: AtomicBool::new(audio_redundancy_active),
             audio_redundancy_sent_packets: AtomicU64::new(0),
+            wifi_keepawake_ms: AtomicU16::new(wifi_keepawake_ms),
+            keepawake_wake: std::sync::Mutex::new(None),
         })
     }
     /// Derived 32-byte ChaCha20-Poly1305 session key when the client negotiated
@@ -619,6 +637,46 @@ impl<P, A> Session<P, A> {
         let mut roam = self.roam.lock().unwrap();
         let first = roam.video_peer.replace(peer).is_none();
         first && roam.at.is_some()
+    }
+    /// Current confirmed video destination for keep-awake traffic: follows every roam, pauses
+    /// while a roam is waiting for the client's first video ping on the new path, and falls back
+    /// to `fallback` before any roam when no ping thread ran (unit tests).
+    pub fn active_video_peer(&self, fallback: SocketAddr) -> Option<SocketAddr> {
+        let roam = self.roam.lock().unwrap();
+        if let Some(peer) = roam.video_peer {
+            Some(peer)
+        } else if roam.at.is_some() {
+            None
+        } else {
+            Some(fallback)
+        }
+    }
+    /// Active Wi-Fi keep-awake gap-fill interval in milliseconds (`0` when disabled).
+    pub fn wifi_keepawake_ms(&self) -> u16 {
+        self.wifi_keepawake_ms.load(Ordering::Acquire)
+    }
+    /// Sets the Wi-Fi keep-awake interval (`0` disables, nonzero clamps to `2..=10` ms) and wakes
+    /// the video transport thread if one is registered.
+    pub fn set_wifi_keepawake_ms(&self, interval_ms: u16) -> u16 {
+        let clamped = rubylight_protocol::wifi_keepawake::clamp_interval_ms(u32::from(interval_ms));
+        self.wifi_keepawake_ms.store(clamped, Ordering::Release);
+        let wake = self
+            .keepawake_wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+        clamped
+    }
+    /// Registers or clears the callback that wakes the video transport thread when
+    /// `wifi_keepawake_ms` changes live mid-stream.
+    pub fn set_keepawake_wake(&self, waker: Option<Arc<dyn Fn() + Send + Sync>>) {
+        *self
+            .keepawake_wake
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = waker;
     }
     /// The client's video now takes the path it roamed to: what pacing learned about
     /// the old path no longer holds. The automatic pacing estimate starts over and

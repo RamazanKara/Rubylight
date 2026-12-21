@@ -79,6 +79,7 @@ final class PreferenceMigrations {
                 .remove(FRAME_PACING_PREF_STRING)
                 .remove(FRACTIONAL_VSYNC_PREF_STRING)
                 .remove(PHASE_LOCK_PREF_STRING)
+                .remove(PreferenceConfiguration.LOW_LATENCY_RELEASE_MODE_PREF_STRING)
                 .remove(REDUCE_REFRESH_RATE_PREF_STRING)
                 .remove(HEVC_LOW_LATENCY_MODE_PREF_STRING)
                 .remove(DISABLE_HEVC_LOW_LATENCY_PREF_STRING)
@@ -163,10 +164,45 @@ final class PreferenceMigrations {
         return wasOff;
     }
 
+    static boolean migrateDisableWarningsDefault(SharedPreferences prefs) {
+        if (prefs.getBoolean(DISABLE_WARNINGS_DEFAULT_ON_PREF_STRING, false)) {
+            return false;
+        }
+        boolean wasOff = !prefs.getBoolean(DISABLE_TOASTS_PREF_STRING, DEFAULT_DISABLE_TOASTS);
+        SharedPreferences.Editor editor = prefs.edit().putBoolean(DISABLE_WARNINGS_DEFAULT_ON_PREF_STRING, true);
+        if (wasOff) {
+            editor.putBoolean(DISABLE_TOASTS_PREF_STRING, true);
+        }
+        editor.apply();
+        return wasOff;
+    }
+
     /** Migrates legacy packed 4:4:4 toggle into the unified Sharper colored text key before cleanup. */
     static void migratePacked444ToYuv444(SharedPreferences prefs) {
         if (prefs.getBoolean(PACKED_444_PREF_STRING, false) && !prefs.getBoolean(YUV444_PREF_STRING, false)) {
             prefs.edit().putBoolean(YUV444_PREF_STRING, true).apply();
+        }
+    }
+
+    /**
+     * Migrates pre-release {@code checkbox_immediate_release} / {@code checkbox_fast_vsync}
+     * booleans into the unified {@code list_low_latency_release_mode} enum before retired-key
+     * cleanup, preserving Immediate-over-Fast-V-Sync precedence when both were enabled.
+     */
+    static void migrateLowLatencyReleaseMode(SharedPreferences prefs) {
+        boolean hasImmediate = prefs.contains("checkbox_immediate_release");
+        boolean hasFastVsync = prefs.contains("checkbox_fast_vsync");
+        if (!hasImmediate && !hasFastVsync) {
+            return;
+        }
+        if (!prefs.contains(PreferenceConfiguration.LOW_LATENCY_RELEASE_MODE_PREF_STRING)) {
+            boolean immediate = hasImmediate && prefs.getBoolean("checkbox_immediate_release", false);
+            boolean fastVsync = hasFastVsync && prefs.getBoolean("checkbox_fast_vsync", false);
+            if (immediate) {
+                prefs.edit().putString(PreferenceConfiguration.LOW_LATENCY_RELEASE_MODE_PREF_STRING, "immediate").apply();
+            } else if (fastVsync) {
+                prefs.edit().putString(PreferenceConfiguration.LOW_LATENCY_RELEASE_MODE_PREF_STRING, "fast_vsync").apply();
+            }
         }
     }
 
@@ -262,12 +298,30 @@ final class PreferenceMigrations {
             if (all == null) all = prefs.getAll();
             Object value = all.get(rename[0]);
             editor = editor != null ? editor : prefs.edit();
+            if ("checkbox_auto_bitrate".equals(rename[0])) {
+                // Fold checkbox_auto_bitrate directly into lower_bitrate before retireUnusedPrefs
+                // can remove the intermediate retired adaptive_bitrate key.
+                if (value instanceof Boolean) {
+                    boolean lost = prefs.getBoolean(AutoBitrateChoice.RETIRED_LOST, false);
+                    boolean keep = prefs.getBoolean(AutoBitrateChoice.RETIRED_KEEP, false);
+                    editor.putString(AutoBitrateChoice.SETTINGS_KEY,
+                            AutoBitrateChoice.fromSwitches((Boolean) value, lost, keep));
+                }
+                editor.remove(rename[0])
+                        .remove(AutoBitrateChoice.RETIRED_BUSY)
+                        .remove(AutoBitrateChoice.RETIRED_LOST)
+                        .remove(AutoBitrateChoice.RETIRED_KEEP);
+                continue;
+            }
             if (value instanceof Boolean) editor.putBoolean(rename[1], (Boolean) value);
             else if (value instanceof String) editor.putString(rename[1], (String) value);
             else if (value instanceof Integer) editor.putInt(rename[1], (Integer) value);
             editor.remove(rename[0]);
         }
         if (editor != null) editor.apply();
+        // Ensure any remaining legacy adaptive-bitrate switch keys fold into lower_bitrate
+        // before retireUnusedPrefs runs (no-op without getAll() when absent).
+        AutoBitrateChoice.migrateSettings(prefs);
     }
 
     static void dropAutoBitrateLimits(SharedPreferences prefs) {

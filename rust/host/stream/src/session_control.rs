@@ -22,10 +22,12 @@ use butterpollo_session::{
     state::App,
 };
 use rubylight_native_api::session::{SessionApp, State};
+#[cfg(test)]
+use std::sync::mpsc;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError, TryLockError, mpsc},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError},
     time::Duration,
 };
 
@@ -81,6 +83,77 @@ const RETRY: Duration = if cfg!(test) {
     Duration::from_secs(2)
 };
 
+/// Bounded O(1)-memory slot coalescing pending journal writes.
+struct JournalSlot {
+    /// Newest journal state requested by `Control::persist`; `Some(None)` deletes the file.
+    pending: Option<Option<Journal>>,
+    /// Monotonic sequence number assigned to each `write`.
+    requested: u64,
+    /// Highest `requested` sequence number whose write attempt has completed.
+    attempted: u64,
+    closed: bool,
+}
+
+struct JournalQueue {
+    slot: Mutex<JournalSlot>,
+    wake: Condvar,
+}
+
+fn target_reached(attempted: u64, target: u64) -> bool {
+    attempted.wrapping_sub(target) < (1u64 << 63)
+}
+
+impl JournalQueue {
+    fn new() -> Self {
+        Self {
+            slot: Mutex::new(JournalSlot {
+                pending: None,
+                requested: 0,
+                attempted: 0,
+                closed: false,
+            }),
+            wake: Condvar::new(),
+        }
+    }
+
+    fn write(&self, journal: Option<Journal>) {
+        let mut slot = locked(&self.slot);
+        slot.pending = Some(journal);
+        slot.requested = slot.requested.wrapping_add(1);
+        self.wake.notify_one();
+    }
+
+    fn flush(&self, timeout: Duration) {
+        let mut slot = locked(&self.slot);
+        let target = slot.requested;
+        if target_reached(slot.attempted, target) || slot.closed {
+            return;
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while !target_reached(slot.attempted, target) && !slot.closed {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let (guard, timeout_result) = self
+                .wake
+                .wait_timeout(slot, remaining)
+                .unwrap_or_else(PoisonError::into_inner);
+            slot = guard;
+            if timeout_result.timed_out() {
+                break;
+            }
+        }
+    }
+
+    fn close(&self) {
+        let mut slot = locked(&self.slot);
+        slot.closed = true;
+        self.wake.notify_all();
+    }
+}
+
+#[cfg(test)]
 enum Message {
     /// The journal the file should hold now, `None` for no file.
     Write(Option<Journal>),
@@ -93,24 +166,31 @@ pub struct Control {
     journal: PathBuf,
     /// What the writer was last told; `None` when it must be told again.
     sent: Option<Option<Journal>>,
-    writer: Option<mpsc::Sender<Message>>,
+    queue: Option<Arc<JournalQueue>>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 impl Control {
     pub fn new(directory: &Path) -> Self {
         let journal = directory.join(JOURNAL);
-        let (sender, messages) = mpsc::channel();
+        let queue = Arc::new(JournalQueue::new());
+        let worker_queue = Arc::clone(&queue);
         let path = journal.clone();
         let writer = std::thread::Builder::new()
             .name("session-journal".into())
-            .spawn(move || write_journals(&path, &messages));
-        if let Err(error) = &writer {
-            tracing::error!(%error, "the session journal writer could not start; a crash during a session will not be reported");
-        }
+            .spawn(move || write_journal_queue(&path, &worker_queue));
+        let (queue, thread) = match writer {
+            Ok(handle) => (Some(queue), Some(handle)),
+            Err(error) => {
+                tracing::error!(%error, "the session journal writer could not start; a crash during a session will not be reported");
+                (None, None)
+            }
+        };
         Self {
             machine: Machine::default(),
             journal,
             sent: Some(None),
-            writer: writer.is_ok().then_some(sender),
+            queue,
+            thread,
         }
     }
     /// Keep the journal equal to the machine: written while a session
@@ -121,16 +201,32 @@ impl Control {
         if self.sent.as_ref() == Some(&journal) {
             return;
         }
-        let Some(writer) = &self.writer else {
-            return;
-        };
-        if writer.send(Message::Write(journal.clone())).is_ok() {
-            self.sent = Some(journal);
-        } else {
+        if self
+            .thread
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+        {
             tracing::error!(
                 "the session journal writer stopped; a crash during a session will not be reported"
             );
-            self.writer = None;
+            self.thread = None;
+            self.queue = None;
+            return;
+        }
+        let Some(queue) = &self.queue else {
+            return;
+        };
+        queue.write(journal.clone());
+        self.sent = Some(journal);
+    }
+}
+impl Drop for Control {
+    fn drop(&mut self) {
+        if let Some(queue) = self.queue.take() {
+            queue.close();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }
@@ -138,35 +234,53 @@ impl Control {
 /// The journal writer: applies the newest state it was told, and retries
 /// until the file matches. The journal only names a session for the warning
 /// after a crash, so it is written without waiting for the disk to confirm.
-fn write_journals(path: &Path, messages: &mpsc::Receiver<Message>) {
+fn write_journal_queue(path: &Path, queue: &JournalQueue) {
     // `None`: unknown, what is on disk may differ.
     let mut written: Option<Option<Journal>> = None;
     let mut wanted: Option<Option<Journal>> = None;
     loop {
-        let first = if wanted.is_some() && wanted != written {
-            messages.recv_timeout(RETRY)
-        } else {
-            messages
-                .recv()
-                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        let (target, apply_now) = {
+            let mut slot = locked(&queue.slot);
+            loop {
+                if let Some(journal) = slot.pending.take() {
+                    wanted = Some(journal);
+                }
+                if slot.closed && wanted == written {
+                    queue.wake.notify_all();
+                    return;
+                }
+                let needs_write = wanted.is_some() && wanted != written;
+                if slot.requested != slot.attempted {
+                    break (slot.requested, needs_write);
+                }
+                if slot.closed {
+                    if needs_write {
+                        break (slot.requested, true);
+                    }
+                    queue.wake.notify_all();
+                    return;
+                }
+                if needs_write {
+                    let (guard, timed_out) = queue
+                        .wake
+                        .wait_timeout(slot, RETRY)
+                        .unwrap_or_else(PoisonError::into_inner);
+                    slot = guard;
+                    if let Some(journal) = slot.pending.take() {
+                        wanted = Some(journal);
+                    }
+                    if timed_out.timed_out() || slot.requested != slot.attempted {
+                        break (slot.requested, wanted.is_some() && wanted != written);
+                    }
+                } else {
+                    slot = queue
+                        .wake
+                        .wait(slot)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
         };
-        let mut flushes = vec![];
-        let mut handle = |message| match message {
-            Message::Write(journal) => wanted = Some(journal),
-            Message::Flush(ack) => flushes.push(ack),
-        };
-        match first {
-            Ok(message) => handle(message),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
-        }
-        // Only the newest state matters.
-        while let Ok(message) = messages.try_recv() {
-            handle(message);
-        }
-        if let Some(journal) = &wanted
-            && wanted != written
-        {
+        if apply_now && let Some(journal) = &wanted {
             match apply(path, journal.as_ref()) {
                 Ok(()) => written = wanted.clone(),
                 Err(error) => {
@@ -174,10 +288,37 @@ fn write_journals(path: &Path, messages: &mpsc::Receiver<Message>) {
                 }
             }
         }
-        for ack in flushes {
-            let _ = ack.send(());
+        let mut slot = locked(&queue.slot);
+        slot.attempted = target;
+        if slot.closed && slot.pending.is_none() {
+            // Do not retry forever against a stuck disk on shutdown; exit after one final try.
+            queue.wake.notify_all();
+            return;
+        }
+        queue.wake.notify_all();
+    }
+}
+
+#[cfg(test)]
+fn write_journals(path: &Path, messages: &mpsc::Receiver<Message>) {
+    let queue = Arc::new(JournalQueue::new());
+    let worker_queue = Arc::clone(&queue);
+    let worker_path = path.to_path_buf();
+    let worker = std::thread::Builder::new()
+        .name("session-journal".into())
+        .spawn(move || write_journal_queue(&worker_path, &worker_queue))
+        .expect("spawn session journal worker");
+    while let Ok(message) = messages.recv() {
+        match message {
+            Message::Write(journal) => queue.write(journal),
+            Message::Flush(ack) => {
+                queue.flush(Duration::from_secs(5));
+                let _ = ack.send(());
+            }
         }
     }
+    queue.close();
+    let _ = worker.join();
 }
 /// No `sync_all`: a write torn by a crash loses at most the crash warning.
 fn apply(path: &Path, journal: Option<&Journal>) -> std::io::Result<()> {
@@ -285,11 +426,10 @@ impl Host {
             State::Idle | State::Streaming | State::Suspended
         );
         let settled_present = settled.then(|| Self::devices_present(&facts, &control.machine));
-        // The syncs below restore files (Radeon settings, game files):
-        // they must not run under the session lock, or a slow file would
-        // hold every session action behind it. Decide presence here, then
-        // let the session lock go before syncing.
-        drop(control);
+        // Keep `control` held across `radeon.sync`, `game_files.sync`, and `notes.settle`:
+        // all three only lock in-memory state and enqueue async restore work (never blocking
+        // on disk/driver I/O), and holding `control` prevents a stale Idle/settled snapshot
+        // from racing a concurrent `session_begin` and reverting the new launch's settings.
         self.radeon.sync(
             || locked(&self.sessions).launching_devices(),
             || settled_present.clone(),
@@ -301,6 +441,7 @@ impl Host {
         {
             self.notes.settle(present);
         }
+        drop(control);
         result
     }
     /// The devices that are part of the session now: those streaming, the owner and, while the
@@ -791,13 +932,9 @@ impl Host {
     /// Wait until the journal writer has applied everything it was told, up
     /// to five seconds. For a clean shutdown and for tests.
     pub fn session_flush(&self) {
-        let (ack, done) = mpsc::channel();
-        let sent = locked(&self.session)
-            .writer
-            .as_ref()
-            .is_some_and(|writer| writer.send(Message::Flush(ack)).is_ok());
-        if sent {
-            let _ = done.recv_timeout(Duration::from_secs(5));
+        let queue = locked(&self.session).queue.clone();
+        if let Some(queue) = queue {
+            queue.flush(Duration::from_secs(5));
         }
     }
 }

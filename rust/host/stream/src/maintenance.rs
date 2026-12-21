@@ -136,7 +136,8 @@ pub fn trigger_update(h: &Shared, tell: bool) {
                     crate::updater::remember_check(&h);
                     tracing::info!(current, latest = ?latest, "release check succeeded");
                     if let Some(latest) = latest {
-                        if !announce(&h, &latest) && tell {
+                        announce(&h, &latest);
+                        if should_notify_tray_update(tell) {
                             notify_update(&latest);
                         }
                         let automatic = h.config.read().unwrap().updates()
@@ -184,8 +185,8 @@ fn record_check(state: &mut Value, result: &Result<Vec<Value>>) {
         Err(error) => json!(format!("{error:#}")),
     };
 }
-/// Tell the user about a new version once, as Vibepollo does; false when
-/// it was told before.
+/// Record a newly seen version once and log it; never shows an unsolicited Windows tray balloon
+/// on background checks (the Web Console Maintenance page still shows `update_available` silently).
 fn announce(h: &Shared, version: &str) -> bool {
     let mut aliases = h.aliases.lock().unwrap();
     if aliases["root"]["last_notified_version"].as_str() == Some(version) {
@@ -201,8 +202,11 @@ fn announce(h: &Shared, version: &str) -> bool {
     }
     drop(aliases);
     tracing::info!(version, "a newer Rubylight is available");
-    notify_update(version);
     true
+}
+/// Only show a Windows tray update balloon on explicit user clicks ("Check for updates").
+fn should_notify_tray_update(tell: bool) -> bool {
+    tell
 }
 fn notify_update(version: &str) {
     butterpollo_win_io::tray::notify(
@@ -313,20 +317,32 @@ const DISPLAYS_SETTLING: &str =
     "the last stream's display layout is still going back; try again in a few seconds";
 
 fn ensure_display_idle<'a>(h: &'a Shared, verb: &str) -> Result<std::sync::MutexGuard<'a, ()>> {
-    let transition = h.launch_transition.try_lock().map_err(|_| {
-        anyhow::anyhow!("a stream is starting or stopping; wait before {verb} a baseline")
-    })?;
-    if h.sessions.lock().unwrap().owns_capture() || h.has_displays_to_release() {
-        bail!("disconnect all streams and remote monitors before {verb} a baseline");
+    use butterpollo_session::power_action::Busy;
+    match crate::power_action::idle_or_busy(h) {
+        Ok(transition) => Ok(transition),
+        Err(Busy::Transition) => {
+            bail!("a stream is starting or stopping; wait before {verb} a baseline")
+        }
+        Err(Busy::Ending) if crate::display_session::displays_settling() => {
+            bail!(DISPLAYS_SETTLING)
+        }
+        Err(Busy::Work) => {
+            bail!("disconnect Work sessions before {verb} a baseline")
+        }
+        Err(Busy::App(name)) => {
+            bail!("close {name} before {verb} a baseline")
+        }
+        Err(_) => {
+            bail!("disconnect all streams and remote monitors before {verb} a baseline")
+        }
     }
-    if crate::display_session::displays_settling() {
-        bail!(DISPLAYS_SETTLING);
-    }
-    Ok(transition)
 }
 
 pub fn capture_golden(h: &Shared) -> Result<Value> {
     let _transition = ensure_display_idle(h, "capturing")?;
+    if butterpollo_win_display::display_recovery::has_pending() {
+        bail!(DISPLAYS_SETTLING);
+    }
     butterpollo_session::state::write_json(
         &h.directory.join("display-baseline-rust.json"),
         &butterpollo_win_display::display::Snapshot::capture()?,
@@ -534,6 +550,19 @@ mod tests {
         assert_eq!(
             Config::default().updates(),
             butterpollo_config::config::UpdatesMode::TellMe
+        );
+    }
+
+    #[test]
+    fn background_update_checks_record_without_tray_balloon_unless_user_requested() {
+        let f = crate::state::test_support::Fixture::new();
+        assert!(!should_notify_tray_update(false));
+        assert!(should_notify_tray_update(true));
+        assert!(announce(&f.host, "v8.0.1"));
+        assert!(!announce(&f.host, "v8.0.1"));
+        assert_eq!(
+            f.host.aliases.lock().unwrap()["root"]["last_notified_version"],
+            "v8.0.1"
         );
     }
 }

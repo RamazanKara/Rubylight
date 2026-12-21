@@ -61,19 +61,41 @@ public class NativeApiLowFixesTest {
         assertSame("identical client key instance must reuse cached PKCS#8",
                 first.clientPrivateKeyPkcs8, second.clientPrivateKeyPkcs8);
 
-        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
-        kpg.initialize(2048);
-        KeyPair kp = kpg.generateKeyPair();
-        X500Name dn = new X500Name("CN=Other Host");
-        X509Certificate otherCert = new JcaX509CertificateConverter().getCertificate(
-                new JcaX509v3CertificateBuilder(dn, BigInteger.valueOf(777L), new Date(0),
-                        new Date(4102444800000L), dn, kp.getPublic())
-                        .build(new JcaContentSignerBuilder("SHA256withRSA").build(kp.getPrivate())));
+        com.limelight.nvstream.http.TestHttpServer.ensureIdentities();
+        X509Certificate otherCert = com.limelight.nvstream.http.TestHttpServer.otherCert();
         host.serverCert = otherCert;
         HostEndpoint third = HostEndpoint.of(host, "unique", crypto);
         assertNotNull(third);
         assertNotEquals("new serverCert instance must recompute PEM",
                 first.serverCertificatePem, third.serverCertificatePem);
+    }
+
+    @Test
+    public void theEndpointCarriesTheHostTheIdentityAndAPemCertificate() {
+        ComputerDetails host = NativeApiFixtures.nativeHost("pc", "PC", true);
+        LimelightCryptoProvider crypto = NativeApiFixtures.crypto();
+        HostEndpoint endpoint = HostEndpoint.of(host, "unique", crypto);
+        assertNotNull(endpoint);
+        assertEquals(host.activeAddress.address, endpoint.address);
+        assertEquals(47989, endpoint.httpPort);
+        assertEquals(47984, endpoint.httpsPort);
+        assertEquals("unique", endpoint.uniqueId);
+        assertTrue(endpoint.serverCertificatePem.startsWith("-----BEGIN CERTIFICATE-----\n"));
+        assertTrue(endpoint.serverCertificatePem.endsWith("\n-----END CERTIFICATE-----\n"));
+        for (String line : endpoint.serverCertificatePem.split("\n")) {
+            assertTrue(line, line.length() <= 64 || line.startsWith("-----"));
+        }
+        assertTrue(endpoint.clientCertificateDer.length > 0);
+        assertTrue(endpoint.clientPrivateKeyPkcs8.length > 0);
+        HostEndpoint fixture = NativeApiFixtures.endpoint(host, "unique", crypto);
+        assertNotNull(fixture);
+        assertEquals("pure-JVM fixture PEM must match Android Base64 output exactly",
+                endpoint.serverCertificatePem, fixture.serverCertificatePem);
+        assertArrayEquals(endpoint.clientCertificateDer, fixture.clientCertificateDer);
+        assertArrayEquals(endpoint.clientPrivateKeyPkcs8, fixture.clientPrivateKeyPkcs8);
+        host.serverCert = null;
+        assertNull(HostEndpoint.of(host, "unique", crypto));
+        assertNull(NativeApiFixtures.endpoint(host, "unique", crypto));
     }
 
     @Test

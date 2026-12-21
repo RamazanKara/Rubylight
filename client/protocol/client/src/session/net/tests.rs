@@ -170,6 +170,70 @@ fn ping_now_sends_immediately_without_waiting_out_the_interval() {
 }
 
 #[test]
+fn uplink_keepawake_emits_rlka_between_pings_and_stops_cleanly() {
+    use rubylight_protocol::wifi_keepawake::{UPLINK_DATAGRAM, UPLINK_INTERVAL_MS};
+
+    let host = UdpSocket::bind("127.0.0.1:0").unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let payload = Some(*b"0123456789abcdef");
+    let interval = Duration::from_millis(u64::from(UPLINK_INTERVAL_MS));
+    let mut pinger = Pinger::start_with_keepawake(
+        "TestKeepAwake",
+        &client,
+        host.local_addr().unwrap(),
+        payload,
+        Some(interval),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut sequence = 0;
+    let mut receive = || {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for ping or Wi-Fi return"
+        );
+        let mut buffer = [0u8; 128];
+        let (n, from) = host.recv_from(&mut buffer).unwrap();
+        let keepawake = buffer[..n] == UPLINK_DATAGRAM;
+        if !keepawake {
+            sequence += 1;
+            assert_eq!(buffer[..n], ping_datagram(payload, sequence));
+        }
+        (from, keepawake)
+    };
+    let original = client.local_addr().unwrap();
+    assert_eq!(receive(), (original, false));
+    let mut packet = receive();
+    while packet == (original, false) {
+        packet = receive();
+    }
+    assert_eq!(packet, (original, true));
+    // A new port distinguishes packets sent after disabling keep-awake from any
+    // already queued. Ordinary pings must continue with the same sequence.
+    let handle = pinger.handle();
+    handle.set_keepawake(None);
+    let rebound = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let current = rebound.local_addr().unwrap();
+    handle.rebind(rebound);
+    packet = receive();
+    while packet.0 == original {
+        packet = receive();
+    }
+    assert_eq!(packet, (current, false));
+    assert_eq!(receive(), (current, false));
+    handle.set_keepawake(Some(interval));
+    packet = receive();
+    while packet == (current, false) {
+        packet = receive();
+    }
+    assert_eq!(packet, (current, true));
+    let stopping = Instant::now();
+    pinger.stop();
+    assert!(stopping.elapsed() < PING_INTERVAL);
+}
+
+#[test]
 fn a_roam_wakes_an_idle_media_read_and_drains_the_new_burst() {
     for batched in [true, false] {
         let next = Arc::new(NextSocket::default());

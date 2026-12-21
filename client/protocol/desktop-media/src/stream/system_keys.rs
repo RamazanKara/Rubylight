@@ -34,7 +34,7 @@
 //! beating ([`mac_global_shortcuts`]).
 
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use sdl3_sys::everything::{SDL_Keymod, SDL_Scancode};
 
@@ -191,7 +191,11 @@ pub fn modifiers(kept: impl Fn(u32) -> bool, windows: SDL_Keymod) -> SDL_Keymod 
         (0x5B, SDL_KMOD_LGUI),
         (0x5C, SDL_KMOD_RGUI),
     ];
-    SDL_Keymod(held.iter().filter(|(vk, _)| kept(*vk)).fold(windows.0, |mods, (_, flag)| mods | flag.0))
+    SDL_Keymod(
+        held.iter()
+            .filter(|(vk, _)| kept(*vk))
+            .fold(windows.0, |mods, (_, flag)| mods | flag.0),
+    )
 }
 
 /// A key as the hook last left it.
@@ -240,8 +244,16 @@ pub fn step(grab: bool, vk: u32, down: bool, key: Key) -> (bool, Key) {
 /// secure desktop) is pressed afresh once the grab is off and it has been quiet a while.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn settle(grab: bool, key: Key, held: bool, idle_ms: u64) -> Key {
-    let key = if key == Key::Kept && !grab && idle_ms > REPEAT_MS { Key::Up } else { key };
-    if key == Key::Up && held { Key::Passed } else { key }
+    let key = if key == Key::Kept && !grab && idle_ms > REPEAT_MS {
+        Key::Up
+    } else {
+        key
+    };
+    if key == Key::Up && held {
+        Key::Passed
+    } else {
+        key
+    }
 }
 
 /// Whether a kept key's event is an auto-repeat: a press while it is kept and the last key
@@ -288,18 +300,48 @@ pub struct Routed {
 /// reaches Windows when its press did.
 #[cfg_attr(not(windows), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
-pub fn route(grab: bool, vk: u32, scan: u32, extended: bool, down: bool, key: Key, held: bool, idle_ms: u64, last_pressed: bool) -> Routed {
+pub fn route(
+    grab: bool,
+    vk: u32,
+    scan: u32,
+    extended: bool,
+    down: bool,
+    key: Key,
+    held: bool,
+    idle_ms: u64,
+    last_pressed: bool,
+) -> Routed {
     if scan == ALTGR_CTRL {
-        let key = if down { settle(grab, key, false, idle_ms) } else { key };
+        let key = if down {
+            settle(grab, key, false, idle_ms)
+        } else {
+            key
+        };
         let (swallow, next) = step(grab, vk, down, key);
-        return Routed { swallow, next: Some(next), hand_over: None };
+        return Routed {
+            swallow,
+            next: Some(next),
+            hand_over: None,
+        };
     }
     let Some(scancode) = sdl_scancode(scan, extended) else {
-        return Routed { swallow: key == Key::Kept, next: None, hand_over: None };
+        return Routed {
+            swallow: key == Key::Kept,
+            next: None,
+            hand_over: None,
+        };
     };
-    let key = if down { settle(grab, key, held, idle_ms) } else { key };
+    let key = if down {
+        settle(grab, key, held, idle_ms)
+    } else {
+        key
+    };
     let (swallow, next) = step(grab, vk, down, key);
-    Routed { swallow, next: Some(next), hand_over: swallow.then(|| (scancode, repeats(key, down, idle_ms, last_pressed))) }
+    Routed {
+        swallow,
+        next: Some(next),
+        hand_over: swallow.then(|| (scancode, repeats(key, down, idle_ms, last_pressed))),
+    }
 }
 
 /// How long the main loop may go without a beat before the hook lets every key through: above
@@ -327,23 +369,42 @@ fn tab_chord_mods() -> SDL_Keymod {
 pub fn tab_chord_action() -> Option<crate::shortcuts::Action> {
     use crate::shortcuts::Scope;
     use crate::shortcuts_runtime::key_action;
-    key_action(Scope::Stream, sdl3_sys::everything::SDL_SCANCODE_TAB, tab_chord_mods())
+    key_action(
+        Scope::Stream,
+        sdl3_sys::everything::SDL_SCANCODE_TAB,
+        tab_chord_mods(),
+    )
 }
 
 /// Whether the hook keeps the chord's Tab without the grab: its window has the keyboard and `action`,
 /// the hotkey on the chord, does something now. With the stream menu open only its own chords act
 /// (`menu_step`, the rest go to its widgets), and Microphone only leaves the chord to Windows.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn tab_guard(action: Option<crate::shortcuts::Action>, focused: bool, grab: bool, menu_visible: bool, mic_only: bool) -> bool {
+pub fn tab_guard(
+    action: Option<crate::shortcuts::Action>,
+    focused: bool,
+    grab: bool,
+    menu_visible: bool,
+    mic_only: bool,
+) -> bool {
     use crate::shortcuts::Action;
-    focused && !grab && !mic_only && action.is_some_and(|action| !menu_visible || matches!(action, Action::StreamControls | Action::StreamShortcuts))
+    focused
+        && !grab
+        && !mic_only
+        && action.is_some_and(|action| {
+            !menu_visible || matches!(action, Action::StreamControls | Action::StreamShortcuts)
+        })
 }
 
 /// Whether exactly the chord's modifiers are held (`held`, by left and right virtual key). `altgr`:
 /// AltGr's added Ctrl is down, so a left Ctrl in Windows' state is no Ctrl of the user's.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn tab_chord_held(held: impl Fn(u32) -> bool, altgr: bool) -> bool {
-    (held(0xA0) || held(0xA1)) && ((held(0xA2) && !altgr) || held(0xA3)) && (held(0xA4) || held(0xA5)) && !held(0x5B) && !held(0x5C)
+    (held(0xA0) || held(0xA1))
+        && ((held(0xA2) && !altgr) || held(0xA3))
+        && (held(0xA4) || held(0xA5))
+        && !held(0x5B)
+        && !held(0x5C)
 }
 
 /// Whether the chord counts a modifier as held: Windows holds it, or the grab kept it, as with the
@@ -470,12 +531,12 @@ impl MacGlobalState {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn owned_disable(&self) -> bool {
         self.owned_disable
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn saved_mode(&self) -> i32 {
         self.saved_mode
     }
@@ -484,7 +545,7 @@ impl MacGlobalState {
         self.disable_unavailable
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn restore_refused(&self) -> bool {
         self.restore_refused
     }
@@ -494,7 +555,9 @@ impl MacGlobalState {
         let wanted = wanted && !self.disable_unavailable;
         match mac_global_shortcuts(self.owned_disable, wanted, beating) {
             Some(true) => Some(MacGlobalAction::Disable),
-            Some(false) => Some(MacGlobalAction::Restore { mode: self.saved_mode }),
+            Some(false) => Some(MacGlobalAction::Restore {
+                mode: self.saved_mode,
+            }),
             _ => None,
         }
     }
@@ -613,23 +676,68 @@ pub fn alive() {
     macos::alive();
 }
 
+/// Clears stale [`Key::Kept`] entries back to [`Key::Up`] when returning from focus loss or the
+/// secure desktop (`Ctrl+Alt+Del`), leaving [`Key::Passed`] and [`Key::Up`] unchanged.
+#[cfg(test)]
+pub fn reset_kept_keys(keys: &mut [Key; 256]) -> usize {
+    let mut cleared = 0;
+    for slot in keys.iter_mut() {
+        if *slot == Key::Kept {
+            *slot = Key::Up;
+            cleared += 1;
+        }
+    }
+    cleared
+}
+
+/// Resolves a [`Key::Kept`] slot during a non-fresh reseed (`seed(false)`): clears it to
+/// [`Key::Up`] when the key is no longer physically pressed so returning from `Ctrl+Alt+Del` /
+/// secure desktop within [`REPEAT_MS`] never drops the first `Ctrl`/`Alt` chord.
+#[cfg(any(windows, test))]
+pub fn clear_kept_on_reseed(key: Key, physically_down: bool) -> Key {
+    if key == Key::Kept && !physically_down {
+        Key::Up
+    } else {
+        key
+    }
+}
+
 /// Sets each key from Windows' state when the hook starts: a key already down is Windows' until
-/// its release. `fresh`: a new stream, where no press is kept; a reinstall keeps the kept ones
-/// (Windows' state never saw them).
+/// its release. `fresh`: a new stream, where no press is kept; a reinstall clears any kept key
+/// that is no longer physically pressed (such as after `Ctrl+Alt+Del` / secure desktop).
 #[cfg(windows)]
 fn seed(fresh: bool) {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     if fresh {
         ALTGR_CTRL_KEY.store(Key::Up as u8, Ordering::Relaxed);
         LAST_PRESSED.store(u32::MAX, Ordering::Relaxed);
+    } else if Key::from_u8(ALTGR_CTRL_KEY.load(Ordering::Relaxed)) == Key::Kept {
+        // SAFETY: any virtual key.
+        let lctrl_down = unsafe { GetAsyncKeyState(0xA2) } < 0;
+        // SAFETY: any virtual key.
+        let ralt_down = unsafe { GetAsyncKeyState(0xA5) } < 0;
+        if !lctrl_down && !ralt_down {
+            ALTGR_CTRL_KEY.store(Key::Up as u8, Ordering::Relaxed);
+        }
     }
     for (vk, key) in KEYS.iter().enumerate() {
-        if !fresh && Key::from_u8(key.load(Ordering::Relaxed)) == Key::Kept {
-            continue;
-        }
         // SAFETY: any virtual key.
         let down = unsafe { GetAsyncKeyState(vk as i32) } < 0;
-        key.store(if down { Key::Passed } else { Key::Up } as u8, Ordering::Relaxed);
+        let current = Key::from_u8(key.load(Ordering::Relaxed));
+        if !fresh && current == Key::Kept {
+            let next = clear_kept_on_reseed(current, down);
+            if next != current {
+                key.store(next as u8, Ordering::Relaxed);
+                if LAST_PRESSED.load(Ordering::Relaxed) == vk as u32 {
+                    LAST_PRESSED.store(u32::MAX, Ordering::Relaxed);
+                }
+            }
+            continue;
+        }
+        key.store(
+            if down { Key::Passed } else { Key::Up } as u8,
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -661,7 +769,11 @@ fn hand_over(scancode: SDL_Scancode, raw: u16, down: bool, repeat: bool, also: S
         // The modifiers Windows holds too: the window's messages for them may still be on their way.
         let mods = modifiers(modifier_down, SDL_Keymod(SDL_GetModState().0 | also.0));
         let mut event: SDL_Event = std::mem::zeroed();
-        event.key.r#type = if down { SDL_EVENT_KEY_DOWN } else { SDL_EVENT_KEY_UP };
+        event.key.r#type = if down {
+            SDL_EVENT_KEY_DOWN
+        } else {
+            SDL_EVENT_KEY_UP
+        };
         event.key.windowID = SDL_WindowID(WINDOW_ID.load(Ordering::Acquire));
         // SDL_GLOBAL_KEYBOARD_ID, as SDL sends a window's keys.
         event.key.which = SDL_KeyboardID(0);
@@ -677,12 +789,19 @@ fn hand_over(scancode: SDL_Scancode, raw: u16, down: bool, repeat: bool, also: S
         SDL_PushEvent(&mut event)
     };
     if !pushed {
-        eprintln!("nightjar: a key kept from Windows was lost: {}", crate::sdl::error());
+        eprintln!(
+            "nightjar: a key kept from Windows was lost: {}",
+            crate::sdl::error()
+        );
     }
 }
 
 #[cfg(windows)]
-unsafe extern "system" fn hook(code: i32, wparam: windows::Win32::Foundation::WPARAM, lparam: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+unsafe extern "system" fn hook(
+    code: i32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
     use windows::Win32::UI::WindowsAndMessaging::*;
     if code == HC_ACTION as i32 {
@@ -694,7 +813,9 @@ unsafe extern "system" fn hook(code: i32, wparam: windows::Win32::Foundation::WP
                 (info.scanCode, info.flags.0 & LLKHF_EXTENDED.0 != 0)
             } else {
                 // A key injected by virtual key alone: its scan code, as SDL looks it up.
-                use windows::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_VSC_EX};
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
+                };
                 // SAFETY: a virtual key from Windows.
                 match unsafe { MapVirtualKeyW(info.vkCode, MAPVK_VK_TO_VSC_EX) } {
                     0xE11D => (0x45, false),
@@ -702,7 +823,11 @@ unsafe extern "system" fn hook(code: i32, wparam: windows::Win32::Foundation::WP
                 }
             };
             let altgr = scan == ALTGR_CTRL;
-            let (slot, last) = if altgr { (&ALTGR_CTRL_KEY, &ALTGR_CTRL_LAST) } else { (key, &LAST[info.vkCode as usize]) };
+            let (slot, last) = if altgr {
+                (&ALTGR_CTRL_KEY, &ALTGR_CTRL_LAST)
+            } else {
+                (key, &LAST[info.vkCode as usize])
+            };
             let state = Key::from_u8(slot.load(Ordering::Relaxed));
             let grabbed = GRAB.load(Ordering::Acquire);
             if passes_by(grabbed, info.vkCode, altgr, state) {
@@ -712,13 +837,24 @@ unsafe extern "system" fn hook(code: i32, wparam: windows::Win32::Foundation::WP
                 // SAFETY: the arguments Windows passed.
                 return unsafe { CallNextHookEx(None, code, wparam, lparam) };
             }
-            let guarded = !grabbed && down && info.vkCode == TAB && GUARD.load(Ordering::Acquire) && tab_chord_held(|vk| {
-                use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-                let vk = vk as usize;
-                // SAFETY: any virtual key.
-                let state = unsafe { GetAsyncKeyState(vk as i32) };
-                tab_chord_modifier(state < 0, Key::from_u8(KEYS[vk].load(Ordering::Relaxed)), u64::from(info.time.wrapping_sub(LAST[vk].load(Ordering::Relaxed))))
-            }, Key::from_u8(ALTGR_CTRL_KEY.load(Ordering::Relaxed)) != Key::Up);
+            let guarded = !grabbed
+                && down
+                && info.vkCode == TAB
+                && GUARD.load(Ordering::Acquire)
+                && tab_chord_held(
+                    |vk| {
+                        use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+                        let vk = vk as usize;
+                        // SAFETY: any virtual key.
+                        let state = unsafe { GetAsyncKeyState(vk as i32) };
+                        tab_chord_modifier(
+                            state < 0,
+                            Key::from_u8(KEYS[vk].load(Ordering::Relaxed)),
+                            u64::from(info.time.wrapping_sub(LAST[vk].load(Ordering::Relaxed))),
+                        )
+                    },
+                    Key::from_u8(ALTGR_CTRL_KEY.load(Ordering::Relaxed)) != Key::Up,
+                );
             // SAFETY: no arguments.
             let grab = (grabbed || guarded)
                 && unsafe { GetForegroundWindow() }.0 as isize == WINDOW.load(Ordering::Acquire)
@@ -731,7 +867,17 @@ unsafe extern "system" fn hook(code: i32, wparam: windows::Win32::Foundation::WP
                 state < 0
             };
             let last_pressed = LAST_PRESSED.load(Ordering::Relaxed) == info.vkCode;
-            let routed = route(grab, info.vkCode, scan, extended, down, state, held, idle_ms, last_pressed);
+            let routed = route(
+                grab,
+                info.vkCode,
+                scan,
+                extended,
+                down,
+                state,
+                held,
+                idle_ms,
+                last_pressed,
+            );
             if let Some(next) = routed.next {
                 slot.store(next as u8, Ordering::Relaxed);
                 last.store(info.time, Ordering::Relaxed);
@@ -741,12 +887,32 @@ unsafe extern "system" fn hook(code: i32, wparam: windows::Win32::Foundation::WP
             }
             if let Some((scancode, repeat)) = routed.hand_over {
                 let raw = scan as u16 | if extended { 0xE000 } else { 0 };
-                hand_over(scancode, raw, down, repeat, if guarded { tab_chord_mods() } else { SDL_Keymod(0) });
+                hand_over(
+                    scancode,
+                    raw,
+                    down,
+                    repeat,
+                    if guarded {
+                        tab_chord_mods()
+                    } else {
+                        SDL_Keymod(0)
+                    },
+                );
             }
-            if info.vkCode == TAB && routed.next == Some(Key::Up) && UNHOOK_AT_RELEASE.swap(false, Ordering::Relaxed) {
+            if info.vkCode == TAB
+                && routed.next == Some(Key::Up)
+                && UNHOOK_AT_RELEASE.swap(false, Ordering::Relaxed)
+            {
                 use windows::Win32::Foundation::{LPARAM, WPARAM};
                 // SAFETY: no arguments, then this thread's own queue, which it reads after this event.
-                if let Err(error) = unsafe { PostThreadMessageW(windows::Win32::System::Threading::GetCurrentThreadId(), UNHOOK, WPARAM(0), LPARAM(0)) } {
+                if let Err(error) = unsafe {
+                    PostThreadMessageW(
+                        windows::Win32::System::Threading::GetCurrentThreadId(),
+                        UNHOOK,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                } {
                     eprintln!("nightjar: the keyboard hook stays as it was: {error}");
                 }
             }
@@ -765,7 +931,11 @@ fn install() -> windows::core::Result<windows::Win32::UI::WindowsAndMessaging::H
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_KEYBOARD_LL};
     // SAFETY: the hook procedure lives as long as the program.
-    unsafe { GetModuleHandleW(None).and_then(|module| SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(module.into()), 0)) }
+    unsafe {
+        GetModuleHandleW(None).and_then(|module| {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), Some(module.into()), 0)
+        })
+    }
 }
 
 /// The hook's thread, from the first grab or guard to the end of the stream.
@@ -780,7 +950,9 @@ pub struct ShellKeyHook {
 impl ShellKeyHook {
     /// Starts the thread and installs the hook; the error when Windows refused it.
     pub fn start() -> Result<Self, String> {
-        use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+        };
         use windows::Win32::UI::WindowsAndMessaging::*;
         let (tx, rx) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new().name("nightjar-system-keys".into()).spawn(move || {
@@ -837,14 +1009,18 @@ impl ShellKeyHook {
             }
         }).map_err(|error| error.to_string())?;
         match rx.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(Ok(thread_id)) => Ok(Self { thread_id, ever_grabbed: false, thread: Some(thread) }),
+            Ok(Ok(thread_id)) => Ok(Self {
+                thread_id,
+                ever_grabbed: false,
+                thread: Some(thread),
+            }),
             Ok(Err(error)) => {
                 let _ = thread.join();
                 Err(error)
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                Err("the keyboard hook thread (nightjar-system-keys) did not start within 10 s".into())
-            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(
+                "the keyboard hook thread (nightjar-system-keys) did not start within 10 s".into(),
+            ),
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = thread.join();
                 Err("the hook thread ended".into())
@@ -927,6 +1103,45 @@ pub mod macos;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod reset_kept_tests {
+    use super::*;
+
+    #[test]
+    fn reset_kept_and_reseed_clear_stale_kept_keys_after_secure_desktop() {
+        const LCTRL: usize = 0xA2;
+        const LALT: usize = 0xA4;
+        const LWIN: usize = 0x5B;
+
+        // Re-seeding clears Kept entries that are no longer physically down while preserving
+        // physically held Kept keys and Passed/Up entries.
+        assert_eq!(clear_kept_on_reseed(Key::Kept, false), Key::Up);
+        assert_eq!(clear_kept_on_reseed(Key::Kept, true), Key::Kept);
+        assert_eq!(clear_kept_on_reseed(Key::Passed, false), Key::Passed);
+        assert_eq!(clear_kept_on_reseed(Key::Up, true), Key::Up);
+
+        let mut keys = [Key::Up; 256];
+        keys[LCTRL] = Key::Kept;
+        keys[LALT] = Key::Kept;
+        keys[LWIN] = Key::Passed;
+
+        assert_eq!(reset_kept_keys(&mut keys), 2);
+        assert_eq!(keys[LCTRL], Key::Up);
+        assert_eq!(keys[LALT], Key::Up);
+        assert_eq!(keys[LWIN], Key::Passed);
+
+        // Returning from Ctrl+Alt+Del within REPEAT_MS (e.g. 50 ms) must accept the fresh
+        // Ctrl press as a brand-new press, never dropping it as an auto-repeat.
+        assert!(!repeats(keys[LCTRL], true, 50, true));
+        assert_eq!(
+            step(true, LCTRL as u32, true, keys[LCTRL]),
+            (true, Key::Kept)
+        );
+        assert!(!repeats(keys[LALT], true, 50, true));
+        assert_eq!(step(true, LALT as u32, true, keys[LALT]), (true, Key::Kept));
+    }
+}
+
 #[cfg(all(test, windows))]
 mod queue_tests {
     use super::*;
@@ -949,7 +1164,10 @@ mod queue_tests {
                         saw_rehook = true;
                     }
                 }
-                assert!(saw_rehook, "REHOOK posted right after tid arrival must arrive");
+                assert!(
+                    saw_rehook,
+                    "REHOOK posted right after tid arrival must arrive"
+                );
             });
             let tid = rx.recv().unwrap();
             unsafe {

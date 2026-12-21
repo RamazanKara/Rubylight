@@ -105,7 +105,9 @@
   const rangeError = $derived(numberError(setting, numberText, invalidText === ''));
   // An empty field uses the default, so the placeholder names it.
   const numberDefault = $derived(toNumber(setting.default));
-  const numberPlaceholder = $derived(numberDefault === null ? 'Not set' : `Default: ${numberDefault}`);
+  const numberPlaceholder = $derived(
+    setting.defaultText ?? (numberDefault === null ? 'Not set' : `Default: ${numberDefault}`),
+  );
 
   // ---------- presets: named values in a menu, Custom for any other ----------
 

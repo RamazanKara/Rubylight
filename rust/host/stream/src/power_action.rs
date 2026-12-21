@@ -274,6 +274,9 @@ pub(crate) fn busy_excluding_install(h: &Shared) -> Option<Busy> {
     if h.controller_sessions.in_use() {
         return Some(Busy::Controller);
     }
+    if h.workstation_busy() {
+        return Some(Busy::Work);
+    }
     None
 }
 

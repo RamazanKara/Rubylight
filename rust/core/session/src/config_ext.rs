@@ -11,13 +11,15 @@
 use anyhow::{Result, bail};
 use butterpollo_config::config::{Config, parse_boolean, parse_integer, unquote};
 use butterpollo_input_policy::{audio_haptics, couch_menu};
-use butterpollo_media_policy::{framegen, stream_preset};
+use butterpollo_media_policy::{encoder_policy, framegen, stream_preset};
+use rubylight_native_api::mcp_ipc::AgentGuardConfig;
 use serde_json::{Map, Value};
 
 /// Full cross-domain `Config` validation and persistence checks.
 pub trait ConfigExt {
     fn update(&mut self, object: &serde_json::Map<String, serde_json::Value>) -> Result<()>;
     fn check_saved<'a>(&self, keys: impl IntoIterator<Item = &'a String>) -> Result<()>;
+    fn mcp_guard_config(&self) -> AgentGuardConfig;
 }
 
 fn check_dvr_directory(value: &str) -> Result<()> {
@@ -100,6 +102,17 @@ fn check_enum(next: &Config, key: &str, allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 
+fn check_enum_dash(next: &Config, key: &str, allowed: &[&str]) -> Result<()> {
+    let value = unquote(next.values[key].trim())
+        .trim()
+        .to_ascii_lowercase()
+        .replace('-', "_");
+    if !allowed.contains(&value.as_str()) {
+        bail!("{key} must be one of: {}", allowed.join(", "));
+    }
+    Ok(())
+}
+
 fn check_bool(next: &Config, key: &str) -> Result<()> {
     if parse_boolean(&next.values[key]).is_none() {
         bail!("{key} must be true or false");
@@ -164,9 +177,58 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
             "couch_menu_text_scale",
             &["auto", "small", "normal", "large"][..],
         ),
+        (
+            "virtual_display_mode",
+            &["disabled", "per_client", "shared"][..],
+        ),
+        (
+            "encoder",
+            &[
+                "auto",
+                "amf",
+                "nvenc",
+                "qsv",
+                "pyrowave",
+                "amdvce",
+                "amdvce_experimental",
+                "amdvce_ffmpeg",
+                "amdvce_legacy",
+                "nvenc_experimental",
+                "nvenc_legacy",
+                "quicksync",
+            ][..],
+        ),
+        ("frame_pacing", &["arrival", "grid", "fixed"][..]),
+        ("bitrate_adaptation", &["off", "on", "delay"][..]),
+        ("updates", &["off", "tell_me", "install"][..]),
     ] {
         if changed(key) {
             check_enum(next, key, allowed)?;
+        }
+    }
+    if changed("virtual_display_layout") {
+        check_enum_dash(
+            next,
+            "virtual_display_layout",
+            &[
+                "exclusive",
+                "extended",
+                "extended_primary",
+                "extended_isolated",
+                "extended_primary_isolated",
+                "ensure_active",
+                "ensure_primary",
+                "ensure_only_display",
+            ],
+        )?;
+    }
+    if changed("minimum_fps_target") {
+        let raw = unquote(next.values["minimum_fps_target"].trim()).trim();
+        let Ok(value) = raw.parse::<f64>() else {
+            bail!("minimum_fps_target must be a number between 0 and 1000");
+        };
+        if !value.is_finite() || !(0.0..=1000.0).contains(&value) {
+            bail!("minimum_fps_target must be between 0 and 1000");
         }
     }
     if changed("frame_limiter_enable")
@@ -192,6 +254,19 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
 }
 
 impl ConfigExt for Config {
+    fn mcp_guard_config(&self) -> AgentGuardConfig {
+        let s = self.mcp_guard_settings();
+        AgentGuardConfig {
+            enabled: s.enabled,
+            require_session_approval: s.require_session_approval,
+            panic_hotkey: s.panic_hotkey,
+            human_takeover_cooldown_ms: s.human_takeover_cooldown_ms,
+            max_actions_per_sec: s.max_actions_per_sec,
+            stuck_key_timeout_ms: s.stuck_key_timeout_ms,
+            prefer_spectator_virtual_display: s.prefer_spectator_virtual_display,
+        }
+    }
+
     fn update(&mut self, object: &serde_json::Map<String, serde_json::Value>) -> Result<()> {
         let mut object = object.clone();
         clamp_saved(&mut object);
@@ -205,7 +280,10 @@ impl ConfigExt for Config {
             if changed(stream_preset::SETTING)
                 && !stream_preset::valid(next.get(stream_preset::SETTING, ""))
             {
-                bail!("stream_preset must be lowest_latency, balanced or reference");
+                bail!(
+                    "stream_preset must be one of: {}",
+                    stream_preset::valid_names_list()
+                );
             }
             if changed(crate::library::ROM_PROFILES_KEY) {
                 crate::library::parse_rom_profiles(&next.values[crate::library::ROM_PROFILES_KEY])
@@ -216,6 +294,7 @@ impl ConfigExt for Config {
                     .map_err(anyhow::Error::msg)?;
             }
             check_display_and_mode_values(next, changed)?;
+            encoder_policy::check_amf_rate_limits(next, changed)?;
             for key in audio_haptics::SETTINGS {
                 if changed(key) {
                     audio_haptics::check(key, &next.values[key])?;
@@ -228,6 +307,12 @@ impl ConfigExt for Config {
                 {
                     tracing::warn!("{warning}");
                 }
+            }
+            if changed(butterpollo_input_policy::input_policy::GUIDE_BUTTON_CHORD_KEY) {
+                butterpollo_input_policy::input_policy::GuideButtonChord::check(
+                    &next.values[butterpollo_input_policy::input_policy::GUIDE_BUTTON_CHORD_KEY],
+                )
+                .map_err(anyhow::Error::msg)?;
             }
             Ok(())
         })
@@ -334,5 +419,87 @@ mod tests {
         let config = saved(json!({"update_check_interval": 0})).unwrap();
         assert!(!config.values.contains_key("update_check_interval"));
         assert_eq!(config.get("updates", ""), "off");
+    }
+
+    #[test]
+    fn workstation_preset_and_new_validations_are_enforced() {
+        let config = saved(json!({
+            "stream_preset": "workstation",
+            "virtual_display_mode": "per_client",
+            "virtual_display_layout": "Extended-Primary",
+            "encoder": "amdvce",
+            "frame_pacing": "fixed",
+            "bitrate_adaptation": "delay",
+            "updates": "install",
+            "minimum_fps_target": 12.5,
+            "dvr_max_ram_mb": 1024,
+            "usb_max_devices": 8,
+            "file_transfer_max_mb": 2048,
+            "file_transfer_stream_mbps": 0,
+            "clipboard_image_max_mb": 32,
+            "exit_timeout": 15,
+            "game_exit_grace_secs": 10,
+            "library_recent_games": 20,
+            "nucleus_coop_players": 2,
+        }))
+        .unwrap();
+        assert_eq!(config.get("stream_preset", ""), "workstation");
+        // Retired/unrecognized encoder names normalize to "auto" via `RETIRED_SETTINGS`.
+        assert_eq!(
+            saved(json!({"encoder": "bogus"}))
+                .unwrap()
+                .get("encoder", ""),
+            "auto"
+        );
+        for bad in [
+            json!({"stream_preset": "invalid_preset"}),
+            json!({"virtual_display_mode": "bogus"}),
+            json!({"virtual_display_layout": "bogus"}),
+            json!({"frame_pacing": "bogus"}),
+            json!({"bitrate_adaptation": "bogus"}),
+            json!({"updates": "bogus"}),
+            json!({"minimum_fps_target": -1}),
+            json!({"minimum_fps_target": 1001}),
+            json!({"dvr_max_ram_mb": 64}),
+            json!({"usb_max_devices": 0}),
+            json!({"usb_max_devices": 17}),
+            json!({"file_transfer_max_mb": 0}),
+            json!({"file_transfer_stream_mbps": -1}),
+            json!({"clipboard_image_max_mb": 65}),
+            json!({"exit_timeout": 301}),
+            json!({"game_exit_grace_secs": 61}),
+            json!({"library_recent_games": 201}),
+            json!({"nucleus_coop_players": 5}),
+            json!({"mcp_human_takeover_cooldown_ms": 499}),
+            json!({"mcp_max_actions_per_sec": 61}),
+        ] {
+            assert!(saved(bad.clone()).is_err(), "expected refusal: {bad}");
+        }
+    }
+
+    #[test]
+    fn mcp_guard_config_matches_defaults_and_custom_settings() {
+        let default_guard = Config::default().mcp_guard_config();
+        assert_eq!(default_guard, AgentGuardConfig::default());
+        assert!(!default_guard.enabled);
+        assert!(default_guard.require_session_approval);
+        assert!(default_guard.prefer_spectator_virtual_display);
+
+        let custom = saved(json!({
+            "mcp_computer_use_enabled": true,
+            "mcp_require_session_approval": false,
+            "mcp_panic_hotkey": "Ctrl+Shift+F12",
+            "mcp_human_takeover_cooldown_ms": 12000,
+            "mcp_max_actions_per_sec": 25,
+            "mcp_spectator_virtual_display": false,
+        }))
+        .unwrap()
+        .mcp_guard_config();
+        assert!(custom.enabled);
+        assert!(!custom.require_session_approval);
+        assert_eq!(custom.panic_hotkey, "Ctrl+Shift+F12");
+        assert_eq!(custom.human_takeover_cooldown_ms, 12000);
+        assert_eq!(custom.max_actions_per_sec, 25);
+        assert!(!custom.prefer_spectator_virtual_display);
     }
 }

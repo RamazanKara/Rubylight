@@ -7,7 +7,7 @@ use butterpollo_input_policy::{
 };
 use std::{
     sync::{
-        Mutex,
+        Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -66,6 +66,11 @@ pub struct Slot<D: Device> {
     pub(super) inner: Mutex<Inner<D>>,
     /// Serializes USB/IP detach and a subsequent replug of the same device serial.
     unplug_lock: Mutex<()>,
+    /// Count of off-thread unplugs scheduled under `inner` that have not finished
+    /// dropping their `UsbPad` yet; waited on by `"virtual HID plug"` before attaching
+    /// so a quick reconnect never attaches a duplicate `RUBYLIGHT1` serial.
+    unplug_pending: Mutex<usize>,
+    unplug_done: Condvar,
     /// True once `State::Plugged` is active so [`Self::ready`] can skip locking `inner`
     /// whenever the device is unplugged, plugging, or failed.
     pub(super) plugged: AtomicBool,
@@ -86,22 +91,37 @@ impl<D: Device> Slot<D> {
                 users: 0,
             }),
             unplug_lock: Mutex::new(()),
+            unplug_pending: Mutex::new(0),
+            unplug_done: Condvar::new(),
             plugged: AtomicBool::new(false),
             ready_flag: AtomicBool::new(false),
         }
     }
+    /// Must be called with `unplug_pending` already incremented by 1 under `inner`.
     fn drop_off_thread(&'static self, pad: UsbPad<D>, reason: &'static str) {
         let name = self.name;
         let unplug = move || {
             let _unplug = self.unplug_lock.lock().unwrap();
             drop(pad);
             tracing::info!(device = name, "{reason}");
+            drop(_unplug);
+            let mut pending = self.unplug_pending.lock().unwrap();
+            *pending = pending.saturating_sub(1);
+            if *pending == 0 {
+                self.unplug_done.notify_all();
+            }
         };
         if let Err(error) = std::thread::Builder::new()
             .name("virtual HID unplug".into())
             .spawn(unplug)
         {
             tracing::warn!(device = name, %error, "the unplug thread did not start");
+            // `pad` was already dropped when `spawn` dropped the closure; release the pending slot.
+            let mut pending = self.unplug_pending.lock().unwrap();
+            *pending = pending.saturating_sub(1);
+            if *pending == 0 {
+                self.unplug_done.notify_all();
+            }
         }
     }
     /// A stream wants the device; [`Self::release`] when it ends.
@@ -124,6 +144,7 @@ impl<D: Device> Slot<D> {
                 else {
                     unreachable!();
                 };
+                *self.unplug_pending.lock().unwrap() += 1;
                 drop(inner);
                 self.drop_off_thread(pad, "unplugged");
             }
@@ -172,6 +193,7 @@ impl<D: Device> Slot<D> {
         ) else {
             unreachable!();
         };
+        *self.unplug_pending.lock().unwrap() += 1;
         drop(inner);
         self.drop_off_thread(pad, "detached mid-stream; cleaned up");
         error
@@ -224,10 +246,15 @@ impl<D: Device> Slot<D> {
         };
         let name = self.name;
         let plug = move || {
+            {
+                let mut pending = self.unplug_pending.lock().unwrap();
+                while *pending > 0 {
+                    pending = self.unplug_done.wait(pending).unwrap();
+                }
+            }
             let _unplug = self.unplug_lock.lock().unwrap();
             let started = Instant::now();
             let result = UsbPad::plug(&exe, make(), POLL);
-            drop(_unplug);
             let mut inner = self.inner.lock().unwrap();
             let prev = match result {
                 Ok(pad) if inner.users > 0 => {
@@ -256,13 +283,13 @@ impl<D: Device> Slot<D> {
                     prev
                 }
                 Ok(pad) => {
-                    // The streams that wanted it ended meanwhile.
+                    // The streams that wanted it ended meanwhile; detach while still
+                    // holding `_unplug` so no next plug can race the same USB serial.
                     self.ready_flag.store(false, Ordering::Release);
                     self.plugged.store(false, Ordering::Release);
                     let prev = std::mem::replace(&mut inner.state, State::Unplugged);
                     drop(inner);
                     drop(prev);
-                    let _unplug = self.unplug_lock.lock().unwrap();
                     drop(pad);
                     return;
                 }

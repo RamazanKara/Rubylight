@@ -42,6 +42,9 @@ fn a_pending_restore_keeps_the_users_original_speakers() {
         applied: "virtual".into(),
         format: None,
         capture_before: Default::default(),
+        reenabled_endpoint: None,
+        had_no_playback_endpoints: false,
+        ..Journal::default()
     };
     assert_eq!(
         originals(current.clone(), Some(&pending), |_| false),

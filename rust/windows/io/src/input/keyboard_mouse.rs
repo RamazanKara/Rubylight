@@ -254,7 +254,7 @@ impl Injector {
                 // SAFETY: `target` was built by `Self::keyboard_input` as `INPUT_KEYBOARD`.
                 let target_vhf = virtual_route::vhf_keyboard_event(unsafe { &target.Anonymous.ki })
                     .is_some_and(|(hid_key, _)| {
-                        self.vhf_key_routes.borrow().get(&hid_key) != Some(&false)
+                        HELD_KEY_ROUTES.lock().unwrap().get(&hid_key) != Some(&false)
                     });
                 (
                     Self::with_modifiers(target, mods, self.policy.always_send_scancodes),

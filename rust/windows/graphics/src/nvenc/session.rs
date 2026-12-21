@@ -334,12 +334,14 @@ impl Session {
         Ok(true)
     }
     /// Static HDR10 metadata for the next picture's bitstream (HEVC and AV1;
-    /// emitted natively by NVENC on API >= 13.0 or spliced onto PQ IDRs below 13.0).
+    /// emitted natively by NVENC on API >= 13.0 or spliced onto PQ IDRs below 13.0;
+    /// never emitted on HLG / Dolby Vision 8.4).
     pub(super) fn encoded_metadata(&self) -> Option<EncodedMetadata> {
         (self.stream.hdr
+            && !self.stream.hlg()
             && self.stream.codec != 0
-            && (self.api >= ApiVersion(13, 0) || (!self.stream.sdr_10bit && !self.stream.hlg())))
-        .then(|| self.metadata.encoded())
+            && (self.api >= ApiVersion(13, 0) || !self.stream.sdr_10bit))
+            .then(|| self.metadata.encoded())
     }
     /// Whether `frame` should force a fresh keyframe to reset HEVC
     /// `PicOrderCntVal` before signed 16-bit rollover (`2^15`), matching AMF

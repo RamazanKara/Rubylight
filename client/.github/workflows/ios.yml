@@ -8,8 +8,10 @@ on:
       - 'protocol/**'
       - 'scripts/**'
       - 'app/build.gradle'
-      - 'app/src/main/assets/**'
-      - 'app/src/main/res/**'
+      - 'app/src/main/assets/pyrowave_notices.txt'
+      - 'app/src/main/assets/NOTICE-FSR1.txt'
+      - 'app/src/main/assets/NOTICE-SGSR1.txt'
+      - 'app/src/main/assets/bench/**'
       - '.github/workflows/ios.yml'
   workflow_dispatch:
 
@@ -22,8 +24,8 @@ permissions:
 
 jobs:
   ios-device:
-    name: iOS device on macos-15
-    runs-on: macos-15
+    name: iOS device on xcode-27
+    runs-on: xcode-27
     timeout-minutes: 75
     env:
       IPHONEOS_DEPLOYMENT_TARGET: '16.0'
@@ -31,6 +33,8 @@ jobs:
       RUSTUP_TOOLCHAIN: '1.98.1'
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
+      # Validation only. The release workflow keeps a single codegen unit.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     defaults:
       run:
         working-directory: protocol
@@ -79,8 +83,8 @@ jobs:
           retention-days: 7
 
   ios-simulator:
-    name: iOS simulator on macos-15
-    runs-on: macos-15
+    name: iOS simulator on xcode-27
+    runs-on: xcode-27
     timeout-minutes: 75
     env:
       IPHONEOS_DEPLOYMENT_TARGET: '16.0'
@@ -130,106 +134,15 @@ jobs:
         with:
           path: protocol/target/ios-native/iphonesimulator-*/prefix
           key: ${{ steps.media-cache.outputs.cache-primary-key }}
-      # Start booting the Simulator before compiling Nightjar.app so boot overlaps with compilation.
-      - name: Select and start booting iOS Simulator
-        run: |
-          set -euo pipefail
-          udid=$(python3 - <<'PY'
-          import json, subprocess, sys
-          sdk_ver = subprocess.check_output(
-              ["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True
-          ).strip()
-          sdk_tag = f"iOS-{sdk_ver.replace('.', '-')}"
-          data = json.loads(subprocess.check_output(
-              ["xcrun", "simctl", "list", "devices", "available", "--json"], text=True
-          ))
-
-          def pick_device(runtimes):
-              for rt in runtimes:
-                  devs = [
-                      d for d in data["devices"].get(rt, [])
-                      if d.get("isAvailable") and "iPhone" in d.get("name", "")
-                  ]
-                  # Prefer lighter non-Pro devices for faster CI Simulator boot.
-                  devs.sort(key=lambda d: (
-                      "Pro" in d["name"] or "Max" in d["name"] or "Plus" in d["name"],
-                      d["name"],
-                  ))
-                  if devs:
-                      sys.stderr.write(f"Selected simulator: {devs[0]['name']} ({rt})\n")
-                      return devs[0]["udid"]
-              return None
-
-          ios_runtimes = [rt for rt in data["devices"] if "iOS" in rt]
-          matched = [rt for rt in ios_runtimes if sdk_tag in rt]
-          older_first = sorted(rt for rt in ios_runtimes if rt not in matched)
-          udid = pick_device(matched + older_first)
-          if udid:
-              print(udid)
-              sys.exit(0)
-
-          runtimes = json.loads(subprocess.check_output(
-              ["xcrun", "simctl", "list", "runtimes", "available", "--json"], text=True
-          ))["runtimes"]
-          ios_rts = [
-              r for r in runtimes
-              if r.get("platform") == "iOS" or "iOS" in r.get("name", "")
-          ]
-          ios_rts.sort(key=lambda r: (r.get("version") != sdk_ver, r.get("version", "")))
-          if not ios_rts:
-              raise SystemExit("No available iOS Simulator runtime found")
-          ios_rt = ios_rts[0]["identifier"]
-          sys.stderr.write(f"Creating simulator on {ios_rt}\n")
-          udid = subprocess.check_output([
-              "xcrun", "simctl", "create", "Nightjar-CI-iPhone",
-              "com.apple.CoreSimulator.SimDeviceType.iPhone-16", ios_rt,
-          ], text=True).strip()
-          print(udid)
-          PY
-          )
-          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
-          echo "$(date -u +%H:%M:%S) Booting iOS Simulator UDID: $udid"
-          xcrun simctl boot "$udid" || true
+      # Keep the Simulator cold boot from competing with rustc for CPU and memory.
       - name: Build and verify simulator .app
         run: |
           python3 desktop/package-ios.py --debug --simulator --arch "$SIM_ARCH"
           python3 desktop/tests/verify_ios_bundle.py --platform simulator --arch "$SIM_ARCH" "target/$SIM_TRIPLE/debug/Nightjar.app"
+      - name: Select and start booting iOS Simulator
+        run: bash ../scripts/ios-simulator-boot.sh
       - name: Smoke-test Nightjar.app on a booted iOS Simulator
-        run: |
-          set -euo pipefail
-          udid="$SIM_UDID"
-          echo "$(date -u +%H:%M:%S) Waiting for Simulator boot ($udid)..."
-          xcrun simctl bootstatus "$udid" -b
-          echo "$(date -u +%H:%M:%S) Installing Nightjar.app..."
-          xcrun simctl install "$udid" "target/$SIM_TRIPLE/debug/Nightjar.app"
-          echo "$(date -u +%H:%M:%S) Launching io.github.ramazankara.nightjar.ios..."
-          xcrun simctl launch "$udid" io.github.ramazankara.nightjar.ios >"$RUNNER_TEMP/launch.txt" </dev/null
-          launch_out=$(cat "$RUNNER_TEMP/launch.txt")
-          echo "$(date -u +%H:%M:%S) $launch_out"
-          pid=$(echo "$launch_out" | awk -F': ' '{print $2}' | tr -d '[:space:]')
-          sleep 6
-          alive=1
-          if [ -n "$pid" ] && ! ps -p "$pid" >/dev/null 2>&1; then
-            alive=0
-          fi
-          data_dir=$(xcrun simctl get_app_container "$udid" io.github.ramazankara.nightjar.ios data || true)
-          if [ -n "$data_dir" ]; then
-            find "$data_dir" -maxdepth 4 -name 'nightjar*.log' -exec sh -c 'echo "=== $1 ==="; tail -n 80 "$1"' _ {} \;
-          fi
-          if [ "$alive" -ne 1 ]; then
-            echo "::error::Nightjar simulator process $pid exited prematurely"
-            xcrun simctl spawn "$udid" log show --last 2m --predicate 'process == "nightjar"' --style compact 2>/dev/null | tail -n 80 || true
-            for f in ~/Library/Logs/DiagnosticReports/*nightjar* ~/Library/Logs/DiagnosticReports/*Nightjar*; do
-              [ -f "$f" ] && { echo "=== $f ==="; head -n 120 "$f"; }
-            done
-            xcrun simctl shutdown "$udid" || true
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/ios-artifacts"
-          echo "$(date -u +%H:%M:%S) Capturing Simulator screenshot..."
-          xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/ios-artifacts/ios-simulator-launch.png"
-          xcrun simctl terminate "$udid" io.github.ramazankara.nightjar.ios || true
-          xcrun simctl shutdown "$udid" || true
+        run: bash ../scripts/ios-simulator-verify.sh
       - name: Upload iOS Simulator screenshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -248,6 +161,8 @@ jobs:
       # package-ios.py builds it with -Zbuild-std, which needs a nightly toolchain.
       NIGHTJAR_TVOS_TOOLCHAIN: 'nightly-2026-12-12'
       CARGO_INCREMENTAL: '0'
+      # Validation only. The release workflow keeps a single codegen unit.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
     defaults:
       run:
         working-directory: protocol

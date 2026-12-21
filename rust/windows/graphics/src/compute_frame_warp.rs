@@ -36,6 +36,9 @@ struct Slot {
     /// a keyed or fence-ring lease hands its texture back behind its own
     /// compute queue, which `can_read` does not prove is this one.
     capture: Option<(GpuImage, ID3D12Resource)>,
+    /// Cached descriptor key `(opened_raw, dxgi_format, cache_epoch)` so steady-state
+    /// frames skip redundant `CreateShaderResourceView` calls.
+    srv_key: Option<(usize, i32, u64)>,
 }
 struct HudBuffer {
     buffer: ID3D12Resource,
@@ -175,6 +178,7 @@ impl FrameWarpGpu {
                     fence: 0,
                     thumbnail: None,
                     capture: None,
+                    srv_key: None,
                 });
             }
             Ok(Self {
@@ -256,6 +260,16 @@ impl FrameWarpGpu {
             source.0 > 0 && source.1 > 0,
             "Frame Warp over an empty capture"
         );
+        if let Some(hud) = pass.hud {
+            anyhow::ensure!(
+                hud.grid.0 <= source.0 && hud.grid.1 <= source.1,
+                "Frame Warp HUD grid {}x{} exceeds capture size {}x{}",
+                hud.grid.0,
+                hud.grid.1,
+                source.0,
+                source.1
+            );
+        }
         let opened = compute.open(&image.texture)?;
         // Too soon after the capture the codes are from: no HUD pass, and the
         // next one still compares with that capture.
@@ -291,20 +305,31 @@ impl FrameWarpGpu {
         );
         let (thumb_width, thumb_height) = pass.thumbnail;
         let thumb_bytes = u64::from(thumb_width) * u64::from(thumb_height);
-        let slot = &self.slots[index];
+        let slot = &mut self.slots[index];
         // SAFETY: The slot's last list has run (checked above), so its view, allocator and list
         // may be reused; every view, barrier and copy names a live resource on this device, the
         // copies stay inside both buffers, and the words go back to COMMON at the end.
         unsafe {
             let cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
             let gpu = self.heap.GetGPUDescriptorHandleForHeapStart();
-            compute.device.CreateShaderResourceView(
-                &opened,
-                Some(&texture_srv(format(image.pixel))),
-                D3D12_CPU_DESCRIPTOR_HANDLE {
-                    ptr: cpu.ptr + index * self.increment as usize,
-                },
+            let dxgi_format = format(image.pixel);
+            let srv_key = (
+                opened.as_raw() as usize,
+                dxgi_format.0,
+                compute
+                    .cache_epoch
+                    .load(std::sync::atomic::Ordering::Acquire),
             );
+            if slot.srv_key != Some(srv_key) {
+                compute.device.CreateShaderResourceView(
+                    &opened,
+                    Some(&texture_srv(dxgi_format)),
+                    D3D12_CPU_DESCRIPTOR_HANDLE {
+                        ptr: cpu.ptr + index * self.increment as usize,
+                    },
+                );
+                slot.srv_key = Some(srv_key);
+            }
             slot.allocator.Reset()?;
             slot.list.Reset(&slot.allocator, None)?;
             let list = &slot.list;

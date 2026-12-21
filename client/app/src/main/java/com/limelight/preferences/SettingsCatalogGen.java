@@ -176,6 +176,7 @@ public class SettingsCatalogGen {
     static final String CLIENT_ROAMING_PREF_STRING = "checkbox_client_roaming";
     static final String ROAMING_METERED_PREF_STRING = "checkbox_roaming_metered";
     static final String JUMBO_FRAMES_PREF_STRING = "jumbo_frames";
+    static final String WIFI_KEEPAWAKE_PREF_STRING = "checkbox_wifi_keepawake";
     static final int DEFAULT_DECODE_QUEUE_FRAMES = 15;
     public static final String INTERNET_PLAY_PREF_STRING = "checkbox_internet_play";
     public static final String WAKE_ON_LAN_PREF_STRING = "checkbox_wake_on_lan";
@@ -194,7 +195,7 @@ public class SettingsCatalogGen {
     static final String DEFAULT_RESOLUTION = "1280x720";
     static final String DEFAULT_FPS = "60";
     static final boolean DEFAULT_STRETCH = false;
-    static final boolean DEFAULT_DISABLE_TOASTS = false;
+    static final boolean DEFAULT_DISABLE_TOASTS = true;
     static final boolean DEFAULT_HOST_AUDIO = false;
     static final boolean DEFAULT_ENABLE_MIC = false;
     static final int DEFAULT_DEADZONE = 7;
@@ -256,6 +257,7 @@ public class SettingsCatalogGen {
     public static final String RES_NATIVE = "Native";
     static final String PC_PROFILES_OVERRIDES_PREF_STRING = "pc_profiles_overrides";
     static final String AUTO_RECONNECT_DEFAULT_ON_PREF_STRING = "auto_reconnect_default_on";
+    static final String DISABLE_WARNINGS_DEFAULT_ON_PREF_STRING = "disable_warnings_default_on";
     static final String OVERLAY_MODE_PREF_STRING = "performance_overlay_mode";
     static final String OVERLAY_POSITION_PREF_STRING = "performance_overlay_position";
     static final String OVERLAY_OPACITY_PREF_STRING = "performance_overlay_opacity";
@@ -298,6 +300,8 @@ public class SettingsCatalogGen {
             "checkbox_enable_post_stream_toast",
             "checkbox_drop_late_frames",
             "checkbox_host_frame_times",
+            "checkbox_immediate_release",
+            "checkbox_fast_vsync",
             "checkbox_real_vrr",
             "checkbox_codec_low_latency",
             "checkbox_vendor_low_latency",

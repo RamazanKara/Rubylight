@@ -168,7 +168,7 @@ struct Receiver {
 impl Receiver {
     fn new(h: Shared, counters: Arc<Counters>, directory: PathBuf) -> Self {
         #[cfg(any(test, feature = "test-support"))]
-        let native = h.reconnect_fixture.is_none();
+        let native = h.reconnect_fixture().is_none();
         #[cfg(not(any(test, feature = "test-support")))]
         let native = true;
         Self {
@@ -291,7 +291,6 @@ impl Receiver {
             return Some(session);
         }
         // Fast path 2: try any other live cached CBC opener for `peer` without locking.
-        let mut matched_id = None;
         let mut matched = None;
         for (id, cached) in &self.cbc_openers {
             if self.cached_cbc.as_deref() == Some(id.as_str()) {
@@ -315,13 +314,14 @@ impl Receiver {
                 )
                 .is_ok()
             {
-                matched_id = Some(id.clone());
                 matched = Some(session);
                 break;
             }
         }
         if let Some(session) = matched {
-            self.cached_cbc = matched_id;
+            let slot = self.cached_cbc.get_or_insert_with(String::new);
+            slot.clear();
+            slot.push_str(&session.launch.id);
             return Some(session);
         }
         // Slow path: prune dead/stopping openers and inspect active sessions in `h.sessions`.
@@ -404,7 +404,6 @@ impl Receiver {
             return Some((session, seq64 as u16));
         }
         // Fast path 2: try any other live cached AEAD opener for `peer` (e.g. concurrent party talkers).
-        let mut matched_id = None;
         let mut matched = None;
         for (id, (weak, opener)) in &mut self.aead_openers {
             if self.cached_aead.as_deref() == Some(id.as_str()) {
@@ -419,14 +418,15 @@ impl Receiver {
                 && session.client_ip() == peer
                 && let Ok((seq64, _ts, _plain)) = opener.open_opus(datagram, &mut self.opus)
             {
-                matched_id = Some(id.clone());
                 matched = Some((session, seq64 as u16));
                 break;
             }
         }
-        if let Some(found) = matched {
-            self.cached_aead = matched_id;
-            return Some(found);
+        if let Some((session, seq)) = matched {
+            let slot = self.cached_aead.get_or_insert_with(String::new);
+            slot.clear();
+            slot.push_str(&session.launch.id);
+            return Some((session, seq));
         }
         // Slow path: prune dead/stopping openers and look up active AEAD sessions from `h.sessions`.
         self.aead_openers
@@ -802,9 +802,13 @@ impl Output {
 }
 
 impl Drop for Output {
-    /// At shutdown, a stopped thread still gets to put the microphone
-    /// defaults back.
+    /// At shutdown or unwind, signal and join both an active and a retiring
+    /// render thread so neither leaks holding `MicrophoneRoute` defaults.
     fn drop(&mut self) {
+        if let Some((stop, thread)) = self.thread.take() {
+            stop.store(true, Ordering::Release);
+            let _ = thread.join();
+        }
         if let Some(thread) = self.stopping.take() {
             let _ = thread.join();
         }

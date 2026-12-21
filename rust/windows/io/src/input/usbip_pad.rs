@@ -373,7 +373,7 @@ mod tests {
         // Output > 12 KiB to both stdout and stderr simultaneously so a serial
         // wait-then-read implementation would deadlock on the 4 KiB OS pipe buffer.
         let mut loud = Command::new("cmd.exe");
-        loud.args([
+        loud.creation_flags(CREATE_NO_WINDOW).args([
             "/d",
             "/c",
             "for /L %i in (1,1,400) do @(echo 0123456789abcdef0123456789abcdef & echo 0123456789abcdef0123456789abcdef 1>&2)",
@@ -382,9 +382,12 @@ mod tests {
         assert!(out.len() > 12_000, "stdout len {}", out.len());
 
         let started = std::time::Instant::now();
-        let mut slow = Command::new("cmd.exe");
-        slow.args(["/d", "/c", "ping -n 30 127.0.0.1 >nul"]);
-        let err = run_output_within(&mut slow, "slow cmd", Duration::from_millis(200)).unwrap_err();
+        // Kill the timer itself on timeout. A shell would leave ping holding the pipes open.
+        let mut slow = Command::new("ping.exe");
+        slow.creation_flags(CREATE_NO_WINDOW)
+            .args(["-n", "30", "127.0.0.1"]);
+        let err =
+            run_output_within(&mut slow, "slow ping", Duration::from_millis(200)).unwrap_err();
         assert!(err.to_string().contains("did not finish"), "{err:#}");
         assert!(started.elapsed() < Duration::from_secs(5));
     }

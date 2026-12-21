@@ -272,6 +272,11 @@ export class PlayStream extends ConsoleStream {
     if (channel.label === 'gamepad') this.pad = channel;
   }
 
+  protected override releaseExtra() {
+    if (this.control?.readyState !== 'open') return;
+    for (const message of this.pads.release()) this.control.send(JSON.stringify(message));
+  }
+
   /** Sends what changed on this browser's pads; `idle` sends them as let go, for the menu. */
   pollPads(pads: readonly (PadSnapshot | null)[], now: number, idle = false) {
     if (this.control?.readyState !== 'open' || this.pad?.readyState !== 'open') return;

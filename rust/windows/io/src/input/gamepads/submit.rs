@@ -115,6 +115,9 @@ impl Gamepads {
         self.feedback_failures.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
+        if id < 16 {
+            self.motion_seen &= !(1 << id);
+        }
         if self.guide_override == Some(id) {
             self.guide_override = None;
         }
@@ -190,26 +193,69 @@ impl Gamepads {
         let keepalive = self.backend.refresh();
         let mut updates = Vec::new();
         for (id, (event, back)) in &mut self.states {
-            if !self.active.contains_key(id) && !self.dualsenses.contains_key(id) {
+            if !self.active.contains_key(id)
+                && !self.dualsenses.contains_key(id)
+                && !self.decks.contains_key(id)
+                && !self.switch2s.contains_key(id)
+            {
                 continue;
             }
-            if let Some(buttons) =
-                back.poll(self.started.elapsed(), self.policy.back_button_timeout)
-                && let Event::Controller {
-                    left_trigger,
-                    right_trigger,
-                    sticks,
-                    ..
-                } = event
+            if let Some(buttons) = back.poll_with_chord(
+                self.started.elapsed(),
+                self.policy.back_button_timeout,
+                self.policy.guide_button_chord.buttons(),
+            ) && let Event::Controller {
+                active,
+                left_trigger,
+                right_trigger,
+                sticks,
+                ..
+            } = event
             {
-                updates.push((*id, buttons, *left_trigger, *right_trigger, *sticks));
+                updates.push((
+                    *id,
+                    *active,
+                    buttons,
+                    *left_trigger,
+                    *right_trigger,
+                    *sticks,
+                ));
             }
         }
         // One pad's failure must not skip the others' back-button update: try
         // every pad and report the last error, as the input and feedback paths
         // treat each pad on its own.
         let mut last_error = None;
-        for (id, buttons, left, right, sticks) in updates {
+        for (id, active, emulated, left, right, sticks) in updates {
+            let effective_usb = if self.guide_override == Some(id) {
+                emulated | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
+            } else {
+                emulated
+            };
+            if let Some(deck) = self.decks.get(&id) {
+                deck.apply(&Event::Controller {
+                    id,
+                    active,
+                    buttons: effective_usb,
+                    left_trigger: left,
+                    right_trigger: right,
+                    sticks,
+                });
+                continue;
+            }
+            if let Some(pad) = self.switch2s.get(&id) {
+                pad.apply(&Event::Controller {
+                    id,
+                    active,
+                    buttons: effective_usb,
+                    left_trigger: left,
+                    right_trigger: right,
+                    sticks,
+                });
+                continue;
+            }
+            let (buttons, left, right) =
+                self.apply_back_grips_for_profile(id, emulated, left, right);
             if let Err(error) = self.submit_state(id, buttons, left, right, &sticks) {
                 last_error = Some(error);
             }
@@ -251,7 +297,13 @@ impl Gamepads {
             || self.switch2s.contains_key(&id)
             || matches!(
                 self.profiles.get(&id).copied(),
-                Some(5..=7 | VHF_STEAM_CONTROLLER | VIGEM_DS4)
+                Some(
+                    5..=7
+                        | VHF_STEAM_CONTROLLER
+                        | VHF_SWITCH_JOYCON_LEFT
+                        | VHF_SWITCH_JOYCON_RIGHT
+                        | VIGEM_DS4
+                )
             )
     }
     /// Effective motion capabilities to request for controller `id`: an attached virtual Steam

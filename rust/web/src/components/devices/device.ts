@@ -126,6 +126,10 @@ export interface Draft {
   gamepad: string;
   /** The controller type exactly as stored, sent back while its choice is untouched. */
   stored_gamepad?: unknown;
+  /** The device's long-term reference frames (`amd_ltr_frames`) as the select shows them; empty follows the host. */
+  ltr_frames: string;
+  /** Those frames exactly as stored, sent back while their choice is untouched. */
+  stored_ltr_frames?: unknown;
   /** The device's sound overrides (`stream_audio`, `play_audio_on_pc`, `audio_passthrough`, `audio_night_mode`, `audio_headphone_surround`) as the selects show them; empty follows the host. */
   audio: Record<AudioOverride, '' | 'on' | 'off'>;
   /** Those overrides exactly as stored, sent back while their choice is untouched. */
@@ -309,6 +313,24 @@ function shownGamepad(value: unknown): string {
   return gamepadSetting?.aliases?.spellings?.[name] ?? name;
 }
 
+/**
+ * The long-term reference frames a device sets for itself (issue #73): a Moonlight client on a
+ * decoder that freezes on them can take 0 while every other device keeps the host's value.
+ */
+const ltrSetting = videoSettings.find((setting) => setting.key === 'amd_ltr_frames');
+if (ltrSetting?.control.kind !== 'number') throw new Error('amd_ltr_frames is not a number setting');
+const { min: ltrMin = 0, max: ltrMax = 0 } = ltrSetting.control;
+export const LTR_FRAME_OPTIONS = Array.from({ length: ltrMax - ltrMin + 1 }, (_, index) => {
+  const frames = ltrMin + index;
+  return { value: String(frames), label: frames === 0 ? 'Off' : String(frames) };
+});
+
+/** Stored frames as the select shows them: anything but a choice as written, so the editor flags it. */
+function shownLtrFrames(value: unknown): string {
+  if (value === undefined) return '';
+  return typeof value === 'string' ? value.trim() : String(value);
+}
+
 export function toDraft(client: Client): Draft {
   const sdr = flag(client.prefer_10bit_sdr);
   const stored = client.config_overrides;
@@ -340,6 +362,9 @@ export function toDraft(client: Client): Draft {
   }
   const storedGamepad = other.gamepad ?? undefined;
   delete other.gamepad;
+  // A null is no value: sent back, it would delete the host's own for this device's streams.
+  const storedLtrFrames = other.amd_ltr_frames ?? undefined;
+  delete other.amd_ltr_frames;
   return {
     name: client.name,
     enabled: flag(client.enabled) !== false,
@@ -367,6 +392,8 @@ export function toDraft(client: Client): Draft {
     stored_display: storedDisplay,
     gamepad: shownGamepad(storedGamepad),
     stored_gamepad: storedGamepad,
+    ltr_frames: shownLtrFrames(storedLtrFrames),
+    stored_ltr_frames: storedLtrFrames,
     audio: Object.fromEntries(AUDIO_OVERRIDES.map((key) => [key, shownAudio(storedAudio[key])])) as Record<
       AudioOverride,
       '' | 'on' | 'off'
@@ -473,6 +500,8 @@ function overrides(draft: Draft): Record<string, unknown> | null {
   }
   const gamepadUntouched = draft.stored_gamepad !== undefined && shownGamepad(draft.stored_gamepad) === draft.gamepad;
   const gamepad = gamepadUntouched ? { gamepad: draft.stored_gamepad } : draft.gamepad ? { gamepad: draft.gamepad } : {};
+  const ltrUntouched = draft.stored_ltr_frames !== undefined && shownLtrFrames(draft.stored_ltr_frames) === draft.ltr_frames;
+  const ltr = ltrUntouched ? { amd_ltr_frames: draft.stored_ltr_frames } : draft.ltr_frames ? { amd_ltr_frames: Number(draft.ltr_frames) } : {};
   const next = {
     ...draft.other_overrides,
     ...display,
@@ -480,6 +509,7 @@ function overrides(draft: Draft): Record<string, unknown> | null {
     ...audioSink,
     ...couch,
     ...gamepad,
+    ...ltr,
     ...preset,
   };
   return Object.keys(next).length > 0 ? next : null;

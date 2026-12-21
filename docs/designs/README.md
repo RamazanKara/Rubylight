@@ -1,6 +1,6 @@
 # Design Specifications (`docs/designs/`)
 
-Internal engineering design specifications for Rubylight and Nightjar 7.x features.
+Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.0 features.
 
 > **Source-of-truth note for contributors and AI agents:** Documents here are point-in-time planning and architecture records (many were written before implementation and include rebase notes against `v6.4.1`). For current wire contracts, module paths, and live behaviour, always consult the living docs first:
 > - [Host code map](../code-map.md) and [Nightjar code map](../../client/docs/code-map.md)
@@ -25,7 +25,7 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x featur
 | [11-stream-doctor.md](11-stream-doctor.md) | Stream Doctor 2.0 & upscaler guidance (`stream.doctor_v2`) | Shipped (7.0+, see §9 As built) |
 | [12-phone-safe-area.md](12-phone-safe-area.md) | Phone Safe Area, landscape flip & centering (#152, #190) | Shipped (7.0+) |
 | [13-client-input-deck.md](13-client-input-deck.md) | Controller Editor & Client Input Deck (`0x554D`) | Shipped (7.0+) |
-| [14-coherence-workstation.md](14-coherence-workstation.md) | Coherence Workstation multi-window streaming (`0x554E`) | Shipped (7.0+) |
+| [14-coherence-workstation.md](14-coherence-workstation.md) | Coherence Workstation multi-window streaming (`0x554E`) | Historical design, see 32 |
 | [15-away-wake-relay.md](15-away-wake-relay.md) | Away Wake Relay over Traverse (`wake.relay`) | Shipped (7.0+) |
 | [16-ui-final-polish.md](16-ui-final-polish.md) | Wave 4 Console-Quality final polish pass | Shipped (7.0+) |
 | [17-ux-craft-and-resilience.md](17-ux-craft-and-resilience.md) | UX craft, cold-start, installer, errors & crash-restore soak | Historical / partially shipped |
@@ -45,3 +45,4 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x featur
 | [30-native-desktop-decoders.md](30-native-desktop-decoders.md) | Native FFmpeg-free desktop decoders (Vulkan/D3D12/VA-API/V4L2/VT) | Shipped (7.x, setting-gated) |
 | [30-r71-parity.md](30-r71-parity.md) | Rubylight 7.1 parity (Waves 1–5) | In progress / design |
 | [31-vdd-in-driver-encode-and-throughput.md](31-vdd-in-driver-encode-and-throughput.md) | In-driver virtual display encoding & host encoder throughput | Design / roadmap |
+| [32-workstation-mode.md](32-workstation-mode.md) | Workstation Mode for Rubylight and Nightjar 8.0 | Windows feasibility checks in progress |

@@ -4,6 +4,46 @@ import re
 from collections import Counter
 
 
+PAIRING_CHECKS = {
+    'pairing after an abandoned attempt',
+    're-pairing keeps one renamed entry',
+}
+LAUNCH_CHECKS = {
+    'odd size launch accepted',
+    '/launch on the Resume tile replies gamesession',
+}
+WORKSTATION_CHECKS = {
+    'gaming permissions leave Work off',
+    'first Work edit refreshes on device disable and replacement',
+    'view-only Work permission requires the current revision',
+    'Work revocation leaves ordinary gaming available',
+}
+
+
+def protocol_passed(checks, *, completed, workstations, pairing_only=False):
+    """A successful prefix of a failed run is never release evidence."""
+    required = set(PAIRING_CHECKS)
+    if workstations:
+        required.update(WORKSTATION_CHECKS)
+    if pairing_only:
+        required.add('paired client can read the app list')
+    else:
+        required.update(LAUNCH_CHECKS)
+    return (completed is True and isinstance(checks, dict) and required <= checks.keys()
+            and all(value is True for value in checks.values()))
+
+
+def release_protocol_passed(result, version, host_sha256):
+    with_work = int(version.removeprefix('v').split('.')[0]) >= 8
+    # Older result files have no scope or host digest. They still have to
+    # contain all pairing and launch cases, including Resume.
+    if with_work and not {'pairing_only', 'host_sha256'} <= result.keys():
+        return False
+    if result.get('pairing_only', False) is not False or result.get('host_sha256', host_sha256) != host_sha256:
+        return False
+    return protocol_passed(result.get('checks'), completed=result.get('passed'), workstations=with_work)
+
+
 def display_refresh(display_name):
     import ctypes
     # DEVMODEW from wingdi.h; retain the unused printer/colour fields so the

@@ -463,71 +463,58 @@ pub(crate) fn decode_dropfiles(bytes: &[u8]) -> Result<Vec<PathBuf>> {
         bail!("invalid DROPFILES pFiles offset");
     }
     let data = &bytes[offset..];
+    // GlobalSize can include padding. Stop at the first double NUL, but
+    // never accept end-of-buffer in place of either terminator.
     let mut paths = Vec::new();
     if wide {
-        let mut units = Vec::with_capacity(data.len() / 2);
-        for &chunk in data.as_chunks::<2>().0 {
-            units.push(u16::from_le_bytes(chunk));
-        }
-        let mut start = 0usize;
-        while start < units.len() {
-            let rel_end = units[start..]
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(units.len() - start);
-            if rel_end == 0 {
+        let units: Vec<_> = data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
+            .collect();
+        for path in units.split(|&unit| unit == 0) {
+            if path.is_empty() {
                 break;
             }
-            let s = String::from_utf16_lossy(&units[start..start + rel_end]);
-            paths.push(PathBuf::from(s));
-            start += rel_end + 1;
+            paths.push(PathBuf::from(String::from_utf16(path)?));
+        }
+        if !paths.is_empty() && units.windows(2).any(|p| p == [0, 0]) {
+            return Ok(paths);
         }
     } else {
-        let mut start = 0usize;
-        while start < data.len() {
-            let rel_end = data[start..]
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(data.len() - start);
-            if rel_end == 0 {
+        for path in data.split(|&byte| byte == 0) {
+            if path.is_empty() {
                 break;
             }
-            let s = decode_codepage(
+            paths.push(PathBuf::from(decode_codepage(
                 windows::Win32::Globalization::CP_ACP,
-                &data[start..start + rel_end],
-            );
-            paths.push(PathBuf::from(s));
-            start += rel_end + 1;
+                path,
+            )?));
+        }
+        if !paths.is_empty() && data.windows(2).any(|p| p == [0, 0]) {
+            return Ok(paths);
         }
     }
-    Ok(paths)
+    bail!("empty or unterminated DROPFILES list")
 }
 
-fn decode_codepage(codepage: u32, bytes: &[u8]) -> String {
-    if bytes.is_empty() {
-        return String::new();
-    }
-    use windows::Win32::Globalization::{MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
-    // SAFETY: `bytes` is non-empty; query the UTF-16 code unit count first, then decode into `wide`.
-    let needed =
-        unsafe { MultiByteToWideChar(codepage, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None) };
+fn decode_codepage(codepage: u32, bytes: &[u8]) -> Result<String> {
+    use windows::Win32::Globalization::{MB_ERR_INVALID_CHARS, MultiByteToWideChar};
+    // SAFETY: query size first, then provide that many UTF-16 code units.
+    let needed = unsafe { MultiByteToWideChar(codepage, MB_ERR_INVALID_CHARS, bytes, None) };
     if needed <= 0 {
-        return String::from_utf8_lossy(bytes).into_owned();
+        bail!("invalid ANSI clipboard path");
     }
     let mut wide = vec![0u16; needed as usize];
-    // SAFETY: `wide` has `needed` writable `u16` elements for `MultiByteToWideChar`.
-    let written = unsafe {
-        MultiByteToWideChar(
-            codepage,
-            MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0),
-            bytes,
-            Some(&mut wide),
-        )
-    };
-    if written <= 0 {
-        return String::from_utf8_lossy(bytes).into_owned();
+    // SAFETY: the live output slice has the length returned above.
+    let written =
+        unsafe { MultiByteToWideChar(codepage, MB_ERR_INVALID_CHARS, bytes, Some(&mut wide)) };
+    if written != needed {
+        bail!("incomplete ANSI clipboard path");
     }
-    String::from_utf16_lossy(&wide[..written as usize])
+    Ok(String::from_utf16(&wide)?)
 }
 
 /// Reads the `CF_HDROP` file list from the Windows clipboard, or returns an empty list
@@ -837,6 +824,11 @@ mod tests {
             vec![PathBuf::from(r"C:\a.txt"), PathBuf::from(r"C:\b.txt")]
         );
 
+        assert!(decode_dropfiles(&encoded[..encoded.len() - 2]).is_err());
+        assert!(decode_dropfiles(&ansi[..ansi.len() - 1]).is_err());
+        let mut unpaired = encoded;
+        unpaired[20..22].copy_from_slice(&0xd800u16.to_le_bytes());
+        assert!(decode_dropfiles(&unpaired).is_err());
         assert!(encode_dropfiles(&[]).is_err());
         assert!(decode_dropfiles(&[0; 10]).is_err());
         let mut bad_offset = vec![0u8; 24];
@@ -846,7 +838,7 @@ mod tests {
         // Windows-1252 ANSI path decoding must preserve non-ASCII bytes via MultiByteToWideChar
         // rather than substituting U+FFFD under UTF-8 lossy decoding.
         assert_eq!(
-            decode_codepage(1252, b"C:\\Caf\xE9\\f\xF6\xF6.txt"),
+            decode_codepage(1252, b"C:\\Caf\xE9\\f\xF6\xF6.txt").unwrap(),
             "C:\\Caf\u{00E9}\\f\u{00F6}\u{00F6}.txt"
         );
     }

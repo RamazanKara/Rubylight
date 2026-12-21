@@ -156,11 +156,6 @@ impl PartyVoiceSlot {
         Some(self.set_mic_idle())
     }
 
-    pub fn set_mic_inactive(&self) {
-        self.mic_active.store(false, Ordering::Release);
-        let _ = self.set_mic_idle();
-    }
-
     /// Appends decoded mono 48 kHz PCM samples from the microphone thread without locking.
     /// Returns `true` if `(mic_active, speaking)` transitioned so callers can broadcast an edge
     /// update off any stream audio thread.
@@ -184,18 +179,27 @@ impl PartyVoiceSlot {
         let start = self.write_pos.load(Ordering::Relaxed);
         let end = start.wrapping_add(pcm.len() as u64);
         self.write_head.store(end, Ordering::Relaxed);
-        std::sync::atomic::fence(Ordering::SeqCst);
-        let mut pos = start;
+        // Seqlock write-side release barrier orders `write_head` ahead of the sample stores
+        // without paying for a full `SeqCst` (`mfence`).
+        std::sync::atomic::fence(Ordering::Release);
+
         let mut energy = 0.0f32;
-        for &raw in pcm {
-            let s = if raw.is_finite() {
-                night::flush(raw.clamp(-1.0, 1.0))
-            } else {
-                0.0
-            };
-            energy += s * s;
-            self.samples[(pos as usize) & VOICE_RING_MASK].store(s.to_bits(), Ordering::Relaxed);
-            pos = pos.wrapping_add(1);
+        let mut offset = 0usize;
+        while offset < pcm.len() {
+            let ring_idx = (start.wrapping_add(offset as u64) as usize) & VOICE_RING_MASK;
+            let chunk_len = (pcm.len() - offset).min(VOICE_RING_LEN - ring_idx);
+            let dst = &self.samples[ring_idx..ring_idx + chunk_len];
+            let src = &pcm[offset..offset + chunk_len];
+            for (slot, &raw) in dst.iter().zip(src) {
+                let s = if raw.is_finite() {
+                    night::flush(raw.clamp(-1.0, 1.0))
+                } else {
+                    0.0
+                };
+                energy += s * s;
+                slot.store(s.to_bits(), Ordering::Relaxed);
+            }
+            offset += chunk_len;
         }
         if let Some((slot_id, generation)) = expected
             && !self.matches(slot_id, generation)
@@ -206,8 +210,16 @@ impl PartyVoiceSlot {
         let rms = (energy / pcm.len() as f32).sqrt();
         self.rms_bits.store(rms.to_bits(), Ordering::Relaxed);
         let now_speaking = rms >= VAD_RMS_THRESHOLD;
-        let prev_active = self.mic_active.swap(true, Ordering::Release);
-        let prev_speaking = self.speaking.swap(now_speaking, Ordering::Release);
+        let prev_active = if self.mic_active.load(Ordering::Relaxed) {
+            true
+        } else {
+            self.mic_active.swap(true, Ordering::Release)
+        };
+        let prev_speaking = if self.speaking.load(Ordering::Relaxed) == now_speaking {
+            now_speaking
+        } else {
+            self.speaking.swap(now_speaking, Ordering::Release)
+        };
         self.write_pos.store(end, Ordering::Release);
         Some(!prev_active || prev_speaking != now_speaking)
     }
@@ -234,20 +246,29 @@ impl PartyVoiceSlot {
             }
             let to_read = (write_pos.wrapping_sub(*read_pos) as usize).min(frames);
             let start = *read_pos;
-            let mut cursor = start;
-            for dst in &mut out[..to_read] {
-                let bits =
-                    self.samples[(cursor as usize) & VOICE_RING_MASK].load(Ordering::Relaxed);
-                *dst = f32::from_bits(bits);
-                cursor = cursor.wrapping_add(1);
+            let start_idx = (start as usize) & VOICE_RING_MASK;
+            let first_len = to_read.min(VOICE_RING_LEN - start_idx);
+            for (dst, src) in out[..first_len]
+                .iter_mut()
+                .zip(&self.samples[start_idx..start_idx + first_len])
+            {
+                *dst = f32::from_bits(src.load(Ordering::Relaxed));
             }
-            std::sync::atomic::fence(Ordering::SeqCst);
+            if first_len < to_read {
+                let rem = to_read - first_len;
+                for (dst, src) in out[first_len..to_read].iter_mut().zip(&self.samples[..rem]) {
+                    *dst = f32::from_bits(src.load(Ordering::Relaxed));
+                }
+            }
+            // Seqlock read-side acquire barrier pairs with producer's release barrier,
+            // ensuring sample loads complete before validating `write_head`/`write_pos`.
+            std::sync::atomic::fence(Ordering::Acquire);
             let head_after = self.write_head.load(Ordering::Relaxed);
             let pos_after = self.write_pos.load(Ordering::Acquire);
             if head_after.wrapping_sub(start) <= VOICE_RING_LEN as u64
                 && pos_after.wrapping_sub(start) <= VOICE_RING_LEN as u64
             {
-                *read_pos = cursor;
+                *read_pos = start.wrapping_add(to_read as u64);
                 return to_read;
             }
             if attempt == 1 {
@@ -528,6 +549,17 @@ impl DuckEnvelope {
         self.gain
     }
 
+    /// Returns `true` when stepping toward `target` leaves `self.gain` bit-exact unchanged.
+    #[inline]
+    fn is_settled(&self, target: f32) -> bool {
+        let alpha = if target < self.gain {
+            self.attack_alpha
+        } else {
+            self.release_alpha
+        };
+        (self.gain + (target - self.gain) * alpha).clamp(0.25, 1.0) == self.gain
+    }
+
     pub fn reset(&mut self) {
         self.gain = 1.0;
     }
@@ -571,6 +603,9 @@ pub struct PartyMixer {
     seen_slot_id: [u32; MAX_SLOTS],
     /// Last seen monotonic generation per index so same-slot ABA reuse resets the read cursor.
     seen_generation: [u64; MAX_SLOTS],
+    /// Cached per-slot equal-power pan `(L, R)` gains avoiding `sin`/`cos` every 5 ms packet.
+    cached_pan_q15: [i16; MAX_SLOTS],
+    cached_pan_lr: [(f32, f32); MAX_SLOTS],
     /// Pre-allocated mono voice scratch (zero allocations on audio thread).
     slot_scratch: [f32; MAX_PACKET_FRAMES],
     /// Pre-allocated stereo voice sum scratch (`[L0, R0, L1, R1, ...]`).
@@ -587,6 +622,7 @@ impl Default for PartyMixer {
 
 impl PartyMixer {
     pub fn new() -> Self {
+        let center_pan = equal_power_pan(0);
         Self {
             game_ramp: GainRamp::default(),
             voice_ramp: GainRamp::default(),
@@ -594,6 +630,8 @@ impl PartyMixer {
             read_pos: [0; MAX_SLOTS],
             seen_slot_id: [0; MAX_SLOTS],
             seen_generation: [0; MAX_SLOTS],
+            cached_pan_q15: [0; MAX_SLOTS],
+            cached_pan_lr: [center_pan; MAX_SLOTS],
             slot_scratch: [0.0; MAX_PACKET_FRAMES],
             voice_stereo: [0.0; MAX_PACKET_FRAMES * 2],
             bad_samples: false,
@@ -683,19 +721,30 @@ impl PartyMixer {
                     continue;
                 }
                 active_talkers += 1;
-                let (pan_l, pan_r) = equal_power_pan(slot_pan);
+                let (pan_l, pan_r) = if slot_pan == self.cached_pan_q15[idx] {
+                    self.cached_pan_lr[idx]
+                } else {
+                    let lr = equal_power_pan(slot_pan);
+                    self.cached_pan_q15[idx] = slot_pan;
+                    self.cached_pan_lr[idx] = lr;
+                    lr
+                };
                 let gain_l = slot_gain * pan_l;
                 let gain_r = slot_gain * pan_r;
-                for i in 0..read {
-                    let raw = self.slot_scratch[i];
+                for (dst_pair, &raw) in self.voice_stereo[..read * 2]
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(&self.slot_scratch[..read])
+                {
                     let sample = if raw.is_finite() {
                         night::flush(raw)
                     } else {
                         self.bad_samples = true;
                         0.0
                     };
-                    self.voice_stereo[i * 2] += sample * gain_l;
-                    self.voice_stereo[i * 2 + 1] += sample * gain_r;
+                    dst_pair[0] += sample * gain_l;
+                    dst_pair[1] += sample * gain_r;
                 }
             }
 
@@ -709,24 +758,79 @@ impl PartyMixer {
             let slice_end = (frame_offset + frames) * channels;
             let chunk = &mut packet[slice_start..slice_end];
 
-            for (i, frame) in chunk.chunks_exact_mut(channels).enumerate() {
-                let g = self.game_ramp.next(target_game) * self.duck.next(duck_target);
-                let v = self.voice_ramp.next(target_voice);
-                for sample in frame.iter_mut() {
-                    if !sample.is_finite() {
-                        *sample = 0.0;
-                        self.bad_samples = true;
-                    } else {
-                        *sample = night::flush(*sample * g);
+            let settled = self.game_ramp.current == target_game
+                && self.voice_ramp.current == target_voice
+                && self.duck.is_settled(duck_target);
+
+            if settled {
+                let g = target_game * self.duck.gain;
+                let v = target_voice;
+                let voice_pairs = self.voice_stereo[..frames * 2].as_chunks::<2>().0;
+                if channels == 2 {
+                    for (frame, &[vl_raw, vr_raw]) in
+                        chunk.as_chunks_mut::<2>().0.iter_mut().zip(voice_pairs)
+                    {
+                        let s0 = if frame[0].is_finite() {
+                            night::flush(frame[0] * g)
+                        } else {
+                            self.bad_samples = true;
+                            0.0
+                        };
+                        let s1 = if frame[1].is_finite() {
+                            night::flush(frame[1] * g)
+                        } else {
+                            self.bad_samples = true;
+                            0.0
+                        };
+                        frame[0] = night::flush(s0 + vl_raw * v);
+                        frame[1] = night::flush(s1 + vr_raw * v);
+                    }
+                } else if channels > 2 {
+                    for (frame, &[vl_raw, vr_raw]) in
+                        chunk.chunks_exact_mut(channels).zip(voice_pairs)
+                    {
+                        for sample in frame.iter_mut() {
+                            if !sample.is_finite() {
+                                *sample = 0.0;
+                                self.bad_samples = true;
+                            } else {
+                                *sample = night::flush(*sample * g);
+                            }
+                        }
+                        frame[0] = night::flush(frame[0] + vl_raw * v);
+                        frame[1] = night::flush(frame[1] + vr_raw * v);
+                    }
+                } else {
+                    for (sample, &[vl_raw, vr_raw]) in chunk.iter_mut().zip(voice_pairs) {
+                        let s = if sample.is_finite() {
+                            night::flush(*sample * g)
+                        } else {
+                            self.bad_samples = true;
+                            0.0
+                        };
+                        *sample = night::flush(s + 0.5 * (vl_raw * v + vr_raw * v));
                     }
                 }
-                let vl = self.voice_stereo[i * 2] * v;
-                let vr = self.voice_stereo[i * 2 + 1] * v;
-                if channels >= 2 {
-                    frame[0] = night::flush(frame[0] + vl);
-                    frame[1] = night::flush(frame[1] + vr);
-                } else {
-                    frame[0] = night::flush(frame[0] + 0.5 * (vl + vr));
+            } else {
+                for (i, frame) in chunk.chunks_exact_mut(channels).enumerate() {
+                    let g = self.game_ramp.next(target_game) * self.duck.next(duck_target);
+                    let v = self.voice_ramp.next(target_voice);
+                    for sample in frame.iter_mut() {
+                        if !sample.is_finite() {
+                            *sample = 0.0;
+                            self.bad_samples = true;
+                        } else {
+                            *sample = night::flush(*sample * g);
+                        }
+                    }
+                    let vl = self.voice_stereo[i * 2] * v;
+                    let vr = self.voice_stereo[i * 2 + 1] * v;
+                    if channels >= 2 {
+                        frame[0] = night::flush(frame[0] + vl);
+                        frame[1] = night::flush(frame[1] + vr);
+                    } else {
+                        frame[0] = night::flush(frame[0] + 0.5 * (vl + vr));
+                    }
                 }
             }
 

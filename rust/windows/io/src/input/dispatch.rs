@@ -273,9 +273,11 @@ impl Injector {
                 };
                 let denom_x = i64::from((w - 1).max(1));
                 let denom_y = i64::from((h - 1).max(1));
+                let rx = i64::from(px - left).clamp(0, denom_x);
+                let ry = i64::from(py - top).clamp(0, denom_y);
                 self.pending.push_auto(Self::mouse(
-                    ((i64::from(px - left) * 65535 + denom_x / 2) / denom_x) as i32,
-                    ((i64::from(py - top) * 65535 + denom_y / 2) / denom_y) as i32,
+                    ((rx * 65535 + denom_x / 2) / denom_x) as i32,
+                    ((ry * 65535 + denom_y / 2) / denom_y) as i32,
                     0,
                     MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                 ));

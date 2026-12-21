@@ -256,7 +256,9 @@ impl Filter {
         let mut kept = 0;
         for at in 0..events.len() {
             if self.event(now, &mut events[at], &mut pointer, &mut out) {
-                events.swap(kept, at);
+                if kept != at {
+                    events.swap(kept, at);
+                }
                 kept += 1;
             }
         }
@@ -363,6 +365,27 @@ impl Filter {
             ));
         }
     }
+    fn clear_disconnected_pads(&mut self, removed: u16, now: Instant) {
+        if removed == 0 {
+            return;
+        }
+        for slot in 0..16u16 {
+            if removed & (1 << slot) == 0 {
+                continue;
+            }
+            let idx = usize::from(slot);
+            self.held.pads[idx] = 0;
+            self.pads.update(slot, 0, now);
+            self.nav_pads[idx] = NavPad::default();
+            self.masked.pads[idx] = 0;
+            if self.repeat.is_some_and(|(pad, ..)| pad == slot) {
+                self.repeat = None;
+            }
+        }
+        if self.masking && self.masked.is_empty() {
+            self.masking = false;
+        }
+    }
     /// Whether `event` goes on to the game.
     fn event(
         &mut self,
@@ -373,18 +396,31 @@ impl Filter {
     ) -> bool {
         // A key the client already holds is an auto-repeat: only the first
         // key-down of the keyboard chord opens or closes the menu.
-        let key_chord = self.open_with.key_chord.matches(event)
-            && !matches!(*event, Input::Keyboard { key, .. } if self.held.has_key(key));
-        self.held.observe(event);
-        if let Input::Controller { id, buttons, .. } = *event
-            && (self.open || self.open_with.controller)
-        {
-            self.pads.update(id, buttons, now);
+        let key_chord = matches!(*event, Input::Keyboard { key, down: true, .. }
+            if (self.open || self.open_with.keyboard)
+                && !self.held.has_key(key)
+                && self.open_with.key_chord.matches(event));
+        let pad_disconnected = if let Input::Controller { id, active, .. } = *event {
+            let removed = self.active & !active;
+            self.clear_disconnected_pads(removed, now);
+            id < 16 && (removed & (1 << id)) != 0
+        } else {
+            false
+        };
+        if !pad_disconnected {
+            self.held.observe(event);
+            if let Input::Controller { id, buttons, .. } = *event
+                && (self.open || self.open_with.controller)
+            {
+                self.pads.update(id, buttons, now);
+            }
         }
         self.corner
             .observe(event, now, !self.open && self.open_with.touch, pointer);
         if self.open {
-            self.navigate(now, event, key_chord, pointer, out);
+            if !pad_disconnected {
+                self.navigate(now, event, key_chord, pointer, out);
+            }
             return match event {
                 // A pad joined or left: the game sees the new set at once, at
                 // rest. Consumed, a pad unplugged while the menu is open

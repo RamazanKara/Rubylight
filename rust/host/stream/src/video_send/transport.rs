@@ -6,6 +6,7 @@ use butterpollo_media_policy::{
     stream_policy::{
         AdapterStall, JitterLine, SendDrop, SendJitter, SendLoss, SendLossRecovery, SendOutage,
     },
+    wifi_keepawake::GapKeepAwake,
 };
 use butterpollo_win_graphics::timing::Timer;
 use butterpollo_win_io::net::{Batch, BatchDrops, Link, WRITABLE_WAIT, WritableWaits};
@@ -14,20 +15,64 @@ use butterpollo_win_io::net::{Batch, BatchDrops, Link, WRITABLE_WAIT, WritableWa
 /// while a test stall holds datagrams.
 const HELD_POLL: Duration = Duration::from_millis(1);
 
+/// How the transport thread waits when no prepared video frame is queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IdleWait {
+    /// Default path: sleep on the condvar with zero periodic wakeups.
+    Park,
+    /// A test stall holds batches: poll `send(None)` immediately to release them on time.
+    Poll,
+    /// Opt-in Wi-Fi keep-awake is active: wake at `deadline` or immediately on a new frame.
+    Until(Instant),
+}
+
 impl Slot {
-    /// Hands each prepared frame to `send`. While its last call returned true
-    /// (it holds datagrams to release later), it is also called with `None`
-    /// whenever no frame is ready, and waits a little there itself.
-    pub(super) fn transmit(
+    /// Hands each prepared frame to `send`. On the default path (`IdleWait::Park`) this blocks
+    /// on the condvar with zero extra wakeups; when test jitter holds datagrams (`Poll`) or
+    /// opt-in Wi-Fi keep-awake schedules an idle tick (`Until`), `send(None)` runs between frames.
+    fn transmit_with_idle(
         &self,
-        mut send: impl FnMut(Option<&Prepared>) -> Result<bool>,
+        idle_timer: &Timer,
+        mut send: impl FnMut(Option<&Prepared>) -> Result<IdleWait>,
     ) -> Result<()> {
-        let mut holding = false;
+        let mut idle_wait = IdleWait::Park;
         loop {
             let frame = {
                 let mut state = self.state.lock().unwrap();
-                while state.ready.is_none() && !holding && !self.stop.load(Ordering::Acquire) {
-                    state = self.ready_changed.wait(state).unwrap();
+                loop {
+                    if self.stop.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    if state.ready.is_some() {
+                        break;
+                    }
+                    if std::mem::take(&mut state.wake_idle) {
+                        break;
+                    }
+                    match idle_wait {
+                        IdleWait::Park => {
+                            state = self.ready_changed.wait(state).unwrap();
+                        }
+                        IdleWait::Poll => break,
+                        IdleWait::Until(deadline) => {
+                            if Instant::now() >= deadline {
+                                break;
+                            }
+                            // Reset `ready_signal` while holding `state` so any concurrent
+                            // `enqueue` or `wake_transport` either ran before this check or sets
+                            // `ready_signal` after we release the lock.
+                            let _ = self.ready_signal.reset();
+                            drop(state);
+                            let _ = idle_timer.until_or_signals(
+                                deadline,
+                                &self.ready_signal,
+                                Some(&self.stop_signal),
+                            );
+                            state = self.state.lock().unwrap();
+                            state.wake_idle = false;
+                            break;
+                        }
+                    }
                 }
                 if self.stop.load(Ordering::Acquire) {
                     return Ok(());
@@ -57,10 +102,10 @@ impl Slot {
                 frame
             };
             let Some(frame) = frame else {
-                holding = send(None)?;
+                idle_wait = send(None)?;
                 continue;
             };
-            holding = send(Some(&frame))?;
+            idle_wait = send(Some(&frame))?;
             // Declared before the guard, so it drops after the lock is released.
             let mut spill = Vec::new();
             let slabs = {
@@ -89,7 +134,33 @@ impl Slot {
     /// Wakes the stream thread only when the keyframe's remaining time
     /// crosses its recovery lead, not after every batch. Returns whether it
     /// did.
+    #[cfg(test)]
     pub(super) fn recovery_progress(&self, remaining: Option<Duration>) -> bool {
+        let mut last_open = None;
+        self.recovery_progress_locked(remaining, &mut last_open)
+    }
+
+    /// Hot-path variant of [`Self::recovery_progress`] that reads the atomic
+    /// `recovery_lead_nanos` mirror and skips `state.lock()` on every batch
+    /// where the open/closed state matches `last_open`.
+    pub(super) fn recovery_progress_cached(
+        &self,
+        remaining: Option<Duration>,
+        last_open: &mut Option<bool>,
+    ) -> bool {
+        let lead_nanos = self.recovery_lead_nanos.load(Ordering::Acquire);
+        let now_open = slot::lead_open(remaining, lead_nanos);
+        if *last_open == Some(now_open) {
+            return false;
+        }
+        self.recovery_progress_locked(remaining, last_open)
+    }
+
+    fn recovery_progress_locked(
+        &self,
+        remaining: Option<Duration>,
+        last_open: &mut Option<bool>,
+    ) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.transmitting_keyframe {
             let lead = state.recovery_lead;
@@ -98,13 +169,16 @@ impl Slot {
                     .zip(lead)
                     .is_some_and(|(remaining, lead)| remaining <= lead)
             };
-            let crossed = open(state.transmitting_remaining) != open(remaining);
+            let new_open = open(remaining);
+            let crossed = open(state.transmitting_remaining) != new_open;
             state.transmitting_remaining = remaining;
+            *last_open = Some(new_open);
             if crossed {
                 self.changed.notify_all();
             }
             return crossed;
         }
+        *last_open = Some(false);
         false
     }
 }
@@ -192,6 +266,10 @@ struct Sending {
     /// `remaining_wire_bytes` counted the whole frame with its first part.
     frame_wire_known: bool,
     recovery_overlap_safe: bool,
+    /// Last recovery-lead open/closed state observed for this keyframe so
+    /// per-batch progress checks avoid locking `state` when unchanged.
+    /// `None` forces one sync on the first batch of a continued whole frame.
+    recovery_last_open: Option<bool>,
     drops_before: BatchDrops,
     before: WritableWaits,
     pacing_wait: Duration,
@@ -257,6 +335,7 @@ struct Transport<'a> {
     batch_kb: usize,
     pacing_config: recovery::PacingConfig,
     send_buffer: crate::pyrowave_send::transport::SendBuffer,
+    keepawake: GapKeepAwake,
 }
 
 impl Transport<'_> {
@@ -341,6 +420,11 @@ impl Transport<'_> {
             remaining_wire_bytes: 0,
             frame_wire_known: false,
             recovery_overlap_safe: true,
+            recovery_last_open: if frame.continues_whole() {
+                None
+            } else {
+                Some(false)
+            },
             drops_before: self.batch.drops(),
             before: waits,
             pacing_wait: Duration::ZERO,
@@ -390,16 +474,49 @@ impl Transport<'_> {
         Ok(())
     }
 
-    /// Between frames while a test stall holds batches: wait for its end, or
-    /// at most [`HELD_POLL`] for the next frame, and release them if it is
-    /// over. Returns whether batches are still held.
-    fn idle(&mut self) -> Result<bool> {
+    fn keepawake_target(&self) -> Option<SocketAddr> {
+        self.keepawake
+            .last_peer()
+            .and_then(|fallback| self.s.active_video_peer(fallback))
+    }
+
+    /// Emits a best-effort 4-byte keep-awake datagram when opt-in Wi-Fi keep-awake is due.
+    /// Never touches pacing debt, stream stats, or the congestion ledger.
+    fn emit_keepawake(&mut self) {
+        let interval_ms = self.s.wifi_keepawake_ms();
+        if interval_ms == 0 {
+            return;
+        }
+        let target = self.keepawake_target();
+        if let Some(peer) = self.keepawake.due(Instant::now(), interval_ms, target) {
+            let _ = self
+                .socket
+                .send_to(&rubylight_protocol::wifi_keepawake::DATAGRAM, peer);
+        }
+    }
+
+    fn idle_wait(&self) -> IdleWait {
+        if self.holding() {
+            IdleWait::Poll
+        } else if let Some(due) = self
+            .keepawake
+            .next_due(self.s.wifi_keepawake_ms(), self.keepawake_target())
+        {
+            IdleWait::Until(due)
+        } else {
+            IdleWait::Park
+        }
+    }
+
+    /// Between frames while a test stall holds batches or opt-in Wi-Fi keep-awake is active.
+    fn idle(&mut self) -> Result<IdleWait> {
         if let Some(at) = self.jitter.as_ref().and_then(JitterLine::release_at) {
             self.timer
                 .until((self.start + at).min(Instant::now() + HELD_POLL));
         }
         self.release_held()?;
-        Ok(self.holding())
+        self.emit_keepawake();
+        Ok(self.idle_wait())
     }
 
     fn holding(&self) -> bool {
@@ -496,11 +613,11 @@ impl Transport<'_> {
         // so the batch payload limit is computed once, not for every batch.
         let max_batch =
             network_pacing::recv_buf_batch_cap(s.config.client_recv_buf_kib, self.batch_kb * 1024);
-        let budget = network_pacing::startup_batch_payload_limit_for_period(
+        let budget = network_pacing::startup_batch_payload_limit_for_period_with_overhead(
             frame.wire_frame,
             bps,
             super::early::datagram(&frame.packetizer),
-            ipv6,
+            wire_overhead,
             max_batch,
             period,
         );
@@ -628,6 +745,9 @@ impl Transport<'_> {
                     }
                 }
                 let finished = Instant::now();
+                if sent_packets > 0 {
+                    self.keepawake.note_send(finished, peer);
+                }
                 cur.first_send.get_or_insert(send_started);
                 cur.last_send = Some(finished);
                 cur.first_sent.get_or_insert(finished);
@@ -657,15 +777,17 @@ impl Transport<'_> {
                         && self.batch.waits.unwrap().count == cur.before.count
                         && finished.saturating_duration_since(send_started)
                             <= network_pacing::SEND_SLACK;
-                    self.shared
-                        .recovery_progress(cur.recovery_overlap_safe.then(|| {
+                    self.shared.recovery_progress_cached(
+                        cur.recovery_overlap_safe.then(|| {
                             recovery::recovery_remaining(
                                 finished,
                                 self.pacer.due(),
                                 cur.remaining_wire_bytes,
                                 bps,
                             )
-                        }));
+                        }),
+                        &mut cur.recovery_last_open,
+                    );
                 }
                 s.stats
                     .packets
@@ -945,13 +1067,32 @@ pub(super) fn run_with(
         batch_kb,
         pacing_config,
         send_buffer: crate::pyrowave_send::transport::SendBuffer::default(),
+        keepawake: GapKeepAwake::default(),
     };
+    let idle_timer = Timer::new()?;
     let mut sending = None;
-    shared.transmit(|frame| match frame {
+    shared.transmit_with_idle(&idle_timer, |frame| match frame {
         Some(frame) => {
             transport.part(frame, &mut sending)?;
-            Ok(transport.holding())
+            Ok(transport.idle_wait())
         }
         None => transport.idle(),
     })
+}
+
+#[cfg(test)]
+impl Slot {
+    pub(super) fn transmit(
+        &self,
+        mut send: impl FnMut(Option<&Prepared>) -> Result<bool>,
+    ) -> Result<()> {
+        let idle_timer = Timer::new()?;
+        self.transmit_with_idle(&idle_timer, |frame| {
+            Ok(if send(frame)? {
+                IdleWait::Poll
+            } else {
+                IdleWait::Park
+            })
+        })
+    }
 }

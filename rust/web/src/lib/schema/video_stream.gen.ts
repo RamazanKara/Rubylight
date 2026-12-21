@@ -7,8 +7,8 @@ export const settings: Setting[] = [
   {
     key: SETTING,
     label: 'Stream preset',
-    description: 'Choose between lowest latency, balanced defaults, or maximum keyframe quality. Any individual setting changed below overrides the preset.',
-    details: "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. The preset also fills the AMD quality and NVENC preset choices it covers when nobody set them; both already default to the fastest. Can be overridden per app or device.",
+    description: 'Choose between lowest latency, balanced defaults, reference keyframes, or workstation pacing. Any setting changed below overrides the preset.',
+    details: "Balanced is Rubylight's defaults. Lowest latency holds every frame, recovery keyframes included, to one frame's bitrate share, turns off NVENC two-pass and spatial AQ, splits NVENC frames across engines, and keeps one frame in flight. Reference quality removes the recovery-keyframe size limit on AMD and loosens NVENC's VBV to five frames. Workstation keeps quality presets at defaults and disables the automatic gaming pace-based frame cap for steady desktop text and UI pacing. Can be overridden per app or device.",
     category: 'video',
     group: 'Preset',
     control: { kind: 'select', options: presets.map((preset) => ({ value: preset.id, label: preset.label })) },
@@ -204,12 +204,13 @@ export const settings: Setting[] = [
   {
     key: 'minimum_fps_target',
     label: 'Static screen refresh rate',
-    description: 'How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops.',
-    details: 'Set to 0 for automatic (1/5 of stream FPS, minimum 10; full rate for PyroWave). Values close to stream FPS can delay incoming game frames.',
+    description: "How often to re-send an unchanged screen (does not limit game FPS). Matches the client's stream rate (20 fps floor on VRR); lower values save idle bandwidth.",
+    details: "Leave empty or set 0 to match the client's stream frame rate on fixed-refresh streams, with a 20 fps keepalive floor on VRR streams so games running below the stream rate are not interleaved with duplicate repeats. An explicit lower rate re-sends an unchanged screen at that rate; values close to the stream rate can delay incoming frames in games capped below the stream rate.",
     category: 'video',
     group: 'Frame pacing',
     control: { kind: 'number', min: 0, max: 1000, step: 0.1, unit: 'fps' },
-    default: 20,
+    default: '',
+    defaultText: 'Match stream rate (20 fps on VRR)',
   },
   {
     key: 'limit_framerate',

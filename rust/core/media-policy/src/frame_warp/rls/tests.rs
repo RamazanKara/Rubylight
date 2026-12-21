@@ -410,3 +410,70 @@ fn locked_and_warm_locked_are_never_true_when_best_is_none() {
     assert!(direct.best.is_none());
     assert!(!direct.locked && !direct.warm_locked);
 }
+
+#[test]
+fn horizontal_panning_with_vertical_bob_preserves_inverted_y_and_stick_y_gain() {
+    // 1) Inverted-Y mouse: calibrate both axes (X = -0.12, Y = +0.12), then pan purely
+    //    horizontally for 300 chunks (~9 s) with small vertical camera bob (> NOISE = 0.5).
+    //    Axis 1 must NOT decay and flip sign by borrowing X's gain.
+    let mut mouse = Rls::new(Kind::Mouse);
+    let (gx, gy) = (-0.12, 0.12);
+    for i in 0..30u32 {
+        let phase = f64::from(i) * 0.4;
+        let ux = 40.0 * phase.sin() + 25.0;
+        let uy = 30.0 * phase.cos() + 15.0;
+        mouse.update([gx * ux, gy * uy], |_, lag| {
+            (lag == 32_000).then_some([ux, uy]).or(Some([0.0, 0.0]))
+        });
+    }
+    let locked = mouse.locked_fit().expect("mouse locked on both axes");
+    assert!((locked.gain[0] - gx).abs() < 0.01 && (locked.gain[1] - gy).abs() < 0.01);
+
+    for i in 0..300u32 {
+        let ux = 45.0 * (f64::from(i) * 0.25).sin() + 20.0;
+        let bob = if i % 2 == 0 { 0.8 } else { -0.8 };
+        mouse.update([gx * ux, bob], |_, lag| {
+            (lag == 32_000).then_some([ux, 0.0]).or(Some([0.0, 0.0]))
+        });
+    }
+    let after = mouse.locked_fit().expect("mouse stays locked");
+    assert!(
+        (after.gain[1] - gy).abs() < 0.02 && after.gain[1] > 0.0,
+        "vertical inverted-Y mouse gain must stay positive and intact: {after:?}"
+    );
+
+    // 2) Stick with opposite-sign Y: pure horizontal panning must NOT zero out vertical stick gain.
+    let mut stick = Rls::new(Kind::Stick);
+    let (sx, sy) = (-60.0, 50.0);
+    for i in 0..30u32 {
+        let phase = f64::from(i) * 0.4;
+        let ux = 0.025 * phase.sin() + 0.015;
+        let uy = 0.02 * phase.cos() + 0.012;
+        stick.update([sx * ux, sy * uy], |curve, lag| {
+            if curve == (0.15, 1.0) && lag == 32_000 {
+                Some([ux, uy])
+            } else {
+                Some([0.0, 0.0])
+            }
+        });
+    }
+    let locked_s = stick.locked_fit().expect("stick locked on both axes");
+    assert!((locked_s.gain[1] - sy).abs() < 5.0, "{locked_s:?}");
+
+    for i in 0..300u32 {
+        let ux = 0.025 * (f64::from(i) * 0.3).sin() + 0.015;
+        let bob = if i % 2 == 0 { 0.8 } else { -0.8 };
+        stick.update([sx * ux, bob], |curve, lag| {
+            if curve == (0.15, 1.0) && lag == 32_000 {
+                Some([ux, 0.0])
+            } else {
+                Some([0.0, 0.0])
+            }
+        });
+    }
+    let after_s = stick.locked_fit().expect("stick stays locked");
+    assert!(
+        (after_s.gain[1] - sy).abs() < 5.0,
+        "vertical stick gain must not snap to zero during horizontal panning: {after_s:?}"
+    );
+}

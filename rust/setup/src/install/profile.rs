@@ -88,14 +88,14 @@ pub(crate) fn prepare_install(install: &Path) -> Result<()> {
             detect::default_folder().display()
         );
     }
-    match system::trusted_folder(install) {
+    match system::trusted_tree(install, &[]) {
         Err(error) => {
             line(format!(
-                "repairing the owner of {}: {error:#}",
+                "repairing permissions on {}: {error:#}",
                 install.display()
             ));
             secure_install(install)?;
-            system::trusted_folder(install)
+            system::trusted_tree(install, &[])
         }
         trusted => trusted,
     }

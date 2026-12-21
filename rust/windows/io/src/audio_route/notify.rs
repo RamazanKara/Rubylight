@@ -6,7 +6,8 @@
 //! The callbacks run on a Windows audio service thread. They never call back
 //! into WASAPI (Microsoft forbids registering, unregistering or waiting on
 //! audio work from inside them) and never touch the audio hot path: they only
-//! run the wake closure, which in the host unparks the upkeep thread.
+//! run the wake closure, which in the host unparks the upkeep thread. A
+//! diagnostic listener may also classify the event before it returns.
 
 use anyhow::{Context, Result};
 use std::{
@@ -27,6 +28,23 @@ pub const MIN_GAP: Duration = Duration::from_millis(100);
 
 /// What the upkeep runs when an endpoint changes.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Only local diagnostics can inspect a borrowed notification. Ordinary
+/// listeners never read the endpoint string or the property key.
+type PropertyCallback = dyn Fn(PCWSTR, &PROPERTYKEY) + Send + Sync;
+pub struct PropertyWake(Box<PropertyCallback>);
+
+impl PropertyWake {
+    pub(super) fn observe(callback: impl Fn(PCWSTR, &PROPERTYKEY) + Send + Sync + 'static) -> Self {
+        Self(Box::new(callback))
+    }
+}
+
+impl From<Wake> for PropertyWake {
+    fn from(wake: Wake) -> Self {
+        Self::observe(move |_, _| wake())
+    }
+}
 
 /// Where a listener registers: the device enumerator, or a fake in tests.
 pub trait EndpointEvents {
@@ -64,6 +82,7 @@ pub enum NotifyFilter {
 struct Listener {
     wake: Wake,
     default_wake: Option<Wake>,
+    property_wake: Option<PropertyWake>,
     filter: NotifyFilter,
 }
 
@@ -95,8 +114,10 @@ impl IMMNotificationClient_Impl for Listener_Impl {
         }
         Ok(())
     }
-    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> windows::core::Result<()> {
-        if self.filter == NotifyFilter::All {
+    fn OnPropertyValueChanged(&self, id: &PCWSTR, key: &PROPERTYKEY) -> windows::core::Result<()> {
+        if let Some(property_wake) = &self.property_wake {
+            (property_wake.0)(*id, key);
+        } else if self.filter == NotifyFilter::All {
             (self.wake)();
         }
         Ok(())
@@ -122,6 +143,22 @@ impl EndpointWatch {
     /// thread has COM initialized.
     pub fn new_filtered(wake: Wake, filter: NotifyFilter) -> Result<Self> {
         Self::register_filtered(Box::new(super::policy::enumerator()?), wake, filter)
+    }
+
+    /// Separate fixed causes for a diagnostic that must stop on every
+    /// callback, including property changes and removals. No device ID or
+    /// property value leaves the device callback.
+    pub fn diagnostic(topology: Wake, defaults: Wake, properties: PropertyWake) -> Result<Self> {
+        let source = Box::new(super::policy::enumerator()?);
+        let client: IMMNotificationClient = Listener {
+            wake: topology,
+            default_wake: Some(defaults),
+            property_wake: Some(properties),
+            filter: NotifyFilter::All,
+        }
+        .into();
+        source.register(&client)?;
+        Ok(Self { source, client })
     }
 
     /// Register with the Windows device enumerator for deferred restore retries,
@@ -150,6 +187,7 @@ impl EndpointWatch {
         let client: IMMNotificationClient = Listener {
             wake,
             default_wake: None,
+            property_wake: None,
             filter,
         }
         .into();
@@ -166,6 +204,7 @@ impl EndpointWatch {
         let client: IMMNotificationClient = Listener {
             wake: on_topology,
             default_wake: Some(on_default),
+            property_wake: None,
             filter: NotifyFilter::EndpointChanges,
         }
         .into();

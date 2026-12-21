@@ -59,6 +59,7 @@ fn clone_settings(settings: &super::Settings) -> super::Settings {
     super::Settings {
         users: settings.users,
         mode: settings.mode,
+        mode_requested: settings.mode_requested,
         color: settings.color.clone(),
         rotation: settings.rotation,
         scale: settings.scale,
@@ -75,6 +76,7 @@ impl Drop for SettingsCommit<'_> {
         let mut all = crate::lock_unpoisoned(&SETTINGS);
         if let Some(target) = all.get_mut(self.identity) {
             target.mode = self.local.mode;
+            target.mode_requested = self.local.mode_requested;
             target.color = self.local.color.clone();
             target.rotation = self.local.rotation;
             target.scale = self.local.scale;
@@ -251,6 +253,7 @@ impl Guard {
                         requested,
                     )?;
                     settings.mode = Some((original, requested));
+                    settings.mode_requested = true;
                     let applied = Topology::set_mode_rate(
                         &guard.output,
                         width,
@@ -271,6 +274,7 @@ impl Guard {
                         actual_mode,
                     )?;
                     settings.mode = Some((original, actual_mode));
+                    settings.mode_requested = false;
                     if let Err(error) = applied {
                         // A physical monitor that only exposes nominal 60.00/120.00 Hz
                         // must not fail launch when a client asks for 59.94/119.88 Hz
@@ -300,7 +304,10 @@ impl Guard {
                 settings.mode = pending
                     .mode
                     .filter(|(original, applied)| original != applied);
-                adopted |= settings.mode.is_some();
+                if settings.mode.is_some() {
+                    settings.mode_requested = pending.mode_requested;
+                    adopted = true;
+                }
             }
             // The same for a rotation and a scale an earlier stream left: the
             // display is read only when one is pending.
@@ -812,6 +819,7 @@ impl Drop for Guard {
                 // entry: Windows remembers HDR and modes per display, and the next
                 // stream on it or host start restores them once it is back.
                 let now = monitors().ok();
+                let mode_requested = settings.mode_requested;
                 let restored = restore_settings(
                     settings,
                     &self.identity,
@@ -828,7 +836,13 @@ impl Drop for Guard {
                                 &current_monitors
                             }
                         };
-                        restore_mode_rate_with(list, &self.identity, previous, applied)
+                        restore_mode_rate_with(
+                            list,
+                            &self.identity,
+                            previous,
+                            applied,
+                            mode_requested,
+                        )
                     },
                     |previous, applied| {
                         crate::display_recovery::put_back(

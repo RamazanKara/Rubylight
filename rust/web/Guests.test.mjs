@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { createTestServer } from './test-server.mjs';
+import { WebIdlGamepad } from './test-gamepad.mjs';
 
 // Guests of the Stream page (docs/browser-guests.md): the owner's links and the guest page's client.
 globalThis.location = new URL('https://192.168.4.69:47990/guest/');
@@ -11,7 +12,8 @@ const guests = await server.ssrLoadModule('/src/lib/guests.ts');
 const guest = await server.ssrLoadModule('/src/lib/webrtc/guest.ts');
 const gamepad = await server.ssrLoadModule('/src/lib/webrtc/gamepad.ts');
 const { default: GuestPanel } = await server.ssrLoadModule('/src/components/stream/GuestPanel.svelte');
-const { default: Guest } = await server.ssrLoadModule('/src/guest/Guest.svelte');
+const guestMod = await server.ssrLoadModule('/src/guest/Guest.svelte');
+const Guest = guestMod.default;
 const { default: JoinCard, PERMISSION_TEXT } = await server.ssrLoadModule('/src/guest/GuestJoinCard.svelte');
 const { render } = await server.ssrLoadModule('svelte/server');
 
@@ -114,11 +116,20 @@ class FakeSocket {
   }
 }
 
+const activeStreams = [];
+after(() => {
+  for (const stream of activeStreams) {
+    clearTimeout(stream.joinTimer);
+    clearTimeout(stream.inputTimer);
+  }
+});
+
 function joining(probe = async () => 200) {
   let socket;
   const endings = [];
   const stream = guest.GuestStream.join(TOKEN, 'Sam', {}, () => assert.fail('no stream'), 'wss://pc/guest/signal', (url, protocols) => (socket = new FakeSocket(url, protocols)), probe);
   stream.onended = (why) => endings.push(why);
+  activeStreams.push(stream);
   return { stream, socket, endings };
 }
 
@@ -627,49 +638,6 @@ test('the guest page asks Xbox Edge for gamepad input like the play page does', 
   assert.match(play, /gamepadInputEmulation = 'gamepad'/);
 });
 
-/** Mimics a browser WebIDL `Gamepad`: attributes live on the prototype, not as own enumerable properties. */
-class WebIdlGamepad {
-  #index;
-  #id;
-  #mapping;
-  #buttons;
-  #axes;
-  #vibrationActuator;
-  constructor({
-    index = 0,
-    id = 'Xbox Wireless Controller (STANDARD GAMEPAD)',
-    mapping = 'standard',
-    pressed = [],
-    axes = [0, 0, 0, 0],
-    vibrationActuator = { playEffect() {}, reset() {} },
-  } = {}) {
-    this.#index = index;
-    this.#id = id;
-    this.#mapping = mapping;
-    this.#buttons = Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 }));
-    this.#axes = axes;
-    this.#vibrationActuator = vibrationActuator;
-  }
-  get index() {
-    return this.#index;
-  }
-  get id() {
-    return this.#id;
-  }
-  get mapping() {
-    return this.#mapping;
-  }
-  get buttons() {
-    return this.#buttons;
-  }
-  get axes() {
-    return this.#axes;
-  }
-  get vibrationActuator() {
-    return this.#vibrationActuator;
-  }
-}
-
 test('releasedPad() and GuestStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on blur/hide', () => {
   const actuator = { playEffect() {}, reset() {} };
   const live = new WebIdlGamepad({ index: 3, pressed: [0, 1], axes: [0.5, -1, 0.25, 0.75], vibrationActuator: actuator });
@@ -770,4 +738,78 @@ test('Pads.poll detects numeric field changes without JSON.stringify', () => {
   const trig = pads.poll([pad({ buttons, axes: [NaN, 0, 0, 0] })], 100);
   assert.equal(trig.gamepad.length, 1);
   assert.equal(trig.gamepad[0].rightTrigger, 0.4);
+});
+
+test('Guest.svelte keeps gamepad input neutral while window is unfocused-but-visible until refocused', () => {
+  assert.equal(guestMod.isGuestGamepadPaused(false, true), false);
+  assert.equal(guestMod.isGuestGamepadPaused(false, false), true, 'unfocused-but-visible must pause guest gamepad');
+  assert.equal(guestMod.isGuestGamepadPaused(true, true), true, 'hidden tab must pause guest gamepad');
+  assert.equal(guestMod.shouldResumeGuestGamepadLoop(1, false, false), false);
+  assert.equal(guestMod.shouldResumeGuestGamepadLoop(1, false, true), true);
+  assert.equal(guestMod.shouldResumeGuestGamepadLoop(0, false, true), false);
+
+  const channel = () => {
+    const sent = [];
+    return { sent, readyState: 'open', send: (text) => sent.push(JSON.parse(text)) };
+  };
+  const makePad = (index, pressed) => ({
+    index,
+    connected: true,
+    id: 'Xbox Wireless Controller',
+    buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 })),
+    axes: [0.5, 0, 0, 0],
+    vibrationActuator: null,
+  });
+  const [control, gamepads] = [channel(), channel()];
+  const stream = Object.create(guest.GuestStream.prototype);
+  Object.assign(stream, {
+    joined: { permission: 'controller', width: 1920, height: 1080, fps: 60, codec: 'H.264' },
+    control,
+    pad: gamepads,
+    pads: new gamepad.Pads(),
+  });
+  const pad0 = makePad(0, [0]);
+  const pad1 = makePad(1, [1]);
+
+  // 1. Focused & visible: sends live input.
+  let hidden = false;
+  let windowFocused = true;
+  stream.pollPads([pad0, pad1], 0, guestMod.isGuestGamepadPaused(hidden, windowFocused));
+  assert.equal(gamepads.sent.length, 2);
+  assert.notEqual(gamepads.sent[0].buttons, 0);
+
+  // 2. Window blurs while visible (`hidden === false`, `windowFocused === false`).
+  windowFocused = false;
+  assert.equal(guestMod.shouldResumeGuestGamepadLoop(2, hidden, windowFocused), false);
+  stream.pollPads([pad0, pad1], 16, true); // blurred() releases to neutral
+  assert.equal(gamepads.sent.length, 4);
+  assert.equal(gamepads.sent[2].buttons, 0);
+  assert.equal(gamepads.sent[3].buttons, 0);
+
+  // 3. Unfocused poll or disconnect stays neutral — never overrides blur release.
+  stream.pollPads([pad0], 32, guestMod.isGuestGamepadPaused(hidden, windowFocused));
+  assert.equal(
+    gamepads.sent.slice(4).some((msg) => msg.buttons !== 0 || msg.leftStickX !== 0),
+    false,
+    'unfocused-but-visible guest window must not send live gamepad input',
+  );
+
+  // 4. Window regains focus: resumes live gamepad input.
+  windowFocused = true;
+  assert.equal(guestMod.shouldResumeGuestGamepadLoop(1, hidden, windowFocused), true);
+  stream.pollPads([pad0], 48, guestMod.isGuestGamepadPaused(hidden, windowFocused));
+  assert.notEqual(gamepads.sent.at(-1).buttons, 0);
+
+  // Source guards: Guest.svelte tracks windowFocused on window blur/focus and gates poll + disconnect.
+  const page = readFileSync(new URL('./src/guest/Guest.svelte', import.meta.url), 'utf8');
+  assert.match(page, /<svelte:window[\s\S]*?onblur=\{blurred\}[\s\S]*?onfocus=\{focused\}/);
+  const blurredBody = page.slice(page.indexOf('function blurred()'), page.indexOf('onMount(() =>'));
+  assert.match(blurredBody, /windowFocused = false;/);
+  assert.match(blurredBody, /syncPadLoop\?\.\(\);/);
+  const streamingBody = page.slice(page.indexOf('function streaming('), page.indexOf('function stopped()'));
+  assert.match(streamingBody, /const paused = isGuestGamepadPaused\(document\.hidden, windowFocused\);/);
+  assert.match(streamingBody, /if \(paused\) return;/);
+  assert.match(streamingBody, /shouldResumeGuestGamepadLoop\(connectedPads, document\.hidden, windowFocused\)/);
+  const disconnectBody = page.slice(page.indexOf('function onGamepadDisconnected()'), page.indexOf('const syncPointerLock'));
+  assert.match(disconnectBody, /isGuestGamepadPaused\(document\.hidden, windowFocused\)/);
 });

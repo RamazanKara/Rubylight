@@ -236,6 +236,9 @@ fn setup_loads_no_dll_planted_beside_it() -> Result<()> {
         "iphlpapi.dll",
         "msi.dll",
         "dbghelp.dll",
+        "dwmapi.dll",
+        "dxgi.dll",
+        "cfgmgr32.dll",
     ] {
         std::fs::write(folder.path().join(dll), b"not a DLL")?;
     }
@@ -860,4 +863,56 @@ fn a_session_is_gone_when_unlisted_or_down() {
     assert!(!sessions_lack(&sessions, 1, 9));
     assert!(sessions_lack(&sessions, 2, 9));
     assert!(sessions_lack(&sessions, 3, 9));
+}
+
+#[test]
+fn app_package_and_capability_sids_are_not_treated_as_writers_or_parent_mutators() -> Result<()> {
+    // Issue #331: Windows 11 places a capability SID (`S-1-15-3-65536-...`) on
+    // `C:\`. AppContainer package (`S-1-15-2-*`) and capability (`S-1-15-3-*`)
+    // ACEs never grant access by themselves and must not block setup/updates.
+    if !elevated() {
+        return Ok(());
+    }
+    const C_CAPABILITY: &str = "S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176";
+    struct CleanupDir(PathBuf);
+    impl Drop for CleanupDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let folder = program_data().join(random_task_id()?);
+    create_restricted(&folder, false)?;
+    let _cleanup = CleanupDir(folder.clone());
+    for grant in [format!("*{C_CAPABILITY}:(F)"), "*S-1-15-2-1:(F)".to_owned()] {
+        let (code, output) = run(
+            &system32("icacls.exe"),
+            &[&folder.display().to_string(), "/grant", &grant, "/Q"],
+            Duration::from_secs(10),
+        )?;
+        assert_eq!(code, 0, "{grant}: {output}");
+    }
+    assert_eq!(parent_mutator(&folder, true, false)?, None);
+    assert_eq!(parent_mutator(&folder, false, false)?, None);
+    assert_eq!(other_writer(&folder)?, None);
+    trusted_folder(&folder)?;
+    trusted_parents(&folder.join("Rubylight"))?;
+
+    // A real non-admin grant alongside those capability/package ACEs is still rejected.
+    let (code, output) = run(
+        &system32("icacls.exe"),
+        &[
+            &folder.display().to_string(),
+            "/grant",
+            "*S-1-5-11:(D,DC)",
+            "/Q",
+        ],
+        Duration::from_secs(10),
+    )?;
+    assert_eq!(code, 0, "{output}");
+    assert!(parent_mutator(&folder, true, false)?.is_some());
+    assert!(parent_mutator(&folder, false, false)?.is_some());
+    assert!(other_writer(&folder)?.is_some());
+    assert!(trusted_folder(&folder).is_err());
+    assert!(trusted_parents(&folder.join("Rubylight")).is_err());
+    Ok(())
 }

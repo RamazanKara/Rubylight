@@ -282,7 +282,13 @@ impl FrameWarpHost {
             return Some(true);
         }
         let motion = measured.shift.as_ref().map(|(_, motion)| motion);
-        self.v2_scene(measured.scene, motion, measured.at_us);
+        if self.v2_scene(measured.scene, motion, measured.at_us) {
+            // A scene cut invalidates motion between the old and new scenes: do not teach the
+            // lens, calibrator, RLS learners, or HUD motion detector from a cross-cut pair.
+            self.shifts.clear();
+            self.moving_until_us = None;
+            return Some(true);
+        }
         None
     }
 
@@ -290,6 +296,15 @@ impl FrameWarpHost {
         motion.cells.iter().flatten().count() >= lens::MIN_CELLS
             && motion.dx.hypot(motion.dy) >= lens::MIN_MOVE
             && (self.turning(t0_us, t1_us) || self.v2_turning(t0_us, t1_us))
+    }
+
+    /// Whether a visible, non-pinned OS pointer is currently pausing an already-locked model.
+    /// While true, menu cursor moves must not corrupt locked gains, lens estimates, or HUD masks;
+    /// prediction checks still run so pinned/recentering cursors can confirm and resume.
+    fn cursor_paused(&self) -> bool {
+        self.v2.as_deref().is_some_and(|v2| {
+            v2.confidence().cursor() && (self.calibrator.locked() || v2.any_locked())
+        })
     }
 
     /// A capture's luma thumbnail, measured against the previous one outside the lock: learns
@@ -301,7 +316,8 @@ impl FrameWarpHost {
         }
         if let Some((t0_us, motion)) = measured.shift {
             self.samples += 1;
-            if self.qualifies_for_lens(t0_us, measured.at_us, &motion) {
+            let cursor_paused = self.cursor_paused();
+            if !cursor_paused && self.qualifies_for_lens(t0_us, measured.at_us, &motion) {
                 if self.lens.observe(self.calibrator.layout(), &motion) {
                     self.apply_lens();
                     self.fit_epoch += 1;
@@ -309,15 +325,17 @@ impl FrameWarpHost {
                 self.v2_lens(&motion);
             }
             let turn = self.calibrator.resolve(&motion);
-            if turn.confidence >= MOTION_CONFIDENCE {
+            if !cursor_paused && turn.confidence >= MOTION_CONFIDENCE {
                 self.add_shift((t0_us, measured.at_us, turn.dx, turn.dy), now_us);
             }
-            self.calibrator.add(calibrate::Sample {
-                t0_us,
-                t1_us: measured.at_us,
-                motion,
-            });
-            self.v2_turn((t0_us, measured.at_us), turn, now_us);
+            if !cursor_paused {
+                self.calibrator.add(calibrate::Sample {
+                    t0_us,
+                    t1_us: measured.at_us,
+                    motion,
+                });
+            }
+            self.v2_turn((t0_us, measured.at_us), turn, now_us, cursor_paused);
         }
         true
     }
@@ -330,19 +348,22 @@ impl FrameWarpHost {
         }
         if let Some((t0_us, motion)) = measured.shift {
             self.samples += 1;
-            if self.qualifies_for_lens(t0_us, measured.at_us, &motion) {
+            let cursor_paused = self.cursor_paused();
+            if !cursor_paused && self.qualifies_for_lens(t0_us, measured.at_us, &motion) {
                 self.pending_lens.push(motion);
             }
             let turn = self.calibrator.resolve(&motion);
-            if turn.confidence >= MOTION_CONFIDENCE {
+            if !cursor_paused && turn.confidence >= MOTION_CONFIDENCE {
                 self.add_shift((t0_us, measured.at_us, turn.dx, turn.dy), now_us);
             }
-            self.calibrator.add(calibrate::Sample {
-                t0_us,
-                t1_us: measured.at_us,
-                motion,
-            });
-            self.v2_stage_turn((t0_us, measured.at_us), turn, now_us);
+            if !cursor_paused {
+                self.calibrator.add(calibrate::Sample {
+                    t0_us,
+                    t1_us: measured.at_us,
+                    motion,
+                });
+            }
+            self.v2_stage_turn((t0_us, measured.at_us), turn, now_us, cursor_paused);
         }
         true
     }
@@ -417,6 +438,9 @@ impl FrameWarpHost {
             self.lens = lens;
             self.apply_lens();
         }
+        if self.pending_lens.is_empty() {
+            self.pending_lens = fitted.pending_lens;
+        }
         let calibrator_locked = self.calibrator.locked();
         if let (Some(v2), Some(out)) = (self.v2.as_mut(), fitted.v2) {
             v2.publish(out, calibrator_locked);
@@ -479,25 +503,30 @@ impl FrameWarpHost {
 
     /// How the GPU's HUD grid over the capture lies on the picture the client masks.
     pub fn placement(&self) -> Placement {
-        // The client's limit, halved from the picture's width until it fits.
-        let mut width = if self.enabled && self.mask_max_width > 0 {
+        let max_edge = rubylight_protocol::frame_warp::MAX_MASK_EDGE;
+        let max_width = self.mask_max_width.min(max_edge);
+        // The client's limit, halved from the picture's width until both dimensions fit the
+        // protocol edge bound (portrait streams can exceed MAX_MASK_EDGE vertically first).
+        let mut width = if self.enabled && max_width > 0 {
             self.picture.0
         } else {
             0
         };
-        while width > self.mask_max_width {
+        let height_for = |w: u16| -> u32 {
+            (u32::from(w) * u32::from(self.picture.1) + u32::from(self.picture.0.max(1)) / 2)
+                / u32::from(self.picture.0.max(1))
+        };
+        while width > 1 && (width > max_width || height_for(width) > u32::from(max_edge)) {
             width = width.div_ceil(2);
         }
-        let height = (u32::from(width) * u32::from(self.picture.1)
-            + u32::from(self.picture.0.max(1)) / 2)
-            / u32::from(self.picture.0.max(1));
+        let height = height_for(width).min(u32::from(max_edge));
         Placement {
             picture: self.picture,
             content: self.content,
             mask: (
                 width,
                 u16::try_from(height)
-                    .unwrap_or(u16::MAX)
+                    .unwrap_or(max_edge)
                     .max(u16::from(width > 0)),
             ),
         }
@@ -777,10 +806,12 @@ impl FitJob {
             .calibrator
             .as_mut()
             .and_then(|cal| cal.update(&self.history, self.now_us));
+        self.pending_lens.clear();
         Fitted {
             calibrator: self.calibrator,
             model,
             lens: self.lens,
+            pending_lens: self.pending_lens,
             v2,
             epoch: self.epoch,
         }
@@ -793,6 +824,7 @@ pub struct Fitted {
     calibrator: Option<Calibrator>,
     model: Option<Model>,
     lens: Option<Lens>,
+    pending_lens: Vec<Motion>,
     v2: Option<v2::V2FitOutput>,
     epoch: u64,
 }

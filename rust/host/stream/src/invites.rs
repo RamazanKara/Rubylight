@@ -99,6 +99,11 @@ pub fn invited_live(client: &Client) -> bool {
     invited(client).is_some_and(|guest| !guest.ended(unix_now()))
 }
 
+/// Whether `client` is a device paired from an invite whose time has already ended.
+pub fn invited_expired(client: &Client) -> bool {
+    invited(client).is_some_and(|guest| guest.ended(unix_now()))
+}
+
 /// The link of a new invite: its secret, this PC's identity and name, and what the friend's
 /// first path can start from, alongside whether any local fallback path exists.
 fn link(
@@ -205,6 +210,7 @@ pub fn create(
     });
     let link = link.map_err(|error| {
         h.invites.locked().revoke(id);
+        crate::internet_play::refresh(h);
         CreateFailure::Internal(error)
     })?;
     tracing::info!(
@@ -394,13 +400,18 @@ pub fn sweep(h: &Shared) {
         .filter(|c| invited(c).is_some_and(|guest| guest.ended(now)))
         .map(|c| (c.uuid.clone(), c.name.clone()))
         .collect();
+    let mut refreshed = false;
     for (uuid, name) in &ended {
         tracing::info!(client = %name, "an invited device's time ended; it is removed");
-        if let Err(error) = remove(h, uuid) {
-            tracing::warn!(client = %name, error = %format!("{error:#}"), "an invited device whose time ended could not be removed");
+        match remove(h, uuid) {
+            Ok(true) => refreshed = true,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(client = %name, error = %format!("{error:#}"), "an invited device whose time ended could not be removed");
+            }
         }
     }
-    if expired && ended.is_empty() {
+    if expired && !refreshed {
         crate::internet_play::refresh(h);
     }
 }
@@ -417,14 +428,17 @@ fn has_pending_work(h: &crate::state::Host) -> bool {
 }
 
 /// Runs [`sweep`] until the host stops, parking with zero timer wakeups whenever
-/// no invites or invited guests exist.
+/// no invites or invited guests exist. Runs an initial sweep immediately whenever
+/// pending work already exists at startup so expired invited guests are removed at once.
 pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        let mut initial_sweep = true;
         loop {
             if h.stop.load(std::sync::atomic::Ordering::Acquire) {
                 return;
             }
             if !has_pending_work(&h) {
+                initial_sweep = false;
                 let notified = h.invites.wake.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
@@ -436,7 +450,24 @@ pub fn start(h: Shared) -> tokio::task::JoinHandle<()> {
                     continue;
                 }
             }
-            tokio::time::sleep(SWEEP_EVERY).await;
+            if initial_sweep {
+                initial_sweep = false;
+            } else {
+                let notified = h.invites.wake.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if h.stop.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(SWEEP_EVERY) => {}
+                    () = notified => {
+                        if h.stop.load(std::sync::atomic::Ordering::Acquire) {
+                            return;
+                        }
+                    }
+                }
+            }
             if h.stop.load(std::sync::atomic::Ordering::Acquire) {
                 return;
             }

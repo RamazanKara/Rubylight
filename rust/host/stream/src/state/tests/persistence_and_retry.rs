@@ -15,7 +15,7 @@ fn packed_modes_are_logged_by_name() {
     );
 }
 #[test]
-fn settings_of_removed_encoders_and_limiters_migrate_with_one_warning() {
+fn quick_sync_and_nvenc_settings_stay_while_removed_knobs_migrate() {
     use super::super::test_support::Fixture;
     let directory = Fixture::profile();
     let path = directory.join("sunshine.conf");
@@ -27,10 +27,11 @@ fn settings_of_removed_encoders_and_limiters_migrate_with_one_warning() {
     let first = Fixture::load(directory.clone());
     {
         let config = first.host.config.read().unwrap();
-        assert_eq!(config.get("encoder", ""), "auto");
+        // Quick Sync is a native encoder again; its old FFmpeg tuning knob is
+        // retired, while NVENC's tuning stays.
+        assert_eq!(config.get("encoder", ""), "quicksync");
         assert!(!config.values.contains_key("frame_limiter_provider"));
         assert!(!config.values.contains_key("qsv_preset"));
-        // NVENC is an encoder again: its settings stay.
         assert_eq!(config.get("nvenc_preset", ""), "4");
         assert_eq!(config.get("sunshine_name", ""), "Host");
     }
@@ -38,13 +39,16 @@ fn settings_of_removed_encoders_and_limiters_migrate_with_one_warning() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].code, "settings_retired");
     assert!(
-        warnings[0]
-            .message
-            .contains("encoder quicksync is now auto")
+        warnings[0].message.contains("qsv_preset slow was removed"),
+        "{warnings:?}"
+    );
+    assert!(
+        !warnings[0].message.contains("encoder quicksync"),
+        "{warnings:?}"
     );
     let saved = std::fs::read_to_string(&path).unwrap();
-    assert!(saved.contains("encoder = auto"), "{saved}");
-    assert!(!saved.contains("qsv"), "{saved}");
+    assert!(saved.contains("encoder = quicksync"), "{saved}");
+    assert!(!saved.contains("qsv_preset"), "{saved}");
     // The next start reads the migrated file; the notice stays until dismissed.
     let second = Fixture::load(directory.clone());
     let warnings = second.host.warnings.snapshot();
@@ -60,7 +64,7 @@ fn settings_of_removed_encoders_and_limiters_migrate_with_one_warning() {
     );
     assert_eq!(
         second.host.config.read().unwrap().get("encoder", ""),
-        "auto"
+        "quicksync"
     );
 }
 

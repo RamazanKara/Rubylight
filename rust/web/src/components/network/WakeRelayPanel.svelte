@@ -1,7 +1,7 @@
 <script lang="ts">
   // Settings › Network: the devices enrolled as away wake relays, each with Remove, Rotate keys
   // for all of them, and how to add one. Status from GET /api/wake-relay.
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
@@ -36,11 +36,18 @@
   /** Tolerates an answer without the list, such as a test fixture's. */
   const relays = $derived(status?.relays ?? []);
 
+  let alive = true;
+  let latestReq = 0;
+
   async function load() {
+    const id = ++latestReq;
     try {
-      status = await api.wakeRelay.status();
+      const next = await api.wakeRelay.status();
+      if (!alive || id !== latestReq) return;
+      status = next;
       loadError = '';
     } catch (error) {
+      if (!alive || id !== latestReq) return;
       loadError = reason(error);
     }
     now = Date.now() / 1000;
@@ -48,6 +55,9 @@
 
   // Every minute while the page shows, so "last checked in" and a relay that stopped stay current.
   onMount(() => poll(load, 60_000));
+  onDestroy(() => {
+    alive = false;
+  });
 
   let seenSaved = untrack(() => saved);
   $effect(() => {
@@ -57,19 +67,25 @@
   });
 
   async function change(id: string, action: () => Promise<WakeRelayStatus>, failure: string) {
+    if (busy !== null) return;
+    const req = ++latestReq;
     busy = id;
     actionError = null;
     try {
-      status = await action();
+      const next = await action();
+      if (!alive || req !== latestReq) return;
+      status = next;
       now = Date.now() / 1000;
     } catch (error) {
+      if (!alive || req !== latestReq) return;
       actionError = { title: failure, message: reason(error) };
     } finally {
-      busy = null;
+      if (alive) busy = null;
     }
   }
 
   async function remove(relay: WakeRelayPeer) {
+    if (busy !== null) return;
     const name = relayName(relay);
     const ok = await confirm({
       title: `Remove ${name}?`,
@@ -77,12 +93,13 @@
       confirm: 'Remove',
       danger: true,
     });
-    if (ok) {
+    if (ok && alive) {
       await change(relay.id, () => api.wakeRelay.revoke(relay.id), `Removing ${name} failed`);
     }
   }
 
   async function rotate() {
+    if (busy !== null) return;
     const ok = await confirm({
       title: 'Rotate the wake relay keys?',
       message:
@@ -90,7 +107,7 @@
       confirm: 'Rotate keys',
       danger: true,
     });
-    if (ok) {
+    if (ok && alive) {
       await change(ROTATE, () => api.wakeRelay.rotate(), 'Rotating the keys failed');
     }
   }

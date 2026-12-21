@@ -2,8 +2,9 @@
 use super::{
     ALIASES, APPS, Archive, BACKUPS, CERTIFICATE, CONFIG, COVERS, CREDENTIALS_DIR,
     CREDENTIALS_FILE, Change, DEVICES, GAME_SETTINGS, KEY, LEGACY_WAKE_RELAY_FILE, LOCATION_KEYS,
-    MAX_ENTRY, Manifest, PAIRED, STAGED, Summary, WAKE_RELAY_FILE, device_identity_key, inspect,
-    keeping_sessions, named_devices, read_optional, secret_key,
+    MAX_ENTRY, Manifest, PAIRED, STAGED, Summary, WAKE_RELAY_FILE, WorkBindings, backup_paths,
+    device_identity_key, inspect, keeping_sessions, named_devices, paired_bytes, profile_document,
+    read_optional, same_path, secret_key,
 };
 use crate::state::ProfileFiles;
 use anyhow::{Context, Result, bail};
@@ -220,9 +221,15 @@ pub(super) fn summarize_parts(
                 here.len()
             ),
         });
+        let mut detail = String::from(
+            "This PC's pairing certificate is replaced. Devices paired since the backup must pair again.",
+        );
+        if devices > 0 && crate::workstation::access::path(directory).exists() {
+            detail.push_str(" Restored devices need new approval for Work access.");
+        }
         changes.push(Change {
             item: "pairing",
-            detail: "This PC's pairing certificate is replaced: devices paired since the backup must pair again.".into(),
+            detail,
         });
         changes.push(Change {
             item: "credentials",
@@ -567,9 +574,12 @@ pub fn apply(archive: &Archive, directory: &Path, fresh: impl FnMut() -> String)
         directory,
         fresh,
     )
-    .and_then(|()| {
+    .and_then(|files| {
         for (name, bytes) in archive.under(COVERS).chain(archive.under(GAME_SETTINGS)) {
-            tx.write(&folder_target(directory, name), bytes)?;
+            let target = folder_target(directory, name);
+            if !profile_document(&target, &files) {
+                tx.write(&target, bytes)?;
+            }
         }
         Ok(())
     });
@@ -584,18 +594,20 @@ pub fn apply(archive: &Archive, directory: &Path, fresh: impl FnMut() -> String)
     }
 }
 
+/// Return the active paths so older archives with a second copy of a custom
+/// paired file cannot overwrite the refreshed bindings during folder restore.
 fn apply_inner(
     tx: &mut TxWriter,
     files_map: &BTreeMap<String, Vec<u8>>,
     secrets: bool,
     directory: &Path,
     mut fresh: impl FnMut() -> String,
-) -> Result<()> {
+) -> Result<ProfileFiles> {
     let current = current_config(directory);
     let archived_cfg = metadata_config(files_map);
     let config = merged_config_from(archived_cfg.clone(), secrets, &current);
+    let files = backup_paths(&config, directory)?;
     tx.write(&directory.join(CONFIG), config.text().as_bytes())?;
-    let files = ProfileFiles::new(&config, directory);
     if let Some(bytes) = files_map.get(APPS) {
         tx.write(&files.apps, bytes)?;
     }
@@ -611,10 +623,10 @@ fn apply_inner(
     let hooks_secrets_file = crate::webhook::secrets_path(directory);
     if secrets {
         if let Some(bytes) = files_map.get(PAIRED) {
-            tx.write(&files.paired, bytes)?;
+            tx.write(&files.paired, &paired_bytes(bytes, WorkBindings::Renew)?)?;
         }
         if let Some(bytes) = files_map.get(CREDENTIALS_FILE) {
-            if files.credentials == files.paired {
+            if same_path(&files.credentials, &files.paired) {
                 // `credentials_file` matches the paired-state file (or no separate credentials
                 // file exists): merge sign-in fields into `files.paired` so they are read.
                 let creds: Value = serde_json::from_slice(bytes)
@@ -635,9 +647,12 @@ fn apply_inner(
                 }
                 tx.write(&files.paired, &serde_json::to_vec_pretty(&doc)?)?;
             } else {
-                tx.write(&files.credentials, bytes)?;
+                tx.write(
+                    &files.credentials,
+                    &paired_bytes(bytes, WorkBindings::Strip)?,
+                )?;
             }
-        } else if files_map.contains_key(PAIRED) && files.credentials != files.paired {
+        } else if files_map.contains_key(PAIRED) && !same_path(&files.credentials, &files.paired) {
             // The backup keeps console sign-in credentials inside sunshine_state.json;
             // a stale separate credentials file on this PC would otherwise shadow them
             // when ProfileFiles::new loads after restart.
@@ -659,7 +674,10 @@ fn apply_inner(
             name.strip_prefix(CREDENTIALS_DIR)
                 .is_some_and(|r| r.starts_with('/'))
         }) {
-            tx.write(&folder_target(directory, name), bytes)?;
+            let target = folder_target(directory, name);
+            if !profile_document(&target, &files) {
+                tx.write(&target, bytes)?;
+            }
         }
         // Restore a legacy root `wake-relay.json` entry into `credentials/wake-relay.json`
         // and clear any stale root file so non-administrators cannot read relay secrets.
@@ -714,7 +732,7 @@ fn apply_inner(
             }
         }
     }
-    Ok(())
+    Ok(files)
 }
 
 fn apply_staged_zip(path: &Path, directory: &Path, fresh: impl FnMut() -> String) -> Result<()> {
@@ -731,7 +749,7 @@ fn apply_staged_zip(path: &Path, directory: &Path, fresh: impl FnMut() -> String
         directory,
         fresh,
     )
-    .and_then(|()| {
+    .and_then(|files| {
         for entry in inspected.manifest.files.iter().filter(|e| {
             e.path
                 .strip_prefix(COVERS)
@@ -740,9 +758,13 @@ fn apply_staged_zip(path: &Path, directory: &Path, fresh: impl FnMut() -> String
                     .strip_prefix(GAME_SETTINGS)
                     .is_some_and(|r| r.starts_with('/'))
         }) {
+            let target = folder_target(directory, &entry.path);
+            if profile_document(&target, &files) {
+                continue;
+            }
             let mut zip_entry = zip.by_name(&entry.path)?;
             tx.write_streamed(
-                &folder_target(directory, &entry.path),
+                &target,
                 &mut zip_entry,
                 entry.size,
                 &entry.sha256,

@@ -263,6 +263,26 @@ fn apply_launch_gamepad(launch: &Launch, config: &mut Config) {
     }
 }
 
+/// A game started in the console has no client or prepared controllers.
+/// An explicit On in the host or app settings still covers a later connection.
+pub(crate) fn console_sdl_gamepad(
+    config: &Config,
+    app: &butterpollo_session::state::App,
+) -> Result<bool> {
+    let mut config = std::borrow::Cow::Borrowed(config);
+    if let Some(overrides) = app
+        .extra
+        .get("config-overrides")
+        .and_then(serde_json::Value::as_object)
+        .filter(|values| {
+            values.contains_key("controller") || values.contains_key("sdl_gamepad_compatibility")
+        })
+    {
+        apply_overrides(config.to_mut(), overrides)?;
+    }
+    Ok(butterpollo_input_policy::input_policy::sdl_gamepad_compatibility(&config, 0))
+}
+
 /// The stream's settings: host, then device, then app, then the app's block for the device.
 pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     let mut config = h.config.read().unwrap().clone();
@@ -272,6 +292,7 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
         for (source, target) in [
             ("gamepad", "gamepad"),
             ("back-button-timeout", "back_button_timeout"),
+            ("guide-button-chord", "guide_button_chord"),
             ("guide-button-hotkey", "guide_button_hotkey"),
             ("dd-configuration-option", "dd_configuration_option"),
             ("prefer-10bit-sdr", "prefer_sdr_10bit"),
@@ -866,26 +887,30 @@ mod tests {
 
         client.extra.insert(
             "config_overrides".into(),
-            serde_json::json!({"back_button_timeout": 400}),
+            serde_json::json!({"back_button_timeout": 400, "guide_button_chord": "lb+rb+start+select"}),
         );
         let eff = effective_config(&f.host, &f.launch(client.clone(), Role::Stream)).unwrap();
+        let policy = butterpollo_input_policy::input_policy::Policy::resolve(&eff).unwrap();
         assert_eq!(
-            butterpollo_input_policy::input_policy::Policy::resolve(&eff)
-                .unwrap()
-                .back_button_timeout,
+            policy.back_button_timeout,
             Some(std::time::Duration::from_millis(400))
+        );
+        assert_eq!(
+            policy.guide_button_chord,
+            butterpollo_input_policy::input_policy::GuideButtonChord::parse("lb+rb+start+select")
+                .unwrap()
         );
 
         f.host.apps.write().unwrap()[0].extra.insert(
             "config-overrides".into(),
-            serde_json::json!({"back_button_timeout": -1}),
+            serde_json::json!({"back_button_timeout": -1, "guide_button_chord": "l3+r3"}),
         );
         let eff = effective_config(&f.host, &f.launch(client, Role::Stream)).unwrap();
+        let policy = butterpollo_input_policy::input_policy::Policy::resolve(&eff).unwrap();
+        assert_eq!(policy.back_button_timeout, None);
         assert_eq!(
-            butterpollo_input_policy::input_policy::Policy::resolve(&eff)
-                .unwrap()
-                .back_button_timeout,
-            None
+            policy.guide_button_chord,
+            butterpollo_input_policy::input_policy::GuideButtonChord::parse("l3+r3").unwrap()
         );
     }
 

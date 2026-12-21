@@ -6,9 +6,10 @@
   import Button from '../Button.svelte';
   import LoadState from '../LoadState.svelte';
   import Panel from '../Panel.svelte';
+  import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import { api, type CoopStatus } from '../../lib/api';
-  import { AWAY_FROM_PC, COOP_LIMITS, OPEN_ON_PC, playTogether, pollsView } from '../../lib/coop-view';
+  import { AWAY_FROM_PC, COOP_LIMITS, OPEN_ON_PC, helperForBackground, playTogether, pollsView } from '../../lib/coop-view';
   import { failed } from '../../lib/feedback.svelte';
   import { poll } from '../../lib/format';
   import { statusLoader } from '../maintenance/status-loader';
@@ -102,6 +103,7 @@
         <p class="muted">{view.text}</p>
       {:else if view.kind === 'setup' && status}
         <p class="lead">{view.text}</p>
+        {#if !helperForBackground(status)}<p class="muted note"><BackgroundGameHint /></p>{/if}
         <NucleusFolder {status} onchosen={load} />
       {:else if view.kind === 'failed' && status}
         <Banner tone="danger" title={view.title} live>{view.error}</Banner>
@@ -111,7 +113,7 @@
       {:else if view.kind === 'taken'}
         <Banner tone="warn" title="Co-op isn’t in the library">{view.reason}</Banner>
       {:else if view.kind === 'anti_cheat'}
-        <Banner tone="warn" title="No co-op or background streams for this game">{view.reason}</Banner>
+        <Banner tone="warn" title={helperForBackground(status) ? 'No co-op or background streams for this game' : 'Co-op unavailable for this game'}>{view.reason}</Banner>
       {:else if view.kind === 'checking'}
         <p class="muted" role="status">Checking the co-op handlers…</p>
       {:else if view.kind === 'handler'}
@@ -131,7 +133,7 @@
         </details>
       {:else if view.kind === 'ready'}
         {#if view.refusal}
-          <Banner tone="warn" title="No co-op or background streams on this account">{view.refusal}</Banner>
+          <Banner tone="warn" title={helperForBackground(status) ? 'No co-op or background streams on this account' : 'Co-op unavailable on this account'}>{view.refusal}</Banner>
         {:else}
           <p class="lead"><strong>{view.players}</strong> {view.start}</p>
         {/if}

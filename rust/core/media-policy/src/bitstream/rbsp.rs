@@ -321,24 +321,36 @@ pub fn units(bytes: &[u8]) -> Vec<(usize, usize)> {
 pub fn units_into(bytes: &[u8], starts: &mut Vec<usize>, out: &mut Vec<(usize, usize)>) {
     starts.clear();
     out.clear();
+    let len = bytes.len();
     let mut index = 0;
-    while index + 2 < bytes.len() {
-        // No start code begins at a byte that is not zero: skip eight
-        // bytes at a time while none is.
-        if let Some(word) = bytes.get(index..index + 8) {
-            let word = u64::from_le_bytes(word.try_into().unwrap());
-            if word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 == 0 {
-                index += 8;
-                continue;
-            }
-        }
-        if bytes[index + 2] > 1 {
-            index += 3;
-        } else if bytes[index + 2] == 1 && bytes[index] == 0 && bytes[index + 1] == 0 {
-            starts.push(index + 3);
-            index += 3;
+    while index + 2 < len {
+        // Jump straight to the next zero byte using SIMD `memchr` (no start code can
+        // begin at a non-zero byte).
+        let Some(rel) = memchr::memchr(0, &bytes[index..len - 2]) else {
+            break;
+        };
+        index += rel;
+        let b1 = bytes[index + 1];
+        if b1 != 0 {
+            index += 2;
         } else {
-            index += 1;
+            let b2 = bytes[index + 2];
+            if b2 == 1 {
+                starts.push(index + 3);
+                index += 3;
+            } else if b2 == 0 {
+                // Fast-skip runs of 3+ consecutive zeros (`00 00 00 ... 01` or padding).
+                let mut j = index + 3;
+                while j < len && bytes[j] == 0 {
+                    j += 1;
+                }
+                if j < len && bytes[j] == 1 {
+                    starts.push(j + 1);
+                }
+                index = j + 1;
+            } else {
+                index += 3;
+            }
         }
     }
     out.reserve(starts.len());

@@ -7,6 +7,7 @@ globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
 const server = await createTestServer();
 const { heroGame, lastPlayed, readyCopy, pairedCopy } = await server.ssrLoadModule('/src/components/overview/now-playing.ts');
+const { gameAccess, gameStep } = await server.ssrLoadModule('/src/components/overview/game-readiness.ts');
 const { knownDevices, newlyPaired } = await server.ssrLoadModule('/src/components/devices/paired.ts');
 const { applyFix, fixes } = await server.ssrLoadModule('/src/lib/host-fixes.svelte.ts');
 const { problems } = await server.ssrLoadModule('/src/lib/host-readiness.ts');
@@ -35,24 +36,43 @@ test('the hero shows the game that runs, else the one the stores last saw played
   assert.equal(heroGame([], { appRunning: false }), null);
 });
 
+test('game guidance checks enabled launch rights independently of pairing and Work access', () => {
+  const tv = { enabled: true, perm: 0x03000000, grant: { view: true, control: true } };
+  const handheld = { enabled: true, perm: 0x071f1f00 };
+  const browser = { ...handheld, webrtc: { clientId: 'player' } };
+  assert.equal(gameAccess([]), 'missing');
+  assert.equal(gameAccess([{ ...handheld, enabled: false }]), 'disabled');
+  assert.equal(gameAccess([tv, { ...handheld, enabled: false }]), 'restricted');
+  assert.equal(gameAccess([tv, browser]), 'browser');
+  assert.equal(gameAccess([browser, handheld]), 'ready');
+  assert.equal(gameStep(null, null), null);
+  assert.equal(gameStep('ready', apps), null);
+  assert.equal(gameStep('ready', []).href, '/library');
+  assert.equal(gameStep('ready', [{ 'not-installed': true }]).heading, 'No installed games');
+  assert.equal(gameStep('restricted', apps).href, '/devices?view=paired');
+  assert.equal(gameStep('unknown', apps).href, '/devices?view=paired');
+  assert.equal(gameStep('browser', apps).href, '/devices?pair=qr');
+  assert.equal(gameStep('missing', apps).href, '/devices?pair=qr');
+});
+
 test('a paired Home says where a game starts: the device, and this PC by name', () => {
   const plain = (text) => text.replace(/\u00a0/g, ' ');
   assert.equal(plain(readyCopy('Gaming PC')), 'Open Nightjar or Moonlight on your device and choose Gaming PC to play.');
   // The PC's name stays whole at a line break.
   assert.match(readyCopy('Gaming PC'), /Gaming\u00a0PC/);
   assert.equal(plain(readyCopy('  ')), 'Open Nightjar or Moonlight on your device and choose this PC to play.');
-  assert.equal(plain(pairedCopy('Pixel 9', 'Gaming PC')), 'Pixel 9 is paired. Open Nightjar or Moonlight on it and choose Gaming PC to play.');
+  assert.equal(plain(pairedCopy('Pixel 9', 'Gaming PC')), 'Open Nightjar or Moonlight on Pixel 9 and choose Gaming PC to play.');
   const overview = source('pages/Overview.svelte');
   // The idle hero and the just-paired one both name the way in, from one helper.
   assert.match(overview, /if \(paired\) return readyCopy\(metadata\?\.host_name\);/);
   assert.match(overview, /welcomed \? pairedCopy\(welcomed\.name, metadata\?\.host_name\)/);
 });
 
-test('while a device streams, Home’s top is the live command stage, fed by the poll Home already runs', () => {
+test('while a device streams, Home puts its health below PC and connection status using the existing poll', () => {
   const overview = source('pages/Overview.svelte');
   assert.match(overview, /poll\(refreshSessions, 2000\)/);
   assert.match(overview, /const staged = \$derived\(lead === 'live' && streams\.length > 0\);/);
-  assert.match(overview, /\{:else if staged\}\s*<LiveCommandStage label="PC status" \{streams\} \{game\} \{status\} stale=\{Boolean\(sessionsError\)\}/);
+  assert.match(overview, /aria-label="PC status".*Active sessions.*Connected devices.*\{#if staged\}\s*<LiveCommandStage label="Live stream" \{streams\} \{game\} \{status\} stale=\{Boolean\(sessionsError\)\}/);
   // The stage holds every stream's row and Quit game, so Home shows neither a second time.
   assert.match(overview, /\{#if streams\.length && !staged\}/);
   assert.match(overview, /\{#if status\?\.appRunning && !staged\}<RunningApp/);
@@ -68,25 +88,25 @@ test('a device that pairs while the panel is open is the new one, never one alre
   assert.equal(newlyPaired(known, []), null);
   const panel = source('components/devices/PairPanel.svelte');
   // Home has no device poll of its own: the panel polls as often as Devices does, which hands it its list.
-  assert.match(panel, /if \(clients !== undefined\) return; return poll\( async \(\) => \{ own = \(await api\.clients\.list\(\)\)\.clients; clientsError = ''; \}, 5000, \(error\) => \{ clientsError = error instanceof Error \? error\.message : String\(error\); \}, \);/);
-  assert.match(source('pages/Devices.svelte'), /<PairPanel \{clients\} \/>/);
+  assert.match(panel, /if \(clients !== undefined\) return; return poll\(loadClients, 5000\)/);
+  assert.match(source('pages/Devices.svelte'), /<PairPanel \{clients\} onrefresh=\{load\} \/>/);
   assert.match(source('pages/Devices.svelte'), /poll\(\(\) => Promise\.all\(\[load\(\), loadUsb\(\)\]\), 5000\)/);
-  // The QR tile becomes the device's card, and the way back to the code.
-  assert.match(panel, /<h3 id="pair-welcome">\{welcome\.name\} is ready<\/h3>/);
-  assert.match(panel, /<Button onclick=\{\(\) => \(welcome = null\)\}>Pair another device<\/Button>/);
+  // The device gets a confirmation card only after the list changes.
+  assert.match(panel, /const added = newlyPaired\(known, current\);/);
+  assert.match(panel, /<Button onclick=\{pairAnother\}>Pair another device<\/Button>/);
 });
 
 test('pairing leads an unpaired Home, the access choice waits for a second device, and pairing off keeps the code in place', () => {
   const panel = source('components/devices/PairPanel.svelte');
   assert.match(panel, /choosing = \$derived\(\(session\.metadata\?\.paired_devices \?\? 0\) > 0 && !pairingOff\)/);
-  assert.match(panel, /\{#if choosing && !welcome\}/);
+  assert.match(panel, /\{#if choosing && \(!welcome \|\| asking\)\}/);
   assert.doesNotMatch(panel, /class="step"|Type the PIN it shows here|Open the app on your device/);
   assert.match(panel, /<QrPairing \{access\} lock=\{pairingOff \|\| qrOff \? unlock : undefined\}/);
   const qr = source('components/devices/QrPairing.svelte');
   // Locked, no code is asked for: a code made while pairing is off would expire unused.
   assert.match(qr, /if \(!inView \|\| !pageShown \|\| lock\) return;/);
   const overview = source('pages/Overview.svelte');
-  assert.match(overview, /firstRun = \$derived\(Boolean\(metadata\) && !unavailable && !live && !top\?\.blocking && \(!paired \|\| welcomed !== null\)\)/);
+  assert.match(overview, /firstRun = \$derived\(Boolean\(metadata\) && !unavailable && !live && !top\?\.blocking && \(!paired \|\| welcomed !== undefined\)\)/);
   assert.match(overview, /<PairPanel bare onpaired=\{\(client\) => \(welcomed = client\)\} \/>/);
   // Launchers sync by themselves: Home has no Add games, and leads immediately with the hero stage.
   assert.match(overview, /<h1 class="visually-hidden">Home<\/h1>/);
@@ -155,9 +175,12 @@ test('the wake fix applies the listed changes, waits for the host’s result and
   ]);
   let after = null;
   const toastCount = toasts.length;
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (cb, ms, ...args) => realSetTimeout(cb, ms === 2000 ? 0 : ms, ...args);
   try {
     await applyFix(check, (power) => (after = power));
   } finally {
+    globalThis.setTimeout = realSetTimeout;
     restore();
   }
   // Fast Startup stays a choice of its own, in Wake settings.
@@ -165,11 +188,10 @@ test('the wake fix applies the listed changes, waits for the host’s result and
   assert.equal(after.wake.targets[0].state, 'ready');
   // A wake fix that lands is silent now; only a still-running or failed one is told.
   assert.equal(toasts.length, toastCount);
-  // Nothing runs a fix but a click.
+  // The hero and diagnostics use the same confirmation, exercised in Console.browser.cjs.
   for (const name of ['pages/Overview.svelte', 'components/overview/HostReadiness.svelte']) {
-    for (const call of source(name).matchAll(/applyFix\(/g)) {
-      assert.match(source(name).slice(call.index - 40, call.index), /onclick=\{\(\) => (heroProblem && )?$/, name);
-    }
+    assert.match(source(name), /<ReviewFix /);
+    assert.doesNotMatch(source(name), /applyFix\(/);
   }
 });
 

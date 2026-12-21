@@ -33,16 +33,14 @@ fn dpi_query(monitor: &Monitor) -> Result<DpiGet> {
     }
     Ok(value)
 }
-pub fn dpi_scale(monitor: &Monitor) -> Result<u32> {
-    let value = dpi_query(monitor)?;
+fn dpi_percent(value: &DpiGet) -> Result<u32> {
     let index = i64::from(value.current) - i64::from(value.min);
     SCALES
         .get(usize::try_from(index)?)
         .copied()
         .context("Windows reports an unknown DPI scale")
 }
-pub fn set_dpi_scale(monitor: &Monitor, percent: u32) -> Result<()> {
-    let value = dpi_query(monitor)?;
+fn dpi_relative_for(value: &DpiGet, percent: u32) -> Result<i32> {
     let desired = SCALES
         .iter()
         .position(|p| *p == percent)
@@ -51,9 +49,9 @@ pub fn set_dpi_scale(monitor: &Monitor, percent: u32) -> Result<()> {
     if desired < i64::from(value.min) || desired > i64::from(value.max) {
         bail!("requested DPI scale is outside this display's range");
     }
-    if desired == i64::from(value.current) {
-        return Ok(());
-    }
+    Ok(desired as i32)
+}
+fn apply_dpi_relative(monitor: &Monitor, relative: i32) -> Result<()> {
     let set = DpiSet {
         header: header(
             DISPLAYCONFIG_DEVICE_INFO_TYPE(-4),
@@ -61,17 +59,28 @@ pub fn set_dpi_scale(monitor: &Monitor, percent: u32) -> Result<()> {
             monitor.adapter,
             monitor.source,
         ),
-        relative: desired as i32,
+        relative,
     };
     // SAFETY: DpiSet has the expected C layout and its header carries the matching type and size.
     unsafe { check(DisplayConfigSetDeviceInfo(&set.header)) }?;
     super::end_trace::committed("scale", false);
     Ok(())
 }
+pub fn dpi_scale(monitor: &Monitor) -> Result<u32> {
+    dpi_percent(&dpi_query(monitor)?)
+}
+pub fn set_dpi_scale(monitor: &Monitor, percent: u32) -> Result<()> {
+    let value = dpi_query(monitor)?;
+    let desired = dpi_relative_for(&value, percent)?;
+    if desired == value.current {
+        return Ok(());
+    }
+    apply_dpi_relative(monitor, desired)
+}
 /// The largest Windows scale, in percent, a display offers at its current mode:
 /// Windows caps the scale by resolution.
 pub fn largest_scale(output: &str) -> Result<u32> {
-    let monitors = monitors()?;
+    let monitors = basic_monitors()?;
     let monitor = monitors
         .iter()
         .find(|m| m.display_name == output)
@@ -89,7 +98,7 @@ fn largest_percent(min: i32, max: i32) -> Result<u32> {
 }
 /// The Windows scale, in percent, a display shows now.
 pub fn output_scale(output: &str) -> Result<u32> {
-    let monitors = monitors()?;
+    let monitors = basic_monitors()?;
     let monitor = monitors
         .iter()
         .find(|m| m.display_name == output)
@@ -109,12 +118,14 @@ fn virtual_scale_target(configured: i64, width: u32, height: u32) -> Result<Opti
 }
 
 /// Journal and apply `percent` on a virtual display, as a physical stream
-/// leases its scale: the requested value before the set, the landed one
-/// after, keyed by the virtual device id, so crash recovery can put the
-/// original back. Already at the scale: nothing to journal or restore.
+/// leases its scale: validate range first, mark the entry virtual before
+/// applying so crashes never strand a 7-day physical entry, and record the
+/// landed scale after the set. Already at the scale: nothing to journal.
 fn journaled_virtual_scale(monitor: &Monitor, percent: u32) -> Result<()> {
-    let current = dpi_scale(monitor)?;
-    if current == percent {
+    let value = dpi_query(monitor)?;
+    let current = dpi_percent(&value)?;
+    let desired = dpi_relative_for(&value, percent)?;
+    if current == percent || desired == value.current {
         return Ok(());
     }
     crate::display_recovery::scale_requested(
@@ -123,10 +134,19 @@ fn journaled_virtual_scale(monitor: &Monitor, percent: u32) -> Result<()> {
         current,
         percent,
     )?;
-    set_dpi_scale(monitor, percent)?;
+    crate::display_recovery::mark_virtual(&monitor.device_id)?;
+    if let Err(error) = apply_dpi_relative(monitor, desired) {
+        let landed = dpi_scale(monitor).unwrap_or(current);
+        let _ = crate::display_recovery::scale(
+            &monitor.device_id,
+            &monitor.display_name,
+            current,
+            landed,
+        );
+        return Err(error);
+    }
     let landed = dpi_scale(monitor).unwrap_or(percent);
     crate::display_recovery::scale(&monitor.device_id, &monitor.display_name, current, landed)?;
-    crate::display_recovery::mark_virtual(&monitor.device_id)?;
     Ok(())
 }
 
@@ -134,7 +154,7 @@ pub fn virtual_scale(output: &str, configured: i64, width: u32, height: u32) -> 
     let Some(percent) = virtual_scale_target(configured, width, height)? else {
         return Ok(());
     };
-    let monitors = monitors()?;
+    let monitors = basic_monitors()?;
     let monitor = monitors
         .iter()
         .find(|m| m.display_name == output)
@@ -203,14 +223,16 @@ pub(super) fn apply_mode_with(name: &str, mode: &DEVMODEW, flags: CDS_TYPE) -> R
         Ok(())
     }
 }
-/// Map a Windows CCD `DISPLAYCONFIG_ROTATION` (`1..=4`, clockwise) to a GDI
-/// `DEVMODE_DISPLAY_ORIENTATION` (`DMDO_*`, counter-clockwise).
+/// Map a Windows CCD `DISPLAYCONFIG_ROTATION` (`1..=4`) to the matching GDI
+/// `DEVMODE_DISPLAY_ORIENTATION` (`DMDO_*`). Rotating the physical monitor
+/// counter-clockwise (`DMDO_90`) corresponds to rotating the presented image
+/// clockwise (`DISPLAYCONFIG_ROTATION_ROTATE90`), so the two enums map 1:1.
 pub(super) fn ccd_to_devmode_orientation(rotation: u32) -> Option<DEVMODE_DISPLAY_ORIENTATION> {
     match rotation {
         1 => Some(DMDO_DEFAULT),
-        2 => Some(DMDO_270),
+        2 => Some(DMDO_90),
         3 => Some(DMDO_180),
-        4 => Some(DMDO_90),
+        4 => Some(DMDO_270),
         _ => None,
     }
 }
@@ -258,7 +280,7 @@ pub(super) fn format_timing((width, height, rate): Timing) -> String {
 pub(super) fn current_timing(output: &str) -> Result<Timing> {
     let topology = Topology::query()?;
     let monitor = topology
-        .monitors()
+        .basic_monitors()
         .into_iter()
         .find(|m| m.matches(output))
         .context("display unavailable")?;
@@ -681,11 +703,11 @@ mod tests {
         assert_eq!(virtual_scale_target(150, 1920, 1080).unwrap(), Some(150));
     }
     #[test]
-    fn ccd_rotation_maps_to_inverse_gdi_devmode_orientation() {
+    fn ccd_rotation_maps_to_matching_gdi_devmode_orientation() {
         assert_eq!(ccd_to_devmode_orientation(1), Some(DMDO_DEFAULT));
-        assert_eq!(ccd_to_devmode_orientation(2), Some(DMDO_270));
+        assert_eq!(ccd_to_devmode_orientation(2), Some(DMDO_90));
         assert_eq!(ccd_to_devmode_orientation(3), Some(DMDO_180));
-        assert_eq!(ccd_to_devmode_orientation(4), Some(DMDO_90));
+        assert_eq!(ccd_to_devmode_orientation(4), Some(DMDO_270));
         assert_eq!(ccd_to_devmode_orientation(0), None);
         assert_eq!(ccd_to_devmode_orientation(5), None);
     }

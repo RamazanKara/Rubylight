@@ -29,7 +29,7 @@
     if (running) return 'Turning on. The network drops for a few seconds.';
     if (!power) return loadError ? `Could not check: ${loadError}` : 'Checking the network adapters…';
     if (power.fix.error) return "The adapters' wake settings could not be read.";
-    if (offer) return 'Lets your devices start this PC from sleep. Turning it on changes the wake settings of the network adapter; the network may drop for a few seconds.';
+    if (offer) return 'Let a device wake this PC from sleep. Turning this on changes the network adapter immediately and may briefly disconnect you.';
     return ready?.text ?? '';
   });
 
@@ -93,7 +93,7 @@
     </div>
     <div class="control">
       {#if offer || running}
-        <Button variant="primary" busy={running} onclick={turnOn}>Turn on<span class="visually-hidden"> wake from a device</span></Button>
+        <Button busy={running} onclick={turnOn}>Turn on<span class="visually-hidden"> wake from a device</span></Button>
       {:else if !power && loadError}
         <Button icon="refresh" onclick={() => load(true)}>Retry<span class="visually-hidden"> the wake status</span></Button>
       {:else if ready}
@@ -134,6 +134,9 @@
     color: var(--muted);
   }
   .description a {
+    display: inline-flex;
+    min-height: var(--control-height);
+    align-items: center;
     margin-left: var(--space-1);
     color: var(--ink-2);
     white-space: nowrap;

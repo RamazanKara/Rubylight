@@ -508,17 +508,19 @@ mod drop_tests {
             butterpollo_session::session::Role::Stream,
         );
         let config = fixture.host.config.read().unwrap().clone();
-        // Repeat multiple iterations to catch the lost-wakeup race where `drop`
-        // would otherwise notify outside `pending` / `ready` and wait 250-500 ms.
+        // Use a 2 s idle wait so a real lost condvar wakeup stalls >= 2 s while
+        // Windows CI VM scheduling / MMCSS teardown jitter stays well under 1 s.
+        const TEST_IDLE_WAIT: Duration = Duration::from_secs(2);
         for _ in 0..8 {
             let socket = Arc::new(ReplySocket::bind("127.0.0.1:0")?);
-            let sender = Sender::new(
+            let sender = Sender::new_with_idle_wait(
                 socket,
                 session.clone(),
                 config.clone(),
                 fixture.host.clone(),
                 Instant::now(),
                 None,
+                TEST_IDLE_WAIT,
             )?;
             // Let workers enter their wait_timeout loops, then drop immediately.
             thread::sleep(Duration::from_millis(5));
@@ -526,7 +528,7 @@ mod drop_tests {
             drop(sender);
             let elapsed = started.elapsed();
             assert!(
-                elapsed < Duration::from_millis(150),
+                elapsed < Duration::from_secs(1),
                 "idle Sender::drop stalled for {elapsed:?} (lost condvar wakeup)"
             );
         }

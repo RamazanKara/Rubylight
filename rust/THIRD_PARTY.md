@@ -49,7 +49,7 @@ HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B: `method_b` and `limit
 
 AMD Direct Capture (`capture = amd`, `rust/windows/graphics/src/capture/amd_direct.rs`) follows Foundation Sunshine's `src/platform/windows/display_amd.cpp` with the AFMF capture fixes of commits 02d41dc (#151) and 804ad30 (#175). GPL-3.0, Copyright (c) Foundation Sunshine authors. The vendored AMF header `DisplayCapture.h` is AMD's (MIT), from the same AMF release as the others in `rust/windows/abi/include/AMF`.
 
-NVENC high refresh mode (`rust/core/media-policy/src/nvenc.rs`) adapts the HEVC and AV1 single-pass rule in [Foundation Sunshine’s `resolve_two_pass`](https://github.com/AlkaidLab/foundation-sunshine/blob/9a4542b42084c325a37f0565f40cf4bdc80f88e0/src/nvenc/frame_budget.cpp#L61-L69) (Foundation Sunshine authors, GPL-3.0). Rubylight gates the rule with `nvenc_high_refresh` and compares the negotiated rate in millihertz.
+NVENC variable bitrate and its bounds, fixed split counts and the frame budget guard in Rubylight follow the [Foundation Sunshine authors’ NVENC code](https://github.com/AlkaidLab/foundation-sunshine/tree/9a4542b42084c325a37f0565f40cf4bdc80f88e0/src/nvenc) (GPL-3.0). NVENC high refresh mode (`rust/core/media-policy/src/nvenc.rs`) adapts the HEVC and AV1 single-pass rule in [Foundation Sunshine’s `resolve_two_pass`](https://github.com/AlkaidLab/foundation-sunshine/blob/9a4542b42084c325a37f0565f40cf4bdc80f88e0/src/nvenc/frame_budget.cpp#L61-L69) (Foundation Sunshine authors, GPL-3.0). Rubylight gates the rule with `nvenc_high_refresh` and compares the negotiated rate in millihertz.
 
 The NVIDIA encoder's native YUV 4:4:4 path is ported from [LizardByte/Sunshine](https://github.com/LizardByte/Sunshine) commit `ec2676b60bb8220a1807fc761bc2157e5e6dba63` (GPL-3.0, LizardByte and the Sunshine contributors): the input formats, 8-bit AYUV through an `R8G8B8A8_UINT` view and 10-bit as three `R16_UINT` planes stacked in one texture and copied through CUDA (`src/nvenc/nvenc_utils.cpp`, `nvenc_d3d11_native.cpp`, `nvenc_d3d11_on_cuda.cpp`, `src/platform/windows/display_vram.cpp`; here `rust/core/media-policy/src/nvenc.rs` and `rust/windows/graphics/src/gpu_color.rs`), the conversion shaders' output layout (`include/convert_yuv444_ps_base.hlsl`, `convert_yuv444_planar_vs.hlsl`; here the `yuv444_*` entries of `rust/windows/abi/src/shaders/color.hlsl`) and the YUV 4:4:4 capability check (`validate_encoder_capabilities` in `src/nvenc/nvenc_base.cpp`; here `rust/windows/graphics/src/nvenc/config.rs`). It remains GPL-3.0 here.
 
@@ -126,6 +126,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Intel Video Processing Library
+
+The Quick Sync bindings use [Intel's VPL headers](https://github.com/intel/libvpl) in `rust/windows/abi/include/vpl`, Copyright (c) 2020 Intel Corporation. See the [MIT license](../third-party/licenses/libvpl-LICENSE.txt). The Intel graphics runtime is supplied separately.
+
+## Annex
+
+The Windows child desktop in `rust/windows/io/src/workstation/desktop.rs`, shared with `rust/probes/src/workstation/connect.rs`, adapts Rubylight's earlier ActiveX viewer from [Annex](https://github.com/mattxslv/annex), Copyright (c) 2026 mattxslv, with [ocr1n's launcher rework](https://github.com/mattxslv/annex/pull/2). See the [MIT license](../third-party/licenses/annex-LICENSE.txt).
+
 ## mac-precision-touchpad
 
 The virtual precision touchpad (`PrecisionTouchpad` in `rust/core/input-policy/src/virtual_hid/touchpad.rs` and `PTP_CERTIFICATION_BLOB` in `rust/core/input-policy/src/virtual_hid/descriptors.rs`) follows the report layout and the certification feature report of imbushuo's [mac-precision-touchpad](https://github.com/imbushuo/mac-precision-touchpad) SPI driver (`AmtPtpDeviceSpiKm/Hid.h`), whose SPI part is under the MIT License (the project's USB drivers are GPL-2.0 and nothing is taken from them). The full text is in `third-party/licenses/mac-precision-touchpad-LICENSE.txt`.
@@ -185,11 +193,7 @@ Nightjar's decoder low-latency setup and vendor key tables (`client/app/src/main
 
 The base work and rest intervals for Balanced, Strong and Sustained and the battery temperature limits in `client/app/src/main/java/com/limelight/binding/video/DecoderCpuWarmup.java` follow [derflacco's CpuWarmUp.java](https://github.com/derflacco/moonlight-android/blob/bfdadbb88009c0369bc3bc66bd22ecbc63c9bbd0/app/src/main/java/com/limelight/perf/CpuWarmUp.java) (GPL-3.0). Nightjar keeps its own worker limits and foreground, thermal and Battery Saver checks.
 
-## Neural Rendering: ANR frame generation and the earlier AMDNR
-
-Neural Rendering's per-app frame generation switch (`rust/core/session/src/neural.rs`, `rust/host/stream/src/neural.rs`) installs [ANR](https://github.com/apex-compute/ANR) frame generation by apex-compute, release FG-V.B16, whose authors publish no license. Rubylight does not host, bundle, mirror or modify any of its files: at the user's request the host downloads the release's two archives from GitHub, checks them against the pinned SHA-256, GitHub's digests and the release's `SHA256SUMS.txt`, and copies the files unmodified into the game's folder. The full package carries OptiScaler (GPL-3.0) with its license texts, which are copied with it.
-
-Rubylight 3.0's Neural Rendering installed [AMDNR](https://github.com/3zwr1/AMD-NR---OptiScaler) by 3zwr1 (GPL-3.0, an OptiScaler fork) and its lmxxf runtime by Kien (MIT) the same way. ANR frame generation replaced it on 2026-11-14; only the removal of existing installs remains.
+The opt-in Fast V-Sync cooperative pacing loop (`client/app/src/main/java/com/limelight/binding/video/NanoPacer.java`), opt-in Immediate frame release (`releaseOutputBuffer(index, 0L)`), and opt-in MediaTek Boost keys (`media.low-latency.enable`, `vendor.low-latency.enable`, `ultra-low-latency`, `KEY_PRIORITY = 0`, and try 1 `vdec-lowlatency` in `MediaCodecLowLatencyOptions.java`) are adapted from `derflacco/moonlight-android` branch `Artemide_Experimental_Async` (`NanoPacer.java` commit `6796bc6c`, `MediaCodecHelper.java`/`MediaCodecDecoderRenderer.java` commit `bfdadbb8`, GPL-3.0).
 
 ## PyroWave patches from Punktfunk
 

@@ -76,7 +76,7 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
     ],
   },
   { id: 'sound', title: 'Sound', keys: ['play_audio_on_pc', 'audio_capture_mode', 'virtual_sink', 'stream_mic'] },
-  { id: 'input', title: 'Input', keys: ['mouse_mode', 'controller'] },
+  { id: 'input', title: 'Input', keys: ['mouse_mode', 'controller', 'sdl_gamepad_compatibility'] },
 ];
 
 export const CASCADE_KEYS: readonly string[] = CASCADE_GROUPS.flatMap((group) => group.keys);

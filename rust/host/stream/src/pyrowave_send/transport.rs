@@ -1,7 +1,10 @@
 //! Paced UDP packet transmission loop and route/MTU monitoring for PyroWave video frames.
 
 use super::*;
-use butterpollo_media_policy::network_pacing::{self, ClientPath, Pacer};
+use butterpollo_media_policy::{
+    network_pacing::{self, ClientPath, Pacer},
+    wifi_keepawake::GapKeepAwake,
+};
 use butterpollo_win_graphics::timing::Timer;
 use butterpollo_win_io::net::{Batch, BatchDropDelta, Link};
 
@@ -25,6 +28,7 @@ pub(super) fn run(
     let mut send_buffer = SendBuffer::default();
     // The route lookup runs on its own thread, not between frames here.
     let link_watch = crate::video_send::link_watch::LinkWatch::default();
+    let mut keepawake = GapKeepAwake::default();
     while !shared.stop.load(Ordering::Acquire)
         && !current.stopping()
         && !host.stop.load(Ordering::Acquire)
@@ -32,15 +36,34 @@ pub(super) fn run(
         let frame = {
             let mut ready = shared.ready.lock().unwrap();
             if ready.frame.is_none()
+                && !std::mem::take(&mut ready.wake_idle)
                 && !shared.stop.load(Ordering::Acquire)
                 && !current.stopping()
                 && !host.stop.load(Ordering::Acquire)
             {
-                ready = shared
-                    .ready_changed
-                    .wait_timeout(ready, IDLE_WAIT)
-                    .unwrap()
-                    .0;
+                let target = keepawake
+                    .last_peer()
+                    .and_then(|fb| current.active_video_peer(fb));
+                if let Some(due) = keepawake.next_due(current.wifi_keepawake_ms(), target) {
+                    if Instant::now() < due {
+                        let _ = shared.ready_signal.reset();
+                        drop(ready);
+                        let _ = timer.until_or_signals(
+                            due.min(Instant::now() + shared.idle_wait),
+                            &shared.ready_signal,
+                            Some(&shared.stop_signal),
+                        );
+                        ready = shared.ready.lock().unwrap();
+                        ready.wake_idle = false;
+                    }
+                } else {
+                    ready = shared
+                        .ready_changed
+                        .wait_timeout(ready, shared.idle_wait)
+                        .unwrap()
+                        .0;
+                    ready.wake_idle = false;
+                }
             }
             if shared.stop.load(Ordering::Acquire)
                 || current.stopping()
@@ -52,7 +75,18 @@ pub(super) fn run(
             ready.sending |= frame.is_some();
             frame
         };
-        let Some(mut frame) = frame else { continue };
+        let Some(mut frame) = frame else {
+            let interval_ms = current.wifi_keepawake_ms();
+            if interval_ms > 0 {
+                let target = keepawake
+                    .last_peer()
+                    .and_then(|fb| current.active_video_peer(fb));
+                if let Some(peer) = keepawake.due(Instant::now(), interval_ms, target) {
+                    let _ = socket.send_to(&rubylight_protocol::wifi_keepawake::DATAGRAM, peer);
+                }
+            }
+            continue;
+        };
         let dequeued = Instant::now();
         // One frame's send may wait about a picture period for room in a full
         // socket (a busy CPU keeps it full for tens of milliseconds); then the
@@ -173,6 +207,9 @@ pub(super) fn run(
                     );
                 }
                 let finished = Instant::now();
+                if left > 0 {
+                    keepawake.note_send(finished, frame.peer);
+                }
                 send_time += finished.saturating_duration_since(send_at);
                 batches += 1;
                 first_sent.get_or_insert(finished);

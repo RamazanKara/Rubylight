@@ -53,3 +53,9 @@ test('every tokens.rs catalog route has an explicit friendly label in scopes.ts 
 test('SESSION_ONLY_SCOPES matches tokens.rs SESSION_ONLY exactly', () => {
   assert.deepEqual([...SESSION_ONLY_SCOPES], extractSessionOnly(TOKENS_RS));
 });
+
+test('declining a PIN request has no token scope', () => {
+  const deny = '/api/clients/pending/deny';
+  assert.ok(SESSION_ONLY_SCOPES.includes(deny));
+  assert.ok(!extractCatalogPaths(TOKENS_RS).includes(deny));
+});

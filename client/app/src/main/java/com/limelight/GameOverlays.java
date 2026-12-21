@@ -95,8 +95,8 @@ final class GameOverlays {
     };
 
     /**
-     * Keeps passive 1 Hz HUD views from casting Android 15+ small-view 30/60 Hz frame-rate votes
-     * while the video surface or ARR governs the display refresh rate.
+     * Keeps passive HUD, touch, cursor, and overlay views from casting Android 15+ small-view
+     * 30/60 Hz frame-rate votes while the video surface or ARR governs the display refresh rate.
      */
     void applyPassiveFrameRateCategory() {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) {
@@ -114,6 +114,16 @@ final class GameOverlays {
         }
         setNoFrameRatePreference(game.streamMenuHint);
         setNoFrameRatePreference(game.notificationOverlayView);
+        setNoFrameRatePreference(game.findViewById(R.id.backgroundTouchView));
+        setNoFrameRatePreference(game.findViewById(R.id.localCursor));
+        setNoFrameRatePreference(game.findViewById(R.id.overlaySnapGuides));
+        setNoFrameRatePreference(game.gameTouchControls);
+        if (game.modernController != null) {
+            game.modernController.applyPassiveFrameRateCategory();
+        }
+        setNoFrameRatePreference(game.micButton);
+        setNoFrameRatePreference(game.menuButton);
+        setNoFrameRatePreference(game.findViewById(R.id.inputOnlyStatus));
     }
 
     private static void setNoFrameRatePreference(View view) {
@@ -148,7 +158,8 @@ final class GameOverlays {
 
     // Once, on the first stream: how to open the stream menu with this device's own inputs.
     void showStreamMenuHint() {
-        if (!game.foreground || !game.connected || game.isFinishing() || game.streamMenu != null || game.streamMenuHint == null ||
+        if ((game.prefConfig != null && game.prefConfig.disableWarnings)
+                || !game.foreground || !game.connected || game.isFinishing() || game.streamMenu != null || game.streamMenuHint == null ||
                 game.isHidingOverlays || com.limelight.ui.StreamMenuHint.seen(game)) {
             return;
         }
@@ -320,7 +331,8 @@ final class GameOverlays {
         }
         config.layersText = com.limelight.preferences.StreamLayersText.applied(game, layers);
         if (config.layersText == null) return;
-        if (firstStart && layers.reason == com.limelight.preferences.StreamLayers.Reason.NETWORK) {
+        if (firstStart && layers.reason == com.limelight.preferences.StreamLayers.Reason.NETWORK
+                && !config.disableWarnings) {
             game.messages.countedNotice(config.layersText);
         } else {
             game.messages.note(config.layersText);

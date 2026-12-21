@@ -1173,7 +1173,14 @@ fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
     let t_rel = tick();
     cursor.note_mouse_input(&[Input::Relative { x: 5, y: 0 }], t_rel);
     assert_eq!(cursor.take_state(1), None, "no frame after the input yet");
-    assert!(!centre_at(Some(tick())));
+    assert!(
+        centre_at(Some(tick())),
+        "post-injection capture marking motion.fresh must wake control loop"
+    );
+    assert!(
+        !centre_at(Some(tick())),
+        "already-fresh motion must not wake repeatedly"
+    );
     assert_eq!(cursor.take_state(2), None, "another peer's pass");
     again(first.seq + 1);
     assert_eq!(cursor.take_state(1), None, "once per input");
@@ -1183,19 +1190,19 @@ fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
     // The client put its cursor elsewhere and a post-injection frame still shows the centre: held.
     let t_abs = tick();
     cursor.note_mouse_input(&[absolute(1500, 540)], t_abs);
-    assert!(!centre_at(Some(tick())));
+    assert!(centre_at(Some(tick())));
     again(first.seq + 2);
 
     // The client's own position at the centre: an echo, never sent again, and the fresh frame
     // ends the wait.
     let t_echo = tick();
     cursor.note_mouse_input(&[absolute(1500, 540), absolute(960, 540)], t_echo);
-    assert!(!centre_at(Some(tick())));
+    assert!(centre_at(Some(tick())));
     assert_eq!(cursor.take_state(1), None, "where the client put it");
     // So does a newer position the frame catches up with only later.
     let t_catchup = tick();
     cursor.note_mouse_input(&[absolute(1000, 540)], t_catchup);
-    assert!(!centre_at(Some(tick())));
+    assert!(centre_at(Some(tick())));
     assert_eq!(
         cursor.take_state(1),
         None,
@@ -1208,7 +1215,7 @@ fn the_pc_holding_its_cursor_against_the_clients_input_sends_the_state_again() {
         .collect();
     let t_moves = tick();
     cursor.note_mouse_input(&moves, t_moves);
-    assert!(!centre_at(Some(tick())));
+    assert!(centre_at(Some(tick())));
     again(first.seq + 3);
 
     // A hidden cursor: its unchanged state does not go again.
@@ -1283,7 +1290,7 @@ fn reused_and_pre_injection_frames_do_not_resend_stale_cursor_position() {
 
     // 3. A newer input arriving after a post-injection capture resets freshness until another
     //    post-injection capture arrives.
-    assert!(!note_centre(Some(injected_at + Duration::from_millis(1))));
+    assert!(note_centre(Some(injected_at + Duration::from_millis(1))));
     let injected_at_2 = injected_at + Duration::from_millis(2);
     cursor.note_mouse_input(&[absolute(1520, 540)], injected_at_2);
     assert!(!note_centre(None));
@@ -1293,8 +1300,8 @@ fn reused_and_pre_injection_frames_do_not_resend_stale_cursor_position() {
         "newer input must wait for a capture after its own injection"
     );
 
-    // 4. Once a genuinely post-injection capture still shows (960, 540), the host resends.
-    assert!(!note_centre(Some(injected_at_2)));
+    // 4. Once a genuinely post-injection capture still shows (960, 540), the host wakes and resends.
+    assert!(note_centre(Some(injected_at_2)));
     let (resent, reliable) = taken_state(&cursor, 1).expect("post-injection held cursor resends");
     assert!(!reliable);
     assert_eq!(

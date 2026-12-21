@@ -229,12 +229,23 @@ pub fn batch_payload_limit_for_period(
     maximum: usize,
     period: Duration,
 ) -> usize {
+    batch_payload_limit_for_period_with_overhead(bps, datagram, overhead(ipv6), maximum, period)
+}
+
+/// [`batch_payload_limit_for_period`] with an explicit per-packet wire overhead
+/// (a tunnelled peer's sealing included).
+pub fn batch_payload_limit_for_period_with_overhead(
+    bps: u64,
+    datagram: usize,
+    wire_overhead: usize,
+    maximum: usize,
+    period: Duration,
+) -> usize {
     let window = batch_window(period);
     if window == BATCH_WINDOW {
-        // The unchanged path: the same function, so not a byte differs.
-        return batch_payload_limit(bps, datagram, ipv6, maximum);
+        return batch_payload_limit_with_overhead(bps, datagram, wire_overhead, maximum);
     }
-    let wire_packet = datagram.saturating_add(overhead(ipv6)) as u64;
+    let wire_packet = datagram.saturating_add(wire_overhead) as u64;
     let window_ns = window.as_nanos().min(u128::from(u64::MAX)) as u64;
     let bytes = (u128::from(bps) * u128::from(window_ns) / 8_000_000_000) as u64;
     let packets = (bytes / wire_packet.max(1)).max(1);
@@ -254,8 +265,28 @@ pub fn startup_batch_payload_limit_for_period(
     maximum: usize,
     period: Duration,
 ) -> usize {
+    startup_batch_payload_limit_for_period_with_overhead(
+        frame,
+        bps,
+        datagram,
+        overhead(ipv6),
+        maximum,
+        period,
+    )
+}
+
+/// [`startup_batch_payload_limit_for_period`] with an explicit per-packet wire
+/// overhead (a tunnelled peer's sealing included).
+pub fn startup_batch_payload_limit_for_period_with_overhead(
+    frame: u32,
+    bps: u64,
+    datagram: usize,
+    wire_overhead: usize,
+    maximum: usize,
+    period: Duration,
+) -> usize {
     let cap = startup_batch_cap(frame, maximum);
-    batch_payload_limit_for_period(bps, datagram, ipv6, cap, period)
+    batch_payload_limit_for_period_with_overhead(bps, datagram, wire_overhead, cap, period)
 }
 
 /// Whether `payload` is a client control periodic ping (`type 4`, 8 bytes:
@@ -975,3 +1006,72 @@ impl Pacer {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod overhead_tests {
+    use super::*;
+
+    #[test]
+    fn startup_batch_payload_limit_with_overhead_accounts_for_tunnel_bytes() {
+        let datagram = 1_200;
+        let maximum = 64 * 1024;
+        let bps = 100_000_000;
+        let base_overhead = overhead(false);
+        let tunnel_overhead = base_overhead + 32;
+        for period in [
+            Duration::from_micros(16_667), // 60 Hz (1 ms window)
+            Duration::from_micros(2_000),  // 500 Hz (0.5 ms window)
+        ] {
+            assert_eq!(
+                startup_batch_payload_limit_for_period(10, bps, datagram, false, maximum, period),
+                startup_batch_payload_limit_for_period_with_overhead(
+                    10,
+                    bps,
+                    datagram,
+                    base_overhead,
+                    maximum,
+                    period,
+                )
+            );
+            let plain = startup_batch_payload_limit_for_period_with_overhead(
+                10,
+                bps,
+                datagram,
+                base_overhead,
+                maximum,
+                period,
+            );
+            let tunnelled = startup_batch_payload_limit_for_period_with_overhead(
+                10,
+                bps,
+                datagram,
+                tunnel_overhead,
+                maximum,
+                period,
+            );
+            assert!(
+                tunnelled <= plain,
+                "tunnel overhead must never enlarge batch limit: {tunnelled} > {plain}"
+            );
+            // Verify packet count matches window budget including tunnel overhead.
+            let window_ns = batch_window(period).as_nanos() as u64;
+            let bytes = (u128::from(bps) * u128::from(window_ns) / 8_000_000_000) as u64;
+            let expected_packets =
+                (bytes / datagram.saturating_add(tunnel_overhead) as u64).max(1) as usize;
+            assert_eq!(
+                tunnelled,
+                (expected_packets * datagram).min(maximum).max(datagram)
+            );
+        }
+        // First STARTUP_BATCH_FRAMES stay capped to STARTUP_BATCH_CAP_BYTES.
+        let startup = startup_batch_payload_limit_for_period_with_overhead(
+            1,
+            bps,
+            datagram,
+            tunnel_overhead,
+            maximum,
+            Duration::from_micros(16_667),
+        );
+        assert!(startup <= STARTUP_BATCH_CAP_BYTES);
+    }
+}

@@ -27,8 +27,9 @@ mod losses;
 mod state;
 mod worker;
 
-#[allow(unused_imports)]
-use losses::{Losses, count_refusal, forget_lost, lost_warning, open_driver, reopen_at};
+#[cfg(test)]
+use losses::lost_warning;
+use losses::{Losses, forget_lost, open_driver, reopen_at};
 use state::{AudioQueue, Polling, Queue, Stats, enqueue};
 use worker::run;
 #[cfg(test)]
@@ -139,6 +140,10 @@ pub(super) trait Pads {
     fn steam_pads(&self) -> u16 {
         0
     }
+    /// VHF Xbox slots at controller arrival, for launch preparation.
+    fn vhf_xbox_pads(&self) -> u16 {
+        0
+    }
     fn motion_supported(&self, id: u16) -> bool;
     /// Effective motion capabilities to request on `Arrival` for controller `id`.
     fn motion_capabilities(&self, _id: u16, arrival_capabilities: u16) -> u16 {
@@ -239,6 +244,9 @@ impl Pads for Gamepads {
     fn steam_pads(&self) -> u16 {
         Gamepads::steam_pads(self)
     }
+    fn vhf_xbox_pads(&self) -> u16 {
+        Gamepads::vhf_xbox_pads(self)
+    }
     fn motion_supported(&self, id: u16) -> bool {
         Gamepads::motion_supported(self, id)
     }
@@ -318,6 +326,8 @@ struct Shared {
     /// The client's Haptics setting, which Steam Controller rumble follows.
     haptics_on: AtomicBool,
     ready: AtomicU16,
+    /// Published before `ready` on each successful arrival, including reuse of a parked slot.
+    prepared_vhf_xbox: AtomicU16,
     audio_ready: AtomicU16,
     /// [`Pads::steam_pads`] as the thread last saw it, for the back grip hint.
     steam_pads: AtomicU16,
@@ -411,7 +421,7 @@ impl GamepadThread {
     }
     /// Test pads, polled as the VHF pads are by default.
     #[cfg(test)]
-    fn spawn_reported<P: Pads + 'static>(
+    pub(super) fn spawn_reported<P: Pads + 'static>(
         open: impl FnMut() -> Result<P> + Send + 'static,
         warnings: Arc<butterpollo_session::session::Warnings>,
     ) -> std::io::Result<Self> {
@@ -457,6 +467,7 @@ impl GamepadThread {
             parked: AtomicBool::new(false),
             haptics_on: AtomicBool::new(true),
             ready: AtomicU16::new(0),
+            prepared_vhf_xbox: AtomicU16::new(0),
             audio_ready: AtomicU16::new(0),
             steam_pads: AtomicU16::new(0),
             fresh: AtomicBool::new(false),
@@ -706,6 +717,11 @@ impl GamepadThread {
             queue = self.shared.wake.wait_timeout(queue, end - now).unwrap().0;
         }
         true
+    }
+    /// After [`Self::wait_ready`], how many of this launch's controllers got VHF Xbox pads.
+    pub fn prepared_vhf_xbox(&self, mask: u16) -> u32 {
+        let ready = self.shared.ready.load(Ordering::Acquire) & mask;
+        (ready & self.shared.prepared_vhf_xbox.load(Ordering::Acquire)).count_ones()
     }
     /// How many of its pads are plugged in.
     pub fn plugged_pads(&self) -> u32 {

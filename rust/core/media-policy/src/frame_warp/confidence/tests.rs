@@ -269,3 +269,25 @@ fn scene_change_stats_matches_scene_change_across_inputs() {
     assert!(scene_change_stats(&stats_dark, &stats_bright).is_some());
     assert!(scene_change_stats(&stats_dark, &stats_flipped).is_some());
 }
+
+#[test]
+fn isolated_non_consecutive_pitch_noise_does_not_trigger_pitch_clamped() {
+    let mut c = Confidence::new(false);
+    assert_eq!(c.update(true, false, 0.9, 100_000), 1.0);
+
+    // One noisy pitch stall -> pitch_misses = 1 (not clamped yet).
+    c.on_check([10.0, 0.0], [10.0, 8.0], 200_000);
+    assert!(!c.pitch_clamped(200_000));
+
+    // Next chunk moves pitch in the right direction (axis_share ~ 0.36 < CONFIRMED, but NOT stalled):
+    // must reset pitch_misses to 0 so a later isolated noise spike cannot false-trigger PITCH_CLAMPED.
+    c.on_check([10.0, 3.0], [10.0, 8.0], 250_000);
+    assert!(!c.pitch_clamped(250_000));
+
+    // A second isolated pitch stall much later must still only be 1 miss, not 2.
+    c.on_check([10.0, 0.0], [10.0, 8.0], 500_000);
+    assert!(
+        !c.pitch_clamped(500_000),
+        "non-consecutive pitch noise must not accumulate into PITCH_CLAMPED"
+    );
+}

@@ -203,6 +203,9 @@ impl Encoder {
                 }
             }
             self.repeat_cache.clear();
+            for flight in &mut self.flights.queue {
+                flight.cache_repeat = None;
+            }
         }
         self.source = Some(source);
         let repeat = std::mem::take(&mut self.repeat);
@@ -237,6 +240,11 @@ impl Encoder {
         );
         let cache_repeat = if !repeat {
             self.repeat_cache.clear();
+            // Do not let an earlier in-flight repeat frame re-populate the
+            // cache after a non-repeat frame invalidated it.
+            for flight in &mut self.flights.queue {
+                flight.cache_repeat = None;
+            }
             None
         } else if self.config.pyrowave_records {
             let meta = RepeatKey::meta_for(image, self.luminance, self.overlay.as_ref(), kbps);

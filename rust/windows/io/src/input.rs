@@ -65,6 +65,12 @@ pub(crate) use virtual_hid::recover_mouse_keys;
 
 static HELD: std::sync::Mutex<BTreeMap<(bool, u32), usize>> =
     std::sync::Mutex::new(BTreeMap::new());
+/// Process-global delivery route for currently pressed physical keys (`true` = VHF keyboard,
+/// `false` = `SendInput`), shared across all concurrent [`Injector`] instances so multi-client
+/// key-ups always release on the exact route that pressed the key (lock order: `SEND_ORDER` ->
+/// `HELD` -> `HELD_KEY_ROUTES`).
+static HELD_KEY_ROUTES: std::sync::Mutex<BTreeMap<HidKey, bool>> =
+    std::sync::Mutex::new(BTreeMap::new());
 /// Separates virtual-mouse button identities from SendInput button identities in [`HELD`]
 /// so mixed-mode multi-client streams never suppress or misroute each other's presses.
 const VIRTUAL_BUTTON_FLAG: u32 = 1 << 16;
@@ -211,10 +217,6 @@ pub struct Injector {
     vhf_mouse: bool,
     /// True when physical keyboard input is routed through the first-party VHF keyboard child.
     vhf_keyboard: bool,
-    /// Per-key delivery route for currently pressed physical keys (`true` = VHF keyboard,
-    /// `false` = `SendInput`), so a key pressed via `SendInput` while VHF was down still
-    /// releases via `SendInput` if another stream reopens VHF before key-up.
-    vhf_key_routes: std::cell::RefCell<BTreeMap<HidKey, bool>>,
     /// True when the virtual Precision Touchpad is backed by the first-party VHF driver.
     vhf_touchpad: bool,
     /// Timestamp when mid-stream VHF Precision Touchpad recovery started, allowing
@@ -371,7 +373,6 @@ impl Injector {
             virtual_mouse: false,
             vhf_mouse: false,
             vhf_keyboard: false,
-            vhf_key_routes: std::cell::RefCell::new(BTreeMap::new()),
             vhf_touchpad: false,
             vhf_touchpad_recovery_since: None,
             virtual_mouse_routed: std::sync::atomic::AtomicBool::new(false),
@@ -709,9 +710,11 @@ impl Injector {
         keep("touch contacts", self.cancel_touches());
         keep("pen", self.cancel_pen());
         if release_keys && self.vhf_keyboard && !self.keys.is_empty() {
+            let _order = SEND_ORDER.lock().unwrap();
             let any_keyboard_held = HELD.lock().unwrap().keys().any(|(kbd, _)| *kbd);
             if !any_keyboard_held {
                 let _ = vhf_input::VHF_KEYBOARD.release_all();
+                HELD_KEY_ROUTES.lock().unwrap().retain(|_, vhf| !*vhf);
             }
         }
         if self.touchpad {

@@ -945,11 +945,8 @@ fn run_retarget_worker<Avail, StandDown, RetargetCap, ApplyFromNone>(
                     match result {
                         Ok(()) => {
                             state.rate = None;
-                            if let Some(follow) = state.follow.as_mut() {
-                                follow.standing_down = true;
-                                follow.clamped_rate = None;
-                                follow.changing = false;
-                            }
+                            state.message.clear();
+                            state.follow = None;
                             sync_flags(state);
                             tracing::info!("RTSS frame limiter stood down after live mode change");
                         }
@@ -1040,9 +1037,16 @@ fn run_retarget_worker<Avail, StandDown, RetargetCap, ApplyFromNone>(
                             );
                         }
                         Err(error) => {
+                            state.message = format!("{error:#}");
+                            if restore_failed {
+                                state.active = "rtss".into();
+                                state.rate = None;
+                            }
+                            sync_flags(state);
                             tracing::warn!(
                                 rate = ?rate.rational(),
-                                error = %format!("{error:#}"),
+                                restore_failed,
+                                error = %state.message,
                                 "RTSS frame limiter could not be applied after live FPS change"
                             );
                         }

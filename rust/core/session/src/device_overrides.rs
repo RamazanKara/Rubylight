@@ -16,7 +16,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use butterpollo_config::config::{self, Config};
-use butterpollo_media_policy::{framegen, radeon_profile, stream_preset};
+use butterpollo_media_policy::{radeon_profile, stream_preset};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -146,9 +146,6 @@ pub fn check_config_overrides(overrides: &Value, enforce_allowed: bool) -> Resul
     let mut probe = Config::default();
     probe.update(map)?;
     probe.check_saved(map.keys())?;
-    for (key, raw) in &probe.values {
-        check_known_override(key, raw)?;
-    }
     Ok(())
 }
 
@@ -191,7 +188,10 @@ pub fn set_client_config_override(client: &mut Client, key: &str, value: Value) 
 /// Returns the preset's canonical id.
 pub fn set_client_stream_preset(client: &mut Client, preset: &str) -> Result<&'static str> {
     let preset = stream_preset::find(preset).ok_or_else(|| {
-        anyhow::anyhow!("stream_preset must be lowest_latency, balanced or reference")
+        anyhow::anyhow!(
+            "stream_preset must be one of: {}",
+            stream_preset::valid_names_list()
+        )
     })?;
     set_client_config_override(
         client,
@@ -217,114 +217,6 @@ pub fn set_device_stream_preset(
         .find(|client| client.uuid == device)
         .ok_or_else(|| anyhow::anyhow!("no paired device {device}"))?;
     set_client_stream_preset(client, preset)
-}
-
-fn check_int_override(key: &str, raw: &str, min: i64, max: i64) -> Result<()> {
-    let Some(n) = config::parse_integer(raw) else {
-        bail!("{key} must be a whole number");
-    };
-    if n < min || n > max {
-        if max == i64::MAX {
-            bail!("{key} must be {min} or more");
-        }
-        bail!("{key} must be between {min} and {max}");
-    }
-    Ok(())
-}
-
-fn check_enum_override(key: &str, raw: &str, allowed: &[&str]) -> Result<()> {
-    let value = config::unquote(raw.trim()).trim().to_ascii_lowercase();
-    if !allowed.contains(&value.as_str()) {
-        bail!("{key} must be one of: {}", allowed.join(", "));
-    }
-    Ok(())
-}
-
-fn check_known_override(key: &str, raw: &str) -> Result<()> {
-    let trimmed = config::unquote(raw.trim()).trim();
-    match key {
-        // The host-wide FEC share stops at 80 (see `fec_percentage`); the
-        // PyroWave critical-layer share keeps the protocol's 0-255.
-        "fec_percentage" => {
-            check_int_override(key, raw, 0, 80)?;
-        }
-        "pyrowave_critical_fec_percentage" => {
-            check_int_override(key, raw, 0, 255)?;
-        }
-        "max_bitrate" => check_int_override(key, raw, 0, i64::MAX)?,
-        "minimum_fps_target" => check_int_override(key, raw, 0, 1000)?,
-        "hevc_mode" | "av1_mode" => check_int_override(key, raw, 0, 3)?,
-        "hdr_peak_brightness" => check_int_override(key, raw, 400, 2000)?,
-        "touch_sensitivity" => check_int_override(key, raw, 25, 400)?,
-        "rtx_hdr_sdr_brightness" => check_int_override(key, raw, 0, 100)?,
-        "rtx_hdr_contrast" | "rtx_hdr_saturation" => check_int_override(key, raw, -100, 100)?,
-        "rtx_hdr_middle_gray" => check_int_override(key, raw, 10, 100)?,
-        "dd_manual_rotation" => {
-            let Some(n) = config::parse_integer(raw) else {
-                bail!("dd_manual_rotation must be 0, 90, 180 or 270");
-            };
-            if !matches!(n, 0 | 90 | 180 | 270) {
-                bail!("dd_manual_rotation must be 0, 90, 180 or 270");
-            }
-        }
-        "dd_manual_refresh_rate" => {
-            let rate = framegen::Rate::parse(raw).map_err(|_| {
-                anyhow::anyhow!(
-                    "dd_manual_refresh_rate must be 1–1000 Hz with at most three decimal places"
-                )
-            })?;
-            if rate.0 < 1000 {
-                bail!("dd_manual_refresh_rate must be between 1 and 1000 Hz");
-            }
-        }
-        "dd_manual_resolution" => {
-            let Some((w, h)) = trimmed.split_once(['x', 'X']) else {
-                bail!("dd_manual_resolution must be WIDTHxHEIGHT (for example 2560x1440)");
-            };
-            let (w, h) = (w.trim(), h.trim());
-            let (Ok(width), Ok(height)) = (w.parse::<u32>(), h.parse::<u32>()) else {
-                bail!("dd_manual_resolution must be WIDTHxHEIGHT (for example 2560x1440)");
-            };
-            if !(320..=7680).contains(&width) || !(200..=4320).contains(&height) {
-                bail!("dd_manual_resolution width must be 320–7680 and height 200–4320");
-            }
-        }
-        "dd_resolution_option" | "dd_rotation_option" => {
-            check_enum_override(key, raw, &["disabled", "auto", "manual"])?;
-        }
-        "dd_refresh_rate_option" => {
-            check_enum_override(key, raw, &["disabled", "auto", "prefer_highest", "manual"])?;
-        }
-        "dd_hdr_option" => {
-            check_enum_override(key, raw, &["auto", "force_on", "force_off", "disabled"])?;
-        }
-        "virtual_display_refresh" => {
-            check_enum_override(key, raw, &["legacy", "enabled", "480hz", "vrr", "disabled"])?;
-        }
-        "audio_capture_mode" => check_enum_override(key, raw, &["system", "game", "display"])?,
-        "mouse_mode" => check_enum_override(key, raw, &["auto", "virtual_mouse", "injection"])?,
-        "touch_mode" => check_enum_override(key, raw, &["client", "mouse", "trackpad"])?,
-        "frame_limiter_enable" => {
-            if config::parse_boolean(raw).is_none() {
-                check_enum_override(key, raw, &["auto", "always", "off"])?;
-            }
-        }
-        "dd_activate_virtual_display"
-        | "stream_mic"
-        | "controller"
-        | "stream_audio"
-        | "keyboard"
-        | "mouse"
-        | "touch_gestures"
-        | "client_cursor"
-        | "phase_lock"
-            if config::parse_boolean(raw).is_none() =>
-        {
-            bail!("{key} must be true or false");
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 fn check_block(block: &Value) -> Result<()> {

@@ -31,6 +31,7 @@ use focus::{
 use focus::{Focus, game_trees, only_opens_launchers};
 pub use focus::{FocusSnapshot, ForegroundCheck, ForegroundVerdict, ProcessScan, curtain_window};
 
+pub(crate) use launch::SDL_GAMEPAD_ARG;
 #[cfg(test)]
 use launch::launch_with_environment;
 pub use launch::{BACKGROUND_ARG, LAUNCH_STOPPED, STEAM_BIG_PICTURE_ARG, launch};
@@ -410,7 +411,14 @@ impl RunningApp {
         cancel: Option<&CommandCancellation>,
         exit_grace: Duration,
     ) -> Result<Self> {
-        Self::with_environment_cancellable_options(app, environment, cancel, exit_grace, None)
+        Self::with_environment_cancellable_options(
+            app,
+            environment,
+            cancel,
+            exit_grace,
+            None,
+            false,
+        )
     }
     /// As [`Self::with_environment_cancellable_grace`], optionally entering stream-scoped Steam
     /// Big Picture (persisting a crash journal in `steam_big_picture_dir`) before launching.
@@ -420,6 +428,7 @@ impl RunningApp {
         cancel: Option<&CommandCancellation>,
         exit_grace: Duration,
         steam_big_picture_dir: Option<std::path::PathBuf>,
+        sdl_gamepad: bool,
     ) -> Result<Self> {
         let stopped = || cancel.is_some_and(CommandCancellation::requested);
         let mut running = Self::base(app, environment);
@@ -540,9 +549,11 @@ impl RunningApp {
             .and_then(serde_json::Value::as_str)
             .filter(|folder| !folder.trim().is_empty())
             .filter(|_| {
-                app.extra
-                    .get("steam-id")
-                    .is_some_and(serde_json::Value::is_string)
+                (!app.cmd.trim().is_empty()
+                    && app
+                        .extra
+                        .get("steam-id")
+                        .is_some_and(serde_json::Value::is_string))
                     || imported.is_some()
             })
         {
@@ -603,6 +614,17 @@ impl RunningApp {
                 }
             }
         }
+        // A detached command may be the whole game launch. With a main
+        // command, detached helpers keep the original environment.
+        let game_environment = launch::game_environment(
+            &running.environment,
+            sdl_gamepad
+                && running.launches
+                && !matches!(
+                    imported,
+                    Some(butterpollo_session::library::Launch::Uri { .. })
+                ),
+        );
         if let Some(commands) = app
             .extra
             .get("detached")
@@ -616,7 +638,11 @@ impl RunningApp {
                     command,
                     directory(&running.working),
                     app_bool(app, "elevated", false),
-                    &running.environment,
+                    if app.cmd.trim().is_empty() {
+                        &game_environment
+                    } else {
+                        &running.environment
+                    },
                 )?;
             }
         }
@@ -625,7 +651,7 @@ impl RunningApp {
                 &action,
                 directory(&running.working),
                 app_bool(app, "elevated", false),
-                &running.environment,
+                &game_environment,
             )?;
             if let butterpollo_session::library::Launch::Program { program, .. } = &action
                 && focus::watches_program(program)
@@ -674,7 +700,7 @@ impl RunningApp {
                 &command,
                 directory(&running.working),
                 app_bool(app, "elevated", false),
-                &running.environment,
+                &game_environment,
             )?);
         }
         running.started = std::time::Instant::now();

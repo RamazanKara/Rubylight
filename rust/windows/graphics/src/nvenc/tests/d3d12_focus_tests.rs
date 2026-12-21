@@ -262,7 +262,11 @@ fn a_d3d12_session_needs_api_12_and_has_no_slices_or_weighted_prediction() -> Re
         height: 2160,
         ..Default::default()
     };
-    let encoder = d3d12_session(&hevc, ApiVersion(13, 0), "")?;
+    let encoder = d3d12_session(
+        &hevc,
+        ApiVersion(13, 0),
+        "nvenc_weighted_prediction = true\n",
+    )?;
     assert!(!encoder.subframe);
     let (parameters, _) = initialized();
     assert_eq!(parameters.enableWeightedPrediction(), 0);

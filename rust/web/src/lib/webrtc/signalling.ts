@@ -195,7 +195,7 @@ export class Signalling {
       this.clear();
     } else {
       const staleForThis = (m: Message) =>
-        (types.includes(m.type) && (!match || match(m))) || (m.type === 'error' && m.requestType === type);
+        (types.includes(m.type) || (m.type === 'error' && m.requestType === type)) && (!match || match(m));
       this.queue = this.queue.filter((m) => !staleForThis(m) || this.waiters.some((w) => w.match(m)));
     }
     this.send(type, fields);
@@ -218,8 +218,8 @@ export class Signalling {
     return new Promise((resolve, reject) => {
       const waiter: Waiter = {
         match: (m) =>
-          (types.includes(m.type) && (!predicate || predicate(m))) ||
-          (m.type === 'error' && request !== undefined && m.requestType === request),
+          (types.includes(m.type) || (m.type === 'error' && request !== undefined && m.requestType === request)) &&
+          (!predicate || predicate(m)),
         what: types.join(' or '),
         resolve: (message) => {
           if (message.type === 'error' && !types.includes('error')) {

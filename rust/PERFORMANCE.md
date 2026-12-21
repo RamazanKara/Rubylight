@@ -6,6 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Nightjar PyroWave on Apple silicon | [December 16, contributor measurements on an M6 at 4K120](../client/docs/pyrowave-decode.md#apple-silicon-with-native-metal) · CPU, KosmicKrisp and native Metal across two client builds |
 | AMF keyframe recovery while waiting for the next capture | [December 16, AMF output wakes](#december-16-amf-output-wakes) |
 | Packet workers that wake after all chunks have been taken | [December 16, packet worker waits](#december-16-packet-worker-waits) |
 | Enthusiast host performance (dual-mode IddCx 1.11 D3D12 copy-engine virtual display, AMD/D3D12 realtime priority retest, parallel AVX-512+GFNI/AVX2 FEC + `PacketSlab` GSO, PyroWave realtime Vulkan + adaptive depth, and NVENC SDK 13.0) | [December 8, enthusiast host performance](#december-8-enthusiast-host-performance-d3d12-copy-engine-vdd-amd-realtime-priority-parallel-transport-pyrowave-and-nvenc-sdk-130) |

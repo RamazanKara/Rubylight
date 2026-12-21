@@ -7,7 +7,10 @@ use axum::{
     http::StatusCode,
 };
 use butterpollo_config::config::PrivacyCurtainMode as HostMode;
-use butterpollo_session::native::LAUNCH;
+use butterpollo_session::{
+    native::{LAUNCH, host_control},
+    state::Client,
+};
 use butterpollo_stream::{privacy_curtain::CurtainSnapshot, state::Shared, tls::Connection};
 use rubylight_native_api::{
     error::ErrorCode,
@@ -34,26 +37,28 @@ fn to_wire_status(snap: CurtainSnapshot) -> PrivacyCurtainStatus {
     }
 }
 
-/// Whether `uuid` (with `host_control`) may toggle the curtain right now: Host control,
-/// or the device playing the game. Both sides are normalized to the paired device, so a
-/// second-screen stream's owner matches either screen of that device.
-fn may_toggle(h: &Shared, uuid: &str, host_control: bool) -> bool {
-    host_control
+/// The second screen belongs to the same paired device as the first.
+fn require_toggle(h: &Shared, client: &Client) -> Result<(), Failure> {
+    require(client, LAUNCH, "Launch applications")?;
+    if host_control(client)
         || h.session_snapshot().owner.as_deref().is_some_and(|owner| {
             butterpollo_session::state::device_uuid(owner)
-                == butterpollo_session::state::device_uuid(uuid)
+                == butterpollo_session::state::device_uuid(&client.uuid)
         })
+    {
+        return Ok(());
+    }
+    Err(Failure::new(
+        ErrorCode::NotSessionOwner,
+        "Only the device playing the game, or a device with Host control, can toggle the privacy curtain.",
+    ))
 }
 
 /// `GET /session/privacy-curtain`.
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
     require_view_or_launch(&client)?;
-    let can_toggle = may_toggle(
-        &h,
-        &client.uuid,
-        butterpollo_session::native::host_control(&client),
-    );
+    let can_toggle = require_toggle(&h, &client).is_ok();
     let snap = h.privacy_curtain.snapshot(can_toggle);
     Ok(json(StatusCode::OK, &to_wire_status(snap)))
 }
@@ -86,14 +91,13 @@ pub async fn toggle(
         }
     };
     // Only the device playing the game, or a device with Host control, may move the
-    // physical monitors' curtain; rechecked here, right before it runs, so a body that
-    // trickled in while ownership changed cannot act on the arrival snapshot.
-    let caller_uuid = client.uuid.clone();
-    let host_control = butterpollo_session::native::host_control(&client);
-    let h_clone = h.clone();
-    let toggled = tokio::task::spawn_blocking(move || {
-        may_toggle(&h_clone, &caller_uuid, host_control)
-            .then(|| h_clone.privacy_curtain.set_mode(mode, &h_clone.directory))
+    // physical monitors' curtain; rechecked here together with pairing and Launch,
+    // right before it runs, so a body that trickled in while permissions or ownership
+    // changed cannot act on the arrival snapshot.
+    let toggled = tokio::task::spawn_blocking(move || -> Result<CurtainSnapshot, Failure> {
+        let client = caller(&h, &c)?;
+        require_toggle(&h, &client)?;
+        Ok(h.privacy_curtain.set_mode(mode, &h.directory))
     })
     .await
     .map_err(|_| {
@@ -101,12 +105,94 @@ pub async fn toggle(
             ErrorCode::Internal,
             "Privacy curtain toggle task terminated unexpectedly.",
         )
-    })?;
-    let snap = toggled.ok_or_else(|| {
-        Failure::new(
-            ErrorCode::NotSessionOwner,
-            "Only the device playing the game, or a device with Host control, can toggle the privacy curtain.",
-        )
-    })?;
-    Ok(json(StatusCode::OK, &to_wire_status(snap)))
+    })??;
+    Ok(json(StatusCode::OK, &to_wire_status(toggled)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, http::header};
+    use butterpollo_stream::state::test_support::Fixture;
+    use tokio::io::AsyncWriteExt;
+    use tokio_util::io::ReaderStream;
+
+    #[tokio::test]
+    async fn view_and_host_control_without_launch_cannot_toggle() {
+        let f = Fixture::new();
+        f.client(butterpollo_session::native::VIEW);
+        f.host.paired.write().unwrap().clients[0]
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        let _stream = f.host.privacy_curtain.begin_stream(
+            "test".into(),
+            &f.host.config.read().unwrap(),
+            None,
+            &f.host.directory,
+        );
+        assert!(f.host.privacy_curtain.snapshot(true).can_toggle);
+        let response = read(State(f.host.clone()), Extension(f.connection(true)))
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let status: PrivacyCurtainStatus = serde_json::from_slice(&body).unwrap();
+        assert!(!status.can_toggle);
+    }
+
+    #[tokio::test]
+    async fn toggle_rechecks_live_permissions_after_body_arrives() {
+        // Case 1: LAUNCH revoked while the body streams in.
+        let f = Fixture::new();
+        let _ = f.client(butterpollo_session::native::VIEW | LAUNCH);
+        f.host.paired.write().unwrap().clients[0]
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        let conn = f.connection(true);
+        let (reader, mut writer) = tokio::io::duplex(256);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/native/v1/session/privacy-curtain")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from_stream(ReaderStream::new(reader)))
+            .unwrap();
+        let h = f.host.clone();
+        let task = tokio::spawn(async move { toggle(State(h), Extension(conn), req).await });
+        writer.write_all(br#"{"mode":"#).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        f.host.paired.write().unwrap().clients[0].perm = butterpollo_session::native::VIEW;
+        writer.write_all(br#""blank"}"#).await.unwrap();
+        drop(writer);
+        let err = task.await.unwrap().unwrap_err();
+        assert_eq!(err.0.code, ErrorCode::PermissionRequired);
+        assert_eq!(f.host.privacy_curtain.snapshot(true).mode, HostMode::Off);
+
+        // Case 2: host_control revoked while the body streams in (no active session owned).
+        let f = Fixture::new();
+        let _ = f.client(LAUNCH);
+        f.host.paired.write().unwrap().clients[0]
+            .extra
+            .insert("host_control".into(), serde_json::json!(true));
+        let conn = f.connection(true);
+        let (reader, mut writer) = tokio::io::duplex(256);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/native/v1/session/privacy-curtain")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from_stream(ReaderStream::new(reader)))
+            .unwrap();
+        let h = f.host.clone();
+        let task = tokio::spawn(async move { toggle(State(h), Extension(conn), req).await });
+        writer.write_all(br#"{"mode":"#).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        f.host.paired.write().unwrap().clients[0]
+            .extra
+            .remove("host_control");
+        writer.write_all(br#""blank"}"#).await.unwrap();
+        drop(writer);
+        let err = task.await.unwrap().unwrap_err();
+        assert_eq!(err.0.code, ErrorCode::NotSessionOwner);
+        assert_eq!(f.host.privacy_curtain.snapshot(true).mode, HostMode::Off);
+    }
 }

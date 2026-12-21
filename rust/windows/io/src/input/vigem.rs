@@ -81,7 +81,14 @@ const REPORT_TIMEOUT_MS: u32 = 2_000;
 const CONTROL_TIMEOUT_MS: u32 = 5_000;
 const CANCEL_WAIT_MS: u32 = 200;
 
-struct PendingIo(OVERLAPPED, #[allow(dead_code)] Vec<u8>);
+struct PendingIo(
+    OVERLAPPED,
+    #[allow(
+        dead_code,
+        reason = "keeps async IOCTL buffer alive until kernel IRP completes"
+    )]
+    Vec<u8>,
+);
 // SAFETY: `PendingIo` is only moved to a reaper thread while the kernel still owns an abandoned
 // async IOCTL buffer after `CancelIoEx`; nothing accesses its fields until `WaitForSingleObject`
 // on the associated event finishes.
@@ -189,6 +196,9 @@ fn control_reused(
             None,
             Some(&mut pending.0),
         );
+        if started.is_ok() {
+            return Ok(());
+        }
         if let Err(error) = started
             && error.code() != ERROR_IO_PENDING.to_hresult()
         {
@@ -282,9 +292,17 @@ fn open_bus() -> Result<OwnedHandle> {
                         None,
                         None,
                     )?;
+                    let path_ptr = buffer
+                        .as_ptr()
+                        .cast::<u8>()
+                        .add(std::mem::offset_of!(
+                            SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+                            DevicePath
+                        ))
+                        .cast::<u16>();
                     let bus = OwnedHandle::from_raw_handle(
                         CreateFileW(
-                            PCWSTR((*detail).DevicePath.as_ptr()),
+                            PCWSTR(path_ptr),
                             GENERIC_READ.0 | GENERIC_WRITE.0,
                             FILE_SHARE_READ | FILE_SHARE_WRITE,
                             None,
@@ -613,6 +631,13 @@ impl Client {
             .get_mut(&slot)
             .with_context(|| format!("no ViGEmBus pad in slot {slot}"))?;
         Ok((target, &mut self.submitted, &mut self.submit_io))
+    }
+    pub(super) fn reset_feedback_state(&mut self) {
+        for target in self.targets.values_mut() {
+            if let Some(notification) = &mut target.notification {
+                notification.lightbar = None;
+            }
+        }
     }
     pub(super) fn plug(&mut self, slot: u32, profile: u16) -> Result<()> {
         // One pad per slot: try to take the old target out before the new one

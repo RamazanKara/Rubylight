@@ -65,6 +65,9 @@ fn unix_ms_now() -> u64 {
 /// mirror render thread. Overruns drop oldest audio rather than ever blocking the audio thread.
 pub struct CouchMirrorRing {
     samples: Box<[AtomicU32; RING_SAMPLES]>,
+    /// Advanced with a release fence BEFORE writing `samples` so the consumer
+    /// can detect a concurrent producer lap mid-copy even before `write_pos` advances.
+    write_started: AtomicU64,
     write_pos: AtomicU64,
     read_pos: AtomicU64,
 }
@@ -85,6 +88,7 @@ impl CouchMirrorRing {
             .unwrap_or_else(|_| unreachable!("ring size is fixed"));
         Self {
             samples,
+            write_started: AtomicU64::new(0),
             write_pos: AtomicU64::new(0),
             read_pos: AtomicU64::new(0),
         }
@@ -103,6 +107,9 @@ impl CouchMirrorRing {
         // Single-writer ring (matching `PartyVoiceSlot`): producer owns `write_pos` exclusively
         // and never touches `read_pos`; the consumer snaps `read_pos` forward on overflow.
         let mut w = self.write_pos.load(Ordering::Relaxed);
+        let next_w = w.wrapping_add((frames * 2) as u64);
+        self.write_started.store(next_w, Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
         match channels {
             2 => {
                 for &sample in &pcm[..frames * 2] {
@@ -191,11 +198,14 @@ impl CouchMirrorRing {
             *slot = f32::from_bits(bits);
             r = r.wrapping_add(1);
         }
-        // Re-check `write_pos` after copying: if the producer lapped `start_r` mid-copy,
-        // discard the potentially torn L/R frames and snap forward with half-ring headroom.
+        // Re-check `write_started` after copying with an Acquire fence matching
+        // the producer's Release fence before writing `samples`: if the producer
+        // started overwriting `start_r` mid-copy, discard the potentially torn
+        // L/R frames and snap forward with half-ring headroom.
         std::sync::atomic::fence(Ordering::Acquire);
-        let w_after = self.write_pos.load(Ordering::Acquire);
-        if w_after.wrapping_sub(start_r) > RING_SAMPLES as u64 {
+        let w_started = self.write_started.load(Ordering::Relaxed);
+        if w_started.wrapping_sub(start_r) > RING_SAMPLES as u64 {
+            let w_after = self.write_pos.load(Ordering::Acquire);
             let snapped = w_after.wrapping_sub((RING_SAMPLES / 2) as u64) & !1;
             self.read_pos.store(snapped, Ordering::Release);
             return 0;
@@ -253,6 +263,9 @@ pub fn mirror_endpoint(directory: &Path) -> MirrorEndpoint {
 /// Restore mute and scalar volume from `party-audio-recovery.json` if a previous couch-mirror
 /// session ended uncleanly or during normal teardown. Never mutates a host-owned virtual endpoint.
 pub fn recover(directory: &Path) -> Result<()> {
+    if !journal_path(directory).exists() {
+        return Ok(());
+    }
     let all = endpoints().unwrap_or_default();
     let _ = recover_with(
         directory,
@@ -750,8 +763,23 @@ fn open_mirror_client(
         let volume: IAudioEndpointVolume = device
             .Activate(CLSCTX_ALL, None)
             .context("activating endpoint volume on physical speakers")?;
-        let was_muted_before = volume.GetMute()?.as_bool();
-        let previous_scalar_volume = volume.GetMasterVolumeLevelScalar().unwrap_or(1.0);
+        // Preserve original pre-mirror mute/volume if an active recovery journal
+        // for this endpoint already exists (e.g. after a timed-out open or failed
+        // recovery retry), so re-opening never overwrites `was_muted_before: true`.
+        let prior = std::fs::read(journal_path(directory))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<PartyRecoveryJournal>(&bytes).ok())
+            .filter(|prev| {
+                prev.mirror_active && prev.physical_endpoint_id.eq_ignore_ascii_case(endpoint_id)
+            });
+        let (was_muted_before, previous_scalar_volume) = if let Some(prev) = prior {
+            (prev.was_muted_before, prev.previous_scalar_volume)
+        } else {
+            (
+                volume.GetMute()?.as_bool(),
+                volume.GetMasterVolumeLevelScalar().unwrap_or(1.0),
+            )
+        };
         let journal = PartyRecoveryJournal {
             version: JOURNAL_VERSION,
             physical_endpoint_id: endpoint_id.to_owned(),

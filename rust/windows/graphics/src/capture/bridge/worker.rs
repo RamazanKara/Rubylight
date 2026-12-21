@@ -401,6 +401,11 @@ fn worker(pipe: &dyn HelperPipe) -> Result<()> {
                         {
                             return Err(error.context(loss));
                         }
+                        if compute.is_stuck() {
+                            return Err(error.context(
+                                "WGC helper compute copy failed after submission; reopening capture",
+                            ));
+                        }
                         copy = None;
                         pipe.send_json(&Reply::ComputeFallback {
                             message: format!("{error:#}").chars().take(512).collect(),

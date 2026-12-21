@@ -28,7 +28,6 @@ pub struct PopoverPalette {
     pub selected_count_ink: Color32,
     pub hover_fill: Color32,
     pub separator: Color32,
-    pub shadow: Color32,
 }
 
 impl PopoverPalette {
@@ -43,7 +42,6 @@ impl PopoverPalette {
                 selected_count_ink: t::HC_POPOVER_SELECTED_INK,
                 hover_fill: Color32::from_gray(232),
                 separator: Color32::BLACK,
-                shadow: Color32::TRANSPARENT,
             },
             Look::Day => Self {
                 fill: Color32::from_rgb(0x14, 0x17, 0x20),
@@ -54,7 +52,6 @@ impl PopoverPalette {
                 selected_count_ink: Color32::from_rgb(0x4B, 0x55, 0x63),
                 hover_fill: Color32::from_rgb(0x1F, 0x24, 0x33),
                 separator: Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                shadow: Color32::from_black_alpha(110),
             },
             Look::Night | Look::Oled => Self {
                 fill: Color32::WHITE,
@@ -65,7 +62,6 @@ impl PopoverPalette {
                 selected_count_ink: Color32::from_rgb(0xD5, 0xD9, 0xE2),
                 hover_fill: Color32::from_rgb(0xF1, 0xF3, 0xF7),
                 separator: Color32::from_rgba_unmultiplied(0, 0, 0, 22),
-                shadow: Color32::from_black_alpha(132),
             },
         }
     }
@@ -137,20 +133,10 @@ pub fn trigger(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let feel = glass::feel(ui.ctx(), &response, t::FOCUS_SCALE_CONTROL, 1.0);
     let rect = glass::scaled_rect(slot, feel.scale);
-    let r = rect.height() / 2.0;
+    let r = t::RADIUS_CONTROL;
 
     let mut shapes = Vec::new();
     if use_inverted {
-        if !high_contrast() {
-            glass::soft(
-                &mut shapes,
-                ui.ctx(),
-                rect.translate(vec2(0.0, 5.0)),
-                r,
-                18.0,
-                palette.shadow.gamma_multiply(0.55),
-            );
-        }
         glass::solid(&mut shapes, ui.ctx(), rect, r, palette.fill);
         if high_contrast() {
             glass::rim(&mut shapes, ui.ctx(), rect, r, 2.0, &|_| Color32::BLACK);
@@ -176,18 +162,14 @@ pub fn trigger(
     match leading {
         PopoverLeading::None => {}
         PopoverLeading::Icon(ic) => {
-            let icon_r = Rect::from_center_size(
-                pos2(cursor_x + 7.5, rect.center().y),
-                vec2(15.0, 15.0),
-            );
+            let icon_r =
+                Rect::from_center_size(pos2(cursor_x + 7.5, rect.center().y), vec2(15.0, 15.0));
             shapes.extend(icons::shapes(ic, icon_r, ink));
             cursor_x += 22.0;
         }
         PopoverLeading::Store(kind) => {
-            let icon_r = Rect::from_center_size(
-                pos2(cursor_x + 7.5, rect.center().y),
-                vec2(15.0, 15.0),
-            );
+            let icon_r =
+                Rect::from_center_size(pos2(cursor_x + 7.5, rect.center().y), vec2(15.0, 15.0));
             shapes.extend(store_badges::glyph_shapes(icon_r, kind, ink));
             cursor_x += 22.0;
         }
@@ -307,7 +289,8 @@ pub fn menu(
     let focused_idx = ctx
         .memory(|m| m.focused())
         .and_then(|f| item_ids.iter().position(|candidate| *candidate == f));
-    let cur_idx = focused_idx.unwrap_or_else(|| items.iter().position(|it| it.selected).unwrap_or(0));
+    let cur_idx =
+        focused_idx.unwrap_or_else(|| items.iter().position(|it| it.selected).unwrap_or(0));
     if focused_idx.is_none() || trapped_nav {
         ctx.memory_mut(|m| {
             m.request_focus(item_ids[cur_idx]);
@@ -357,23 +340,41 @@ pub fn menu(
         .show(ctx, |ui| {
             ui.set_min_size(popup_rect.size());
             ui.set_max_size(popup_rect.size());
-            let r = 20.0;
+            let r = t::RADIUS_PANEL;
             let mut bg = Vec::new();
-            if !high_contrast() {
-                glass::soft(
+            if high_contrast() {
+                glass::solid(&mut bg, ui.ctx(), popup_rect, r, palette.fill);
+                glass::rim(&mut bg, ui.ctx(), popup_rect, r, 2.0, &|_| {
+                    palette.separator
+                });
+            } else if look() == Look::Day {
+                glass::solid(&mut bg, ui.ctx(), popup_rect, r, palette.fill);
+                let rim_grad = glass::gradient(
+                    popup_rect,
+                    180.0,
+                    &[
+                        (0.0, crate::theme::obsidian_ruby::DRAWER_PANEL_RIM_TOP),
+                        (0.3, palette.separator),
+                        (1.0, palette.separator),
+                    ],
+                );
+                glass::rim(&mut bg, ui.ctx(), popup_rect, r, 1.0, &rim_grad);
+            } else {
+                // Zero-blur crisp dark outer separation ring so the white popover reads clearly
+                // even over bright covers (Frost line, Bright water).
+                glass::rim(
                     &mut bg,
                     ui.ctx(),
-                    popup_rect.translate(vec2(0.0, 14.0)),
-                    r,
-                    38.0,
-                    palette.shadow,
+                    popup_rect.expand(1.0),
+                    r + 1.0,
+                    1.0,
+                    &|_| Color32::from_rgba_unmultiplied(5, 6, 8, 190),
                 );
+                glass::solid(&mut bg, ui.ctx(), popup_rect, r, palette.fill);
+                glass::rim(&mut bg, ui.ctx(), popup_rect, r, 1.0, &|_| {
+                    palette.separator
+                });
             }
-            glass::solid(&mut bg, ui.ctx(), popup_rect, r, palette.fill);
-            let border_w = if high_contrast() { 2.0 } else { 1.0 };
-            glass::rim(&mut bg, ui.ctx(), popup_rect, r, border_w, &|_| {
-                palette.separator
-            });
             ui.painter().extend(bg);
 
             let inner = popup_rect.shrink2(vec2(pad_x, pad_y));

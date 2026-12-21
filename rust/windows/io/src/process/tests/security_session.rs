@@ -269,9 +269,15 @@ fn restrict_applies_handle_pinned_dacl_and_refuses_junction_without_touching_tar
     std::fs::write(&outside_file, b"keep").unwrap();
     std::fs::write(&inside_file, b"protect").unwrap();
 
+    let owner_prefix = if elevated().unwrap_or(false) {
+        format!("O:{owner}")
+    } else {
+        String::new()
+    };
+
     // Give the outside target Users write access so we can detect any unintended ACL change.
     let wide_open = format!(
-        "O:{owner}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{owner})(A;OICI;0x1301bf;;;BU)"
+        "{owner_prefix}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{owner})(A;OICI;0x1301bf;;;BU)"
     );
     restrict(&target, &wide_open).unwrap();
     let target_writers_before =
@@ -279,7 +285,7 @@ fn restrict_applies_handle_pinned_dacl_and_refuses_junction_without_touching_tar
     assert!(target_writers_before.iter().any(|s| s == "S-1-5-32-545"));
 
     // Restrict a clean tree (files + subdirectories) via handle-based SetSecurityInfo.
-    let tight = format!("O:{owner}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{owner})");
+    let tight = format!("{owner_prefix}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{owner})");
     restrict(&tree, &tight).unwrap();
     for (p, dir) in [(&tree, true), (&nested, true), (&inside_file, false)] {
         let open = open_unfollowed(p, dir).unwrap();

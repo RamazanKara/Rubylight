@@ -27,8 +27,16 @@ pub fn open_interface(guid: GUID) -> Result<HANDLE> {
             let detail = data.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
             (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
             SetupDiGetDeviceInterfaceDetailW(set, &interface, Some(detail), size, None, None)?;
+            let path_ptr = data
+                .as_ptr()
+                .cast::<u8>()
+                .add(std::mem::offset_of!(
+                    SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+                    DevicePath
+                ))
+                .cast::<u16>();
             Ok(CreateFileW(
-                PCWSTR((*detail).DevicePath.as_ptr()),
+                PCWSTR(path_ptr),
                 GENERIC_READ.0 | GENERIC_WRITE.0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,
@@ -134,6 +142,23 @@ pub(super) fn reclaim_until_lost(
                     lost = Some(error);
                     break;
                 }
+                // The VHF driver returns `STATUS_NOT_FOUND` (`ERROR_NOT_FOUND`) only when
+                // the slot is already `SlotState::Empty` (another live handle's slot returns
+                // `AccessDenied`), so the slot was already released when the previous handle closed.
+                let already_empty = error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<windows::core::Error>()
+                        .is_some_and(|e| e.code() == ERROR_NOT_FOUND.to_hresult())
+                });
+                if already_empty {
+                    tracing::debug!(
+                        slot = global,
+                        "stranded virtual controller slot is already empty in driver; reclaiming"
+                    );
+                    slots.lock().unwrap()[global as usize] = false;
+                    guard.reclaimed.push(global);
+                    continue;
+                }
                 tracing::debug!(
                     slot = global,
                     error = format!("{error:#}"),
@@ -219,6 +244,7 @@ pub(super) fn device_removed(error: &anyhow::Error) -> bool {
 
 impl Drop for Gamepads {
     fn drop(&mut self) {
+        self.cancel_all_attaches();
         self.wait_detach(None);
         if self.lost {
             // Closing the refused handle releases its pads without stranding slots.

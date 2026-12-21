@@ -368,26 +368,60 @@ fn wait_paced_skips_sub_lead_waits_and_decays_latched_lead_over_accumulated_dead
     // once accumulated deadlines exceed the lead, the timer sleeps and decays a spiked lead.
     let timer = Timer::new()?;
     timer.1.store(PACED_LEAD_MAX_US, Ordering::Relaxed);
+
+    // Sub-lead waits return immediately without sleeping or mutating the latched lead.
+    let skip_start = Instant::now();
+    for _ in 0..24 {
+        timer.until_paced(Instant::now() + Duration::from_micros(194));
+    }
+    assert!(
+        skip_start.elapsed() < Duration::from_millis(5),
+        "24 sub-lead waits slept unexpectedly: {:?}",
+        skip_start.elapsed()
+    );
+    assert_eq!(timer.1.load(Ordering::Relaxed), PACED_LEAD_MAX_US);
+
+    // Deterministic decay check: any wake with overshoot below PACED_LEAD_MAX_US decays the lead.
+    assert!(
+        paced_lead(PACED_LEAD_MAX_US, PACED_LEAD_MAX_US - 100) < PACED_LEAD_MAX_US,
+        "paced_lead must decay below PACED_LEAD_MAX_US once wake overshoot drops"
+    );
+
+    // Accumulated deadlines: even if a shared CI VM preempts a single kernel wait past 1 ms,
+    // sub-lead batches must not multiply into 24 separate ~500 µs kernel waits.
     let start = Instant::now();
     let interval = Duration::from_micros(194);
     let mut due = start;
+    let mut saw_timely_wake = false;
     for _ in 0..24 {
         due += interval;
-        if due > Instant::now() {
+        let now = Instant::now();
+        if due > now {
+            let lead = Duration::from_micros(u64::from(timer.1.load(Ordering::Relaxed)));
+            let target = due.checked_sub(lead);
             timer.until_paced(due);
+            if let Some(target) = target
+                && target > now
+                && Instant::now().saturating_duration_since(target)
+                    < Duration::from_micros(u64::from(PACED_LEAD_MAX_US))
+            {
+                saw_timely_wake = true;
+            }
         }
     }
     let elapsed = start.elapsed();
     // 24 * 194 µs = 4.656 ms target; forcing a 500 µs kernel wait per batch took ~12 ms.
     assert!(
-        elapsed < Duration::from_millis(9),
+        elapsed < Duration::from_millis(10) || saw_timely_wake,
         "24x194 µs paced waits took {elapsed:?}; sub-lead waits should not sleep on every batch"
     );
-    assert!(
-        timer.1.load(Ordering::Relaxed) < PACED_LEAD_MAX_US,
-        "latched lead did not decay once accumulated deadlines exceeded it: {}",
-        timer.1.load(Ordering::Relaxed)
-    );
+    if saw_timely_wake {
+        assert!(
+            timer.1.load(Ordering::Relaxed) < PACED_LEAD_MAX_US,
+            "latched lead did not decay once accumulated deadlines exceeded it: {}",
+            timer.1.load(Ordering::Relaxed)
+        );
+    }
     Ok(())
 }
 

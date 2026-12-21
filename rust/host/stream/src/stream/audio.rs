@@ -424,13 +424,16 @@ impl Media {
                     )
                 };
                 packetizer.set_redundant(s.audio_redundancy_active.load(Ordering::Relaxed));
-                Box::new(GameStreamAudio::new(
-                    &self.audio,
-                    &self.peers,
-                    &s.launch.id,
-                    packetizer,
-                    s.config.audio_qos,
-                ))
+                Box::new(
+                    GameStreamAudio::new(
+                        &self.audio,
+                        &self.peers,
+                        &s.launch.id,
+                        packetizer,
+                        s.config.audio_qos,
+                    )
+                    .with_session(&s),
+                )
             }
         };
         let client_channels = usize::from(s.config.audio_channels);
@@ -767,6 +770,7 @@ impl Media {
                         &timer,
                         audio_sink::burst_send_at(now, interval, index, packet_count),
                     );
+                    let packet_at = if index == 0 { now } else { Instant::now() };
                     if index >= pre_processed && !hires {
                         couch.process_with_party(
                             &s.audio,
@@ -781,7 +785,7 @@ impl Media {
                                 .push_mirror(&s.launch.id, samples, client_channels);
                         }
                     }
-                    let dropped = encoder.send(output.as_mut(), samples, now, at, &s.dvr)?;
+                    let dropped = encoder.send(output.as_mut(), samples, packet_at, at, &s.dvr)?;
                     for _ in 0..dropped.refused {
                         loss.unsent();
                     }

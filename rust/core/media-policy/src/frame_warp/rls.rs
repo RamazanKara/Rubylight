@@ -156,6 +156,26 @@ struct Axis {
     chunks: f64,
 }
 
+/// Whether any candidate saw excitation in this chunk on this axis or only on the orthogonal axis.
+#[derive(Clone, Copy)]
+enum Excitation {
+    None,
+    ThisAxis,
+    OtherAxis,
+}
+
+impl Excitation {
+    fn for_axis(any_excited: [bool; 2], axis: usize) -> Self {
+        if any_excited[axis] {
+            Self::ThisAxis
+        } else if any_excited[1 - axis] {
+            Self::OtherAxis
+        } else {
+            Self::None
+        }
+    }
+}
+
 impl Axis {
     fn new(gain: f64, p: f64) -> Self {
         Self {
@@ -176,7 +196,7 @@ impl Axis {
         lambda: f64,
         p_cap: f64,
         deadband: f64,
-        any_excited: bool,
+        excitation: Excitation,
     ) {
         if !u.is_finite() || !m.is_finite() {
             return;
@@ -191,16 +211,37 @@ impl Axis {
             self.mm = lambda * self.mm + m * m;
             self.input = lambda * self.input + u.abs();
             self.chunks = lambda * self.chunks + 1.0;
-        } else if any_excited && m.abs() > NOISE {
-            // Another axis, lag or curve in this chunk is excited while this axis/lag sees
-            // no excitation and non-trivial motion (e.g. wrong lag, wrong stick deadzone, or
-            // wrong gyro yaw axis): keep `(gain, p)` frozen against covariance windup, while
-            // recording the unexplained `m²` so zero-input candidates lose explained share.
-            self.uu *= lambda;
-            self.um *= lambda;
-            self.mm = lambda * self.mm + m * m;
-            self.input *= lambda;
-            self.chunks *= lambda;
+        } else if m.abs() > NOISE {
+            match excitation {
+                Excitation::ThisAxis => {
+                    // Another lag or curve on this same axis is excited while this candidate sees
+                    // no excitation and non-trivial motion (e.g. wrong lag or wrong stick
+                    // deadzone): keep `(gain, p)` frozen against covariance windup, while
+                    // forgetting stale evidence and recording the unexplained `m²`.
+                    self.uu *= lambda;
+                    self.um *= lambda;
+                    self.mm = lambda * self.mm + m * m;
+                    self.input *= lambda;
+                    self.chunks *= lambda;
+                }
+                Excitation::OtherAxis => {
+                    // Only the orthogonal axis is excited while this axis has zero input
+                    // everywhere in this chunk and non-trivial motion (e.g. wrong gyro yaw axis,
+                    // or camera bob on an idle pitch axis during horizontal panning). Preserve any
+                    // already-learned regressor energy (`uu`, `um`, `input`, `chunks`) and forget
+                    // only the orthogonal residual subspace `R = mm - um²/uu`, preserving exact
+                    // PSD `residual(g) >= 0` while still accumulating `m²` so an uncalibrated
+                    // wrong-axis candidate loses explained share.
+                    let explained = if self.uu > 1e-18 {
+                        (self.um * self.um / self.uu).clamp(0.0, self.mm)
+                    } else {
+                        0.0
+                    };
+                    let residual = (self.mm - explained).max(0.0);
+                    self.mm = explained + lambda * residual + m * m;
+                }
+                Excitation::None => {}
+            }
         }
     }
 
@@ -314,7 +355,7 @@ impl Rls {
         let p_cap = P_COLD / self.kind.unit();
         let deadband = self.kind.excitation_deadband();
         let mut fed = false;
-        let mut any_excited = false;
+        let mut any_excited = [false; 2];
         for (curve, lags) in self.kind.curves().iter().zip(self.cells.iter_mut()) {
             let mut samples = [None; LAGS];
             for (lag, slot) in samples.iter_mut().enumerate() {
@@ -322,8 +363,10 @@ impl Rls {
                     continue;
                 };
                 fed = true;
-                if u.iter().any(|&v| v.is_finite() && v.abs() > deadband) {
-                    any_excited = true;
+                for axis in 0..2 {
+                    if u[axis].is_finite() && u[axis].abs() > deadband {
+                        any_excited[axis] = true;
+                    }
                 }
                 *slot = Some(u);
             }
@@ -332,12 +375,20 @@ impl Rls {
                     continue;
                 };
                 for axis in 0..2 {
-                    axes[axis].update(u[axis], m[axis], lambda, p_cap, deadband, any_excited);
+                    axes[axis].update(
+                        u[axis],
+                        m[axis],
+                        lambda,
+                        p_cap,
+                        deadband,
+                        Excitation::for_axis(any_excited, axis),
+                    );
                 }
             }
         }
+        let excited = any_excited[0] || any_excited[1];
         if fed {
-            if any_excited || hit.is_some() {
+            if excited || hit.is_some() {
                 self.lambda = lambda;
             }
             match hit {
@@ -345,7 +396,7 @@ impl Rls {
                 Some(false) => self.misses = self.misses.saturating_add(1),
                 None => {}
             }
-            if any_excited {
+            if excited {
                 self.motion = lambda * self.motion + m[0].abs() + m[1].abs();
                 self.select();
             }

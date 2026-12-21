@@ -606,6 +606,32 @@ fn a_stream_starts_with_what_became_of_4_4_4_and_10_bit_next_to_the_warning() {
         start_toast(Some("Wi-Fi name unavailable."), None, None, true),
         "Wi-Fi name unavailable."
     );
+    // Default Settings::hide_connection_warnings == true suppresses every unsolicited
+    // stream-start hint, notice, and host-update toast while opt-in restores them.
+    let defaults = crate::config::Settings::default();
+    assert!(defaults.hide_connection_warnings);
+    assert_eq!(
+        stream_start_toast(
+            defaults.hide_connection_warnings,
+            Some("Wi-Fi name unavailable."),
+            Some("Streaming in YUV 4:4:4."),
+            Some("Start+Back opens the Control Center".into()),
+            true,
+        ),
+        None
+    );
+    assert_eq!(
+        stream_start_toast(false, None, Some("Streaming in YUV 4:4:4."), None, true).as_deref(),
+        Some("Streaming in YUV 4:4:4.")
+    );
+    assert_eq!(
+        host_update_start_toast(defaults.hide_connection_warnings, Some("8.0.1")),
+        None
+    );
+    assert!(
+        host_update_start_toast(false, Some("8.0.1"))
+            .is_some_and(|text| text.contains("Rubylight 8.0.1"))
+    );
 }
 
 #[test]
@@ -708,6 +734,12 @@ fn the_pointer_follows_real_controller_and_mouse_input_only() {
         e
     };
     let axis = |value: i16| event(SDL_EVENT_GAMEPAD_AXIS_MOTION, &|e| e.gaxis.value = value);
+    let trigger = |axis_id: SDL_GamepadAxis, value: i16| {
+        event(SDL_EVENT_GAMEPAD_AXIS_MOTION, &|e| {
+            e.gaxis.axis = axis_id.0 as u8;
+            e.gaxis.value = value;
+        })
+    };
     let motion = |which: SDL_MouseID| event(SDL_EVENT_MOUSE_MOTION, &|e| e.motion.which = which);
     let button =
         |which: SDL_MouseID| event(SDL_EVENT_MOUSE_BUTTON_DOWN, &|e| e.button.which = which);
@@ -717,6 +749,15 @@ fn the_pointer_follows_real_controller_and_mouse_input_only() {
     );
     assert_eq!(pointer_input(&axis(20000)), handheld::Input::Controller);
     assert_eq!(pointer_input(&axis(-20000)), handheld::Input::Controller);
+    assert_eq!(
+        pointer_input(&trigger(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767)),
+        handheld::Input::Other,
+        "triggers do not hide the cursor or drop pointer mode"
+    );
+    assert_eq!(
+        pointer_input(&trigger(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 32767)),
+        handheld::Input::Other
+    );
     assert_eq!(
         pointer_input(&axis(1500)),
         handheld::Input::Other,
@@ -1665,7 +1706,9 @@ fn overlay_diagnostics_has_single_report_a_problem_control() {
 #[test]
 fn launcher_fullscreen_and_screenshot_ignore_key_repeat() {
     use nightjar_desktop_config::shortcuts::Action;
-    use sdl3_sys::everything::{SDL_KeyboardEvent, SDL_KMOD_NONE, SDL_SCANCODE_F11, SDL_SCANCODE_F12};
+    use sdl3_sys::everything::{
+        SDL_KMOD_NONE, SDL_KeyboardEvent, SDL_SCANCODE_F11, SDL_SCANCODE_F12,
+    };
 
     let make = |scancode, repeat| SDL_KeyboardEvent {
         scancode,
@@ -1674,8 +1717,20 @@ fn launcher_fullscreen_and_screenshot_ignore_key_repeat() {
         ..Default::default()
     };
 
-    assert_eq!(app::launcher_hotkey_action(&make(SDL_SCANCODE_F11, false)), Some(Action::Fullscreen));
-    assert_eq!(app::launcher_hotkey_action(&make(SDL_SCANCODE_F11, true)), None);
-    assert_eq!(app::launcher_hotkey_action(&make(SDL_SCANCODE_F12, false)), Some(Action::Screenshot));
-    assert_eq!(app::launcher_hotkey_action(&make(SDL_SCANCODE_F12, true)), None);
+    assert_eq!(
+        app::launcher_hotkey_action(&make(SDL_SCANCODE_F11, false)),
+        Some(Action::Fullscreen)
+    );
+    assert_eq!(
+        app::launcher_hotkey_action(&make(SDL_SCANCODE_F11, true)),
+        None
+    );
+    assert_eq!(
+        app::launcher_hotkey_action(&make(SDL_SCANCODE_F12, false)),
+        Some(Action::Screenshot)
+    );
+    assert_eq!(
+        app::launcher_hotkey_action(&make(SDL_SCANCODE_F12, true)),
+        None
+    );
 }

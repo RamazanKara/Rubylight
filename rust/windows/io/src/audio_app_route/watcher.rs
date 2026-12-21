@@ -96,10 +96,11 @@ pub(super) fn watch_starts(
     let mut next_sweep: Option<Instant> = None;
     let mut cached: Option<(u64, Vec<String>)> = None;
     loop {
-        let (mut guard, result) =
+        let (mut guard, result, did_sweep) =
             if std::mem::take(&mut sweep) {
                 next_sweep = None;
-                restore_unlocked_cached(apps, state, directory, &mut cached)
+                let (guard, result) = restore_unlocked_cached(apps, state, directory, &mut cached);
+                (guard, result, true)
             } else {
                 let now = Instant::now();
                 let sweep_at = *next_sweep.get_or_insert(now + SWEEP);
@@ -108,10 +109,12 @@ pub(super) fn watch_starts(
                 match starts.next(timeout)? {
                     None => {
                         next_sweep = None;
-                        restore_unlocked_cached(apps, state, directory, &mut cached)
+                        let (guard, result) =
+                            restore_unlocked_cached(apps, state, directory, &mut cached);
+                        (guard, result, true)
                     }
                     Some((pid, exe)) => match cached_exes(directory, &mut cached) {
-                        Err(error) => (state.lock().unwrap(), Err(error)),
+                        Err(error) => (state.lock().unwrap(), Err(error), false),
                         Ok(exes) => {
                             // Unrelated programs cost neither a journal read nor a routes lock.
                             if !exes
@@ -121,7 +124,7 @@ pub(super) fn watch_starts(
                                 continue;
                             }
                             match load(directory) {
-                                Err(error) => (state.lock().unwrap(), Err(error)),
+                                Err(error) => (state.lock().unwrap(), Err(error), false),
                                 Ok(journal) => {
                                     let guard = state.lock().unwrap();
                                     // Any still-active program costs no device call.
@@ -132,14 +135,18 @@ pub(super) fn watch_starts(
                                     }
                                     let result =
                                         restore_running(apps, &guard, directory, &[(pid, exe)]);
-                                    (guard, result)
+                                    (guard, result, false)
                                 }
                             }
                         }
                     },
                 }
             };
-        soon = matches!(&result, Err(error) if no_sound_yet(error)).then(|| Instant::now() + WATCH);
+        if matches!(&result, Err(error) if no_sound_yet(error)) {
+            soon = Some(Instant::now() + WATCH);
+        } else if did_sweep || matches!(&result, Ok(false)) {
+            soon = None;
+        }
         // One lock from the restore's device changes to the decision to
         // stop: a stream ending meanwhile finds the watcher either running
         // or gone.

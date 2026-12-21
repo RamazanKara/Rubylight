@@ -472,7 +472,7 @@ pub(crate) unsafe fn attach(
     height: u32,
 ) -> Result<()> {
     anyhow::ensure!(
-        width > 0 && rows.len() == width as usize * height as usize,
+        width > 0 && height > 0 && rows.len() == width as usize * height as usize,
         "encoder focus map of {} values is not {width}x{height}",
         rows.len()
     );
@@ -522,7 +522,8 @@ pub(crate) unsafe fn attach(
             validate_plane(plane, "AMF ROI map plane")?;
             let v = &*(*plane).pVtbl;
             let native = (v.GetNative.unwrap())(plane).cast::<u8>();
-            let pitch = (v.GetHPitch.unwrap())(plane) as usize;
+            let pitch = usize::try_from((v.GetHPitch.unwrap())(plane))
+                .context("AMF ROI map surface has a negative pitch")?;
             anyhow::ensure!(
                 !native.is_null() && pitch >= width as usize * 4,
                 "AMF ROI map surface is not writable host memory"
@@ -579,10 +580,16 @@ unsafe fn read_grid(buffer: *mut AMFBuffer, name: &'static str) -> Result<Option
         if interface.is_null() {
             return Ok(None);
         }
+        let iface_vtbl = (*interface).pVtbl;
+        anyhow::ensure!(
+            !iface_vtbl.is_null(),
+            "{name} returned an interface without a vtable"
+        );
+        let query_interface = crate::amf::slot((*iface_vtbl).QueryInterface, "QueryInterface")?;
+        let release_interface = crate::amf::slot((*iface_vtbl).Release, "Release")?;
         let mut queried = ptr::null_mut();
-        let result =
-            ((*(*interface).pVtbl).QueryInterface.unwrap())(interface, &SURFACE_IID, &mut queried);
-        ((*(*interface).pVtbl).Release.unwrap())(interface);
+        let result = query_interface(interface, &SURFACE_IID, &mut queried);
+        release_interface(interface);
         check(result).with_context(|| format!("{name} is not a surface"))?;
         let surface = queried.cast::<AMFSurface>();
         anyhow::ensure!(!surface.is_null(), "{name} returned no surface");
@@ -601,7 +608,8 @@ unsafe fn read_grid(buffer: *mut AMFBuffer, name: &'static str) -> Result<Option
             validate_plane(plane, name)?;
             let p = &*(*plane).pVtbl;
             let (width, height) = ((p.GetWidth.unwrap())(plane), (p.GetHeight.unwrap())(plane));
-            let pitch = (p.GetHPitch.unwrap())(plane) as usize;
+            let pitch = usize::try_from((p.GetHPitch.unwrap())(plane))
+                .context("AMF feedback plane has a negative pitch")?;
             let native = (p.GetNative.unwrap())(plane).cast::<u8>().cast_const();
             anyhow::ensure!(
                 width > 0

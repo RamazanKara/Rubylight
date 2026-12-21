@@ -14,7 +14,7 @@
 //! `Authorization` header, never to the image servers and never into a log line.
 
 use crate::state::Shared;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use butterpollo_session::steamgriddb as sgdb;
 use serde_json::{Value, json};
 use std::{
@@ -205,13 +205,19 @@ pub fn store_key(h: &Shared, key: Option<&str>) -> Result<()> {
         Some(key) => {
             sgdb::check_key(key).map_err(|message| anyhow::anyhow!(message))?;
             let folder = file.parent().unwrap_or(&h.directory);
-            let created = !folder.is_dir();
-            std::fs::create_dir_all(folder)?;
-            if created
-                && butterpollo_win_io::process::is_system()
-                && let Err(error) = butterpollo_win_io::process::restrict_to_administrators(folder)
-            {
-                tracing::warn!(%error, "the credentials folder could not be kept to administrators");
+            if butterpollo_win_io::process::is_system() {
+                std::fs::create_dir_all(&h.directory)?;
+                match std::fs::symlink_metadata(folder) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        butterpollo_win_io::process::create_folder_administrators_only(folder)?;
+                    }
+                    Err(error) => return Err(error.into()),
+                    Ok(_) => {}
+                }
+                butterpollo_win_io::process::restrict_to_administrators(folder)
+                    .with_context(|| format!("securing {}", folder.display()))?;
+            } else {
+                std::fs::create_dir_all(folder)?;
             }
             butterpollo_session::state::atomic_write(&file, key.as_bytes())?;
         }

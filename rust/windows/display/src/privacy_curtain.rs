@@ -36,7 +36,7 @@ use windows::{
             PAINTSTRUCT, SRCCOPY, SetBkMode, SetStretchBltMode, SetTextColor, StretchDIBits,
             TRANSPARENT,
         },
-        System::Threading::{CreateEventW, INFINITE, SetEvent},
+        System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject},
         UI::{
             Input::KeyboardAndMouse::{
                 MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
@@ -148,6 +148,12 @@ pub struct CurtainHandle {
     shutdown: Option<Arc<ShutdownEvent>>,
     monitors_covered: u32,
     worker: Option<thread::JoinHandle<()>>,
+}
+
+/// Pure check for whether `name` is the regular interactive `"Default"` desktop
+/// (rejecting `Winlogon` / secure desktops, screensavers, or unreadable desktops).
+pub(crate) fn is_default_desktop(name: Option<&str>) -> bool {
+    name.is_some_and(|n| n.eq_ignore_ascii_case("Default"))
 }
 
 /// Pure check for whether Windows switched away from the initial input desktop (including
@@ -281,20 +287,25 @@ impl Drop for CurtainHandle {
 /// Enumerate active Windows monitors with desktop coordinates and virtual-display flags.
 pub fn current_monitor_rects() -> Result<Vec<MonitorRect>> {
     crate::desktop::on_input_desktop(|| {
-        let monitors = crate::display::monitors()?;
-        let placed = crate::display::placed(&monitors);
-        Ok(placed
+        let monitors = crate::display::basic_monitors()?;
+        Ok(monitors
             .into_iter()
-            .filter_map(|p| {
-                let g = p.geometry?;
+            .filter_map(|monitor| {
+                let mode = crate::display::mode(&monitor.display_name).ok()?;
+                if mode.dmPelsWidth == 0 || mode.dmPelsHeight == 0 {
+                    return None;
+                }
+                // SAFETY: `mode` is a display DEVMODEW whose union holds `dmPosition`.
+                let position = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
+                let is_virtual = monitor.is_rubylight();
                 Some(MonitorRect {
-                    device_id: p.monitor.device_id.clone(),
-                    display_name: p.monitor.display_name.clone(),
-                    x: g.x,
-                    y: g.y,
-                    width: g.width,
-                    height: g.height,
-                    is_virtual: p.is_virtual,
+                    device_id: monitor.device_id,
+                    display_name: monitor.display_name,
+                    x: position.x,
+                    y: position.y,
+                    width: mode.dmPelsWidth,
+                    height: mode.dmPelsHeight,
+                    is_virtual,
                 })
             })
             .collect())
@@ -309,8 +320,16 @@ fn run_curtain_thread(
     ready_tx: mpsc::SyncSender<Result<u32, String>>,
     on_emergency_dismiss: impl Fn(),
 ) {
-    crate::desktop::keep_on_input_desktop();
-    let desktop_at_start = crate::desktop::input_desktop_name();
+    // Atomically verify the active input desktop is `"Default"` and attach this
+    // dedicated thread to that exact handle, refusing secure desktops (`Winlogon`
+    // / UAC / Lock screen) and any `SetThreadDesktop` failure without a TOCTOU gap.
+    let Some(desktop_at_start) = crate::desktop::attach_default_desktop() else {
+        tracing::info!(
+            "non-default, secure, or unattachable input desktop active; refusing to raise privacy curtain"
+        );
+        let _ = ready_tx.send(Ok(0));
+        return;
+    };
 
     // SAFETY: All Win32 window, hotkey, and timer operations below execute exclusively on
     // this dedicated thread and are cleaned up before the thread returns.
@@ -419,18 +438,12 @@ fn run_curtain_thread(
         let _ = ready_tx.send(Ok(covered));
 
         let mut dismissed_locally = false;
-        // Block on the shutdown event and queued messages together: setting
-        // the event (handle drop, watchdog cleanup) wakes the wait at once
-        // without posting to this thread id, and a signal latched before the
-        // loop starts still exits it on the first wait.
+        // Drain queued messages (including initial WM_PAINT from ShowWindow)
+        // before blocking in MsgWaitForMultipleObjects, and check the manual-reset
+        // shutdown event first so a signal latched before the loop starts exits
+        // immediately without stranding unread messages behind the wait.
         'message_loop: while !dismissed_locally {
-            let waited =
-                MsgWaitForMultipleObjects(Some(&[shutdown.0]), false, INFINITE, QS_ALLINPUT);
-            if waited.0 == WAIT_OBJECT_0.0 {
-                break;
-            }
-            if waited.0 != WAIT_OBJECT_0.0 + 1 {
-                // Any other result (e.g. WAIT_FAILED) must not spin the loop.
+            if WaitForSingleObject(shutdown.0, 0) == WAIT_OBJECT_0 {
                 break;
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).0 != 0 {
@@ -444,9 +457,9 @@ fn run_curtain_thread(
                 }
                 if msg.message == WM_TIMER && timer_id != 0 && msg.wParam.0 == timer_id {
                     let current = crate::desktop::input_desktop_name();
-                    if desktop_is_switched(desktop_at_start.as_deref(), current.as_deref()) {
+                    if desktop_is_switched(Some(desktop_at_start.as_str()), current.as_deref()) {
                         tracing::info!(
-                            from = ?desktop_at_start,
+                            from = %desktop_at_start,
                             to = ?current,
                             "input desktop switched (or secure desktop active); dismissing privacy curtain cleanly"
                         );
@@ -469,6 +482,18 @@ fn run_curtain_thread(
                     continue;
                 }
                 let _ = DispatchMessageW(&msg);
+            }
+            if dismissed_locally {
+                break;
+            }
+            let waited =
+                MsgWaitForMultipleObjects(Some(&[shutdown.0]), false, INFINITE, QS_ALLINPUT);
+            if waited.0 == WAIT_OBJECT_0.0 {
+                break;
+            }
+            if waited.0 != WAIT_OBJECT_0.0 + 1 {
+                // Any other result (e.g. WAIT_FAILED) must not spin the loop.
+                break;
             }
         }
 
@@ -618,7 +643,6 @@ mod tests {
 
     #[test]
     fn shutdown_event_latches_when_set() {
-        use windows::Win32::System::Threading::WaitForSingleObject;
         let shutdown = ShutdownEvent::new().unwrap();
         // SAFETY: `shutdown` owns the event until this test ends; zero timeout only reads it.
         assert_ne!(unsafe { WaitForSingleObject(shutdown.0, 0) }, WAIT_OBJECT_0);
@@ -644,6 +668,11 @@ mod tests {
 
     #[test]
     fn secure_desktop_access_denied_counts_as_desktop_switch() {
+        assert!(is_default_desktop(Some("Default")));
+        assert!(is_default_desktop(Some("default")));
+        assert!(!is_default_desktop(Some("Winlogon")));
+        assert!(!is_default_desktop(Some("Screen-saver")));
+        assert!(!is_default_desktop(None));
         assert!(!desktop_is_switched(Some("Default"), Some("default")));
         assert!(desktop_is_switched(Some("Default"), Some("Winlogon")));
         assert!(desktop_is_switched(Some("Default"), None));

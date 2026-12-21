@@ -103,6 +103,7 @@ fn devices_read_the_same_state_on_the_wire_and_from_the_native_api() {
         journal,
         count: 1,
         by: "Phone".into(),
+        generation: String::new(),
     });
     let native = suspended.native();
     assert_eq!(native.state, SuspendState::Suspended);
@@ -146,6 +147,7 @@ fn a_process_that_stays_suspended_stays_in_the_journal_and_blocks_a_new_suspend(
         journal: paused.clone(),
         count: 1,
         by: "Phone".into(),
+        generation: String::new(),
     });
     // The resume fails: the answer names the process, and the journal keeps it.
     let failed = resume_with(&f.host, Who::Console, &mut Fake { fails: true });
@@ -176,6 +178,7 @@ fn a_process_that_stays_suspended_stays_in_the_journal_and_blocks_a_new_suspend(
         journal: paused,
         count: 1,
         by: "Phone".into(),
+        generation: String::new(),
     });
     let resumed = resume_with(&f.host, Who::Console, &mut Fake { fails: false });
     assert_ne!(resumed.state, State::Refused);
@@ -430,6 +433,7 @@ fn resume_with_rev_rejects_unauthorized_caller_concurrent_with_suspend() {
         journal: paused,
         count: 1,
         by: owner.name.clone(),
+        generation: String::new(),
     });
     let _ = f.host.quick_suspend.changed();
     drop(slot);

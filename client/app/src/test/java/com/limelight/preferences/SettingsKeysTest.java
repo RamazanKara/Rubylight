@@ -63,7 +63,7 @@ public class SettingsKeysTest {
     };
     // Rows that open a screen or a dialog and store nothing under their key.
     private static final Set<String> ACTIONS = new HashSet<>(Arrays.asList(
-            "gpu_driver", "color_lut", "keyboard_shortcuts_editor", "stream_hotkeys", "controller_button_mapping",
+            "gpu_driver", "color_lut", "reset_vendor_key_hangs", "keyboard_shortcuts_editor", "stream_hotkeys", "controller_button_mapping",
             "controller_test", "controller_stick_calibration", "gyro_mapping_profiles", "stream_profiles", "performance_overlay_customize", "reset_osc", "check_updates_now", "help", "latency_benchmark", "report_problem", "about_app", "reset_all", "export_latency_csv",
             "pin_lock",
             "backup_and_sync",
@@ -149,7 +149,9 @@ public class SettingsKeysTest {
             "checkbox_tv_display_compatibility",
             "receive_decode_priority_default_on",
             "submit_hint_default_on",
-            "codec_low_latency_corruption_off"));
+            "codec_low_latency_corruption_off",
+            "checkbox_immediate_release",
+            "checkbox_fast_vsync"));
 
     static SharedPreferences prefs() {
         return PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication());
@@ -319,6 +321,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_capture_system_keys", new Read(true, false, c -> c.captureSystemKeys));
         reads.put("checkbox_system_keys_fullscreen_only", new Read(false, true, c -> c.systemKeysFullscreenOnly));
         reads.put("checkbox_right_alt_as_meta", new Read(false, true, c -> c.rightAltAsMeta));
+        reads.put("list_work_shortcut_mode", new Read("smart", "remote", c -> c.workShortcutMode));
         reads.put("checkbox_keyboard_follows_text_fields", new Read(true, false, c -> c.keyboardFollowsTextFields));
         reads.put("checkbox_clipboard_sync", new Read(false, true, c -> c.clipboardSync));
         reads.put("checkbox_gamepad_touchpad_as_mouse", new Read(false, true, c -> c.gamepadTouchpadAsMouse));
@@ -411,13 +414,15 @@ public class SettingsKeysTest {
         reads.put("list_network_grace", new Read("0", "30", c -> c.networkGraceSeconds));
         reads.put("list_hdr_format", new Read("auto", "hdr10", c -> c.hdrFormat));
         reads.put("list_fec_choice", new Read("host", "20", c -> c.fecChoice));
-        reads.put("checkbox_disable_warnings", new Read(false, true, c -> c.disableWarnings));
+        reads.put("checkbox_disable_warnings", new Read(true, false, c -> c.disableWarnings));
         reads.put("list_languages", new Read("default", "de", c -> c.language));
         reads.put("checkbox_small_icon_mode", new Read(false, true, c -> c.smallIconMode));
         reads.put("checkbox_quick_resume", new Read(false, true, c -> c.quickResume));
         reads.put("checkbox_ui_sounds", new Read(true, false, c -> c.uiSounds));
         reads.put("list_hevc_low_latency_mode", new Read("auto", "on", c -> c.hevcLowLatencyMode));
-        reads.put("checkbox_phone_performance_hints", new Read(true, false, c -> c.phonePerformanceHints));
+        reads.put("list_mtk_low_latency_mode", new Read("auto", "boost", c -> c.mtkLowLatencyMode));
+        reads.put("list_low_latency_release_mode", new Read("standard", "host_timing", c -> c.lowLatencyReleaseMode));
+        reads.put("checkbox_phone_performance_hints", new Read(false, true, c -> c.phonePerformanceHints));
         reads.put("list_decoder_cpu_warmup", new Read("off", "strong", c -> c.decoderCpuWarmup));
         reads.put("checkbox_fractional_vsync", new Read(true, false, c -> c.fractionalVsync));
         reads.put("checkbox_phase_lock", new Read(true, false, c -> c.phaseLock));
@@ -427,6 +432,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_client_roaming", new Read(true, false, c -> c.clientRoaming));
         reads.put("checkbox_roaming_metered", new Read(false, true, c -> c.roamingMetered));
         reads.put("jumbo_frames", new Read(false, true, c -> c.jumboFrames));
+        reads.put("checkbox_wifi_keepawake", new Read(true, false, c -> c.wifiKeepAwake));
         reads.put("checkbox_internet_play", new Read(true, false, c -> c.internetPlay));
         reads.put("conntest_auto", new Read(true, false, c -> c.conntestAuto));
         reads.put("checkbox_wake_on_lan", new Read(true, false, c -> c.wakeOnLan));

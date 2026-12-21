@@ -27,6 +27,7 @@
 #include "perf_hint.h"
 #include "present_scheduler.h"
 #include "vk_api.h"
+#include "front_buffer_compression.h"
 
 namespace vkr {
 
@@ -170,6 +171,11 @@ public:
     bool frontBufferUnavailable() const { return frontBufferUnavailable_; }
     // The swapchain is a front buffer
     bool frontBufferActive() const { return frontBuffer_; }
+    // The swapchain is a front buffer, compression disable was requested, and the driver did not
+    // confirm framebuffer compression is disabled (e.g. Adreno UBWC stayed active).
+    bool frontBufferCompressionUnconfirmed() const {
+        return frontBufferCompressionUnconfirmed_.load(std::memory_order_acquire);
+    }
     // The PC sends HDR, but the surface took no HDR format or dataspace, so it is tone mapped to SDR
     bool hdrToneMapped() const { return hdrToneMapped_; }
     // Frame Warp is drawn: the stream asked for it and its pass was set up (init())
@@ -284,6 +290,7 @@ private:
         VkDeviceQueueCreateInfo queue {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         std::vector<const char*> extensions;
         VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES};
+        FrontBufferCompression compression;
         VkDeviceCreateInfo info {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         // Chained to `queue` when the queues are created at a higher global priority
         VkDeviceQueueGlobalPriorityCreateInfoKHR globalPriority {VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR};
@@ -291,7 +298,7 @@ private:
 
     static VkInstance createVkInstance(VkApi& vk, bool* hasColorspaceExt, InstanceSetup& setup,
                                        bool frontBuffer = false);
-    static void prepareDevice(uint32_t queueFamily, bool hdrMetadata, bool displayTiming, DeviceSetup& setup);
+    VkResult tryCreateDevice(bool highPriority, VkDevice& device);
 
     struct HdrMetadata {
         VkHdrMetadataEXT vk {VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
@@ -432,6 +439,7 @@ private:
     std::atomic<bool> gpuDecodeWait_ {false};
     std::atomic<bool> frontBuffer_ {false};
     std::atomic<bool> frontBufferUnavailable_ {false};
+    std::atomic<bool> frontBufferCompressionUnconfirmed_ {false};
     // The continuous-refresh image stays acquired until the swapchain is retired.
     VkImage sharedImage_ = VK_NULL_HANDLE;
     bool sharedImagePresented_ = false;

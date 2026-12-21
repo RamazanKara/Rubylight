@@ -605,9 +605,35 @@ fn owner_stream(h: &HostShared) -> Option<Arc<Session>> {
         .cloned()
 }
 
+/// The exact stream session owned by a client device that holds, or would arm,
+/// the host's replay buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerSession {
+    session_id: String,
+    device: String,
+}
+
+impl OwnerSession {
+    /// The pinned stream session identifier.
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+}
+
+/// Returns the exact stream session owned by `device` that has, or would get, the replay
+/// buffer. Passing the returned [`OwnerSession`] to [`save_clip_for`] or [`record_for`]
+/// binds command execution exclusively to that session's replay buffer.
+pub fn owner_session(h: &HostShared, device: &str) -> Option<OwnerSession> {
+    let session = owner_stream(h)?;
+    crate::nvhttp::same_device(&session.launch.client.uuid, device).then(|| OwnerSession {
+        session_id: session.launch.id.clone(),
+        device: session.launch.client.uuid.clone(),
+    })
+}
+
 /// Whether `device` streams the stream that has, or would get, the replay buffer.
 pub fn owned_by(h: &HostShared, device: &str) -> bool {
-    owner_stream(h).is_some_and(|s| crate::nvhttp::same_device(&s.launch.client.uuid, device))
+    owner_session(h, device).is_some()
 }
 
 /// The running replay buffer, arming the owner's stream first when the feature was turned on
@@ -629,8 +655,58 @@ fn running(h: &HostShared) -> Result<Arc<Shared>, Reason> {
     Err(idle(h, &config).1)
 }
 
-fn ask(h: &HostShared, command: impl FnOnce(Reply) -> Command) -> Result<Answer, Reason> {
-    let shared = running(h)?;
+/// Resolves the replay buffer exclusively for `owner`'s exact stream session.
+/// Fails with [`Reason::PermissionDenied`] if stream ownership changed or `owner`'s
+/// session no longer owns (or cannot claim) the replay buffer.
+fn running_for_owner(h: &HostShared, owner: &OwnerSession) -> Result<Arc<Shared>, Reason> {
+    let session = h
+        .sessions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .active
+        .values()
+        .find(|s| {
+            !s.stopping()
+                && s.launch.id == owner.session_id
+                && s.launch.guest().is_none()
+                && s.launch.plain_stream()
+                && crate::nvhttp::same_device(&s.launch.client.uuid, &owner.device)
+        })
+        .cloned();
+    let Some(session) = session else {
+        return Err(Reason::PermissionDenied);
+    };
+    if let Some(shared) = h.dvr.active_for(&owner.session_id) {
+        return Ok(shared);
+    }
+    if h.dvr.active().is_some() {
+        return Err(Reason::PermissionDenied);
+    }
+    let config = h
+        .config
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if !config.dvr_enabled() {
+        return Err(Reason::Disabled);
+    }
+    eligibility(&session)?;
+    if let Some(shared) = start(h, &session, &config) {
+        return Ok(shared);
+    }
+    if h.dvr
+        .active()
+        .is_some_and(|active| active.session_id != owner.session_id)
+    {
+        return Err(Reason::PermissionDenied);
+    }
+    Err(Reason::Unknown)
+}
+
+fn ask_shared(
+    shared: &Arc<Shared>,
+    command: impl FnOnce(Reply) -> Command,
+) -> Result<Answer, Reason> {
     let (reply, answer) = sync_channel(1);
     if shared.push(command(Reply::Api(reply))).is_err() {
         // The worker is finishing with its stream.
@@ -641,6 +717,20 @@ fn ask(h: &HostShared, command: impl FnOnce(Reply) -> Command) -> Result<Answer,
         Err(RecvTimeoutError::Timeout) => Err(Reason::Busy),
         Err(RecvTimeoutError::Disconnected) => Err(Reason::NotStreaming),
     }
+}
+
+fn ask(h: &HostShared, command: impl FnOnce(Reply) -> Command) -> Result<Answer, Reason> {
+    let shared = running(h)?;
+    ask_shared(&shared, command)
+}
+
+fn ask_for(
+    h: &HostShared,
+    owner: &OwnerSession,
+    command: impl FnOnce(Reply) -> Command,
+) -> Result<Answer, Reason> {
+    let shared = running_for_owner(h, owner)?;
+    ask_shared(&shared, command)
 }
 
 /// Saves the replay buffer's last `secs` (all of it when `None`); blocks until written.
@@ -655,9 +745,47 @@ pub fn save_clip(h: &HostShared, secs: Option<u16>) -> Result<ClipSummary, Reaso
     }
 }
 
+/// Saves the replay buffer's last `secs` (all of it when `None`) exclusively on `owner`'s
+/// exact stream session; blocks until written.
+pub fn save_clip_for(
+    h: &HostShared,
+    owner: &OwnerSession,
+    secs: Option<u16>,
+) -> Result<ClipSummary, Reason> {
+    match ask_for(h, owner, |reply| Command::SaveClip {
+        secs: secs.unwrap_or(0),
+        reply,
+    })? {
+        Answer::Saved(clip) => Ok(clip),
+        Answer::Refused(reason) | Answer::Failed(reason) => Err(reason),
+        Answer::Started => Err(Reason::Unknown),
+    }
+}
+
 /// Starts (`true`) or stops a recording; a stop blocks until the file is finished.
 pub fn record(h: &HostShared, begin: bool) -> Result<Option<ClipSummary>, Reason> {
     let answer = ask(h, |reply| {
+        if begin {
+            Command::StartRecord { reply }
+        } else {
+            Command::StopRecord { reply }
+        }
+    })?;
+    match answer {
+        Answer::Started => Ok(None),
+        Answer::Saved(clip) => Ok(Some(clip)),
+        Answer::Refused(reason) | Answer::Failed(reason) => Err(reason),
+    }
+}
+
+/// Starts (`true`) or stops a recording exclusively on `owner`'s exact stream session;
+/// a stop blocks until the file is finished.
+pub fn record_for(
+    h: &HostShared,
+    owner: &OwnerSession,
+    begin: bool,
+) -> Result<Option<ClipSummary>, Reason> {
+    let answer = ask_for(h, owner, |reply| {
         if begin {
             Command::StartRecord { reply }
         } else {
@@ -733,3 +861,84 @@ pub fn reason_text(reason: Reason) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+    use butterpollo_session::session::Role;
+
+    #[test]
+    fn owner_session_rejects_save_and_record_after_stream_ownership_changes() {
+        let f = crate::state::test_support::Fixture::new();
+        let h = &f.host;
+        let root =
+            std::env::temp_dir().join(format!("rubylight-dvr-ownership-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        {
+            let mut config = h.config.write().unwrap();
+            config.values.insert("dvr_enabled".into(), "true".into());
+            config
+                .values
+                .insert("dvr_directory".into(), root.display().to_string());
+        }
+
+        let client_a = f.client(u32::MAX);
+        let mut client_b = client_a.clone();
+        client_b.name = "Other device".into();
+        client_b.uuid = "other-device".into();
+
+        // Stream A starts and arms the replay buffer.
+        let session_a = f.session(client_a.clone(), Role::Stream);
+        arm_owner(h);
+        assert!(h.dvr.active_for(&session_a.launch.id).is_some());
+
+        // Caller authorizes on Stream A and receives A's pinned OwnerSession.
+        let owner_a = owner_session(h, &client_a.uuid).expect("client A owns replay buffer");
+        assert_eq!(owner_a.session_id(), session_a.launch.id);
+
+        // Stream B joins, then Stream A ends so ownership transfers to Stream B.
+        let session_b = f.session(client_b.clone(), Role::Stream);
+        session_a.stop();
+        end(h, &session_a);
+        assert!(
+            h.dvr.active_for(&session_b.launch.id).is_some(),
+            "Stream B must now hold the active replay buffer"
+        );
+
+        // Commands authorized for Stream A must be rejected instead of executing on Stream B.
+        assert_eq!(
+            save_clip_for(h, &owner_a, Some(10)).unwrap_err(),
+            Reason::PermissionDenied
+        );
+        assert_eq!(
+            record_for(h, &owner_a, true).unwrap_err(),
+            Reason::PermissionDenied
+        );
+        assert!(
+            !status(h).recording,
+            "Stream B's replay buffer must remain untouched"
+        );
+
+        // Even if an old session is still present in `h.sessions` (not yet stopped) while
+        // `h.dvr` already belongs to Stream B, `running_for_owner` must still refuse it.
+        let session_a_live = f.session(client_a.clone(), Role::Stream);
+        let stale_owner = OwnerSession {
+            session_id: session_a_live.launch.id.clone(),
+            device: client_a.uuid.clone(),
+        };
+        assert_eq!(
+            save_clip_for(h, &stale_owner, Some(10)).unwrap_err(),
+            Reason::PermissionDenied
+        );
+        assert_eq!(
+            record_for(h, &stale_owner, true).unwrap_err(),
+            Reason::PermissionDenied
+        );
+        assert!(!status(h).recording);
+
+        session_a_live.stop();
+        session_b.stop();
+        end(h, &session_b);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

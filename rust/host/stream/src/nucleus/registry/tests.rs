@@ -170,3 +170,50 @@ mod hsc22_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn second_screen_cannot_claim_a_coop_slot_via_registry_join() {
+    let pc = Arc::new(fake::Pc::installed());
+    let registry = Registry::new(pc);
+    let apps = vec![App {
+        name: "Portal 2".into(),
+        cmd: format!("\"{}\" -novid", fake::EXE),
+        working_dir: String::new(),
+        prep: Vec::new(),
+        computed_id: None,
+        aliases: Vec::new(),
+        extra: BTreeMap::new(),
+    }];
+    let coop = registry.entries(&apps, "").remove(0);
+    let client: Client = serde_json::from_value(serde_json::json!({
+        "name": "Device A",
+        "cert": "",
+        "uuid": "A",
+        "perm": butterpollo_session::state::PLAY_DEVICE_PERMISSION,
+    }))
+    .unwrap();
+    let seat = registry
+        .admit(Admission {
+            launch: "a",
+            client: &client,
+            game: Game::Coop(&coop),
+            size: (1920, 1080),
+            config: &Config::default(),
+            warnings: Default::default(),
+            release_parked: &|| Ok(()),
+            instances: None,
+        })
+        .unwrap();
+
+    let second = client.second_screen();
+    assert_eq!(
+        registry.join(seat.session, &second),
+        Err(JoinError::Refused(Refused::NotPermitted))
+    );
+    let listed = registry.sessions();
+    assert_eq!(listed.len(), 1);
+    assert!(
+        listed[0].session.slots[1].seat.is_none(),
+        "second screen must not reserve a free co-op slot"
+    );
+}

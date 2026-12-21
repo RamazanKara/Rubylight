@@ -106,6 +106,10 @@ pub(crate) const HOST_STRINGS: &[(&str, &str)] = &[
     ),
     ("Night mode", "Nachtmodus"),
     ("Headphone surround", "Kopfhörer-Surround"),
+    ("Privacy curtain", "Sichtschutz"),
+    ("Blank", "Schwarz"),
+    ("Poster", "Poster"),
+    ("Save clip", "Clip speichern"),
     ("Encoder focus", "Encoder-Fokus"),
     ("Still areas", "Ruhige Bereiche"),
     ("Still areas and centre", "Ruhige Bereiche und Mitte"),
@@ -378,6 +382,15 @@ fn couch_menu_all_latin1_locale_catalogues_are_valid() {
         }
         for key in items::ALL {
             let path = items::label_path(key);
+            let label = lookup(&path).unwrap_or_else(|| panic!("{locale} missing {path}"));
+            assert_eq!(font::uncovered(&label), None, "{locale} {path}: {label}");
+            assert!(
+                label.chars().count() <= COLUMNS as usize,
+                "{locale} {path}: {label:?} exceeds {COLUMNS} chars"
+            );
+        }
+        for key in ["curtain_blank", "curtain_poster"] {
+            let path = format!("couch_menu/{key}");
             let label = lookup(&path).unwrap_or_else(|| panic!("{locale} missing {path}"));
             assert_eq!(font::uncovered(&label), None, "{locale} {path}: {label}");
             assert!(

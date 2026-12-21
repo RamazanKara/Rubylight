@@ -58,7 +58,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public int triggerDeadzonePercentage = DEFAULT_TRIGGER_DEADZONE;
     public int oscOpacity;
     // stretchVideo mirrors videoScaling == STRETCH for the renderers; change both with setVideoScaling.
-    public boolean stretchVideo, playHostAudio, disableWarnings;
+    public boolean stretchVideo, playHostAudio;
+    public boolean disableWarnings = DEFAULT_DISABLE_TOASTS;
     public int videoScaling = VideoScaling.FIT, videoAlignment = VideoScaling.CENTER;
     public int streamOrientation = StreamOrientation.AUTO;
     public boolean enableMic;
@@ -176,6 +177,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     }
 
     public boolean rightAltAsMeta;
+    /** Workstation keyboard shortcut routing ("smart", "local", or "remote"). */
+    public String workShortcutMode = "smart";
     public boolean keyboardFollowsTextFields;
     public boolean clipboardSync;
     public AnalogStickForScrolling analogStickForScrolling;
@@ -244,8 +247,24 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean reportDeviceBattery;
     /** The HEVC low-latency mode is Off; reference-frame invalidation for HEVC goes with it. */
     public boolean disableHevcLowLatency;
+    /** Opt-in MediaTek decoder low-latency tuning mode ({@code list_mtk_low_latency_mode}). */
+    public static final String MTK_LOW_LATENCY_MODE_PREF_STRING = "list_mtk_low_latency_mode";
+    public static final int MTK_LOW_LATENCY_AUTO = 0;
+    public static final int MTK_LOW_LATENCY_BOOST = 1;
+    public static final int MTK_LOW_LATENCY_OFF = 2;
+    /** Lowest-latency direct frame release method ({@code list_low_latency_release_mode}). */
+    public static final String LOW_LATENCY_RELEASE_MODE_PREF_STRING = "list_low_latency_release_mode";
+    public static final int LOW_LATENCY_RELEASE_STANDARD = 0;
+    public static final int LOW_LATENCY_RELEASE_HOST_TIMING = 1;
+    public static final int LOW_LATENCY_RELEASE_FAST_VSYNC = 2;
+    public static final int LOW_LATENCY_RELEASE_IMMEDIATE = 3;
+
     /** Auto or On while {@link #disableHevcLowLatency} is false; use {@link #hevcLowLatency()}. */
     public int hevcLowLatencyMode;
+    /** MediaTek tuning profile ({@link #MTK_LOW_LATENCY_AUTO}, BOOST, or OFF). */
+    public int mtkLowLatencyMode;
+    /** Lowest-latency direct output release method ({@link #LOW_LATENCY_RELEASE_STANDARD} by default). */
+    public int lowLatencyReleaseMode = LOW_LATENCY_RELEASE_STANDARD;
     public boolean phonePerformanceHints;
     public String decoderCpuWarmup = "off";
     public boolean fractionalVsync;
@@ -254,6 +273,8 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public boolean clientRoaming, roamingMetered;
     /** Jumbo video packets (Rubylight's MaxVideoPacket and x-rl-max-packet-size). Off by default. */
     public boolean jumboFrames;
+    /** Keep Wi-Fi awake (Rubylight's WifiKeepAwakeVersion and x-rl-video[0].wifiKeepAwake). On by default. */
+    public boolean wifiKeepAwake;
     /** Play over the internet: a punched path to a PC that offers it, after every direct path. */
     public boolean internetPlay;
     /** Whether Nightjar is allowed to send Wake-on-LAN magic packets. */
@@ -493,7 +514,14 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public static PreferenceConfiguration readPreferences(Context context, String hostUuid, HostCapabilities caps,
                                                           String appUuid, int appId, StreamLayers.Network network,
                                                           StreamScreen screen) {
-        return PreferenceReader.readLayered(context, hostUuid, caps, appUuid, appId, network, screen);
+        return readPreferences(context, hostUuid, caps, appUuid, null, appId, network, screen);
+    }
+
+    /** As above, also accepting the native library {@code stableId} as fallback when {@code appUuid} is empty. */
+    public static PreferenceConfiguration readPreferences(Context context, String hostUuid, HostCapabilities caps,
+                                                          String appUuid, String stableId, int appId,
+                                                          StreamLayers.Network network, StreamScreen screen) {
+        return PreferenceReader.readLayered(context, hostUuid, caps, appUuid, stableId, appId, network, screen);
     }
 
     /** The codec for all PCs, or the device's own choice when that is PyroWave too. */
@@ -592,6 +620,27 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
                 HEVC_LOW_LATENCY_ON : HEVC_LOW_LATENCY_AUTO;
     }
 
+    /** The MediaTek low-latency tuning mode: Auto by default, Boost or Off when opted in. */
+    public static int readMtkLowLatencyMode(SharedPreferences prefs) {
+        String value = prefs.getString(MTK_LOW_LATENCY_MODE_PREF_STRING, "auto");
+        if ("boost".equals(value)) return MTK_LOW_LATENCY_BOOST;
+        if ("off".equals(value)) return MTK_LOW_LATENCY_OFF;
+        return MTK_LOW_LATENCY_AUTO;
+    }
+
+    /** Parses the stored {@code list_low_latency_release_mode} string value. */
+    public static int parseLowLatencyReleaseMode(String value) {
+        if ("host_timing".equals(value)) return LOW_LATENCY_RELEASE_HOST_TIMING;
+        if ("fast_vsync".equals(value)) return LOW_LATENCY_RELEASE_FAST_VSYNC;
+        if ("immediate".equals(value)) return LOW_LATENCY_RELEASE_IMMEDIATE;
+        return LOW_LATENCY_RELEASE_STANDARD;
+    }
+
+    /** Lowest-latency direct output release method: Standard by default. */
+    public static int readLowLatencyReleaseMode(SharedPreferences prefs) {
+        return parseLowLatencyReleaseMode(prefs.getString(LOW_LATENCY_RELEASE_MODE_PREF_STRING, "standard"));
+    }
+
     /** The HEVC low-latency mode the decoder uses: Off whenever {@link #disableHevcLowLatency} says so. */
     public int hevcLowLatency() {
         return disableHevcLowLatency ? HEVC_LOW_LATENCY_OFF : hevcLowLatencyMode;
@@ -608,6 +657,10 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
 
     static boolean migrateAutoReconnectDefault(SharedPreferences prefs) {
         return PreferenceMigrations.migrateAutoReconnectDefault(prefs);
+    }
+
+    static boolean migrateDisableWarningsDefault(SharedPreferences prefs) {
+        return PreferenceMigrations.migrateDisableWarningsDefault(prefs);
     }
 
     public String resolutionSource() {

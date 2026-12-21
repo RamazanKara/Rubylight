@@ -262,7 +262,7 @@ fn a_channel_closed_by_the_client_is_reported_and_stops_sends() {
             link.client_channel(label)
         };
         link.client.direct_api().close_data_channel(id);
-        link.run(Duration::from_millis(60));
+        link.run(CHANNEL_CLOSE_WAIT);
         assert!(
             link.host_events.contains(&TransportEvent::ChannelClosed {
                 label: label.into()

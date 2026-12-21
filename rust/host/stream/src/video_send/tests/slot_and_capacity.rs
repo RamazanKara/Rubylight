@@ -85,6 +85,7 @@ fn a_keyframe_waiting_for_the_sender_also_blocks_the_next_claim() {
         next_wire_frame: 1,
         skipped: 0,
         dvr_discontinuity: false,
+        wake_idle: false,
         error: None,
     };
     assert_eq!(state.backlog().unwrap(), 1);
@@ -691,9 +692,11 @@ fn finish_on_drop_wakes_blocked_enqueue_when_transport_panics() {
     };
     let slot = Arc::new(Slot {
         state: Mutex::new(empty_state()),
+        recovery_lead_nanos: AtomicU64::new(slot::NO_RECOVERY_LEAD),
         slabs: SlabPool::default(),
         changed: Condvar::new(),
         ready_changed: Condvar::new(),
+        ready_signal: butterpollo_win_graphics::timing::Signal::new().unwrap(),
         stop: AtomicBool::new(false),
         stop_signal: butterpollo_win_graphics::timing::Signal::new().unwrap(),
         stream_id: "panic-transport".into(),

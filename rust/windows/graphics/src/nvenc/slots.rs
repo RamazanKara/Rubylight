@@ -233,7 +233,8 @@ impl Session {
         self.slot(input)
     }
     /// The slot of a D3D12 conversion target, registered the first time the
-    /// target comes round with the READBACK buffer `output` makes.
+    /// target comes round (or re-registered if a bitrate increase requires a
+    /// larger READBACK buffer) with the READBACK buffer `output` makes.
     pub(super) fn resource_slot(
         &mut self,
         resource: &ID3D12Resource,
@@ -241,14 +242,38 @@ impl Session {
         output: impl FnOnce(u32) -> Result<ID3D12Resource>,
     ) -> Result<usize> {
         let key = resource.as_raw() as usize;
-        if let Some(index) = self.slots.iter().position(|slot| slot.input.key == key) {
-            if let Some(d3d12) = self.d3d12.as_mut() {
-                d3d12.ring.record_hit(key);
-            }
-            self.surfaces_444.record_hit(key);
-            return Ok(index);
-        }
         let size = encoder::readback_size(&self.stream, self.vbv_increase);
+        if let Some(index) = self.slots.iter().position(|slot| slot.input.key == key) {
+            let needs_grow = self.slots[index]
+                .input
+                .d3d12
+                .as_ref()
+                .is_some_and(|d| d.size < size);
+            if !needs_grow {
+                if let Some(d3d12) = self.d3d12.as_mut() {
+                    d3d12.ring.record_hit(key);
+                }
+                self.surfaces_444.record_hit(key);
+                return Ok(index);
+            }
+            if self.slot_pending(index) {
+                self.drain()?;
+                if self.slot_pending(index) {
+                    bail!("NVENC D3D12 slot stayed pending while growing its readback buffer");
+                }
+            }
+            let _guard = self.guard()?;
+            match cleanup_slot(&self.functions, self.raw, self.api, &mut self.slots[index]) {
+                Ok(()) => {
+                    self.slots[index].release();
+                    self.trim_released();
+                }
+                Err(error) => {
+                    self.slots[index].input.key = 0;
+                    return Err(error);
+                }
+            }
+        }
         let buffer = output(size)?;
         self.slot(Input {
             key,
@@ -279,14 +304,29 @@ impl Session {
     pub(super) fn clear_inputs(&mut self) -> Result<()> {
         self.drain()?;
         let _guard = self.guard()?;
+        let mut first_error = None;
         for slot in &mut self.slots {
-            cleanup_slot(&self.functions, self.raw, self.api, slot)?;
+            if slot.released() {
+                continue;
+            }
+            match cleanup_slot(&self.functions, self.raw, self.api, slot) {
+                Ok(()) => slot.release(),
+                Err(error) => {
+                    // Mark key = 0 so future lookups never reuse a partially
+                    // cleaned slot while keeping it for `retry_deferred`/drop.
+                    slot.input.key = 0;
+                    first_error.get_or_insert(error);
+                }
+            }
         }
-        self.slots.clear();
+        self.slots.retain(|slot| !slot.released());
         if let Some(d3d12) = self.d3d12.as_mut() {
             d3d12.ring.clear();
         }
         self.surfaces_444.clear();
-        Ok(())
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }

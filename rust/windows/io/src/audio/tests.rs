@@ -300,9 +300,11 @@ fn capture_discontinuities_keep_the_combined_backlog_bounded() {
             let expected = &input[input.len() - kept_ms * 48 * 2..];
             assert_eq!(output.len(), expected.len());
             if captured_ms > limit_ms {
-                // `Resampler::bound` applies a 2 ms (96-frame) fade-in at the trim boundary.
+                // `Resampler::bound` applies a 2 ms (96-frame) crossfade from the last
+                // discarded frame so trims do not dip to silence or click.
                 let fade = 48_000 / 500;
-                assert_eq!(output[0], 0.0);
+                let last_discarded = input[input.len() - kept_ms * 48 * 2 - 2];
+                assert_eq!(output[0], last_discarded);
                 assert_eq!(
                     output[fade * 2..],
                     expected[fade * 2..],
@@ -533,6 +535,27 @@ fn position_tracker_ignores_startup_priming_jumps_and_counts_mid_stream_drops() 
 }
 
 #[test]
+fn work_playback_preserves_a_short_stall_and_bounds_a_long_one_to_one_batch() {
+    for (queued, kept) in [(7, 7), (8, 8), (12, 6)] {
+        let mut samples = capture_samples(48_000);
+        for _ in 0..queued {
+            captured(&mut samples, &[0.25; 480], 0);
+        }
+        let mut block = Vec::new();
+        let mut total_trimmed = 0usize;
+        for _ in 0..kept {
+            let result = samples.read_playback(240, &mut block);
+            assert!(result.read.is_some());
+            assert_eq!(block.len(), 480);
+            total_trimmed += result.trimmed_frames;
+        }
+        assert!(samples.read_playback(240, &mut block).read.is_none());
+        assert_eq!(total_trimmed as u64, (queued - kept) * 240);
+        assert_eq!(samples.trimmed, (queued - kept) * 240);
+    }
+}
+
+#[test]
 fn capture_samples_bounds_post_stall_backlog_using_output_rate() {
     for (rate, packet_frames) in [(96_000, 480), (176_400, 882), (44_100, 221)] {
         let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, 2).unwrap();
@@ -640,4 +663,133 @@ fn opus_decoder_uses_previous_frame_size_for_in_band_fec_and_preserves_it() {
         state.decode_calls,
         vec![(true, 960, 1), (true, 480, 0), (false, 480, 0)]
     );
+}
+
+#[test]
+fn timed_work_playback_enables_pi_drift_and_preserves_timestamps_across_many_reads() {
+    use butterpollo_media_policy::workstation::playback::CaptureTimes;
+    use std::time::{Duration, Instant};
+
+    let mut samples = capture_samples(48_000);
+    samples.resampler.preallocate_drift_table();
+    let mut times = CaptureTimes::default();
+    let origin = Instant::now();
+    let block = [0.25f32; 240 * 2];
+    let mut out = Vec::new();
+    let mut pushed_frames = 0u64;
+    let mut cursor_frames = 0u64;
+    let mut prev = None;
+
+    let push_block = |samples: &mut CaptureSamples,
+                      times: &mut CaptureTimes,
+                      pushed: &mut u64,
+                      cursor: &mut u64| {
+        let before_trimmed = samples.trimmed;
+        let at = origin + Duration::from_nanos(*pushed * 1_000_000_000 / 48_000);
+        captured(samples, &block, 0);
+        *cursor += samples.trimmed - before_trimmed;
+        times.push(240, Some(at), samples.resampler.queued());
+        *pushed += 240;
+    };
+
+    let mut read_checked = |samples: &mut CaptureSamples,
+                            times: &mut CaptureTimes,
+                            cursor: &mut u64,
+                            prev: &mut Option<Instant>| {
+        let result = samples.read_playback(240, &mut out);
+        let tracked = result.read.expect("timed Work read must succeed");
+        assert_eq!(out.len(), 240 * 2);
+        let remaining = samples.resampler.queued();
+        let stamp = times
+            .read_resampled(result.trimmed_frames, result.read, remaining)
+            .expect("timed Work read must never clear timestamps under PI drift");
+        *cursor += result.trimmed_frames as u64;
+        let total_thirds = *cursor * 62_500;
+        let expected_ns = total_thirds / 3
+            + (((total_thirds % 3) as f64 + tracked.start_phase * 62_500.0) / 3.0).floor() as u64;
+        assert_eq!(
+            stamp,
+            origin + Duration::from_nanos(expected_ns),
+            "timed Work timestamp drifted from exact resampled input position"
+        );
+        if let Some(prior) = *prev {
+            assert!(
+                stamp > prior,
+                "timed Work timestamps must advance monotonically"
+            );
+        }
+        *prev = Some(stamp);
+        *cursor += tracked.consumed_frames as u64;
+        (result.trimmed_frames, tracked.consumed_frames)
+    };
+
+    // Seed 45 ms (2160 frames > 30 ms target, < 50 ms bound) so PI drift engages positive trim.
+    for _ in 0..9 {
+        push_block(
+            &mut samples,
+            &mut times,
+            &mut pushed_frames,
+            &mut cursor_frames,
+        );
+    }
+    assert_eq!(samples.resampler.queued(), 2160);
+
+    let mut saw_positive_drift = false;
+    let mut saw_241 = false;
+    for _ in 0..200 {
+        let (trimmed, consumed) =
+            read_checked(&mut samples, &mut times, &mut cursor_frames, &mut prev);
+        assert_eq!(trimmed, 0);
+        saw_positive_drift |= samples.resampler.drift_ppm() > 0.0;
+        saw_241 |= consumed == 241;
+        push_block(
+            &mut samples,
+            &mut times,
+            &mut pushed_frames,
+            &mut cursor_frames,
+        );
+    }
+    assert!(saw_positive_drift, "expected PI drift to engage positively");
+    assert!(
+        saw_241,
+        "expected positive PI drift to consume 241 input frames on at least one block"
+    );
+
+    // Trigger a backlog trim (> 50 ms) while PI drift and fractional phase are active.
+    for _ in 0..12 {
+        push_block(
+            &mut samples,
+            &mut times,
+            &mut pushed_frames,
+            &mut cursor_frames,
+        );
+    }
+    let (trimmed, _) = read_checked(&mut samples, &mut times, &mut cursor_frames, &mut prev);
+    assert!(trimmed > 0, "expected >50 ms burst to trigger backlog trim");
+
+    // Drain below 30 ms target so PI drift steers negative and consumes 239-frame blocks.
+    for _ in 0..3 {
+        read_checked(&mut samples, &mut times, &mut cursor_frames, &mut prev);
+    }
+    let mut saw_negative_drift = false;
+    let mut saw_239 = false;
+    for _ in 0..160 {
+        let (trimmed, consumed) =
+            read_checked(&mut samples, &mut times, &mut cursor_frames, &mut prev);
+        assert_eq!(trimmed, 0);
+        saw_negative_drift |= samples.resampler.drift_ppm() < 0.0;
+        saw_239 |= consumed == 239;
+        push_block(
+            &mut samples,
+            &mut times,
+            &mut pushed_frames,
+            &mut cursor_frames,
+        );
+    }
+    assert!(saw_negative_drift, "expected PI drift to steer negative");
+    assert!(
+        saw_239,
+        "expected negative PI drift to consume 239 input frames on at least one block"
+    );
+    assert!(samples.take_trimmed(48_000) > 0);
 }

@@ -106,6 +106,9 @@ follow Foundation Sunshine's src/nvenc/. Its native YUV 4:4:4 path for NVENC (co
 79423092eda6ccd011e58d04236c8f16e02765c5, src/nvenc/common_impl/ and the
 convert_yuv444_* shaders) was compared with LizardByte Sunshine's, where that path
 originates and from which Rubylight's is ported (see LizardByte Sunshine below).
+On 2026-12-21, RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight)
+restored the AMF and NVENC controls and adapted the NVENC rate control code to
+retain the configured VBR peak when the stream bitrate changes.
 
 The optional NVENC high refresh mode in rust/core/media-policy/src/nvenc.rs
 follows resolve_two_pass in AlkaidLab/foundation-sunshine, src/nvenc/frame_budget.cpp
@@ -194,6 +197,21 @@ default values and L1 limits of the dolby_vision crate 3.4.0 of dovi_tool
 (https://github.com/quietvoid/dovi_tool, tag libdovi-3.4.0), Copyright (c) 2026
 quietvoid, MIT. The MIT terms are included in rust/THIRD_PARTY.md.
 
+Intel Video Processing Library
+
+The Quick Sync bindings use Intel's Video Processing Library headers in
+rust/windows/abi/include/vpl (https://github.com/intel/libvpl), Copyright
+(c) 2020 Intel Corporation, MIT. See third-party/licenses/libvpl-LICENSE.txt.
+
+Annex
+
+The Windows child desktop (rust/windows/io/src/workstation/desktop.rs,
+used by rust/probes/src/workstation/connect.rs)
+adapts the ActiveX session viewer from Rubylight's earlier port of Annex
+(https://github.com/mattxslv/annex), Copyright (c) 2026 mattxslv, with ocr1n's
+launcher rework (mattxslv/annex#2). The MIT terms are in
+third-party/licenses/annex-LICENSE.txt.
+
 Nucleus Co-op
 
 Background streaming and co-op (rust/core/session/src/nucleus/, rust/windows/io/src/nucleus/)
@@ -203,28 +221,6 @@ licensed. Rubylight neither bundles nor downloads them: the user downloads
 Nucleus Co-op 2.4.2 from its GitHub release and chooses its folder, whose
 NucleusCoop.exe the host checks by size and SHA-256. Game handlers come from Nucleus Co-op's
 handler hub and are the user's own content.
-
-ANR frame generation (Neural Rendering)
-
-The per-app frame generation switch (rust/core/session/src/neural.rs, rust/host/stream/src/neural.rs)
-installs ANR frame generation by apex-compute (https://github.com/apex-compute/ANR),
-release FG-V.B16, into a game's folder. Its authors publish no license for it.
-Rubylight does not host, bundle, mirror or modify any of its files: at the user's
-request the host downloads the release's anr-fg-V.B16-full.zip and
-anr-fg-V.B16-addon.zip from that GitHub release on the user's PC, checks them against
-the SHA-256 Rubylight pins, GitHub's digests and the release's SHA256SUMS.txt, and
-copies the files unmodified. The full package carries OptiScaler (GPL-3.0) with its
-license texts, which are copied with it. The console titles the feature
-Neural Rendering and Nightjar calls it frame generation; neither names the mod
-(ANR/OptiScaler) in the UI.
-
-AMDNR (Rubylight 3.0's Neural Rendering)
-
-Rubylight 3.0's per-app Neural Rendering switch installed AMDNR by 3zwr1
-(https://github.com/3zwr1/AMD-NR---OptiScaler), a GPL-3.0 licensed fork of
-OptiScaler, and its lmxxf runtime by Kien (MIT), downloaded only at the user's request
-and copied unmodified. ANR frame generation replaced it on 2026-11-14; Rubylight now
-only removes AMDNR from the games it put it in, by the manifest it wrote then.
 
 InputPlumber and SDL
 
@@ -312,6 +308,18 @@ The base CPU work and rest intervals for Balanced, Strong and Sustained and the
 battery temperature limits in client/app/src/main/java/com/limelight/binding/video/
 DecoderCpuWarmup.java follow derflacco's app/src/main/java/com/limelight/perf/
 CpuWarmUp.java, branch Artemide_Experimental_Async, commit bfdadbb8 (GPL-3.0).
+
+Nightjar's opt-in Fast V-Sync cooperative pacing helper (client/app/src/main/java/
+com/limelight/binding/video/NanoPacer.java), opt-in Immediate frame release
+(releaseOutputBuffer with timestamp 0L, GPU Raw mode), and opt-in MediaTek Boost
+preset keys (media.low-latency.enable, vendor.low-latency.enable, ultra-low-latency,
+KEY_PRIORITY=0, and try 1 vdec-lowlatency) are adapted from derflacco's fork
+(https://github.com/derflacco/moonlight-android, branch Artemide_Experimental_Async,
+NanoPacer.java commit 6796bc6c and MediaCodecHelper.java/MediaCodecDecoderRenderer.java
+commit bfdadbb8, GPL-3.0). Modified for Rubylight/Nightjar by RamazanKara
+(https://github.com/RamazanKara/Rubylight, GPL-3.0-only) on 2026-12-21 to add stop
+signaling, direct BufferInfo forwarding, format-change propagation, strict 1:1 rate
+matching, bounded drain/wait/spin, static rate tables, and propagated codec errors.
 
 Moonlight iOS/tvOS (Apple TV controller selection)
 

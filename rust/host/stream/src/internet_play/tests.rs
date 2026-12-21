@@ -390,7 +390,7 @@ mod lan_priority_tests {
         let lan: IpAddr = "192.168.1.50".parse().unwrap();
         let mapped: IpAddr = "::ffff:192.168.1.50".parse().unwrap();
         let direct_v6: IpAddr = "2001:db8::9".parse().unwrap();
-        let _held = SERVICE.lock().unwrap();
+        let _held = SERVICE.write().unwrap();
         assert_eq!(peer_outer_endpoint(lan), None);
         assert_eq!(peer_outer_endpoint(mapped), None);
         assert_eq!(peer_outer_endpoint(direct_v6), None);

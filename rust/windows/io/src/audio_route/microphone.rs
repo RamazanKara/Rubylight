@@ -54,10 +54,38 @@ pub(super) fn microphone_owns_recording_with(
     mic_active: &std::sync::atomic::AtomicBool,
     directory: &Path,
 ) -> bool {
-    mic_active.load(std::sync::atomic::Ordering::Acquire)
-        || microphone_pending(directory)
-            .map(|pending| pending.is_some())
-            .unwrap_or(true)
+    if mic_active.load(std::sync::atomic::Ordering::Acquire) {
+        return true;
+    }
+    match microphone_pending(directory) {
+        Ok(pending) => pending.is_some(),
+        Err(error) if error.is::<serde_json::Error>() => {
+            let path = microphone_path(directory);
+            let corrupt = path.with_extension("json.corrupt");
+            tracing::warn!(
+                path = %path.display(),
+                quarantine = %corrupt.display(),
+                error = %error,
+                "corrupt microphone recovery journal; quarantining and releasing capture recovery"
+            );
+            if let Err(rename_error) = std::fs::rename(&path, &corrupt) {
+                tracing::warn!(
+                    path = %path.display(),
+                    quarantine = %corrupt.display(),
+                    error = %rename_error,
+                    "failed to quarantine corrupt microphone recovery journal"
+                );
+            }
+            false
+        }
+        Err(error) => {
+            tracing::warn!(
+                error = %error,
+                "failed to read microphone recovery journal; assuming microphone still owns recording"
+            );
+            true
+        }
+    }
 }
 
 fn restore_microphone(directory: &Path) -> Result<()> {

@@ -4,7 +4,10 @@ use super::*;
 use crate::tls::Connection;
 use butterpollo_media_policy::rtsp::Negotiated;
 use butterpollo_session::{session::Role, state::Client};
-use std::sync::{OnceLock, atomic::Ordering};
+use std::sync::atomic::Ordering;
+
+const TEST_HOST_CERT_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.pem");
+const TEST_HOST_KEY_PEM: &str = include_str!("../../../../core/crypto/testdata/test-host.key");
 
 pub struct Fixture {
     pub host: Shared,
@@ -18,34 +21,24 @@ impl Fixture {
     pub fn new() -> Self {
         Self::load(Self::profile())
     }
-    /// A new profile directory holding the fixture's host identity.
+    /// A new profile directory holding the fixture's static test-only host identity.
     pub fn profile() -> std::path::PathBuf {
-        static IDENTITY: OnceLock<Identity> = OnceLock::new();
-        let identity = IDENTITY.get_or_init(|| Identity::generate().unwrap());
         let directory =
             std::env::temp_dir().join(format!("butterpollo-parity-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(directory.join("credentials")).unwrap();
-        std::fs::write(
-            directory.join("credentials/cacert.pem"),
-            &identity.certificate,
-        )
-        .unwrap();
-        std::fs::write(
-            directory.join("credentials/cakey.pem"),
-            &identity.private_pem,
-        )
-        .unwrap();
+        std::fs::write(directory.join("credentials/cacert.pem"), TEST_HOST_CERT_PEM).unwrap();
+        std::fs::write(directory.join("credentials/cakey.pem"), TEST_HOST_KEY_PEM).unwrap();
         directory
     }
     /// The host from the profile in `directory`.
     pub fn load(directory: std::path::PathBuf) -> Self {
         let host = Host::load(directory.clone(), directory.join("assets"), None).unwrap();
-        // Supply capabilities without starting the GPU probe or host runtime.
+        // Model the AMF capabilities in the default serverinfo snapshots.
+        *host.probed_encoder.lock().unwrap() = "amf";
         host.codecs.store(0x1 | 0x100 | 0x200, Ordering::Release);
         host.probing_codecs.store(false, Ordering::Release);
         host.startup_codecs.send_replace(true);
         host.startup_packed.send_replace(true);
-        host.neural.fake_hardware.store(true, Ordering::Release);
         Self { host }
     }
     pub fn client(&self, perm: u32) -> Client {

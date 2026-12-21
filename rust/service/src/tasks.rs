@@ -82,6 +82,9 @@ fn run(host: &Path, args: &[OsString], timeout: Duration, stop: &Signal) -> Resu
         .first()
         .map(|arg| arg.to_string_lossy().trim_start_matches('-').to_owned())
         .unwrap_or_default();
+    if stop.wait(Duration::ZERO)? {
+        bail!("--{task} was ended as the service stops");
+    }
     let job = Job::new()?;
     // Suspended until it is in its job, so that nothing it starts escapes.
     let mut child = Command::new(host)

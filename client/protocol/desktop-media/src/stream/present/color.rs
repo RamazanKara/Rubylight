@@ -159,6 +159,47 @@ pub(in crate::stream) const SDL_COLORSPACE_BT2020_SDR_LIMITED: SDL_Colorspace =
 pub(in crate::stream) const SDL_COLORSPACE_BT2020_SDR_FULL: SDL_Colorspace =
     SDL_Colorspace(0x2210_25C9);
 
+/// Fills unspecified FFmpeg frame colour metadata (`AVCOL_RANGE_UNSPECIFIED = 0`,
+/// `AVCOL_SPC_UNSPECIFIED = 2`) from the negotiated stream `setup`, while preserving any
+/// range or matrix explicitly signalled by the bitstream (including identity `AVCOL_SPC_RGB = 0`).
+pub(super) fn apply_setup_color_defaults(
+    info: &mut FrameInfo,
+    setup: &nightjar_core::session::VideoSetup,
+) {
+    if info.color_range == 0 {
+        info.color_range = if setup.color_range == nightjar_core::sdp::COLOR_RANGE_FULL {
+            2
+        } else {
+            1
+        };
+    }
+    if info.color_space == 2 {
+        info.color_space = match setup.color_space {
+            nightjar_core::sdp::COLORSPACE_REC_601 => 5,
+            nightjar_core::sdp::COLORSPACE_REC_2020 => 9,
+            _ => 1,
+        };
+    }
+}
+
+/// Preserves already-resolved colour metadata from `resolved` when a mapped hardware frame
+/// (`VAAPI` / `VideoToolbox`) reports unspecified range (`0`), matrix (`2`), or transfer
+/// (internal `0` or FFmpeg `AVCOL_TRC_UNSPECIFIED = 2`).
+// Linux (VAAPI) and macOS/iOS (VideoToolbox) HLG plane-shader mapping; tested everywhere.
+#[cfg(any(unix, test))]
+pub(super) fn merge_mapped_color_info(mut mapped: FrameInfo, resolved: &FrameInfo) -> FrameInfo {
+    if mapped.color_range == 0 {
+        mapped.color_range = resolved.color_range;
+    }
+    if mapped.color_space == 2 {
+        mapped.color_space = resolved.color_space;
+    }
+    if matches!(mapped.color_trc, 0 | 2) {
+        mapped.color_trc = resolved.color_trc;
+    }
+    mapped
+}
+
 /// FFmpeg's colour description as an SDL colorspace, using the presenter's `hdr` decision so
 /// 10-bit SDR BT.2020 frames never receive SDL's PQ-carrying `SDL_COLORSPACE_BT2020_*` spaces.
 pub(super) fn colorspace_for(info: &FrameInfo, hdr: bool) -> SDL_Colorspace {
@@ -172,7 +213,10 @@ pub(super) fn colorspace_for(info: &FrameInfo, hdr: bool) -> SDL_Colorspace {
     // with no transfer signaled in an HDR session. An explicit transfer (HLG, or an SDR
     // transfer in an HDR-negotiated session, e.g. before the host's HDR mode arrives or
     // after it toggles back) keeps its own space below instead of being PQ-decoded.
-    if hdr && (info.color_trc == TRC_PQ || (info.color_trc == 0 && matches!(info.color_space, 9 | 10))) {
+    if hdr
+        && (info.color_trc == TRC_PQ
+            || (matches!(info.color_trc, 0 | 2) && matches!(info.color_space, 9 | 10)))
+    {
         return if full {
             SDL_COLORSPACE_BT2020_FULL
         } else {
@@ -194,7 +238,7 @@ pub(super) fn colorspace_for(info: &FrameInfo, hdr: bool) -> SDL_Colorspace {
 /// because the session negotiated HDR). An explicit HLG or SDR transfer is never PQ, even
 /// in an HDR session.
 pub(super) fn hdr_pq_frame(hdr: bool, info: &FrameInfo) -> bool {
-    hdr && (info.color_trc == TRC_PQ || (info.color_trc == 0 && info.ten_bit != 0))
+    hdr && (info.color_trc == TRC_PQ || (matches!(info.color_trc, 0 | 2) && info.ten_bit != 0))
 }
 
 /// FFmpeg's colour description as an SDL colorspace, inferring HDR from the frame's VUI transfer.
@@ -202,7 +246,7 @@ pub(super) fn hdr_pq_frame(hdr: bool, info: &FrameInfo) -> bool {
 pub(super) fn colorspace(info: &FrameInfo) -> SDL_Colorspace {
     let hdr = info.color_trc == TRC_PQ
         || info.color_trc == TRC_HLG
-        || (info.color_trc == 0 && matches!(info.color_space, 9 | 10));
+        || (matches!(info.color_trc, 0 | 2) && matches!(info.color_space, 9 | 10));
     colorspace_for(info, hdr)
 }
 
@@ -389,12 +433,25 @@ mod tests {
             "HLG headroom/white changes must update uniforms without destroying VideoTexture"
         );
 
-        let pq_info = FrameInfo { color_trc: TRC_PQ, ..info };
+        let pq_info = FrameInfo {
+            color_trc: TRC_PQ,
+            ..info
+        };
         let pq = planar_parameters(&pq_info, layout, true, 1.0, 2.5);
-        assert!(planar_format_changed(p_low, pq), "transfer change is structural");
+        assert!(
+            planar_format_changed(p_low, pq),
+            "transfer change is structural"
+        );
 
-        let resized = media::PlanarLayout { width: 1920, height: 1080, ..layout };
+        let resized = media::PlanarLayout {
+            width: 1920,
+            height: 1080,
+            ..layout
+        };
         let p_small = planar_parameters(&info, resized, true, 1.0, 2.5);
-        assert!(planar_format_changed(p_low, p_small), "dimensions change is structural");
+        assert!(
+            planar_format_changed(p_low, p_small),
+            "dimensions change is structural"
+        );
     }
 }

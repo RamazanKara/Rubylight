@@ -191,13 +191,13 @@ pub struct Lease {
 impl Lease {
     pub fn acquire(output: &str, selection: &str) -> Result<Self> {
         let applied = installed(selection)?;
-        let monitor = crate::display::monitors()?
+        let monitor = crate::display::basic_monitors()?
             .into_iter()
             .find(|m| m.display_name == output || m.device_id == output)
             .context("ICC output disappeared")?;
         let system = crate::desktop::is_system();
         with_slot(&monitor.device_id, |held| {
-            acquire_state(
+            acquire_state_with_defer(
                 held,
                 &monitor,
                 applied,
@@ -205,6 +205,19 @@ impl Lease {
                 Api::load,
                 |before, applied| {
                     crate::display_recovery::profile(
+                        &monitor.device_id,
+                        &monitor.display_name,
+                        before,
+                        applied,
+                        system,
+                    )?;
+                    if monitor.is_rubylight() {
+                        crate::display_recovery::mark_virtual(&monitor.device_id)?;
+                    }
+                    Ok(())
+                },
+                |before, applied| {
+                    crate::display_recovery::defer_profile(
                         &monitor.device_id,
                         &monitor.display_name,
                         before,
@@ -230,7 +243,7 @@ impl Lease {
     /// calibration and no journal entry when the acquisition failed.
     pub fn switch(&mut self, output: &str, selection: &str) -> Result<()> {
         let applied = installed(selection)?;
-        let monitor = crate::display::monitors()?
+        let monitor = crate::display::basic_monitors()?
             .into_iter()
             .find(|m| m.display_name == output || m.device_id == output)
             .context("ICC output disappeared")?;
@@ -259,10 +272,8 @@ impl Lease {
         })
     }
 }
-/// Leases the display whose slot is `held`: another client's lease of the same profile is
-/// shared, of another one refused; with none, `applied` is put on the display, journalled
-/// before Windows changes. The caller holds the display's slot for the whole call.
-#[allow(clippy::too_many_arguments)] // The Windows calls, each a closure so tests can stand in.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn acquire_state<A: Associations>(
     held: &mut Option<State>,
     monitor: &Monitor,
@@ -270,6 +281,29 @@ fn acquire_state<A: Associations>(
     system: bool,
     load: impl FnOnce() -> Result<A>,
     record: impl Fn(Option<String>, &str) -> Result<()>,
+    pending: impl FnOnce() -> Option<Option<String>>,
+    release: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    acquire_state_with_defer(
+        held, monitor, applied, system, load, &record, &record, pending, release,
+    )
+}
+/// Leases the display whose slot is `held`: another client's lease of the same profile is
+/// shared, of another one refused; with none, `applied` is put on the display, journalled
+/// before Windows changes. The caller holds the display's slot for the whole call.
+///
+/// `defer` marks an unowned profile recovery entry stale again when `api.add` fails over
+/// an existing crashed entry or when immediate rollback fails, so `recover_pending()`
+/// restores it instead of treating it as owned by a live lease.
+#[allow(clippy::too_many_arguments)] // The Windows calls, each a closure so tests can stand in.
+fn acquire_state_with_defer<A: Associations>(
+    held: &mut Option<State>,
+    monitor: &Monitor,
+    applied: String,
+    system: bool,
+    load: impl FnOnce() -> Result<A>,
+    record: impl Fn(Option<String>, &str) -> Result<()>,
+    defer: impl Fn(Option<String>, &str) -> Result<()>,
     pending: impl FnOnce() -> Option<Option<String>>,
     release: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -289,18 +323,20 @@ fn acquire_state<A: Associations>(
         .as_ref()
         .is_some_and(|name| name.eq_ignore_ascii_case(&applied))
     {
-        record(current, &applied)?;
-        // Preserve the recovery entry if a failed call partially changes Windows,
-        // or if a prior crashed stream's entry was already pending.
+        record(current.clone(), &applied)?;
+        // Preserve the recovery entry (marked stale for startup recovery) if a failed
+        // call partially changes Windows, or if a prior crashed stream's entry was pending.
         if let Err(error) = api.add(monitor, system, &applied) {
             if !had_pending {
                 if restore_with(&api, monitor, previous.as_deref(), &applied, system).is_ok() {
                     let _ = release();
+                } else {
+                    let _ = defer(previous, &applied);
                 }
-            } else if let Ok(Some(left)) = api.get(monitor, system)
-                && !left.eq_ignore_ascii_case(&applied)
-            {
-                let _ = record(previous, &left);
+            } else {
+                let left = api.get(monitor, system).ok().flatten();
+                let remaining = left.as_deref().or(current.as_deref()).unwrap_or(&applied);
+                let _ = defer(previous, remaining);
             }
             return Err(error);
         }
@@ -343,7 +379,15 @@ fn switch_state(
         let _ = record(state.previous.clone(), &state.applied);
         return Err(error);
     }
-    state.applied = applied;
+    let replaced = std::mem::replace(&mut state.applied, applied);
+    if !replaced.eq_ignore_ascii_case(&state.applied)
+        && !state
+            .previous
+            .as_deref()
+            .is_some_and(|prev| prev.eq_ignore_ascii_case(&replaced))
+    {
+        let _ = api.remove(monitor, state.system, &replaced);
+    }
     Ok(())
 }
 /// The profile to put back after streaming. A display that was away when an
@@ -425,7 +469,7 @@ impl Drop for Lease {
 fn restore_lease(identity: &str, state: &State) -> Result<()> {
     // Windows keeps the profile with the display. One that is off or
     // unplugged now keeps its journal entry for the next recovery.
-    let Some(monitor) = crate::display::monitors()?
+    let Some(monitor) = crate::display::basic_monitors()?
         .into_iter()
         .find(|m| m.device_id == identity)
     else {

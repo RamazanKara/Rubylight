@@ -121,15 +121,33 @@ impl Control {
             }
             Err(error) => error,
         };
-        if !super::driver_recovery::request() {
-            return Err(error);
-        }
+        let mut restarted = match super::driver_recovery::request() {
+            super::driver_recovery::RecoveryState::NotRestarted => return Err(error),
+            super::driver_recovery::RecoveryState::InFlight => false,
+            super::driver_recovery::RecoveryState::Restarted => true,
+        };
         // SetupAPI runs independently: its native call cannot hold a stream's
-        // recovery loop forever. Future heartbeats observe any late completion.
+        // recovery loop forever. Stop polling immediately if recovery confirmed
+        // no restart occurred (e.g. driver absent or user-disabled).
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
-            let _ = super::driver_recovery::request();
+            if !restarted {
+                match super::driver_recovery::request() {
+                    super::driver_recovery::RecoveryState::InFlight => {}
+                    super::driver_recovery::RecoveryState::Restarted => restarted = true,
+                    super::driver_recovery::RecoveryState::NotRestarted => {
+                        match Self::open() {
+                            Ok(control) => {
+                                super::driver_recovery::healthy();
+                                return Ok(control);
+                            }
+                            Err(failed) => error = failed,
+                        }
+                        break;
+                    }
+                }
+            }
             match Self::open() {
                 Ok(control) => {
                     super::driver_recovery::healthy();
@@ -674,7 +692,7 @@ fn owned_among(all: &[Owned], monitors: &[Monitor], name: &str) -> Option<Owned>
 
 /// The Rubylight monitor behind the GDI display `name`, if this process created it.
 pub fn owned_display(name: &str) -> Result<Option<Owned>> {
-    let listed = monitors()?;
+    let listed = basic_monitors()?;
     let all = crate::lock_unpoisoned(&OWNED);
     Ok(owned_among(&all, &listed, name))
 }

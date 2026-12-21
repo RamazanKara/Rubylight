@@ -44,7 +44,7 @@ test('every card is a setting the catalog lets a layer override, and the #140 ke
   for (const key of ['dd_resolution_option', 'dd_refresh_rate_option', 'dd_hdr_option', 'virtual_display_refresh', 'dd_activate_virtual_display',
     'hdr_peak_brightness', 'rtx_hdr', 'rtx_hdr_sdr_brightness', 'rtx_hdr_contrast', 'rtx_hdr_saturation', 'rtx_hdr_middle_gray',
     'max_bitrate', 'fec_percentage', 'hevc_mode', 'av1_mode', 'phase_lock', 'frame_limiter_enable', 'frame_limiter_fps_limit',
-    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller']) {
+    'virtual_sink', 'audio_capture_mode', 'stream_mic', 'mouse_mode', 'controller', 'sdl_gamepad_compatibility']) {
     assert.ok(lib.CASCADE_KEYS.includes(key), key);
   }
   // A host-wide key gets no card, whatever a page asks for.
@@ -206,9 +206,9 @@ test('the game page opens with a cover-lit header: launcher, name, state, stream
   assert.match(out, /Steam/);
   assert.match(out, /Running/);
   assert.match(out, /<ul class="facts[^"]*" aria-label="Stream profile">/);
-  // The art first, its wash after it and hidden: the router morphs the first cover it finds.
-  assert.ok(out.indexOf('class="art') < out.indexOf('class="wash'));
-  assert.match(out, /<div class="wash[^"]*" aria-hidden="true">/);
+  // One thumbnail for the router to morph, with no second cover behind the controls.
+  assert.equal((out.match(/data-cover="steam-620"/g) ?? []).length, 1);
+  assert.doesNotMatch(out, /class="wash/);
   assert.match(render(Header, { props: { name: 'Notepad' } }).body, /Your own app/);
   const page = source('library/AppEditor.svelte');
   assert.match(page, /\{#if isNew\}\s*<PageHeader title="New app"/);

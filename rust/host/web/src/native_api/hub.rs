@@ -136,7 +136,6 @@ pub(super) async fn put_profile(
 ) -> Reply {
     let client = caller(&h, &c)?;
     require(&client, LAUNCH, "Save synced profiles")?;
-    let host_control = native::host_control(&client);
     let if_match_header = request
         .headers()
         .get(header::IF_MATCH)
@@ -162,12 +161,16 @@ pub(super) async fn put_profile(
     })?;
 
     let outcome = tokio::task::spawn_blocking(move || {
+        // Recheck live pairing, Launch permission, and Host control right before saving.
+        let client = caller(&h, &c)?;
+        require(&client, LAUNCH, "Save synced profiles")?;
+        let host_control = native::host_control(&client);
         h.hub
             .put_profile(&id, &client, host_control, expected_rev, write)
+            .map_err(|error| Failure::internal("write hub-sync.json", error))
     })
     .await
-    .map_err(|error| Failure::internal("save synced profile", error))?
-    .map_err(|error| Failure::internal("write hub-sync.json", error))?;
+    .map_err(|error| Failure::internal("save synced profile", error))??;
 
     match outcome {
         Ok(outcome) => {
@@ -195,7 +198,6 @@ pub(super) async fn delete_profile(
 ) -> Reply {
     let client = caller(&h, &c)?;
     require(&client, LAUNCH, "Delete synced profiles")?;
-    let host_control = native::host_control(&client);
     let expected_rev = match headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok()) {
         Some(raw) => parse_if_match_revision(raw).map_err(hub_failure_response)?,
         None => {
@@ -208,12 +210,16 @@ pub(super) async fn delete_profile(
     };
 
     let result = tokio::task::spawn_blocking(move || {
+        // Recheck live pairing, Launch permission, and Host control right before deleting.
+        let client = caller(&h, &c)?;
+        require(&client, LAUNCH, "Delete synced profiles")?;
+        let host_control = native::host_control(&client);
         h.hub
             .delete_profile(&id, &client, host_control, expected_rev)
+            .map_err(|error| Failure::internal("write hub-sync.json", error))
     })
     .await
-    .map_err(|error| Failure::internal("delete synced profile", error))?
-    .map_err(|error| Failure::internal("write hub-sync.json", error))?;
+    .map_err(|error| Failure::internal("delete synced profile", error))??;
 
     match result {
         Ok(deleted) => Ok(json(StatusCode::OK, &deleted)),

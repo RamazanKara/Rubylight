@@ -1,8 +1,8 @@
 //! Rubylight's own one-player Nucleus Co-op handler, for background streams
 //! of games no hub handler covers.
 //!
-//! Nucleus Co-op is the only way a game streams in the background, and it
-//! starts a game only through a handler. For a one-player game without one
+//! When selected for background games, Nucleus Co-op starts each game
+//! through a handler. For a one-player game without one
 //! the host writes this handler into Nucleus' `handlers` folder and adds the
 //! game to Nucleus' game list `content\userprofile.json`, the way Nucleus'
 //! own "add game" does (2.4.2 reads no other list). Co-op still needs a hub handler, and a hub handler for the same

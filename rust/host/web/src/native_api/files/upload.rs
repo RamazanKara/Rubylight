@@ -65,9 +65,7 @@ pub(in crate::native_api) async fn upload(
         }
     };
     if !body.is_end_stream() {
-        if let Ok(permit) = DRAIN_SLOTS.try_acquire() {
-            tokio::spawn(drain_held(h, body, permit));
-        }
+        spawn_drain(h, body);
         response = closing(response);
     }
     response
@@ -89,10 +87,18 @@ pub(in crate::native_api) fn closing(mut response: Response) -> Response {
     response
 }
 
+/// Spawns a bounded background drain only when one of [`DRAIN_SLOTS`] is free.
+pub(in crate::native_api) fn spawn_drain(h: Shared, body: Body) {
+    if let Ok(permit) = DRAIN_SLOTS.try_acquire() {
+        tokio::spawn(drain_held(h, body, permit));
+    }
+}
+
 /// Reads and drops the rest of a refused upload, through the pacer, for at
 /// most `drain_bytes` or `drain_time`, bounded by [`DRAIN_SLOTS`]. Dropping
 /// the body then closes the connection, as its answer said.
-pub(in crate::native_api) async fn drain(h: Shared, body: Body) {
+#[cfg(test)]
+async fn drain(h: Shared, body: Body) {
     let Ok(permit) = DRAIN_SLOTS.try_acquire() else {
         return;
     };
@@ -219,6 +225,8 @@ pub(in crate::native_api) async fn accept(
             ),
         ));
     }
+    // Recheck live permission before creating the `.part` file.
+    recheck.force_check()?;
     let slot = begin_upload(h, device)?;
     let (ready_tx, ready) = oneshot::channel();
     let (tx, rx) = mpsc::channel(QUEUE);
@@ -300,6 +308,13 @@ pub(in crate::native_api) async fn accept(
         }
         last = Instant::now();
         held += last - holding;
+    };
+    // Recheck live permission before renaming `.part` into the destination folder so a fast
+    // upload completed inside `PACE_CHECK` cannot commit after revocation.
+    let read = if read.is_ok() {
+        recheck.force_check()
+    } else {
+        read
     };
     if read.is_ok() {
         // A writer gone already has its error.
@@ -459,5 +474,32 @@ mod tests {
         drain(h.clone(), Body::from_stream(ReaderStream::new(reader))).await;
         assert!(writer.write_all(b"more").await.is_err());
         drop(permits);
+    }
+
+    #[tokio::test]
+    async fn accept_force_checks_permission_before_creating_part() {
+        let f = Fixture::new();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_LENGTH, HeaderValue::from_static("4"));
+        let mut body = Body::from("test");
+        let called = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let called_flag = called.clone();
+        let recheck = Recheck::with(|| Err(Failure::new(ErrorCode::Forbidden, "revoked")));
+        let err = accept(
+            &f.host,
+            "dev",
+            &headers,
+            &mut body,
+            recheck,
+            failure,
+            move |_, _| {
+                called_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err(UserFolderError::NoConsoleUser)
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Forbidden);
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

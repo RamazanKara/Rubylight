@@ -16,10 +16,12 @@ mod tests;
 
 pub(crate) use mouse_keys::recover_mouse_keys;
 pub(super) use mouse_keys::{
-    VanishWake, acquire_cursor_wake, has_absolute_mouse_move, has_mouse_move,
-    has_relative_mouse_move, release_cursor_wake, update_vanish_wake_pending,
-    wake_suppressed_cursor_for_absolute, wake_suppressed_cursor_if_needed,
+    VanishWake, acquire_cursor_wake, has_relative_mouse_move, release_cursor_wake,
+    scan_delivered_cursor_wake, wake_suppressed_cursor_for_absolute,
+    wake_suppressed_cursor_if_needed,
 };
+#[cfg(test)]
+pub(super) use mouse_keys::{has_absolute_mouse_move, has_mouse_move, update_vanish_wake_pending};
 #[cfg(test)]
 use slot::Slot;
 pub use slot::{Availability, MOUSE, TOUCHPAD};

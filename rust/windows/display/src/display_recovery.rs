@@ -21,12 +21,13 @@ mod hooks;
 mod restore;
 mod watcher;
 
-pub use dpi::{DpiBaseline, settle_scale, while_leasing};
+pub use dpi::{DpiBaseline, join_pending_restore, settle_scale, while_leasing};
 pub use hooks::{RecoveryHooks, initialize_with, set_hooks, wait_and_recover_with};
+pub(crate) use restore::restore_mode_needed;
 #[cfg(test)]
 use restore::{
-    ABSENT_EXPIRY_GRACE, expired_absent, restore_mode_needed, restore_scale_needed, restored,
-    restored_all, retain_drifted_baseline,
+    ABSENT_EXPIRY_GRACE, expired_absent, restore_scale_needed, restored, restored_all,
+    retain_drifted_baseline,
 };
 use restore::{RecoverScope, recover, recover_with_scope};
 pub use watcher::wait_and_recover;
@@ -91,6 +92,17 @@ struct Entry {
     /// Inherited from a prior crashed host while this process already started streaming.
     #[serde(default, skip_serializing_if = "is_false")]
     stale: bool,
+    /// Independent crash-staleness flag for `profile` so adopting or mutating
+    /// `Guard` settings on the same display never orphans a crashed ICC profile,
+    /// and a live `profile()` call on a display with stale `Guard` fields is never
+    /// mistakenly reverted by `StaleOnly` recovery. `None` falls back to `stale`
+    /// for journals serialized by older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile_stale: Option<bool>,
+    /// Independent crash-staleness flag for `position`, with the same semantics
+    /// as `profile_stale`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    position_stale: Option<bool>,
     /// Recorded for a Rubylight virtual display: the driver removes it with
     /// its host, so an absent virtual entry expires on its second
     /// consecutive absence instead of being kept for a display that will
@@ -132,8 +144,43 @@ impl Entry {
             dpi_baseline: self.dpi_baseline.clone(),
             virtual_display: self.virtual_display,
             absent_since_unix_ms: self.absent_since_unix_ms,
+            profile_stale: self.profile_stale,
+            position_stale: self.position_stale,
             ..Default::default()
         }
+    }
+    fn mark_all_stale(&mut self) {
+        self.stale = true;
+        self.profile_stale = Some(self.profile.is_some());
+        self.position_stale = Some(self.position.is_some());
+    }
+    fn is_profile_stale(&self) -> bool {
+        self.profile.is_some() && self.profile_stale.unwrap_or(self.stale)
+    }
+    fn is_position_stale(&self) -> bool {
+        self.position.is_some() && self.position_stale.unwrap_or(self.stale)
+    }
+    fn has_live_subsystem(&self) -> bool {
+        (self.guard_pending() && !self.stale)
+            || (self.profile.is_some() && !self.is_profile_stale())
+            || (self.position.is_some() && !self.is_position_stale())
+    }
+    fn guard_pending(&self) -> bool {
+        self.mode.is_some()
+            || self.hdr.is_some()
+            || self.mode_rate.is_some()
+            || self.external
+            || self.audio
+            || self.microphone
+            || self.arrangement.is_some()
+            || self.baseline.is_some()
+            || self.activation.is_some()
+            || self.rotation.is_some()
+            || self.scale.is_some()
+            || self.dpi_baseline.as_ref().is_some_and(|b| !b.is_empty())
+    }
+    fn has_stale_pending(&self) -> bool {
+        (self.stale && self.guard_pending()) || self.is_profile_stale() || self.is_position_stale()
     }
     fn pending(&self) -> bool {
         self.mode.is_some()
@@ -196,10 +243,7 @@ fn has_pending_recovery_entries(journal: &Journal, current_pid: u32) -> bool {
     if journal.pid != current_pid {
         journal.entries.values().any(Entry::pending)
     } else {
-        journal
-            .entries
-            .values()
-            .any(|entry| entry.stale && entry.pending())
+        journal.entries.values().any(Entry::has_stale_pending)
     }
 }
 
@@ -384,7 +428,7 @@ fn update_journal_at(
                 // still restores them after this host writes its own PID.
                 if existing.pid != current_pid && !existing.entries.is_empty() {
                     for leftover in existing.entries.values_mut() {
-                        leftover.stale = true;
+                        leftover.mark_all_stale();
                     }
                 }
                 existing
@@ -502,6 +546,9 @@ fn scale_entry(id: &str, output: &str, before: u32, applied: u32, requested: boo
         let e = journal.entries.entry(id.into()).or_default();
         e.output = output.into();
         e.stale = false;
+        // Recording a scale change for a display that is here now ends any
+        // absent-everywhere window recovery had counted against it.
+        e.absent_since_unix_ms = None;
         e.scale = Some((e.scale.map_or(before, |(original, _)| original), applied));
         e.scale_requested = requested;
     })
@@ -564,7 +611,32 @@ pub fn activation(
     change("display-activation", "", |entry| entry.activation = value)
 }
 
+/// Adopt an unfinished display activation before another stream activates a
+/// display or overwrites its baseline.
+pub fn pending_activation() -> Result<
+    Option<(
+        crate::display::Snapshot,
+        Vec<butterpollo_media_policy::topology::Node>,
+    )>,
+> {
+    let Some(path) = PATH.get() else {
+        return Ok(None);
+    };
+    let _guard = lock(path)?;
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut journal: Journal = serde_json::from_slice(&bytes)?;
+    Ok(journal
+        .entries
+        .remove("display-activation")
+        .and_then(|entry| entry.activation))
+}
+
 pub fn reset() -> Result<()> {
+    dpi::join_pending_restore();
     let path = PATH.get().context("display recovery is not initialized")?;
     let guard = lock(path)?;
     let result = recover_with_scope(path, RecoverScope::All);
@@ -584,6 +656,8 @@ pub struct Pending {
     pub hdr: Option<bool>,
     /// (original, applied) width, height and refresh in millihertz.
     pub mode: Option<(Mode, Mode)>,
+    /// Whether `mode`'s applied value was recorded before `set_mode_rate` finished.
+    pub mode_requested: bool,
     pub profile: Option<Option<String>>,
     /// The original `DISPLAYCONFIG_ROTATION`.
     pub rotation: Option<u32>,
@@ -615,6 +689,7 @@ pub(crate) fn pending_in(path: &Path, id: &str) -> Result<Pending> {
         .map(|entry| Pending {
             hdr: entry.hdr.map(|(original, _)| original),
             mode: entry.mode_rate,
+            mode_requested: entry.mode_rate_requested,
             profile: entry
                 .profile
                 .as_ref()
@@ -630,13 +705,25 @@ pub fn release(id: &str) -> Result<()> {
         return Ok(());
     };
     let guard = lock(path)?;
-    release_in(path, id)?;
-    PENDING_STARTUP.store(path_has_pending_recovery(path), Ordering::Release);
+    let journal = release_in_journal(path, id)?;
+    PENDING_STARTUP.store(
+        has_pending_recovery_entries(&journal, std::process::id()),
+        Ordering::Release,
+    );
+    let empty = journal.entries.is_empty();
     drop(guard);
-    finish_watch(path)
+    if empty {
+        finish_watch(path)?;
+    }
+    Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn release_in(path: &Path, id: &str) -> Result<()> {
+    release_in_journal(path, id).map(|_| ())
+}
+
+fn release_in_journal(path: &Path, id: &str) -> Result<Journal> {
     let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     if let Some(entry) = journal.entries.get_mut(id) {
         entry.mode = None;
@@ -646,9 +733,11 @@ pub(crate) fn release_in(path: &Path, id: &str) -> Result<()> {
         entry.rotation = None;
         entry.scale = None;
         entry.scale_requested = false;
+        entry.stale = false;
     }
     journal.entries.retain(|_, e| e.pending());
-    butterpollo_session::state::write_json(path, &journal)
+    butterpollo_session::state::write_json(path, &journal)?;
+    Ok(journal)
 }
 
 pub fn position(
@@ -657,7 +746,14 @@ pub fn position(
     before: butterpollo_media_policy::topology::Position,
     applied: butterpollo_media_policy::topology::Position,
 ) -> Result<()> {
-    change(id, output, |e| e.position = Some((before, applied)))
+    change_journal(|journal| {
+        let entry = journal.entries.entry(id.into()).or_default();
+        entry.output = output.into();
+        entry.position_stale = Some(false);
+        entry.absent_since_unix_ms = None;
+        let original = entry.position.map_or(before, |(orig, _)| orig);
+        entry.position = Some((original, applied));
+    })
 }
 
 pub fn release_position(id: &str) -> Result<()> {
@@ -668,6 +764,7 @@ pub fn release_position(id: &str) -> Result<()> {
     let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     if let Some(entry) = journal.entries.get_mut(id) {
         entry.position = None;
+        entry.position_stale = None;
     }
     journal.entries.retain(|_, e| e.pending());
     butterpollo_session::state::write_json(path, &journal)?;
@@ -675,8 +772,12 @@ pub fn release_position(id: &str) -> Result<()> {
         has_pending_recovery_entries(&journal, std::process::id()),
         Ordering::Release,
     );
+    let empty = journal.entries.is_empty();
     drop(guard);
-    finish_watch(path)
+    if empty {
+        finish_watch(path)?;
+    }
+    Ok(())
 }
 
 pub fn profile(
@@ -686,9 +787,39 @@ pub fn profile(
     applied: &str,
     system: bool,
 ) -> Result<()> {
-    change(id, output, |e| {
-        let original = e.profile.take().map_or(before, |(original, ..)| original);
-        e.profile = Some((original, applied.into(), system))
+    change_journal(|journal| {
+        let entry = journal.entries.entry(id.into()).or_default();
+        entry.output = output.into();
+        entry.profile_stale = Some(false);
+        entry.absent_since_unix_ms = None;
+        let original = entry
+            .profile
+            .take()
+            .map_or(before, |(original, ..)| original);
+        entry.profile = Some((original, applied.into(), system));
+    })
+}
+
+/// Record an unowned/deferred ICC profile recovery entry (`profile_stale = Some(true)`)
+/// so startup `recover_pending()` restores it even after a failed `Lease::acquire`
+/// wrote this host's PID into the journal.
+pub fn defer_profile(
+    id: &str,
+    output: &str,
+    before: Option<String>,
+    applied: &str,
+    system: bool,
+) -> Result<()> {
+    change_journal(|journal| {
+        let entry = journal.entries.entry(id.into()).or_default();
+        entry.output = output.into();
+        entry.profile_stale = Some(true);
+        entry.absent_since_unix_ms = None;
+        let original = entry
+            .profile
+            .take()
+            .map_or(before, |(original, ..)| original);
+        entry.profile = Some((original, applied.into(), system));
     })
 }
 
@@ -700,6 +831,7 @@ pub fn release_profile(id: &str) -> Result<()> {
     let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     if let Some(entry) = journal.entries.get_mut(id) {
         entry.profile = None;
+        entry.profile_stale = None;
     }
     journal.entries.retain(|_, e| e.pending());
     butterpollo_session::state::write_json(path, &journal)?;
@@ -707,8 +839,12 @@ pub fn release_profile(id: &str) -> Result<()> {
         has_pending_recovery_entries(&journal, std::process::id()),
         Ordering::Release,
     );
+    let empty = journal.entries.is_empty();
     drop(guard);
-    finish_watch(path)
+    if empty {
+        finish_watch(path)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -136,6 +136,7 @@ pub struct Request {
 enum Answer {
     Approved,
     Denied,
+    Revoked,
 }
 
 /// Why a join was refused.
@@ -478,6 +479,10 @@ impl Guests {
                 self.requests.remove(index);
                 Admission::Refused(Refusal::Denied)
             }
+            Some(Answer::Revoked) => {
+                self.requests.remove(index);
+                Admission::Refused(Refusal::Revoked)
+            }
             None if now.saturating_duration_since(request.asked) >= APPROVAL_WAIT => {
                 self.requests.remove(index);
                 self.changed();
@@ -543,6 +548,13 @@ impl Guests {
 
     /// The owner turns request `id` down.
     pub fn deny(&mut self, id: u32) -> bool {
+        self.deny_at(id, Instant::now())
+    }
+
+    /// Like [`Self::deny`], using `instant` as the monotonic clock for [`APPROVAL_WAIT`] expiry
+    /// and [`ANSWERED_GRACE`] tracking.
+    pub fn deny_at(&mut self, id: u32, instant: Instant) -> bool {
+        self.forget_unanswered(instant);
         let Some(request) = self
             .requests
             .iter_mut()
@@ -551,7 +563,7 @@ impl Guests {
             return false;
         };
         request.answer = Some(Answer::Denied);
-        request.answered = Some(Instant::now());
+        request.answered = Some(instant);
         self.changed();
         true
     }
@@ -609,14 +621,16 @@ impl Guests {
             self.changed();
             return Ok(guest.launch);
         }
-        let device = self
+        if let Some(request) = self
             .requests
-            .iter()
+            .iter_mut()
             .find(|r| r.id == id && r.answer.is_none())
-            .map(|r| r.device.clone());
-        if let Some(device) = device {
-            self.deny(id);
+        {
+            let device = request.device.clone();
+            request.answer = Some(Answer::Revoked);
+            request.answered = Some(Instant::now());
             self.revoked.push(device);
+            self.changed();
             return Ok(None);
         }
         Err(NoSuchGuest)

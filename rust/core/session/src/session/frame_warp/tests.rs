@@ -187,13 +187,29 @@ fn the_worker_learns_from_thumbnails_and_the_model_goes_out() {
     let _ = warp.take_outgoing();
     let mut measurer = Measurer::default();
     let h = thumbnail_height((1920, 1080));
+    let max_offset = ((16 * 375 - 16 * 5) as f32 * 0.125) as usize;
+    let strip_w = 256 + max_offset;
+    let strip = scene(strip_w, h, 0.0, 0.0, 0);
     // The camera pans 2 thumbnail pixels per 8 ms frame, for 40 ms of mouse input each.
     let (mut t, mut sum, mut learned) = (0u64, 0, Learned::default());
     while t < 3_000_000 {
         warp.on_mouse(16, 0, epoch + Duration::from_micros(t));
         sum += 16;
         let offset = (sum as f32 - 16.0 * 5.0).max(0.0) * 0.125;
-        learned = warp.on_thumbnail(&mut measurer, scene(256, h, offset, 0.0, t), t);
+        let off = offset as usize;
+        debug_assert_eq!(off as f32, offset);
+        let mut luma = Vec::with_capacity(256 * h);
+        for y in 0..h {
+            let row = y * strip_w + off;
+            luma.extend_from_slice(&strip.luma[row..row + 256]);
+        }
+        let thumb = Thumbnail {
+            width: 256,
+            height: h,
+            luma,
+            at_us: t,
+        };
+        learned = warp.on_thumbnail(&mut measurer, thumb, t);
         t += 8_000;
     }
     let model = learned.model.expect("a model");

@@ -23,6 +23,9 @@ const LEFT_BUTTON: usize = 0x0001;
 /// How long a pass waits for a game window to take its frame's removal,
 /// which waits on the game's message loop: a hung game never runs it.
 const UNFRAME_WAIT: Duration = Duration::from_millis(250);
+/// How long `Win32::button` waits for the UI Automation worker before treating
+/// the target window as momentarily unresponsive and retrying on the next pass.
+const UIA_WAIT: Duration = Duration::from_secs(2);
 
 /// The desktop of the signed-in user. Dropping it gives every process it
 /// unthrottled its power settings back.
@@ -34,6 +37,12 @@ pub struct Win32 {
     /// Cached UI Automation host on a dedicated COM thread so `button` does not
     /// recreate `CUIAutomation` every tick while keeping `Win32: Send`.
     automation: Option<AutomationClient>,
+    /// Tracks a detached timed-out UI Automation worker so repeated timeouts
+    /// never accumulate unbounded background threads.
+    uia_in_flight: Option<Arc<AtomicBool>>,
+    /// Cached `csrss.exe` PIDs so `message_boxes` does not enumerate all OS processes
+    /// twice every 250 ms (`csrss.exe` lives for the entire Windows session).
+    csrss_pids: Option<Vec<u32>>,
 }
 
 impl Drop for Win32 {
@@ -116,6 +125,7 @@ fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
     struct Scan<'a> {
         processes: Option<&'a BTreeSet<u32>>,
         found: Vec<Window>,
+        stopped: bool,
     }
     unsafe extern "system" fn visit(window: HWND, context: LPARAM) -> BOOL {
         // SAFETY: EnumWindows passes the `&mut Scan` from top_level as `context`, which outlives
@@ -123,6 +133,7 @@ fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
         unsafe {
             let scan = &mut *(context.0 as *mut Scan<'_>);
             if scan.found.len() >= WINDOW_LIMIT {
+                scan.stopped = true;
                 return false.into();
             }
             let mut pid = 0;
@@ -159,6 +170,7 @@ fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
     let mut scan = Scan {
         processes,
         found: Vec::new(),
+        stopped: false,
     };
     // SAFETY: `scan` outlives the synchronous EnumWindows call that reads it through `visit`.
     // EnumWindows returns FALSE with ERROR_SUCCESS when `visit` stops early (at WINDOW_LIMIT)
@@ -166,6 +178,7 @@ fn top_level(processes: Option<&BTreeSet<u32>>) -> Result<Vec<Window>> {
     unsafe {
         SetLastError(WIN32_ERROR(0));
         if let Err(err) = EnumWindows(Some(visit), LPARAM((&mut scan as *mut Scan<'_>) as isize))
+            && !scan.stopped
             && GetLastError() != WIN32_ERROR(0)
         {
             return Err(err.into());
@@ -228,6 +241,11 @@ const FORM_CLASS: &str = "WindowsForms10.";
 struct AutomationClient {
     sender: Option<std::sync::mpsc::Sender<AutomationRequest>>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Set while the worker is actively executing a UI Automation query.
+    in_flight: Arc<AtomicBool>,
+    /// Set if a query timed out so `Drop` detaches the wedged UIA thread instead
+    /// of deadlocking the caller on `join()`.
+    timed_out: AtomicBool,
 }
 
 struct AutomationRequest {
@@ -238,12 +256,25 @@ struct AutomationRequest {
 
 impl AutomationClient {
     fn start() -> Result<Self> {
+        struct ClearOnDrop(Arc<AtomicBool>);
+        impl Drop for ClearOnDrop {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
         let (sender, receiver) = std::sync::mpsc::channel::<AutomationRequest>();
+        let in_flight = Arc::new(AtomicBool::new(false));
+        let worker_in_flight = in_flight.clone();
         let thread = std::thread::Builder::new()
             .name("rubylight-uia".into())
             .spawn(move || {
+                // Attach to the input desktop BEFORE initializing COM/UI Automation so
+                // `SetThreadDesktop` succeeds before thread UI state exists.
+                crate::input::follow_input_desktop();
                 let mut cached = Automation::new();
                 while let Ok(request) = receiver.recv() {
+                    worker_in_flight.store(true, Ordering::Release);
+                    let _clear = ClearOnDrop(worker_in_flight.clone());
                     crate::input::follow_input_desktop();
                     if cached.is_none() {
                         cached = Automation::new();
@@ -263,7 +294,13 @@ impl AutomationClient {
         Ok(Self {
             sender: Some(sender),
             thread: Some(thread),
+            in_flight,
+            timed_out: AtomicBool::new(false),
         })
+    }
+
+    fn timed_out(&self) -> bool {
+        self.timed_out.load(Ordering::Acquire)
     }
 
     fn find_button(&self, candidates: Vec<u64>, name: &str) -> Result<Option<u64>> {
@@ -278,17 +315,28 @@ impl AutomationClient {
                 reply: reply_tx,
             })
             .map_err(|_| anyhow::anyhow!("UI Automation worker exited"))?;
-        let response = reply_rx
-            .recv()
-            .map_err(|_| anyhow::anyhow!("UI Automation worker exited before replying"))?;
-        response.map_err(|message| anyhow::anyhow!("{message}"))
+        match reply_rx.recv_timeout(UIA_WAIT) {
+            Ok(response) => response.map_err(|message| anyhow::anyhow!("{message}")),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.timed_out.store(true, Ordering::Release);
+                bail!(
+                    "UI Automation query timed out after {} ms",
+                    UIA_WAIT.as_millis()
+                )
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                bail!("UI Automation worker exited before replying")
+            }
+        }
     }
 }
 
 impl Drop for AutomationClient {
     fn drop(&mut self) {
         self.sender.take();
-        if let Some(thread) = self.thread.take() {
+        if let Some(thread) = self.thread.take()
+            && !self.timed_out.load(Ordering::Acquire)
+        {
             let _ = thread.join();
         }
     }
@@ -318,13 +366,23 @@ impl Automation {
         use windows::Win32::System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         };
-        use windows::Win32::UI::Accessibility::CUIAutomation;
+        use windows::Win32::UI::Accessibility::{
+            CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2,
+        };
+        use windows::core::Interface;
         // SAFETY: CoInitializeEx takes no pointers here. A thread already in an apartment
         // (RPC_E_CHANGED_MODE) keeps it and the guard leaves it alone; a successful call is
         // balanced once by the guard.
         unsafe {
             let com = Com(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
-            let automation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let automation: IUIAutomation =
+                CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+                    .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
+                    .ok()?;
+            if let Ok(a2) = automation.cast::<IUIAutomation2>() {
+                // Bound cross-process UIA calls so a hung WinForms window cannot stall the worker.
+                let _ = a2.SetTransactionTimeout(1_500);
+            }
             Some(Self {
                 automation,
                 _com: com,
@@ -638,10 +696,12 @@ impl Desktop for Win32 {
         crate::input::follow_input_desktop();
         let mut candidates = Vec::new();
         for window in top_level(Some(processes))? {
-            if !window.visible {
+            let root = hwnd(window.id);
+            // SAFETY: plain query of a window handle; never blocks on the target's message loop.
+            if !window.visible || unsafe { IsHungAppWindow(root).as_bool() } {
                 continue;
             }
-            for child in children(hwnd(window.id)) {
+            for child in children(root) {
                 let button = class_of(child).is_some_and(|class| {
                     class.starts_with(FORM_CLASS) && class.contains(".BUTTON.")
                 });
@@ -653,21 +713,43 @@ impl Desktop for Win32 {
         if candidates.is_empty() {
             return Ok(None);
         }
+        if let Some(flag) = self.uia_in_flight.as_ref() {
+            if flag.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            self.uia_in_flight = None;
+        }
         for _ in 0..2 {
             if self.automation.is_none() {
                 self.automation = Some(AutomationClient::start()?);
             }
-            match self
+            let result = self
                 .automation
                 .as_ref()
                 .expect("initialized above")
-                .find_button(candidates.clone(), name)
-            {
+                .find_button(candidates.clone(), name);
+            match result {
                 Ok(found) => return Ok(found),
-                Err(_) => {
-                    // Respawn once if the UI Automation worker exited unexpectedly; if UIA is
-                    // unavailable on this desktop, bail via the second attempt.
+                Err(error) => {
+                    let timed_out = self
+                        .automation
+                        .as_ref()
+                        .is_some_and(AutomationClient::timed_out);
+                    if timed_out {
+                        self.uia_in_flight = self
+                            .automation
+                            .as_ref()
+                            .map(|client| client.in_flight.clone());
+                    }
+                    // Detach a timed-out worker or respawn once if the worker exited unexpectedly.
                     self.automation = None;
+                    if timed_out {
+                        tracing::debug!(
+                            error = %format!("{error:#}"),
+                            "UI Automation query timed out on a busy co-op helper window; retrying next pass"
+                        );
+                        return Ok(None);
+                    }
                 }
             }
         }
@@ -767,12 +849,18 @@ impl Desktop for Win32 {
         // desktop, the console's, so a csrss.exe owning a window there is
         // this session's.
         let mut owners = processes.clone();
-        owners.extend(
-            crate::process::processes()?
-                .into_iter()
-                .filter(|p| p.name.eq_ignore_ascii_case("csrss.exe"))
-                .map(|p| p.pid),
-        );
+        let csrss = match &mut self.csrss_pids {
+            Some(cached) if !cached.is_empty() => cached.as_slice(),
+            slot => {
+                let found: Vec<u32> = crate::process::processes()?
+                    .into_iter()
+                    .filter(|p| p.name.eq_ignore_ascii_case("csrss.exe"))
+                    .map(|p| p.pid)
+                    .collect();
+                slot.insert(found).as_slice()
+            }
+        };
+        owners.extend(csrss.iter().copied());
         let mut found = Vec::new();
         for window in top_level(Some(&owners))? {
             let dialog = hwnd(window.id);

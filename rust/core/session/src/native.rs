@@ -3,6 +3,8 @@
 //!
 //! Pure functions over plain inputs, so the rules are tested here and the
 //! host's handlers only gather the facts. See `docs/native-api.md`.
+pub mod workstation_agent;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;

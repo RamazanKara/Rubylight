@@ -143,6 +143,31 @@ fn a_guest_with_a_place_comes_back_without_asking() {
 }
 
 #[test]
+fn deny_at_rejects_expired_requests_and_denies_live_ones() {
+    let start = Instant::now();
+    let mut guests = Guests::default();
+    let _ = guests.follow_game(Some(("game-1", "owner")));
+
+    let live = ask(&mut guests, "phone", start);
+    let after_wait = start + APPROVAL_WAIT;
+    assert!(
+        !guests.deny_at(live, after_wait),
+        "expired request must be pruned and rejected by deny_at"
+    );
+    assert_eq!(
+        guests.outcome(live, after_wait),
+        Admission::Refused(Refusal::GameEnded)
+    );
+
+    let live2 = ask(&mut guests, "tablet", after_wait);
+    assert!(guests.deny_at(live2, after_wait + Duration::from_secs(1)));
+    assert_eq!(
+        guests.outcome(live2, after_wait + Duration::from_secs(1)),
+        Admission::Refused(Refusal::Denied)
+    );
+}
+
+#[test]
 fn kick_ends_the_place_and_revoke_refuses_the_device_for_the_game() {
     let start = Instant::now();
     let mut guests = playing();
@@ -176,7 +201,7 @@ fn kick_ends_the_place_and_revoke_refuses_the_device_for_the_game() {
     assert_eq!(guests.revoke(waiting), Ok(None));
     assert_eq!(
         guests.outcome(waiting, start),
-        Admission::Refused(Refusal::Denied)
+        Admission::Refused(Refusal::Revoked)
     );
     assert_eq!(
         guests.admit(

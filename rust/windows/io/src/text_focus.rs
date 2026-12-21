@@ -106,6 +106,19 @@ impl FocusWatch {
         report: impl Fn(Option<Focused>) + Send + 'static,
         failed: impl Fn(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
+        Self::start_with_prepare(max_text, |_| {}, report, failed)
+    }
+
+    /// Like [`Self::start`], running `prepare` on the watcher thread outside the control lock
+    /// before delivering each focus snapshot to `report` under the control lock. Slow host
+    /// lookups (such as display bounds enumeration) stay out of `prepare`'s lock-free phase so
+    /// [`Self::set`] and [`Drop`] never wait on them.
+    pub fn start_with_prepare(
+        max_text: usize,
+        prepare: impl Fn(&mut Option<Focused>) + Send + 'static,
+        report: impl Fn(Option<Focused>) + Send + 'static,
+        failed: impl Fn(anyhow::Error) + Send + 'static,
+    ) -> Result<Self> {
         let control = Arc::new(Control::default());
         control.state().watch = Watch::On { max_text };
         let shared = control.clone();
@@ -115,7 +128,7 @@ impl FocusWatch {
                 let _ended = Ended(&shared);
                 if let Err(error) = wait_for_lingering(&shared).and_then(|()| {
                     // SAFETY: on this new thread, which owns the watcher's COM apartment.
-                    unsafe { run(&report, &failed, &shared) }
+                    unsafe { run(&prepare, &report, &failed, &shared) }
                 }) {
                     failed(error);
                 }
@@ -252,6 +265,7 @@ fn next_wakes(control: &Control) -> Option<Wakes> {
 }
 
 unsafe fn run(
+    prepare: &dyn Fn(&mut Option<Focused>),
     report: &dyn Fn(Option<Focused>),
     failed: &dyn Fn(anyhow::Error),
     control: &Control,
@@ -273,10 +287,17 @@ unsafe fn run(
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
             .ok()
             .context("COM did not start for the focus watcher")?;
-        // Checked under the lock Drop and set take: once they return, a watcher that was
-        // stopped or paused while it read the focus reports nothing, so it never reports
-        // after the one that replaced it or after the client turned it off.
-        let report = |focused: Option<Focused>| {
+        // `prepare` runs outside `control.state()` so slow lookups never block control-thread
+        // `set()` or `Drop`. The lock is still taken around `report` so a stopped or paused
+        // watcher never reports after `set(Watch::Off)` or `Drop` returns.
+        let report = |mut focused: Option<Focused>| {
+            {
+                let state = control.state();
+                if state.stop || state.watch == Watch::Off {
+                    return;
+                }
+            }
+            prepare(&mut focused);
             let state = control.state();
             if !state.stop && state.watch != Watch::Off {
                 report(focused);

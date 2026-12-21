@@ -121,18 +121,20 @@ fn secure_profile_deferred_retry(profile: &Path, first: anyhow::Error, warnings:
     }
 }
 /// Rubylight's own processes.
-pub const OWN_PROCESSES: [&str; 4] = [
+pub const OWN_PROCESSES: [&str; 5] = [
     "butterpollo.exe",
     "butterpollo-service.exe",
     "Start Rubylight.exe",
     "Start Butterpollo.exe",
+    "rubylight-mcp.exe",
 ];
 /// Processes of Rubylight and of the hosts it replaces.
-pub const HOST_PROCESSES: [&str; 10] = [
+pub const HOST_PROCESSES: [&str; 11] = [
     "butterpollo.exe",
     "butterpollo-service.exe",
     "Start Rubylight.exe",
     "Start Butterpollo.exe",
+    "rubylight-mcp.exe",
     "sunshine.exe",
     "sunshinesvc.exe",
     "sunshine_wgc_capture.exe",
@@ -243,6 +245,29 @@ fn moved_aside(error: anyhow::Error, aside: &Path) -> anyhow::Error {
         aside.display()
     )
 }
+/// Exclusive handle on `update.lock`, retrying brief `ERROR_SHARING_VIOLATION`
+/// windows matching `update::open_lock`.
+fn open_update_lock(profile: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+    let path = profile.join("update.lock");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(&path)
+        {
+            Ok(file) => return Ok(file),
+            Err(error) if error.raw_os_error() == Some(32) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
 fn install_with(
     options: &Options,
     progress: &Progress,
@@ -293,6 +318,12 @@ fn install_with(
     let mut restart_needed = false;
 
     if updating {
+        std::fs::create_dir_all(&profile)?;
+        // Hold `update.lock` before mutating SCM or pending file renames so a
+        // concurrent setup cannot race with this in-place update. Drop it right
+        // before `update::run`, which re-acquires `update.lock` exclusively.
+        let update_lock =
+            open_update_lock(&profile).context("Another update is already running")?;
         // Before changing the service; update::run checks again before stopping.
         ensure_idle(probe(&profile), options.end_streams)?;
         // The launcher and the scripts read the record, should it be lost.
@@ -306,6 +337,7 @@ fn install_with(
             &install.join("butterpollo-service.exe"),
         )?;
         system::prune_pending_renames(&install);
+        drop(update_lock);
         crate::update::run(
             &install,
             options.start,
@@ -399,7 +431,7 @@ fn install_with(
     system::kill(plan.end);
     // An update that did not finish is rolled back first; its record would
     // otherwise make the service put that backup over this installation.
-    crate::update::recover(&profile)?;
+    crate::update::recover_for(&profile, &install)?;
 
     if let Some(root) = &previous {
         line(format!("previous installation: {}", root.display()));
@@ -749,7 +781,9 @@ fn move_install(
         system::stop_service,
         system::start_service,
     )?;
-    crate::update::recover(profile)?;
+    // Never restore files into the untrusted `old` folder; supersede any
+    // pending recovery record instead before installing into `install`.
+    crate::update::supersede_pending(profile)?;
     progress.set("Installing files…");
     system::prune_pending_renames(install);
     copy_package(staging.path(), install, &entries)?;

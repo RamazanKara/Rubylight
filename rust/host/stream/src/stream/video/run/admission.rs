@@ -19,6 +19,63 @@ pub(super) enum Admission {
     Wait,
 }
 
+/// Next step at the start of a Fixed Grid repeat grace wake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GridGraceAction {
+    /// Capture changed or stream is stopping; return to outer admission loop.
+    Recheck,
+    /// Recovery became due or `reencode_at` was reached; proceed to encode.
+    Proceed,
+    /// Collect pending encoder output before checking wait target again.
+    CollectOutput,
+    /// Wait directly for capture arrival, optional encoder output, or `reencode_at`.
+    Wait,
+}
+
+/// Decides the next action at the start of a Fixed Grid repeat grace wake.
+///
+/// Always checks stop/freshness, recovery, and the repeat deadline before
+/// allowing output collection, and gates blocking output queries with
+/// [`poll_fits`] against `reencode_at`.
+fn grid_grace_action(
+    stopping_or_new_capture: bool,
+    recovery_due: impl FnOnce() -> bool,
+    now: Instant,
+    reencode_at: Instant,
+    output_idle: bool,
+    pending: bool,
+    poll_fits_deadline: bool,
+) -> GridGraceAction {
+    if stopping_or_new_capture {
+        return GridGraceAction::Recheck;
+    }
+    if recovery_due() || now >= reencode_at {
+        return GridGraceAction::Proceed;
+    }
+    if !output_idle && pending && poll_fits_deadline {
+        GridGraceAction::CollectOutput
+    } else {
+        GridGraceAction::Wait
+    }
+}
+
+/// Chooses the sleep deadline and optional encoder wake signal during a Fixed
+/// Grid repeat grace wait. When a blocking poll cannot fit before `reencode_at`,
+/// waits directly for capture arrival or `reencode_at`.
+fn grid_grace_wait_target<E: EncoderOutput>(
+    encoder: Option<&E>,
+    output_idle: bool,
+    pending: bool,
+    now: Instant,
+    reencode_at: Instant,
+) -> (Instant, Option<&butterpollo_win_graphics::timing::Signal>) {
+    if !output_idle && pending && poll_fits(encoder, now, reencode_at) {
+        output_wait(encoder, now, reencode_at)
+    } else {
+        (reencode_at, None)
+    }
+}
+
 /// Recheck after collecting output. A due repeat only needs the watchdog
 /// while an input is still pending. Otherwise return to admission immediately.
 fn repeat_wait_deadline(
@@ -60,9 +117,16 @@ pub(super) fn wait_grid_cadence(
                 let poll_tick = Instant::now();
                 let output = recovery.collect(encoder, &ctx.s.launch.warnings, Instant::now)?;
                 inline_sender.send_frames(ctx, output, peer, Duration::ZERO, latest, poll_tick)?;
-                if encoder.as_ref().is_some_and(|e| recovery.pending(e)) {
-                    let (until, output) = output_wait(encoder.as_ref(), Instant::now(), due);
-                    ctx.timer.until_or_event(until, output)?;
+                let now = Instant::now();
+                if now < due {
+                    if encoder.as_ref().is_some_and(|e| recovery.pending(e))
+                        && poll_fits(encoder.as_ref(), now, due)
+                    {
+                        let (until, output) = output_wait(encoder.as_ref(), now, due);
+                        ctx.timer.until_or_event(until, output)?;
+                    } else {
+                        ctx.timer.until(due);
+                    }
                 }
             } else {
                 ctx.timer.until(due);
@@ -104,19 +168,23 @@ pub(super) fn check_admission(
         .is_none_or(|previous| !std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)));
     let pace_candidate =
         arrival_pacing && fresh && !rebuild_encoder && !s.idr.load(Ordering::Acquire);
-    // Read out first: the guard must not live through the wait
-    // below, or it blocks `request_invalidation` on the control
-    // thread.
-    let invalidation_clear = !pace_candidate || s.invalidation.lock().unwrap().is_none();
+    // Check the atomic mirror so clean steady-state frames skip the mutex.
+    let invalidation_clear = !pace_candidate || !s.invalidation_pending.load(Ordering::Acquire);
     let interval = pacing.picture_interval;
     let pace = if !pace_candidate || !invalidation_clear {
+        pacer.cancel_hybrid_claim();
         Pace::Claim
     } else if !desktop_updated
         && !s.config.vrr_low_latency
         && !s.client_cursor.active()
         && !s.client_cursor.needs_frame()
     {
-        pacer.decide_composited_cursor(Instant::now(), raw_image.captured, interval)
+        pacer.decide_composited_cursor(
+            Instant::now(),
+            raw_image.captured,
+            interval,
+            raw_image.gpu.refresh_hz(),
+        )
     } else {
         // Keep the actual capture flag for Phase Lock's source timestamp,
         // even when a pointer snapshot carries a desktop new to this stream.
@@ -172,12 +240,28 @@ pub(super) fn check_admission(
         return Ok(Admission::Wait);
     }
     let static_period = rates.static_period_for(raw_image.captured.elapsed());
+    let grid_repeat_due =
+        (!arrival_pacing && !s.config.vrr_low_latency && !rates.limit_static_rate)
+            .then(|| {
+                let presented = pacing
+                    .picture_start
+                    .filter(|&start| {
+                        start <= raw_image.captured
+                            && raw_image.captured.duration_since(start) < period / 2
+                    })
+                    .unwrap_or(raw_image.captured);
+                let interval = pacing.picture_interval.or(pacing.source_interval);
+                pacer.grid_repeat_deadline(presented, interval)
+            })
+            .flatten();
     let repeat_due = if arrival_pacing {
         pacer.repeat_deadline(
             encoded_at + static_period,
             raw_image.captured,
             pacing.source_interval,
         )
+    } else if let Some(grid_due) = grid_repeat_due {
+        grid_due
     } else {
         encoded_at + static_period
     };
@@ -186,17 +270,18 @@ pub(super) fn check_admission(
     // at once. Grid pacing serves it at the next slot.
     // A changed menu panel is encoded at once, like a recovery.
     menu.poll(&s.couch_menu, [stream.width, stream.height]);
-    let recovering = menu.dirty
+    let mut recovering = menu.dirty
         || s.idr.load(Ordering::Acquire)
         || s.dvr.keyframe_pending()
         || s.client_cursor.needs_frame()
-        || s.invalidation.lock().unwrap().is_some();
+        || s.invalidation_pending.load(Ordering::Acquire);
     // A still resend spends a claim's credit, so under arrival
     // pacing it waits as a claim would: on its slot grid a late
     // resend and an on-time one came closer than the spacing.
+    let now = Instant::now();
     let reencode_at = if !recovering {
         if arrival_pacing {
-            pacer.resend_at(repeat_due, Instant::now())
+            pacer.resend_at(repeat_due, now)
         } else {
             repeat_due
         }
@@ -209,8 +294,99 @@ pub(super) fn check_admission(
             repeat_due,
         )
     } else {
-        Instant::now()
+        now
     };
+    let grid_grace_wait =
+        !rebuild_encoder && !fresh && !recovering && grid_repeat_due.is_some() && now < reencode_at;
+    if grid_grace_wait {
+        let should_recheck = AdmissionTrace::measure(
+            admission_trace,
+            AdmissionWait::Repeat,
+            || -> Result<bool> {
+                let mut waited_on_output = false;
+                let mut output_idle = false;
+                loop {
+                    let stopping_or_new = s.stopping() || !latest.is_current(raw_image)?;
+                    let now = Instant::now();
+                    let pending = encoder.as_ref().is_some_and(|e| recovery.pending(e));
+                    let fits = poll_fits(encoder.as_ref(), now, reencode_at);
+                    match grid_grace_action(
+                        stopping_or_new,
+                        || {
+                            menu.poll(&s.couch_menu, [stream.width, stream.height]);
+                            menu.dirty
+                                || s.idr.load(Ordering::Acquire)
+                                || s.dvr.keyframe_pending()
+                                || s.client_cursor.needs_frame()
+                                || s.invalidation_pending.load(Ordering::Acquire)
+                        },
+                        now,
+                        reencode_at,
+                        output_idle,
+                        pending,
+                        fits,
+                    ) {
+                        GridGraceAction::Recheck => return Ok(true),
+                        GridGraceAction::Proceed => return Ok(false),
+                        GridGraceAction::CollectOutput => {
+                            let output =
+                                recovery.collect(encoder, &s.launch.warnings, Instant::now)?;
+                            let empty = output.is_empty();
+                            inline_sender.send_frames(
+                                ctx,
+                                output,
+                                peer,
+                                Duration::ZERO,
+                                latest,
+                                capture_tick,
+                            )?;
+                            if !empty {
+                                output_idle = false;
+                            } else if waited_on_output
+                                && !encoder.as_ref().is_some_and(EncoderOutput::output_held)
+                            {
+                                output_idle = true;
+                            }
+                            if s.stopping() || !latest.is_current(raw_image)? {
+                                return Ok(true);
+                            }
+                            if menu.dirty
+                                || s.idr.load(Ordering::Acquire)
+                                || s.dvr.keyframe_pending()
+                                || s.client_cursor.needs_frame()
+                                || s.invalidation_pending.load(Ordering::Acquire)
+                            {
+                                return Ok(false);
+                            }
+                        }
+                        GridGraceAction::Wait => {}
+                    }
+                    let now = Instant::now();
+                    if now >= reencode_at {
+                        return Ok(false);
+                    }
+                    let pending = encoder.as_ref().is_some_and(|e| recovery.pending(e));
+                    let (until, output) = grid_grace_wait_target(
+                        encoder.as_ref(),
+                        output_idle,
+                        pending,
+                        now,
+                        reencode_at,
+                    );
+                    waited_on_output = output.is_some();
+                    latest.wait_if_current_or(ctx.timer, capture_wake, raw_image, until, output)?;
+                }
+            },
+        )?;
+        if should_recheck {
+            return Ok(Admission::Wait);
+        }
+        recovering = menu.dirty
+            || s.idr.load(Ordering::Acquire)
+            || s.dvr.keyframe_pending()
+            || s.client_cursor.needs_frame()
+            || s.invalidation_pending.load(Ordering::Acquire);
+    }
     let timed_repeat = !fresh
         && (s.config.vrr_low_latency || rates.limit_static_rate || arrival_pacing)
         && Instant::now() < reencode_at;
@@ -352,6 +528,63 @@ pub(super) fn check_admission(
     })
 }
 
+/// Phase Lock interval for Fixed Grid pacing: keeps continuous steering (no discrete 2x/3x
+/// picture steps) while standing aside with hysteresis when the source presents at or below
+/// the stream rate. Only fresh desktop frames vote on source cadence so static repeats and
+/// pointer-only updates never disturb hysteresis or flap Phase Lock on static menus.
+fn grid_phase_interval(
+    s: &Session,
+    at: Instant,
+    period: Duration,
+    fresh_desktop: bool,
+    pacing: &capture::PacingSnapshot,
+    display_hz: Option<u32>,
+) -> Option<Duration> {
+    let mut sync = s.phase_sync.lock().unwrap();
+    let observed_picture = if fresh_desktop {
+        let (picture, mean) = butterpollo_media_policy::phase_sync::PhaseSync::grid_source_cadence(
+            pacing.picture_interval,
+            pacing.picture_mean,
+            pacing.source_interval,
+            pacing.source_rate,
+        );
+        let (source_picture, source_mean) =
+            effective_phase_source(period, picture, mean, display_hz);
+        sync.set_grid_source(source_picture, source_mean, period);
+        picture
+    } else {
+        None
+    };
+    let log_picture = observed_picture.or(pacing.picture_interval);
+    let interval = sync.interval(at, period);
+    match sync.aside_changed() {
+        Some(true) => tracing::info!(
+            client = %s.launch.client.name,
+            picture_ns = log_picture.map_or(0, |picture| picture.as_nanos() as u64),
+            stream_period_ns = period.as_nanos() as u64,
+            "phase lock stands aside on fixed grid: the source presents at the stream rate, so grid cadence aligns to capture readiness instead of holding frames"
+        ),
+        Some(false) if sync.reporting(at) => {
+            tracing::info!(
+                client = %s.launch.client.name,
+                "phase lock steers fixed grid frames again"
+            )
+        }
+        _ => {}
+    }
+    let interval = interval?;
+    if sync.log_due(at) {
+        tracing::info!(
+            client = %s.launch.client.name,
+            interval_ns = interval.as_nanos() as u64,
+            stream_period_ns = period.as_nanos() as u64,
+            picture_ns = log_picture.map_or(0, |picture| picture.as_nanos() as u64),
+            "phase lock applied"
+        );
+    }
+    Some(interval)
+}
+
 /// Updates resend anchor, arrival-pacing or fixed-cadence phase lock, and the capture claim
 /// grid after a frame is submitted to the encoder.
 #[allow(clippy::too_many_arguments)]
@@ -450,13 +683,21 @@ pub(super) fn advance_pacing(
         latest.update_claim_grid(capture_wake, *grid_period, pacer.allowed_at(begin));
     } else {
         // Phase lock: the grid follows the client's refresh, at a
-        // phase that gets frames there just before its latch.
+        // phase that gets frames there just before its latch, while
+        // standing aside with hysteresis for sources presenting at or
+        // below the stream rate so Fixed Grid aligns naturally to
+        // capture readiness and bounded repeat grace.
         // Without reports this is the original fixed-period path.
         match phase_lock_enabled
-            .then(|| phase_interval(s, begin, period, None, None, None))
+            .then(|| {
+                let display_hz = display_hz
+                    .or_else(|| latest.published_refresh_hz())
+                    .filter(|&hz| hz > 1);
+                grid_phase_interval(s, begin, period, fresh_ready.is_some(), pacing, display_hz)
+            })
             .flatten()
         {
-            Some((interval, _)) => {
+            Some(interval) => {
                 cadence.submitted_after(begin, interval);
                 *phase_locked = true;
                 *grid_period = interval;
@@ -480,6 +721,7 @@ pub(super) fn advance_pacing(
                 }
             }
         }
+        pacer.observe_grid_slot(cadence.deadline(), *grid_period);
         latest.update_claim_grid(capture_wake, *grid_period, cadence.deadline());
     }
 }
@@ -498,4 +740,163 @@ fn repeat_wait_ends_when_the_last_output_is_collected_and_the_repeat_is_due() {
         repeat_wait_deadline(now, period, Some(now + period * 2), false),
         Some(now + period)
     );
+}
+
+#[cfg(test)]
+mod grid_grace_tests {
+    use super::*;
+
+    struct StubEncoder {
+        blocks: bool,
+    }
+
+    impl EncoderOutput for StubEncoder {
+        fn poll(&mut self) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
+            Ok(Vec::new())
+        }
+        fn pending(&self) -> bool {
+            true
+        }
+        fn backlog(&self) -> usize {
+            1
+        }
+        fn backlog_limit(&self) -> usize {
+            1
+        }
+        fn log_stall(&self) {}
+        fn poll_blocks(&self) -> bool {
+            self.blocks
+        }
+    }
+
+    #[test]
+    fn grid_grace_rechecks_freshness_stop_recovery_and_deadline_before_collecting_output() {
+        let now = Instant::now();
+        let future = now + Duration::from_millis(5);
+
+        // Fresh capture or stopping returns Recheck before consulting recovery or output.
+        let mut recovery_checked = false;
+        assert_eq!(
+            grid_grace_action(
+                true,
+                || {
+                    recovery_checked = true;
+                    false
+                },
+                now,
+                future,
+                false,
+                true,
+                true,
+            ),
+            GridGraceAction::Recheck
+        );
+        assert!(!recovery_checked);
+
+        // Recovery due returns Proceed without collecting pending output first.
+        assert_eq!(
+            grid_grace_action(false, || true, now, future, false, true, true),
+            GridGraceAction::Proceed
+        );
+
+        // Reached or passed reencode_at returns Proceed without collecting pending output.
+        assert_eq!(
+            grid_grace_action(false, || false, future, future, false, true, true),
+            GridGraceAction::Proceed
+        );
+        assert_eq!(
+            grid_grace_action(
+                false,
+                || false,
+                future + Duration::from_micros(50),
+                future,
+                false,
+                true,
+                true,
+            ),
+            GridGraceAction::Proceed
+        );
+    }
+
+    #[test]
+    fn grid_grace_skips_blocking_amf_poll_near_reencode_deadline_and_waits_directly() {
+        let now = Instant::now();
+        let amf = StubEncoder { blocks: true };
+        let non_blocking = StubEncoder { blocks: false };
+
+        // Within AMF's 1 ms blocking query timeout of `reencode_at`: never collect
+        // output and wait directly for capture arrival or `reencode_at`.
+        let tight = now + encoder_backlog::QUERY_TIMEOUT - Duration::from_micros(100);
+        assert!(!poll_fits(Some(&amf), now, tight));
+        assert_eq!(
+            grid_grace_action(
+                false,
+                || false,
+                now,
+                tight,
+                false,
+                true,
+                poll_fits(Some(&amf), now, tight),
+            ),
+            GridGraceAction::Wait
+        );
+        let (until, signal) = grid_grace_wait_target(Some(&amf), false, true, now, tight);
+        assert_eq!(until, tight);
+        assert!(signal.is_none());
+
+        // With enough headroom for AMF's blocking query: collect output and allow
+        // output polling until the deadline narrows inside QUERY_TIMEOUT.
+        let roomy = now + encoder_backlog::QUERY_TIMEOUT + Duration::from_millis(2);
+        assert!(poll_fits(Some(&amf), now, roomy));
+        assert_eq!(
+            grid_grace_action(
+                false,
+                || false,
+                now,
+                roomy,
+                false,
+                true,
+                poll_fits(Some(&amf), now, roomy),
+            ),
+            GridGraceAction::CollectOutput
+        );
+        let (until, signal) = grid_grace_wait_target(Some(&amf), false, true, now, roomy);
+        assert_eq!(until, now + OUTPUT_POLL);
+        assert!(signal.is_none());
+
+        // Non-blocking encoders can still collect and poll up to `reencode_at`,
+        // unless `output_idle` suppressed redundant polling.
+        assert!(poll_fits(Some(&non_blocking), now, tight));
+        assert_eq!(
+            grid_grace_action(
+                false,
+                || false,
+                now,
+                tight,
+                false,
+                true,
+                poll_fits(Some(&non_blocking), now, tight),
+            ),
+            GridGraceAction::CollectOutput
+        );
+        let (until, signal) = grid_grace_wait_target(Some(&non_blocking), false, true, now, tight);
+        assert_eq!(until, now + OUTPUT_POLL);
+        assert!(signal.is_none());
+
+        assert_eq!(
+            grid_grace_action(
+                false,
+                || false,
+                now,
+                roomy,
+                true,
+                true,
+                poll_fits(Some(&non_blocking), now, roomy),
+            ),
+            GridGraceAction::Wait
+        );
+        let (until, signal) = grid_grace_wait_target(Some(&non_blocking), true, true, now, roomy);
+        assert_eq!(until, roomy);
+        assert!(signal.is_none());
+    }
 }

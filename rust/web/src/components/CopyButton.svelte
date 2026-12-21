@@ -6,13 +6,13 @@
   let {
     value,
     label,
-    what = value,
+    what,
     showLabel = false,
   }: {
     value: string;
     /** Read out and shown as the tooltip, such as "Copy address". */
     label: string;
-    /** Named in the confirmation; the value itself by default. */
+    /** Name the item in the confirmation without announcing its contents. */
     what?: string;
     showLabel?: boolean;
   } = $props();
@@ -38,6 +38,7 @@
   <Icon name={copied ? 'check' : 'copy'} size={14} />
   {#if showLabel}<span>{label}</span>{/if}
 </button>
+<span class="visually-hidden" role="status">{copied ? (what ? `Copied ${what}.` : 'Copied.') : ''}</span>
 
 <style>
   .copy {

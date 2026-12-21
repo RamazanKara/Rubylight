@@ -9,14 +9,22 @@
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import { canvasMirror } from '../lib/webrtc/canvas-mirror';
+  import PlayStatsCapsule from '../play/PlayStatsCapsule.svelte';
+  import { clampVolume } from '../play/play-picture';
+  import { copyText } from '../lib/clipboard';
   import { CursorController, overlayPosition } from '../lib/webrtc/cursor';
+  import { countConnectedPads } from '../lib/webrtc/gamepad-loop';
   import { GuestStream, gamepads, inviteToken, keyboardMouse, type Ending, type Joined, type Permission } from '../lib/webrtc/guest';
   import { CachedRect, cropPadding, exitPointerLock, shownSize } from '../lib/webrtc/input';
+  import { formatStreamDiagnostics, readStats, type Look, type StreamStats } from '../lib/webrtc/stats';
   import { createSurfaceInput } from '../lib/webrtc/surface-input';
 
   type Phase = 'name' | 'joining' | 'waiting' | 'streaming' | 'ended';
 
   const NAME_KEY = 'rubylight.guest.name';
+  /** Whether the guest stats capsule shows: this browser's choice, never a host setting. */
+  const STATS_KEY = 'rubylight.guest.stats';
+  const STATS_MS = 1000;
   /** How often a waiting page asks again whether the owner streams. */
   const WAIT_MS = 5000;
   /** Rejoins after a lost connection before the page gives up and lets the guest tap Join. */
@@ -42,8 +50,15 @@
   /** What the invite allowed when the host last offered the stream, for the card's badge. */
   let permission = $state<Permission | null>(null);
   let muted = $state(false);
+  let volume = $state(1);
+  let lastNonZeroVolume = 1;
+  let statsOn = $state(savedStats());
+  let stats = $state.raw<StreamStats | null>(null);
+  let diagCopied = $state(false);
+  let diagTimer: ReturnType<typeof setTimeout> | undefined;
   let fullscreen = $state(false);
   let barShown = $state(true);
+  let barHeight = $state(0);
   /** The pointer or the focus is on the bar: it stays. */
   let barHeld = false;
   let touchStartedInWakeBand = false;
@@ -53,6 +68,9 @@
   let rejoins = 0;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let frame = 0;
+  let connectedPads = 0;
+  let windowFocused = initialWindowFocused();
+  let syncPadLoop: (() => void) | null = null;
   let gone = false;
   let cursorCss = $state('');
   let surfaceFocused = $state(false);
@@ -133,6 +151,9 @@
 
   const typing = $derived(joined !== null && keyboardMouse(joined.permission));
   const playing = $derived(joined !== null && joined.permission !== 'view');
+  const codecLabel = $derived(joined ? `${joined.codec} · ${joined.height}p${joined.fps}` : '');
+  const shownVolume = $derived(muted ? 0 : volume);
+  const volumePercent = $derived(Math.round(shownVolume * 100));
 
   // A browser that blocks site data throws on localStorage: the name then lasts for this visit.
   function savedName(): string {
@@ -140,6 +161,13 @@
       return localStorage.getItem(NAME_KEY) ?? '';
     } catch {
       return '';
+    }
+  }
+  function savedStats(): boolean {
+    try {
+      return localStorage.getItem(STATS_KEY) === '1';
+    } catch {
+      return false;
     }
   }
   function rememberName() {
@@ -150,8 +178,15 @@
     }
   }
 
+  function syncAudio() {
+    if (!video) return;
+    video.volume = volume;
+    video.muted = muted || volume === 0;
+  }
+
   function play(media: MediaStream) {
     paused = false;
+    syncAudio();
     video?.play().catch(() => {
       if (!gone && video?.srcObject === media) paused = true;
     });
@@ -183,6 +218,8 @@
     joined = live.joined;
     permission = joined?.permission ?? permission;
     phase = 'streaming';
+    stats = null;
+    syncAudio();
     wake();
     surfaceInput.reset();
     exitPointerLock();
@@ -190,16 +227,39 @@
     if (!joined || !keyboardMouse(joined.permission)) pointerLockPref = false;
     if (joined && gamepads(joined.permission)) {
       cancelAnimationFrame(frame);
+      frame = 0;
       const poll = (now: number) => {
-        if (gone || stream !== live) return;
+        frame = 0;
+        if (gone || stream !== live || connectedPads <= 0) return;
+        const paused = isGuestGamepadPaused(document.hidden, windowFocused);
+        if (paused) return;
         frame = requestAnimationFrame(poll);
         try {
-          live.pollPads(navigator.getGamepads?.() ?? [], now, document.hidden);
+          live.pollPads(navigator.getGamepads?.() ?? [], now, paused);
         } catch (error) {
           console.error('Guest gamepad poll failed:', error);
         }
       };
-      frame = requestAnimationFrame(poll);
+      syncPadLoop = () => {
+        if (
+          gone ||
+          stream !== live ||
+          !joined ||
+          !gamepads(joined.permission) ||
+          !shouldResumeGuestGamepadLoop(connectedPads, document.hidden, windowFocused)
+        ) {
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
+          return;
+        }
+        if (!frame) frame = requestAnimationFrame(poll);
+      };
+      connectedPads = countConnectedPads();
+      syncPadLoop();
+    } else {
+      syncPadLoop = null;
     }
     void tick().then(() => {
       if (!gone && phase === 'streaming') surface?.focus();
@@ -207,13 +267,16 @@
   }
 
   function stopped() {
+    clearTimeout(retry);
     exitPointerLock();
     pointerLocked = false;
     cursor.reset();
+    syncPadLoop = null;
     cancelAnimationFrame(frame);
     frame = 0;
     stream = null;
     joined = null;
+    stats = null;
     paused = false;
     if (document.fullscreenElement) void document.exitFullscreen()?.catch(() => {});
     if (video) video.srcObject = null;
@@ -274,7 +337,103 @@
 
   function toggleMute() {
     if (!video) return;
-    video.muted = muted = !muted;
+    if (muted || volume === 0) {
+      muted = false;
+      if (volume === 0) volume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 1;
+    } else {
+      muted = true;
+    }
+    syncAudio();
+  }
+
+  function setVolume(next: number) {
+    const clamped = clampVolume(next);
+    volume = clamped;
+    if (clamped > 0) {
+      lastNonZeroVolume = clamped;
+      muted = false;
+    } else {
+      muted = true;
+    }
+    syncAudio();
+  }
+
+  function toggleStats() {
+    statsOn = !statsOn;
+    try {
+      localStorage.setItem(STATS_KEY, statsOn ? '1' : '0');
+    } catch {
+      // Not remembered; the capsule is off again next time.
+    }
+  }
+
+  async function copyDiagnostics(): Promise<boolean> {
+    let currentStats = stats;
+    if (!currentStats && stream) {
+      const report = await stream.stats().catch(() => null);
+      if (report) {
+        currentStats = readStats(report, null, performance.now()).stats;
+      }
+    }
+    const text = formatStreamDiagnostics({
+      stats: currentStats,
+      codec: joined?.codec,
+      width: joined?.width,
+      height: joined?.height,
+      fps: joined?.fps,
+      picture: codecLabel,
+    });
+    try {
+      await copyText(text);
+      diagCopied = true;
+      clearTimeout(diagTimer);
+      diagTimer = setTimeout(() => (diagCopied = false), 1800);
+      return true;
+    } catch {
+      diagCopied = false;
+      return false;
+    }
+  }
+
+  $effect(() => {
+    if (phase !== 'streaming' || !statsOn) return;
+    let last: Look | null = null;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      if (document.hidden) {
+        last = null;
+        timer = setTimeout(look, STATS_MS);
+        return;
+      }
+      const report = await stream?.stats().catch(() => null);
+      if (over) return;
+      if (report) {
+        const read = readStats(report, last, performance.now());
+        last = read.look;
+        stats = read.stats;
+      }
+      timer = setTimeout(look, STATS_MS);
+    };
+    void look();
+    return () => ((over = true), clearTimeout(timer));
+  });
+
+  function onGamepadConnected() {
+    connectedPads = Math.max(1, countConnectedPads());
+    syncPadLoop?.();
+  }
+
+  function onGamepadDisconnected() {
+    connectedPads = countConnectedPads();
+    try {
+      if (stream && joined && gamepads(joined.permission)) {
+        stream.pollPads(navigator.getGamepads?.() ?? [], performance.now(), isGuestGamepadPaused(document.hidden, windowFocused));
+      }
+    } catch (error) {
+      console.error('Guest gamepad disconnect release failed:', error);
+    }
+    syncPadLoop?.();
   }
 
   const syncPointerLock = () => surfaceInput.syncPointerLock();
@@ -321,9 +480,27 @@
     if (video && joined) return cropPadding(video, { width: joined.width, height: joined.height });
   });
 
-  function blurred() {
+  function focused() {
+    windowFocused = !document.hidden;
+    syncPadLoop?.();
+  }
+
+  function surfaceBlurred() {
     surfaceFocused = false;
     surfaceInput.resetButtons();
+    exitPointerLock();
+    try {
+      stream?.releaseAll();
+    } catch (error) {
+      console.error('Guest surface blur input release failed:', error);
+    }
+  }
+
+  function blurred() {
+    windowFocused = false;
+    surfaceFocused = false;
+    surfaceInput.resetButtons();
+    syncPadLoop?.();
     exitPointerLock();
     try {
       stream?.releaseAll();
@@ -344,6 +521,8 @@
     const xbox = navigator as Navigator & { gamepadInputEmulation?: string };
     if ('gamepadInputEmulation' in xbox) xbox.gamepadInputEmulation = 'gamepad';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
+    windowFocused = initialWindowFocused();
+    connectedPads = countConnectedPads();
   });
 
   onDestroy(() => {
@@ -352,16 +531,40 @@
     cursor.reset();
     clearTimeout(retry);
     clearTimeout(barTimer);
+    clearTimeout(diagTimer);
     if (!stream) return;
     stream.leave();
     stopped();
   });
 </script>
 
+<script module lang="ts">
+  export function initialWindowFocused(): boolean {
+    return typeof document !== 'undefined' && typeof document.hasFocus === 'function'
+      ? document.hasFocus()
+      : true;
+  }
+
+  export function isGuestGamepadPaused(hidden: boolean, windowFocused: boolean): boolean {
+    return hidden || !windowFocused;
+  }
+
+  export function shouldResumeGuestGamepadLoop(
+    connectedPads: number,
+    hidden: boolean,
+    windowFocused: boolean,
+  ): boolean {
+    return connectedPads > 0 && !isGuestGamepadPaused(hidden, windowFocused);
+  }
+</script>
+
 <!-- Leaving the page ends the stream and lets go of its tracks. -->
 <svelte:window
   onblur={blurred}
+  onfocus={focused}
   onresize={syncCursor}
+  ongamepadconnected={onGamepadConnected}
+  ongamepaddisconnected={onGamepadDisconnected}
   onpagehide={() => {
     stream?.leave();
     stopped();
@@ -379,6 +582,10 @@
   onpointerlockerror={onPointerLockError}
   onvisibilitychange={() => {
     if (document.hidden) blurred();
+    else {
+      windowFocused = initialWindowFocused();
+      syncPadLoop?.();
+    }
   }}
 />
 
@@ -414,7 +621,7 @@
         onpointercancel={() => pressed(0)}
         onwheel={wheel}
         oncontextmenu={(event) => event.preventDefault()}
-        onblur={blurred}
+        onblur={surfaceBlurred}
       >
         <video id="guest-video" bind:this={video} use:canvasMirror autoplay playsinline onresize={syncCursor}></video>
         {#if overlayCursor && phase === 'streaming' && !pointerLocked && (!typing || !surfaceFocused)}
@@ -435,6 +642,11 @@
           <Button variant="primary" icon="play" onclick={() => video?.srcObject instanceof MediaStream && play(video.srcObject)}>Play</Button>
         </div>
       {/if}
+      {#if statsOn && phase === 'streaming'}
+        <div class="stats-layer" class:below-bar={barShown || paused} style:--guest-bar-h="{barHeight}px">
+          <PlayStatsCapsule {stats} codec={codecLabel} oncopy={copyDiagnostics} />
+        </div>
+      {/if}
       <!-- The stream's bar: solid, never a blur over the picture, and gone once nobody reaches for it. -->
       <div
         class="bar"
@@ -442,6 +654,7 @@
         role="toolbar"
         aria-label="Stream controls"
         tabindex="-1"
+        bind:clientHeight={barHeight}
         onfocusin={() => hold(true)}
         onfocusout={() => hold(false)}
         onpointerenter={() => hold(true)}
@@ -455,16 +668,36 @@
           <span class="mode">{joined.codec} · {joined.width}×{joined.height} · {joined.fps} fps</span>
         {/if}
         <span class="spacer"></span>
-        {#if typing && canPointerLock}
-          <Button variant={pointerLockPref ? 'primary' : 'secondary'} icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
-            {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
+        <div class="bar-actions">
+          {#if typing && canPointerLock}
+            <Button variant={pointerLockPref ? 'primary' : 'secondary'} icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
+              {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
+            </Button>
+          {/if}
+          {#if typeof player?.requestFullscreen === 'function'}
+            <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
+          {/if}
+          <Button variant={statsOn ? 'primary' : 'secondary'} icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
+          <Button variant="secondary" icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
+            {diagCopied ? 'Copied' : 'Copy diagnostics'}
           </Button>
-        {/if}
-        {#if typeof player?.requestFullscreen === 'function'}
-          <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
-        {/if}
-        <Button icon={muted ? 'mute' : 'sound'} onclick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</Button>
-        <Button icon="signout" onclick={leave}>Leave</Button>
+          <div class="volume-control" role="group" aria-label="Stream volume">
+            <Button icon={muted ? 'mute' : 'sound'} onclick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</Button>
+            <input
+              type="range"
+              class="volume-slider"
+              aria-label="Stream volume"
+              aria-valuetext="{volumePercent}%"
+              min="0"
+              max="1"
+              step="0.05"
+              value={shownVolume}
+              oninput={(event) => setVolume(Number(event.currentTarget.value))}
+            />
+            <span class="volume-pct" aria-hidden="true">{volumePercent}%</span>
+          </div>
+          <Button variant="danger" icon="signout" onclick={leave}>Leave</Button>
+        </div>
       </div>
     </section>
   {/if}
@@ -481,7 +714,6 @@
     min-height: 100vh;
     box-sizing: border-box;
     padding: var(--space-6) var(--space-4);
-    background-image: var(--media-glow);
     background-repeat: no-repeat;
   }
   main.live {
@@ -558,11 +790,11 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2) var(--space-3);
-    max-width: 60rem;
+    max-width: 86rem;
     margin: 0 auto;
     padding-block: var(--space-2);
     padding-inline: var(--space-4) var(--space-2);
-    border: 1px solid var(--media-line);
+    border: 1px solid var(--media-line-strong);
     border-radius: var(--radius-lg);
     background: var(--media-panel);
     box-shadow: var(--media-edge), var(--media-shadow);
@@ -572,6 +804,65 @@
     transition:
       opacity var(--duration-base) var(--ease-standard),
       transform var(--duration-base) var(--ease-standard);
+  }
+  .bar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .stats-layer {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-raised);
+    font-size: var(--text-lg);
+    pointer-events: none;
+    transition: transform var(--duration-base) var(--ease-standard);
+  }
+  .stats-layer :global(.capsule) {
+    top: max(var(--space-3), env(safe-area-inset-top));
+  }
+  .stats-layer.below-bar {
+    transform: translateY(calc(var(--guest-bar-h, 0px) + var(--space-3)));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stats-layer {
+      transition: none;
+    }
+  }
+  .volume-control {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding-inline-end: var(--space-2);
+    border: 1px solid var(--media-line);
+    border-radius: var(--radius);
+    background: var(--media-panel-raised);
+  }
+  .volume-control :global(.button) {
+    border: 0;
+    background: transparent;
+  }
+  .volume-slider {
+    width: 5.5rem;
+    min-height: var(--control-height);
+    margin: 0;
+    accent-color: var(--media-accent);
+    cursor: pointer;
+    background: transparent;
+  }
+  .volume-slider:focus-visible {
+    outline: var(--focus-width) solid var(--media-focus);
+    outline-offset: var(--focus-offset);
+    border-radius: var(--radius-xs);
+  }
+  .volume-pct {
+    min-width: 2.5rem;
+    text-align: end;
+    color: var(--media-ink-2);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
   }
   .bar.shown,
   .bar:focus-within {
@@ -599,21 +890,25 @@
     white-space: nowrap;
   }
   .mode {
-    color: var(--media-idle);
-    font-size: var(--text-sm);
+    padding: 2px var(--space-2);
+    border: 1px solid var(--media-line);
+    border-radius: var(--radius-pill);
+    background: var(--media-panel-raised);
+    color: var(--media-ink-2);
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .spacer {
     flex: 1;
   }
-  /* A tablet drops the mode line; a phone puts the guest above the buttons. */
-  @media (max-width: 900px) {
+  /* A tablet drops the mode line; a phone puts the guest above a crisp two-column button deck. */
+  @media (max-width: 1240px) {
     .mode {
       display: none;
     }
   }
-  @media (max-width: 560px) {
+  @media (max-width: 600px) {
     .bar {
       padding: var(--space-2);
     }
@@ -624,8 +919,26 @@
     .spacer {
       display: none;
     }
+    .bar-actions {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
+    }
+    .volume-control {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      width: 100%;
+    }
+    .volume-slider {
+      width: 100%;
+    }
+    .bar-actions > :global(:nth-child(odd):has(+ .volume-control)),
+    .bar-actions > :global(:last-child:nth-child(odd)) {
+      grid-column: 1 / -1;
+    }
     .bar :global(.button) {
-      flex: 1 1 auto;
+      width: 100%;
       min-width: 0;
       padding-inline: var(--space-2);
       white-space: nowrap;

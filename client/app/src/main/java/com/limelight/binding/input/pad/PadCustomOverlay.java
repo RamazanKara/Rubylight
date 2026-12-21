@@ -190,6 +190,9 @@ final class PadCustomOverlay {
 
         int buttonInsertAt = afterLastModernChildIndex();
         int customSlotBase = PadLayout.Control.values().length;
+        if (gamepad != null && !buttons.isEmpty()) {
+            gamepad.ensureSlotCount(customSlotBase + buttons.size() * 2);
+        }
         for (int i = 0; i < buttons.size(); i++) {
             PadCustomButton b = buttons.get(i);
             PadCustomButtonView bv = new PadCustomButtonView(context, b, skin, heldInputs,
@@ -206,6 +209,7 @@ final class PadCustomOverlay {
         for (PadCustomButtonView bv : buttonViews) {
             frame.addView(bv, buttonInsertAt++, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.LEFT));
         }
+        applyPassiveFrameRateCategory();
         place(shown, editing, baseOpacity);
     }
 
@@ -296,6 +300,20 @@ final class PadCustomOverlay {
     void collectVisibleBounds(List<Rect> out) {
         for (PadCustomButtonView bv : buttonViews) {
             if (bv.button.opacity > 0) OverlayPlacement.addVisible(bv, frame, out);
+        }
+    }
+
+    /** Keeps passive custom touch zones and buttons from casting Android 15+ frame-rate votes. */
+    void applyPassiveFrameRateCategory() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            return;
+        }
+        for (PadTouchZoneView zv : zoneViews) {
+            zv.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+        }
+        for (PadCustomButtonView bv : buttonViews) {
+            bv.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+            bv.haloLayer().setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
         }
     }
 

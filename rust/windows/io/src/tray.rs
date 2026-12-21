@@ -34,6 +34,7 @@ pub use notices::{
     guest_join_ended, launch_error, notices_due, notify, notify_guest_join, notify_pairing,
     pairing_request_ended, release_overdue_notices, try_notify,
 };
+pub use status::WorkStatus;
 use status::{Item, Status};
 
 /// Retries adding the icon while the taskbar does not accept it yet.
@@ -54,6 +55,8 @@ pub enum Action {
     /// Open the console where the QR code that pairs a device is.
     PairDevice,
     StopSessions,
+    /// Disconnect remote Workstation Mode access without closing apps or touching gaming displays.
+    DisconnectWork,
     /// Quit the running app, as the console's close button does.
     QuitApp,
     /// Set the active stream's live bitrate directly (in kbps).
@@ -117,10 +120,28 @@ fn enable_dark_menus(flush: bool) {
     }
 }
 
+#[cfg(test)]
 fn tooltip_text(summary: Option<&str>, status: Status, app: Option<&str>) -> String {
+    tooltip_text_with_work(summary, status, app, None)
+}
+
+fn tooltip_text_with_work(
+    summary: Option<&str>,
+    status: Status,
+    app: Option<&str>,
+    work: Option<WorkStatus>,
+) -> String {
+    let Some(work) = work else {
+        return match summary {
+            Some(summary) => format!("Rubylight — {summary}"),
+            None => format!("Rubylight — {}", status::header(status, app)),
+        };
+    };
+    let work_line = status::work_header(work);
     match summary {
-        Some(summary) => format!("Rubylight — {summary}"),
-        None => format!("Rubylight — {}", status::header(status, app)),
+        Some(summary) => format!("Rubylight — {summary} · {work_line}"),
+        None if status == Status::Idle => format!("Rubylight — {work_line}"),
+        None => format!("Rubylight — {} · {work_line}", status::header(status, app)),
     }
 }
 /// How long the taskbar may refuse the icon before the log says so again.
@@ -263,9 +284,8 @@ impl State {
     /// Show the running app's state in the icon and its tooltip.
     fn show(&mut self) {
         let app = APP.lock().unwrap();
-        let status = app.status();
-        self.icon.hIcon = self.icons.get(status);
-        let tip = tooltip_text(app.summary.as_deref(), status, app.app.as_deref());
+        self.icon.hIcon = self.icons.get(app.badge_status());
+        let tip = app.tooltip();
         // Cut at a character boundary: 127 UTF-16 units, never half of a
         // surrogate pair.
         let mut tip_units = 0usize;
@@ -280,10 +300,10 @@ impl State {
         self.icon.szTip = [0; 128];
         self.icon.szTip[..tip.len()].copy_from_slice(&tip);
     }
-    /// Load the icons again at the size Windows uses now, as after Explorer restarts
-    /// (possibly at another DPI), and show the current status with them.
-    fn reload_icons(&mut self) {
-        match Icons::load(&self.icon_file) {
+    /// Load the icons again at the size Windows uses for `dpi` (or the taskbar's
+    /// current DPI when `None`), as after a DPI/display change or Explorer restart.
+    fn reload_icons(&mut self, dpi: Option<u32>) {
+        match Icons::load_for_dpi(&self.icon_file, dpi) {
             // The old set goes once the new one is in the icon data.
             Ok(icons) => drop(std::mem::replace(&mut self.icons, icons)),
             Err(error) => tracing::debug!(%error, "kept the tray icons"),
@@ -307,50 +327,110 @@ impl Shown {
         Status::from_icon(self.icon, failed)
     }
 }
-static APP: Mutex<Shown> = Mutex::new(Shown {
-    icon: Icon::Idle,
-    app: None,
-    summary: None,
-    failed: None,
-    bitrate: None,
-});
+/// Shared tray presentation state: gaming app status plus independent Workstation Mode status.
+struct ShownState {
+    shown: Shown,
+    work: Option<WorkStatus>,
+}
+impl ShownState {
+    const fn new() -> Self {
+        Self {
+            shown: Shown {
+                icon: Icon::Idle,
+                app: None,
+                summary: None,
+                failed: None,
+                bitrate: None,
+            },
+            work: None,
+        }
+    }
+    fn badge_status(&self) -> Status {
+        status::badge_status(self.shown.status(), self.work)
+    }
+    fn set_app(&mut self, icon: Icon, app: Option<&str>, summary: Option<&str>) -> bool {
+        let changed = self.shown.app.as_deref() != app;
+        let failed = if changed {
+            None
+        } else {
+            self.shown.failed.take()
+        };
+        let bitrate = if icon == Icon::Streaming {
+            self.shown.bitrate
+        } else {
+            None
+        };
+        self.shown = Shown {
+            icon,
+            app: app.map(str::to_owned),
+            summary: summary.map(str::to_owned),
+            failed,
+            bitrate,
+        };
+        changed
+    }
+    fn set_work(&mut self, work: Option<WorkStatus>) -> bool {
+        if self.work == work {
+            return false;
+        }
+        self.work = work;
+        true
+    }
+    fn set_live_bitrate(&mut self, bitrate: Option<status::LiveBitrate>) {
+        if self.shown.bitrate != bitrate {
+            self.shown.bitrate = bitrate;
+        }
+    }
+    fn set_launch_failed(&mut self, app: &str) {
+        self.shown.failed = Some(app.to_owned());
+    }
+    fn tooltip(&self) -> String {
+        tooltip_text_with_work(
+            self.shown.summary.as_deref(),
+            self.shown.status(),
+            self.shown.app.as_deref(),
+            self.work,
+        )
+    }
+    fn menu(&self, hide_controls: bool) -> Vec<Item> {
+        status::menu_with_work(
+            self.shown.status(),
+            self.shown.app.as_deref(),
+            hide_controls,
+            self.shown.bitrate,
+            self.work,
+        )
+    }
+}
+static APP: Mutex<ShownState> = Mutex::new(ShownState::new());
 /// Show the running app (None when none runs) in the tray: the icon's
 /// state, the tooltip and the menu's item that quits it.
 pub fn show_app(icon: Icon, app: Option<&str>, summary: Option<&str>) {
-    let mut shown = APP.lock().unwrap();
-    let changed = shown.app.as_deref() != app;
-    let failed = if changed { None } else { shown.failed.take() };
-    let bitrate = if icon == Icon::Streaming {
-        shown.bitrate
-    } else {
-        None
-    };
-    *shown = Shown {
-        icon,
-        app: app.map(str::to_owned),
-        summary: summary.map(str::to_owned),
-        failed,
-        bitrate,
-    };
-    drop(shown);
+    let changed = APP.lock().unwrap().set_app(icon, app, summary);
     if changed {
         let held = NOTICES.lock().unwrap().app_changed();
         show_held(held);
     }
     repaint();
 }
+/// Show Workstation Mode status (`None` when inactive/absent) in the tray icon,
+/// tooltip and menu without affecting gaming app state or launch notices.
+/// Repaints only when the status changes.
+pub fn show_workstation(work: Option<WorkStatus>) {
+    let changed = APP.lock().unwrap().set_work(work);
+    if changed {
+        repaint();
+    }
+}
 /// Update the live stream bitrate snapshot read when the tray menu opens.
 /// Does not trigger a tray icon repaint (zero Win32 overhead when idle or streaming).
 pub fn set_live_bitrate(bitrate: Option<status::LiveBitrate>) {
-    let mut shown = APP.lock().unwrap();
-    if shown.bitrate != bitrate {
-        shown.bitrate = bitrate;
-    }
+    APP.lock().unwrap().set_live_bitrate(bitrate);
 }
 /// App `app` closed right after it started: the tray shows the error while it stays
 /// the running app.
 fn launch_failed(app: &str) {
-    APP.lock().unwrap().failed = Some(app.to_owned());
+    APP.lock().unwrap().set_launch_failed(app);
     repaint();
 }
 /// Have the tray's thread show the current status.
@@ -378,12 +458,13 @@ fn with_mnemonic(label: &str, action: Action) -> String {
         Action::PairDevice => 'P',
         Action::EnterPin => 'E',
         Action::StopSessions => 'S',
+        Action::DisconnectWork => 'D',
         Action::QuitApp => 'Q',
         Action::CheckUpdates => 'C',
         Action::BackupSettings => 'B',
         Action::RestoreSettings => 'R',
-        Action::Restart => 'e',
-        Action::Quit => 'Q',
+        Action::Restart => 't',
+        Action::Quit => 'u',
         _ => return escaped.into_iter().collect(),
     };
     let mut escaped = escaped;
@@ -394,13 +475,18 @@ fn with_mnemonic(label: &str, action: Action) -> String {
 }
 
 /// Ask before a destructive tray action runs. The default button is No
-/// (and focused), so an accidental Enter says no. False for the rest.
+/// (and focused), so an accidental Enter says no. True for non-destructive actions.
+#[cfg(test)]
 fn confirm_destructive(action: Action) -> bool {
+    confirm_destructive_owned(None, action)
+}
+
+fn confirm_destructive_owned(owner: Option<HWND>, action: Action) -> bool {
     let text: String = match action {
         Action::StopSessions => "Stop all streams and restore the displays?".to_owned(),
         Action::QuitApp => {
             let app = APP.lock().unwrap();
-            match app.app.as_deref() {
+            match app.shown.app.as_deref() {
                 Some(app) => format!("Quit {app}?"),
                 None => "Quit the running app?".to_owned(),
             }
@@ -413,10 +499,10 @@ fn confirm_destructive(action: Action) -> bool {
     // SAFETY: both strings are NUL-terminated and live through the modal call.
     let choice = unsafe {
         MessageBoxW(
-            None,
+            owner,
             PCWSTR(text.as_ptr()),
             w!("Rubylight"),
-            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND,
         )
     };
     choice == IDYES
@@ -493,15 +579,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
         enable_dark_menus(true);
         let hide_controls = (*state).hide_controls;
         if let Ok(menu) = CreatePopupMenu() {
-            let items = {
-                let app = APP.lock().unwrap();
-                status::menu_with_bitrate(
-                    app.status(),
-                    app.app.as_deref(),
-                    hide_controls,
-                    app.bitrate,
-                )
-            };
+            let items = APP.lock().unwrap().menu(hide_controls);
             let mut actions = Vec::new();
             populate_menu(menu, &items, &mut actions);
             // These calls can re-enter `window`; keep only copied values
@@ -509,7 +587,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
             let _ = SetForegroundWindow(hwnd);
             let id = TrackPopupMenu(
                 menu,
-                TPM_RETURNCMD | TPM_NONOTIFY,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                 point.x,
                 point.y,
                 None,
@@ -521,7 +599,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
                 .ok()
                 .and_then(|id| actions.get(id.checked_sub(1)?).copied());
             if let Some(action) = action
-                && confirm_destructive(action)
+                && confirm_destructive_owned(Some(hwnd), action)
             {
                 let s = &*state;
                 let _ = s.sender.send(action);
@@ -532,14 +610,35 @@ unsafe fn show_context_menu(hwnd: HWND, state: *mut State, point: POINT) {
     }
 }
 
+/// The tray icon's screen centre via `Shell_NotifyIconGetRect`, used when the
+/// context menu is opened from the keyboard so it anchors to the tray icon
+/// rather than wherever the mouse happens to sit.
+fn icon_anchor_point(hwnd: HWND, icon_id: u32) -> Option<POINT> {
+    let id = NOTIFYICONIDENTIFIER {
+        cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: hwnd,
+        uID: icon_id,
+        ..Default::default()
+    };
+    // SAFETY: `id` is fully initialised with its exact `cbSize` and read synchronously.
+    let rect = unsafe { Shell_NotifyIconGetRect(&id) }.ok()?;
+    Some(POINT {
+        x: rect.left + (rect.right - rect.left) / 2,
+        y: rect.top + (rect.bottom - rect.top) / 2,
+    })
+}
+
 /// The point a `WM_CONTEXTMENU` carries in `lparam` (screen coordinates,
-/// -1, -1 from the keyboard), or the cursor when it carries none.
-fn context_point(lparam: LPARAM) -> POINT {
+/// -1, -1 from the keyboard), falling back to the tray icon's anchor or cursor.
+fn context_point(hwnd: HWND, icon_id: u32, lparam: LPARAM) -> POINT {
     let (lx, ly) = (
         (lparam.0 & 0xffff) as u16 as i16 as i32,
         ((lparam.0 >> 16) & 0xffff) as u16 as i16 as i32,
     );
     if lx == -1 && ly == -1 {
+        if let Some(anchor) = icon_anchor_point(hwnd, icon_id) {
+            return anchor;
+        }
         let mut point = POINT::default();
         // SAFETY: a plain POINT out-parameter.
         unsafe {
@@ -569,15 +668,24 @@ unsafe extern "system" fn window(
         let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
         if !state.is_null() {
             // The keyboard's context menu arrives as its own message,
-            // carrying the point (or none, from the keyboard).
+            // carrying the point (or -1, -1 from the keyboard).
             if message == WM_CONTEXTMENU {
-                show_context_menu(hwnd, state, context_point(lparam));
+                let icon_id = (*state).icon.uID;
+                show_context_menu(hwnd, state, context_point(hwnd, icon_id, lparam));
                 return LRESULT(0);
             }
-            // A display or DPI change redraws the badges at the new size.
+            // Refresh Win32 popup menu theme cache when Windows switches Light/Dark mode.
+            if message == WM_SETTINGCHANGE {
+                enable_dark_menus(true);
+                return LRESULT(0);
+            }
+            // A display or DPI change redraws the badges at the new DPI size.
             if message == WM_DPICHANGED || message == WM_DISPLAYCHANGE {
+                let dpi = (message == WM_DPICHANGED)
+                    .then_some((wparam.0 & 0xffff) as u32)
+                    .filter(|&d| d > 0);
                 let s = &mut *state;
-                s.reload_icons();
+                s.reload_icons(dpi);
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &s.icon);
                 return LRESULT(0);
             }
@@ -588,7 +696,7 @@ unsafe extern "system" fn window(
                 let s = &mut *state;
                 if message == taskbar {
                     // A new taskbar may come with another DPI: badge the icon afresh.
-                    s.reload_icons();
+                    s.reload_icons(None);
                     s.added.on_taskbar_created();
                 } else {
                     s.show();
@@ -726,6 +834,7 @@ impl Tray {
                         WM_APP + 1,
                         WM_DPICHANGED,
                         WM_DISPLAYCHANGE,
+                        WM_SETTINGCHANGE,
                         WM_CONTEXTMENU,
                     ] {
                         let _ = ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, None);
@@ -855,3 +964,210 @@ pub fn open_web_page(port: u16, page: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod work_tests {
+    use super::*;
+
+    fn find_entry(items: &[Item], target: Action) -> Option<(&str, bool)> {
+        items.iter().find_map(|item| match item {
+            Item::Entry {
+                action,
+                label,
+                enabled,
+                ..
+            } if *action == target => Some((label.as_str(), *enabled)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn shown_state_tracks_work_repaints_only_on_change_and_keeps_gaming_independent() {
+        let mut state = ShownState::new();
+        assert_eq!(state.badge_status(), Status::Idle);
+        assert_eq!(state.tooltip(), "Rubylight — Ready");
+        assert!(!state.set_work(None));
+
+        let active = WorkStatus {
+            controller: true,
+            viewers: 1,
+            approval_required: false,
+            shortcut: true,
+            ..Default::default()
+        };
+        assert!(state.set_work(Some(active)));
+        assert!(!state.set_work(Some(active)));
+        assert_eq!(state.badge_status(), Status::Streaming);
+        assert_eq!(state.tooltip(), "Rubylight — Work: controller, 1 viewer");
+
+        // Work alone must not make gaming controls or live bitrate available.
+        let idle_menu = state.menu(false);
+        assert_eq!(
+            find_entry(&idle_menu, Action::QuitApp),
+            Some(("No app running", false))
+        );
+        assert_eq!(
+            find_entry(&idle_menu, Action::StopSessions),
+            Some(("Stop streams and restore displays", false))
+        );
+        assert_eq!(
+            find_entry(&idle_menu, Action::DisconnectWork),
+            Some(("Disconnect Work\tCtrl+Alt+Shift+End", true))
+        );
+        assert!(
+            !idle_menu
+                .iter()
+                .any(|item| matches!(item, Item::Submenu { .. }))
+        );
+
+        // Simultaneous gaming preserves Work status and keeps both controls distinct.
+        assert!(state.set_app(
+            Icon::Streaming,
+            Some("Portal 2"),
+            Some("Portal 2 on Handheld"),
+        ));
+        state.set_live_bitrate(Some(status::LiveBitrate {
+            current_kbps: 50_000,
+            ceiling_kbps: 100_000,
+        }));
+        assert_eq!(state.badge_status(), Status::Streaming);
+        assert_eq!(
+            state.tooltip(),
+            "Rubylight — Portal 2 on Handheld · Work: controller, 1 viewer"
+        );
+        let both_menu = state.menu(false);
+        assert!(
+            both_menu
+                .iter()
+                .any(|item| matches!(item, Item::Submenu { .. }))
+        );
+        assert_eq!(
+            find_entry(&both_menu, Action::QuitApp),
+            Some(("Quit Portal 2", true))
+        );
+        assert_eq!(
+            find_entry(&both_menu, Action::StopSessions),
+            Some(("Stop streams and restore displays", true))
+        );
+        assert_eq!(
+            find_entry(&both_menu, Action::DisconnectWork),
+            Some(("Disconnect Work\tCtrl+Alt+Shift+End", true))
+        );
+
+        // Gaming paused and launch failure states are never masked by active Work.
+        assert!(!state.set_app(Icon::Paused, Some("Portal 2"), None));
+        assert_eq!(state.badge_status(), Status::Attention);
+        assert_eq!(
+            state.tooltip(),
+            "Rubylight — Needs attention: Portal 2 is paused · Work: controller, 1 viewer"
+        );
+
+        assert!(!state.set_app(Icon::Streaming, Some("Portal 2"), None));
+        state.set_launch_failed("Portal 2");
+        assert_eq!(state.badge_status(), Status::Error);
+        assert_eq!(
+            state.tooltip(),
+            "Rubylight — Needs attention: Portal 2 closed right after it started · Work: controller, 1 viewer"
+        );
+
+        // Ending the gaming app leaves Work intact and hides gaming controls again.
+        assert!(state.set_app(Icon::Idle, None, None));
+        assert_eq!(state.badge_status(), Status::Streaming);
+        assert_eq!(state.tooltip(), "Rubylight — Work: controller, 1 viewer");
+
+        // Disconnect in progress disables Disconnect Work while keeping status truthful.
+        let stopping = WorkStatus {
+            stopping: true,
+            approval_required: true,
+            shortcut: true,
+            ..active
+        };
+        assert!(state.set_work(Some(stopping)));
+        assert!(!state.set_work(Some(stopping)));
+        assert_eq!(state.badge_status(), Status::Streaming);
+        assert_eq!(
+            state.tooltip(),
+            "Rubylight — Work: controller, 1 viewer, disconnecting, further approval at PC"
+        );
+        let stopping_menu = state.menu(false);
+        assert_eq!(
+            find_entry(&stopping_menu, Action::DisconnectWork),
+            Some(("Disconnect Work\tCtrl+Alt+Shift+End", false))
+        );
+
+        // Hidden controls still render status while removing Disconnect Work.
+        let hidden_menu = state.menu(true);
+        assert_eq!(find_entry(&hidden_menu, Action::DisconnectWork), None);
+        assert_eq!(find_entry(&hidden_menu, Action::StopSessions), None);
+
+        // Clearing Work restores the exact idle tooltip, icon badge, and menu.
+        assert!(state.set_work(None));
+        assert!(!state.set_work(None));
+        assert_eq!(state.badge_status(), Status::Idle);
+        assert_eq!(state.tooltip(), "Rubylight — Ready");
+        assert_eq!(state.menu(false), status::menu(Status::Idle, None, false));
+    }
+
+    #[test]
+    fn work_tooltip_and_mnemonic_follow_workstation_rules() {
+        let pending = WorkStatus {
+            pending: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            tooltip_text_with_work(
+                Some("Monitor or input session"),
+                Status::Idle,
+                None,
+                Some(pending),
+            ),
+            "Rubylight — Monitor or input session · Work: request pending"
+        );
+        assert!(
+            !tooltip_text_with_work(None, Status::Idle, None, Some(pending)).contains("approval")
+        );
+        assert_eq!(
+            tooltip_text_with_work(
+                None,
+                Status::Idle,
+                None,
+                Some(WorkStatus {
+                    approval_required: true,
+                    ..pending
+                }),
+            ),
+            "Rubylight — Work: request pending, further approval at PC"
+        );
+        assert_eq!(
+            with_mnemonic("Disconnect Work", Action::DisconnectWork),
+            "&Disconnect Work"
+        );
+        assert_eq!(
+            with_mnemonic(
+                "Disconnect Work\tCtrl+Alt+Shift+End",
+                Action::DisconnectWork,
+            ),
+            "&Disconnect Work\tCtrl+Alt+Shift+End"
+        );
+    }
+
+    #[test]
+    fn show_workstation_is_idempotent_when_idle_and_does_not_touch_notices() {
+        assert!(confirm_destructive(Action::DisconnectWork));
+        let before_due = notices_due();
+        show_workstation(None);
+        assert_eq!(APP.lock().unwrap().work, None);
+        assert_eq!(notices_due(), before_due);
+        let work = WorkStatus {
+            controller: true,
+            ..Default::default()
+        };
+        show_workstation(Some(work));
+        assert_eq!(APP.lock().unwrap().work, Some(work));
+        show_workstation(Some(work));
+        assert_eq!(APP.lock().unwrap().work, Some(work));
+        show_workstation(None);
+        assert_eq!(APP.lock().unwrap().work, None);
+        assert_eq!(notices_due(), before_due);
+    }
+}

@@ -1,9 +1,28 @@
 //! Paired-client management and pairing API handlers.
 
+use butterpollo_session::workstation::access::{BINDING_KEY, renew_binding};
 use butterpollo_stream::state::Shared;
 use rubylight_native_api::folders::FolderAccess;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+
+/// Match under the pending-list lock. A retry can reuse the same client ID even
+/// when the earlier browser tab still holds a PIN for the previous wait.
+fn check_wait(
+    data: &Value,
+    pending: Option<&butterpollo_stream::state::PendingPin>,
+) -> anyhow::Result<()> {
+    let id = data.get("request_id").and_then(Value::as_str);
+    anyhow::ensure!(
+        data.get("uniqueid")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+            && pending
+                .is_some_and(|p| p.waiting() && id == Some(p.request_id.to_string().as_str())),
+        "That pairing request ended. Check the current requests in Devices."
+    );
+    Ok(())
+}
 
 pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Result<Value> {
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
@@ -30,6 +49,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 .map(|c| {
                     let mut v = serde_json::to_value(c).unwrap();
                     v.as_object_mut().unwrap().remove("cert");
+                    v.as_object_mut().unwrap().remove(BINDING_KEY);
                     // The Internet Play rendezvous secret derives the device's signing
                     // keys; it never leaves the host either.
                     v.as_object_mut().unwrap().remove("internet_play_secret");
@@ -154,6 +174,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     k.as_str(),
                     "uuid"
                         | "cert"
+                        | BINDING_KEY
                         // The WebRTC credentials are written only by pairing; the
                         // Internet Play rendezvous secret likewise.
                         | "webrtc"
@@ -202,10 +223,7 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     .remove(butterpollo_stream::display_session::LEARNED_OVER);
             }
             let revoked = data.get("enabled").and_then(Value::as_bool) == Some(false)
-                || data
-                    .get("perm")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|p| previous_perm & !(p as u32) != 0)
+                || previous_perm & !c.perm != 0
                 // USB forwarding, Join co-op and folder grants are permissions too:
                 // losing one, or write going back to read, ends what the device is doing.
                 || (previous_usb && !c.allows_usb())
@@ -218,9 +236,26 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                         _ => false,
                     });
             let enabled_changed = c.enabled != previous_enabled;
+            let lost_view = previous_perm & butterpollo_session::native::VIEW != 0
+                && c.perm & butterpollo_session::native::VIEW == 0;
+            let disabled = !c.enabled;
+            // Commit the new Work binding with the re-enable itself. A bad
+            // Work journal cannot block the device's ordinary game access.
+            if enabled_changed && !disabled {
+                renew_binding(c);
+            }
             next.save(&h.paired_path)?;
             *state = next;
+            if disabled && h.work_access.reconcile(&state.clients).is_err() {
+                tracing::warn!("Could not retire Work permissions after disabling a device");
+            }
             drop(state);
+            if (disabled || lost_view)
+                && let Some(live) = h.workspaces.get()
+                && !live.invalidate(Some(text("uuid")))
+            {
+                tracing::warn!("Work provider cleanup pending after device permissions changed");
+            }
             h.notify_webrtc_clients_changed();
             // Other changes apply from the device's next stream; disabling
             // it or removing permissions ends what it is doing now.
@@ -241,9 +276,10 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
             let pins = h.pins.lock().unwrap();
             json!({"status":true,"requests":pins
                 .iter()
-                .filter(|(_, p)| p.created.elapsed() < Duration::from_secs(300))
+                .filter(|(_, p)| p.waiting())
                 .map(|(id, p)| json!({
                     "uniqueid": id,
+                    "request_id": p.request_id.to_string(),
                     "name": p.name,
                     // The name is the device's to choose; the address is not.
                     "address": p.address.to_canonical().to_string(),
@@ -254,6 +290,15 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                     "webrtc": p.certificate.is_empty(),
                 }))
                 .collect::<Vec<_>>()})
+        }
+        ("POST", "/api/clients/pending/deny") => {
+            let key = text("uniqueid");
+            let mut pins = h.pins.lock().unwrap();
+            check_wait(data, pins.get(key))?;
+            // Closing this one sender ends the waiting handshake. Its owner
+            // dismisses the matching tray notice or popup as it unwinds.
+            pins.remove(key);
+            json!({"status":true})
         }
         ("POST", "/api/otp") => {
             if !text("deviceName").is_empty() {
@@ -283,6 +328,11 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                 anyhow::bail!("PIN must contain four digits");
             }
             let mut pins = h.pins.lock().unwrap();
+            // Legacy console callers can still select the sole request by PIN.
+            // An explicit ID, even a malformed one, must never fall back to that path.
+            if data.get("request_id").is_some() {
+                check_wait(data, pins.get(text("uniqueid")))?;
+            }
             pins.retain(|id, p| {
                 let alive = p.created.elapsed() < Duration::from_secs(300);
                 if !alive {

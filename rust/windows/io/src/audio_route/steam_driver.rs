@@ -3,7 +3,10 @@
 use super::{
     ACTIVE, Active, PLAYBACK_SETUP,
     journal::pending,
-    policy::{self, Endpoint, Policy, ROLES, all_endpoints, defaults, endpoints, host_owned},
+    policy::{
+        self, Endpoint, Policy, ROLES, all_endpoints, defaults, disabled_endpoints, endpoints,
+        host_owned,
+    },
     snapshot::{desired_capture_only, snapshot_defaults},
 };
 use anyhow::{Result, bail};
@@ -13,10 +16,27 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use windows::{Win32::Media::Audio::ERole, core::PCWSTR};
+use windows::{
+    Win32::{
+        Devices::DeviceAndDriverInstallation::{
+            DICD_GENERATE_ID, DIF_REGISTERDEVICE, DIF_REMOVE, DIIRFLAG_FORCE_INF, DiInstallDriverW,
+            GUID_DEVCLASS_MEDIA, HDEVINFO, SP_DEVINFO_DATA, SPDRP_HARDWAREID,
+            SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW,
+            SetupDiDestroyDeviceInfoList, SetupDiSetDeviceRegistryPropertyW,
+        },
+        Media::Audio::ERole,
+    },
+    core::PCWSTR,
+};
 
 /// How long a Steam Streaming Speakers endpoint may take to appear after its driver is installed.
 pub(super) const STEAM_ENDPOINT_WAIT: Duration = Duration::from_secs(5);
+/// Hardware ID declared in Valve's `SteamStreamingSpeakers.inf`.
+const STEAM_SPEAKERS_HARDWARE_ID: &str = r"ROOT\SteamStreamingSpeakers";
+/// Root device name passed to `SetupDiCreateDeviceInfoW` (`DICD_GENERATE_ID`).
+const STEAM_SPEAKERS_DEVICE_NAME: &str = "SteamStreamingSpeakers";
+/// Cap on present MEDIA devnodes enumerated while checking for an existing Steam speakers node.
+const MEDIA_ENUM_CAP: u32 = 256;
 
 /// The Steam Streaming Speakers INF Steam ships, if any.
 fn steam_inf() -> Option<PathBuf> {
@@ -229,21 +249,32 @@ pub(super) fn restore_install_defaults(
     owned: impl Fn(&str) -> bool,
 ) -> Result<bool> {
     let moved = audio.defaults()?;
-    let mut switched = false;
+    let mut attempted = [false; 3];
     for (index, role) in ROLES.into_iter().enumerate() {
         let (Some(wanted), Some(current)) = (&before[index], &moved[index]) else {
             continue;
         };
-        if !owned(current) || wanted == current {
+        if !owned(current) || wanted.eq_ignore_ascii_case(current) {
             continue;
         }
         let _ = audio.set_default(wanted, role);
-        if audio.defaults()?[index].as_ref() != Some(wanted) {
+        attempted[index] = true;
+    }
+    if !attempted.iter().any(|&tried| tried) {
+        return Ok(false);
+    }
+    let after = audio.defaults()?;
+    for index in 0..ROLES.len() {
+        if attempted[index]
+            && let Some(wanted) = &before[index]
+            && !after[index]
+                .as_deref()
+                .is_some_and(|cur| cur.eq_ignore_ascii_case(wanted))
+        {
             bail!("the audio defaults a Steam speakers install moved could not be put back");
         }
-        switched = true;
     }
-    Ok(switched)
+    Ok(true)
 }
 
 /// Run `restore` only when no live audio route is active (and hold `active`
@@ -348,6 +379,17 @@ pub(super) fn steam_speakers_without_active(
     .map(|_| ())
 }
 
+/// Whether `config` would use Steam Streaming Speakers (either default auto
+/// virtual sink or an explicit Steam Streaming Speakers `virtual_sink`), rather
+/// than an explicit third-party `virtual_sink`.
+fn wants_steam_speakers(config: &Config) -> bool {
+    let sink = config.get("virtual_sink", "").trim();
+    sink.is_empty()
+        || sink
+            .to_ascii_lowercase()
+            .contains("steam streaming speakers")
+}
+
 pub(super) fn needs_steam_speakers_install_with(
     last: Option<&SteamInstall>,
     directory: &Path,
@@ -360,7 +402,8 @@ pub(super) fn needs_steam_speakers_install_with(
         Some(SteamInstall::Unrestored { directory: left, .. }) if left == directory
     );
     unrestored
-        || (!available.iter().any(|endpoint| endpoint.virtual_sink)
+        || (wants_steam_speakers(config)
+            && !available.iter().any(|endpoint| endpoint.virtual_sink)
             && config.boolean("install_steam_audio_drivers", true)
             && has_inf)
 }
@@ -499,6 +542,7 @@ pub(super) fn wants_virtual_speakers(config: &Config) -> bool {
         && config.get("audio_capture_mode", "system") == "system"
         && !config.boolean("play_audio_on_pc", false)
         && !desired_capture_only(config, false)
+        && wants_steam_speakers(config)
 }
 
 /// Install Steam Streaming Speakers at host start when Steam provides them and no
@@ -531,6 +575,19 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
     let Ok(available) = endpoints() else {
         return;
     };
+    if available.iter().any(|endpoint| endpoint.virtual_sink) {
+        return;
+    }
+    // If Steam Streaming Speakers is already installed and disabled in Windows Sound settings
+    // (e.g. hidden for SoundSwitch), leave it disabled while idle so warm-up neither disturbs
+    // the desktop switcher nor poisons `SteamInstall::Futile` (#322). `Route::acquire` will
+    // temporarily re-enable it for the stream and restore it to disabled on teardown.
+    if has_disabled_virtual_sink(&disabled_endpoints().unwrap_or_default()) {
+        tracing::debug!(
+            "Steam Streaming Speakers is disabled in Windows Sound settings; deferring re-enable until a stream starts"
+        );
+        return;
+    }
     let pending = pending(directory);
     let before = {
         // Read under the install lock, as a launch does: a finished install has put
@@ -556,6 +613,102 @@ pub fn warm_steam_speakers(config: &Config, directory: &Path) {
     }
 }
 
+/// Whether `disabled` already holds a host virtual sink (e.g. Steam Streaming Speakers
+/// disabled in Windows Sound settings or for SoundSwitch).
+pub(super) fn has_disabled_virtual_sink(disabled: &[Endpoint]) -> bool {
+    disabled.iter().any(|endpoint| endpoint.virtual_sink)
+}
+
+/// Encodes `value` as a Windows `REG_MULTI_SZ` UTF-16LE byte vector (double-NUL terminated)
+/// for `SetupDiSetDeviceRegistryPropertyW(..., SPDRP_HARDWAREID, ...)`.
+pub(super) fn multi_sz_utf16_bytes(value: &str) -> Vec<u8> {
+    value
+        .encode_utf16()
+        .chain([0u16, 0u16])
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// Owns a newly registered root-enumerated `ROOT\SteamStreamingSpeakers` devnode until
+/// `DiInstallDriverW` binds Valve's INF to it; removes the node on drop if the INF install
+/// fails so no broken yellow-bang device is left behind.
+struct CreatedDevnode {
+    set: HDEVINFO,
+    device: SP_DEVINFO_DATA,
+    registered: bool,
+    committed: bool,
+}
+
+impl CreatedDevnode {
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for CreatedDevnode {
+    fn drop(&mut self) {
+        // SAFETY: `self.set` and `self.device` are owned by this guard and destroyed once.
+        unsafe {
+            if self.registered && !self.committed {
+                let _ = SetupDiCallClassInstaller(DIF_REMOVE, self.set, Some(&self.device));
+            }
+            let _ = SetupDiDestroyDeviceInfoList(self.set);
+        }
+    }
+}
+
+/// Ensures a root-enumerated `ROOT\SteamStreamingSpeakers` PnP devnode exists before
+/// `DiInstallDriverW` runs. `DiInstallDriverW` only binds drivers to existing matching
+/// devices and does not instantiate missing root-enumerated virtual devices (#322).
+fn ensure_steam_speakers_devnode() -> Result<Option<CreatedDevnode>> {
+    let (_, candidates, complete) = butterpollo_win_pnp::enumerate_present_candidates(
+        butterpollo_win_pnp::EnumScope::ClassGuid(GUID_DEVCLASS_MEDIA),
+        MEDIA_ENUM_CAP,
+        STEAM_SPEAKERS_HARDWARE_ID,
+    )?;
+    if !candidates.is_empty() || !complete {
+        return Ok(None);
+    }
+    let name = crate::text::to_wide(STEAM_SPEAKERS_DEVICE_NAME);
+    let hwid = multi_sz_utf16_bytes(STEAM_SPEAKERS_HARDWARE_ID);
+    // SAFETY: valid MEDIA setup class GUID, NUL-terminated device name, double-NUL-terminated
+    // UTF-16 hardware ID buffer, and RAII cleanup via `CreatedDevnode` on any failure.
+    unsafe {
+        let set = SetupDiCreateDeviceInfoList(Some(&GUID_DEVCLASS_MEDIA), None)?;
+        let mut guard = CreatedDevnode {
+            set,
+            device: SP_DEVINFO_DATA {
+                cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            },
+            registered: false,
+            committed: false,
+        };
+        SetupDiCreateDeviceInfoW(
+            guard.set,
+            PCWSTR(name.as_ptr()),
+            &GUID_DEVCLASS_MEDIA,
+            PCWSTR::null(),
+            None,
+            DICD_GENERATE_ID,
+            Some(&mut guard.device),
+        )?;
+        SetupDiSetDeviceRegistryPropertyW(
+            guard.set,
+            &mut guard.device,
+            SPDRP_HARDWAREID,
+            Some(&hwid),
+        )?;
+        SetupDiCallClassInstaller(DIF_REGISTERDEVICE, guard.set, Some(&guard.device))?;
+        guard.registered = true;
+        tracing::info!(
+            hardware_id = STEAM_SPEAKERS_HARDWARE_ID,
+            "created missing root-enumerated Steam Streaming Speakers devnode"
+        );
+        Ok(Some(guard))
+    }
+}
+
 /// Install Steam Streaming Speakers when Steam provides them and none exist.
 /// Best effort: streaming continues on another endpoint if this fails.
 fn install_steam(config: &Config, endpoints: &[Endpoint]) -> bool {
@@ -574,16 +727,29 @@ fn try_install_steam(config: &Config, endpoints: &[Endpoint]) -> Result<bool> {
     {
         return Ok(false);
     }
+    if has_disabled_virtual_sink(&disabled_endpoints().unwrap_or_default()) {
+        return Ok(false);
+    }
     let Some(inf) = steam_inf() else {
         return Ok(false);
+    };
+    let created = match ensure_steam_speakers_devnode() {
+        Ok(node) => node,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "could not check or create Steam Streaming Speakers devnode; continuing with INF install"
+            );
+            None
+        }
     };
     let file = crate::text::to_wide(&inf.to_string_lossy());
     // SAFETY: `file` is NUL-terminated and outlives the call.
     unsafe {
-        use windows::Win32::Devices::DeviceAndDriverInstallation::{
-            DIIRFLAG_FORCE_INF, DiInstallDriverW,
-        };
         DiInstallDriverW(None, PCWSTR(file.as_ptr()), DIIRFLAG_FORCE_INF, None)?;
+    }
+    if let Some(node) = created {
+        node.commit();
     }
     Ok(true)
 }

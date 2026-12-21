@@ -1,7 +1,7 @@
 //! Encoder input: preparing and submitting a surface, the per-frame bitrate
 //! and frame cap, waiting for queue capacity, and re-encoding a cut as a
 //! keyframe.
-use super::repeat_cache::{CachedConverted, CachedTexture};
+use super::repeat_cache::{CachedConverted, CachedTexture, RepeatKey};
 use super::*;
 
 /// Queue-drain wait duration that triggers a slow-drain diagnostic (~one 120 Hz
@@ -253,7 +253,7 @@ impl Encoder {
         })();
         let ltr_rejected = ltr.is_err();
         if let Err(error) = ltr {
-            tracing::warn!(%error,"AMF LTR surface rejected; requesting a larger IDR recovery frame");
+            tracing::warn!(%error,"AMF LTR surface rejected; requesting a larger IDR recovery frame. Disable amd_ltr_frames if this repeats");
             idr = true;
             plan = butterpollo_media_policy::ltr::References::disabled_keyframe_plan();
         }
@@ -319,7 +319,7 @@ impl Encoder {
                         static_wide(name).as_ptr(),
                         int(bits),
                     ));
-                    (result, Self::read_component(component, name))
+                    (result, Self::read_static_component(component, name))
                 }
             })
     }
@@ -342,9 +342,8 @@ impl Encoder {
         self.keyframe_cap.scale()
     }
     fn set_bitrate(&mut self, bitrate: u32) -> Result<()> {
-        let changed = bitrate != self.rate_control.requested();
         let component = self.component;
-        self.rate_control.update(
+        let updated = self.rate_control.update(
             self.codec,
             bitrate,
             Instant::now(),
@@ -389,9 +388,9 @@ impl Encoder {
                 }
             },
         );
-        if changed {
+        if updated {
             self.frame_cap
-                .observe(self.read(rate_control::frame_cap_name(self.codec)));
+                .observe(self.read_static(rate_control::frame_cap_name(self.codec)));
         }
         Ok(())
     }
@@ -654,7 +653,15 @@ impl Encoder {
             bail!("GPU frame and encoder must use the same D3D11 device");
         }
         let source = (image.width, image.height, image.pixel);
-        let constants = crate::gpu_color::frame_constants(&self.config, image, self.luminance);
+        let display_in_hdr = image.gpu.display_in_hdr();
+        let hdr_max_nits =
+            crate::gpu_color::source_max_nits(self.config.sdr_tone_map && !self.config.hdr, image);
+        let repeat_key = RepeatKey {
+            source,
+            luminance: [self.luminance[0].to_bits(), self.luminance[1].to_bits()],
+            display_in_hdr,
+            hdr_max_nits,
+        };
         let cacheable =
             self.overlay.is_none() && self.focus.settings.is_none() && self.focus.fixed.is_none();
         let mut reused = false;
@@ -663,7 +670,7 @@ impl Encoder {
             && self
                 .last_converted
                 .as_ref()
-                .is_some_and(|cached| cached.matches(image, &constants, repeat))
+                .is_some_and(|cached| cached.matches(image, repeat_key, repeat))
         {
             match (
                 &self.last_converted.as_ref().unwrap().texture,
@@ -696,6 +703,13 @@ impl Encoder {
             }
             cached
         } else {
+            let constants = crate::gpu_color::frame_constants_for(
+                &self.config,
+                image,
+                self.luminance,
+                display_in_hdr,
+                hdr_max_nits,
+            );
             // Release any previously cached target back to the pool before converting.
             self.last_converted = None;
             if let Some(input) = self.compute.as_mut() {
@@ -768,7 +782,7 @@ impl Encoder {
         // reference, while self keeps the component, context and runtime alive.
         unsafe {
             let v = &*(*surface.0).pVtbl;
-            check((v.SetCrop.unwrap())(
+            check(slot(v.SetCrop, "surface SetCrop")?(
                 surface.0,
                 0,
                 0,
@@ -776,8 +790,8 @@ impl Encoder {
                 self.config.coded_size().1 as i32,
             ))
             .context("AMF native surface crop")?;
-            (v.SetPts.unwrap())(surface.0, self.index);
-            (v.SetDuration.unwrap())(
+            slot(v.SetPts, "surface SetPts")?(surface.0, self.index);
+            slot(v.SetDuration, "surface SetDuration")?(
                 surface.0,
                 10_000_000_000 / i64::from(self.config.fps_millihz()),
             );
@@ -925,7 +939,7 @@ impl Encoder {
             self.last_accepted = Some(accepted);
             self.drain_telemetry.record_submit_accepted();
             if let Some(texture) = to_cache {
-                self.last_converted = Some(CachedConverted::new(image, constants, texture));
+                self.last_converted = Some(CachedConverted::new(image, repeat_key, texture));
             }
             self.in_flight.push_back(Submission {
                 pts: self.index,

@@ -115,6 +115,16 @@ pub(super) fn focus_verdict(
     )
 }
 
+/// Why a probed encoder cannot open a native 4:4:4 mode, where the backend
+/// refuses it before the probe tries one.
+fn native_444_refusal(backend: &str, codec: u8) -> Option<&'static str> {
+    match backend {
+        "nvenc" => butterpollo_media_policy::nvenc::sdk_444_refusal(codec),
+        "qsv" => Some("Intel Quick Sync encodes 4:2:0 only; PyroWave can stream 4:4:4"),
+        _ => Some(butterpollo_media_policy::codec_support::AMF_NATIVE_444),
+    }
+}
+
 /// `h264=verified(+10.0) hevc=... av1_10=not_probed`.
 pub(super) fn focus_summary(
     support: &[butterpollo_media_policy::encoder_focus::Support; 5],
@@ -226,7 +236,10 @@ impl Host {
                 }
                 h.codec_probe_requested.store(false, Ordering::Release);
                 h.probing_codecs.store(true, Ordering::Release);
-                let config = h.config.read().unwrap().clone();
+                let mut config = h.config.read().unwrap().clone();
+                // Probe the driver's ability independently of the stream's
+                // opt-in: the default asks for long-term references in AV1.
+                config.values.remove("amd_ltr_frames");
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
                     h.probe_codecs_once(&config, retrying)
                 });
@@ -303,6 +316,8 @@ impl Host {
             1 => "HevcMaxThroughput",
             _ => "Av1CapMaxThroughput",
         };
+        // Encoders without a throughput query (QSV, PyroWave) report none:
+        // the WebRTC offer then keeps its generic 60 fps ceiling.
         let rate = encoder
             .capability(name)
             .and_then(|rate| u64::try_from(rate).ok())
@@ -311,6 +326,7 @@ impl Host {
             codec,
             rate,
             cap = name,
+            backend = encoder.backend(),
             "encoder throughput (16x16 macroblocks per second)"
         );
         let bit = 1 << codec.min(2);
@@ -357,6 +373,9 @@ impl Host {
         // The GPU the first encoder opened on, which wording a missing codec
         // must name: the probe may encode on a card other than the biggest.
         let mut adapter = String::new();
+        // A later probe can open a different GPU after an adapter change.
+        // Use this pass's first 4:2:0 encoder even when H.264 is unavailable.
+        let mut selected_backend = None;
         let mut focus: [butterpollo_media_policy::encoder_focus::Support; 5] =
             std::array::from_fn(|_| butterpollo_media_policy::encoder_focus::Support::NotProbed);
         // Bits follow moonlight-common-c's SCM_* values. Native 4:4:4 is
@@ -364,7 +383,8 @@ impl Host {
         // (`src/video.cpp`), and only where its 4:2:0 mode works: a real
         // session opens in 4:4:4 and must return a frame, so NVENC's
         // NV_ENC_CAPS_SUPPORT_YUV444_ENCODE on this GPU decides, never its
-        // name. AMF encodes 4:2:0 only and is not opened for it.
+        // name. AMF and Intel Quick Sync encode 4:2:0 only and are not opened
+        // for it.
         use butterpollo_media_policy::codec_support::{Codec, Outcome};
         for probed in Codec::ALL.into_iter().chain(Codec::NATIVE_444) {
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
@@ -378,10 +398,7 @@ impl Host {
                 if flags & probed.chroma_420().bit() == 0 {
                     continue;
                 }
-                let refusal = match *self.probed_encoder.lock().unwrap() {
-                    "nvenc" => butterpollo_media_policy::nvenc::sdk_444_refusal(codec),
-                    _ => Some(butterpollo_media_policy::codec_support::AMF_NATIVE_444),
-                };
+                let refusal = native_444_refusal(selected_backend.unwrap_or_default(), codec);
                 if let Some(reason) = refusal {
                     outcomes.push((probed, Outcome::Failed(reason.into())));
                     continue;
@@ -412,7 +429,8 @@ impl Host {
                     if adapter.is_empty() {
                         adapter = encoder.adapter().unwrap_or_default().to_string();
                     }
-                    if codec == 0 && !probed.yuv444 {
+                    if !probed.yuv444 && selected_backend.is_none() {
+                        selected_backend = Some(encoder.backend());
                         *self.probed_encoder.lock().unwrap() = encoder.backend();
                     }
                     if !hdr && !probed.yuv444 {
@@ -467,6 +485,9 @@ impl Host {
                     ));
                 }
             }
+        }
+        if selected_backend.is_none() {
+            *self.probed_encoder.lock().unwrap() = "";
         }
         self.explain_codecs(&adapter, &outcomes, flags & STANDARD_CODECS != 0);
         tracing::info!("encoder focus check: {}", focus_summary(&focus));
@@ -688,6 +709,18 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     const PYROWAVE: u32 = 0x0080_0000;
+
+    #[test]
+    fn native_444_refusal_words_qsv_without_amf_or_nvidia() {
+        let qsv = native_444_refusal("qsv", 0).unwrap();
+        assert!(qsv.contains("Intel Quick Sync"), "{qsv}");
+        assert!(!qsv.contains("AMF"), "{qsv}");
+        assert!(!qsv.contains("AMD"), "{qsv}");
+        assert!(!qsv.contains("NVIDIA"), "{qsv}");
+        assert_eq!(native_444_refusal("nvenc", 0), None);
+        assert!(native_444_refusal("nvenc", 2).unwrap().contains("NVENC"));
+        assert!(native_444_refusal("amf", 0).unwrap().contains("AMD"));
+    }
 
     #[test]
     fn pass_pyrowave_probe_defers_when_session_is_not_idle_and_yields_mid_probe() {

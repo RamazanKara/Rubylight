@@ -104,12 +104,13 @@ class Stale(unittest.TestCase):
                 '| --- | --- | --- |',
                 '| Settings | `config.rs`, `config/`, `Config` | `state.rs`, `web.rs` |',
                 '| Words | `lost.rs` and `rust/host/src/state.rs` | none |',
-                '| A folder named like one of the tree | | `rust/own.rs`, `rust/none.rs` |',
+                '| A folder named like one of the tree | | `rust/own.rs`, `rust/none.rs`, `rust/{own, gone}.rs` |',
                 '',
                 'After the table `config.rs` is only a word again.'))
             self.assertEqual(code_map.stale(text, folder / 'docs'), [
                 (1, 'rust/core/src/gone.rs', 'no such file'), (5, 'rust/host/src/web.rs', 'no such file'),
-                (6, 'rust/core/src/lost.rs', 'no such file'), (7, 'rust/none.rs', 'no such file')])
+                (6, 'rust/core/src/lost.rs', 'no such file'), (7, 'rust/none.rs', 'no such file'),
+                (7, 'rust/gone.rs', 'no such file')])
 
     def test_brace_and_wildcard_table_column_headers_are_expanded_and_checked(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -119,10 +120,10 @@ class Stale(unittest.TestCase):
             for name in ('rust/windows/io/src/audio.rs', 'protocol/desktop/src/main.rs', 'protocol/desktop-ui/src/ui/home.rs'):
                 (folder / name).write_text('', encoding='utf-8')
             text = chr(10).join((
-                '| Area | `rust/windows/{abi,io}/src/` | `protocol/desktop*/src/` |',
+                '| Area | `rust/windows/{abi, io}/src/` | `protocol/desktop*/src/` |',
                 '| --- | --- | --- |',
-                '| Good | `io/src/audio.rs`, `audio.rs`, `runtime.json` | `desktop/src/main.rs`, `ui/home.rs` |',
-                '| Bad | `io/src/missing.rs`, `gone.rs` | `desktop/src/nope.rs`, `ui/missing.rs` |',
+                '| Good | `io/src/audio.rs`, `audio.rs`, `runtime.json` | `desktop/src/main.rs`, `ui/home.rs`, `ui/{home}.rs` |',
+                '| Bad | `io/src/missing.rs`, `gone.rs` | `desktop/src/nope.rs`, `ui/{home,missing}.rs` |',
             ))
             self.assertEqual(code_map.stale(text, folder / 'docs'), [
                 (4, 'rust/windows/abi/src/io/src/missing.rs', 'no such file'),
@@ -136,8 +137,47 @@ class Repository(unittest.TestCase):
     def test_the_maps_name_only_what_exists(self):
         for name in code_map.MAPS:
             with self.subTest(map=name):
-                path = code_map.ROOT / name
-                self.assertEqual(code_map.stale(path.read_text(encoding='utf-8'), path.parent), [])
+                self.assertEqual(code_map.check_doc(name), [])
+
+    def test_agent_docs_name_only_what_exists(self):
+        docs = code_map.agent_docs()
+        self.assertIn('AGENTS.md', docs)
+        self.assertIn('client/AGENTS.md', docs)
+        self.assertIn('.agents/skills/merge-pr/SKILL.md', docs)
+        for name in docs:
+            with self.subTest(doc=name):
+                self.assertEqual(code_map.check_doc(name), [])
+
+    def test_stale_skips_fenced_blocks_and_checks_braces_and_extra_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for rel in ('client/scripts', 'client/docs', 'tools', 'rust/core/src'):
+                (root / rel).mkdir(parents=True)
+            for rel in ('client/scripts/gen.py', 'client/docs/settings.md', 'tools/dev.py',
+                        'rust/core/src/a.rs', 'rust/core/src/b.rs'):
+                (root / rel).write_text('', encoding='utf-8')
+            text = '\n'.join((
+                'Valid: `scripts/gen.py`, `tools/dev.py`, `rust/core/src/{a,b}.rs`.',
+                '```powershell',
+                'python `rust/core/src/not_checked.rs`',
+                '```',
+                'Missing: `rust/core/src/{a,gone}.rs`, `{tools,client}/does-not-exist.py`, `client/docs/{settings.md,missing.md}`.',
+                '',
+                '| Tool (`tools/`) | Docs (`docs/`) |',
+                '| --- | --- |',
+                '| `dev.py` | `settings.md`, `tools/dev.py` |',
+            ))
+            problems = code_map.stale(text, root / 'client', root=root / 'client', extra_roots=(root,))
+            self.assertEqual(problems, [
+                (5, 'rust/core/src/gone.rs', 'no such file'),
+                (5, 'tools/does-not-exist.py', 'no such file'),
+                (5, 'client/does-not-exist.py', 'no such file'),
+                (5, 'client/docs/missing.md', 'no such file'),
+            ])
+            self.assertTrue(code_map.is_checked_doc('AGENTS.md'))
+            self.assertTrue(code_map.is_checked_doc('client/AGENTS.md'))
+            self.assertTrue(code_map.is_checked_doc('.agents/skills/merge-pr/SKILL.md'))
+            self.assertFalse(code_map.is_checked_doc('docs/building.md'))
 
     def test_index_reads_this_tree(self):
         rows = {path: (lines, tests, text) for path, lines, tests, text in code_map.index(['tools'])}

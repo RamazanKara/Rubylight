@@ -65,6 +65,88 @@ pub(super) async fn pair(
 pub(super) fn another_device_pairing(existing: Option<(&str, bool)>, certificate: &str) -> bool {
     existing.is_some_and(|(theirs, active)| active && theirs != certificate)
 }
+
+/// A device may try again while its old handler is still unwinding. The console,
+/// popup and cleanup all refer to the same single wait for both pairing methods.
+pub(super) struct PinGuard {
+    host: Shared,
+    device: String,
+    request_id: uuid::Uuid,
+}
+
+impl PinGuard {
+    pub(super) fn install(
+        h: &Shared,
+        id: &str,
+        pending: PendingPin,
+    ) -> Result<Self, (StatusCode, &'static str)> {
+        let mut pins = h.pins.lock().unwrap();
+        pins.retain(|_, p| p.created.elapsed() < Duration::from_secs(300));
+        // Recheck under the insertion lock: the earlier certificate check and
+        // removal of an unfinished handshake are separate from publication.
+        if another_device_pairing(
+            pins.get(id).map(|p| (p.certificate.as_str(), p.waiting())),
+            &pending.certificate,
+        ) {
+            return Err((StatusCode::CONFLICT, ANOTHER_DEVICE_PAIRING_MSG));
+        }
+        if pins.len() >= 32 && !pins.contains_key(id) {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "pairing request limit reached",
+            ));
+        }
+        if pins
+            .iter()
+            .filter(|(key, p)| key.as_str() != id && same_peer(p.address, pending.address))
+            .count()
+            >= 2
+        {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "pairing request limit reached for this address",
+            ));
+        }
+        let request_id = pending.request_id;
+        pins.insert(id.to_owned(), pending);
+        Ok(Self {
+            host: h.clone(),
+            device: id.to_owned(),
+            request_id,
+        })
+    }
+
+    pub(super) fn notify(&self, name: &str, peer: std::net::SocketAddr) {
+        if may_notify_peer(peer.ip(), Instant::now()) {
+            let (title, text) = crate::state::pairing_notice(name, peer.ip());
+            butterpollo_win_io::tray::notify_pairing(&self.device, &title, &text);
+        }
+        crate::state::maybe_show_pairing_popup(
+            &self.host,
+            &self.device,
+            self.request_id,
+            name,
+            peer,
+        );
+    }
+}
+
+impl Drop for PinGuard {
+    fn drop(&mut self) {
+        {
+            let mut pins = self.host.pins.lock().unwrap_or_else(|e| e.into_inner());
+            if pins
+                .get(&self.device)
+                .is_none_or(|p| p.request_id == self.request_id)
+            {
+                pins.remove(&self.device);
+                butterpollo_win_io::tray::pairing_request_ended(&self.device);
+            }
+        }
+        crate::state::dismiss_pairing_popup(Some(&self.request_id.to_string()));
+    }
+}
+
 /// How many tray pairing notices one peer (an IPv4 address or an IPv6 /64, which a whole home
 /// network may share) raises in [`NOTICE_WINDOW`]: enough for a request cancelled and tried again
 /// or a second device of the same network, few enough that a device asking again and again
@@ -173,12 +255,12 @@ async fn do_pair_peer(
         // Another device's request still waiting for its PIN, or in the
         // seconds of its handshake, is not replaced: the PIN typed for it
         // would reach this device instead.
-        let waiting = h.pins.lock().unwrap().get(&id).map(|p| {
-            (
-                p.certificate.clone(),
-                p.created.elapsed() < Duration::from_secs(300) && !p.sender.is_closed(),
-            )
-        });
+        let waiting = h
+            .pins
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|p| (p.certificate.clone(), p.waiting()));
         let handshaking = h.pairings.lock().unwrap().sessions.get(&id).map(|p| {
             (
                 p.certificate.clone(),
@@ -267,61 +349,14 @@ async fn do_pair_peer(
             ]);
         }
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        let created = Instant::now();
-        {
-            let mut pins = h.pins.lock().unwrap();
-            pins.retain(|_, p| p.created.elapsed() < Duration::from_secs(300));
-            // Replacing an older request ends its wait for the PIN.
-            pins.remove(&id);
-            if pins.len() >= 32 {
-                bail!("pairing request limit reached");
-            }
-            if pins
-                .values()
-                .filter(|pending| same_peer(pending.address, peer))
-                .count()
-                >= 2
-            {
-                bail!("pairing request limit reached for this address");
-            }
-            pins.insert(
-                id.clone(),
-                PendingPin {
-                    name: name.clone(),
-                    certificate: certificate.clone(),
-                    address: peer,
-                    created,
-                    sender,
-                },
-            );
-        }
-        struct PinGuard {
-            h: Shared,
-            id: String,
-            created: Instant,
-        }
-        impl Drop for PinGuard {
-            fn drop(&mut self) {
-                // Only this request's entry: a newer request may have replaced it.
-                let mut pins = self.h.pins.lock().unwrap_or_else(|e| e.into_inner());
-                if pins.get(&self.id).is_none_or(|p| p.created == self.created) {
-                    pins.remove(&self.id);
-                    butterpollo_win_io::tray::pairing_request_ended(&self.id);
-                    crate::state::dismiss_pairing_popup(Some(&self.id));
-                }
-            }
-        }
-        let guard = PinGuard {
-            h: h.clone(),
-            id: id.clone(),
-            created,
-        };
+        let guard = PinGuard::install(
+            &h,
+            &id,
+            PendingPin::new(name.clone(), certificate.clone(), peer, sender),
+        )
+        .map_err(|(_, message)| anyhow::anyhow!(message))?;
         tracing::info!(client=%name,%peer,"Pairing PIN required in the web interface");
-        if may_notify(&mut NOTICES.lock().unwrap(), peer, Instant::now()) {
-            let (title, text) = crate::state::pairing_notice(&name, peer);
-            butterpollo_win_io::tray::notify_pairing(&id, &title, &text);
-        }
-        crate::state::maybe_show_pairing_popup(&h, &id, &name, peer_addr);
+        guard.notify(&name, peer_addr);
         let response = tokio::time::timeout(Duration::from_secs(300), receiver).await;
         drop(guard);
         let (pin, name, permission, approver) = response

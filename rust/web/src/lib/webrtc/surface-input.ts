@@ -6,9 +6,9 @@ import {
   buttonChanges,
   exitPointerLock,
   keyMessage,
+  moveMessage,
   positionMessage,
   requestPointerLock,
-  routePointer,
   shownSize,
   Wheel,
   type CachedRect,
@@ -69,8 +69,15 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   /** Mouse buttons currently held on the host, as a `MouseEvent.buttons` mask. */
   let buttons = 0;
   let wheelInput = new Wheel();
+  const size = { width: 0, height: 0 };
+  let lastVideoW = -1;
+  let lastVideoH = -1;
+  let lastTargetW = -1;
+  let lastTargetH = -1;
+  let cachedShown: TargetSize = size;
 
   function pressed(mask: number) {
+    if (buttons === mask) return;
     const stream = opts.getStream();
     for (const change of buttonChanges(buttons, mask)) stream?.send(change);
     buttons = mask;
@@ -128,37 +135,50 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
     const video = opts.getVideo();
     if (!opts.isActive() || !video) return;
     const surface = opts.getSurface();
-    if (event.type === 'pointerdown') {
+    const isDown = event.type === 'pointerdown';
+    if (isDown) {
       event.preventDefault();
       opts.onPointerDown?.(event);
       surface?.focus();
     } else if (document.activeElement !== surface) {
       return;
     }
-    const route = routePointer(event, buttons, {
-      pointerLockPref: opts.getPointerLockPref(),
-      pointerLocked: opts.getPointerLocked(),
-    });
-    if (route.kind === 'request-lock') {
+    const isMouse = event.pointerType === 'mouse';
+    const pointerLocked = opts.getPointerLocked();
+    if (isDown && isMouse && !pointerLocked && opts.getPointerLockPref()) {
       if (surface) void requestPointerLock(surface);
       return;
     }
     const stream = opts.getStream();
-    if (route.kind === 'relative') {
-      stream?.send(route.move);
-      for (const change of route.buttons) stream?.send(change);
-      buttons = route.mask;
+    if (pointerLocked && isMouse) {
+      if (event.type === 'pointermove') {
+        const move = moveMessage(event.movementX, event.movementY);
+        if (move) stream?.send(move);
+      }
+      if (buttons !== event.buttons) pressed(event.buttons);
       return;
     }
-    if (route.capture) surface?.setPointerCapture(event.pointerId);
+    if (isDown && !pointerLocked) surface?.setPointerCapture(event.pointerId);
     const box = opts.getVideoRect().read();
     if (box) {
-      const size = { width: video.videoWidth, height: video.videoHeight };
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      size.width = vw;
+      size.height = vh;
       const target = opts.getTargetSize();
-      const shown = target ? shownSize(size, target) : size;
+      const tw = target ? target.width : 0;
+      const th = target ? target.height : 0;
+      if (vw !== lastVideoW || vh !== lastVideoH || tw !== lastTargetW || th !== lastTargetH) {
+        lastVideoW = vw;
+        lastVideoH = vh;
+        lastTargetW = tw;
+        lastTargetH = th;
+        cachedShown = target ? shownSize(size, target) : size;
+      }
+      const shown = cachedShown;
       stream?.send(positionMessage(event.clientX, event.clientY, box, size, shown));
     }
-    pressed(event.buttons);
+    if (buttons !== event.buttons) pressed(event.buttons);
   }
 
   function wheel(event: WheelEvent) {

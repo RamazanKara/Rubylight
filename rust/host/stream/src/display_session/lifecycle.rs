@@ -641,29 +641,157 @@ impl Ready {
             .then_some(membership.generation)
     }
 
+    /// Atomically executes a live monitor switch transaction for `expected_generation`:
+    /// serializes against all concurrent switches targeting the same shared [`MonitorOverride`],
+    /// verifies ownership and `still_active()` under the membership lock, updates the override,
+    /// reads the resulting [`Self::output`], and invokes `publish(output, changed)` before
+    /// releasing the per-target transaction lock.
+    ///
+    /// Returns `None` if this owner disconnected, stopped, or was resumed by a newer session so
+    /// an in-flight switch cannot cross a disconnect/resume boundary or publish stale outputs
+    /// out of order.
+    pub fn commit_monitor_override_if_owned<R>(
+        &self,
+        expected_generation: u64,
+        display: Option<String>,
+        mut still_active: impl FnMut() -> bool,
+        publish: impl FnOnce(String, bool) -> R,
+    ) -> Option<R> {
+        if expected_generation == 0 {
+            return None;
+        }
+        let attached = {
+            let membership = self.override_membership.lock().unwrap();
+            if membership.generation != expected_generation {
+                return None;
+            }
+            membership.attached.clone()?
+        };
+        let tx_lock = switch_transaction_lock(&attached);
+        let _tx = tx_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (changed, output) = {
+            let membership = self.override_membership.lock().unwrap();
+            if membership.generation != expected_generation || !still_active() {
+                return None;
+            }
+            let current = membership.attached.as_ref()?;
+            if !Arc::ptr_eq(current, &attached) {
+                return None;
+            }
+            let changed = current.set_if_owned(display)?;
+            let output = self.output();
+            (changed, output)
+        };
+        if !still_active() {
+            return None;
+        }
+        Some(publish(output, changed))
+    }
+
     /// Sets or clears the live monitor override only while this `Ready` still holds the
     /// exact `expected_generation` ownership token and `still_active()` holds under the
-    /// membership lock. Returns `None` if this owner disconnected, stopped, or was resumed
-    /// by a newer session so an in-flight switch cannot cross a disconnect/resume boundary.
+    /// membership lock. Serializes on the shared display target's transaction lock so it
+    /// cannot interleave with an in-flight [`Self::commit_monitor_override_if_owned`] call.
     pub fn set_monitor_override_if_owned(
         &self,
         expected_generation: u64,
         display: Option<String>,
         still_active: impl FnOnce() -> bool,
     ) -> Option<bool> {
-        if expected_generation == 0 {
-            return None;
-        }
-        let membership = self.override_membership.lock().unwrap();
-        if membership.generation != expected_generation || !still_active() {
-            return None;
-        }
-        let attached = membership.attached.as_ref()?;
-        attached.set_if_owned(display)
+        let mut still_active = Some(still_active);
+        self.commit_monitor_override_if_owned(
+            expected_generation,
+            display,
+            || still_active.take().is_none_or(|f| f()),
+            |_, changed| changed,
+        )
     }
 
-    pub fn clear_monitor_override(&self) -> bool {
-        self.target.set_monitor_override(None)
+    /// Serializes a full live monitor switch transaction for `s` targeting `selected`:
+    /// validates ownership, updates the shared [`MonitorOverride`], reads the resolved
+    /// [`Self::output`], and publishes the new target to `s` and all bound followers before
+    /// releasing the per-target transaction lock.
+    ///
+    /// Returns `Some((resolved_output, changed))` on success, or `None` if `s` stopped or lost
+    /// display ownership.
+    pub fn apply_monitor_switch(
+        &self,
+        h: &Shared,
+        s: &Arc<crate::state::Session>,
+        selected: &str,
+    ) -> Option<(String, bool)> {
+        let expected_gen = s.monitor_switch_generation.load(Ordering::Acquire);
+        let prepared_display = self.prepared_display_target().0;
+        let next_override = butterpollo_media_policy::monitor_switch::override_for_selection(
+            selected,
+            &prepared_display,
+        );
+        self.commit_monitor_override_if_owned(
+            expected_gen,
+            next_override,
+            || !s.stopping() && s.monitor_switch_generation.load(Ordering::Acquire) == expected_gen,
+            |output, changed| {
+                Self::publish_monitor_switch_outputs(h, s, &output, selected);
+                (output, changed)
+            },
+        )
+    }
+
+    /// Publishes a resolved monitor switch output and cursor target to `s` and any active
+    /// follower sessions sharing its switch scope (or legacy guest sessions following the
+    /// owner's game).
+    pub fn publish_monitor_switch_outputs(
+        h: &Shared,
+        s: &Arc<crate::state::Session>,
+        target_output: &str,
+        cursor_display: &str,
+    ) {
+        *s.output
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = target_output.to_owned();
+        s.client_cursor.follow_output(cursor_display);
+        let scope = s
+            .switch_scope
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let legacy_guest_fallback = scope.is_none() && owns_guest_game(h, s);
+        let followers: Vec<Arc<crate::state::Session>> = if scope.is_some() || legacy_guest_fallback
+        {
+            h.sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .active
+                .values()
+                .filter(|other| {
+                    other.launch.id != s.launch.id
+                        && !other.stopping()
+                        && match &scope {
+                            Some(scope) => {
+                                other
+                                    .switch_scope
+                                    .read()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .as_deref()
+                                    == Some(scope)
+                            }
+                            None => other.launch.guest().is_some(),
+                        }
+                })
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for follower in followers {
+            *follower
+                .output
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = target_output.to_owned();
+            follower.client_cursor.follow_output(cursor_display);
+        }
     }
 
     pub fn clear_monitor_override_if(&self, expected: &str) -> bool {
@@ -1399,5 +1527,188 @@ pub fn retime(
             }
             Err(error)
         }
+    }
+}
+
+/// Per-shared-target transaction lock so concurrent monitor switches targeting the same
+/// [`MonitorOverride`] (including multiple owners sharing a display target) serialize their
+/// override mutation, output read, and session/follower publication as one atomic unit.
+fn switch_transaction_lock(target: &Arc<MonitorOverride>) -> Arc<Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{OnceLock, Weak};
+
+    type LockTable = Mutex<HashMap<usize, Weak<Mutex<()>>>>;
+    static LOCKS: OnceLock<LockTable> = OnceLock::new();
+    let key = Arc::as_ptr(target) as usize;
+    let mut map = LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.retain(|_, lock| lock.strong_count() > 0);
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let created = Arc::new(Mutex::new(()));
+    map.insert(key, Arc::downgrade(&created));
+    created
+}
+
+fn owns_guest_game(h: &Shared, s: &crate::state::Session) -> bool {
+    if butterpollo_session::state::device_uuid(&s.launch.client.uuid) != s.launch.client.uuid {
+        return false;
+    }
+    let current = h
+        .current_app
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match current.as_ref() {
+        Some(app) => {
+            !app.background
+                && butterpollo_session::state::device_uuid(&app.owner) == s.launch.client.uuid
+        }
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod monitor_switch_tests {
+    use super::*;
+    use crate::state::Session;
+    use butterpollo_session::session::Role;
+    use std::sync::mpsc;
+
+    #[test]
+    fn concurrent_monitor_switches_serialize_override_read_and_publish_across_shared_target() {
+        let f = crate::state::test_support::Fixture::new();
+        let shared = Arc::new(MonitorOverride::default());
+        let prep_a =
+            super::super::test_support::active_output(&f.host, &Config::default(), r"\\.\DISPLAY1");
+        let prep_b =
+            super::super::test_support::active_output(&f.host, &Config::default(), r"\\.\DISPLAY1");
+        let ready_a = prep_a.display.clone();
+        let ready_b = prep_b.display.clone();
+        let gen_a = ready_a.bind_monitor_override(shared.clone(), true).unwrap();
+        let gen_b = ready_b.bind_monitor_override(shared.clone(), true).unwrap();
+
+        let published = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        let ready_a_thread = ready_a.clone();
+        let pub_a = published.clone();
+        let thread_a = std::thread::spawn(move || {
+            ready_a_thread.commit_monitor_override_if_owned(
+                gen_a,
+                Some(r"\\.\DISPLAY2".into()),
+                || true,
+                |output, changed| {
+                    assert!(changed);
+                    assert_eq!(output, r"\\.\DISPLAY2");
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    pub_a.lock().unwrap().push(output);
+                },
+            )
+        });
+
+        // Wait until switch A has updated the shared override and entered its publish callback.
+        entered_rx.recv().unwrap();
+
+        // Start switch B concurrently on the second owner Ready sharing the same MonitorOverride.
+        // Because the transaction lock spans override + output read + publish, B must block until
+        // A finishes publishing DISPLAY2, preventing A-then-B from publishing B-then-A.
+        let ready_b_thread = ready_b.clone();
+        let pub_b = published.clone();
+        let (b_done_tx, b_done_rx) = mpsc::channel();
+        let thread_b = std::thread::spawn(move || {
+            let res = ready_b_thread.commit_monitor_override_if_owned(
+                gen_b,
+                Some(r"\\.\DISPLAY3".into()),
+                || true,
+                |output, changed| {
+                    assert!(changed);
+                    assert_eq!(output, r"\\.\DISPLAY3");
+                    pub_b.lock().unwrap().push(output);
+                },
+            );
+            let _ = b_done_tx.send(());
+            res
+        });
+
+        assert!(
+            b_done_rx.recv_timeout(Duration::from_millis(40)).is_err(),
+            "concurrent switch B must wait until switch A finishes publishing"
+        );
+        assert_eq!(
+            ready_a.output(),
+            r"\\.\DISPLAY2",
+            "override must stay on DISPLAY2 while switch A holds the transaction"
+        );
+
+        release_tx.send(()).unwrap();
+        assert!(thread_a.join().unwrap().is_some());
+        assert!(thread_b.join().unwrap().is_some());
+
+        let order = published.lock().unwrap().clone();
+        assert_eq!(
+            order,
+            vec![r"\\.\DISPLAY2".to_owned(), r"\\.\DISPLAY3".to_owned()]
+        );
+        assert_eq!(ready_a.output(), r"\\.\DISPLAY3");
+        assert_eq!(ready_b.output(), r"\\.\DISPLAY3");
+    }
+
+    #[test]
+    fn apply_monitor_switch_keeps_owner_and_follower_outputs_in_sync_under_concurrency() {
+        let f = crate::state::test_support::Fixture::new();
+        let owner_client = f.client(u32::MAX);
+        let mut guest_client = owner_client.clone();
+        guest_client.uuid = "guest-device".into();
+        let owner = f.session(owner_client, Role::Stream);
+
+        let mut guest_launch = f.launch(guest_client, Role::Stream);
+        guest_launch.options.insert(
+            butterpollo_session::multiclient::LAUNCH_OPTION.into(),
+            "1".into(),
+        );
+        let guest = Session::new(guest_launch.clone(), Default::default());
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(guest_launch.id.clone(), guest.clone());
+
+        let shared = Arc::new(MonitorOverride::default());
+        let prep =
+            super::super::test_support::active_output(&f.host, &Config::default(), r"\\.\DISPLAY1");
+        let ready = prep.display.clone();
+        let owner_gen = ready.bind_monitor_override(shared, true).unwrap();
+        owner
+            .monitor_switch_generation
+            .store(owner_gen, Ordering::Release);
+        *owner.output.write().unwrap() = r"\\.\DISPLAY1".into();
+        *guest.output.write().unwrap() = r"\\.\DISPLAY1".into();
+
+        let targets = [r"\\.\DISPLAY1", r"\\.\DISPLAY2", r"\\.\DISPLAY3"];
+        let mut handles = Vec::new();
+        for worker in 0..4usize {
+            let h = f.host.clone();
+            let s = owner.clone();
+            let r = ready.clone();
+            handles.push(std::thread::spawn(move || {
+                for step in 0..25usize {
+                    let target = targets[(worker + step) % targets.len()];
+                    assert!(r.apply_monitor_switch(&h, &s, target).is_some());
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let live = ready.output();
+        assert_eq!(*owner.output.read().unwrap(), live);
+        assert_eq!(*guest.output.read().unwrap(), live);
     }
 }

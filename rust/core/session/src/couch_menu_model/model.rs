@@ -27,14 +27,18 @@ pub const ROW_LINES: usize = MAX_LINES as usize - 4;
 pub mod items {
     pub const AUDIO_NIGHT_MODE: &str = "audio_night_mode";
     pub const AUDIO_HEADPHONE_SURROUND: &str = "audio_headphone_surround";
+    pub const PRIVACY_CURTAIN: &str = "privacy_curtain";
+    pub const SAVE_CLIP: &str = "save_clip";
     /// Built from `native_api::stream_settings::read` with
     /// [`super::Setting::from_radeon`]; its change goes to
     /// `stream_settings::write`.
     pub const ENCODER_FOCUS: &str = "encoder_focus";
     pub const SLEEP_AFTER_IDLE_MINUTES: &str = "sleep_after_idle_minutes";
-    pub const ALL: [&str; 4] = [
+    pub const ALL: [&str; 6] = [
         AUDIO_NIGHT_MODE,
         AUDIO_HEADPHONE_SURROUND,
+        PRIVACY_CURTAIN,
+        SAVE_CLIP,
         ENCODER_FOCUS,
         SLEEP_AFTER_IDLE_MINUTES,
     ];
@@ -203,6 +207,9 @@ pub enum Control {
         range: radeon::Range,
         unit: Option<String>,
     },
+    /// One-shot action row: Accept (or a tap) triggers it with `Value::Bool(true)`,
+    /// while Left and Right do nothing. The string is optional right-aligned status text.
+    Action(String),
     /// Shown, never changed: a value of a shape this version does not know.
     Text(String),
 }
@@ -430,6 +437,10 @@ impl Menu {
     pub(crate) fn hover(&self) -> Option<(f32, f32)> {
         self.state.hover
     }
+    /// Whether the status banner is showing an armed or expired confirmation prompt.
+    pub(crate) fn is_confirm_banner(&self) -> bool {
+        self.state.error.is_none() && (self.state.confirm.is_some() || self.state.confirm_expired)
+    }
     /// Back to the main page with nothing pending, as on open and close.
     pub fn reset(&mut self) {
         self.state = State::default();
@@ -455,6 +466,7 @@ impl Menu {
             .hover
             .map(|(x, y)| (x.to_bits(), y.to_bits()))
             .hash(&mut hasher);
+        self.is_confirm_banner().hash(&mut hasher);
         for line in self.lines(snap) {
             line.text.hash(&mut hasher);
             format!("{:?}", line.style).hash(&mut hasher);
@@ -662,7 +674,7 @@ impl State {
                     .min(range.max);
                 (next != *value).then_some(Value::Integer(next))?
             }
-            Control::Text(_) => return None,
+            Control::Action(_) | Control::Text(_) => return None,
         };
         change(row, setting, value, snap)
     }
@@ -687,6 +699,7 @@ impl State {
                 Control::Integer { value, range, .. } => {
                     Value::Integer(value.saturating_add(range.step.max(1)).min(range.max))
                 }
+                Control::Action(_) => Value::Bool(true),
                 Control::Text(_) => return None,
             };
             return change(row, setting, value, snap);
@@ -847,7 +860,11 @@ fn lines(s: &Strings, state: &State, snap: &Snapshot, rows: &[Row]) -> Vec<Line>
             match row.setting {
                 Some(setting) => {
                     let value = shown(s, &setting.control);
-                    if index == focus && row.locked.is_none() && !value.is_empty() {
+                    if index == focus
+                        && row.locked.is_none()
+                        && !value.is_empty()
+                        && !matches!(setting.control, Control::Action(_) | Control::Text(_))
+                    {
                         format!("< {value} >")
                     } else {
                         value

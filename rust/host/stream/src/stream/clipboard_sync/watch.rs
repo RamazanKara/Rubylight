@@ -1,7 +1,6 @@
 //! Clipboard watcher worker, echo-suppression hash cache, and chunked file offer materializer.
 
 use std::collections::VecDeque;
-use std::fs;
 use std::io::Write;
 use std::net::UdpSocket;
 use std::path::PathBuf;
@@ -84,6 +83,10 @@ pub(super) struct Watch<C> {
     staging: Option<StagingGuard>,
     /// A file offer still downloading on its own thread; at most one at a time.
     pub(super) pending_files: Option<PendingFiles>,
+    /// Per-offer cancel flag paired with [`Self::pending_files`], set immediately when a newer
+    /// text, image, or file offer supersedes the in-flight download. Kept on `Watch` so
+    /// [`PendingFiles`] keeps its existing struct literal shape.
+    pending_files_cancel: Option<Arc<AtomicBool>>,
     /// Set by `Mailbox::drop` so background chunk downloads abort immediately.
     pub(super) closed: Arc<AtomicBool>,
     /// Whether an item too large to send was warned about.
@@ -128,6 +131,7 @@ impl<C: Clipboard> Watch<C> {
             recent_hashes: HashEchoCache::default(),
             staging: None,
             pending_files: None,
+            pending_files_cancel: None,
             closed: Arc::new(AtomicBool::new(false)),
             warned_large: false,
             warned_unread: false,
@@ -137,6 +141,17 @@ impl<C: Clipboard> Watch<C> {
     fn next_token(&self, sequence: u32) -> u32 {
         let t = sequence ^ self.token_salt;
         if t == 0 { 1 } else { t }
+    }
+
+    /// Cancels and clears any in-flight file offer download immediately so a newer copy
+    /// (text, image, or replacement file offer) never blocks behind it.
+    fn cancel_pending_files(&mut self) {
+        if let Some(cancel) = self.pending_files_cancel.take() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        if self.pending_files.take().is_some() {
+            CLIPBOARD_BLOBS.cancel_device_tickets(&self.device_uuid);
+        }
     }
 
     /// Puts the device's copy on the clipboard, unless it is what was last synced.
@@ -191,26 +206,30 @@ impl<C: Clipboard> Watch<C> {
             Item::Text(text) => {
                 self.recent_hashes.record(content_hash_text(text), now);
                 self.clipboard.write(text)?;
+                self.cancel_pending_files();
                 self.staging = None;
             }
             Item::Png(png) => {
                 self.recent_hashes.record(png_content_hash(png), now);
                 self.clipboard.write_png(png)?;
+                self.cancel_pending_files();
                 self.staging = None;
             }
             Item::TextAndPng { text, png } => {
                 self.recent_hashes.record(content_hash_text(text), now);
                 self.recent_hashes.record(png_content_hash(png), now);
                 self.clipboard.write_text_and_png(text, png)?;
+                self.cancel_pending_files();
                 self.staging = None;
             }
             Item::Files(offer) => {
                 let (Some(outbox), Some(wake)) = (outbox, wake) else {
                     bail!("cannot materialize file offer without control channel");
                 };
-                if self.pending_files.is_some() {
-                    bail!("another clipboard file offer is still arriving; this one is dropped");
+                if !offer.validate() {
+                    bail!("invalid clipboard file offer");
                 }
+                self.cancel_pending_files();
                 self.recent_hashes
                     .record(content_hash_file_offer(offer), now);
                 // Materializing pulls chunk after chunk from the device, however
@@ -223,22 +242,26 @@ impl<C: Clipboard> Watch<C> {
                 let session_id = self.session_id.clone();
                 let offer = offer.clone();
                 let closed = self.closed.clone();
+                let cancel = Arc::new(AtomicBool::new(false));
+                let thread_cancel = cancel.clone();
                 let spawned = std::thread::Builder::new()
                     .name("clipboard files".into())
                     .spawn(move || {
-                        let result = materialize_client_offer(
+                        let result = materialize_client_offer_cancellable(
                             &device_uuid,
                             &session_id,
                             &offer,
                             &outbox,
                             &wake,
                             &closed,
+                            &thread_cancel,
                         );
                         let _ = tx.send(result);
                     });
                 spawned.map_err(|e| {
                     anyhow::anyhow!("could not start the clipboard file download: {e}")
                 })?;
+                self.pending_files_cancel = Some(cancel);
                 self.pending_files = Some(PendingFiles {
                     rx,
                     resolved: resolved.clone(),
@@ -264,6 +287,7 @@ impl<C: Clipboard> Watch<C> {
         match result {
             Ok(Ok((guard, top_paths))) => {
                 let pending = self.pending_files.take().expect("checked above");
+                self.pending_files_cancel = None;
                 if self.last.as_ref() == Some(&pending.resolved) {
                     match self.clipboard.write_files(&top_paths) {
                         Ok(()) => {
@@ -284,6 +308,7 @@ impl<C: Clipboard> Watch<C> {
             }
             Ok(Err(e)) => {
                 self.pending_files = None;
+                self.pending_files_cancel = None;
                 tracing::warn!(
                     client = %self.device_uuid,
                     error = %format!("{e:#}"),
@@ -291,7 +316,10 @@ impl<C: Clipboard> Watch<C> {
                 );
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pending_files = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.pending_files = None;
+                self.pending_files_cancel = None;
+            }
         }
     }
 
@@ -470,6 +498,7 @@ const MAX_MATERIALIZE_AGE: Duration = Duration::from_secs(300);
 
 /// Pulls all files in an inbound client [`FileOffer`] over `KIND_FILE_CHUNK_REQ` +
 /// `POST /api/v1/file-transfer/chunk/{ticket}` into a private [`StagingGuard`] directory.
+#[cfg(test)]
 pub(super) fn materialize_client_offer(
     device_uuid: &str,
     session_id: &str,
@@ -478,36 +507,52 @@ pub(super) fn materialize_client_offer(
     wake: &UdpSocket,
     closed: &AtomicBool,
 ) -> Result<(StagingGuard, Vec<PathBuf>)> {
+    let cancel = AtomicBool::new(false);
+    materialize_client_offer_cancellable(
+        device_uuid,
+        session_id,
+        offer,
+        outbox,
+        wake,
+        closed,
+        &cancel,
+    )
+}
+
+/// Variant of [`materialize_client_offer`] accepting a per-offer `cancel` flag set when a newer
+/// clipboard offer supersedes this download.
+pub(super) fn materialize_client_offer_cancellable(
+    device_uuid: &str,
+    session_id: &str,
+    offer: &FileOffer,
+    outbox: &Outbox,
+    wake: &UdpSocket,
+    closed: &AtomicBool,
+    cancel: &AtomicBool,
+) -> Result<(StagingGuard, Vec<PathBuf>)> {
     if !offer.validate() {
         bail!("invalid clipboard file offer");
     }
+    let cancelled = || closed.load(Ordering::SeqCst) || cancel.load(Ordering::SeqCst);
     let guard = StagingGuard::create(session_id, &offer.id)?;
     let started = Instant::now();
     for (idx, entry) in offer.files.iter().enumerate() {
-        if closed.load(Ordering::SeqCst) {
-            bail!("clipboard sync session closed");
+        if cancelled() {
+            bail!("clipboard sync session closed or offer superseded");
         }
-        let dest = guard.safe_join(&entry.path)?;
-        let rel = dest
-            .strip_prefix(guard.root())
-            .map_err(|_| anyhow::anyhow!("clipboard staging path escaped root"))?;
         if entry.dir {
+            let dest = guard.safe_join(&entry.path)?;
+            let rel = dest
+                .strip_prefix(guard.root())
+                .map_err(|_| anyhow::anyhow!("clipboard staging path escaped root"))?;
             guard.ensure_subdir(rel)?;
             continue;
         }
-        if let Some(parent) = rel.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            guard.ensure_subdir(parent)?;
-        }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&dest)?;
+        let mut file = guard.create_staged_file(&entry.path)?;
         let mut offset: u64 = 0;
         while offset < entry.size {
-            if closed.load(Ordering::SeqCst) {
-                bail!("clipboard sync session closed");
+            if cancelled() {
+                bail!("clipboard sync session closed or offer superseded");
             }
             if started.elapsed() > MAX_MATERIALIZE_AGE {
                 bail!("clipboard file download is taking too long; dropped");
@@ -515,13 +560,13 @@ pub(super) fn materialize_client_offer(
             let remaining = entry.size - offset;
             let req_len = remaining.min(DEFAULT_FILE_CHUNK_BYTES as u64) as usize;
             let (ticket, rx) = CLIPBOARD_BLOBS.register_chunk_ticket(device_uuid, req_len);
-            if closed.load(Ordering::SeqCst) {
+            if cancelled() {
                 let _ = CLIPBOARD_BLOBS.complete_chunk_ticket(
                     device_uuid,
                     &ticket,
-                    Err("session closed".into()),
+                    Err("session closed or offer superseded".into()),
                 );
-                bail!("clipboard sync session closed");
+                bail!("clipboard sync session closed or offer superseded");
             }
             let req = FileChunkRequest {
                 ticket,
@@ -652,5 +697,82 @@ pub(super) fn run<C: Clipboard>(
             }
             Err(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod supersede_tests {
+    use super::*;
+    use crate::stream::clipboard_sync::tests::Fake;
+    use rubylight_protocol::clipboard_sync::FileOfferEntry;
+
+    fn offer(id_byte: u8, size: u64) -> FileOffer {
+        FileOffer {
+            version: FileOffer::VERSION,
+            id: format!("{id_byte:02x}").repeat(32),
+            source: "clipboard".into(),
+            total_size: size,
+            expires_in: 3600,
+            files: vec![FileOfferEntry {
+                path: "file.bin".into(),
+                size,
+                dir: false,
+                mtime: 0,
+            }],
+        }
+    }
+
+    #[test]
+    fn newer_copy_or_file_offer_cancels_previous_pending_offer_immediately() {
+        let fake = Fake::default();
+        let allowed = Allowed {
+            write: true,
+            read: true,
+            png: None,
+            files_read: true,
+            files_write: true,
+        };
+        let mut watch =
+            Watch::for_device(fake.clone(), allowed, "dev-sup".into(), "sess-sup".into());
+        let outbox = Arc::new(Outbox::default());
+        let wake_rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let wake = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+        wake.connect(wake_rx.local_addr().unwrap()).unwrap();
+
+        // Start first offer.
+        watch
+            .write(
+                Item::Files(offer(0x11, 1024)),
+                Some(outbox.clone()),
+                Some(wake.clone()),
+            )
+            .unwrap();
+        let cancel_1 = watch
+            .pending_files_cancel
+            .clone()
+            .expect("first offer has cancel flag");
+        assert!(!cancel_1.load(Ordering::SeqCst));
+
+        // Newer file offer immediately cancels the first and replaces pending_files without blocking.
+        watch
+            .write(
+                Item::Files(offer(0x22, 2048)),
+                Some(outbox.clone()),
+                Some(wake.clone()),
+            )
+            .unwrap();
+        assert!(cancel_1.load(Ordering::SeqCst));
+        let cancel_2 = watch
+            .pending_files_cancel
+            .clone()
+            .expect("second offer has cancel flag");
+        assert!(!cancel_2.load(Ordering::SeqCst));
+
+        // Newer text copy immediately cancels the second offer and clears pending_files.
+        watch.write(Item::Text("newer".into()), None, None).unwrap();
+        assert!(cancel_2.load(Ordering::SeqCst));
+        assert!(watch.pending_files.is_none());
+        assert!(watch.pending_files_cancel.is_none());
+        assert_eq!(fake.read().unwrap(), "newer");
     }
 }

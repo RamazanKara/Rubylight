@@ -157,13 +157,18 @@
   const live = $derived(phase === 'starting' || phase === 'streaming');
 
 
+  let checkSeq = 0;
+
   async function check() {
+    const seq = ++checkSeq;
     try {
       const config = await api.config.get();
+      if (gone || seq !== checkSeq) return;
       anyNetwork = String(config.origin_web_ui_allowed ?? '').trim() === 'wan';
       phase = on(config, 'webrtc_server', false) ? 'idle' : 'off';
       checked = true;
     } catch (cause) {
+      if (gone || seq !== checkSeq) return;
       error = message(cause);
       phase = 'failed';
     }
@@ -176,8 +181,11 @@
     late = false;
     try {
       const sessions = await api.sessions.status().catch(() => null);
+      if (gone) return;
       if ((sessions?.activeSessions ?? 0) > 0 && !(await confirmRestart())) return;
+      if (gone) return;
       const result = await api.config.patch({ webrtc_server: true });
+      if (gone) return;
       if (result.restart_required !== false) {
         turning = 'restarting';
         await api.host.restart();
@@ -186,9 +194,9 @@
           return;
         }
       }
-      await check();
+      if (!gone) await check();
     } catch (cause) {
-      failed('Streaming in this tab was not turned on', cause);
+      if (!gone) failed('Streaming in this tab was not turned on', cause);
     } finally {
       turning = null;
     }
@@ -325,18 +333,19 @@
 
   async function quit() {
     const current = stream;
-    if (!current) return;
+    if (quitting || !current || current.closed) return;
     if (!(await confirmClose(title || 'the running game'))) return;
+    if (gone || stream !== current || current.closed) return;
     leave();
     quitting = true;
     try {
       await current.quit();
     } catch (cause) {
-      if (stream === current) error = message(cause);
+      if (!gone && stream === current) error = message(cause);
     } finally {
       quitting = false;
     }
-    void refreshApps();
+    if (!gone && stream === current) void refreshApps();
   }
 
   function fullscreen() {

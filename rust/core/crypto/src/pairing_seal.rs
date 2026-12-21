@@ -23,6 +23,7 @@ use ring::{
     rand::{SecureRandom, SystemRandom},
 };
 use rubylight_wire::spake2::{hkdf_expand_sha256, hkdf_extract_sha256};
+use zeroize::{Zeroize, Zeroizing};
 
 /// Bytes of an uncompressed P-256 public key (`0x04 || X || Y`).
 pub const PAIRING_PUBLIC_KEY_BYTES: usize = 65;
@@ -35,11 +36,19 @@ pub const PAIRING_SEAL_AAD_LABEL: &str = "moonlight-webrtc-tv-pairing-sealed-v1"
 
 const SEAL_NONCE_BYTES: usize = 12;
 const SEAL_TAG_BYTES: usize = 16;
+/// Upper bound on a hex-encoded `pairedSealed` blob (real blobs are ~400 hex chars).
+const MAX_SEALED_HEX_LEN: usize = 8192;
 
 /// The credentials inside a sealed pairing reply. Never logged.
 pub struct SealedCredentials {
     pub client_id: String,
     pub secret: String,
+}
+
+impl Drop for SealedCredentials {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
 }
 
 impl std::fmt::Debug for SealedCredentials {
@@ -80,6 +89,9 @@ impl PairingEphemeralKey {
         nonce_hex: &str,
         sealed_hex: &str,
     ) -> Option<SealedCredentials> {
+        if sealed_hex.len() > MAX_SEALED_HEX_LEN {
+            return None;
+        }
         let blob = hex::decode(sealed_hex).ok()?;
         if blob.len() <= PAIRING_PUBLIC_KEY_BYTES + SEAL_NONCE_BYTES + SEAL_TAG_BYTES {
             return None;
@@ -91,10 +103,11 @@ impl PairingEphemeralKey {
             .ok()?;
         let ciphertext = &blob[PAIRING_PUBLIC_KEY_BYTES + SEAL_NONCE_BYTES..];
         let peer = UnparsedPublicKey::new(&ECDH_P256, host_public);
-        let shared = agree_ephemeral(self.private, &peer, |secret| secret.to_vec()).ok()?;
+        let shared =
+            Zeroizing::new(agree_ephemeral(self.private, &peer, |secret| secret.to_vec()).ok()?);
         let key = derive_seal_key(&shared);
         let aead = seal_key(&key)?;
-        let mut data = ciphertext.to_vec();
+        let mut data = Zeroizing::new(ciphertext.to_vec());
         let aad = seal_aad(client_id, nonce_hex);
         let plaintext = aead
             .open_in_place(
@@ -142,24 +155,32 @@ pub fn seal_paired_credentials(
     let host = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).ok()?;
     let host_public = host.compute_public_key().ok()?.as_ref().to_vec();
     let peer = UnparsedPublicKey::new(&ECDH_P256, &client_public);
-    let shared = agree_ephemeral(host, &peer, |secret| secret.to_vec()).ok()?;
+    let shared = Zeroizing::new(agree_ephemeral(host, &peer, |secret| secret.to_vec()).ok()?);
     let key = derive_seal_key(&shared);
     let aead = seal_key(&key)?;
     let aad = seal_aad(client_id, nonce_hex);
-    let plaintext = serde_json::json!({
-        "clientId": client_id,
-        "clientSecret": secret_hex,
-    })
-    .to_string();
+    let mut plaintext = Zeroizing::new(
+        serde_json::json!({
+            "clientId": client_id,
+            "clientSecret": secret_hex,
+        })
+        .to_string()
+        .into_bytes(),
+    );
     let mut nonce = [0u8; SEAL_NONCE_BYTES];
     SystemRandom::new().fill(&mut nonce).ok()?;
-    let mut ciphertext = plaintext.into_bytes();
-    aead.seal_in_place_append_tag(
+    let mut ciphertext = Vec::with_capacity(plaintext.len() + SEAL_TAG_BYTES);
+    ciphertext.extend_from_slice(&plaintext);
+    plaintext.zeroize();
+    let sealed = aead.seal_in_place_append_tag(
         ring::aead::Nonce::assume_unique_for_key(nonce),
         ring::aead::Aad::from(&aad),
         &mut ciphertext,
-    )
-    .ok()?;
+    );
+    if sealed.is_err() {
+        ciphertext.zeroize();
+        return None;
+    }
     let mut blob =
         Vec::with_capacity(PAIRING_PUBLIC_KEY_BYTES + SEAL_NONCE_BYTES + ciphertext.len());
     blob.extend_from_slice(&host_public);
@@ -169,14 +190,19 @@ pub fn seal_paired_credentials(
 }
 
 fn decode_public_key(hex_text: &str) -> Option<Vec<u8>> {
-    let bytes = hex::decode(hex_text).ok()?;
-    (bytes.len() == PAIRING_PUBLIC_KEY_BYTES).then_some(bytes)
+    if hex_text.len() != PAIRING_PUBLIC_KEY_BYTES * 2 {
+        return None;
+    }
+    hex::decode(hex_text).ok()
 }
 
-fn derive_seal_key(shared_secret: &[u8]) -> [u8; 32] {
-    let prk = hkdf_extract_sha256(PAIRING_SEAL_SALT.as_bytes(), shared_secret);
-    let mut key = [0u8; 32];
-    hkdf_expand_sha256(&prk, &[PAIRING_SEAL_INFO.as_bytes()], &mut key);
+fn derive_seal_key(shared_secret: &[u8]) -> Zeroizing<[u8; 32]> {
+    let prk = Zeroizing::new(hkdf_extract_sha256(
+        PAIRING_SEAL_SALT.as_bytes(),
+        shared_secret,
+    ));
+    let mut key = Zeroizing::new([0u8; 32]);
+    hkdf_expand_sha256(&prk, &[PAIRING_SEAL_INFO.as_bytes()], &mut *key);
     key
 }
 
@@ -273,5 +299,10 @@ mod tests {
                 .is_none(),
             "a tampered tag must not open"
         );
+        // Oversized hex inputs are rejected before decoding.
+        let huge_hex = "00".repeat(MAX_SEALED_HEX_LEN);
+        let client = PairingEphemeralKey::generate().unwrap();
+        assert!(client.unseal_paired(CLIENT_ID, NONCE, &huge_hex).is_none());
+        assert!(!pairing_public_key_valid(&huge_hex));
     }
 }

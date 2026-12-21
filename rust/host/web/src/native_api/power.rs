@@ -311,37 +311,54 @@ pub async fn install(
     if let Err(failure) = checked.await {
         return Err(refused("update", &c, Some(&client), failure));
     }
-    tokio::task::spawn_blocking(move || match install_blocking(&h, &client) {
-        Ok(update) => Ok(json(StatusCode::ACCEPTED, &update)),
-        Err(failure) => Err(refused("update", &c, Some(&client), failure)),
-    })
-    .await
-    .map_err(|error| Failure::internal("install the update", error))?
+    tokio::task::spawn_blocking(move || install_blocking(&h, &c))
+        .await
+        .map_err(|error| Failure::internal("install the update", error))?
 }
-fn install_blocking(h: &Shared, client: &Client) -> Result<Update, Failure> {
+fn install_blocking(h: &Shared, c: &Connection) -> Reply {
     // The gate keeps a launch from starting between the check and the queue.
     let _gate = h.launch_transition.try_lock().map_err(|_| {
-        Failure::new(
-            ErrorCode::HostInUse,
-            power_action::Busy::Transition.message(),
+        refused(
+            "update",
+            c,
+            None,
+            Failure::new(
+                ErrorCode::HostInUse,
+                power_action::Busy::Transition.message(),
+            ),
         )
     })?;
+    // Recheck live pairing and Host control right before queuing the install.
+    let client = caller(h, c).map_err(|failure| refused("update", c, None, failure))?;
+    require_host_control(&client)
+        .map_err(|failure| refused("update", c, Some(&client), failure))?;
     if let Some(busy) = streaming(h, Some(&client.uuid)) {
-        return Err(Failure::new(ErrorCode::HostInUse, busy.message()));
+        return Err(refused(
+            "update",
+            c,
+            Some(&client),
+            Failure::new(ErrorCode::HostInUse, busy.message()),
+        ));
     }
-    let queued = updater::queue(h, false, true, Some(&client.uuid))
-        .map_err(|error| Failure::new(ErrorCode::UpdateUnavailable, format!("{error:#}.")))?;
+    let queued = updater::queue(h, false, true, Some(&client.uuid)).map_err(|error| {
+        refused(
+            "update",
+            c,
+            Some(&client),
+            Failure::new(ErrorCode::UpdateUnavailable, format!("{error:#}.")),
+        )
+    })?;
     let update = update_of(h);
     let version =
         h.updates.lock().unwrap_or_else(PoisonError::into_inner)["queued_version"].clone();
     tracing::warn!(client = %client.name, %version, queued, "native API: update install requested");
     // A second tap while it already installs now raises no second event.
     if !queued {
-        return Ok(update);
+        return Ok(json(StatusCode::ACCEPTED, &update));
     }
     h.webhook(
         "update.started",
         serde_json::json!({"device": h.webhook_device(&client.uuid), "version": version}),
     );
-    Ok(update)
+    Ok(json(StatusCode::ACCEPTED, &update))
 }

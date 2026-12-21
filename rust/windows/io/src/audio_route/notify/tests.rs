@@ -80,6 +80,33 @@ fn every_endpoint_callback_wakes_the_upkeep() {
 }
 
 #[test]
+fn diagnostic_property_callback_receives_the_borrowed_notification_only() {
+    let (topology, wake) = counter();
+    let (properties, on_property) = counter();
+    let id = w!("diagnostic");
+    let address = id.as_ptr() as usize;
+    let client: IMMNotificationClient = Listener {
+        wake,
+        default_wake: None,
+        property_wake: Some(PropertyWake::observe(move |id, key| {
+            if id.as_ptr() as usize == address && *key == PKEY_AudioEngine_DeviceFormat {
+                on_property();
+            }
+        })),
+        filter: NotifyFilter::All,
+    }
+    .into();
+    // SAFETY: the live listener borrows a static NUL-terminated ID.
+    unsafe {
+        client
+            .OnPropertyValueChanged(id, PKEY_AudioEngine_DeviceFormat)
+            .unwrap();
+    }
+    assert_eq!(properties.load(Ordering::SeqCst), 1);
+    assert_eq!(topology.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn endpoint_changes_filter_ignores_property_value_and_removal_callbacks() {
     let fake = Rc::new(Fake::default());
     let (count, wake) = counter();

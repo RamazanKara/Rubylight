@@ -23,12 +23,11 @@ pub(super) const OPENED_CACHE_CAPACITY: usize = 16;
 pub(super) const OPENED_CACHE_IDLE: u64 = 120;
 
 /// Maximum number of foreign (another process's shared) texture pairs
-/// retained in [`Compute::foreign`]. Same bound and LRU + idle eviction as
-/// `opened`: the cache holds its own clones, so evicting the
-/// least-recently-used entry drops only the cache's references (borrowers
-/// keep theirs), strictly outside the lock and after `cache_epoch`
-/// advances, exactly as `opened` eviction does.
-pub(super) const FOREIGN_CACHE_CAPACITY: usize = 16;
+/// retained in [`Compute::foreign`]. Sized above realistic multi-monitor
+/// `idd-push` (8 slots × 2 during reshape) + WGC helper (4 slots) topologies
+/// with no idle eviction so live caller-owned imports are never evicted while
+/// another monitor churns, yet still bounded against forgotten entries.
+pub(super) const FOREIGN_CACHE_CAPACITY: usize = 64;
 
 /// Bounded single-eviction LRU map keyed by raw COM pointer (`usize`), with
 /// idle-age eviction matching `gpu_color::view_cache`.
@@ -359,7 +358,10 @@ impl Compute {
                 fence,
                 next: Mutex::new(0),
                 opened: Mutex::new(OpenedCache::new(OPENED_CACHE_CAPACITY)),
-                foreign: Mutex::new(OpenedCache::new(FOREIGN_CACHE_CAPACITY)),
+                foreign: Mutex::new(OpenedCache::with_idle_limit(
+                    FOREIGN_CACHE_CAPACITY,
+                    u64::MAX,
+                )),
                 has_foreign: std::sync::atomic::AtomicBool::new(false),
                 cache_epoch: AtomicU64::new(0),
                 priority,
@@ -905,8 +907,8 @@ mod shared_cache_tests {
     }
 
     #[test]
-    fn foreign_cache_is_bounded_like_opened_and_evicts_only_the_oldest() {
-        assert_eq!(FOREIGN_CACHE_CAPACITY, OPENED_CACHE_CAPACITY);
+    fn foreign_cache_holds_multi_monitor_working_sets_without_evicting_active_entries() {
+        const { assert!(FOREIGN_CACHE_CAPACITY >= 48) };
         let mut cache = OpenedCache::with_idle_limit(FOREIGN_CACHE_CAPACITY, u64::MAX);
         for key in 1..=FOREIGN_CACHE_CAPACITY {
             assert!(cache.insert_and_evict(key, key).is_empty());

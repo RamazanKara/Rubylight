@@ -2,7 +2,7 @@
 // Nothing here invents a figure: a value the host did not send is left out, never guessed.
 import { CODEC_NAMES, type StageTimings, type StreamSession } from '../../lib/api';
 
-const ENCODERS: Record<string, string> = { amf: 'AMD AMF', nvenc: 'NVIDIA NVENC', pyrowave: 'PyroWave' };
+const ENCODERS: Record<string, string> = { amf: 'AMD AMF', nvenc: 'NVIDIA NVENC', qsv: 'Intel Quick Sync', pyrowave: 'PyroWave' };
 const CAPTURES: Record<string, string> = {
   'idd-push': 'Direct driver push',
   idd_push: 'Direct driver push',
@@ -107,47 +107,97 @@ function finite(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
+export interface NetworkSummary {
+  label: string;
+  unit: string;
+  now: string;
+}
+
+/** Lightweight header network figure without building 120-point sparkline arrays when details are closed. */
+export function networkSummary(stream: StreamSession): NetworkSummary | null {
+  const perf = stream.performance;
+  const measured = perf.sample_frames > 0;
+  let rttNow = finite(stream.rtt_ms) ? stream.rtt_ms : finite(perf.rtt_ms) ? perf.rtt_ms : undefined;
+  let jitterNow = finite(stream.jitter_ms) ? stream.jitter_ms : finite(perf.jitter_ms) ? perf.jitter_ms : undefined;
+  if (rttNow === undefined) {
+    const history = perf.history;
+    if (history) {
+      for (let i = history.length - 1; i >= 0; i--) {
+        const sample = history[i]!;
+        if (rttNow === undefined && finite(sample.rtt_ms)) {
+          rttNow = sample.rtt_ms;
+          break;
+        }
+        if (jitterNow === undefined && finite(sample.jitter_ms)) {
+          jitterNow = sample.jitter_ms;
+        }
+      }
+    }
+  }
+  if (rttNow !== undefined) {
+    return { label: 'Network RTT', unit: 'ms', now: measured ? shortMs(rttNow) : '–' };
+  }
+  if (jitterNow !== undefined) {
+    return { label: 'Network jitter', unit: 'ms', now: measured ? shortMs(jitterNow) : '–' };
+  }
+  return null;
+}
+
 /** The stage's three traces: network RTT/jitter (or frame rate when unreported), bitrate and host time per frame. */
 export function traces(stream: StreamSession): Trace[] {
   const perf = stream.performance;
   const measured = perf.sample_frames > 0;
   const history = perf.history ?? [];
+  const len = history.length;
   const mbps = perf.bitrate_mbps;
-  const rttSamples = history.map((sample) => sample.rtt_ms).filter(finite);
-  const jitterSamples = history.map((sample) => sample.jitter_ms).filter(finite);
-  const rttNow = finite(stream.rtt_ms) ? stream.rtt_ms : finite(perf.rtt_ms) ? perf.rtt_ms : rttSamples.at(-1);
-  const jitterNow = finite(stream.jitter_ms) ? stream.jitter_ms : finite(perf.jitter_ms) ? perf.jitter_ms : jitterSamples.at(-1);
+  const rttSamples: number[] = [];
+  const jitterSamples: number[] = [];
+  const bitrateValues = new Array<number>(len);
+  const hostValues = new Array<number>(len);
+  for (let i = 0; i < len; i++) {
+    const sample = history[i]!;
+    if (finite(sample.rtt_ms)) rttSamples.push(sample.rtt_ms);
+    if (finite(sample.jitter_ms)) jitterSamples.push(sample.jitter_ms);
+    bitrateValues[i] = sample.bitrate_mbps;
+    hostValues[i] = sample.host_processing_mean_ms;
+  }
+  const rttNow = finite(stream.rtt_ms) ? stream.rtt_ms : finite(perf.rtt_ms) ? perf.rtt_ms : rttSamples[rttSamples.length - 1];
+  const jitterNow = finite(stream.jitter_ms) ? stream.jitter_ms : finite(perf.jitter_ms) ? perf.jitter_ms : jitterSamples[jitterSamples.length - 1];
 
-  const leadTrace: Trace =
-    rttNow !== undefined
-      ? {
-          id: 'network',
-          label: 'Network RTT',
-          unit: 'ms',
-          now: measured ? shortMs(rttNow) : '–',
-          sub:
-            jitterNow !== undefined
-              ? `Jitter ${shortMs(jitterNow)} ms · ${measured ? `${Math.round(perf.fps)}/${stream.fps} fps` : `Target ${stream.fps} fps`}`
-              : `Target ${stream.fps} fps${measured ? `, ${Math.round(perf.fps)} now` : ''}`,
-          values: rttSamples.length > 0 ? rttSamples : jitterSamples,
-        }
-      : jitterNow !== undefined
-        ? {
-            id: 'network',
-            label: 'Network jitter',
-            unit: 'ms',
-            now: measured ? shortMs(jitterNow) : '–',
-            sub: `Target ${stream.fps} fps${measured ? `, ${Math.round(perf.fps)} now` : ''}`,
-            values: jitterSamples,
-          }
-        : {
-            id: 'fps',
-            label: 'Frame rate',
-            unit: 'fps',
-            now: measured ? String(Math.round(perf.fps)) : '–',
-            sub: `Target ${stream.fps}`,
-            values: history.map((sample) => sample.fps),
-          };
+  let leadTrace: Trace;
+  if (rttNow !== undefined) {
+    leadTrace = {
+      id: 'network',
+      label: 'Network RTT',
+      unit: 'ms',
+      now: measured ? shortMs(rttNow) : '–',
+      sub:
+        jitterNow !== undefined
+          ? `Jitter ${shortMs(jitterNow)} ms · ${measured ? `${Math.round(perf.fps)}/${stream.fps} fps` : `Target ${stream.fps} fps`}`
+          : `Target ${stream.fps} fps${measured ? `, ${Math.round(perf.fps)} now` : ''}`,
+      values: rttSamples.length > 0 ? rttSamples : jitterSamples,
+    };
+  } else if (jitterNow !== undefined) {
+    leadTrace = {
+      id: 'network',
+      label: 'Network jitter',
+      unit: 'ms',
+      now: measured ? shortMs(jitterNow) : '–',
+      sub: `Target ${stream.fps} fps${measured ? `, ${Math.round(perf.fps)} now` : ''}`,
+      values: jitterSamples,
+    };
+  } else {
+    const fpsValues = new Array<number>(len);
+    for (let i = 0; i < len; i++) fpsValues[i] = history[i]!.fps;
+    leadTrace = {
+      id: 'fps',
+      label: 'Frame rate',
+      unit: 'fps',
+      now: measured ? String(Math.round(perf.fps)) : '–',
+      sub: `Target ${stream.fps}`,
+      values: fpsValues,
+    };
+  }
 
   return [
     leadTrace,
@@ -155,13 +205,13 @@ export function traces(stream: StreamSession): Trace[] {
       id: 'bitrate', label: 'Bitrate', unit: 'Mbps',
       now: measured ? mbps.toFixed(mbps < 100 ? 1 : 0) : '–',
       sub: `Encoder set to ${(stream.encoder_bitrate_kbps / 1000).toFixed(stream.encoder_bitrate_kbps < 100_000 ? 1 : 0)}`,
-      values: history.map((sample) => sample.bitrate_mbps),
+      values: bitrateValues,
     },
     {
       id: 'host', label: 'Host frame time', unit: 'ms',
       now: measured ? shortMs(perf.host_processing_mean_ms) : '–',
       sub: measured ? `99% under ${shortMs(perf.host_processing_p99_ms)} ms` : 'No new pictures to time',
-      values: history.map((sample) => sample.host_processing_mean_ms),
+      values: hostValues,
     },
   ];
 }

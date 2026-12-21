@@ -377,3 +377,48 @@ fn couch_menu_model_pc_commands_run_by_index_after_a_confirm() {
     let run = Run::new(snapshot());
     assert!(!run.text().iter().any(|line| line.ends_with("Run")));
 }
+
+#[test]
+fn couch_menu_model_action_item_triggers_on_accept_without_chevrons() {
+    let mut snap = snapshot();
+    snap.items.push(Setting {
+        id: items::SAVE_CLIP.into(),
+        label: "Save clip".into(),
+        control: Control::Action("30 s".into()),
+        availability: Availability::Ready,
+        applies: Applies::Live,
+        needs_host_control: false,
+    });
+    let mut run = Run::new(snap);
+    run.focus("Save clip");
+    assert_eq!(
+        run.focused().trim_end(),
+        "Save clip                     30 s",
+        "action rows show their right-aligned status without choice chevrons"
+    );
+    assert_eq!(run.nav(Nav::Left), None);
+    assert_eq!(run.nav(Nav::Right), None);
+    assert_eq!(
+        run.nav(Nav::Accept),
+        Some(Action::Change {
+            target: Target::Item,
+            change: Change {
+                id: items::SAVE_CLIP.into(),
+                value: Value::Bool(true),
+            },
+        })
+    );
+    assert!(run.menu.busy());
+    assert_eq!(
+        run.focused().trim_end(),
+        "Save clip               Working..."
+    );
+    run.menu.finish(Ok(()));
+    assert!(!run.menu.busy());
+
+    // A locked action item refuses Accept and shows its reason.
+    run.snap.items.last_mut().unwrap().availability =
+        Availability::Locked("Another clip is being saved.".into());
+    assert_eq!(run.nav(Nav::Accept), None);
+    assert_eq!(run.message(), "Another clip is being saved.");
+}

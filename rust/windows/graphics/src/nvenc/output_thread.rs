@@ -314,7 +314,14 @@ fn process_job(
             std::thread::sleep(LOCK_BUSY_PAUSE);
             continue;
         }
-        check_raw(status, "lock completed output", &session.functions, raw)?;
+        // Never call `nvEncGetLastErrorString(raw)` off the session thread:
+        // vendor header contract has no cross-thread lifetime guarantee.
+        check_raw(
+            status,
+            "lock completed output",
+            &session.functions,
+            ptr::null_mut(),
+        )?;
         let size = lock.bitstreamSizeInBytes as usize;
         let extracted = (|| -> Result<ExtractedBitstream> {
             if lock.outputTimeStamp != job.frame
@@ -341,7 +348,12 @@ fn process_job(
         })();
         // SAFETY: `output` was locked by the successful `nvEncLockBitstream` above.
         let unlock_status = unsafe { unlock_fn(raw, output) };
-        check_raw(unlock_status, "unlock output", &session.functions, raw)?;
+        check_raw(
+            unlock_status,
+            "unlock output",
+            &session.functions,
+            ptr::null_mut(),
+        )?;
         if unlock_status != SUCCESS {
             bail!("NVENC unlock failed ({unlock_status})");
         }

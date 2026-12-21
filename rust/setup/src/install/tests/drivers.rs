@@ -811,3 +811,241 @@ fn an_unsupported_display_driver_is_a_reported_skip_not_a_repair() -> Result<()>
     assert!(!record_path.exists(), "a skip writes no repair record");
     Ok(())
 }
+
+#[test]
+fn gamepad_post_install_restarts_and_settles_when_driver_package_changed_in_place() {
+    use std::collections::VecDeque;
+
+    let before = GamepadDeviceSnapshot {
+        instance_id: r"ROOT\SYSTEM\0002".into(),
+        driver_key: Some(r"{4d36e97d-e325-11ce-bfc1-08002be10318}\0010".into()),
+        started: true,
+        disabled: false,
+        restart_required: false,
+        interface_present: true,
+    };
+    let after_upgrade = GamepadDeviceSnapshot {
+        instance_id: r"ROOT\SYSTEM\0002".into(),
+        driver_key: Some(r"{4d36e97d-e325-11ce-bfc1-08002be10318}\0011".into()),
+        started: true,
+        disabled: false,
+        restart_required: false,
+        interface_present: true,
+    };
+    assert_eq!(
+        gamepad_post_install_action(Some(&before), Some(&after_upgrade)),
+        GamepadPostInstallAction::RestartAndSettle(r"ROOT\SYSTEM\0002".into())
+    );
+
+    let mut snapshots = VecDeque::from([
+        Some(after_upgrade.clone()),
+        Some(GamepadDeviceSnapshot {
+            started: false,
+            interface_present: false,
+            ..after_upgrade.clone()
+        }),
+        Some(GamepadDeviceSnapshot {
+            started: true,
+            interface_present: false,
+            ..after_upgrade.clone()
+        }),
+        Some(after_upgrade),
+    ]);
+    let mut restarted = Vec::new();
+    let mut sleeps = 0usize;
+    let outcome = settle_gamepad_device_with(
+        Some(&before),
+        || snapshots.pop_front().flatten(),
+        |id| {
+            restarted.push(id.to_owned());
+            Ok(0)
+        },
+        |_| sleeps += 1,
+        Duration::from_secs(5),
+        Duration::from_millis(500),
+    );
+    assert_eq!(outcome, SettleOutcome::Ready);
+    assert_eq!(restarted, vec![r"ROOT\SYSTEM\0002".to_owned()]);
+    assert_eq!(sleeps, 2);
+}
+
+#[test]
+fn gamepad_post_install_propagates_pending_restart_from_devnode_or_pnputil_3010() {
+    let before = GamepadDeviceSnapshot {
+        instance_id: r"ROOT\SYSTEM\0002".into(),
+        driver_key: Some(r"{4d36e97d-e325-11ce-bfc1-08002be10318}\0010".into()),
+        started: true,
+        disabled: false,
+        restart_required: false,
+        interface_present: true,
+    };
+    let pending_reboot = GamepadDeviceSnapshot {
+        restart_required: true,
+        ..before.clone()
+    };
+    assert_eq!(
+        gamepad_post_install_action(Some(&before), Some(&pending_reboot)),
+        GamepadPostInstallAction::RestartRequired
+    );
+    let mut restarted = false;
+    assert_eq!(
+        settle_gamepad_device_with(
+            Some(&before),
+            || Some(pending_reboot.clone()),
+            |_| {
+                restarted = true;
+                Ok(0)
+            },
+            |_| {},
+            Duration::from_secs(5),
+            Duration::from_millis(500),
+        ),
+        SettleOutcome::RestartRequired
+    );
+    assert!(!restarted);
+
+    let upgraded = GamepadDeviceSnapshot {
+        driver_key: Some(r"{4d36e97d-e325-11ce-bfc1-08002be10318}\0011".into()),
+        ..before.clone()
+    };
+    assert_eq!(
+        settle_gamepad_device_with(
+            Some(&before),
+            || Some(upgraded.clone()),
+            |_| Ok(3010),
+            |_| {},
+            Duration::from_secs(5),
+            Duration::from_millis(500),
+        ),
+        SettleOutcome::RestartRequired
+    );
+}
+
+#[test]
+fn gamepad_post_install_skips_restart_when_unchanged_and_already_settled_or_disabled() {
+    let settled = GamepadDeviceSnapshot {
+        instance_id: r"ROOT\SYSTEM\0002".into(),
+        driver_key: Some(r"{4d36e97d-e325-11ce-bfc1-08002be10318}\0010".into()),
+        started: true,
+        disabled: false,
+        restart_required: false,
+        interface_present: true,
+    };
+    assert_eq!(
+        gamepad_post_install_action(Some(&settled), Some(&settled)),
+        GamepadPostInstallAction::Ready
+    );
+    let disabled = GamepadDeviceSnapshot {
+        started: false,
+        disabled: true,
+        interface_present: false,
+        ..settled.clone()
+    };
+    assert_eq!(
+        gamepad_post_install_action(Some(&settled), Some(&disabled)),
+        GamepadPostInstallAction::None
+    );
+    let mut restarted = false;
+    assert_eq!(
+        settle_gamepad_device_with(
+            Some(&settled),
+            || Some(settled.clone()),
+            |_| {
+                restarted = true;
+                Ok(0)
+            },
+            |_| {},
+            Duration::from_secs(5),
+            Duration::from_millis(500),
+        ),
+        SettleOutcome::Ready
+    );
+    assert!(!restarted);
+    assert_eq!(
+        settle_gamepad_device_with(
+            Some(&settled),
+            || Some(disabled.clone()),
+            |_| {
+                restarted = true;
+                Ok(0)
+            },
+            |_| {},
+            Duration::from_secs(5),
+            Duration::from_millis(500),
+        ),
+        SettleOutcome::Unconfirmed
+    );
+    assert!(!restarted);
+}
+
+#[test]
+fn gamepad_settle_returns_unconfirmed_on_timeout_or_missing_devnode_and_gates_legacy_removal() {
+    let before = GamepadDeviceSnapshot {
+        instance_id: r"ROOT\SYSTEM\0002".into(),
+        driver_key: Some(r"{4d36e97d-e325-11ce-bfc1-08002be10318}\0010".into()),
+        started: true,
+        disabled: false,
+        restart_required: false,
+        interface_present: true,
+    };
+
+    // 1. Missing post-install devnode -> Unconfirmed (NOT Ready).
+    assert_eq!(
+        settle_gamepad_device_with(
+            Some(&before),
+            || None,
+            |_| unreachable!("must not restart a missing devnode"),
+            |_| {},
+            Duration::from_secs(2),
+            Duration::from_millis(500),
+        ),
+        SettleOutcome::Unconfirmed
+    );
+
+    // 2. Settle timeout while interface never becomes present -> Unconfirmed (NOT Ready).
+    let unsettled = GamepadDeviceSnapshot {
+        interface_present: false,
+        ..before.clone()
+    };
+    let mut sleeps = 0usize;
+    assert_eq!(
+        settle_gamepad_device_with(
+            Some(&before),
+            || Some(unsettled.clone()),
+            |_| unreachable!("WaitToSettle should not restart"),
+            |_| sleeps += 1,
+            Duration::from_secs(1),
+            Duration::from_millis(500),
+        ),
+        SettleOutcome::Unconfirmed
+    );
+    assert_eq!(sleeps, 2);
+
+    // 3. Legacy gamepad removal policy across all 3 tri-state outcomes:
+    //    only Ready removes legacy; Unconfirmed and RestartRequired preserve it.
+    assert!(should_remove_legacy_gamepad(
+        false,
+        false,
+        SettleOutcome::Ready
+    ));
+    assert!(!should_remove_legacy_gamepad(
+        false,
+        false,
+        SettleOutcome::Unconfirmed
+    ));
+    assert!(!should_remove_legacy_gamepad(
+        false,
+        false,
+        SettleOutcome::RestartRequired
+    ));
+    assert!(!should_remove_legacy_gamepad(
+        true,
+        false,
+        SettleOutcome::Ready
+    ));
+    assert!(!should_remove_legacy_gamepad(
+        false,
+        true,
+        SettleOutcome::Ready
+    ));
+}

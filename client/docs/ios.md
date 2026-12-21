@@ -27,7 +27,8 @@ The iOS and iPadOS app runs the same Obsidian Ruby interface, Rust streaming eng
 
 Nightjar for iOS and iPadOS is distributed as an ad-hoc-signed `.ipa` (`nightjar-ios-<version>-arm64.ipa` on GitHub Releases, built locally as `Nightjar-<version>-ios-arm64.ipa`). Sideloading tools re-sign it with your Apple ID or developer certificate on install:
 
-- **AltStore / SideStore:** download `nightjar-ios-<version>-arm64.ipa` on your iPhone or iPad, open it in AltStore or SideStore, and refresh weekly (or automatically on SideStore).
+- **AltStore Classic and compatible tools** can check for updates from Nightjar’s stable releases. In **Sources**, add `https://github.com/RamazanKara/nightjar/releases/latest/download/nightjar-source.json`, then select Nightjar. The source lists the current stable IPA and its privacy permissions. It is available on releases that include `nightjar-source.json`.
+- **Manual install** remains available. Download `nightjar-ios-<version>-arm64.ipa` on your iPhone or iPad, open it in AltStore or SideStore, and refresh its signature as required by your account.
 - **Sideloadly:** connect your iPhone or iPad to your computer, drop `nightjar-ios-<version>-arm64.ipa` into Sideloadly, and install.
 - **Xcode:** connect your device, open **Window → Devices and Simulators**, and install an Xcode-signed `.app` / `.ipa` built from source.
 
@@ -35,7 +36,7 @@ On first launch, allow **Local Network** access when iOS prompts so Nightjar can
 
 ## Build the .ipa and Simulator .app
 
-On macOS with Xcode 16 or later (iOS 16+ SDK), Rust stable and Python 3.10+:
+On macOS with Xcode 27.1 or later (iOS 27.1 SDK for iPhone Duo; `IPHONEOS_DEPLOYMENT_TARGET` stays 16.0 so the app still supports iOS 16+), Rust stable and Python 3.10+:
 
 ```sh
 brew install cmake meson ninja pkg-config

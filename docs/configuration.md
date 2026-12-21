@@ -13,7 +13,7 @@ This guide covers each feature's settings by topic. [All settings](#all-settings
 | Network | [Adaptive bitrate](#adaptive-bitrate) · [Error correction chosen by the device](#error-correction-chosen-by-the-device) · [Roaming](#roaming) |
 | Sound | [Game-only audio](#game-only-audio) · [PCM and Dolby Digital audio](#pcm-and-dolby-digital-audio) · [Surround, night mode and headphone surround](#surround-night-mode-and-headphone-surround) |
 | Input | [Keyboard, touch, pen and cursor](#keyboard-touch-pen-and-cursor) · [Controllers](#controllers) · [MoonDeck](#moondeck) · [Couch menu](#couch-menu) |
-| Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Neural Rendering](#neural-rendering) · [Background streaming](#background-streaming) |
+| Games | [Close apps on disconnect](#close-apps-on-disconnect) · [When a Playnite game closes](#when-a-playnite-game-closes) · [ROM folders](#rom-folders) · [Launch focus](#launch-focus) · [Radeon settings per game](#radeon-settings-per-game) · [Managed game files](#managed-game-files) · [Game settings per device](#game-settings-per-device) · [Background streaming](#background-streaming) |
 | Apps and devices | [Settings for one app or device](#settings-for-one-app-or-device) · [Host control, session actions and Radeon settings](#host-control-session-actions-and-radeon-settings) |
 | Sharing and browsers | [Clipboard, files and USB](#clipboard-files-and-usb) · [File transfer](#file-transfer) · [Shared folders](#shared-folders) · [WebRTC server](#webrtc-server) |
 | Running the host | [Multiple instances](#multiple-instances) · [Updates](#updates) · [Settings backup and restore](#settings-backup-and-restore) |
@@ -139,37 +139,40 @@ Each default below is what a fresh install uses, checked against the host code. 
 | Sleep after idle — `sleep_after_idle_minutes` | `0` (off) | The PC sleeps only when you ask it to. |
 | Lock Windows when the last device leaves — `lock_on_last_disconnect` | `false` | Locking changes what you find at the PC after a stream, so it waits for you to ask. |
 | Updates — `updates` | `tell_me` | The host checks for a new release and tells you; you install it when you choose. |
-| Check how often — `update_check_interval` | `86400` seconds | Once a day. |
+| Check how often — `update_check_interval` | `3600` seconds | Once an hour. |
 | Daily check time — `update_check_time` | empty | The interval decides when the host checks, not a time of day. |
 | Include pre-releases — `notify_pre_releases` | `false` | Release candidates are offered only when you ask for them. |
 
 These are defaults for **unset** keys, not a list of values you must copy into a configuration file.
 
-**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Still-picture resend rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate.
+**Use the launch frame rate** (`limit_framerate`, under **All settings → Picture › Frame pacing**) matters only to Artemis's Warp frame pacing. `minimum_fps_target` is **Static screen refresh rate**: how often an unchanged picture is sent again, not a floor on a game's frame rate. Left empty or set to `0`, it matches the client's stream rate on fixed-refresh streams and keeps a 20 fps keepalive floor on VRR streams so games below the stream rate are not interleaved with duplicate repeats.
 
 **Adaptive bitrate** (`bitrate_adaptation`) holds both bitrate controllers: **On** lowers the bitrate on loss error correction cannot repair, **On, and react to network delay** also from rising delay (the lower bitrate wins), and a device that sets its own bitrate takes over from both. A fixed **Packet pacing** rate (`packet_pacing`) turns off adaptive pacing and **Slow down after video loss**, and adaptive pacing (**Always**, or **Automatic** on a Wi-Fi device) turns off **Slow down after video loss**. The earlier **Adapt bitrate on this PC** (`host_adaptive_bitrate`) is retired: a saved value is dropped when the host loads it, and a script or client that still sends it is accepted and ignored.
 
 ## Stream presets
 
-`stream_preset` names how the host's encoder policy treats a stream: Lowest latency (`lowest_latency`), Balanced (`balanced`, the default) and Reference quality (`reference`). The preset is read by the encoder code itself; it is not stored as settings. It also fills the two choices it covers, the AMD quality preset and the NVENC preset, only where nobody set them — both already default to the fastest, so the fill changes nothing there. A value in the settings file, in a device's overrides or in an app's overrides always wins, so you can pick a preset and still change one setting by hand. Saving a covered setting in the console stores it, even if it equals the preset's value, so it stays when you pick another preset.
+Choose a `stream_preset` under **All settings → Picture → Preset**. Balanced is the default. The preset fills in settings that nobody has set. A value saved on the host, device or app takes priority, even if it matches the preset today. Reset that setting to follow the preset again.
 
-| Treatment | Lowest latency | Balanced | Reference quality |
-| --- | --- | --- | --- |
-| AMD frame-size cap | One frame's share of the bitrate, recovery keyframes included | Automatic (about two frames at the live pace) | No limit (driver default) |
-| NVENC frame cap (VBV) | One frame | One frame | Five frames (the loosest NVENC allows) |
-| NVENC split-frame encoding | Forced on where supported | Automatic | Automatic |
-| NVENC two-pass and spatial AQ | Off | On (quarter-res two-pass, spatial AQ) | On |
-| Frames in flight (D3D12 submission) | 1 | Driver default | Driver default |
+| Setting | Lowest latency (`lowest_latency`) | Balanced (`balanced`) | Reference quality (`reference`) | Workstation (`workstation`) |
+| --- | --- | --- | --- | --- |
+| AMD maximum frame size | One frame | Automatic, based on packet pacing | Driver default | Two frames, fixed |
+| NVENC VBV buffer | One frame | One frame | Five frames | One frame |
+| NVENC split encoding | Enabled where supported | Automatic | Automatic | Automatic |
+| NVENC multi-pass | Off | Quarter resolution | Quarter resolution | Quarter resolution |
+| NVENC spatial adaptive quantization | Off | On | On | On |
+| D3D12 frames in flight | 1 | Up to 2 | Up to 2 | Up to 2 |
 
-On NVIDIA each NVENC row stands in for the AMD one above it: NVENC holds every frame, keyframes included, to its VBV and always has one, so Reference quality loosens it as far as NVENC allows instead of removing it. The measurements below were made with AMF; the NVENC values have not been measured on NVIDIA hardware.
+Workstation Mode passes encoder tuning to its isolated worker, including the AMD long-term reference count and the host-wide AV1 tile count. The host manages NVIDIA power and virtual-display VSync profiles.
+
+The encoder quality defaults are AMD Speed and NVIDIA P1. AMD pre-analysis and NVIDIA temporal adaptive quantization default to off. The measurements below were made with AMF. The NVENC values have not been measured on NVIDIA hardware.
 
 - **Lowest latency** limits every frame, recovery keyframes included, to one frame's share of the bitrate, and on NVIDIA it asks NVENC to split HEVC and AV1 frames across its engines where supported: encoding is faster, and some picture quality is lost. In [the October 7, 2026 recovery run](../rust/PERFORMANCE.md#october-7-2026-amf-rate-control-and-recovery-keyframes) a one-frame cap cut the largest 4K40 HEVC recovery frame by 66% with the same steady frame sizes and encode time. It names the cheapest quality preset as well, which is already the default, so it changes nothing there. A value you set for it still applies and adds its measured cost (1.0 ms for HEVC and 12 ms for AV1 per 4K60 frame for the quality preset).
 - **Reference quality** removes the size limit on recovery keyframes (the driver default). No picture quality gain from that has been measured, so the preset claims none. What was measured is the cap itself: in the same recovery run a one-frame cap cut the largest 4K40 HEVC recovery frame by 66% and the encoded payload from 64 to 51 Mbps in the 63 Mbps run. Without the cap, recovery keyframes are larger on the wire, so use it on a fast, steady link. That run measured HEVC; H.264 with a one-frame cap was not measured separately (H.264 and AV1 were only checked at a two-frame cap, for compatibility). Pre-analysis, the quality presets and the quality rate-control modes stay off: the measurements show no consistent picture gain for their encode time. Packed 4:4:4 is not part of any preset: on a Radeon 780M (8-bit HEVC) it improved still text and UI above about 5 Mbit/s of actual bitrate, but scrolling at 5 Mbit/s was 0.8 dB worse and the first frame was worse below 20 Mbit/s; it added 1.2 to 2.1 ms of encode time and 0.7 to 1.2 ms of hardware decode, and was worse at 2 Mbit/s, so it stays the separate **Full chroma** choice ([measurements](../rust/PERFORMANCE.md#october-23-420-against-packed-444-on-text-and-ui-and-afmf-capture-b3-b7-measured-on-the-780m)). On an RX 7900 XT with six text and UI scenes the picture gain held (3 to 17 dB on still text from a 5 Mbit/s target), and so did the encode cost: 1.2 ms more at 1080p and 2.0 ms at 1440p ([measurements](../rust/PERFORMANCE.md#november-1-packed-444-as-the-reference-default-rx-7900-xt)).
-- **Why no preset sets a rate-control mode.** Choosing one makes the encoder require that mode and fail loudly if it is unavailable. Constant bitrate is not a quality setting either: in the [AMF quality sweep](../rust/PERFORMANCE_WORK.md#amf-settings-per-codec-quality-at-a-given-bitrate) it scored slightly higher on the first clip only because it spends more of the budget, the 99th-percentile frame grew by 30-67%, and the 48 HDR encodes found no reason to change the rate control. Rate control stays at the default in every preset.
+- **Why no preset sets a rate-control mode.** AMF requires an explicitly selected mode. NVENC logs a warning and uses CBR if the driver lacks VBR. Constant bitrate is not a quality setting either: in the [AMF quality sweep](../rust/PERFORMANCE_WORK.md#amf-settings-per-codec-quality-at-a-given-bitrate) it scored slightly higher on the first clip only because it spends more of the budget, the 99th-percentile frame grew by 30-67%, and the 48 HDR encodes found no reason to change the rate control. Rate control stays at the default in every preset.
 
 The console shows the selector as **Stream preset** under **Settings → Picture** and in the **Preset** group of **All settings → Picture**, and, below it, which covered settings have a value of their own ("Custom"), including one equal to the preset's. The Settings page adds one sentence about the chosen preset and marks Balanced as recommended. Settings the preset covers show its values as their defaults, and Reset returns to them. A name the host does not know still loads, and the host uses Balanced; the console shows the stored name with an error instead of showing Balanced.
 
-A device or an app can name its own preset with `stream_preset` in its overrides (`config_overrides` for a device, `config-overrides` for an app). The most specific name wins (an app's settings for the device, then app, then device, then host; see [one game on one device](#one-game-on-one-device)), and it fills only the two covered settings that no layer set: an explicit value of the host, the device or the app is never replaced by a preset. The host refuses to save a device or app preset name it does not know, or one that is not text. The device editor has a **Stream preset** control for the device's own name; the app editor sets it through the app's overrides, and for one device in its **Per device** panel.
+A device or an app can name its own preset with `stream_preset` in its overrides (`config_overrides` for a device, `config-overrides` for an app). The most specific name wins (an app's settings for the device, then app, then device, then host; see [one game on one device](#one-game-on-one-device)), and the preset fills only the covered settings left unset by every layer. The host refuses to save a device or app preset name it does not know, or one that is not text. The device editor has a **Stream preset** control for the device's own name; the app editor sets it through the app's overrides, and for one device in its **Per device** panel.
 
 For the lowest end-to-end delay, pair **Lowest latency** here with the **Lowest delay** simple smoothness choice in Nightjar. The host contributes the one-frame caps, one frame in flight, split-frame NVENC where supported, and NVENC two-pass and spatial AQ off; the client contributes latency pacing, immediate presentation with V-Sync and fractional V-Sync off, and the adaptive quality ladder off unless **Save data** was chosen for picture quality. The cost is steadiness and quality: fractional V-Sync off judders more when the panel's refresh rate is not a multiple of the stream's frame rate, and turning NVENC two-pass and spatial AQ off gives up encode quality for speed. A stock Moonlight client gets only the host half. On Nightjar a setting changed afterwards in the advanced settings stays changed (the simple row then reads Custom), just as a value you set yourself wins over this preset here.
 
@@ -288,23 +291,29 @@ PyroWave starts unmeasured and wireless paths at 1.25 times their estimated wire
 
 ### AMD AMF encoder settings
 
-**AMF low-latency mode and AV1 latency mode stay on Driver default.** In the [October 12, 2026 Rubylight 2.2.9 property sweep](../rust/PERFORMANCE.md#retained-amf-property-sweeps-october-12), default ultra-low-latency usage already read back internal low latency for H.264/HEVC and AV1 latency mode 3 on the RX 7900 XT. Explicitly forcing the same settings produced similar timings across three runs, not exact equality or a demonstrated speedup. With Low latency or Transcoding usage, single auto/forced pairs changed the readbacks from off to on and showed mean reductions of 0.30-0.31 ms for HEVC and 1.01-1.37 ms for AV1. These are eight-second synthetic 1440p120/20 Mbps component tests, not full-stream latency measurements. The [October 7 audit](../rust/PERFORMANCE.md#october-7-amf-low-latency-mode-and-av1-latency-mode) documents earlier measurements and the RX 9000 HEVC-freeze concern. The host leaves them on the driver default; the earlier settings for them are retired and a saved value is dropped.
+Find the controls under **All settings → Picture → AMD AMF**. Apps and devices can override individual settings except the host-wide AV1 tile count. A saved value in an older configuration file applies again. If a previous version already rewrote the file without it, set it again or restore it from a backup.
 
-**Adaptive quantization.** In the [October 12, 2026 Rubylight 2.2.9 settings comparison](../rust/PERFORMANCE_WORK.md#current-amf-quality-settings-comparison), explicitly turning H.264 AQ on reduced VMAF in all four cases: by 1.44 and 11.89 points on the two clips at 1440p120/20 Mbps, and by 0.06 and 0.41 at 50 Mbps. Turning AQ off gave mixed HEVC results, while AV1 VMAF rose in all 14 tested cases by 0.0009-0.2301 points in SDR and 0.0051-0.4822 in converted HDR. Those small AV1 gains do not establish a universal visual-quality benefit; the HDR scores also use converted SDR footage. The earlier `amd_vbaq` setting is retired: a saved value is dropped when the host loads it. The [October 8 findings](../rust/PERFORMANCE_WORK.md#amf-settings-per-codec-quality-at-a-given-bitrate) remain a separate historical result.
+**Encoding profile and AV1 latency.** In the [October 12, 2026 Rubylight 2.2.9 property sweep](../rust/PERFORMANCE.md#retained-amf-property-sweeps-october-12), default ultra-low-latency usage already read back internal low latency for H.264/HEVC and AV1 latency mode 3 on the RX 7900 XT. Explicitly forcing the same settings produced similar timings across three runs, not exact equality or a demonstrated speedup. With Low latency or Transcoding usage, single auto/forced pairs changed the readbacks from off to on and showed mean reductions of 0.30-0.31 ms for HEVC and 1.01-1.37 ms for AV1. These are eight-second synthetic 1440p120/20 Mbps component tests, not full-stream latency measurements. The [October 7 audit](../rust/PERFORMANCE.md#october-7-amf-low-latency-mode-and-av1-latency-mode) documents earlier measurements and the RX 9000 HEVC-freeze concern. The host leaves H.264 and HEVC internal low latency to the driver. Set `amd_usage` to change the profile. For AV1, `amd_av1_latency_mode = auto` keeps the driver default, and an explicit choice requires driver support.
+
+**Adaptive quantization.** In the [October 12, 2026 Rubylight 2.2.9 settings comparison](../rust/PERFORMANCE_WORK.md#current-amf-quality-settings-comparison), explicitly turning H.264 AQ on reduced VMAF in all four cases: by 1.44 and 11.89 points on the two clips at 1440p120/20 Mbps, and by 0.06 and 0.41 at 50 Mbps. Turning AQ off gave mixed HEVC results, while AV1 VMAF rose in all 14 tested cases by 0.0009-0.2301 points in SDR and 0.0051-0.4822 in converted HDR. Those small AV1 gains do not establish a universal visual-quality benefit; the HDR scores also use converted SDR footage. By default `amd_vbaq` is off for H.264 and on for HEVC and AV1. Choose Driver default to leave it to AMF. Constant QP disables adaptive quantization. The [October 8 findings](../rust/PERFORMANCE_WORK.md#amf-settings-per-codec-quality-at-a-given-bitrate) remain a separate historical result.
 
 The [current default-quality results](../rust/PERFORMANCE_WORK.md#current-amf-default-quality) cover 32 cases; the [settings comparison](../rust/PERFORMANCE_WORK.md#current-amf-quality-settings-comparison) adds 116 alternatives for quality preset, rate control, AQ, usage and high-motion boost. Each case encoded and scored exactly 180 frames, with no minimum VMAF pass threshold. CBR increased p99 frame size in every tested case; its score changes depended on codec and content. Ten high-motion-boost requests completed but lacked effective-setting readback, so their application is unverified. Encode-time deltas use earlier baselines rather than randomized matched trials. HDR rows convert SDR footage with 203-nit white and do not establish native-HDR perceptual quality.
 
-**Split-frame encoding.** AMF can split one HEVC or AV1 frame across a Radeon's two encoder engines, and the driver decides whether it does. The earlier `amd_split_frame` setting is retired: a saved value is dropped when the host loads it. In the [October 12, 2026 Rubylight 2.2.9 sweep](../rust/PERFORMANCE.md#retained-amf-property-sweeps-october-12), RX 7900 XT readbacks were 1 for Automatic/On and 0 for Off. Identical-input synthetic throughput was similar: for example, two-run means for 4K HEVC were 197.32 / 197.37 / 197.36 FPS respectively. This does not mean every frame had identical timing or prove how the driver used its engines. The sweep completed 708/720 calls; twelve pre-analysis cases failed and remain documented. It did not assess decoded quality. H.264 has no split-frame property; single-engine GPUs get no property write. [Historical October 7 measurements](../rust/PERFORMANCE.md#october-7-amf-split-frame-encoding) remain separate.
+**Split-frame encoding.** AMF can split one HEVC or AV1 frame across a Radeon's two encoder engines, and the driver decides whether it does. `amd_split_frame = auto` requests a split on multi-engine GPUs if the driver has left it off. You can also request On or Off. In the [October 12, 2026 Rubylight 2.2.9 sweep](../rust/PERFORMANCE.md#retained-amf-property-sweeps-october-12), RX 7900 XT readbacks were 1 for Automatic/On and 0 for Off. Identical-input synthetic throughput was similar: for example, two-run means for 4K HEVC were 197.32 / 197.37 / 197.36 FPS respectively. This does not mean every frame had identical timing or prove how the driver used its engines. The sweep completed 708/720 calls; twelve pre-analysis cases failed and remain documented. It did not assess decoded quality. H.264 has no split-frame property; single-engine GPUs get no property write. [Historical October 7 measurements](../rust/PERFORMANCE.md#october-7-amf-split-frame-encoding) remain separate.
 
-**AMF automatically sizes recovery frames to packet pacing**, using the stream's encoder bitrate and frame rate; peak bitrate and VBV stay at driver defaults. The earlier per-key AMF settings (`amd_peak_bitrate_ratio`, `amd_vbv_buffer_frames`, `amd_max_frame_size`, `amd_rc`, `amd_ltr_frames`) are retired: a saved value is dropped when the host loads it. Initial values appear in the `AMF encoder settings` log line; each recovery picture reports its submitted cap after runtime adjustments.
+**Rate control.** The default `amd_rc = vbr_latency` favors low latency. Quality VBR, High quality VBR and High quality CBR need pre-analysis. HDR and 10-bit SDR use peak VBR for those modes and skip pre-analysis. For 8-bit SDR you can also turn on `amd_preanalysis` independently. This adds a frame of lookahead.
+
+**Recovery and frame limits.** Automatic `amd_max_frame_size` follows packet pacing. A fixed value gives every frame that many frames’ worth of bits and `0` leaves the limit to AMF. Peak bitrate and the VBV buffer use driver defaults unless you set `amd_peak_bitrate_ratio` or `amd_vbv_buffer_frames`. The `AMF encoder settings` log line shows the initial values. Each recovery picture reports its submitted cap after runtime adjustments.
+
+**Long-term reference frames.** AMF can keep up to four frames for recovery, subject to the decoder's reference budget. If one device freezes after packet loss, choose **Off** in its **Encoder overrides** to set `amd_ltr_frames = 0` for that device alone. Active intra refresh takes precedence over long-term references.
 
 Automatic frame caps are applied before the first encoded picture and reconsidered as pace, bitrate or frame period changes. Recovery FEC and conservative packet/encryption overhead are included. Small increases of at most 10% avoid repeated driver writes; decreases apply immediately. The driver can reject or exceed this soft limit, and the two-frame minimum can exceed the intended transmission window on an undersized link.
 
 Each recovery picture logs `video recovery frame` with its encoded size, the driver-read cap associated with its submission, actual packetized wire budget, pace, estimated wire time and pacing reason. `sender_work_ms` measures work in the selected sender (including interleaved packetization in inline mode), not receiver decoding or display latency. The counters can be compared with the stream's `fec_unrecoverable_frames` diagnostics. Missing cap readback is left unknown rather than reported as an applied limit.
 
-These are encoder bit budgets, not extra queued frames or packet-pacing settings. A smaller budget trades picture quality for smaller frames. Intra refresh remains client-negotiated for H.264 and HEVC and does not replace an explicit recovery-keyframe request. AV1 never uses it: a lost AV1 frame is recovered with an invalidated reference frame ([measurement](../rust/PERFORMANCE.md#october-27-av1-intra-refresh-and-recovery-after-a-lost-frame)). See the [rate-control measurements](../rust/PERFORMANCE.md#october-7-2026-amf-rate-control-and-recovery-keyframes) for the evidence.
+These are encoder bit budgets, not extra queued frames or packet-pacing settings. A smaller budget trades picture quality for smaller frames. Intra refresh remains client-negotiated for H.264 and HEVC and does not replace an explicit recovery-keyframe request. By default AV1 uses reference invalidation when available ([measurement](../rust/PERFORMANCE.md#october-27-av1-intra-refresh-and-recovery-after-a-lost-frame)). See the [rate-control measurements](../rust/PERFORMANCE.md#october-7-2026-amf-rate-control-and-recovery-keyframes) for the evidence.
 
-Rate control stays at the driver default. A tight frame limit reduces large recovery bursts and the resulting send queue; it can reduce picture quality, especially during recovery or complex scene changes. [The historical 4K119.88 SDR comparison](../rust/PERFORMANCE.md#existing-amf-frame-size-limit-at-the-observed-pace) measured substantially smaller IDRs with a fixed 2× cap at 70.77 Mbps; it does not establish native HDR game quality or the quality of the new Automatic policy.
+A tight frame limit reduces large recovery bursts and the resulting send queue; it can reduce picture quality, especially during recovery or complex scene changes. [The historical 4K119.88 SDR comparison](../rust/PERFORMANCE.md#existing-amf-frame-size-limit-at-the-observed-pace) measured substantially smaller IDRs with a fixed 2× cap at 70.77 Mbps; it does not establish native HDR game quality or the quality of the new Automatic policy.
 
 Frame-size limits are best-effort: encoded frames can exceed them. If the driver rejects, ignores or clamps a requested cap during setup or a runtime update, the stream continues with its effective limit and reports an `encoder_frame_size` warning. These limits affect AMD AMF only.
 
@@ -314,9 +323,15 @@ Frame-size limits are best-effort: encoded frames can exceed them. If the driver
 
 ### NVIDIA NVENC
 
-On an NVIDIA GPU, **Encoder → Automatic** encodes H.264, HEVC and AV1 with NVENC. Its remaining settings are in the collapsed **NVIDIA NVENC** group of **All settings → Picture**, which shows while NVENC is the encoder in use (search finds them otherwise, as it does the AMD AMF ones), listed with their keys and defaults under [All settings, Picture](#picture); the stream presets set the VBV cap and the NVENC preset as shown in [Stream presets](#stream-presets). Rate control stays at constant bitrate, and the earlier per-key NVENC settings (`nvenc_rate_control`, `nvenc_peak_bitrate_ratio`, `nvenc_vbv_increase`, `nvenc_temporal_aq`, `nvenc_latency_over_power`) are retired: a saved value is dropped when the host loads it. [NVENC](nvenc.md) describes how the host drives NVENC and how it matches the AMF path. The AMD AMF settings above do not apply to it.
+On an NVIDIA GPU, **Encoder → Automatic** uses NVENC for H.264, HEVC and AV1. Open **All settings → Picture → NVIDIA NVENC** to change its settings. Search also finds them while another encoder is selected. See [NVENC](nvenc.md) for driver requirements.
 
-**High refresh mode** (`nvenc_high_refresh`, off by default) uses single-pass encoding for HEVC and AV1 streams negotiated at 119.88 fps or higher. Try it if NVENC struggles to keep up at 120 fps or above. Fine detail can suffer at the same bitrate. The toggle leaves spatial adaptive quantization, H.264 and lower stream rates unchanged. **Lowest latency** already uses one pass. You can override this setting per app or device. Reconnect for the change to take effect.
+**Rate control.** Constant bitrate (`nvenc_rate_control = cbr`) is the default. Variable bitrate (`vbr`) reveals **Target quality** and **Peak bitrate multiplier**. A quality of `0` lets the driver choose. The default peak is 1.5 times the stream bitrate and tracks live bitrate changes. The host logs a warning and keeps CBR if the GPU lacks VBR. Filler data applies only to CBR.
+
+**Per-codec limits.** Set a minimum QP for H.264, HEVC or AV1 to limit quality on easy frames. Zero leaves the minimum to the encoder. Older configurations with `nvenc_enable_min_qp` enabled keep their saved limits and use 19, 23 and 23 for unspecified codecs. The older `nvenc_force_split_encode` name is accepted as `nvenc_split_encode`.
+
+**Host settings.** `nvenc_latency_over_power` controls the host's maximum-performance profile and takes effect after a host restart. `nvidia_virtual_display_vsync` is off by default. Both are host-wide. Apps and devices can override the other NVENC controls.
+
+**High refresh mode** (`nvenc_high_refresh`, off by default) uses single-pass encoding for HEVC and AV1 streams negotiated at 119.88 fps or higher. Try it if NVENC struggles to keep up at 120 fps or above. Fine detail can suffer at the same bitrate. The toggle leaves spatial adaptive quantization, H.264 and lower stream rates unchanged. An explicit `nvenc_twopass` choice takes priority over High refresh mode. **Lowest latency** already uses one pass by default. You can override this setting per app or device. Reconnect for the change to take effect.
 
 ### RTX HDR and RTX Video enhancement
 
@@ -532,6 +547,14 @@ Under **All settings → Sound & controls**, **Keyboard layout** and **Touch** a
 
 **All settings → Sound & controls → Controllers → Controller type** controls which virtual controller games see. Standard profiles use the VHF gamepad driver included in the installer. Composite DualSense waveform haptics and native Steam Deck controllers use the optional usbip-win2 driver, bundled in the installer as **Steam Deck and DualSense USB audio and haptics**.
 
+**Xbox compatibility in SDL games** (`sdl_gamepad_compatibility`) helps when an older SDL game or menu detects LT and RT but ignores the sticks, D-pad and face buttons. Choose it under **Controllers** or override it for one game or device. Fully quit and reopen the game or launcher after changing it.
+
+- **Automatic** (`auto`, the default) applies the fix when Rubylight has connected one to four virtual Xbox One or Xbox Series controllers before starting the game. This includes on-screen controls presented as an Xbox pad.
+- **On** (`on`) also covers controllers connected later. Use it if the game starts before the controller is ready.
+- **Off** (`off`) leaves controller detection to the game. Try it if your saved bindings change or you use more than four Xbox controllers. [XInput supports four](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput), including physical pads.
+
+Rubylight sets [`SDL_JOYSTICK_RAWINPUT=0`](https://wiki.libsdl.org/SDL2/SDL_HINT_JOYSTICK_RAWINPUT) for the game command and programs that inherit its environment. This avoids [missing controller events in older SDL versions](https://github.com/libsdl-org/SDL/issues/13047). An existing `SDL_JOYSTICK_RAWINPUT` value or an explicit `SDL_XINPUT_ENABLED=0` takes priority. Windows settings stay unchanged. Games opened from the desktop or through an already running launcher may need to be started directly from Rubylight.
+
 `gamepad = auto` matches each client's controller. PlayStation clients get a DualSense, the only pad with adaptive triggers; it also carries motion, battery, touchpad, lightbar and rumble. A game's trigger effects reach the player only if the client forwards them to a real DualSense. A client's Switch 2 Pro Controller gets a Switch 2 Pro Controller when usbip-win2 is installed (see below); other Nintendo clients get a Switch Pro. Other clients get an Xbox Series pad, or a DualSense when they have motion sensors or a touchpad and `motion_as_ds4` or `touchpad_as_ds4` is enabled. Both preferences default to enabled, so a Steam Deck reporting motion gets a DualSense. A touchpad never makes a DualSense of a controller that also announces grip or stick touch, as Nightjar's on-screen Steam Controller controls do (older versions announced a touchpad with them): a DualSense has none of their back buttons or grips, and games that read only Xbox controllers would lose the controller. Its motion sensors still make it a DualSense. The exception also reaches a physical controller of another type with a touchpad of its own while it shares player 1 with those controls: its touchpad cannot be told from the one older versions announced, so it plays as an Xbox Series pad unless its motion sensors select a DualSense. When the stream's app starts through Steam and Steam was running as such a controller connected, it gets a Steam Controller instead (see **Steam Controller** below).
 
 Some games read the controller's name rather than its reports. The VHF DualSense reports the virtual gamepad driver's name and has no USB parent, so such a game can treat it as an unknown controller and the camera or cursor can drift with no input. For that game, choose **DualSense with waveform haptics (USB/IP)** in its app settings, which publishes Sony's USB identity (`054C:0CE6`) and needs usbip-win2, or choose **Xbox Series**. Automatic is unchanged; this is a per-game choice, not a reason to change every controller.
@@ -546,7 +569,7 @@ Some games read the controller's name rather than its reports. The VHF DualSense
 
 Earlier releases also offered Xbox 360 (`x360`) and DualShock 4 (`ds4`) through ViGEmBus. Rubylight changes those settings to `vhf_xbox_one` and `vhf_ds4` when it loads them, in the host configuration, app and device overrides, and configurations imported from Sunshine, Apollo or Vibepollo. ViGEmBus is used only for `vigem_x360` and `vigem_ds4`; otherwise an installed copy can be uninstalled.
 
-**Hold Back for Guide** (`back_button_timeout`, default `-1` / Off) emulates a Guide/Home button press when the controller's Back/Select button is held for the configured number of milliseconds (`0` to `60000`). This helps controllers or TV remotes without a dedicated Guide button, or devices whose OS reserves Home, and can be overridden per device or app.
+**Hold Back for Guide** (`back_button_timeout`, default `-1` / Off) and **Guide button trigger** (`guide_button_chord`, default `back`) emulate a Guide/Home button press when the configured single button or `+`-joined button chord (for example `back`, `lb+rb+y`, or `r4`) is held for the configured number of milliseconds (`0` to `60000`; `0` triggers immediately). Combinations reserved by your client (such as Nightjar's default `Start+Select+LB+RB` stream exit shortcut or `Start+Select` Control Center shortcut) only reach the host if you reassign or disable that shortcut on the client first. While a chord fires, its buttons stay suppressed until every button in the chord is released so staggered releases do not leak stray inputs. This helps controllers, handhelds, or TV remotes without a usable Guide button (including devices whose OS reserves the Guide/Steam button), and both settings can be overridden per device or app.
 
 ### Switch 2 Pro Controller
 
@@ -742,13 +765,13 @@ The table is `rust/core/media-policy/src/radeon_profiles.json`. The app stores t
 
 ## Managed game files
 
-Some games and mods keep a frame limit or similar setting in an `.ini` file of their own: OptiScaler's `FramerateLimit`, for example. An app can have the host set such keys for a stream and put them back when the session ends. On the app's page in **Games**, the **Managed game files** panel lists them as rows of file, section, key and value. A device can have its own rows in the **Per device** panel ([one game on one device](#one-game-on-one-device)).
+Some games and third-party graphics configs keep a frame limit or similar setting in an `.ini` file of their own: a `FramerateLimit` key in `dxgi.ini` or `game.ini`, for example. An app can have the host set such keys for a stream and put them back when the session ends. On the app's page in **Games**, the **Managed game files** panel lists them as rows of file, section, key and value. A device can have its own rows in the **Per device** panel ([one game on one device](#one-game-on-one-device)).
 
 The app stores them in `game-files`, a list of up to 32 entries:
 
 ```json
 "game-files": [
-  { "path": "OptiScaler.ini", "section": "Framerate", "key": "FramerateLimit", "value": "{stream_fps-1}" }
+  { "path": "dxgi.ini", "section": "Framerate", "key": "FramerateLimit", "value": "{stream_fps-1}" }
 ]
 ```
 
@@ -809,19 +832,6 @@ A game's own settings files, such as its resolution and quality, can be kept for
 
 The host reads and writes the files as the signed-in Windows user, as for managed game files.
 
-## Neural Rendering
-
-**Neural Rendering** is a game's **Frame generation** switch on its page in **Games**, and on a paired Nightjar device (Android's game menu, the desktop game page) whose device has **Host control**. It puts a third-party frame generation mod into the game's folder and takes it out again: turn on DLSS frame generation in the game, and the mod takes its place, also on GPUs without NVIDIA's own frame generation. Its effect on frame rate and delay is not measured. Final Fantasy XVI's first launch after turning it on spent about 10 minutes compiling its shaders; that launch also followed a driver update, so how much of the wait comes from frame generation is not measured. It is off for every game. Leave it off for online games: one may treat a mod as cheating.
-
-- **Requirements.** AMD Radeon RX 5000 and newer graphics (RDNA, the Radeon 780M among them) or NVIDIA GeForce GTX 16, RTX 20 and newer, and the Microsoft Visual C++ 2015-2022 Redistributable (x64), in Windows or beside the game's program; the switch sees it as soon as it is installed. The GPU Rubylight streams with counts first. When only another GPU of the PC qualifies, such as a laptop's NVIDIA card beside the integrated graphics that drive its display, the switch names that GPU and says frame generation runs when the game renders on it: Rubylight can't tell which GPU a game renders on. When Rubylight can't find the GPU it streams with, the PC's other GPUs still count, without that note. When Rubylight can't identify a GPU, the switch says so instead of guessing. Intel graphics are not offered. Without the Visual C++ runtime, the switch and the devices say to install it on the PC.
-- **Games.** Only games that ship DLSS frame generation: `nvngx_dlssg.dll` or Streamline's `sl.dlss_g.dll` in the install or beside the game's program. Games with a known anti-cheat in their install, games Steam lists Valve Anti-Cheat for, and games that carry another upscaler or frame generation mod are refused. The game page and a Nightjar device say so, and grey out the switch, before you turn it on.
-- **First use.** A notice explains that the mod is not made or endorsed by AMD or NVIDIA and that an online game may still treat a mod as cheating; **Cancel** is the default. The switch turns on and off only while nothing is streaming: a streamed game may hold the mod loaded.
-- **First launch.** Final Fantasy XVI's first launch after turning it on once spent about 10 minutes compiling its shaders before the title screen, on a Radeon RX 7900 XT, right after a driver update; a later first launch after turning it on again compiled for 16 seconds. How much of a long wait comes from frame generation (the mod presents the GPU to the game differently) is not measured.
-- **Download.** The host downloads one pinned release from its authors' GitHub release, about 14 MB, and checks it against the pinned and the published checksums. It never updates by itself. [Privacy](privacy.md#third-party-services) lists what GitHub receives.
-- **Where it goes.** Beside the game's own program, never a launcher's. When the host cannot tell which program is the game, the page asks for the game's `.exe`, and a device says to choose it in the console. A game that already has OptiScaler, installed by the user, gets only the frame generation add-on, and the three `[FrameGen]` values it changes in `OptiScaler.ini` are put back exactly on removal. A game that uses only Vulkan loads it as `winmm.dll` or `version.dll`, never `dxgi.dll`. It never overwrites a file.
-- **Removal.** Turning the switch off, or deleting or uninstalling the game, removes the files Rubylight put there and what frame generation writes into its own folder while a game runs (its logs and its copy of the Vulkan loader); the settings files it put there go however they were changed. A file changed since, anything someone else put in a folder Rubylight made, and a folder Rubylight made that a program still holds open are left, and the page names them. Turning the switch on again over such a folder takes it over when only frame generation's own files and its settings are in it, and otherwise names what is in the way, saying which files an earlier install left. Settings it finds there are yours: frame generation uses them as they are, and turning it off leaves them, with the folders around them, and names them. A folder on a drive that is not connected is retried every 10 minutes. A game that is running holds frame generation's files: turning it off then changes nothing in the game's folder and says to close the game.
-- **The earlier neural upscaling.** Rubylight 3.0's neural upscaling is no longer offered. A game that still has it shows it on its page with **Remove**, which takes out only the earlier upscaling and leaves frame generation as it is; turning frame generation on removes it first, once the game has passed every check frame generation's install makes: a game that is refused keeps the earlier upscaling as it was. When its removal would leave something in the game's folder (a file of it that changed since, or anything else in its folders), turning frame generation on changes nothing and names it: move it out and turn it on again. The host deletes that upscaling's own download (about 1 GB) when it starts; game folders keep their copies until you remove them.
-
 ## Background streaming
 
 Background streaming lets a device play while someone keeps using the PC, for
@@ -832,14 +842,30 @@ for every stream of that device (`background_stream`), or **Games → (app) → 
 background** for one app (`background-stream`). Either one is enough; it applies
 from the next launch.
 
-Nucleus Co-op runs every background stream: the game runs as a
-[Nucleus Co-op](nucleus-coop.md) instance whose window is captured on its own,
-away from the PC's monitors. There is no mode to choose; a `background_mode`
-line an earlier build wrote reads as Nucleus Co-op. A background launch
-Nucleus Co-op cannot run, such as a game with anti-cheat, is refused with the
-reason and never streams the PC's monitors instead.
+Choose **All settings → Games → Play together → Background game mode**
+(`background_mode`) on the PC. This host-wide choice applies at the next
+background game launch. It has no effect on regular games or the separate
+co-op library entries.
 
-A background stream:
+- **Workstation** (`workstation`, default) requires a verified isolated Windows
+  session with independent display, sound and controller routing. If the
+  provider is unavailable, the launch stops before replacing a stream or
+  opening the helper. Check **Workstations** on the PC. This build cannot
+  yet verify the complete game route. Enabling background games gives the
+  device no access to the Work desktop, clipboard or files.
+- **Co-op helper** (`coop_helper`) uses the [helper](nucleus-coop.md) for supported
+  games. On the **Workstations** page, follow **Background game mode**,
+  select **Co-op helper** and click **Save changes**. Opening the page or
+  selecting a mode without saving leaves the current choice in place.
+
+Earlier versions could save `nucleus` automatically. On upgrade, Rubylight
+reports the change and replaces `nucleus`, `auto`, `child_session` and
+`virtual_display` with Workstation. If you used the helper, select it once
+after upgrading. Empty or missing settings also select Workstation.
+
+### Background games with the co-op helper
+
+The following behavior and limits apply when you select **Co-op helper**.
 
 - **Leaves the PC's displays alone.** The PC's monitors, layout and primary
   display stay as they are, and the PC user keeps the keyboard and mouse
@@ -951,7 +977,7 @@ The app stores them in `device-overrides`, an object keyed by the device's id (i
   "0123abcd-...": {
     "config-overrides": { "stream_preset": "reference", "frame_limiter_fps_limit": 60 },
     "radeon-profile": "smoothness",
-    "game-files": [ { "path": "OptiScaler.ini", "section": "Framerate", "key": "FramerateLimit", "value": 60 } ]
+    "game-files": [ { "path": "game.ini", "section": "Framerate", "key": "FramerateLimit", "value": 60 } ]
   }
 }
 ```
@@ -1047,7 +1073,7 @@ It is not put back at Disconnect: a suspended session keeps its settings until i
 
 On a host that streams with an NVIDIA graphics card, the same panel and the same restore cover NVIDIA's global 3D settings, read and written through NVAPI: Low Latency Mode, Max frame rate, Vertical sync, Power management mode, Texture filtering quality, Anisotropic filtering and Smooth Motion (driver 571.86 or newer). Nightjar shows them on the **PC** page of its Control Center, and a game's **Graphics driver** panel in the console offers them for that game's [driver preset](#radeon-settings-per-game). A value the panel cannot put back exactly, such as one set with NVIDIA Profile Inspector, shows as read only and is left alone.
 
-**Force VSync on for virtual display streams.** This is for games that are captured below their frame rate on a virtual display, as some with DLSS frame generation are. The earlier `nvidia_virtual_display_vsync` setting is retired: a saved value is dropped when the host loads it. When a launch or resume streams to the virtual display from an NVIDIA graphics card, the host sets NVIDIA's global Vertical sync to Force on before the game starts and reads it back; a game that was already running needs a restart to take it. It is put back, through the same journal as above, when the last such stream's session ends (a suspended session keeps it until its grace period ends), when a launch fails and after a host restart. A Vertical sync value in the game's driver preset wins, a custom value is left alone, and a change you make on the PC during the stream stays. If another session's value is only put back after the game started, the console says the game needs a restart, and a restore that only succeeds when the host retries it does not force Vertical sync on again. If NVIDIA's driver cannot be read or written, the stream starts anyway and the console and the log say why.
+**Force VSync on for virtual display streams.** This is for games that are captured below their frame rate on a virtual display, as some with DLSS frame generation are. Enable `nvidia_virtual_display_vsync` in **All settings → Picture → NVIDIA NVENC** to opt in. When enabled for a launch or resume on an NVIDIA virtual display, the host sets NVIDIA's global Vertical sync to Force on before the game starts and reads it back; a game that was already running needs a restart to take it. It is put back, through the same journal as above, when the last such stream's session ends (a suspended session keeps it until its grace period ends), when a launch fails and after a host restart. A Vertical sync value in the game's driver preset wins, a custom value is left alone, and a change you make on the PC during the stream stays. If another session's value is only put back after the game started, the console says the game needs a restart, and a restore that only succeeds when the host retries it does not force Vertical sync on again. If NVIDIA's driver cannot be read or written, the stream starts anyway and the console and the log say why.
 
 ## Clipboard, files and USB
 
@@ -1139,7 +1165,7 @@ For multiseat use, launch each process in its intended Windows session through y
 
 If you choose **Install automatically**, the installed Windows service waits for one minute without active streams, pending connections, remote-monitor sessions or running host apps. The updater validates the selected installer against the release's size and SHA-256. A download that a stream pauses, or that breaks off, goes on from where it stopped the next time (an HTTP range request, for the same installer only; a server that does not resume it gets a fresh download), and it counts as broken off only after 60 seconds without data, so a slow link finishes in time. An automatic installation that fails, also one setup rolled back, shows a warning in the console with the reason until you dismiss it; that release is not tried again automatically, and **Install when idle** or **Install now** on **Settings → Updates** installs it. Portable installations use the release download page instead.
 
-**Check how often** (`update_check_interval`, default `86400` seconds, at least `3600`) sets how often the host checks; it shows unless Updates is **Off**. With Updates **Off** there are no scheduled checks and no automatic installation; manual checks remain available.
+**Check how often** (`update_check_interval`, default `3600` seconds, which is also the minimum) sets how often the host checks; it shows unless Updates is **Off**. With Updates **Off** there are no scheduled checks and no automatic installation; manual checks remain available.
 
 To check at a time of day instead, choose **Daily at a set time** under **Check how often** (**All settings → This PC → Updates**) and enter a time on the 24-hour clock such as `03:00`; it is stored in `update_check_time`. The host then checks once a day, at the first moment it is free at or after that time on the PC's own clock, and with Updates on **Install automatically** a new release installs after that check under the same idle rule. If the PC is off, asleep or streaming at that time, the check runs as soon as it can afterwards, not a day later. The time follows the PC's time zone and daylight saving time. While a time is set the interval's length is not used, and Updates **Off** still turns scheduled checks off. A value that is not a time (`3am`, `25:00`) is reported in the host log and ignored, and the interval decides. An empty value, the default, keeps the interval.
 
@@ -1170,8 +1196,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | --- | --- | --- | --- |
 | **Name and language: PC name** | `sunshine_name` | empty | Name shown to client devices. Leave empty to use the Windows computer name; discovery updates after a restart. |
 | Name and language: Couch-menu and fallback console language | `locale` | `en` (English) | Language for the Couch Menu and the fallback HTML console and connected tools. The main web console is English only. |
-| **Updates: Automatic updates** | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
-| Updates: Update check frequency | `update_check_interval` | `86400` s | How often to check for new releases, or check daily at a set time. |
+| Updates: Automatic updates | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
+| Updates: Update check frequency | `update_check_interval` | `3600` s | How often to check for new releases, or check daily at a set time. |
 | Updates: Daily check time | `update_check_time` | empty | Local time (24-hour clock) for the daily update check when Update check frequency is set to daily. |
 | Updates: Include pre-releases | `notify_pre_releases` | `false` | Check for beta and pre-release builds. They receive fixes earlier but may contain bugs. |
 | Sleep and wake: Sleep after idle | `sleep_after_idle_minutes` | `0` min | Minutes of inactivity before putting this PC to sleep (0 disables). |
@@ -1184,12 +1210,13 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Hardware metrics: Hardware metrics | `hardware_metrics` | `true` | Allow streaming clients to display this PC's CPU and GPU load, temperatures, and power in their overlay. |
 | Hardware metrics: Metrics update interval | `hardware_metrics_interval` | `1000` ms | Minimum interval between hardware metric updates, from 500 to 10000 ms. |
 | Hardware metrics: Metrics filter | `hardware_metrics_selection` | none | Limit which hardware sensors are sent. Leave empty to send all supported metrics. |
+| Webhooks: Webhooks | `webhooks` | `[]` | URLs notified when devices pair, apps start or stop, and streams begin or end. |
 
 ### Picture
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| **Preset: Stream preset** | `stream_preset` | `balanced` (Balanced) | Choose between lowest latency, balanced defaults, or maximum keyframe quality. Any individual setting changed below overrides the preset. |
+| **Preset: Stream preset** | `stream_preset` | `balanced` (Balanced) | Choose between lowest latency, balanced defaults, reference keyframes, or workstation pacing. Any setting changed below overrides the preset. |
 | Streamed display: Physical display | `output_name` | empty | Physical monitor to stream when not using a virtual display (empty uses primary). Supports `window:<hwnd>/<pid>@<display>` for automated testing. |
 | **Streamed display: Virtual display** | `virtual_display_mode` | empty (Automatic (per device on Win 11 23H2+)) | Create a virtual screen matching your client's resolution and refresh rate instead of streaming a physical monitor. |
 | **Streamed display: Monitor layout while streaming** | `virtual_display_layout` | `exclusive` (Exclusive (monitors off)) | Exclusive turns physical monitors off during the stream so games open on the virtual display. Extend keeps your monitors on. |
@@ -1199,7 +1226,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Streamed display: D3D12 copy-queue virtual display | `virtual_display_d3d12` | `false` | Use the Windows 11 24H2+ IddCx 1.11 D3D12 Copy Engine swap chain for virtual displays instead of D3D11. Off by default (D3D11). |
 | Streamed display: Display rotation | `dd_rotation_option` | `disabled` (Keep current) | Match device rotates the streamed display to match portrait or landscape clients automatically. Restores physical monitors after streaming. |
 | Streamed display: Fixed rotation angle | `dd_manual_rotation` | `0` (0°) | Clockwise rotation angle applied to the streamed display when Display rotation is set to Choose below. |
-| **Resolution and refresh rate: Display resolution** | `dd_resolution_option` | `auto` (Match device) | Match device switches the streamed display to the client's requested resolution and restores it afterward. |
+| Resolution and refresh rate: Display resolution | `dd_resolution_option` | `auto` (Match device) | Match device switches the streamed display to the client's requested resolution and restores it afterward. |
 | Resolution and refresh rate: Fixed resolution | `dd_manual_resolution` | empty | WIDTHxHEIGHT, for example 2560x1440. The width can be 320 to 7680 and the height 200 to 4320. |
 | Resolution and refresh rate: Display refresh rate | `dd_refresh_rate_option` | `auto` (Match stream) | Match stream sets the streamed display to the client's requested FPS and restores it afterward. |
 | Resolution and refresh rate: Fixed refresh rate | `dd_manual_refresh_rate` | empty | Required when Display refresh rate is set to Fixed refresh rate (empty fails streams). Enter Hz, such as 60 or 59.94. |
@@ -1228,11 +1255,12 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Frame limiter: Frame limiter | `frame_limiter_enable` | `auto` (Automatic (virtual displays)) | Automatic caps virtual displays with RTSS while leaving physical monitors uncapped. Always caps both; Off never touches RTSS even on high-refresh virtual displays. |
 | Frame limiter: Custom FPS cap | `frame_limiter_fps_limit` | `0` fps | Fixed FPS limit applied while streaming. Set to 0 to match the stream's frame rate automatically (supports decimals like 59.94). |
 | Frame limiter: Virtual display refresh rate | `virtual_display_refresh` | `legacy` (2× stream rate) | Virtual display refresh mode: `legacy` (2× stream rate, default), `enabled` (4×), `480hz` (fixed 480 Hz), `vrr` (fixed 1000 Hz), or `disabled` (match stream rate and turn off automatic FPS capping). Arbitrary Hz values such as `120hz` are unsupported; use `disabled` to match the stream rate or `legacy` for 2×. |
-| Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF or NVIDIA NVENC). |
+| Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF, NVIDIA NVENC or Intel Quick Sync). |
 | Encoder: Graphics card | `adapter_name` | empty | GPU used for capture and video encoding. Automatic uses the GPU driving the streamed display. |
 | Encoder: Static area sharpening | `encoder_focus` | `off` (Off) | Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](#encoder-focus). |
 | Stream DVR and clips: Instant replay & clips | `dvr_enabled` | `false` | Buffer recent gameplay in RAM so you can save clips or record without re-encoding. |
 | Stream DVR and clips: Replay buffer length | `dvr_ring_seconds` | `60` (60 seconds) | Seconds of recent gameplay kept in RAM for Instant replay (subject to Replay buffer memory limit). Use 30 seconds on PCs with 16 GB RAM or less. |
+| Stream DVR and clips: Replay buffer memory limit | `dvr_max_ram_mb` | `512` MiB | Maximum RAM reserved for the instant replay buffer (128 to 2048 MiB). Raise for longer replays at high 4K bitrates. |
 | Stream DVR and clips: Clips storage limit | `dvr_quota_gb` | `20` GB | Maximum disk space for saved clips. When full, the oldest replay clips are deleted while manual recordings are kept. |
 | Stream DVR and clips: Clips folder | `dvr_directory` | empty | Folder where saved clips and recordings are stored. Leave empty for the default clips folder next to Rubylight's config. |
 | Encoder: Graphics card device ID | `adapter_pnp_id` | empty | Windows device instance ID for picking between identical GPUs; takes precedence over Graphics card name. |
@@ -1255,12 +1283,45 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Codecs: AV1 codec | `av1_mode` | `0` (Enabled) | Allow clients to stream with AV1 and HDR over AV1 when your GPU supports them. |
 | Frame pacing: Frame pacing | `frame_pacing` | `arrival` (On arrival (lowest latency)) | On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay. |
 | Frame pacing: Display phase lock | `phase_lock` | `true` | Sync host capture timing to the client's display refresh so frames arrive right before scanout. Turn off if a client's refresh is unstable. |
-| Frame pacing: Static screen refresh rate | `minimum_fps_target` | `20` fps | How often to re-send an unchanged screen (does not limit game FPS). Lower values save bandwidth on static desktops. |
+| Frame pacing: Static screen refresh rate | `minimum_fps_target` | Match stream rate (20 fps on VRR) | How often to re-send an unchanged screen (does not limit game FPS). Matches the client's stream rate (20 fps floor on VRR); lower values save idle bandwidth. |
 | Frame pacing: Lock to launch frame rate | `limit_framerate` | `false` | Encode at the FPS requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work. |
+| AMD AMF: Encoding profile | `amd_usage` | `ultralowlatency` (Ultra low latency) | Ultra low latency keeps the encoder queue short. Other profiles can improve quality at the cost of extra delay. |
 | AMD AMF: Quality preset | `amd_quality` | `speed` (Speed) | Balances encode speed against image quality. Speed gives lowest latency; Quality slows 4K encoding significantly, especially on AV1. |
+| AMD AMF: Rate control | `amd_rc` | `vbr_latency` (Latency-constrained VBR) | Unsupported modes can prevent a stream from starting. Leave this on Latency-constrained VBR for low delay. |
+| AMD AMF: Peak bitrate multiplier | `amd_peak_bitrate_ratio` | `0` (Driver default) | An unsupported peak can prevent streaming. Allow a higher bitrate for busy scenes only if your network has room for bursts. |
+| AMD AMF: Rate-control buffer (VBV) | `amd_vbv_buffer_frames` | `0` (Driver default) | An unsupported buffer size can prevent streaming. A smaller buffer reduces bitrate spikes at the cost of picture quality. |
+| AMD AMF: Max frame size | `amd_max_frame_size` | `auto` (Automatic (follow network)) | Limit the size of individual frames, including recovery keyframes. Tighter limits reduce bursts and can soften busy scenes. |
+| AMD AMF: Quality VBR target | `amd_qvbr_quality_level` | `0` | Target quality level for Quality VBR from 1 (lowest) to 51 (highest). Set to 0 for driver default. |
+| AMD AMF: Pre-analysis | `amd_preanalysis` | `false` | Unsupported drivers can refuse the stream. Pre-analysis can improve bitrate allocation but adds delay on 8-bit SDR streams. |
+| AMD AMF: Adaptive quantization (VBAQ) | `amd_vbaq` | empty (Default (HEVC/AV1 on, H.264 off)) | Gives smooth areas more bits to reduce blocking. Default enables it for HEVC/AV1 and disables it for H.264. |
+| AMD AMF: Strict buffer limits (HRD) | `amd_enforce_hrd` | `false` | Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs. |
+| AMD AMF: H.264 entropy coding | `amd_coder` | `auto` (Driver default) | CABAC compresses H.264 more efficiently. Try CAVLC if an older device struggles to decode H.264. |
+| AMD AMF: Long-term reference frames | `amd_ltr_frames` | `4` frames | Keep older frames to recover from packet loss with less data. Set this to 0 if a device freezes during recovery. |
+| AMD AMF: High-motion quality boost | `amd_high_motion_quality_boost` | `auto` (Driver default) | Asks the AMD driver to improve detail during fast motion where supported. |
+| AMD AMF: SmartAccess Video | `amd_smart_access_video` | `auto` (Driver default) | Forcing this on can prevent streaming on unsupported systems. Compatible AMD GPUs can share the encoding work. |
+| AMD AMF: Split-frame encoding | `amd_split_frame` | `auto` (Automatic) | Split HEVC and AV1 frames across dual encoder engines on supported AMD GPUs. |
+| AMD AMF: AV1 latency mode | `amd_av1_latency_mode` | `auto` (Driver default) | Lower latency can increase power use. Leave this on Driver default unless AV1 encoding falls behind. |
+| AMD AMF: AV1 screen content tools | `amd_av1_screen_content` | `auto` (Driver default) | An unsupported choice can prevent AV1 streaming. Turn on screen content tools to improve text and desktop detail. |
+| AMD AMF: AV1 tiles | `amd_av1_tiles` | `0` (Automatic) | An unsupported tile count can prevent AV1 streaming. Automatic follows the client request up to four tiles per frame. |
 | AMD AMF: Realtime GPU priority | `amd_realtime_gpu_priority` | `false` | Request realtime WDDM process priority and global-realtime D3D12/Vulkan queues on AMD GPUs. Off by default (high priority). |
 | NVIDIA NVENC: Quality preset | `nvenc_preset` | `1` (P1 (fastest)) | Higher presets (P1-P7) improve compression at the same bitrate but add encode latency. P1 is fastest. |
+| NVIDIA NVENC: Rate control | `nvenc_rate_control` | `cbr` (Constant bitrate) | Constant bitrate (CBR) keeps network traffic steady. Variable bitrate (VBR) lets complex scenes burst higher, which can drop packets on weak links. |
+| NVIDIA NVENC: VBR target quality | `nvenc_target_quality` | `0` | Target quality for Variable bitrate (lower is sharper and uses more bandwidth). Set to 0 for automatic. |
+| NVIDIA NVENC: Peak bitrate multiplier | `nvenc_peak_bitrate_ratio` | `1.5` (1.5× stream bitrate) | Maximum bitrate burst allowed in Variable bitrate mode. Higher values improve busy scenes but create larger network bursts. |
+| NVIDIA NVENC: Multi-pass encoding | `nvenc_twopass` | `quarter_res` (Quarter resolution) | A second pass helps control bitrate spikes but uses more GPU time. Try Off if the encoder falls behind. |
 | NVIDIA NVENC: High refresh mode | `nvenc_high_refresh` | `false` | Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail. |
+| NVIDIA NVENC: Spatial adaptive quantization | `nvenc_spatial_aq` | `true` | Give smooth areas more bits to reduce visible blocking. Turn this off if you need more detail in textured areas. |
+| NVIDIA NVENC: Temporal adaptive quantization | `nvenc_temporal_aq` | `false` | Allocates extra bits to parts of the picture that stay static across frames. Unsupported GPUs ignore it with a warning. |
+| NVIDIA NVENC: Split-frame encoding | `nvenc_split_encode` | `auto` (Automatic) | Splits HEVC and AV1 frames across multiple NVENC engines for higher speed. Turn off or use Driver decides if seams appear at low bitrates. |
+| NVIDIA NVENC: Maximum GPU clocks while streaming | `nvenc_latency_over_power` | `true` | Keep GPU clocks high for Rubylight when the GPU is lightly loaded. This can increase power use. |
+| NVIDIA NVENC: Force VSync on virtual display | `nvidia_virtual_display_vsync` | `false` | Temporarily enables NVIDIA global VSync during virtual display streams to fix skipped frames (such as with DLSS frame generation). Restart running games. |
+| NVIDIA NVENC: Frame size headroom (%) | `nvenc_vbv_increase` | `0` % | Allows single frames to exceed the average bitrate budget by this percentage. Improves busy scenes but can cause packet loss on weaker networks. |
+| NVIDIA NVENC: Weighted prediction | `nvenc_weighted_prediction` | `false` | Improve fades and lighting transitions on supported GPUs. Requires Direct3D 11 and can prevent split-frame encoding. |
+| NVIDIA NVENC: Use CAVLC for H.264 | `nvenc_h264_cavlc` | `false` | Use simpler CAVLC entropy coding instead of CABAC for H.264 (requires ~10% more bitrate for equal quality). |
+| NVIDIA NVENC: Insert filler data | `nvenc_insert_filler_data` | `false` | Pad simple frames to keep a constant bitrate. Leave this off to save bandwidth when the picture barely changes. |
+| NVIDIA NVENC: H.264 minimum QP | `nvenc_min_qp_h264` | `0` (off) | Minimum quantization parameter for H.264 (0-51; 0 disables). |
+| NVIDIA NVENC: HEVC minimum QP | `nvenc_min_qp_hevc` | `0` (off) | Minimum quantization parameter for HEVC (0-51; 0 disables). |
+| NVIDIA NVENC: AV1 minimum QP | `nvenc_min_qp_av1` | `0` (off) | Minimum quantization parameter for AV1 (0-255; 0 disables). |
 | NVIDIA NVENC: Realtime GPU priority (HAGS) | `nvenc_realtime_hags` | `true` | Run NVENC at realtime GPU priority when Hardware-Accelerated GPU Scheduling is enabled so heavy games and frame generation do not starve encoding. |
 | RTSS: RTSS install folder | `rtss_install_path` | empty | Folder where RivaTuner Statistics Server (RTSS) is installed. Leave empty to auto-detect in Program Files. |
 | RTSS: RTSS sync mode | `rtss_frame_limit_type` | `auto` (Automatic) | RTSS frame-limiting timing mode (`auto` picks NVIDIA Reflex on NVIDIA virtual displays, Front edge sync on other virtual displays, and Asynchronous on physical displays; explicit choices override it). |
@@ -1278,10 +1339,10 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Audio devices: Follow default audio device | `auto_capture_sink` | `true` | Automatically switch capture if the Windows default playback device changes mid-stream. |
 | Sound: Night mode | `audio_night_mode` | `false` | Reduces loud spikes and boosts quiet dialogue for comfortable low-volume listening. |
 | Sound: Headphone surround | `audio_headphone_surround` | `false` | Converts PC surround sound into directional stereo audio for headphones. Turn off when using speakers. |
-| **Microphone: Client microphone** | `stream_mic` | `true` | Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there. |
+| Microphone: Client microphone | `stream_mic` | `true` | Allow streaming devices to send their microphone to this PC. Devices only transmit audio when mic forwarding is turned on there. |
 | Input devices: Keyboard input | `keyboard` | `true` | Allow connected devices to send keyboard input to this PC. |
 | Input devices: Mouse input | `mouse` | `true` | Allow connected devices to control the mouse on this PC. Also required for pen and touch input. |
-| **Input devices: Controller input** | `controller` | `true` | Allow connected devices to use virtual game controllers on this PC. |
+| Input devices: Controller input | `controller` | `true` | Allow connected devices to use virtual game controllers on this PC. |
 | Input devices: Remote Input app entry | `enable_input_only_mode` | `false` | Add a Remote Input entry to the app list so devices can send keyboard, mouse, and controller input without video. |
 | Keyboard: Keyboard layout | `keyboard_layout` | `client` | Layout used to translate incoming keys to scan codes. Use client to match the device, us for US English, or an 8-digit Windows layout ID. |
 | Keyboard: Send hardware scan codes | `always_send_scancodes` | `true` | Send physical key scan codes instead of virtual keys, which many games require. Turn off only if a device types wrong characters. |
@@ -1301,13 +1362,15 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Mouse, pen and touch: Touch gestures | `touch_gestures` | `true` | In Mouse or Trackpad touch mode, use two fingers to scroll and two-finger tap to right-click. |
 | Mouse, pen and touch: Client-rendered cursor | `client_cursor` | `true` | Let the client draw the mouse cursor locally for zero cursor lag. Requires Desktop Duplication capture; otherwise the cursor stays in the video. |
 | Controllers: Virtual controller type | `gamepad` | `auto` (Automatic) | Virtual controller model shown to games. Automatic matches each device's controller; USB/IP and ViGEmBus types require their respective drivers. |
+| Controllers: Xbox compatibility in SDL games | `sdl_gamepad_compatibility` | `auto` (Automatic) | Disable SDL Raw Input for games Rubylight starts with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game's defaults. |
 | Controllers: Emulator motion server (DSU) | `enable_dsu_server` | `false` | Expose controller gyro, buttons, and touch to emulators via DSU/Cemuhook on this PC only. Turn off unless you use emulators. |
 | Controllers: Controller vibration | `forward_rumble` | `true` | Send game rumble and vibration effects back to the client controller. |
 | Controllers: Host audio-to-haptics | `audio_haptics` | `false` | Convert game bass and impacts into DualSense haptics when a game sends no rumble of its own; this host setting is separate from the client's audio-to-haptics. Applies immediately. |
 | Controllers: Audio haptics strength | `audio_haptics_strength` | `100` % | Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits. |
 | Controllers: Use DualSense for motion | `motion_as_ds4` | `true` | When Virtual controller type is Automatic, emulate a DualSense if the controller has a gyro so games receive motion input. Turn off for Xbox-only games. |
 | Controllers: Back button clicks touchpad | `ds4_back_as_touchpad_click` | `true` | When using DualShock 4 (ViGEmBus), pressing Back also clicks the touchpad for controllers that lack a touchpad button. |
-| Controllers: Hold Back for Guide | `back_button_timeout` | Off (`-1`) | Hold the Back/Select button for this many milliseconds (0-60000) to emulate the Guide/Home button; -1 disables. |
+| Controllers: Hold Back for Guide | `back_button_timeout` | Off (`-1`) | Hold the configured Guide button or chord (`guide_button_chord`, Back/Select by default) for this many milliseconds (0-60000) to emulate Guide/Home; -1 disables. |
+| Controllers: Guide button trigger | `guide_button_chord` | `back` | Controller button or `+`-joined chord (default `back`, e.g. `lb+rb+y` or `r4`) held for `back_button_timeout` ms to emulate Guide/Home. |
 | Controllers: Use DualSense for touchpads | `touchpad_as_ds4` | `true` | With Automatic controller type, emulate a DualSense when a touchpad is present so games can read it. Turn off for Xbox-only games. |
 | Controllers: Motion server port | `dsu_server_port` | `26760` | UDP port for the DSU motion server (1024-65535). Requires a restart. |
 | Controllers: Allow LAN access to motion server | `dsu_server_lan` | `false` | Warning: unauthenticated. Allows emulators on other PCs on your local network to read controller input over DSU. |
@@ -1335,7 +1398,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
 | App behavior: Confirm before replacing running app | `remote_monitor_confirm_app_replacement` | `true` | Require a second confirmation before another device can close the active game to launch a different app. |
-| **App behavior: Close app on disconnect** | `terminate_on_pause` | `false` | Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later. |
+| App behavior: Close app on disconnect | `terminate_on_pause` | `false` | Closes the running game when the last device disconnects (unsaved progress may be lost). Keep off to resume later. |
 | App behavior: Allow instant quit from other devices | `remote_monitor_terminate_on_first_request` | `false` | Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds. |
 | App behavior: App shutdown timeout | `exit_timeout` | `10` s | Seconds an app gets to exit cleanly when you quit it before Rubylight forces it closed. Set to 0 to force-close immediately. |
 | App behavior: Game exit grace delay | `game_exit_grace_secs` | `5` s | Seconds to wait after a tracked game exits on its own before ending the stream. Set to 0 to end immediately. |
@@ -1360,7 +1423,8 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
-| Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and background streaming. |
+| Play together: Background game mode | `background_mode` | `workstation` (Workstation) | Workstation blocks the game if Windows isolation checks fail. Choose Co-op helper to use the helper for supported background games. |
+| Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |
 | Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers. |
 | Play together: Guest join behavior | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |
 | Play together: Default guest permissions | `guest_permission` | `controller` (Controller only) | Default input access for guests unless changed per guest. Controller is safest for co-op; full input allows operating Windows. |
@@ -1398,7 +1462,7 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| Pairing: Allow new pairings | `enable_pairing` | `true` | Allow new devices to pair with this PC. Already paired devices continue working when turned off. |
+| **Pairing: Allow new pairings** | `enable_pairing` | `true` | Allow new devices to pair with this PC. Already paired devices continue working when turned off. |
 | Pairing: Full-screen pairing PIN prompt | `pairing_pin_popup` | `false` | Show a full-screen PIN prompt on this PC when a local network device asks to pair, navigable by keyboard, touch, or gamepad. |
 | Discovery and internet: Automatic port forwarding | `upnp` | `false` | Forward streaming ports automatically through UPnP, PCP, or NAT-PMP for remote play. [Play over the internet](#play-over-the-internet) |
 | Discovery and internet: Play over the internet | `internet_play` | `false` | Let paired Nightjar devices connect over the internet without port forwarding using STUN and a public DHT. Requires a restart. [Play over the internet](#play-over-the-internet) |
@@ -1433,6 +1497,12 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Console: Remembered sign-in duration | `remember_me_refresh_token_ttl_seconds` | `604800` s | How long Keep me signed in stays active in a browser (up to 366 days). Lower on shared PCs. |
 | Logging: Log level | `min_log_level` | `info` (Information) | Detail level written to the Rubylight log. Applies immediately; use Debug when reporting issues. |
 | Logging: Log file path | `log_path` | `logs/butterpollo.log` | File path for the Rubylight log. Relative paths are stored inside the configuration folder. |
+| MCP computer use: Allow MCP Computer Use | `mcp_computer_use_enabled` | `false` | Let local MCP clients request screen, keyboard, and mouse control on this PC. Leave off unless you actively use an MCP assistant. |
+| MCP computer use: Require approval per MCP session | `mcp_require_session_approval` | `true` | Require explicit human approval before an MCP client can send input. Leave on unless running trusted unattended local automation. |
+| MCP computer use: MCP panic takeover hotkey | `mcp_panic_hotkey` | `Ctrl+Alt+Esc` | Global shortcut that immediately kills MCP control and releases all held keys and buttons. Leave blank to restore Ctrl+Alt+Esc. |
+| MCP computer use: MCP human takeover cooldown | `mcp_human_takeover_cooldown_ms` | `5000` ms | Milliseconds to pause MCP control after local mouse or keyboard input preempts it (500 to 60000 ms). |
+| MCP computer use: MCP max actions per second | `mcp_max_actions_per_sec` | `10` | Maximum input actions per second an MCP client may execute (1 to 60). Lower values make agent actions easier to monitor and stop. |
+| MCP computer use: Prefer isolated Spectator virtual display for MCP | `mcp_spectator_virtual_display` | `true` | Prefer an isolated Spectator virtual display for MCP sessions so agents do not disturb your primary desktop monitor. |
 <!-- END GENERATED SETTINGS -->
 
 ## Further reference

@@ -45,10 +45,26 @@ class LinkSpeedHarness(unittest.TestCase):
         script = run.call_args.args[0][-1]
         self.assertIn('-ErrorAction Stop', script)
         self.assertIn('exit 1', script)
+        quoted = ls.Host(r"C:\O'Brien\pkg")
+        with mock.patch.object(ls.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')) as run:
+            quoted.firewall(True)
+        expected_exe = str(quoted.package / 'butterpollo.exe').replace("'", "''")
+        self.assertIn(f"-Program '{expected_exe}'", run.call_args.args[0][-1])
+
+    def test_release_lock_only_removes_lock_owned_by_linkspeed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock = pathlib.Path(directory) / 'GPU-LOCK'
+            lock.write_text('other-job /tmp/link-speed/work', encoding='utf-8')
+            with mock.patch.object(ls, 'LOCK', lock):
+                ls.release_lock()
+                self.assertTrue(lock.exists())
+                lock.write_text(f'{ls.LOCK_NAME} 2026-12-20T11:00:00', encoding='utf-8')
+                ls.release_lock()
+                self.assertFalse(lock.exists())
 
     def test_elevation_check(self):
         for admin in (0, 1):
-            with mock.patch('ctypes.windll', mock.Mock(**{'shell32.IsUserAnAdmin.return_value': admin})):
+            with mock.patch('ctypes.windll', mock.Mock(**{'shell32.IsUserAnAdmin.return_value': admin}), create=True):
                 if admin:
                     ls.require_elevated()
                 else:

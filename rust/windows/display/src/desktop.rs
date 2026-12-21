@@ -108,6 +108,53 @@ pub(crate) fn keep_on_input_desktop() {
     }
 }
 
+/// Atomically verify that the active input desktop is the regular interactive
+/// `"Default"` desktop and attach the current thread to that exact desktop handle.
+/// Returns `Some(name)` only when confirmed attached to `"Default"`, preventing
+/// TOCTOU attachment onto a secure desktop (`Winlogon` / UAC / Lock screen) or
+/// silently painting on an unattached desktop if `SetThreadDesktop` fails.
+pub(crate) fn attach_default_desktop() -> Option<String> {
+    // SAFETY: `desktop` is opened once, inspected via `GetUserObjectInformationW`,
+    // and either stored in `INPUT_DESKTOP` (which closes it on thread exit) or
+    // closed immediately on every error/rejection path.
+    INPUT_DESKTOP.with_borrow_mut(|attachment| unsafe {
+        let desktop = OpenInputDesktop(
+            DF_ALLOWOTHERACCOUNTHOOK,
+            false,
+            DESKTOP_ACCESS_FLAGS(GENERIC_ALL.0),
+        )
+        .ok()?;
+        let name = desktop_name(desktop);
+        if !crate::privacy_curtain::is_default_desktop(name.as_deref()) {
+            let _ = CloseDesktop(desktop);
+            return None;
+        }
+        let name = name?;
+        if thread_desktop_name().is_some_and(|cur| cur.eq_ignore_ascii_case(&name)) {
+            let _ = CloseDesktop(desktop);
+            return Some(name);
+        }
+        let Ok(original) = GetThreadDesktop(GetCurrentThreadId()) else {
+            let _ = CloseDesktop(desktop);
+            return None;
+        };
+        if SetThreadDesktop(desktop).is_err() {
+            let _ = CloseDesktop(desktop);
+            return None;
+        }
+        if let Some(attached) = attachment {
+            let previous = std::mem::replace(&mut attached.current, desktop);
+            let _ = CloseDesktop(previous);
+        } else {
+            *attachment = Some(InputDesktop {
+                original,
+                current: desktop,
+            });
+        }
+        Some(name)
+    })
+}
+
 pub(crate) fn on_input_desktop<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     on_input_desktop_with(
         must_follow(
@@ -182,8 +229,16 @@ pub(crate) fn open_interface(guid: GUID) -> Result<HANDLE> {
             let detail = data.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
             (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
             SetupDiGetDeviceInterfaceDetailW(set, &interface, Some(detail), size, None, None)?;
+            let path_ptr = data
+                .as_ptr()
+                .cast::<u8>()
+                .add(std::mem::offset_of!(
+                    SP_DEVICE_INTERFACE_DETAIL_DATA_W,
+                    DevicePath
+                ))
+                .cast::<u16>();
             Ok(CreateFileW(
-                PCWSTR((*detail).DevicePath.as_ptr()),
+                PCWSTR(path_ptr),
                 GENERIC_READ.0 | GENERIC_WRITE.0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 None,

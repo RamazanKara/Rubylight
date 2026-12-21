@@ -183,8 +183,13 @@ const CONNECT_TIMEOUT_MS = 60_000;
 const QUIT_TIMEOUT_MS = 60_000;
 /** The requests of a stream: an error about one of them ends it. */
 const STREAM_REQUESTS = ['start-session', 'answer'];
-const timeout = (ms: number, what: string) =>
-  new Promise<never>((_, reject) => setTimeout(() => reject(new SignallingError(`${what} did not happen within ${ms / 1000} s.`)), ms));
+function withTimeout<T>(promises: readonly Promise<T>[], ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new SignallingError(`${what} did not happen within ${ms / 1000} s.`)), ms);
+  });
+  return Promise.race([...promises, expired]).finally(() => clearTimeout(timer));
+}
 
 /** Why the socket closed, with the host's reason when it gave one. */
 export function closedMessage(reason: string): string {
@@ -230,6 +235,9 @@ export class ConsoleStream {
 
   /** Non-`control` DataChannel offered by the host (e.g. `gamepad` in PlayStream). */
   protected onDataChannel(_channel: RTCDataChannel) {}
+
+  /** Releases subclass-owned input state (e.g. virtual gamepads) before teardown. */
+  protected releaseExtra() {}
 
   /** The stream's peer connection exists; listens for the host's `control` (and subclass) channels. */
   protected opened(pc: RTCPeerConnection) {
@@ -383,7 +391,7 @@ export class ConsoleStream {
     // including across an ICE restart on this same peer connection.
     pc.onicecandidate = (event) => {
       const candidate = event.candidate;
-      if (!candidate || this.sig.closed) return;
+      if (!candidate || this.pc !== pc || this.sig.closed) return;
       try {
         this.sig.send('candidate', { sessionId, candidate: candidate.candidate, mid: candidate.sdpMid ?? '0' });
       } catch {
@@ -394,10 +402,18 @@ export class ConsoleStream {
       noPlayoutDelay(event.receiver);
       media.addTrack(event.track);
     };
+    const ensureLive = () => {
+      if (this.pc !== pc || this.sig.closed) {
+        throw new SignallingError(this.sig.closed ? closedMessage(this.sig.closeReason) : 'The stream was stopped.');
+      }
+    };
     status('Connecting…');
     await pc.setRemoteDescription({ type: 'offer', sdp: browserOffer(String(offer.sdp)) });
+    ensureLive();
     const answer = await pc.createAnswer();
+    ensureLive();
     await pc.setLocalDescription({ type: 'answer', sdp: stereoAnswer(answer.sdp ?? '') });
+    ensureLive();
     const offered = offeredAddress(String(offer.sdp));
     const connected = new Promise<void>((resolve) => {
       watchConnection(pc, resolve, (why) => {
@@ -412,18 +428,23 @@ export class ConsoleStream {
     });
     this.sessionId = sessionId;
     this.sig.send('answer', { sessionId, sdp: pc.localDescription?.sdp });
-    await Promise.race([connected, failed, timeout(CONNECT_TIMEOUT_MS, 'The peer connection')]);
+    await withTimeout([connected, failed], CONNECT_TIMEOUT_MS, 'The peer connection');
+    ensureLive();
     const input = pc.createDataChannel(INPUT_LABEL, INPUT_OPTIONS);
-    await Promise.race([
-      new Promise<void>((resolve, reject) => {
-        input.onopen = () => resolve();
-        input.onclose = () => reject(new SignallingError('The host closed the input channel.'));
-      }),
-      failed,
-      timeout(10_000, 'Opening the input channel'),
-    ]);
-    input.onclose = () => this.end('The host closed the input channel.', true);
     this.input = input;
+    await withTimeout(
+      [
+        new Promise<void>((resolve, reject) => {
+          input.onopen = () => resolve();
+          input.onclose = () => reject(new SignallingError('The host closed the input channel.'));
+        }),
+        failed,
+      ],
+      10_000,
+      'Opening the input channel',
+    );
+    ensureLive();
+    input.onclose = () => this.end('The host closed the input channel.', true);
     status('');
   }
 
@@ -483,6 +504,7 @@ export class ConsoleStream {
     if (!this.pc && !starting) return false;
     this.abort = null;
     this.releaseAll();
+    this.releaseExtra();
     this.teardown();
     starting?.(new SignallingError('The stream was stopped.'));
     return true;
@@ -532,14 +554,27 @@ export class ConsoleStream {
   private teardown() {
     this.run = null;
     this.sessionId = null;
+    this.held.releaseAll();
     this.moves.clear();
     this.renegotiating = Promise.resolve();
     this.stopListening?.();
     this.stopListening = null;
-    if (this.input) this.input.onclose = null;
+    if (this.input) {
+      this.input.onopen = null;
+      this.input.onclose = null;
+    }
     this.input?.close();
     this.input = null;
+    if (this.control) {
+      this.control.onopen = null;
+      this.control.onmessage = null;
+    }
     this.control = null;
+    if (this.pc) {
+      this.pc.onicecandidate = null;
+      this.pc.ontrack = null;
+      this.pc.ondatachannel = null;
+    }
     this.pc?.close();
     this.pc = null;
   }

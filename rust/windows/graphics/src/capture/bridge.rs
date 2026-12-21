@@ -66,6 +66,7 @@ pub struct Session {
     /// their leases gave back since the last poll.
     returns: Option<Arc<Mutex<crate::compute::Returns>>>,
     freed: Arc<Mutex<Vec<usize>>>,
+    handback_failed: Arc<std::sync::atomic::AtomicBool>,
     future_stamps: super::wgc::FutureStampFilter,
     cursor: bool,
 }
@@ -268,6 +269,7 @@ impl Session {
             frame,
             returns: returns.map(|returns| Arc::new(Mutex::new(returns))),
             freed: Arc::default(),
+            handback_failed: Arc::default(),
             future_stamps: super::wgc::FutureStampFilter::default(),
             cursor,
         })
@@ -296,6 +298,18 @@ impl Session {
             .transpose()
     }
     pub(super) fn next_gpu(&mut self, origin: u64) -> Result<Option<std::sync::Arc<GpuImage>>> {
+        ensure!(
+            !self
+                .handback_failed
+                .load(std::sync::atomic::Ordering::Acquire),
+            "shared WGC texture hand-back failed; reopening capture"
+        );
+        if let Some(returns) = &self.returns {
+            ensure!(
+                !returns.lock().unwrap().is_stuck(),
+                "WGC compute return queue failed; reopening capture"
+            );
+        }
         let now = Instant::now();
         if now >= self.desktop_check {
             self.desktop_check = now + Duration::from_millis(100);
@@ -474,6 +488,7 @@ impl Session {
                 0,
             )),
             notify: Some((self.freed.clone(), self.frame.clone())),
+            failed: Some(self.handback_failed.clone()),
         }));
         Ok(image)
     }

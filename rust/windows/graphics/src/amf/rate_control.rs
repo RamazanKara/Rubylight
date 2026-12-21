@@ -248,10 +248,12 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn requested(&self) -> u32 {
         self.requested
     }
 
+    /// Returns `true` when `TargetBitrate` was actually written to the driver.
     pub(super) fn update(
         &mut self,
         codec: u8,
@@ -260,9 +262,9 @@ impl State {
         warnings: &dyn Warnings,
         mut read: impl FnMut(&'static str) -> Option<Limit>,
         mut set: impl FnMut(&'static str, i64) -> Result<()>,
-    ) {
+    ) -> bool {
         if bitrate == self.requested {
-            return;
+            return false;
         }
         // Above the driver's ceiling the target stays at it, and says so.
         let requested = bitrate;
@@ -276,7 +278,7 @@ impl State {
             // The driver already runs at it, even after a refused step.
             self.requested = requested;
             warnings.clear("encoder_bitrate");
-            return;
+            return false;
         }
         // AIMD recovery grows the wanted rate by a fraction of a percent per
         // feedback tick; writing the target and limits every frame costs
@@ -292,7 +294,7 @@ impl State {
                 now.saturating_duration_since(self.applied_at),
             )
         {
-            return;
+            return false;
         }
         // Preserve the existing policy: do not retry a refused target on every
         // frame. Another requested bitrate gets its own attempt.
@@ -305,7 +307,7 @@ impl State {
         };
         if let Err(error) = set(target_name, i64::from(bitrate) * 1000) {
             warnings.set("encoder_bitrate", &format!("AMF rejected the requested bitrate {bitrate} Kbps ({error:#}); the driver kept its previous rate, so the displayed target is not the applied bitrate. Reconnect at the desired bitrate or update the AMD driver."));
-            return;
+            return false;
         }
         warnings.clear("encoder_bitrate");
         self.applied = bitrate;
@@ -384,6 +386,7 @@ impl State {
                 ),
             );
         }
+        true
     }
 }
 

@@ -83,7 +83,7 @@ pub(super) fn resolve_host_output_state(
 
 pub(super) fn probe_mirror_availability(h: &Shared) -> MirrorAvailability {
     #[cfg(any(test, feature = "test-support"))]
-    if h.reconnect_fixture.is_some() {
+    if h.reconnect_fixture().is_some() {
         return MirrorAvailability::Available("Speakers (Test Fixture)".to_owned());
     }
     mirror_availability_from_endpoint(audio_party_route::mirror_endpoint(&h.directory))
@@ -162,7 +162,7 @@ impl PartyHub {
             }
             HostOutputMode::CouchMirror => {
                 #[cfg(any(test, feature = "test-support"))]
-                if h.reconnect_fixture.is_some() || self.logical_mirror_only_for_test() {
+                if h.reconnect_fixture().is_some() || self.logical_mirror_only_for_test() {
                     // GPU-free test harness: toggle logical state without opening real WASAPI.
                     let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
                     if inner.participants.is_empty()

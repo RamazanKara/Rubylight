@@ -29,6 +29,7 @@ mod link_channel;
 mod live_glass;
 mod logfile;
 mod logpipe;
+mod mcp_bridge;
 mod move_watch;
 mod network_test;
 mod open_play;
@@ -43,6 +44,7 @@ mod update_check;
 mod update_net;
 mod window_place;
 mod wol;
+mod workstation;
 
 mod crates;
 pub use crates::*;
@@ -84,6 +86,7 @@ struct App {
     identity_store: nightjar_core::hosts::IdentityStore,
     hosts: Hosts,
     launcher: Launcher,
+    work: workstation::WorkCoordinator,
     latency_bench: latency_bench::Bench,
     hdr_cal_painter: hdr_calibration_render::Painter,
     pads: Gamepads,
@@ -135,7 +138,12 @@ struct App {
     /// Where Export latency CSV saves the last stream's measurements, being chosen.
     latency_csv_file: Option<sdl::FileChoice>,
     /// Active `.cube` file picker request for importing a 3D LUT into `(kind, display_id, display_name)`.
-    color_lut_file: Option<(nightjar_policy::color_lut::LutKind, String, String, sdl::FileChoice)>,
+    color_lut_file: Option<(
+        nightjar_policy::color_lut::LutKind,
+        String,
+        String,
+        sdl::FileChoice,
+    )>,
     /// A folder to download into, or a file to upload, being chosen for the shared folder browser.
     folder_pick: Option<(FolderPick, sdl::FileChoice)>,
     /// The network read for a start, which waits for it.
@@ -242,7 +250,7 @@ struct App {
     /// The stream start that waits for the PIN screen.
     pin_pending: Option<PinPending>,
     /// Selecting a game waits for the PC to say who plays it.
-    select_read: bool,
+    select_read: SelectRead,
     /// The reads for the open "Now playing on ...".
     move_watch: move_watch::MoveWatch,
     /// This launch's update check (Windows); command-line and test streams make none.
@@ -260,6 +268,12 @@ struct App {
     hdr_probed_for_settings: bool,
     /// A save failed this run and the player was told: the one notice a run gives for it.
     save_failed_told: bool,
+    /// Optional localhost MCP IPC bridge (enabled by settings or `--enable-mcp-bridge`).
+    mcp_bridge: Option<mcp_bridge::McpBridge>,
+    /// CLI flags controlling MCP bridge auto-start and opt-in override without mutating settings.
+    mcp_bridge_cli: cli::McpBridgeCli,
+    /// Last synced MCP settings tuple for zero-allocation hot-path change detection.
+    mcp_settings_sig: (bool, bool, u32, u32, bool),
     /// Events queued by iOS's `SDL_AppEvent` callback for the next `SDL_AppIterate` pass.
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     pending_ios_events: Vec<SDL_Event>,
@@ -287,7 +301,12 @@ mod ios_main {
         nightjar_core::http::set_app_version(VERSION);
         // SAFETY: SDL_RunApp hands control to UIKit's UIApplicationMain and invokes `sdl_main`.
         let code = unsafe {
-            SDL_RunApp(0, std::ptr::null_mut(), Some(sdl_main), std::ptr::null_mut())
+            SDL_RunApp(
+                0,
+                std::ptr::null_mut(),
+                Some(sdl_main),
+                std::ptr::null_mut(),
+            )
         };
         if code != 0 {
             std::process::exit(code);
@@ -326,6 +345,7 @@ mod ios_main {
             },
             None,
             false,
+            cli::McpBridgeCli::default(),
         ) {
             Ok(app) => {
                 let state = Box::new(IosState {
@@ -353,10 +373,7 @@ mod ios_main {
         }
     }
 
-    unsafe extern "C" fn app_event(
-        appstate: *mut c_void,
-        event: *mut SDL_Event,
-    ) -> SDL_AppResult {
+    unsafe extern "C" fn app_event(appstate: *mut c_void, event: *mut SDL_Event) -> SDL_AppResult {
         if appstate.is_null() || event.is_null() {
             return SDL_APP_CONTINUE;
         }
@@ -554,6 +571,13 @@ fn main() {
     let (args, kms_flag) = kms::split_flag(args);
     kms::set_flag(kms_flag);
     let (args, disable_ui_gamepad) = cli::split_disable_ui_gamepad(args);
+    let (args, mcp_bridge_cli) = match cli::split_mcp_bridge(args) {
+        Ok(res) => res,
+        Err(e) => {
+            eprintln!("nightjar: {e}");
+            std::process::exit(64);
+        }
+    };
     let (args, second_screen_join) = second_screen::split_join(args);
     let usage_box = cli::shows_usage_box(cli::HAS_CONSOLE, &args);
     let (mut launch, link) = match cli::parse(args) {
@@ -661,6 +685,7 @@ fn main() {
         },
         link,
         disable_ui_gamepad,
+        mcp_bridge_cli,
     ) {
         eprintln!("nightjar: {e}");
         if error_box {
@@ -688,8 +713,16 @@ fn run(
     started: open_play::Started,
     link: Option<String>,
     cli_disable_ui_gamepad: bool,
+    mcp_bridge_cli: cli::McpBridgeCli,
 ) -> Result<(), String> {
-    let Some(mut app) = init_app_or_restart(launch, started, link, cli_disable_ui_gamepad)? else {
+    let Some(mut app) = init_app_or_restart(
+        launch,
+        started,
+        link,
+        cli_disable_ui_gamepad,
+        mcp_bridge_cli,
+    )?
+    else {
         return Ok(());
     };
     while app.running {
@@ -704,8 +737,15 @@ fn init_app_or_restart(
     started: open_play::Started,
     link: Option<String>,
     cli_disable_ui_gamepad: bool,
+    mcp_bridge_cli: cli::McpBridgeCli,
 ) -> Result<Option<Box<App>>, String> {
-    init_app_inner(launch, started, link, cli_disable_ui_gamepad)
+    init_app_inner(
+        launch,
+        started,
+        link,
+        cli_disable_ui_gamepad,
+        mcp_bridge_cli,
+    )
 }
 
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
@@ -714,9 +754,16 @@ fn init_app(
     started: open_play::Started,
     link: Option<String>,
     cli_disable_ui_gamepad: bool,
+    mcp_bridge_cli: cli::McpBridgeCli,
 ) -> Result<Box<App>, String> {
-    init_app_inner(launch, started, link, cli_disable_ui_gamepad)?
-        .ok_or_else(|| "unexpected restart request on iOS".to_owned())
+    init_app_inner(
+        launch,
+        started,
+        link,
+        cli_disable_ui_gamepad,
+        mcp_bridge_cli,
+    )?
+    .ok_or_else(|| "unexpected restart request on iOS".to_owned())
 }
 
 fn init_app_inner(
@@ -724,6 +771,7 @@ fn init_app_inner(
     started: open_play::Started,
     link: Option<String>,
     cli_disable_ui_gamepad: bool,
+    mcp_bridge_cli: cli::McpBridgeCli,
 ) -> Result<Option<Box<App>>, String> {
     startup::register_hooks();
     startup::init_sdl()?;
@@ -905,15 +953,7 @@ fn init_app_inner(
     } else {
         Hosts::new(records, waker.clone())
     };
-    hosts.set_wake_on_lan(
-        launcher
-            .profiles
-            .settings(
-                &launcher.settings,
-                launcher.network.kind(&launcher.profiles.home_wifi),
-            )
-            .wake_on_lan,
-    );
+    hosts.set_wake_on_lan(launcher.wake_enabled_for(None));
     let cli = match launch {
         Some(_) if std::env::var_os("NIGHTJAR_AUTOSTREAM").is_some() => {
             return Err("--host and NIGHTJAR_AUTOSTREAM both ask for a stream; give one".into());
@@ -978,7 +1018,11 @@ fn init_app_inner(
                         crate::strings::tr(crate::strings::PAIRING_KEY_UNREADABLE)
                     );
                     // The first-run screen keeps saying this (identity_error); a toast now, no modal over startup.
-                    launcher.toast(format!("{}: {}", crate::strings::tr("No pairing key"), reason));
+                    launcher.toast(format!(
+                        "{}: {}",
+                        crate::strings::tr("No pairing key"),
+                        reason
+                    ));
                     launcher.identity_error = Some(reason);
                     identity_unreadable = true;
                     None
@@ -991,7 +1035,11 @@ fn init_app_inner(
                     "{} ({e})",
                     crate::strings::tr(crate::strings::PAIRING_KEY_UNREADABLE)
                 );
-                launcher.toast(format!("{}: {}", crate::strings::tr("No pairing key"), reason));
+                launcher.toast(format!(
+                    "{}: {}",
+                    crate::strings::tr("No pairing key"),
+                    reason
+                ));
                 launcher.identity_error = Some(reason);
                 identity_unreadable = true;
                 None
@@ -1026,6 +1074,41 @@ fn init_app_inner(
     );
     let store_dir = store.dir().to_path_buf();
     let store_read_only = store.is_read_only();
+    let mut initial_mcp_cfg = settings.mcp_guard_config();
+    if mcp_bridge_cli.allow_control {
+        initial_mcp_cfg.enabled = true;
+    }
+    let mcp_settings_sig = (
+        settings.mcp_computer_use_enabled,
+        settings.mcp_require_session_approval,
+        settings.mcp_human_takeover_cooldown_ms,
+        settings.mcp_max_actions_per_sec,
+        settings.mcp_spectator_virtual_display,
+    );
+    let cli_mcp_requested =
+        mcp_bridge_cli.enabled || mcp_bridge_cli.allow_control || mcp_bridge_cli.allow_dev;
+    let mcp_bridge = if settings.mcp_computer_use_enabled || cli_mcp_requested {
+        match mcp_bridge::McpBridge::start_with_options(
+            initial_mcp_cfg,
+            mcp_bridge_cli.allow_dev,
+            mcp_bridge_cli.socket.as_deref(),
+            waker.clone(),
+        ) {
+            Ok(bridge) => {
+                launcher.mcp_bridge_status = ui::McpBridgeStatus::Ready;
+                Some(bridge)
+            }
+            Err(e) if cli_mcp_requested => return Err(e),
+            Err(e) => {
+                eprintln!("nightjar: MCP bridge failed to start: {e}");
+                launcher.mcp_bridge_status = ui::McpBridgeStatus::Failed(e);
+                None
+            }
+        }
+    } else {
+        launcher.mcp_bridge_status = ui::McpBridgeStatus::Stopped;
+        None
+    };
     let mut app = App {
         window,
         renderer,
@@ -1038,6 +1121,7 @@ fn init_app_inner(
         identity_store,
         hosts,
         launcher,
+        work: workstation::WorkCoordinator::new(),
         latency_bench: Default::default(),
         hdr_cal_painter: Default::default(),
         pads,
@@ -1093,7 +1177,7 @@ fn init_app_inner(
         trigger_nav: app::TriggerNav::default(),
         nav_repeat: nav_repeat::NavRepeat::default(),
         cli_disable_ui_gamepad,
-        tray: tray::SystemTray::new(waker),
+        tray: tray::SystemTray::new(waker.clone()),
         ui_feedback: ui_feedback::UiFeedbackPlayer::new(),
         quit_requested: false,
         pointer: handheld::Pointer::new(handheld::gamescope()),
@@ -1144,13 +1228,16 @@ fn init_app_inner(
         #[cfg(target_os = "linux")]
         hdr_leave_retry: None,
         pin_pending: None,
-        select_read: false,
+        select_read: SelectRead::default(),
         move_watch: Default::default(),
         title_bar: *theme::NIGHT,
         launcher_window_mode: launcher_mode,
         window_changed: true,
         hdr_probed_for_settings: false,
         save_failed_told,
+        mcp_bridge,
+        mcp_bridge_cli,
+        mcp_settings_sig,
         #[cfg(any(target_os = "ios", target_os = "tvos"))]
         pending_ios_events: Vec::new(),
     };
@@ -1180,22 +1267,20 @@ impl App {
     fn step(&mut self) {
         self.sync_wake_relay();
         self.sync_tray();
+        self.sync_mcp_bridge();
         self.handle_tray_events();
         if !self.running {
             return;
         }
-        self.updates.hold(
-            self.streaming.is_some()
-                || self.attempts.is_connecting()
-                || self.network_launch.is_some()
-                || self.probe.is_some(),
-        );
+        self.updates
+            .hold(self.streaming.is_some() || self.launch_pending());
         if self.streaming.is_some() {
             // The stream watches the network itself (`RoamWatch`), and the launcher's pages are
             // not on screen to show it.
             self.network_watch.pace(network::Pace::Paused);
             self.stream_frame();
         } else {
+            self.poll_mcp_bridge_idle();
             self.launcher_frame();
         }
         self.open_play_step();

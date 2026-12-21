@@ -376,9 +376,13 @@ impl InlineSender {
         // A large picture or feedback can make even a fast
         // route block capture. Hand off before that frame sends.
         let automatic_pacing = ctx.s.automatic_pacing_enabled();
+        let wifi_keepawake = ctx.s.wifi_keepawake_ms() > 0;
         let loss_paced =
             self.send_thread && self.video_sender.get().is_none() && ctx.s.keyframe_loss_active();
         // A streamed frame stays on this path until its last unit.
+        // Note: `video_send_thread = false` keeps sends on the stream thread and does
+        // not hand off to `video_send::Sender` (so live `RLKA` GapKeepAwake requires
+        // `video_send_thread = true`, the default).
         if !(self.send_thread
             && self.video_sender.get().is_none()
             && !slices::open(&self.slice_route, &self.streaming)
@@ -386,7 +390,8 @@ impl InlineSender {
                 || !output.is_empty()
                 || self.inline_paced
                 || loss_paced
-                || automatic_pacing))
+                || automatic_pacing
+                || wifi_keepawake))
         {
             return Ok(None);
         }
@@ -437,6 +442,7 @@ impl InlineSender {
             || large_frame
             || automatic_pacing
             || self.send_jitter_set
+            || wifi_keepawake
             || butterpollo_media_policy::network_pacing::paced(bps, needed)
         {
             self.link = Some(route);

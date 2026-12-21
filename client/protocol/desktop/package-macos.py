@@ -26,6 +26,39 @@ USB_HELPER = "nightjar-usb-helper"
 USB_HELPER_ID = "io.github.ramazankara.nightjar.usb-helper"
 
 
+def build_info_plist(version, minimum):
+    """Builds Contents/Info.plist for Nightjar.app.
+
+    Nightjar is a remote streaming client, not a local 3D game: declaring
+    `public.app-category.games` (or leaving Game Mode enabled) causes macOS
+    `gamepolicyd` to activate Game Mode automatically on fullscreen on Apple
+    Silicon, starving background apps/audio and disrupting Bluetooth input
+    (`nightjar#420`).
+    """
+    return {
+        "CFBundleExecutable": "nightjar",
+        "CFBundleName": "Nightjar",
+        "CFBundleDisplayName": "Nightjar",
+        "CFBundleIdentifier": "io.github.ramazankara.nightjar.macos",
+        "CFBundlePackageType": "APPL",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleIconFile": "Nightjar.icns",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version.split("-")[0],
+        "LSApplicationCategoryType": "public.app-category.utilities",
+        "LSSupportsGameMode": False,
+        "GCSupportsGameMode": False,
+        "LSMinimumSystemVersion": ".".join(map(str, minimum)),
+        "NSHighResolutionCapable": True,
+        "NSLocalNetworkUsageDescription": "Discover and stream from the gaming PCs you pair with Nightjar.",
+        "NSBonjourServices": ["_nvstream._tcp"],
+        "CFBundleURLTypes": [{"CFBundleURLName": "Rubylight pairing", "CFBundleURLSchemes": ["rubylight"]}],
+        "NSMicrophoneUsageDescription": "Send microphone audio to your paired PC when you enable microphone forwarding.",
+        "NSBluetoothAlwaysUsageDescription": "Connect to Bluetooth game controllers such as the Steam Controller.",
+        "NSInputMonitoringUsageDescription": "Read raw Bluetooth game controller input such as the Steam Controller.",
+    }
+
+
 def output(*args):
     return subprocess.check_output(args, text=True, cwd=WORKSPACE).strip()
 
@@ -100,12 +133,34 @@ def minimum_version(binary):
     return max(tuple(int(n) for n in version.split(".")) for version in minimums)
 
 
+def macos_cargo_command(*, debug, triple, target_root):
+    """Remap panic paths only for distribution so debug builds can reuse test dependencies."""
+    command = ["cargo"]
+    if not debug:
+        # Cargo's target config keeps the workspace's ARM feature flags active.
+        cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
+        sysroot = Path(output("rustc", "--print", "sysroot"))
+        roots = [(ROOT, "/nightjar"), (cargo_home, "/cargo"), (sysroot, "/rust"), (target_root, "/target")]
+        flags = [f"--remap-path-prefix={source}={public}" for source, public in roots]
+        config = """target.'cfg(target_os = "macos")'.rustflags = """ + json.dumps(flags)
+        command += ["--config", config]
+    # nightjar-desktop-usb is the USB helper, which an administrator installs to run as root.
+    command += ["build", "--locked", "-p", "nightjar-desktop", "-p", "nightjar-desktop-usb",
+                "--message-format=json-render-diagnostics"]
+    if triple:
+        command += ["--target", triple]
+    if not debug:
+        command.append("--release")
+    return command
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--debug", action="store_true", help="bundle a debug build")
     parser.add_argument("--arch", choices=RUST_TARGETS, help="build for this Mac architecture (default: native)")
     parser.add_argument("--zip", action="store_true", help="also write a ZIP you can copy to another Mac")
     parser.add_argument("--dmg", type=Path, help="also write a macOS disk image to this path")
+    parser.add_argument("--pyrowave-metal", action="store_true", help="Apple silicon: build the native Metal PyroWave decoder")
     parser.add_argument("--vulkan", type=Path, metavar="PREFIX",
                         help="Apple silicon: bundle the Vulkan loader and KosmicKrisp from macos-vulkan.sh's prefix")
     parser.add_argument("--pyrowave-sdk", type=Path, metavar="FOLDER",
@@ -120,6 +175,8 @@ def main():
     profile = "debug" if args.debug else "release"
     host = platform.machine()
     arch = args.arch or host
+    if args.pyrowave_metal and (arch != "arm64" or args.vulkan or args.pyrowave_sdk):
+        parser.error("--pyrowave-metal needs arm64 and replaces --vulkan and --pyrowave-sdk")
     triple = RUST_TARGETS[arch]
     target_root = Path(json.loads(output("cargo", "metadata", "--no-deps", "--format-version=1"))["target_directory"])
     deploy = os.environ.get("MACOSX_DEPLOYMENT_TARGET", "13.0")
@@ -129,6 +186,9 @@ def main():
     lock = (target_root / ".macos-package.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX)
     env = dict(os.environ, MACOSX_DEPLOYMENT_TARGET=deploy)
+    env.pop("NIGHTJAR_PYROWAVE_METAL", None)
+    if args.pyrowave_metal:
+        env["NIGHTJAR_PYROWAVE_METAL"] = "1"
     # The dependency builder writes detailed compiler progress to stdout. Keep it
     # available on disk and surface the tail if any build step fails.
     log = target_root / "macos-deps.log"
@@ -147,22 +207,12 @@ def main():
     env.update(NIGHTJAR_FFMPEG_DIR=str(prefix), PKG_CONFIG_PATH=pkgconfig, PKG_CONFIG_LIBDIR=pkgconfig)
     if arch != host:
         env["PKG_CONFIG_ALLOW_CROSS"] = "1"
-    # These paths otherwise survive in Rust panic locations in the distributed binary.
-    # Add macOS target flags so Cargo still applies the workspace's ARM crypto flags.
-    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
-    roots = [(ROOT, "/nightjar"), (cargo_home, "/cargo"), (Path(output("rustc", "--print", "sysroot")), "/rust"),
-             (target_root, "/target")]
-    flags = [f"--remap-path-prefix={source}={public}" for source, public in roots]
-    config = """target.'cfg(target_os = "macos")'.rustflags = """ + json.dumps(flags)
-    # nightjar-desktop-usb is the USB helper, which an administrator installs to run as root.
-    command = ["cargo", "--config", config, "build", "--locked", "-p", "nightjar-desktop", "-p", "nightjar-desktop-usb",
-               "--message-format=json-render-diagnostics"]
-    target = target_root
-    if args.arch:
-        command += ["--target", triple]
-        target = target / triple
-    if not args.debug:
-        command.append("--release")
+    command = macos_cargo_command(
+        debug=args.debug,
+        triple=triple if args.arch else None,
+        target_root=target_root,
+    )
+    target = target_root / triple if args.arch else target_root
     build = subprocess.run(command, env=env, cwd=WORKSPACE, check=True, stdout=subprocess.PIPE, text=True)
     # build.rs emits the same version that it embeds in the executable. Cross builds
     # can read it without running an Intel executable on the build machine.
@@ -240,20 +290,7 @@ def main():
         minimum = max(minimum_version(item) for item in [binary, helper, *libs] if item not in newer_allowed)
         if minimum > tuple(map(int, deploy.split("."))) + (0,):
             raise RuntimeError(f"A bundled binary requires macOS {minimum}, newer than the requested {deploy}")
-        info = {
-            "CFBundleExecutable": "nightjar", "CFBundleName": "Nightjar", "CFBundleDisplayName": "Nightjar",
-            "CFBundleIdentifier": "io.github.ramazankara.nightjar.macos", "CFBundlePackageType": "APPL",
-            "CFBundleInfoDictionaryVersion": "6.0", "CFBundleIconFile": "Nightjar.icns",
-            "CFBundleShortVersionString": version, "CFBundleVersion": version.split("-")[0],
-            "LSApplicationCategoryType": "public.app-category.games",
-            "LSMinimumSystemVersion": ".".join(map(str, minimum)), "NSHighResolutionCapable": True,
-            "NSLocalNetworkUsageDescription": "Discover and stream from the gaming PCs you pair with Nightjar.",
-            "NSBonjourServices": ["_nvstream._tcp"],
-            "CFBundleURLTypes": [{"CFBundleURLName": "Rubylight pairing", "CFBundleURLSchemes": ["rubylight"]}],
-            "NSMicrophoneUsageDescription": "Send microphone audio to your paired PC when you enable microphone forwarding.",
-            "NSBluetoothAlwaysUsageDescription": "Connect to Bluetooth game controllers such as the Steam Controller.",
-            "NSInputMonitoringUsageDescription": "Read raw Bluetooth game controller input such as the Steam Controller.",
-        }
+        info = build_info_plist(version, minimum)
         with (contents / "Info.plist").open("wb") as plist:
             plistlib.dump(info, plist)
         for lib in libs:

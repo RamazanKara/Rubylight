@@ -772,3 +772,104 @@ mod hsc14_tests {
         );
     }
 }
+
+#[test]
+fn sync_reports_uninstalled_apps_kept_as_user_owned_or_by_setting() {
+    let f = Fixture::new();
+    let settings = library::Settings::default();
+    let synced = library::ubisoft("13504", Path::new("F:/Games/Mirage"), "Mirage").unwrap();
+    let handed_over =
+        library::ubisoft("3681", Path::new("F:/Games/AC2"), "Assassin's Creed 2").unwrap();
+    let imported = library::ubisoft("444", Path::new("F:/Games/Other"), "Other").unwrap();
+
+    // Seed two synced apps plus one manually imported app.
+    let initial = sync_games_reported(
+        &f.host,
+        &settings,
+        vec![synced.clone(), handed_over.clone()],
+        &library::Source::ALL,
+    )
+    .unwrap();
+    assert_eq!(initial.0.added, 2);
+    assert_eq!(initial.1, KeptUninstalled::default());
+
+    crate::steam::update_apps(&f.host, |apps| {
+        let ac2 = apps
+            .iter_mut()
+            .find(|app| app["launcher-id"] == "3681")
+            .unwrap();
+        library::hand_over(ac2, "launcher");
+        apps.push(json!({
+            "name": imported.name,
+            "uuid": imported.uuid(),
+            "launcher-source": "ubisoft",
+            "launcher-id": imported.id,
+            "cmd": "uplay://launch/444",
+        }));
+        true
+    })
+    .unwrap();
+
+    // Clean Ubisoft scan with all three uninstalled: only the launcher-owned app leaves;
+    // the handed-over and imported apps are reported as kept_uninstalled_owned.
+    let (change, kept) =
+        sync_games_reported(&f.host, &settings, vec![], &library::Source::ALL).unwrap();
+    assert_eq!(change.removed, 1);
+    assert_eq!(
+        kept,
+        KeptUninstalled {
+            owned: 2,
+            setting: 0,
+        }
+    );
+
+    // Repeating the sync reports no changes and still accounts for both user-owned entries.
+    let (again, kept_again) =
+        sync_games_reported(&f.host, &settings, vec![], &library::Source::ALL).unwrap();
+    assert!(!again.changed());
+    assert_eq!(
+        kept_again,
+        KeptUninstalled {
+            owned: 2,
+            setting: 0,
+        }
+    );
+
+    // An unread Ubisoft source reports neither entry as kept uninstalled.
+    let unread: Vec<library::Source> = library::Source::ALL
+        .into_iter()
+        .filter(|source| *source != library::Source::Ubisoft)
+        .collect();
+    assert_eq!(
+        sync_games_reported(&f.host, &settings, vec![], &unread)
+            .unwrap()
+            .1,
+        KeptUninstalled::default()
+    );
+
+    // With remove_uninstalled disabled, an uninstalled launcher-owned app stays and is
+    // reported as kept_uninstalled_setting.
+    let mut keep_setting = settings;
+    keep_setting
+        .sources
+        .get_mut(&library::Source::Ubisoft)
+        .unwrap()
+        .remove_uninstalled = false;
+    assert_eq!(
+        sync_games_reported(&f.host, &keep_setting, vec![synced], &library::Source::ALL)
+            .unwrap()
+            .0
+            .added,
+        1
+    );
+    let (kept_change, kept_stats) =
+        sync_games_reported(&f.host, &keep_setting, vec![], &library::Source::ALL).unwrap();
+    assert_eq!(kept_change.removed, 0);
+    assert_eq!(
+        kept_stats,
+        KeptUninstalled {
+            owned: 2,
+            setting: 1,
+        }
+    );
+}

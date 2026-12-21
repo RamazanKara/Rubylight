@@ -57,6 +57,9 @@ pub(super) fn keep_setup(setup: &mut Vec<Event>, event: &Event) {
             Event::ControllerIdentity(identity) => {
                 identity.controller < 16 && left_mask & (1 << identity.controller) == 0
             }
+            Event::SteamAttributes(attributes) => {
+                attributes.controller < 16 && left_mask & (1 << attributes.controller) == 0
+            }
             _ => setup_id(kept).is_some_and(|id| id < 16 && active & (1 << id) != 0),
         });
         return;
@@ -395,6 +398,11 @@ pub(super) fn run<P: Pads>(
                         .lock()
                         .unwrap()
                         .retain_controllers(!(1 << *id));
+                    shared
+                        .speaker
+                        .lock()
+                        .unwrap()
+                        .retain_controllers(!(1 << *id));
                     steam.retain(!(1 << *id));
                     send_steam(&mut steam);
                     last_haptics_retained = u16::MAX;
@@ -402,6 +410,7 @@ pub(super) fn run<P: Pads>(
                 }
                 Event::Controller { active, .. } if *active != last_haptics_retained => {
                     shared.haptics.lock().unwrap().retain_controllers(*active);
+                    shared.speaker.lock().unwrap().retain_controllers(*active);
                     steam.retain(*active);
                     send_steam(&mut steam);
                     last_haptics_retained = *active;
@@ -459,6 +468,9 @@ pub(super) fn run<P: Pads>(
                                 audio.arrived(u16::from(*id));
                                 shared.audio_input_pending.store(true, Ordering::Release);
                             }
+                            shared
+                                .prepared_vhf_xbox
+                                .store(pads_now.vhf_xbox_pads(), Ordering::Release);
                             shared.ready.fetch_or(1 << *id, Ordering::Release);
                             drop(shared.queue.lock());
                             shared.wake.notify_all();

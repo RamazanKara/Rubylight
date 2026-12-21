@@ -16,6 +16,17 @@ pub struct Sessions<P = (), A = ()> {
     pub teardown: BTreeMap<String, Instant>,
     /// Told when a launch is queued or a stream starts ([`Sessions::with_waker`]).
     waker: Option<Arc<dyn Fn() + Send + Sync>>,
+    idle_watch: Option<Arc<()>>,
+}
+
+/// A local confirmation must not survive even a short-lived stream. This
+/// observation cannot hold the host open or block a launch.
+pub struct IdleWatch(std::sync::Weak<()>);
+
+impl IdleWatch {
+    pub fn current(&self) -> bool {
+        self.0.strong_count() != 0
+    }
 }
 impl<P, A> Default for Sessions<P, A> {
     fn default() -> Self {
@@ -24,6 +35,7 @@ impl<P, A> Default for Sessions<P, A> {
             active: BTreeMap::new(),
             teardown: BTreeMap::new(),
             waker: None,
+            idle_watch: None,
         }
     }
 }
@@ -34,7 +46,8 @@ impl<P, A> Sessions<P, A> {
         self.waker = Some(Arc::new(waker));
         self
     }
-    fn wake(&self) {
+    fn wake(&mut self) {
+        self.idle_watch = None;
         if let Some(waker) = &self.waker {
             waker();
         }
@@ -207,6 +220,16 @@ impl<P, A> Sessions<P, A> {
     }
     pub fn owns_capture(&self) -> bool {
         !self.pending.is_empty() || !self.active.is_empty() || !self.teardown.is_empty()
+    }
+
+    /// Capture one uninterrupted interval without a launch, stream or teardown.
+    pub fn watch_idle(&mut self) -> Option<IdleWatch> {
+        if self.owns_capture() {
+            return None;
+        }
+        Some(IdleWatch(Arc::downgrade(
+            self.idle_watch.get_or_insert_with(|| Arc::new(())),
+        )))
     }
     /// No stream runs, tears down or is about to start. Unlike
     /// `owns_capture`, an expired launch that nothing has removed yet, such
@@ -433,6 +456,27 @@ mod tests {
             held: None,
             warnings: Default::default(),
         }
+    }
+
+    #[test]
+    fn idle_watch_never_revives_after_a_launch_or_host_restart() {
+        let mut sessions = Sessions::default();
+        let first = sessions.watch_idle().unwrap();
+        let second = sessions.watch_idle().unwrap();
+        assert!(first.current() && second.current());
+        let launch = test_launch("test", "guest", Ipv4Addr::LOCALHOST.into());
+        drop(sessions.queue(launch.clone()).unwrap());
+        assert!(!first.current() && !second.current());
+        assert!(sessions.watch_idle().is_none());
+        let active = sessions.start(launch, Negotiated::default()).unwrap();
+        assert!(sessions.watch_idle().is_none());
+        sessions.begin_teardown(&active);
+        assert!(sessions.watch_idle().is_none());
+        sessions.teardown.clear();
+        let fresh = sessions.watch_idle().unwrap();
+        assert!(fresh.current() && !first.current());
+        drop(sessions);
+        assert!(!fresh.current());
     }
 
     #[test]

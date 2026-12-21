@@ -8,38 +8,60 @@ use butterpollo_session::state::App;
 use butterpollo_win_io::process::Process;
 use std::{collections::HashMap, time::Duration};
 
+pub(crate) type WatchGamePrecheck = (
+    String,
+    Vec<(u32, Option<u64>)>,
+    Vec<butterpollo_session::game_settings::Watched>,
+);
+
 impl RunningApp {
     pub(crate) fn collect_watched_pids(
-        pids: &[u32],
+        pids: &[(u32, Option<u64>)],
         image_path: &impl Fn(u32) -> Option<String>,
     ) -> Vec<butterpollo_session::game_settings::Watched> {
         pids.iter()
-            .filter_map(|&pid| {
-                let program = image_path(pid)?;
+            .filter_map(|&(pid, expected_started)| {
                 let started = butterpollo_win_io::process::creation_time(pid);
-                (started != 0 && watches_program(&program)).then_some(
-                    butterpollo_session::game_settings::Watched {
-                        pid,
-                        started,
-                        program,
-                    },
-                )
+                if started == 0 || expected_started.is_some_and(|exp| exp != started) {
+                    return None;
+                }
+                let program = image_path(pid)?;
+                // Re-check creation time after reading `image_path` to guard against
+                // PID reuse between the two queries.
+                if butterpollo_win_io::process::creation_time(pid) != started {
+                    return None;
+                }
+                watches_program(&program).then_some(butterpollo_session::game_settings::Watched {
+                    pid,
+                    started,
+                    program,
+                })
             })
             .collect()
     }
 
-    fn collect_watch_inputs(&self) -> (Vec<u32>, Vec<butterpollo_session::game_settings::Watched>) {
-        let mut pids: std::collections::BTreeSet<u32> = self
+    fn collect_watch_inputs(
+        &self,
+    ) -> (
+        Vec<(u32, Option<u64>)>,
+        Vec<butterpollo_session::game_settings::Watched>,
+    ) {
+        let mut pids: std::collections::BTreeMap<u32, Option<u64>> = self
             .child
             .as_ref()
             .and_then(|child| child.process_ids().ok())
             .unwrap_or_default()
             .into_iter()
+            .map(|pid| (pid, None))
             .collect();
         if let Some(tracker) = &self.steam {
-            pids.extend(tracker.tracked.keys());
+            for (&pid, &started) in &tracker.tracked {
+                pids.insert(pid, Some(started));
+            }
         }
-        pids.extend(self.foreign.keys());
+        for (&pid, &started) in &self.foreign {
+            pids.insert(pid, Some(started));
+        }
         pids.remove(&std::process::id());
         // A game started through Playnite is no process of this app's: its launch finds
         // them, in the game's folder (issue #82).
@@ -77,13 +99,7 @@ impl RunningApp {
         }
     }
 
-    pub(crate) fn precheck_watch_game(
-        &mut self,
-    ) -> Option<(
-        String,
-        Vec<u32>,
-        Vec<butterpollo_session::game_settings::Watched>,
-    )> {
+    pub(crate) fn precheck_watch_game(&mut self) -> Option<WatchGamePrecheck> {
         if self.adopted
             || self.settings_swap.is_none()
             || self.settings_watch.elapsed() < SETTINGS_WATCH

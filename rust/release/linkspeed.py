@@ -146,9 +146,10 @@ class Host:
 
     def firewall(self, add):
         # A scoped inbound rule for this package's exe from the NUC only; removed again at the end.
-        exe = self.package / 'butterpollo.exe'
-        script = (f"Remove-NetFirewallRule -DisplayName '{self.FIREWALL}' -ErrorAction SilentlyContinue; " +
-                  (f"try {{ New-NetFirewallRule -DisplayName '{self.FIREWALL}' -Direction Inbound -Action Allow -Program '{exe}' "
+        exe = str(self.package / 'butterpollo.exe').replace("'", "''")
+        firewall = self.FIREWALL.replace("'", "''")
+        script = (f"Remove-NetFirewallRule -DisplayName '{firewall}' -ErrorAction SilentlyContinue; " +
+                  (f"try {{ New-NetFirewallRule -DisplayName '{firewall}' -Direction Inbound -Action Allow -Program '{exe}' "
                    f"-RemoteAddress {NUC_IP} -Profile Any -ErrorAction Stop | Out-Null }} "
                    "catch { [Console]::Error.WriteLine($_); exit 1 }" if add else ''))
         result = subprocess.run(['powershell', '-NoProfile', '-Command', script], check=False, capture_output=True, text=True,
@@ -308,7 +309,7 @@ def take_lock(wait_minutes):
 
 
 def release_lock():
-    if LOCK.exists() and LOCK_NAME in LOCK.read_text(errors='replace'):
+    if LOCK.exists() and LOCK.read_text(errors='replace').startswith(LOCK_NAME):
         LOCK.unlink()
 
 

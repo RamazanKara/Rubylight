@@ -157,6 +157,7 @@ impl Registry {
                 let attachment = &mut self.attachments[index];
                 if attachment.ending.is_none() {
                     attachment.ending = Some(notice);
+                    attachment.stopped.store(true, Ordering::Release);
                     attachment.stop.notify_one();
                 }
             }
@@ -178,6 +179,9 @@ struct Attachment {
     since: SystemTime,
     /// Wakes the relay to end the attachment.
     stop: Arc<Notify>,
+    /// Set before `stop.notify_one()` so `open()` detects stops that fired before
+    /// the relay began awaiting `stop.notified()`.
+    stopped: Arc<AtomicBool>,
     /// Set once something ended it: what to tell the client when the relay is done.
     ending: Option<Vec<UsbMessage>>,
     /// Why the driver kept it, for the console.
@@ -250,6 +254,7 @@ pub struct Opened {
     device: Requested,
     client: String,
     stop: Arc<Notify>,
+    stopped: Arc<AtomicBool>,
 }
 
 fn status(request_id: u32, state: UsbState, reason: UsbReason) -> UsbMessage {
@@ -409,6 +414,7 @@ impl UsbForwarding {
                     },
                     since: SystemTime::now(),
                     stop: Arc::default(),
+                    stopped: Arc::new(AtomicBool::new(false)),
                     ending: None,
                     error: None,
                 });
@@ -430,6 +436,7 @@ impl UsbForwarding {
                             vec![status(request_id, UsbState::Detached, UsbReason::None)],
                         );
                         self.mark_queued();
+                        self.unlock_and_notify(registry);
                     }
                     None => tracing::debug!(request_id, "USB detach for no attachment"),
                 }
@@ -499,6 +506,7 @@ impl UsbForwarding {
             if matches!(a.stage, Stage::Pending { .. }) {
                 return false;
             }
+            a.stopped.store(true, Ordering::Release);
             a.stop.notify_one();
             true
         });
@@ -647,6 +655,7 @@ impl UsbForwarding {
             device: attachment.device.clone(),
             client: attachment.client.clone(),
             stop: attachment.stop.clone(),
+            stopped: attachment.stopped.clone(),
         })
     }
 

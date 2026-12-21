@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Button from '../components/Button.svelte';
   import CopyButton from '../components/CopyButton.svelte';
   import EmptyState from '../components/EmptyState.svelte';
@@ -39,11 +39,21 @@
 
   const full = $derived(list !== null && list.hooks.length >= list.max);
 
+  let alive = true;
+  let latestLoad = 0;
+  onDestroy(() => {
+    alive = false;
+  });
+
   async function load() {
+    const id = ++latestLoad;
     try {
-      list = await api.webhooks.list();
+      const next = await api.webhooks.list();
+      if (!alive || id !== latestLoad) return;
+      list = next;
       error = '';
     } catch (failure) {
+      if (!alive || id !== latestLoad) return;
       error = failure instanceof Error ? failure.message : String(failure);
     }
   }
@@ -66,7 +76,7 @@
 
   async function save(event: SubmitEvent, rotate = false) {
     event.preventDefault();
-    if (editing === null) return;
+    if (editing === null || busy) return;
     busy = true;
     try {
       const target = url.trim();
@@ -76,68 +86,75 @@
         ...(editing ? { previous: editing } : {}),
         ...(rotate ? { rotate_secret: true } : {}),
       });
+      if (!alive) return;
       if (result.secret) secret = { url: target, value: result.secret };
       notify(editing ? 'Webhook saved.' : 'Webhook added.', 'ok');
       editing = null;
       await load();
     } catch (failure) {
-      failed('Saving the webhook failed', failure, 'danger');
+      if (alive) failed('Saving the webhook failed', failure, 'danger');
     } finally {
-      busy = false;
+      if (alive) busy = false;
     }
   }
 
   async function rotate(hook: WebhookEntry) {
+    if (busy) return;
     const ok = await confirm({
       title: 'Replace the secret?',
       message: 'The receiver must use the new secret to check signatures. Deliveries signed with the old one stop verifying.',
       confirm: 'Replace',
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || !alive || busy) return;
     busy = true;
     try {
       const result = await api.webhooks.save({ url: hook.url, events: hook.events, previous: hook.url, rotate_secret: true });
+      if (!alive) return;
       if (result.secret) secret = { url: hook.url, value: result.secret };
     } catch (failure) {
-      failed('Replacing the secret failed', failure, 'danger');
+      if (alive) failed('Replacing the secret failed', failure, 'danger');
     } finally {
-      busy = false;
+      if (alive) busy = false;
     }
   }
 
   async function remove(hook: WebhookEntry) {
+    if (busy) return;
     const ok = await confirm({
       title: 'Delete this webhook?',
       message: `${hook.url} stops getting events.`,
       confirm: 'Delete',
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || !alive || busy) return;
     busy = true;
     try {
       await api.webhooks.remove(hook.url);
+      if (!alive) return;
       if (secret?.url === hook.url) secret = null;
       notify('Webhook deleted.', 'ok');
       await load();
     } catch (failure) {
-      failed('Deleting the webhook failed', failure, 'danger');
+      if (alive) failed('Deleting the webhook failed', failure, 'danger');
     } finally {
-      busy = false;
+      if (alive) busy = false;
     }
   }
 
   async function test(hook: WebhookEntry) {
+    if (testing !== null) return;
     testing = hook.url;
     try {
       const { result } = await api.webhooks.test(hook.url);
+      if (!alive) return;
       if (result.ok) notify('The receiver accepted the test event.', 'ok');
       else failed('The test event failed', new Error(describe(result)));
       await load();
     } catch (failure) {
-      failed('Sending the test event failed', failure);
+      if (alive) failed('Sending the test event failed', failure);
     } finally {
-      testing = null;
+      if (alive) testing = null;
     }
   }
 

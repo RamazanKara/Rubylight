@@ -1,7 +1,7 @@
 //! Field-wise read, write, and diff dispatch for [`Settings`], avoiding full-struct JSON
 //! round-trips in [`super::Overrides`] and per-frame UI checks.
 
-use super::{migrate, Settings};
+use super::{Settings, migrate};
 
 macro_rules! settings_fields {
     (
@@ -29,6 +29,12 @@ macro_rules! settings_fields {
                 "virtual_display_dpi" => {
                     out.virtual_display_dpi = migrate::display_scale(value)?;
                 }
+                "mcp_human_takeover_cooldown_ms" => {
+                    out.mcp_human_takeover_cooldown_ms = migrate::mcp_cooldown_ms(value)?;
+                }
+                "mcp_max_actions_per_sec" => {
+                    out.mcp_max_actions_per_sec = migrate::mcp_max_actions_per_sec(value)?;
+                }
                 $($retired_key => {
                     out.$retired_field = serde_json::from_value(value.clone())?;
                 })*
@@ -53,6 +59,12 @@ macro_rules! settings_fields {
                 "virtual_display_dpi" => {
                     serde_json::to_value(settings.virtual_display_dpi).expect("setting serialize")
                 }
+                "mcp_human_takeover_cooldown_ms" => {
+                    serde_json::to_value(settings.mcp_human_takeover_cooldown_ms).expect("setting serialize")
+                }
+                "mcp_max_actions_per_sec" => {
+                    serde_json::to_value(settings.mcp_max_actions_per_sec).expect("setting serialize")
+                }
                 other => {
                     // Fallback ensures any future field added before updating this table still captures.
                     let all = serde_json::to_value(settings).expect("settings serialize");
@@ -69,6 +81,12 @@ macro_rules! settings_fields {
                     Some(a.virtual_display_scale != b.virtual_display_scale)
                 }
                 "virtual_display_dpi" => Some(a.virtual_display_dpi != b.virtual_display_dpi),
+                "mcp_human_takeover_cooldown_ms" => {
+                    Some(a.mcp_human_takeover_cooldown_ms != b.mcp_human_takeover_cooldown_ms)
+                }
+                "mcp_max_actions_per_sec" => {
+                    Some(a.mcp_max_actions_per_sec != b.mcp_max_actions_per_sec)
+                }
                 $($retired_key => Some(a.$retired_field != b.$retired_field),)*
                 _ => None,
             }
@@ -91,6 +109,8 @@ macro_rules! settings_fields {
                 $(stringify!($bool_field) => settings.$bool_field.hash(h),)*
                 "virtual_display_scale" => settings.virtual_display_scale.hash(h),
                 "virtual_display_dpi" => settings.virtual_display_dpi.hash(h),
+                "mcp_human_takeover_cooldown_ms" => settings.mcp_human_takeover_cooldown_ms.hash(h),
+                "mcp_max_actions_per_sec" => settings.mcp_max_actions_per_sec.hash(h),
                 $($retired_key => hash_serialized(&settings.$retired_field, h),)*
                 _ => {}
             }
@@ -114,6 +134,8 @@ macro_rules! settings_fields {
             $(settings.$bool_field.hash(h);)*
             settings.virtual_display_scale.hash(h);
             settings.virtual_display_dpi.hash(h);
+            settings.mcp_human_takeover_cooldown_ms.hash(h);
+            settings.mcp_max_actions_per_sec.hash(h);
         }
 
         impl Settings {
@@ -241,6 +263,7 @@ settings_fields!(
     plain network_grace_ms,
     plain usb_auto,
     plain usb_ignored,
+    plain settings_more_sections,
     plain second_screen_width,
     plain second_screen_height,
     plain host_display,
@@ -278,6 +301,7 @@ settings_fields!(
     plain audio_haptics_target,
     plain audio_haptics_intensity,
     plain mobile_bitrate_kbps,
+    plain work_shortcut_mode,
     ;
     bool hdr,
     bool hdr_desktop_brightness,
@@ -311,6 +335,7 @@ settings_fields!(
     bool back_opens_menu,
     bool back_as_guide,
     bool controller_mouse,
+    bool gamepad_radial_wheel,
     bool mouse_fixed_step,
     bool gamepad_touchpad_as_mouse,
     bool disable_rumble,
@@ -323,6 +348,7 @@ settings_fields!(
     bool client_roaming,
     bool roaming_metered,
     bool jumbo_frames,
+    bool wifi_keepawake,
     bool internet_play,
     bool wake_on_lan,
     bool usb_forwarding,
@@ -362,6 +388,9 @@ settings_fields!(
     bool gamepad_motion_fallback,
     bool mic_allow_bluetooth,
     bool ui_sounds,
+    bool mcp_computer_use_enabled,
+    bool mcp_require_session_approval,
+    bool mcp_spectator_virtual_display,
     ;
 );
 
@@ -373,7 +402,9 @@ mod tests {
     fn bool_field_matches_every_serialized_bool_setting() {
         let defaults = Settings::default();
         let serialized = serde_json::to_value(&defaults).expect("serialize default Settings");
-        let object = serialized.as_object().expect("Settings serializes as JSON object");
+        let object = serialized
+            .as_object()
+            .expect("Settings serializes as JSON object");
         let mut bool_count = 0;
         for (key, value) in object {
             match value.as_bool() {
@@ -394,7 +425,10 @@ mod tests {
                 }
             }
         }
-        assert!(bool_count >= 50, "expected all boolean Settings fields, found {bool_count}");
+        assert!(
+            bool_count >= 50,
+            "expected all boolean Settings fields, found {bool_count}"
+        );
         assert_eq!(defaults.bool_field("unknown_setting_key"), None);
 
         let mut flipped = defaults;

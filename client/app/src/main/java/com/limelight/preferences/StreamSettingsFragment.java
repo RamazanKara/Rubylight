@@ -18,6 +18,9 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ListView;
+import android.widget.Toast;
+
+import androidx.appcompat.app.AlertDialog;
 
 import com.limelight.LimeLog;
 import com.limelight.R;
@@ -69,6 +72,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     private com.limelight.binding.audio.MicProcessing.Availability micEffects;
     private com.limelight.ui.ControllerStudioCardView studioCard;
     private boolean studioCardAdded;
+    private AlertDialog recommendedReset;
     CharSequence[] baseResolutionEntries;
     CharSequence[] baseResolutionEntryValues;
     CharSequence[] baseFpsEntries;
@@ -77,12 +81,18 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     /** Attaching or removing a mouse, keyboard or touchpad shows or hides their rows at once. */
     private final android.hardware.input.InputManager.InputDeviceListener deviceListener =
             new android.hardware.input.InputManager.InputDeviceListener() {
-                @Override public void onInputDeviceAdded(int deviceId) { devicesChanged(); }
+                @Override public void onInputDeviceAdded(int deviceId) {
+                    if (studioCard != null) studioCard.refreshRumbleButtonState();
+                    devicesChanged();
+                }
                 @Override public void onInputDeviceRemoved(int deviceId) {
                     if (studioCard != null) studioCard.deviceRemoved(deviceId);
                     devicesChanged();
                 }
-                @Override public void onInputDeviceChanged(int deviceId) { devicesChanged(); }
+                @Override public void onInputDeviceChanged(int deviceId) {
+                    if (studioCard != null) studioCard.refreshRumbleButtonState();
+                    devicesChanged();
+                }
             };
 
     private final SharedPreferences.OnSharedPreferenceChangeListener summaryUpdater =
@@ -94,12 +104,20 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
                     SimpleProfile.forgetCapabilities();
                 }
                 StreamSettings screen = (StreamSettings) getActivity();
-                // A row set back to its default while it does nothing stays for this visit, so the edit
-                // does not lose its row and focus.
-                if (screen != null && SettingRules.WHEN_ROWS.contains(key) && !idle.contains(key) &&
-                        !SettingRules.whenApplies(screen, key, prefs, screen.devices()) &&
-                        !SettingRules.changed(screen, key, prefs)) {
-                    screen.revealed.add(key);
+                // A row set back to its default while it does nothing or sits behind a closed
+                // More fold stays for this visit, so the edit does not lose its row and focus.
+                String rowKey = SettingRules.rowKeyFor(key);
+                if (screen != null && !idle.contains(rowKey) && !folded.contains(rowKey) &&
+                        !SettingRules.changed(screen, rowKey, prefs)) {
+                    boolean idleRow = SettingRules.WHEN_ROWS.contains(rowKey) &&
+                            !SettingRules.whenApplies(screen, rowKey, prefs, screen.devices());
+                    String rowSection = StreamSettings.sectionOfKey(screen, rowKey);
+                    boolean foldedRow = rowSection != null &&
+                            StreamSettings.foldsInSection(screen, rowSection, rowKey) &&
+                            !screen.moreOpen.contains(rowSection);
+                    if (idleRow || foldedRow) {
+                        screen.revealed.add(rowKey);
+                    }
                 }
                 searchSummariesStale = true;
                 refreshState();
@@ -130,6 +148,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         }
         StreamSettings activity = (StreamSettings) getActivity();
         if (activity == null) return;
+        if (!"simple".equals(newSection) || !activity.searchQuery.isEmpty()) dismissRecommendedReset();
         SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
         if (refreshOptions) {
             StreamSettingsDisplayOptions.refreshDynamicOptions(this);
@@ -207,10 +226,12 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         if (list != null) {
             if (visible && !studioCardAdded) {
                 list.addHeaderView(studioCard, null, false);
+                list.setItemsCanFocus(true);
                 studioCardAdded = true;
             } else if (!visible && studioCardAdded) {
                 studioCard.clearInput();
                 list.removeHeaderView(studioCard);
+                list.setItemsCanFocus(false);
                 studioCardAdded = false;
             }
         }
@@ -307,6 +328,9 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     void placeRows(boolean attachGroups) {
         StreamSettings activity = (StreamSettings) getActivity();
         if (activity == null) return;
+        SharedPreferences prefs = getPreferenceManager() != null
+                ? getPreferenceManager().getSharedPreferences() : null;
+        Map<String, ?> snapshot = null;
         folded.clear();
         Map<String, Integer> foldedCount = new HashMap<>();
         for (Map.Entry<PreferenceCategory, List<Preference>> entry : searchCategories.entrySet()) {
@@ -318,8 +342,18 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
                 String key = pref.getKey();
                 boolean behindMore = rowSection != null && !key.equals(StreamSettings.MORE_PREFIX + rowSection) &&
                         !mainKeys.get(rowSection).contains(key);
-                if (behindMore && !hidden.contains(key) && !idle.contains(key)) foldedCount.merge(rowSection, 1, Integer::sum);
-                if (behindMore && !activity.moreOpen.contains(rowSection)) {
+                // Customized (non-default) settings stay surfaced outside the closed "More settings" fold (#422).
+                boolean customized = false;
+                if (behindMore && prefs != null) {
+                    if (snapshot == null && !activity.revealed.contains(key)
+                            && !SettingRules.IGDB_SECRET.equals(key) && prefs.contains(key)) {
+                        snapshot = prefs.getAll();
+                    }
+                    customized = surfacedOutsideFold(activity, key, prefs, snapshot);
+                }
+                boolean inFold = behindMore && !customized;
+                if (inFold && !hidden.contains(key) && !idle.contains(key)) foldedCount.merge(rowSection, 1, Integer::sum);
+                if (inFold && !activity.moreOpen.contains(rowSection)) {
                     folded.add(key);
                 }
             }
@@ -334,16 +368,22 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
             } else {
                 hidden.remove(key);
                 if (more != null) {
-                    String title = getString(StreamSettings.sectionTitle(section));
-                    more.setTitle(activity.moreOpen.contains(section) ? getString(R.string.settings_fewer, title) :
-                            getString(R.string.settings_more_count, title, count));
+                    // The page title already names the section: the fold says "More settings", not the section
+                    // name again. A FoldPreference tells a screen reader whether it is expanded or collapsed.
+                    more.setTitle(R.string.settings_more);
+                    if (more instanceof FoldPreference) ((FoldPreference) more).setExpanded(activity.moreOpen.contains(section));
                 }
             }
         }
-        for (List<Preference> rows : searchCategories.values()) {
-            for (Preference pref : rows) {
+        boolean essentials = SettingsEssentials.showing(activity);
+        for (Map.Entry<PreferenceCategory, List<Preference>> entry : searchCategories.entrySet()) {
+            boolean compact = essentials && SettingsEssentials.includesGroup(entry.getKey().getKey());
+            for (Preference pref : entry.getValue()) {
                 String key = pref.getKey();
-                place(key, !hidden.contains(key) && !idle.contains(key) && !folded.contains(key));
+                if (SettingsPreviews.HDR.equals(key)) {
+                    pref.setLayoutResource(essentials ? R.layout.settings_preference : R.layout.settings_preference_preview);
+                }
+                place(key, (!compact || SettingsEssentials.KEYS.contains(key)) && !hidden.contains(key) && !idle.contains(key) && !folded.contains(key));
             }
         }
         if (attachGroups) {
@@ -356,7 +396,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         String section = StreamSettings.normalizeSection(getArguments() == null ? null : getArguments().getString(ARG_SECTION));
         PreferenceScreen screen = getPreferenceScreen();
         if (section == null || screen == null || !((StreamSettings) getActivity()).searchQuery.isEmpty()) return;
-        for (String key : StreamSettings.SECTIONS.get(section)) {
+        for (String key : SettingsEssentials.SECTION.equals(section) ? SettingsEssentials.GROUPS : StreamSettings.SECTIONS.get(section)) {
             Preference group = allPreferences.get(key);
             if (!(group instanceof PreferenceGroup)) continue;
             if (((PreferenceGroup) group).getPreferenceCount() > 0) screen.addPreference(group);
@@ -415,6 +455,49 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         if (!granted && isAdded()) {
             showMicPermissionDenied();
         }
+    }
+
+    /** A reset belongs to the visible Recommended section, even when two sections share one fragment. */
+    boolean confirmRecommendedReset(Preference row) {
+        android.app.Activity activity = getActivity();
+        if (!isResumed() || activity == null || activity.isFinishing() || activity.isDestroyed()
+                || getPreferenceScreen().findPreference(row.getKey()) != row
+                || (recommendedReset != null && recommendedReset.isShowing())) return true;
+
+        AlertDialog confirm = new NavigationDialogBuilder(activity).startOnCancel()
+                .setTitle(R.string.simple_reset_title)
+                .setMessage(R.string.simple_reset_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.dialog_reset_settings_confirm, (dialog, which) -> {
+                    // A queued key press must not apply after dismissal, navigation or a second press.
+                    if (recommendedReset != dialog || !recommendedReset.isShowing() || !isResumed()
+                            || activity.isFinishing() || activity.isDestroyed()) return;
+                    recommendedReset = null;
+                    if (!SimpleProfile.applyRecommended(activity)) {
+                        Toast.makeText(activity, R.string.simple_profile_failed, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    updateSimpleScreenSummary();
+                }).create();
+        recommendedReset = confirm;
+        UiHelper.showDialog(activity, confirm, closed -> {
+            if (recommendedReset == closed) recommendedReset = null;
+        });
+        if (!confirm.isShowing()) {
+            recommendedReset = null;
+            return true;
+        }
+        UiHelper.markDestructive(confirm);
+        // Android 7.1 has no focusedByDefault. A remote still starts on the safe choice.
+        View cancel = confirm.getButton(AlertDialog.BUTTON_NEGATIVE);
+        if (!cancel.isInTouchMode()) cancel.requestFocus();
+        return true;
+    }
+
+    private void dismissRecommendedReset() {
+        if (recommendedReset == null) return;
+        recommendedReset.dismiss();
+        recommendedReset = null;
     }
 
     /** The Screen row: the size and rate the simple layer streams at, read when the page opens. */
@@ -530,6 +613,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
 
     @Override
     public void onPause() {
+        dismissRecommendedReset();
         if (studioCard != null) studioCard.clearInput();
         getPreferenceManager().getSharedPreferences().unregisterOnSharedPreferenceChangeListener(summaryUpdater);
         android.hardware.input.InputManager input = (android.hardware.input.InputManager)
@@ -570,13 +654,34 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         });
     }
 
-    /** The first row, in list order, that the section's More row holds and that applies now; null when none. */
+    private static boolean surfacedOutsideFold(StreamSettings activity, String key,
+                                               SharedPreferences prefs, Map<String, ?> snapshot) {
+        return activity.revealed.contains(key) || SettingRules.changed(activity, key, prefs, snapshot);
+    }
+
+    /**
+     * The first row, in list order, that the section's More row actually hides (excluding rows
+     * already surfaced outside the fold because they are customized) and that applies now; null when none.
+     */
     String firstUnfolded(String section) {
+        StreamSettings activity = (StreamSettings) getActivity();
+        if (activity == null) return null;
+        SharedPreferences prefs = getPreferenceManager() != null
+                ? getPreferenceManager().getSharedPreferences() : null;
+        Map<String, ?> snapshot = null;
         for (Map.Entry<PreferenceCategory, List<Preference>> entry : searchCategories.entrySet()) {
             if (!section.equals(StreamSettings.sectionOf(entry.getKey().getKey()))) continue;
             for (Preference pref : entry.getValue()) {
                 String key = pref.getKey();
-                if (!hidden.contains(key) && !idle.contains(key) && StreamSettings.foldsInSection(getActivity(), section, key)) {
+                if (!hidden.contains(key) && !idle.contains(key)
+                        && StreamSettings.foldsInSection(activity, section, key)) {
+                    if (prefs != null) {
+                        if (snapshot == null && !activity.revealed.contains(key)
+                                && !SettingRules.IGDB_SECRET.equals(key) && prefs.contains(key)) {
+                            snapshot = prefs.getAll();
+                        }
+                        if (surfacedOutsideFold(activity, key, prefs, snapshot)) continue;
+                    }
                     return key;
                 }
             }
@@ -594,6 +699,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         if (list != null && StreamSettings.CONTROLLER_SECTION.equals(normalized)) {
             studioCard = new com.limelight.ui.ControllerStudioCardView(getActivity());
             list.addHeaderView(studioCard, null, false);
+            list.setItemsCanFocus(true);
             studioCardAdded = true;
             syncStudioCard();
         } else {
@@ -605,6 +711,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
 
     @Override
     public void onDestroyView() {
+        dismissRecommendedReset();
         studioCard = null;
         studioCardAdded = false;
         super.onDestroyView();

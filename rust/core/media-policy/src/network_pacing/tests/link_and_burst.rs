@@ -801,6 +801,7 @@ fn small_receive_buffer_bounds_the_whole_paced_keyframe_not_just_its_rate() {
         recovery_frame_cap_for_receiver(pace, bitrate, period, 10, 1392, false, kib)
     };
     let target = cap(256, bitrate, period);
+    assert_eq!(target, 163_305);
     assert!(target > two_frames(bitrate, period));
     let packetizer = crate::packet::VideoPacketizer {
         sequence: 0,
@@ -817,6 +818,17 @@ fn small_receive_buffer_bounds_the_whole_paced_keyframe_not_just_its_rate() {
     // Leave room for the same relative overshoot as the reported HEVC IDR.
     let overshoot = target * 383_108 / old;
     assert!(demand(overshoot as usize) < 256 * 1024 * 8 * 60);
+
+    // #291: the first recovery IDR tightens the driver's cap. The next
+    // IDR is 1.7% above the receiver target, within its tolerance even
+    // though it exceeds the lower value written to the driver.
+    let mut scale = crate::encoder_policy::KeyframeCapScale::default();
+    let floor = two_frames(bitrate, period);
+    scale.observe(224_429, target, target);
+    let written = scale.apply(target, floor);
+    assert_eq!(written, 118_828);
+    scale.observe(166_057, target, written);
+    assert_eq!(scale.apply(target, floor), written);
 
     // The existing quality floor wins on a high-bitrate stream. Manual
     // pacing, unknown and healthy buffers keep the original two periods.

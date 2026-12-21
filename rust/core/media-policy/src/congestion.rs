@@ -376,6 +376,8 @@ impl Congestion {
         let mut loss_lost = if admit_loss { skipped } else { 0 };
         let mut received_bytes = 0;
         let mut sent_bytes = 0;
+        let mut seg_ready = self.base_delay.in_current_segment(now_us);
+        let (mut seg_cur_min, mut seg_min_other) = self.base_delay.cached_mins();
         let mut last_send = 0;
         let mut least_queue = u64::MAX;
         let mut last_arrival = None;
@@ -405,18 +407,40 @@ impl Congestion {
             received_bytes += u64::from(p.wire_bytes) * stride;
             last_arrival = Some(last_arrival.map_or(arrival, |a: u64| a.max(arrival)));
             // Queueing delay: one-way delay over the window's lowest.
-            let owd = (i128::from(arrival) - i128::from(p.sent_us))
-                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
-            let base = self.base_delay.add(now_us, owd);
+            let owd = if arrival >= p.sent_us {
+                (arrival - p.sent_us).min(i64::MAX as u64) as i64
+            } else {
+                let diff = p.sent_us - arrival;
+                if diff > i64::MAX as u64 {
+                    i64::MIN
+                } else {
+                    -(diff as i64)
+                }
+            };
+            let base = if seg_ready {
+                if owd < seg_cur_min {
+                    seg_cur_min = owd;
+                }
+                seg_cur_min.min(seg_min_other)
+            } else {
+                let base = self.base_delay.add_slow(now_us, owd);
+                seg_ready = self.base_delay.in_current_segment(now_us);
+                (seg_cur_min, seg_min_other) = self.base_delay.cached_mins();
+                base
+            };
             let queued = owd.saturating_sub(base).max(0) as u64;
             least_queue = least_queue.min(queued);
-            self.window_delay.add(queued);
-            self.stream_delay.add(queued);
+            let bucket = DelayHistogram::bucket(queued);
+            self.window_delay.add_bucket(bucket);
+            self.stream_delay.add_bucket(bucket);
             if let Some(deltas) = self.inter.add(p, arrival) {
                 self.bottleneck_sample(now_us, &deltas.group, stride);
                 let usage = self.trend.update(&deltas);
                 self.on_usage(usage);
             }
+        }
+        if seg_ready {
+            self.base_delay.commit_cur_min(seg_cur_min);
         }
         self.counters.packets += packets;
         self.counters.lost += lost;
@@ -497,11 +521,12 @@ impl Congestion {
         {
             self.bottleneck.pop_front();
         }
-        if self.bottleneck.is_empty()
+        if (self.bottleneck.is_empty() || self.bottleneck_active)
             && self
                 .last_bottleneck_us
                 .is_none_or(|at| now_us.saturating_sub(at) > PACE_WINDOW_US + PACE_PROBE_US)
         {
+            self.bottleneck.clear();
             self.bottleneck_bps = None;
             self.last_bottleneck_us = None;
             self.bottleneck_active = false;
@@ -524,14 +549,21 @@ impl Congestion {
         };
         if received < BOTTLENECK_RATIO * sent {
             self.bottleneck.push_back((now_us, received));
-            self.last_bottleneck_us = Some(now_us);
-            if self.bottleneck.len() >= PACE_SAMPLES {
-                self.bottleneck_active = true;
-            }
             self.bottleneck_bps = Some(match self.bottleneck_bps {
                 Some(old) => 0.8 * old + 0.2 * received,
                 None => received,
             });
+            if self.bottleneck.len() >= PACE_SAMPLES {
+                self.bottleneck_active = true;
+                self.last_bottleneck_us = self
+                    .bottleneck
+                    .get(self.bottleneck.len() - PACE_SAMPLES)
+                    .map(|(at, _)| *at);
+            }
+        } else if let Some(old) = self.bottleneck_bps
+            && received.min(sent) > old
+        {
+            self.bottleneck_bps = Some(0.8 * old + 0.2 * received.min(sent));
         }
     }
 
@@ -702,3 +734,59 @@ impl Congestion {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod polish_tests {
+    use super::*;
+
+    fn group(packets: u32, bytes: u64, send_span: u64, arrival_span: u64) -> Group {
+        Group {
+            first_send: 0,
+            last_send: send_span,
+            first_arrival: 0,
+            last_arrival: arrival_span,
+            bytes,
+            packets,
+        }
+    }
+
+    #[test]
+    fn bottleneck_estimate_raises_on_clean_faster_group_and_expires_from_nth_sample() {
+        let mut cc = Congestion::new(2_000_000, 200_000_000);
+        // Slow group: sent in 500 us, arrived in 2000 us -> bottlenecked.
+        let slow = group(8, 9_600, 500, 2_000);
+        for i in 0..PACE_SAMPLES {
+            cc.bottleneck_sample(i as u64 * 100_000, &slow, 1);
+        }
+        assert!(cc.bottleneck_active);
+        let initial = cc.bottleneck_bps().expect("estimate set");
+        // last_bottleneck_us tracks the PACE_SAMPLES-th newest sample (t = 0).
+        assert_eq!(cc.last_bottleneck_us, Some(0));
+
+        // Clean faster group arrives at higher rate than the estimate -> raises it.
+        let faster = group(8, 9_600, 500, 500);
+        cc.bottleneck_sample(800_000, &faster, 1);
+        let raised = cc.bottleneck_bps().expect("estimate kept");
+        assert!(
+            raised > initial,
+            "expected clean faster group to raise estimate: {raised} <= {initial}"
+        );
+
+        // One stray slow sample after PACE_WINDOW_US must not keep bottleneck_active pinned
+        // to the stray sample's own timestamp: the anchor advances at most to the PACE_SAMPLES-th
+        // newest sample (t = 100_000, already aging out), never to `late`.
+        let late = PACE_WINDOW_US + 100_000;
+        cc.bottleneck_sample(late, &slow, 1);
+        assert_eq!(
+            cc.last_bottleneck_us,
+            Some(100_000),
+            "stray sample must anchor expiry at the PACE_SAMPLES-th newest sample, not `late`"
+        );
+        // Once past PACE_WINDOW_US + PACE_PROBE_US from the PACE_SAMPLES-th sample, pacing drops.
+        let expired = 100_000 + PACE_WINDOW_US + PACE_PROBE_US + 1_000;
+        assert_eq!(cc.pace_bps(expired), None);
+        cc.bottleneck_sample(expired, &faster, 1);
+        assert!(!cc.bottleneck_active);
+        assert_eq!(cc.bottleneck_bps, None);
+    }
+}

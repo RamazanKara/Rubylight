@@ -40,9 +40,12 @@ fn side_by_side_removing_drivers_keeps_what_another_host_may_use() {
     assert!(code.contains(
         "} else if options.remove_drivers {\n        progress.set(\"Removing the virtual drivers…\");"
     ));
-    // Rubylight's own drivers go only when removal was asked for, as the
-    // dialog and the docs promise ("drivers stay" by default).
-    assert!(code.contains("if options.remove_drivers {\n        for (script_rel, progress_label, name, device_id) in ["));
+    // Rubylight's own drivers go only when removal was asked for (and the
+    // install folder passed trust verification), as the dialog and the docs
+    // promise ("drivers stay" by default).
+    assert!(code.contains(
+        "if options.remove_drivers && drivers_trusted {\n        for (script_rel, progress_label, name, device_id) in ["
+    ));
     assert!(code.contains("the virtual display and gamepad drivers stay installed; run uninstall with --remove-drivers"));
     // The record goes with the rest of the registration, or a later
     // normal installation would look side by side.

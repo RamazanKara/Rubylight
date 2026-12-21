@@ -4,7 +4,7 @@
 
 The Windows host, protocol implementation, native helpers, service and setup are written in Rust. The browser console is Svelte. The Rust executables do not link the previous C++ host; codec libraries, GPU SDKs and Windows drivers are external dependencies.
 
-The workspace version is **7.9.5**. This guide covers development and isolated validation. For what Rubylight does, see [Features](../docs/features.md); for measurements, [PERFORMANCE.md](PERFORMANCE.md).
+The workspace version is **8.0.1**. This guide covers development and isolated validation. For what Rubylight does, see [Features](../docs/features.md); for measurements, [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Start streaming
 
@@ -57,15 +57,15 @@ The [architecture guide's component table](../docs/architecture.md#components) l
 
 The Windows service, [service](service), is a workspace of its own with its own version, so `butterpollo-service.exe` stays the same file across releases while that version is unchanged ([the rule](release/README.md#the-service-executable)). It starts and supervises the host, rolls back interrupted updates and runs the rest as `butterpollo.exe` tasks.
 
-The [Svelte console](web) is packaged with the host; server-rendered pages remain a fallback. The [architecture guide](../docs/architecture.md) explains compute queues, producer/output fences, service-mode WGC, HDR and PyroWave.
+The [Svelte console](web) is packaged with the host alongside the standalone `/work/` browser bundle for [Workstation Mode](../docs/workstation-mode.md); server-rendered pages remain a fallback. The [architecture guide](../docs/architecture.md) explains compute queues, producer/output fences, service-mode WGC, HDR and PyroWave.
 
 Useful implementation entry points:
 
 - [compute.rs](windows/graphics/src/compute.rs): capture copies and RGB-to-YUV conversion on D3D12 compute queues, handed to the encoder.
-- [amf.rs](windows/graphics/src/amf.rs) and [nvenc.rs](windows/graphics/src/nvenc.rs): the AMD AMF and NVIDIA NVENC encoders.
+- [amf.rs](windows/graphics/src/amf.rs), [nvenc.rs](windows/graphics/src/nvenc.rs) and [qsv.rs](windows/graphics/src/qsv.rs): the AMD AMF, NVIDIA NVENC and Intel Quick Sync encoders.
 - [compute_frame_warp.rs](windows/graphics/src/compute_frame_warp.rs) and [core/media-policy/src/frame_warp](core/media-policy/src/frame_warp): Frame Warp's GPU passes and its per-game model ([Frame Warp](../docs/frame-warp.md)).
 - [Windows crates](windows): ABI ([abi](windows/abi)), PnP ([pnp](windows/pnp)), capture/encoders ([graphics](windows/graphics)), virtual displays/recovery ([display](windows/display)) and audio/input/net ([io](windows/io)).
-- [Host crates](host): thin binary entry ([host/src](host/src)), streaming/session orchestration ([host/stream/src](host/stream/src)), browser WebRTC ([host/webrtc/src](host/webrtc/src)), and console/native HTTP API ([host/web/src](host/web/src)).
+- [Host crates](host): thin binary entry ([host/src](host/src)), streaming/session orchestration and Workstation startup/runtime ([host/stream/src](host/stream/src), [workstation/services/startup.rs](host/stream/src/workstation/services/startup.rs)), browser WebRTC ([host/webrtc/src](host/webrtc/src)), and console/native HTTP API plus isolated `/work/` routes ([host/web/src](host/web/src)).
 - [Core crates](core): crypto/pairing ([core/crypto/src](core/crypto/src)), config ([core/config/src](core/config/src)), media policy ([core/media-policy/src](core/media-policy/src)), input policy ([core/input-policy/src](core/input-policy/src)), and session/library/state ([core/session/src](core/session/src)).
 
 PyroWave shares D3D11/Vulkan planar textures and returns only the encoded bitstream to the CPU.

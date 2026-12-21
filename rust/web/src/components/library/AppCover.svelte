@@ -138,18 +138,9 @@
     background: var(--sunken);
     display: grid;
     place-items: center;
-    transition:
-      transform var(--duration-fast) var(--ease-standard),
-      box-shadow var(--duration-fast) var(--ease-standard);
   }
   .cover.landscape {
     aspect-ratio: 16 / 9;
-  }
-  /* The one hover of a cover that opens its game, on Home's shelf as on the Games grid (whose
-     cover sits in a frame with its badges, so the grid lifts that frame the same way): it rises. */
-  :global(a:is(:hover, :focus-visible)) > .cover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-raised);
   }
   img {
     width: 100%;

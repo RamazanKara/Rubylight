@@ -68,14 +68,16 @@ export class MoveQueue {
       if (!Number.isFinite(message.dx) || !Number.isFinite(message.dy)) return;
       const dx = message.dx || 0;
       const dy = message.dy || 0;
-      const last = this.pending.at(-1);
-      if (last?.type === 'mouse-move') {
+      const len = this.pending.length;
+      const last = len > 0 ? this.pending[len - 1] : undefined;
+      if (last && last.type === 'mouse-move') {
         const sumX = last.dx + dx;
         const sumY = last.dy + dy;
         if (sumX === 0 && sumY === 0) {
           this.pending.pop();
         } else {
-          this.pending[this.pending.length - 1] = { v: 1, type: 'mouse-move', dx: sumX || 0, dy: sumY || 0 };
+          last.dx = sumX || 0;
+          last.dy = sumY || 0;
         }
       } else if (dx !== 0 || dy !== 0) {
         this.pending.push({ v: 1, type: 'mouse-move', dx, dy });
@@ -84,9 +86,10 @@ export class MoveQueue {
       return;
     }
     if (message.type === 'mouse-position') {
-      const last = this.pending.at(-1);
-      if (last?.type === 'mouse-position') {
-        this.pending[this.pending.length - 1] = message;
+      const len = this.pending.length;
+      const last = len > 0 ? this.pending[len - 1] : undefined;
+      if (last && last.type === 'mouse-position') {
+        this.pending[len - 1] = message;
       } else {
         this.pending.push(message);
       }
@@ -108,15 +111,22 @@ export class MoveQueue {
 
   /** Forgets the pending motion (the channel is closing or was replaced). */
   clear() {
-    this.pending = [];
+    this.pending.length = 0;
     this.scheduled = false;
   }
 
   private flushNow() {
-    if (this.pending.length === 0) return;
+    const len = this.pending.length;
+    if (len === 0) return;
+    if (len === 1) {
+      const msg = this.pending[0]!;
+      this.pending.length = 0;
+      this.emit(msg);
+      return;
+    }
     const batch = this.pending;
     this.pending = [];
-    for (const message of batch) this.emit(message);
+    for (let i = 0; i < batch.length; i++) this.emit(batch[i]!);
   }
 
   private schedule() {
@@ -324,10 +334,13 @@ const BUTTON_BITS = [1, 4, 2, 8, 16];
  * the mask on every pointer event instead of `pointerdown` and `pointerup`.
  */
 export function buttonChanges(previous: number, current: number): InputMessage[] {
+  const diff = previous ^ current;
+  if (diff === 0) return [];
   const out: InputMessage[] = [];
-  BUTTON_BITS.forEach((bit, button) => {
-    if ((previous & bit) !== (current & bit)) out.push({ v: 1, type: 'mouse-button', button, down: (current & bit) !== 0 });
-  });
+  for (let button = 0; button < BUTTON_BITS.length; button++) {
+    const bit = BUTTON_BITS[button]!;
+    if (diff & bit) out.push({ v: 1, type: 'mouse-button', button, down: (current & bit) !== 0 });
+  }
   return out;
 }
 

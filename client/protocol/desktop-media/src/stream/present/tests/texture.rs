@@ -251,18 +251,127 @@ fn bt2020_sdr_colorspaces_use_bt2020_10bit_transfer_never_pq() {
         );
         assert!(!hdr_pq_frame(true, &explicit), "trc={trc}");
     }
-    let unspecified = FrameInfo {
-        ten_bit: 1,
-        ..frame(0, 9, 1)
-    };
-    assert_eq!(colorspace_for(&unspecified, true).0, SDL_COLORSPACE_BT2020_LIMITED.0);
-    assert!(hdr_pq_frame(true, &unspecified));
+    for trc in [0, 2] {
+        // Both internal 0 and FFmpeg AVCOL_TRC_UNSPECIFIED (2) treat unspecified 10-bit BT.2020
+        // in an HDR session as PQ (HDR10 without VUI transfer), and keep SDR when hdr == false.
+        let unspecified = FrameInfo {
+            ten_bit: 1,
+            ..frame(trc, 9, 1)
+        };
+        assert_eq!(
+            colorspace_for(&unspecified, true).0,
+            SDL_COLORSPACE_BT2020_LIMITED.0,
+            "trc={trc}"
+        );
+        assert_eq!(
+            colorspace(&unspecified).0,
+            SDL_COLORSPACE_BT2020_LIMITED.0,
+            "trc={trc}"
+        );
+        assert!(hdr_pq_frame(true, &unspecified), "trc={trc}");
+        assert_eq!(
+            colorspace_for(&unspecified, false).0,
+            SDL_COLORSPACE_BT2020_SDR_LIMITED.0,
+            "trc={trc}"
+        );
+        assert!(!hdr_pq_frame(false, &unspecified), "trc={trc}");
+    }
 
     #[cfg(windows)]
     {
         assert_eq!(direct_matrix(SDL_COLORSPACE_BT2020_SDR_LIMITED), (2, false));
         assert_eq!(direct_matrix(SDL_COLORSPACE_BT2020_SDR_FULL), (2, true));
     }
+}
+
+#[test]
+fn unspecified_ffmpeg_color_metadata_falls_back_to_negotiated_setup() {
+    use nightjar_core::sdp::{
+        COLOR_RANGE_FULL, COLOR_RANGE_LIMITED, COLORSPACE_REC_601, COLORSPACE_REC_709,
+        COLORSPACE_REC_2020, VIDEO_FORMAT_H264,
+    };
+    let make_setup = |color_space: i32, color_range: i32| nightjar_core::session::VideoSetup {
+        format: VIDEO_FORMAT_H264,
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        chroma_packing: 0,
+        logical_width: 1920,
+        logical_height: 1080,
+        color_space,
+        color_range,
+    };
+    let make_frame = |color_space: i32, color_range: i32| FrameInfo {
+        width: 1920,
+        height: 1080,
+        kind: media::FRAME_NV12,
+        ten_bit: 0,
+        pts: 0,
+        data: [std::ptr::null_mut(); 3],
+        linesize: [0; 3],
+        color_space,
+        color_range,
+        color_trc: 0,
+        centred_chroma: false,
+    };
+
+    let setup_full_601 = make_setup(COLORSPACE_REC_601, COLOR_RANGE_FULL);
+    let mut unspecified = make_frame(2, 0); // AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED
+    apply_setup_color_defaults(&mut unspecified, &setup_full_601);
+    assert_eq!(unspecified.color_range, 2);
+    assert_eq!(unspecified.color_space, 5);
+    assert_eq!(
+        colorspace_for(&unspecified, false).0,
+        SDL_COLORSPACE_BT601_FULL.0
+    );
+
+    // Explicit bitstream values win over negotiated setup.
+    let setup_limited_2020 = make_setup(COLORSPACE_REC_2020, COLOR_RANGE_LIMITED);
+    let mut explicit = make_frame(1, 2); // BT.709, Full
+    apply_setup_color_defaults(&mut explicit, &setup_limited_2020);
+    assert_eq!(explicit.color_range, 2);
+    assert_eq!(explicit.color_space, 1);
+
+    // Explicit identity matrix (AVCOL_SPC_RGB = 0) must not be mistaken for unspecified (2).
+    let mut identity = make_frame(0, 0);
+    apply_setup_color_defaults(&mut identity, &setup_full_601);
+    assert_eq!(identity.color_space, 0);
+    assert_eq!(identity.color_range, 2);
+
+    // Limited default still applies when setup requested limited range.
+    let setup_limited_709 = make_setup(COLORSPACE_REC_709, COLOR_RANGE_LIMITED);
+    let mut unspec_limited = make_frame(2, 0);
+    apply_setup_color_defaults(&mut unspec_limited, &setup_limited_709);
+    assert_eq!(unspec_limited.color_range, 1);
+    assert_eq!(unspec_limited.color_space, 1);
+
+    // Mapped hardware HLG frames preserve resolved setup defaults when their own metadata is unspecified.
+    let resolved_hlg = FrameInfo {
+        color_space: 9,
+        color_range: 2,
+        color_trc: TRC_HLG,
+        ..make_frame(9, 2)
+    };
+    let mapped_unspec = make_frame(2, 0);
+    let merged = merge_mapped_color_info(mapped_unspec, &resolved_hlg);
+    assert_eq!(merged.color_space, 9);
+    assert_eq!(merged.color_range, 2);
+    assert_eq!(merged.color_trc, TRC_HLG);
+
+    // FFmpeg AVCOL_TRC_UNSPECIFIED (2) is also treated as unspecified on mapped hardware frames.
+    let mapped_avcol_unspec = FrameInfo {
+        color_trc: 2,
+        ..make_frame(2, 0)
+    };
+    let merged_avcol = merge_mapped_color_info(mapped_avcol_unspec, &resolved_hlg);
+    assert_eq!(merged_avcol.color_trc, TRC_HLG);
+
+    // Windows D3D11 10-bit SDR conversion uses linear RGBA64_FLOAT on linear scRGB renderers
+    // (avoiding SDL D3D11's un-decoded ABGR2101010 midtone washout) and ABGR2101010 on sRGB.
+    assert!(!convert_uses_linear_target(false, false));
+    assert!(convert_uses_linear_target(false, true));
+    assert!(convert_uses_linear_target(true, false));
+    assert!(convert_uses_linear_target(true, true));
 }
 
 #[test]
@@ -817,6 +926,26 @@ fn vendored_sdl3_metal_patch_exposes_command_queue_property_and_is_wired_for_mac
     );
 }
 
+#[test]
+fn vendored_sdl3_wakeup_and_hdr_patches_are_wired_for_macos() {
+    let wakeup = include_str!("../../../../../vendor/sdl3-src/patches/event-wakeup-race.patch");
+    assert!(wakeup.contains("src/events/SDL_events.c"));
+    assert!(wakeup.contains("SDL_SetAtomicPointer(&_this->wakeup_window, wakeup_window);"));
+    assert!(wakeup.contains("SDL_PeepEvents(event, 1, SDL_GETEVENT"));
+    let hdr = include_str!("../../../../../vendor/sdl3-src/patches/display-hdr-state.patch");
+    assert!(hdr.contains("src/video/SDL_video.c"));
+    assert!(hdr.contains("SDL_PROP_DISPLAY_HDR_ENABLED_BOOLEAN"));
+    let deps = include_str!("../../../../macos-deps.sh");
+    assert!(
+        deps.contains("event-wakeup-race.patch"),
+        "macos-deps.sh must apply the SDL3 event wakeup race patch"
+    );
+    assert!(
+        deps.contains("display-hdr-state.patch"),
+        "macos-deps.sh must apply the SDL3 display HDR state patch"
+    );
+}
+
 /// The report: an HDR stream showed "Cannot show d3d11 pictures". Needs a Direct3D 11 display.
 #[cfg(windows)]
 #[test]
@@ -1040,11 +1169,7 @@ fn an_uploaded_padded_picture_is_shown_without_its_padding() {
             coded,
             &[(120, 120)],
         ));
-        assert!(
-            video.upload(renderer, &picture),
-            "{:?}",
-            video.failure
-        );
+        assert!(video.upload(renderer, &picture), "{:?}", video.failure);
         assert_eq!(video.size(), (120, 120));
         let rect = video
             .source_rect(video.texture)
@@ -1052,11 +1177,7 @@ fn an_uploaded_padded_picture_is_shown_without_its_padding() {
         assert_eq!((rect.x, rect.y, rect.w, rect.h), (0.0, 0.0, 119.5, 119.5));
         // A picture of the stream's size is drawn whole.
         picture.visible = Some(coded);
-        assert!(
-            video.upload(renderer, &picture),
-            "{:?}",
-            video.failure
-        );
+        assert!(video.upload(renderer, &picture), "{:?}", video.failure);
         assert_eq!(video.size(), coded);
         assert!(video.source_rect(video.texture).is_none());
         // A PyroWave or packed picture is never cropped by it.
@@ -1332,13 +1453,25 @@ fn a_duo_draws_a_picture_of_the_screens_size_pixel_for_pixel_and_fits_every_othe
         assert_eq!(on(picture, inner), Native, "{picture:?} open");
     }
     for picture in [(2560, 1600), (2560, 1440), (2670, 1808), inner] {
-        assert_eq!(on(picture, outer), Fit, "{picture:?} shrinks on the outer screen");
-        assert_eq!(on(picture, (inner.1, inner.0)), Fit, "{picture:?} shrinks on the upright screen");
+        assert_eq!(
+            on(picture, outer),
+            Fit,
+            "{picture:?} shrinks on the outer screen"
+        );
+        assert_eq!(
+            on(picture, (inner.1, inner.0)),
+            Fit,
+            "{picture:?} shrinks on the upright screen"
+        );
     }
     for area in [inner, outer] {
         assert_eq!(on((1920, 1080), area), Fit, "1080p still grows");
     }
-    assert_eq!(super::super::geometry::duo_scaling(inner, inner, Fill), Fill, "only Fit");
+    assert_eq!(
+        super::super::geometry::duo_scaling(inner, inner, Fill),
+        Fill,
+        "only Fit"
+    );
     // 16:10 fills the open screen's width.
     assert_eq!(on((2560, 1600), inner), Fit);
     let r = viewport((2560, 1600), inner, on((2560, 1600), inner), false);

@@ -37,6 +37,7 @@
 
   async function load(asPoll = false) {
     clearTimeout(timer);
+    if (asPoll && typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     const id = ++requestId;
     const was = component?.state;
     try {
@@ -64,6 +65,7 @@
   }
 
   async function install() {
+    if (busy) return;
     busy = true;
     try {
       await api.nvidiaComponent.install();
@@ -76,13 +78,14 @@
   }
 
   async function remove() {
+    if (busy) return;
     const ok = await confirm({
       title: 'Remove the NVIDIA components?',
       message: 'RTX HDR and RTX Video enhancement stop until you download them again.',
       confirm: 'Remove',
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || !alive || busy) return;
     busy = true;
     try {
       await api.nvidiaComponent.remove();
@@ -97,6 +100,13 @@
 
   onMount(() => {
     void load();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && working) {
+        void marked(() => load(true));
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   });
   onDestroy(() => {
     alive = false;

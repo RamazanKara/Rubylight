@@ -50,7 +50,7 @@ pub fn install_location() -> Option<PathBuf> {
             std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_path_buf))
-                .filter(|folder| is_package(folder))
+                .filter(|folder| is_package(folder) && payload::verify(folder).is_ok())
         })
 }
 
@@ -123,6 +123,29 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())
     );
     let mut restart_needed = false;
+    // Verify folder ownership, ACLs, and absence of reparse points before running
+    // any driver uninstall script from `install` as NT AUTHORITY\SYSTEM.
+    let drivers_trusted = if options.remove_drivers {
+        match system::trusted_parents(&install)
+            .and_then(|()| system::trusted_tree(&install, &[]))
+            .and_then(|()| crate::install::verify_drivers_tree(&install))
+        {
+            Ok(()) => true,
+            Err(error) => {
+                line(format!(
+                    "warning: skipping driver uninstall scripts in untrusted folder {}: {error:#}",
+                    install.display()
+                ));
+                notes.push(format!(
+                    "Driver uninstall scripts in {} were not run because the folder is not trusted ({error:#}). Remove any virtual drivers manually if needed.",
+                    install.display()
+                ));
+                false
+            }
+        }
+    } else {
+        false
+    };
     // A normal uninstall keeps every driver, Rubylight's own included (as
     // the dialog and the docs promise); `--remove-drivers` removes them.
     // Their certificates are trusted by the driver scripts' own uninstall.
@@ -131,7 +154,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
             "note: the virtual display and gamepad drivers stay installed; run uninstall with --remove-drivers to remove them",
         );
     }
-    if options.remove_drivers {
+    if options.remove_drivers && drivers_trusted {
         for (script_rel, progress_label, name, device_id) in [
             (
                 crate::install::RUBYLIGHT_DISPLAY_SCRIPT,
@@ -179,41 +202,44 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         line(format!("note: {SHARED_DRIVERS_KEPT}"));
     } else if options.remove_drivers {
         progress.set("Removing the virtual drivers…");
-        for (script, name, args) in [
-            (
-                "drivers\\gamepad\\cleanup.ps1",
-                "virtual gamepad",
-                vec!["-InstallerBestEffort", "-RemoveDriverStorePackage:1"],
-            ),
-            // Left by an installation from before Rubylight's own driver.
-            (
-                "drivers\\display\\install.ps1",
-                "earlier virtual display",
-                vec!["-Uninstall"],
-            ),
-        ] {
-            let path = install.join(script);
-            if path.is_file() {
-                let path = path.display().to_string();
-                let mut arguments = vec![
-                    "-NoLogo",
-                    "-NonInteractive",
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-File",
-                    path.as_str(),
-                ];
-                arguments.extend(args);
-                let result = system::run_as_system(
-                    &install,
-                    &powershell,
-                    &arguments,
-                    Duration::from_secs(600),
-                );
-                let (note, restart) = removal_outcome(name, "It may still be installed", result);
-                restart_needed |= restart;
-                notes.extend(note);
+        if drivers_trusted {
+            for (script, name, args) in [
+                (
+                    "drivers\\gamepad\\cleanup.ps1",
+                    "virtual gamepad",
+                    vec!["-InstallerBestEffort", "-RemoveDriverStorePackage:1"],
+                ),
+                // Left by an installation from before Rubylight's own driver.
+                (
+                    "drivers\\display\\install.ps1",
+                    "earlier virtual display",
+                    vec!["-Uninstall"],
+                ),
+            ] {
+                let path = install.join(script);
+                if path.is_file() {
+                    let path = path.display().to_string();
+                    let mut arguments = vec![
+                        "-NoLogo",
+                        "-NonInteractive",
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        path.as_str(),
+                    ];
+                    arguments.extend(args);
+                    let result = system::run_as_system(
+                        &install,
+                        &powershell,
+                        &arguments,
+                        Duration::from_secs(600),
+                    );
+                    let (note, restart) =
+                        removal_outcome(name, "It may still be installed", result);
+                    restart_needed |= restart;
+                    notes.extend(note);
+                }
             }
         }
         // The libvirtualdisplay and earlier virtual gamepad drivers; with
@@ -253,15 +279,37 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     }
     system::delete_key(HKEY_LOCAL_MACHINE, &format!("{UNINSTALL}\\Butterpollo"));
     detect::forget_service();
-    let self_exe = std::env::current_exe()
-        .ok()
-        .filter(|exe| inside_canonical(exe, &install));
-    let touched = remove_package_with(
-        &install,
-        self_exe.as_deref(),
-        &mut system::remove_file_later,
-    );
-    remove_leftover_folders(&install, &touched);
+    let install_safe = match system::trusted_parents(&install)
+        .and_then(|()| system::trusted_tree(&install, &[]))
+    {
+        Ok(()) => true,
+        Err(error) => {
+            line(format!(
+                "warning: leaving files in untrusted folder {} untouched: {error:#}",
+                install.display()
+            ));
+            notes.push(format!(
+                "Files in {} were left untouched because the folder or a parent is not trusted ({error:#}). Delete it manually after inspecting it.",
+                install.display()
+            ));
+            false
+        }
+    };
+    let self_exe = install_safe
+        .then(|| {
+            std::env::current_exe()
+                .ok()
+                .filter(|exe| inside_canonical(exe, &install))
+        })
+        .flatten();
+    if install_safe {
+        let touched = remove_package_with(
+            &install,
+            self_exe.as_deref(),
+            &mut system::remove_file_later,
+        );
+        remove_leftover_folders(&install, &touched);
+    }
     if options.factory_reset {
         progress.set("Deleting settings and paired devices…");
         let root = profile().parent().unwrap_or(&profile()).to_path_buf();
@@ -286,17 +334,22 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
     // /s refuses a folder that is not empty). Skip queuing it for reboot
     // deletion above so an immediate reinstall does not lose its uninstall.exe.
     if let Some(exe) = self_exe {
-        let command = format!(
-            "ping 127.0.0.1 -n 3 > nul & del /f /q \"{}\" & rd \"{}\"",
-            exe.display(),
-            install.display()
-        );
+        let cmd_exe = system::system32("cmd.exe");
+        let ping_exe = system::system32("ping.exe");
+        let work_dir = Path::new(&cmd_exe)
+            .parent()
+            .unwrap_or_else(|| Path::new(r"C:\Windows\System32"));
+        let command = "\"%RL_PING%\" 127.0.0.1 -n 3 > nul & del /f /q \"%RL_UNINSTALL_EXE%\" & rd \"%RL_UNINSTALL_DIR%\"";
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new(system::system32("cmd.exe"))
-            .raw_arg(system::cmd_line(&command))
+        let _ = std::process::Command::new(&cmd_exe)
+            .current_dir(work_dir)
+            .env("RL_PING", &ping_exe)
+            .env("RL_UNINSTALL_EXE", &exe)
+            .env("RL_UNINSTALL_DIR", &install)
+            .raw_arg(system::cmd_line(command))
             .creation_flags(0x0800_0000 | 0x0000_0008)
             .spawn();
-    } else {
+    } else if install_safe {
         let _ = std::fs::remove_dir(&install);
     }
     if restart_needed {

@@ -181,16 +181,30 @@ $runs = foreach ($codec in $Codecs) {
         '--video-codec', $codec, '--hdr', '--display-mode', 'windowed', '--no-vsync', '--no-frame-pacing',
         '--audio-on-host', '--quit-after'
     $process = Start-Process $Moonlight -ArgumentList $arguments -PassThru
-    Start-Sleep -Seconds $Seconds
-    # A window close ends the session the way a user does, so Moonlight logs its stats.
-    $null = $process.CloseMainWindow()
-    if (-not $process.WaitForExit(30000)) { $process.Kill(); $process.WaitForExit() }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $early = $process.WaitForExit($Seconds * 1000)
+    $clock.Stop()
+    $failures = @()
+    if ($early) {
+        $failures += "Moonlight exited before $Seconds seconds (exit $($process.ExitCode))"
+    } else {
+        # Only a normal window close produces trustworthy session averages.
+        try { $closed = $process.CloseMainWindow() }
+        catch [System.InvalidOperationException] { $closed = $false }
+        if (-not $closed) { $failures += 'Moonlight did not accept the window close' }
+        if (-not $process.WaitForExit(30000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            $failures += 'Moonlight required forced termination'
+        } elseif ($process.ExitCode -ne 0) {
+            $failures += "Moonlight exited with code $($process.ExitCode)"
+        }
+    }
     $log = Get-ChildItem $env:TEMP -Filter 'Moonlight-*.log' | Where-Object LastWriteTime -GE $started |
         Sort-Object LastWriteTime | Select-Object -Last 1
-    $stats = if ($log) { Read-Stats (Get-Content $log.FullName -Raw) }
-    $failures = @()
-    if (-not $stats) { $failures += 'no Moonlight video stats' }
-    else {
+    $stats = if (-not $failures.Count -and $log) { Read-Stats (Get-Content $log.FullName -Raw) }
+    if (-not $failures.Count -and -not $stats) { $failures += 'no Moonlight video stats' }
+    if ($stats) {
         if ($stats.incoming_fps -lt $MinFps) {
             $failures += "incoming $($stats.incoming_fps) fps < $MinFps"
             # The host only sends frames when the picture changes.
@@ -198,7 +212,8 @@ $runs = foreach ($codec in $Codecs) {
         }
         if ($stats.host_avg_ms -ge $MaxHostMs -or $stats.host_avg_ms -le 0) { $failures += "host processing average $($stats.host_avg_ms) ms, limit $MaxHostMs" }
     }
-    $run = [ordered]@{ codec = $codec; mode = "${Resolution}x$Fps"; hdr = $true; bitrate_kbps = $Bitrate; seconds = $Seconds
+    $run = [ordered]@{ codec = $codec; mode = "${Resolution}x$Fps"; hdr = $true; bitrate_kbps = $Bitrate
+        seconds = $clock.Elapsed.TotalSeconds; requested_seconds = $Seconds
         host_version = $hostVersion; stats = $stats; log = $log.FullName; passed = $failures.Count -eq 0; failures = $failures }
     Write-Host ("[$codec] " + $(if ($run.passed) { "passed: $($stats.incoming_fps) fps, host $($stats.host_avg_ms) ms avg ($($stats.host_max_ms) max)" } else { 'FAILED: ' + ($failures -join '; ') }))
     $run

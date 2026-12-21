@@ -662,19 +662,12 @@ pub(super) fn frame_policy(
         virtual_mode,
         stream.vrr_low_latency || launch.vrr_requested,
     );
-    if let Some(limit) = app
+    if let Some(rate_millihz) = app
         .as_ref()
         .and_then(|a| serde_json::to_value(a).ok())
-        .and_then(|a| {
-            butterpollo_media_policy::lossless::options(
-                &a,
-                config,
-                f64::from(stream.fps_millihz()) / 1000.,
-            )
-        })
-        .and_then(|options| options.frame_limit)
+        .and_then(|a| lossless_rate_millihz(&a, config, stream.fps_millihz(), stream.hdr))
     {
-        framegen.rate = Rate(limit.saturating_mul(1000).min(1_000_000));
+        framegen.rate = Rate(rate_millihz.min(1_000_000));
         framegen.enabled = true;
         framegen.follows_display = false;
     }
@@ -690,6 +683,42 @@ pub(super) fn frame_policy(
         framegen = framegen.for_gpu(streams_on_nvidia(config));
     }
     Ok((framegen, device_mode))
+}
+
+/// Compute the Lossless Scaling frame limiter rate in millihertz. When both
+/// `lossless-scaling-rtss-limit` and `lossless-scaling-target-fps` are omitted
+/// (or invalid/non-finite), halve `fps_millihz` directly in integer millihertz
+/// so fractional NTSC rates like 119.88 Hz become 59.94 Hz instead of rounding
+/// to 60.00 Hz and causing a pacing beat.
+fn lossless_rate_millihz(
+    app: &serde_json::Value,
+    config: &Config,
+    fps_millihz: u32,
+    stream_hdr: bool,
+) -> Option<u32> {
+    let parse_finite_positive = |key: &str| {
+        app.get(key)
+            .and_then(|v| match v {
+                serde_json::Value::Number(n) => n.as_f64(),
+                serde_json::Value::String(s) => s.trim().parse().ok(),
+                _ => None,
+            })
+            .filter(|v| v.is_finite() && *v > 0. && *v <= f64::from(u32::MAX))
+    };
+    let options = butterpollo_media_policy::lossless::options_with_hdr(
+        app,
+        config,
+        f64::from(fps_millihz) / 1000.,
+        stream_hdr,
+    )?;
+    let limit = options.frame_limit?;
+    let has_explicit_rtss = parse_finite_positive("lossless-scaling-rtss-limit").is_some();
+    let has_explicit_target = parse_finite_positive("lossless-scaling-target-fps").is_some();
+    if !has_explicit_rtss && !has_explicit_target {
+        Some((fps_millihz / 2).max(1))
+    } else {
+        Some(limit.saturating_mul(1000))
+    }
 }
 
 /// Whether the GPU this host streams with is NVIDIA's, for RTSS's Reflex mode.

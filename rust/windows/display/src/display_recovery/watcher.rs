@@ -6,7 +6,10 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
     process::{Child, Command},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use windows::Win32::{
     Foundation::*,
@@ -18,6 +21,8 @@ use windows::Win32::{
 };
 
 static WATCH: Mutex<Option<(Child, OwnedHandle)>> = Mutex::new(None);
+static WATCH_GENERATION: AtomicU64 = AtomicU64::new(0);
+const WATCH_GEN_ENV: &str = "BUTTERPOLLO_DISPLAY_WATCH_GEN";
 
 /// Wait and release rights for the cross-session display recovery journal mutex.
 const MUTEX_RIGHTS: u32 = 0x0010_0001;
@@ -72,6 +77,13 @@ fn watch_done_names(pid: u32) -> (String, String) {
     )
 }
 
+fn watch_done_names_for(pid: u32, generation: u64) -> (String, String) {
+    (
+        format!("Global\\Butterpollo.DisplayWatch.{pid}.{generation}"),
+        format!("Local\\Butterpollo.DisplayWatch.{pid}.{generation}"),
+    )
+}
+
 fn journal_lock_names(path: &Path) -> (String, String) {
     let hash = butterpollo_crypto::crypto::hash(path.to_string_lossy().to_lowercase().as_bytes());
     let suffix = format!(
@@ -103,11 +115,10 @@ fn create_global_or_local<T>(
     }
 }
 
-pub(super) fn watch_done(pid: u32) -> Result<OwnedHandle> {
-    let (global, local) = watch_done_names(pid);
+fn watch_done_with_names(global: &str, local: &str) -> Result<OwnedHandle> {
     let descriptor = Descriptor::new(EVENT_RIGHTS)?;
     let attributes = descriptor.attributes();
-    let event = create_global_or_local(&global, &local, |name| {
+    let event = create_global_or_local(global, local, |name| {
         // SAFETY: `name` is NUL-terminated and `attributes` outlives the call, which copies the descriptor.
         unsafe {
             CreateEventExW(
@@ -121,6 +132,16 @@ pub(super) fn watch_done(pid: u32) -> Result<OwnedHandle> {
     .context("opening display watch event")?;
     // SAFETY: `event` was freshly returned by CreateEventExW and is owned exactly once.
     Ok(unsafe { OwnedHandle::from_raw_handle(event.0) })
+}
+
+pub(super) fn watch_done(pid: u32) -> Result<OwnedHandle> {
+    let (global, local) = watch_done_names(pid);
+    watch_done_with_names(&global, &local)
+}
+
+pub(super) fn watch_done_for(pid: u32, generation: u64) -> Result<OwnedHandle> {
+    let (global, local) = watch_done_names_for(pid, generation);
+    watch_done_with_names(&global, &local)
 }
 
 pub(super) fn finish_watch(path: &Path) -> Result<()> {
@@ -259,13 +280,19 @@ pub(super) fn watch(path: &Path) -> Result<()> {
         && process.try_wait()?.is_none()
     {
         // SAFETY: The watcher entry owns the event for this nonblocking check.
-        if unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), 0) } == WAIT_OBJECT_0 {
-            bail!("display recovery helper is still stopping");
+        if unsafe { WaitForSingleObject(HANDLE(event.as_raw_handle()), 0) } != WAIT_OBJECT_0 {
+            return Ok(());
         }
-        return Ok(());
+        // Previous watcher is stalled after being signaled to stop; start a
+        // replacement with a fresh per-spawn event name instead of locking out
+        // display recovery until host restart.
+        tracing::warn!(
+            "previous display recovery helper is still stopping; starting replacement watcher with a unique event"
+        );
     }
-    let done = watch_done(std::process::id())?;
-    // SAFETY: This new watcher owns the event until it exits; the previous child is already done.
+    let generation = WATCH_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let done = watch_done_for(std::process::id(), generation)?;
+    // SAFETY: This new watcher owns the uniquely named event until it exits.
     unsafe { ResetEvent(HANDLE(done.as_raw_handle()))? };
     let spawn = |flags: u32| -> Result<std::process::Child> {
         Ok(Command::new(std::env::current_exe()?)
@@ -273,15 +300,19 @@ pub(super) fn watch(path: &Path) -> Result<()> {
             .arg(std::process::id().to_string())
             .arg("--config-dir")
             .arg(path.parent().context("journal directory missing")?)
+            .env(WATCH_GEN_ENV, generation.to_string())
             .creation_flags(flags)
             .spawn()?)
     };
     // Escape the host's job, otherwise a service stop would also kill recovery.
     // A job that forbids breaking away (a launcher, a terminal) refuses that
-    // with access denied, and every frame limit and display change failed on
-    // it; the helper then stays in the job and still covers a host crash.
+    // with access denied; fall back to job-bound with a visible warning so
+    // the helper still covers a host crash.
     let started = spawn(CREATE_BREAKAWAY_FROM_JOB.0 | CREATE_NO_WINDOW.0).or_else(|error| {
-        tracing::debug!(%error, "display recovery helper cannot leave the host's job");
+        tracing::warn!(
+            %error,
+            "display recovery helper cannot leave the host's job; running job-bound"
+        );
         spawn(CREATE_NO_WINDOW.0)
     });
     *child = Some((
@@ -304,7 +335,13 @@ pub fn wait_and_recover(pid: u32, directory: &Path) -> Result<()> {
     if owner.pid != pid {
         return Ok(());
     }
-    let done = watch_done(pid)?;
+    let done = match std::env::var(WATCH_GEN_ENV)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        Some(generation) => watch_done_for(pid, generation)?,
+        None => watch_done(pid)?,
+    };
     // SAFETY: The successfully opened process handle has synchronization rights and
     // remains owned until the wait finishes; every exit path closes it exactly once.
     unsafe {
@@ -371,6 +408,13 @@ mod tests {
         let (global_watch, local_watch) = watch_done_names(42);
         assert_eq!(global_watch, "Global\\Butterpollo.DisplayWatch.42");
         assert_eq!(local_watch, "Local\\Butterpollo.DisplayWatch.42");
+
+        let (global_gen1, local_gen1) = watch_done_names_for(42, 1);
+        let (global_gen2, local_gen2) = watch_done_names_for(42, 2);
+        assert_eq!(global_gen1, "Global\\Butterpollo.DisplayWatch.42.1");
+        assert_eq!(local_gen1, "Local\\Butterpollo.DisplayWatch.42.1");
+        assert_ne!(global_gen1, global_gen2);
+        assert_ne!(local_gen1, local_gen2);
     }
 
     #[test]

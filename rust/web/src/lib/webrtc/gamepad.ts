@@ -14,25 +14,6 @@ export type PadSnapshot = {
 
 export type PadMessage = { v: 2; type: string; controllerId: number; [field: string]: unknown };
 
-/** Gamepad API button index and its bit in `gamepad-state`. Indices 6 and 7 are the triggers. */
-const BUTTON_BITS: readonly [number, number][] = [
-  [0, 0], // A
-  [1, 1], // B
-  [2, 2], // X
-  [3, 3], // Y
-  [4, 4], // left bumper
-  [5, 5], // right bumper
-  [8, 6], // back
-  [9, 7], // start
-  [10, 8], // left stick
-  [11, 9], // right stick
-  [12, 10], // d-pad up
-  [13, 11], // d-pad down
-  [14, 12], // d-pad left
-  [15, 13], // d-pad right
-  [16, 14], // guide
-];
-
 /** An unchanged state is sent again this often, as the TV app does. */
 export const KEEPALIVE_MS = 250;
 
@@ -67,7 +48,26 @@ export function connectedMessage(pad: PadSnapshot): PadMessage {
 }
 
 function padButtons(pad: PadSnapshot): number {
-  return BUTTON_BITS.reduce((mask, [index, bit]) => (pad.buttons[index]?.pressed ? mask | (1 << bit) : mask), 0);
+  const b = pad.buttons;
+  const len = b.length;
+  if (len === 0) return 0;
+  let mask = 0;
+  if (b[0]?.pressed) mask |= 1;
+  if (len > 1 && b[1]?.pressed) mask |= 2;
+  if (len > 2 && b[2]?.pressed) mask |= 4;
+  if (len > 3 && b[3]?.pressed) mask |= 8;
+  if (len > 4 && b[4]?.pressed) mask |= 16;
+  if (len > 5 && b[5]?.pressed) mask |= 32;
+  if (len > 8 && b[8]?.pressed) mask |= 64;
+  if (len > 9 && b[9]?.pressed) mask |= 128;
+  if (len > 10 && b[10]?.pressed) mask |= 256;
+  if (len > 11 && b[11]?.pressed) mask |= 512;
+  if (len > 12 && b[12]?.pressed) mask |= 1024;
+  if (len > 13 && b[13]?.pressed) mask |= 2048;
+  if (len > 14 && b[14]?.pressed) mask |= 4096;
+  if (len > 15 && b[15]?.pressed) mask |= 8192;
+  if (len > 16 && b[16]?.pressed) mask |= 16384;
+  return mask;
 }
 
 const sameNumber = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
@@ -119,6 +119,7 @@ type KnownPad = {
   rightStickX: number;
   rightStickY: number;
   at: number;
+  seen: number;
 };
 
 /**
@@ -128,18 +129,21 @@ type KnownPad = {
 export class Pads {
   private known = new Map<number, KnownPad>();
   private seq = 0;
+  private tick = 0;
 
   poll(pads: readonly (PadSnapshot | null)[], now: number): { control: PadMessage[]; gamepad: PadMessage[] } {
     const control: PadMessage[] = [];
     const gamepad: PadMessage[] = [];
-    const present = new Set<number>();
-    for (const pad of pads) {
+    const tick = ++this.tick;
+    let presentCount = 0;
+    for (let i = 0; i < pads.length; i++) {
+      const pad = pads[i];
       if (!pad || typeof pad.index !== 'number') continue;
       const id = pad.id ?? '';
-      present.add(pad.index);
       let known = this.known.get(pad.index);
       if (known && known.id !== id) {
         control.push({ v: 2, type: 'gamepad-disconnected', controllerId: pad.index });
+        if (known.seen === tick) presentCount--;
         known = undefined;
       }
       if (!known) {
@@ -155,16 +159,23 @@ export class Pads {
           rightStickX: 0,
           rightStickY: 0,
           at: -Infinity,
+          seen: tick,
         };
         this.known.set(pad.index, known);
+        presentCount++;
+      } else if (known.seen !== tick) {
+        known.seen = tick;
+        presentCount++;
       }
       const buttons = padButtons(pad);
-      const leftTrigger = pad.buttons[6]?.value ?? 0;
-      const rightTrigger = pad.buttons[7]?.value ?? 0;
-      const leftStickX = pad.axes[0] ?? 0;
-      const leftStickY = pad.axes[1] ?? 0;
-      const rightStickX = pad.axes[2] ?? 0;
-      const rightStickY = pad.axes[3] ?? 0;
+      const padBtns = pad.buttons;
+      const padAxes = pad.axes;
+      const leftTrigger = padBtns[6]?.value ?? 0;
+      const rightTrigger = padBtns[7]?.value ?? 0;
+      const leftStickX = padAxes[0] ?? 0;
+      const leftStickY = padAxes[1] ?? 0;
+      const rightStickX = padAxes[2] ?? 0;
+      const rightStickY = padAxes[3] ?? 0;
       const changed =
         !known.hasState ||
         known.buttons !== buttons ||
@@ -199,10 +210,12 @@ export class Pads {
         known.at = now;
       }
     }
-    for (const index of [...this.known.keys()]) {
-      if (present.has(index)) continue;
-      this.known.delete(index);
-      control.push({ v: 2, type: 'gamepad-disconnected', controllerId: index });
+    if (presentCount < this.known.size) {
+      for (const [index, known] of this.known) {
+        if (known.seen === tick) continue;
+        this.known.delete(index);
+        control.push({ v: 2, type: 'gamepad-disconnected', controllerId: index });
+      }
     }
     return { control, gamepad };
   }

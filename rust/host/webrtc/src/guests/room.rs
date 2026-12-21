@@ -664,7 +664,9 @@ pub(crate) fn start(
         settings.bitrate_kbps,
         2,
     );
-    cap_stream_resolution(&mut negotiated, &h.config.read().unwrap(), &launch.warnings);
+    let cap_config = butterpollo_stream::stream::effective_config(h, &launch)
+        .unwrap_or_else(|_| h.config.read().unwrap().clone());
+    cap_stream_resolution(&mut negotiated, &cap_config, &launch.warnings);
     if start_guard.is_cancelled() || !server_still_on() {
         cancel(h, &launch);
         return Err(cancelled_err());
@@ -694,6 +696,10 @@ pub(crate) fn start(
     input.bind(session.clone());
     media.start(h.clone(), session.clone());
 
+    // Set before `owner_started` so a guest joining as the room opens cannot
+    // inherit the previous stream's adaptation flag.
+    rt.guests
+        .set_bitrate_adaptation(super::bitrate_adaptation_for(h, Some(&session)));
     let owner = OwnerGuard::new(
         h,
         Owner {
@@ -706,8 +712,6 @@ pub(crate) fn start(
             networked_owner: false,
         },
     );
-    rt.guests
-        .set_bitrate_adaptation(super::bitrate_adaptation_for(h, Some(&session)));
 
     let info = GuestRoomInfo {
         codec: settings.codec.name().to_owned(),

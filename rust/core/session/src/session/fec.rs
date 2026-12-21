@@ -485,12 +485,22 @@ impl<P, A> Session<P, A> {
             let first = !fec.reported();
             (first, fec.observe(now, &report).map_err(|e| e.to_string())?)
         };
+        let whole_pending = self
+            .whole_payload_fec
+            .lock()
+            .unwrap()
+            .as_mut()
+            .and_then(|whole| whole.observe(now, &report).ok().flatten());
         // The tables are built without the lock every frame takes: frames keep
-        // the previous estimate until they are in.
+        // the previous estimate until they are in. Build once when both
+        // controllers want the same loss.
         let estimate =
             pending.map(butterpollo_media_policy::statistical_fec::PendingEstimate::build);
-        let whole_estimate =
-            pending.map(butterpollo_media_policy::statistical_fec::PendingEstimate::build);
+        let whole_estimate = match whole_pending {
+            Some(wp) if Some(wp) == pending => estimate.clone(),
+            Some(wp) => Some(wp.build()),
+            None => None,
+        };
         {
             let mut client = self.client_fec.lock().unwrap();
             let Some(fec) = client.as_mut() else {
@@ -503,11 +513,10 @@ impl<P, A> Session<P, A> {
             let percent = fec.percent(now, self.typical_fec_shards());
             self.fec_percent.store(percent as u32, Ordering::Release);
         }
-        if let Some(whole) = self.whole_payload_fec.lock().unwrap().as_mut() {
-            let _ = whole.observe(now, &report);
-            if let Some(estimate) = whole_estimate {
-                whole.install(estimate);
-            }
+        if let Some(estimate) = whole_estimate
+            && let Some(whole) = self.whole_payload_fec.lock().unwrap().as_mut()
+        {
+            whole.install(estimate);
         }
         *self.last_fec_report_at.lock().unwrap() = Some(now);
         self.fec_revision.fetch_add(1, Ordering::Release);
@@ -771,5 +780,120 @@ impl<P, A> Session<P, A> {
         });
         self.follow_fec_report(timed_out);
         log
+    }
+}
+
+#[cfg(test)]
+mod whole_payload_fec_tests {
+    use super::*;
+    use butterpollo_media_policy::extensions::FecChoice;
+    use butterpollo_media_policy::statistical_fec::{FecReport, StatisticalFec};
+
+    fn test_launch(id: &str) -> Launch {
+        Launch {
+            id: id.into(),
+            client: crate::state::Client {
+                name: "fixture".into(),
+                cert: String::new(),
+                uuid: "client".into(),
+                perm: u32::MAX,
+                enabled: true,
+                extra: Default::default(),
+            },
+            peer: "127.0.0.1".parse().unwrap(),
+            app_id: 1,
+            background: None,
+            key: [0; 16],
+            key_id: 1,
+            ping: "ping".into(),
+            connect_data: 1,
+            role: Role::Stream,
+            created: Instant::now(),
+            rtsp_encrypted: true,
+            rtsp_counter: Arc::new(AtomicU32::new(1)),
+            rtsp_received: Default::default(),
+            preparation: Default::default(),
+            limiter_policy: Default::default(),
+            vrr_requested: false,
+            host_audio: false,
+            requested_rate: 0,
+            options: Default::default(),
+            audio_preparation: Default::default(),
+            preparing: Default::default(),
+            transport: Default::default(),
+            roaming_offered: Default::default(),
+            claimed_until: None,
+            nucleus: None,
+            held: None,
+            warnings: Default::default(),
+        }
+    }
+
+    #[test]
+    fn whole_payload_fec_only_installs_its_own_observed_estimate() {
+        let start = Instant::now();
+        let session = Session::new(test_launch("whole-fec-iso"), Negotiated::default());
+        session.configure_fec_choice(FecChoice::Auto, 20, 50);
+
+        // Advance `whole_payload_fec` to seq = 0 with zero loss so a second
+        // report with seq = 0 is rejected as stale by `whole_payload_fec`
+        // while `client_fec` accepts it with 5% loss.
+        let r0_clean = FecReport {
+            seq: 0,
+            interval_ms: 1000,
+            data_shards: 100,
+            parity_shards: 0,
+            missing_shards: 0,
+            ..Default::default()
+        };
+        {
+            let mut whole = StatisticalFec::new(50, 20, 0, start);
+            whole.report(start, &r0_clean).unwrap();
+            assert_eq!(whole.loss(), Some(0.0));
+            *session.whole_payload_fec.lock().unwrap() = Some(whole);
+        }
+
+        let r0_lossy = FecReport {
+            seq: 0,
+            interval_ms: 1000,
+            data_shards: 90,
+            parity_shards: 10,
+            missing_shards: 5,
+            ..Default::default()
+        };
+        session
+            .record_fec_report_at(&r0_lossy.encode(), start)
+            .unwrap();
+        assert_eq!(
+            session.client_fec.lock().unwrap().as_ref().unwrap().loss(),
+            Some(0.05)
+        );
+        assert_eq!(
+            session
+                .whole_payload_fec
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .loss(),
+            Some(0.0),
+            "whole_payload_fec must not install client_fec's estimate when its own observe() returned none"
+        );
+
+        // A report accepted by `whole_payload_fec` updates it from its own observe().
+        let r1_lossy = FecReport { seq: 1, ..r0_lossy };
+        session
+            .record_fec_report_at(&r1_lossy.encode(), start + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(
+            session
+                .whole_payload_fec
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .loss(),
+            Some(0.05)
+        );
     }
 }

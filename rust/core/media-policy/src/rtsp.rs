@@ -169,6 +169,10 @@ pub struct Negotiated {
     /// Client opted into AEAD authentication for audio and microphone datagrams (`x-rl-audio.aead:1`).
     #[serde(default)]
     pub audio_aead: bool,
+    /// Opt-in Wi-Fi radio keep-awake gap-fill interval in ms (`x-rl-video[0].wifiKeepAwake`);
+    /// 0 disables it, nonzero is clamped to `2..=10` ms.
+    #[serde(default)]
+    pub wifi_keepawake_ms: u16,
 }
 /// `fec_percentage`'s default.
 fn default_launch_fec() -> u8 {
@@ -228,6 +232,7 @@ impl Default for Negotiated {
             audio_redundancy: false,
             cipher_choice: 0,
             audio_aead: false,
+            wifi_keepawake_ms: 0,
         }
     }
 }
@@ -475,6 +480,10 @@ impl Negotiated {
         n.pyrowave_client_link_mbps = get("x-ss-video[0].pyrowaveLinkMbps", 0)?;
         n.client_wireless = get("x-rl-video[0].clientWireless", 0)? == 1;
         n.client_recv_buf_kib = get(rubylight_protocol::video_packet::RECV_BUF_KIB_ATTRIBUTE, 0)?;
+        n.wifi_keepawake_ms = rubylight_protocol::wifi_keepawake::clamp_interval_ms(get(
+            rubylight_protocol::wifi_keepawake::ANNOUNCE_ATTRIBUTE,
+            0,
+        )?);
         n.pyrowave_client_pace_mbps = get("x-ss-video[0].pyrowavePaceMbps", 0)?;
         // Read whether or not there is record framing, so a bad value fails either way.
         let row_order = get("x-ss-video[0].pyrowaveRowOrder", 0)?;

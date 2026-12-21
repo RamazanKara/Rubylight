@@ -255,6 +255,7 @@ pub struct Control {
     shadow: bool,
     clock: ClientClock,
     continuity: Continuity,
+    last_path_start_us: u64,
     last_seq: Option<u32>,
     buffer: Vec<PacketResult>,
     budget: Option<crate::adaptive_bitrate::WireBudget>,
@@ -454,9 +455,14 @@ impl Control {
         }
         // After roaming an unmatched train may be entirely from the
         // previous route. It cannot arm the controller or advance its clock.
-        let roamed = ledger.path_start_us.load(Ordering::Acquire) != 0;
+        let path_start_us = ledger.path_start_us.load(Ordering::Acquire);
+        let roamed = path_start_us != 0;
         if roamed && self.buffer.is_empty() {
             return false;
+        }
+        if path_start_us != self.last_path_start_us {
+            self.last_path_start_us = path_start_us;
+            self.continuity = Continuity::default();
         }
         // The first joined report can straddle the handover. Only its
         // matched packets are evidence about this path.
@@ -553,5 +559,78 @@ impl Control {
             }
             None => serde_json::json!({ "state": "off" }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rubylight_protocol::transport_feedback::FLAG_SKIPPED;
+
+    fn packet(id: u16) -> [u8; 16] {
+        let mut buf = [0u8; 16];
+        buf[0] = 0x80;
+        buf[2..4].copy_from_slice(&id.to_be_bytes());
+        buf
+    }
+
+    fn report(seq: u32, base: u16, base_arrival_us: u32, skipped: bool) -> TransportFeedback {
+        TransportFeedback {
+            seq,
+            base,
+            base_arrival_us,
+            stride: 1,
+            late: 0,
+            flags: if skipped { FLAG_SKIPPED } else { 0 },
+            entries: vec![0],
+        }
+    }
+
+    #[test]
+    fn continuity_resets_when_path_start_changes_across_roam() {
+        let start = Instant::now();
+        let ledger = SendLedger::new(start);
+        ledger.enable(false);
+        let mut control = Control {
+            cc: Some(Congestion::new(2_000_000, 50_000_000)),
+            ..Control::default()
+        };
+
+        // Report on initial path (id 10).
+        let t0 = start + Duration::from_millis(10);
+        ledger.record(&[packet(10)], 66, t0);
+        let r1 = report(1, 10, 10_000, true);
+        assert!(control.on_report_parsed(&ledger, ledger.micros(t0) + 1_000, &r1, 24));
+        assert_eq!(control.cc.as_ref().unwrap().counters().lost, 0);
+
+        // Roam #1: ledger advances path_start_us and packet ids jump by 20.
+        let t1 = start + Duration::from_millis(50);
+        ledger.new_path(t1);
+        let t1_send = t1 + Duration::from_millis(10);
+        ledger.record(&[packet(30)], 66, t1_send);
+        let r2 = report(2, 30, 50_000, true);
+        assert!(control.on_report_parsed(&ledger, ledger.micros(t1_send) + 1_000, &r2, 24));
+        // Jump across roam must NOT be counted as lost packets.
+        assert_eq!(control.cc.as_ref().unwrap().counters().lost, 0);
+        assert_eq!(
+            control.last_path_start_us,
+            ledger.path_start_us.load(Ordering::Acquire)
+        );
+
+        // Roam #2 while feedback_seen is already true: continuity still resets.
+        let t2 = start + Duration::from_millis(100);
+        ledger.new_path(t2);
+        let t2_send = t2 + Duration::from_millis(10);
+        ledger.record(&[packet(50)], 66, t2_send);
+        let r3 = report(3, 50, 100_000, true);
+        assert!(control.on_report_parsed(&ledger, ledger.micros(t2_send) + 1_000, &r3, 24));
+        assert_eq!(control.cc.as_ref().unwrap().counters().lost, 0);
+
+        // Same path: a genuine skip of 5 packets IS counted as loss.
+        let t3_send = t2 + Duration::from_millis(20);
+        ledger.record(&[packet(56)], 66, t3_send);
+        let r4 = report(4, 56, 110_000, true);
+        assert!(control.on_report_parsed(&ledger, ledger.micros(t3_send) + 1_000, &r4, 24));
+        assert_eq!(control.cc.as_ref().unwrap().counters().lost, 5);
     }
 }

@@ -525,6 +525,63 @@ class AbScriptsCleanup(unittest.TestCase):
             stop_host.assert_called_once_with('HOST')
             release_locks.assert_called_once_with()
 
+    def test_settings_ab_compositor_uses_debug_property_without_retired_pref(self):
+        import fec_wifi_ab, settings_ab
+
+        self.assertEqual(settings_ab.resolve_compositor_mode('compositor', 'sc10'), 'sc10')
+        self.assertEqual(settings_ab.resolve_compositor_mode('tv', 'on'), 'sc1')
+        self.assertEqual(settings_ab.resolve_compositor_mode('tv', 'off'), 'off')
+        self.assertEqual(settings_ab.resolve_compositor_mode('submit', 'on'), '')
+        with self.assertRaises(SystemExit):
+            settings_ab.resolve_compositor_mode('submit', 'sc10')
+
+        pushed_xml = []
+
+        def capture_push(*args, **kwargs):
+            if args and args[0] == 'push':
+                pushed_xml.append(pathlib.Path(args[1]).read_text())
+            return ''
+
+        stored = {'xml': '<map>\n</map>\n'}
+
+        def fake_run_as(cmd, **kwargs):
+            if cmd.startswith('cp '):
+                stored['xml'] = pushed_xml[-1]
+            return stored['xml']
+
+        with mock.patch.object(fec_wifi_ab, 'set_prefs'), \
+                mock.patch.object(fec_wifi_ab, 'adb', side_effect=capture_push), \
+                mock.patch.object(fec_wifi_ab, 'run_as', side_effect=fake_run_as), \
+                mock.patch.object(fec_wifi_ab, 'sh'):
+            settings_ab.set_prefs('compositor', 'sc10', True)
+
+        self.assertNotIn('checkbox_tv_display_compatibility', stored['xml'])
+
+        # Property readback mismatch must fail loudly.
+        with mock.patch.object(fec_wifi_ab, 'sh', side_effect=['', 'off']):
+            with self.assertRaisesRegex(SystemExit, 'did not take'):
+                settings_ab.set_compositor_prop('sc10')
+
+        # Logcat verification enforces effective layer/interval and rejects silent view_alpha fallback.
+        self.assertEqual(
+            settings_ab.verify_compositor_log(
+                'sc10',
+                'I LimeLog: Compositor keepalive active: layer=surface_control_clear (100 ms), trigger=debug:sc10\n',
+            ),
+            'layer=surface_control_clear (100 ms), trigger=debug:sc10',
+        )
+        with self.assertRaisesRegex(SystemExit, 'view_alpha'):
+            settings_ab.verify_compositor_log(
+                'sc10',
+                'W LimeLog: Compositor keepalive falling back to view_alpha after SurfaceControl start failure\n'
+                'I LimeLog: Compositor keepalive active: layer=view_alpha (100 ms), trigger=debug:sc10\n',
+            )
+        with self.assertRaisesRegex(SystemExit, 'still activated'):
+            settings_ab.verify_compositor_log(
+                'off',
+                'I LimeLog: Compositor keepalive active: layer=view_black (100 ms), trigger=auto:keep_on\n',
+            )
+
     def test_host_gone_closes_handle_and_waits_for_logcat_before_reading(self):
         import fec_wifi_ab, host_gone
 

@@ -167,9 +167,12 @@ fn a_vigem_pad_that_will_not_unplug_frees_its_slot_with_its_client() {
 #[test]
 fn a_nintendo_controller_without_the_switch_profile_is_warned_about() {
     use butterpollo_input_policy::input_policy::{
-        VHF_DS4, VHF_DUALSENSE, VHF_SWITCH, VHF_XBOX_SERIES,
+        VHF_DS4, VHF_DUALSENSE, VHF_SWITCH, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT,
+        VHF_XBOX_SERIES,
     };
     assert_eq!(switch_fallback(0, 3, 0x30, VHF_SWITCH), None);
+    assert_eq!(switch_fallback(0, 3, 0x30, VHF_SWITCH_JOYCON_LEFT), None);
+    assert_eq!(switch_fallback(0, 3, 0x30, VHF_SWITCH_JOYCON_RIGHT), None);
     assert_eq!(
         switch_fallback(0, 1, 0x30, VHF_DUALSENSE),
         None,
@@ -904,5 +907,109 @@ fn vhf_steam_controller_suppresses_unchanged_controller_submits_during_trackpad_
             .any(|call| call == &submit_call),
         "release_all must always submit neutral report: {:?}",
         script(&mut pads).calls
+    );
+}
+
+#[test]
+fn individual_joycon_supports_motion_battery_and_preserves_sl_sr_paddles() {
+    let _stranded = stranded_slots();
+    use butterpollo_input_policy::input_policy::{
+        GripTarget, PADDLES, VHF_SWITCH, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT,
+    };
+    use rubylight_protocol::controller_identity::{
+        ControllerIdentity, NINTENDO, SWITCH_JOYCON_LEFT, SWITCH_JOYCON_PAIR, SWITCH_JOYCON_RIGHT,
+    };
+
+    let mut pads = scripted_pads();
+    pads.profile = 0;
+    pads.available |= (1 << (VHF_SWITCH - 1))
+        | (1 << (VHF_SWITCH_JOYCON_LEFT - 1))
+        | (1 << (VHF_SWITCH_JOYCON_RIGHT - 1));
+    // Even if Steam Deck back_grip_* settings remap paddles, individual Joy-Con SL/SR survive.
+    pads.policy.back_grips = [Some(GripTarget::Buttons(0x1000)); 4];
+
+    pads.apply(&Event::ControllerIdentity(ControllerIdentity {
+        controller: 0,
+        vendor: NINTENDO,
+        product: SWITCH_JOYCON_RIGHT,
+    }))
+    .unwrap();
+    pads.apply(&Event::Arrival {
+        id: 0,
+        kind: 3,
+        capabilities: 0x30,
+        buttons: 0x05_0200 | 0xF000,
+    })
+    .unwrap();
+    assert_eq!(pads.profiles.get(&0), Some(&VHF_SWITCH_JOYCON_RIGHT));
+    assert!(pads.motion_supported(0));
+
+    // Motion and battery events forward to the driver rather than dropping.
+    script(&mut pads).motion_calls.clear();
+    script(&mut pads).battery_calls.clear();
+    pads.apply(&Event::Motion {
+        id: 0,
+        kind: 2,
+        xyz: [10.0, -5.0, 2.0],
+    })
+    .unwrap();
+    pads.apply(&Event::Battery {
+        id: 0,
+        state: 2,
+        percent: 80,
+    })
+    .unwrap();
+    assert_eq!(script(&mut pads).motion_calls.len(), 1);
+    assert_eq!(script(&mut pads).motion_calls[0].1, 2);
+    assert_eq!(script(&mut pads).battery_calls.len(), 1);
+    assert_eq!(
+        (
+            script(&mut pads).battery_calls[0].1,
+            script(&mut pads).battery_calls[0].2
+        ),
+        (2, 80)
+    );
+
+    // SL/SR paddle bits on Joy-Con (R) are NOT stripped by back_grip_* mapping.
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: PADDLES[0] | PADDLES[2],
+        left_trigger: 0,
+        right_trigger: 255,
+        sticks: [0; 4],
+    })
+    .unwrap();
+    assert_eq!(
+        script(&mut pads).last_buttons,
+        Some(PADDLES[0] | PADDLES[2])
+    );
+
+    // Pairing updates identity to SWITCH_JOYCON_PAIR -> switches slot to Switch Pro AND seeds
+    // held state immediately onto the replacement pad.
+    script(&mut pads).last_buttons = None;
+    pads.apply(&Event::ControllerIdentity(ControllerIdentity {
+        controller: 0,
+        vendor: NINTENDO,
+        product: SWITCH_JOYCON_PAIR,
+    }))
+    .unwrap();
+    assert_eq!(pads.profiles.get(&0), Some(&VHF_SWITCH));
+    // On Switch Pro (with back_grips mapped to A=0x1000), seeded held paddles map to A.
+    assert_eq!(script(&mut pads).last_buttons, Some(0x1000));
+
+    // Unpairing to Joy-Con (L) switches slot to VHF_SWITCH_JOYCON_LEFT and seeds native paddles.
+    script(&mut pads).last_buttons = None;
+    pads.apply(&Event::ControllerIdentity(ControllerIdentity {
+        controller: 0,
+        vendor: NINTENDO,
+        product: SWITCH_JOYCON_LEFT,
+    }))
+    .unwrap();
+    assert_eq!(pads.profiles.get(&0), Some(&VHF_SWITCH_JOYCON_LEFT));
+    assert!(pads.motion_supported(0));
+    assert_eq!(
+        script(&mut pads).last_buttons,
+        Some(PADDLES[0] | PADDLES[2])
     );
 }

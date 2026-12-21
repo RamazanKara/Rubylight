@@ -675,7 +675,7 @@ pub fn summary(
     lines.join("\n")
 }
 /// What setup changes beyond the install folder, and what Rubylight sends.
-pub const SYSTEM_CHANGES: &str = "Setup installs the Rubylight service, a firewall rule for streaming, and virtual display and virtual gamepad drivers. It adds certificates to Windows so those drivers and the local web console are trusted; uninstalling removes them. Rubylight checks GitHub for updates once a day; you can turn that off in Settings. Privacy: ramazankara.github.io/Rubylight/docs/privacy.html";
+pub const SYSTEM_CHANGES: &str = "Setup installs the Rubylight service, a firewall rule for streaming, and virtual display and virtual gamepad drivers. It adds certificates to Windows so those drivers and the local web console are trusted; uninstalling removes them. Rubylight checks GitHub for updates once an hour; you can turn that off in Settings. Privacy: ramazankara.github.io/Rubylight/docs/privacy.html";
 /// [`SYSTEM_CHANGES`] for this Windows build. The virtual display driver is promised only
 /// where IddCx 1.10 ships (Windows 11 23H2, build 22631) — the same gate the driver install
 /// uses (`system::virtual_display_supported`, which records any skip as the host console's
@@ -686,7 +686,7 @@ pub fn system_changes(build: Option<u32>) -> String {
         return SYSTEM_CHANGES.to_owned();
     }
     format!(
-        "Setup installs the Rubylight service, a firewall rule for streaming, and the virtual gamepad driver. It adds certificates to Windows so those drivers and the local web console are trusted; uninstalling removes them. The virtual display driver needs Windows 11 23H2 or later (IddCx 1.10, build {}), and this PC is on build {}, so streams will use a physical display. Rubylight checks GitHub for updates once a day; you can turn that off in Settings. Privacy: ramazankara.github.io/Rubylight/docs/privacy.html",
+        "Setup installs the Rubylight service, a firewall rule for streaming, and the virtual gamepad driver. It adds certificates to Windows so those drivers and the local web console are trusted; uninstalling removes them. The virtual display driver needs Windows 11 23H2 or later (IddCx 1.10, build {}), and this PC is on build {}, so streams will use a physical display. Rubylight checks GitHub for updates once an hour; you can turn that off in Settings. Privacy: ramazankara.github.io/Rubylight/docs/privacy.html",
         system::IDDCX_1_10_BUILD,
         build.unwrap_or_default()
     )

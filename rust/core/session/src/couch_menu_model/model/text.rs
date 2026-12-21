@@ -32,7 +32,7 @@ impl Widget {
                 max: range.max,
             },
             Control::Choice { .. } => Self::Choice,
-            Control::Text(_) => Self::Text,
+            Control::Action(_) | Control::Text(_) => Self::Text,
         }
     }
 }
@@ -48,7 +48,7 @@ pub(super) fn shown(s: &Strings, control: &Control) -> String {
             Some(unit) => format!("{value} {unit}"),
             None => value.to_string(),
         },
-        Control::Text(text) => text.clone(),
+        Control::Action(text) | Control::Text(text) => text.clone(),
     }
 }
 

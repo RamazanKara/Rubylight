@@ -136,15 +136,18 @@ impl SessionThread<'_> {
         // A stable surplus of WGC compositions can also be aligned
         // with the game's updates.
         let vrr = s.config.vrr_low_latency;
-        let arrival_pacing = vrr
-            || butterpollo_media_policy::stream_policy::Pacing::from_config(&c)
-                == butterpollo_media_policy::stream_policy::Pacing::Arrival;
+        let pacing = butterpollo_media_policy::stream_policy::Pacing::from_config(&c);
+        let arrival_pacing =
+            vrr || pacing == butterpollo_media_policy::stream_policy::Pacing::Arrival;
+        let hybrid_pacing =
+            !vrr && pacing == butterpollo_media_policy::stream_policy::Pacing::Arrival;
         let source_phase_eligible = vrr || config::frame_pacing_predictive(&c);
         let new_pacer = |rates: &butterpollo_media_policy::reconfigure::Rates, cfg: &Config| {
             let predictive = config::frame_pacing_predictive(cfg);
             butterpollo_media_policy::stream_policy::Pacer::new(Instant::now(), rates.period)
                 .with_static_period(rates.static_period)
                 .with_prediction(predictive)
+                .with_hybrid(hybrid_pacing)
                 .with_prediction_floor(if vrr {
                     Duration::from_millis(2)
                 } else {
@@ -270,6 +273,9 @@ impl SessionThread<'_> {
         // for the per-claim trace.
         let mut first_seen: Option<(usize, Instant, Option<Duration>, Option<Instant>)> = None;
         let mut video_qos = crate::stream::qos::Tagged::default();
+        let mut cached_peer: Option<SocketAddr> = None;
+        let mut cached_peer_roams = s.roams();
+        let mut peer_checked_at: Option<Instant> = None;
         let mut admission_trace = trace_send.then(AdmissionTrace::default);
         let mut trace_attempt = 0_u64;
         // The checks the encode loop still makes a frame (display
@@ -442,7 +448,19 @@ impl SessionThread<'_> {
                         .is_guest_room()
                         .then_some(SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0)))
                 }),
-                None => m.peers.lock().unwrap().get(&s.launch.id, false),
+                None => {
+                    const PEER_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+                    let roams = s.roams();
+                    if cached_peer.is_none()
+                        || roams != cached_peer_roams
+                        || peer_checked_at.is_none_or(|at| at.elapsed() >= PEER_REFRESH_INTERVAL)
+                    {
+                        cached_peer = m.peers.lock().unwrap().get(&s.launch.id, false);
+                        cached_peer_roams = roams;
+                        peer_checked_at = Some(Instant::now());
+                    }
+                    cached_peer
+                }
             };
             let Some(peer) = peer else {
                 // A roam drops the old path's address until the new one pings.

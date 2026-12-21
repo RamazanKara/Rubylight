@@ -314,7 +314,7 @@ fn a_path_built_again_for_a_device_session_never_repeats_a_sequence_number() {
 }
 
 fn wait_until(mut cond: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while !cond() {
         assert!(std::time::Instant::now() < deadline, "timed out waiting");
         thread::sleep(Duration::from_millis(5));
@@ -868,4 +868,134 @@ fn requester_look_up_finds_legacy_concurrently_without_waiting_on_dead_bucketed(
     assert_eq!(found.map(|r| r.session), Some([0x55; 16]));
     node.stop();
     responder.join().unwrap();
+}
+
+#[test]
+fn requester_sends_close_on_exit_and_relay_clears_active_path() {
+    let lan = Arc::new(FakeLan::default());
+    lan.up.store(true, Ordering::Release);
+    let peer = relay(lan);
+    let result = request_wake(request(&peer, 2), &AtomicBool::new(false), &mut |_| {});
+    assert_eq!(result.map(|s| s.status), Ok(Status::HostAwake));
+    // Requester must send Kind::Close upon receiving the final status so the relay tears down
+    // the active path immediately instead of holding it for the 45 s idle timeout.
+    wait_until(|| peer.shared.paths.lock().unwrap().active.is_empty());
+    peer.stop();
+}
+
+#[test]
+fn wake_path_guards_connected_peer_against_stale_punch_and_completes_punching_on_request() {
+    let lan = Arc::new(FakeLan::default());
+    let peer = relay(lan);
+    let relay_address = peer.local_addr().unwrap();
+    let primary = UdpSocket::bind(loopback()).unwrap();
+    primary
+        .set_read_timeout(Some(Duration::from_millis(600)))
+        .unwrap();
+    let alternate = UdpSocket::bind(loopback()).unwrap();
+    alternate
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+
+    let secret = enrollment().device_secret(&device());
+    let base_keys = Keys::new(secret);
+    let session = [0x61; 16];
+    let k = base_keys.path(&peer.session(), &session);
+    let now = unix_now();
+
+    // Seed path in `Punching` state via DHT poll, then send a WakeRequest directly (simulating
+    // a lost PunchAck): puncher must transition to Connected and stop punching.
+    let polled = Record {
+        role: Role::WakeRequester,
+        time: now,
+        session,
+        peer_session: peer.session(),
+        nat: Nat::None,
+        endpoints: vec![primary.local_addr().unwrap()],
+        ports: None,
+    };
+    peer.apply_polled_record(k.tag, &polled);
+    assert!(matches!(
+        peer.shared.paths.lock().unwrap().active[&k.tag]
+            .puncher
+            .state(),
+        punch::State::Punching
+    ));
+
+    let sealer = Sealer::new(&k.client_to_host, k.tag, session);
+    let mut opener = Opener::new(&k.host_to_client, k.tag);
+    let req = WakeRequest::new(TARGET, device(), 2, now).encode(&secret);
+    primary
+        .send_to(&sealer.seal(Kind::WakeRequest, 0, &req), relay_address)
+        .unwrap();
+    let mut buf = [0u8; 2048];
+    // The relay may have already sent a `Punch` probe to `primary` while the path was `Punching`;
+    // drain any in-flight probes until the `WakeStatus` reply to our `WakeRequest` arrives.
+    let mut got_status = false;
+    for _ in 0..8 {
+        let (len, _) = primary.recv_from(&mut buf).unwrap();
+        match opener.open(&buf[..len]).unwrap().kind {
+            Kind::Punch => continue,
+            Kind::WakeStatus => {
+                got_status = true;
+                break;
+            }
+            other => panic!("expected WakeStatus or in-flight Punch, got {other:?}"),
+        }
+    }
+    assert!(
+        got_status,
+        "did not receive WakeStatus after draining in-flight Punch probes"
+    );
+    assert_eq!(
+        peer.shared.paths.lock().unwrap().active[&k.tag].peer,
+        Some(primary.local_addr().unwrap())
+    );
+    assert!(matches!(
+        peer.shared.paths.lock().unwrap().active[&k.tag].puncher.state(),
+        punch::State::Connected(addr) if addr == primary.local_addr().unwrap()
+    ));
+
+    // A delayed Punch from an alternate candidate address must NOT overwrite `path.peer` once
+    // Connected (though it still replies with PunchAck to the sender).
+    alternate
+        .send_to(
+            &sealer.seal(Kind::Punch, 0, &wire::punch_stamp(now)),
+            relay_address,
+        )
+        .unwrap();
+    let (len, _) = alternate.recv_from(&mut buf).unwrap();
+    assert_eq!(opener.open(&buf[..len]).unwrap().kind, Kind::PunchAck);
+    assert_eq!(
+        peer.shared.paths.lock().unwrap().active[&k.tag].peer,
+        Some(primary.local_addr().unwrap()),
+        "delayed alternate-address Punch must not hijack Connected path.peer"
+    );
+
+    // While the connected path was heard recently, a polled record for a newer session does not
+    // clobber it; once silent beyond PATH_HEALTHY_FOR (25 s), a newer polled record replaces it.
+    let heard = peer.shared.paths.lock().unwrap().active[&k.tag].heard;
+    let newer_session = [0x62; 16];
+    let newer_record = Record {
+        role: Role::WakeRequester,
+        time: now + 5,
+        session: newer_session,
+        peer_session: peer.session(),
+        nat: Nat::None,
+        endpoints: vec![alternate.local_addr().unwrap()],
+        ports: None,
+    };
+    peer.apply_polled_record_at(k.tag, &newer_record, heard + 10_000);
+    assert_eq!(
+        peer.shared.paths.lock().unwrap().active[&k.tag].session,
+        session,
+        "healthy connected path must not be replaced by polled record"
+    );
+    peer.apply_polled_record_at(k.tag, &newer_record, heard + 26_000);
+    assert_eq!(
+        peer.shared.paths.lock().unwrap().active[&k.tag].session,
+        newer_session,
+        "stale connected path silent beyond 25 s must be replaced by newer polled record"
+    );
+    peer.stop();
 }

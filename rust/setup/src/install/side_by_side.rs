@@ -680,9 +680,11 @@ pub(crate) fn wait_ready(address: SocketAddr, version: Option<&str>) -> Result<(
             std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500))
         {
             let _ = socket.set_read_timeout(Some(Duration::from_secs(20)));
+            let _ = socket.set_write_timeout(Some(Duration::from_secs(5)));
             let _ = socket.write_all(request.as_bytes());
-            let mut response = String::new();
-            let _ = socket.read_to_string(&mut response);
+            let mut bytes = Vec::new();
+            let _ = socket.take(65_536).read_to_end(&mut bytes);
+            let response = String::from_utf8_lossy(&bytes);
             if version.map_or_else(
                 || response.contains("<RustHostVersion>"),
                 |version| {

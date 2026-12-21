@@ -375,7 +375,7 @@ impl SessionThread<'_> {
                 pyrowave: s.config.codec == 3,
                 packed_444: s.config.chroma_packing != 0,
                 d3d12: true,
-                preanalysis: crate::stream_focus::preanalysis(&c, s.config.ten_bit()),
+                preanalysis: butterpollo_media_policy::encoder_policy::amf_preanalysis(&c, s.config.ten_bit()),
                 support: h.focus_support(s.config.codec, s.config.ten_bit()),
             },
             &s.encoder_focus,

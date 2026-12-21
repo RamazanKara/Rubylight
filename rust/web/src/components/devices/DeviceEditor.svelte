@@ -3,6 +3,7 @@
   import Badge from '../Badge.svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
+  import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import AccessChoice from './AccessChoice.svelte';
   import CommandList from './CommandList.svelte';
@@ -22,6 +23,7 @@
     COUCH_KEYBOARD_CHORDS,
     COUCH_OPEN_WITH_OPTIONS,
     GAMEPAD_OPTIONS,
+    LTR_FRAME_OPTIONS,
     validCouchHold,
     savingEndsStream,
     toDraft,
@@ -248,8 +250,13 @@
   $effect(() => {
     if (couchInvalid) couchOpen = true;
   });
+  const ltrUnknown = $derived(draft.ltr_frames !== '' && !LTR_FRAME_OPTIONS.some((option) => option.value === draft.ltr_frames));
+  let encoderOpen = $state(untrack(() => ltrUnknown));
   $effect(() => {
     if (modeInvalid) displayOpen = true;
+  });
+  $effect(() => {
+    if (ltrUnknown) encoderOpen = true;
   });
   $effect(() => {
     if (presetUnknown) presetOpen = true;
@@ -477,6 +484,29 @@
   </section>
   </details>
 
+  <details class="override" bind:open={encoderOpen}><summary>Encoder overrides {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
+  <section>
+    <div class="form-grid">
+      <Field
+        label="Long-term reference frames"
+        id="{uid}-ltr"
+        hint="AMD AMF reference frames kept for fast packet-loss recovery instead of a full keyframe. Choose Off only if this device's decoder freezes."
+        error={ltrUnknown ? `“${draft.ltr_frames}” is not a choice. Choose one.` : undefined}
+      >
+        <select id="{uid}-ltr" class="select" bind:value={draft.ltr_frames}>
+          <option value="">Use the host setting</option>
+          {#if ltrUnknown}
+            <option value={draft.ltr_frames}>{draft.ltr_frames} (not a choice)</option>
+          {/if}
+          {#each LTR_FRAME_OPTIONS as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+      </Field>
+    </div>
+  </section>
+  </details>
+
   <details class="override" bind:open={presetOpen}><summary>Stream preset {#if presetUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <div class="form-grid">
@@ -507,11 +537,11 @@
   <section>
     <Toggle
       label="Stream in the background"
-      hint="Runs games in the co-op helper window while someone uses the PC, sending game audio and controller input only. Keyboard, mouse, touch, and clipboard stay off."
+      hint="Play a game while someone uses the PC. This permission never grants access to the Work desktop."
       bind:checked={draft.background_stream}
     />
     <p class="note">
-      Anti-cheat games, exclusive fullscreen, and Steam Input are not supported in background mode. Unsupported games are refused instead of streaming your monitors.
+      <BackgroundGameHint />
     </p>
   </section>
   </details>
@@ -587,6 +617,7 @@
   .override > summary { padding: var(--space-4) var(--space-5); font-weight: var(--weight-semibold); border-bottom: 1px solid var(--line); }
   .override[open] > summary { border-bottom: 0; }
   .editor {
+    animation: console-fade var(--duration-base) var(--ease-enter);
     display: grid;
     border-top: 1px solid var(--line);
     background: var(--sunken);

@@ -133,8 +133,11 @@ pub struct Inner {
     /// Per device, the settings its last restore could not put back, with why. The panel shows
     /// one only while the journal still holds an entry of that device (see [`Inner::failed`]).
     failures: Mutex<BTreeMap<String, Vec<(String, String)>>>,
-    /// Held by a profile thread of `radeon_profile` while it runs: one at a time per host.
+    /// Held by the profile worker of `radeon_profile` while a profile job runs:
+    /// one at a time per host.
     pub profiles: Mutex<()>,
+    /// FIFO queue and actually-applied profile tracker for `radeon_profile`.
+    pub(crate) profile_queue: Mutex<crate::radeon_profile::ProfileQueue>,
 }
 
 #[derive(Default)]
@@ -267,6 +270,7 @@ impl Inner {
     }
 
     fn dispatch(&self, device: String) {
+        locked(&self.profile_queue).clear_device(&device);
         let Some(restorer) = self.restorer.get() else {
             tracing::error!(
                 session = %device,
@@ -288,11 +292,20 @@ impl Inner {
         let worker = self
             .worker()
             .ok_or_else(|| anyhow::anyhow!("this host has no Radeon controls"))?;
-        locked(&self.written).remove(device);
-        let result = worker.restore_session(device);
+        let (generation, queued) = {
+            let _queueing = locked(&self.queueing);
+            (self.generation(device), worker.queue_restore(device))
+        };
+        let result = queued.and_then(RestoreTicket::wait);
         self.record(device, &result);
-        // What stayed changed is still the session's to put back when it ends.
-        if result.as_ref().map_or(true, |report| !report.is_clean()) {
+        if result.as_ref().is_ok_and(RestoreReport::is_clean) {
+            let _queueing = locked(&self.queueing);
+            if self.generation(device) == generation {
+                locked(&self.written).remove(device);
+                locked(&self.profile_queue).clear_device(device);
+            }
+        } else {
+            // What stayed changed is still the session's to put back when it ends.
             locked(&self.written).insert(device.to_owned());
         }
         result

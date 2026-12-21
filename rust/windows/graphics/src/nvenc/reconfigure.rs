@@ -220,7 +220,6 @@ impl Session {
             return Ok(self.deferred(with_cap, false));
         }
         self.bitrate_requested = Some(bitrate);
-        self.bitrate_changed_at = Some(Instant::now());
         if self.functions.nvEncReconfigureEncoder.is_none() {
             return Ok(BitrateOutcome::Refused(anyhow::anyhow!(
                 "NVENC driver cannot change bitrate in this session"
@@ -293,6 +292,7 @@ impl Session {
                 applied_cap = false;
             }
         }
+        self.bitrate_changed_at = Some(Instant::now());
         self.vbv_ceiling = ceiling;
         if let Some((scaled, eff_scale, _)) = planned_cap {
             self.frame_cap_scaled = Some(scaled);

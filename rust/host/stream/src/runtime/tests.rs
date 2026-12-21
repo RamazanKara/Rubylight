@@ -131,7 +131,9 @@ async fn a_launch_a_wake_and_a_tray_action_wake_the_idle_loop() {
     assert!(woken(&wake, none).await);
     // A tray click is handed on, then wakes it.
     let (tray, clicks) = std::sync::mpsc::channel();
-    let actions = forward_actions(clicks, wake.clone());
+    let actions = forward_actions(clicks, wake.clone(), &f.host);
+    // The local emergency action bypasses the gaming queue, even on a host without Work.
+    tray.send(Action::DisconnectWork).unwrap();
     tray.send(Action::Open).unwrap();
     assert!(woken(&wake, Duration::from_secs(5)).await);
     assert!(matches!(actions.try_recv(), Ok(Action::Open)));

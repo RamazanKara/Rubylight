@@ -9,7 +9,9 @@ use std::{
 use windows::Win32::{Media::Audio::*, System::Com::*};
 mod keepalive;
 mod process_loopback;
+mod timed;
 pub use process_loopback::Activation as ProcessActivation;
+pub use timed::TimedProcessLoopback;
 
 struct MixFormat(*mut WAVEFORMATEX);
 impl Drop for MixFormat {
@@ -141,12 +143,30 @@ impl Loopback {
             if format.0.is_null() {
                 bail!("empty WASAPI mix format");
             }
+            const SUBFORMAT_PCM: windows::core::GUID =
+                windows::core::GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+            const SUBFORMAT_IEEE_FLOAT: windows::core::GUID =
+                windows::core::GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
             let f = *format.0;
-            let float = f.wFormatTag == 3
-                || (f.wFormatTag == 65534
-                    && f.cbSize >= 22
-                    && (*(format.0 as *const WAVEFORMATEXTENSIBLE)).SubFormat.data1 == 3);
-            if !matches!(f.wBitsPerSample, 16 | 24 | 32) || (float && f.wBitsPerSample != 32) {
+            let float = match f.wFormatTag {
+                1 => false,
+                3 => true,
+                65534 if f.cbSize >= 22 => {
+                    let subformat = (*(format.0 as *const WAVEFORMATEXTENSIBLE)).SubFormat;
+                    if subformat == SUBFORMAT_IEEE_FLOAT {
+                        true
+                    } else if subformat == SUBFORMAT_PCM {
+                        false
+                    } else {
+                        bail!("unsupported WASAPI extensible sample subformat");
+                    }
+                }
+                tag => bail!("unsupported WASAPI sample format tag {tag}"),
+            };
+            if !matches!(f.wBitsPerSample, 16 | 24 | 32)
+                || (float && f.wBitsPerSample != 32)
+                || f.nBlockAlign != f.nChannels.saturating_mul(f.wBitsPerSample / 8)
+            {
                 bail!("unsupported WASAPI sample format");
             }
             let mask = if f.wFormatTag == 65534 && f.cbSize >= 22 {
@@ -159,11 +179,12 @@ impl Loopback {
                 mask,
                 output_channels,
             )?;
-            let resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
+            let mut resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
                 f.nSamplesPerSec,
                 output_rate,
                 output_channels,
             )?;
+            resampler.preallocate_drift_table();
             // Start the keep-alive render stream before initializing loopback capture
             // so `IAudioClient3::InitializeSharedAudioStream(..., min_period, ...)`
             // settles the shared-mode engine period before the capture buffer is sized
@@ -220,6 +241,9 @@ impl Loopback {
                 None
             };
             result?;
+            // Rebind `client` after `ready` so reverse local drop order on any
+            // subsequent error releases `IAudioClient` before closing the event.
+            let client = client;
             // Unknown when Windows will not say; loss is then not estimated.
             let rate = f.nSamplesPerSec.max(1);
             let buffer = client
@@ -277,7 +301,7 @@ impl Loopback {
         output_channels: usize,
         output_rate: u32,
         process: crate::process::AudioProcess,
-        client: IAudioClient,
+        raw_client: IAudioClient,
     ) -> Result<Self> {
         anyhow::ensure!(
             process.alive(),
@@ -295,6 +319,16 @@ impl Loopback {
             wBitsPerSample: 32,
             cbSize: 0,
         };
+        // Build matrix and resampler before touching `raw_client`, and create `ready`
+        // before binding `client`, so any error drops `IAudioClient` before
+        // `OwnedHandle` closes the event registered via `SetEventHandle`.
+        let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, output_channels)?;
+        let mut resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
+            48_000,
+            output_rate,
+            output_channels,
+        )?;
+        resampler.preallocate_drift_table();
         // SAFETY: COM is initialized by the caller; the format lives through
         // Initialize, and the owned event outlives the client capture.
         unsafe {
@@ -305,6 +339,7 @@ impl Loopback {
                 windows::core::PCWSTR::null(),
             )?;
             let ready = OwnedHandle::from_raw_handle(event.0);
+            let client = raw_client;
             client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 AUDCLNT_STREAMFLAGS_LOOPBACK
@@ -322,12 +357,6 @@ impl Loopback {
                     std::time::Duration::from_secs_f64(f64::from(n) / 48_000.)
                 });
             let capture = client.GetService()?;
-            let matrix = butterpollo_media_policy::audio::mix_matrix(2, 3, output_channels)?;
-            let resampler = butterpollo_media_policy::audio::Resampler::with_output_rate(
-                48_000,
-                output_rate,
-                output_channels,
-            )?;
             client.Start()?;
             let started = std::time::Instant::now();
             Ok(Self {
@@ -404,10 +433,15 @@ impl Loopback {
     pub fn take_trimmed(&mut self) -> u64 {
         self.samples.take_trimmed(self.rate)
     }
+    /// Frames still in the resampler at 48 kHz. A normal WASAPI period can
+    /// contain multiple Work blocks. Queued frames have not been discarded.
+    pub fn queued_frames_48k(&self) -> u64 {
+        self.samples.queued(self.rate)
+    }
     /// What this capture holds that will never be sent because it is being dropped: the
     /// audio it trimmed and the queue the resampler never got to read, in 48 kHz samples.
     pub fn take_discarded(&mut self) -> u64 {
-        self.samples.take_trimmed(self.rate) + self.samples.queued(self.rate)
+        self.samples.take_trimmed(self.rate) + self.queued_frames_48k()
     }
     /// Pulls every packet the kernel still holds into the resampler queue, so a
     /// capture being retired counts that audio (as trimmed or queued) instead of
@@ -445,6 +479,10 @@ impl Loopback {
     }
     /// Moves every packet the kernel holds into the resampler queue.
     fn pull_pending(&mut self) -> Result<()> {
+        self.pull_packets(|_, _, _, _| {})
+    }
+
+    fn pull_packets(&mut self, mut observe: impl FnMut(u32, u32, u64, usize)) -> Result<()> {
         // SAFETY: GetBuffer returns `count` frames of `channels` samples of `bits` bits each, read
         // only before ReleaseBuffer; each read is unaligned and inside that packet.
         unsafe {
@@ -479,6 +517,7 @@ impl Loopback {
                     .record(position, u64::from(count), flags, std::time::Instant::now);
                 self.samples.push_packet(data, count as usize, flags);
                 self.capture.ReleaseBuffer(count)?;
+                observe(count, flags, qpc, self.samples.resampler.queued());
             }
             Ok(())
         }
@@ -566,17 +605,50 @@ impl CaptureSamples {
         let rate = u64::from(self.output_rate.max(1));
         let limit_ms = (frames as u64).saturating_mul(3000).div_ceil(rate).max(30) as u32;
         let target_ms = (frames as u64).saturating_mul(2000).div_ceil(rate).max(1) as u32;
-        let dropped = self.resampler.bound(limit_ms, target_ms);
-        if dropped > 0 {
-            self.trimmed += dropped as u64;
+        self.read_bounded(frames, out, limit_ms, target_ms, true)
+            .read
+            .is_some()
+    }
+
+    fn read_bounded(
+        &mut self,
+        frames: usize,
+        out: &mut Vec<f32>,
+        limit_ms: u32,
+        target_ms: u32,
+        adjust_drift: bool,
+    ) -> BoundedRead {
+        let trimmed_frames = self.resampler.bound(limit_ms, target_ms);
+        if trimmed_frames > 0 {
+            self.trimmed += trimmed_frames as u64;
             tracing::debug!("audio capture backlog dropped");
         }
-        self.resampler.read_into(frames, out)
+        let read = self.resampler.read_into_tracked(frames, out);
+        if read.is_some() && adjust_drift {
+            self.resampler.step_drift(target_ms);
+        }
+        BoundedRead {
+            trimmed_frames,
+            read,
+        }
     }
+}
+
+/// Exact input-frame accounting from [`CaptureSamples::read_bounded`] so timed
+/// loopback capture keeps `CaptureTimes` aligned across backlog trims and PI
+/// clock-drift resampling.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BoundedRead {
+    trimmed_frames: usize,
+    read: Option<butterpollo_media_policy::audio::ResampleRead>,
 }
 #[inline]
 fn clamp_sample(v: f32) -> f32 {
-    if v.is_finite() { v.clamp(-1., 1.) } else { 0. }
+    // Mask non-finite lanes to +0.0 branchlessly so LLVM can auto-vectorize
+    // float capture while preserving exact NaN/Inf -> +0.0 and -0.0 semantics.
+    let finite = (v.to_bits() & 0x7FFF_FFFF) < 0x7F80_0000;
+    let clamped = v.clamp(-1.0, 1.0);
+    f32::from_bits(clamped.to_bits() & (finite as u32).wrapping_neg())
 }
 
 /// Converts `out.len()` interleaved WASAPI samples in format `(float, bits)`
@@ -585,6 +657,8 @@ fn clamp_sample(v: f32) -> f32 {
 /// # Safety
 /// `data` must point to at least `out.len() * (bits / 8)` readable bytes.
 unsafe fn convert_samples(data: *const u8, float: bool, bits: u16, out: &mut [f32]) {
+    const INV_I16: f32 = 1.0 / 32_768.0;
+    const INV_I32: f32 = 1.0 / 2_147_483_648.0;
     // SAFETY: each unaligned read stays within the caller's `out.len()` samples.
     unsafe {
         match (float, bits) {
@@ -597,7 +671,7 @@ unsafe fn convert_samples(data: *const u8, float: bool, bits: u16, out: &mut [f3
             (false, 16) => {
                 let src = data.cast::<i16>();
                 for (i, d) in out.iter_mut().enumerate() {
-                    *d = (std::ptr::read_unaligned(src.add(i)) as f32 / 32768.).clamp(-1., 1.);
+                    *d = std::ptr::read_unaligned(src.add(i)) as f32 * INV_I16;
                 }
             }
             (false, 24) => {
@@ -605,13 +679,13 @@ unsafe fn convert_samples(data: *const u8, float: bool, bits: u16, out: &mut [f3
                     let p = data.add(i * 3);
                     let v =
                         ((*p as i32) | ((*p.add(1) as i32) << 8) | ((*p.add(2) as i32) << 16)) << 8;
-                    *d = (v as f32 / 2147483648.).clamp(-1., 1.);
+                    *d = v as f32 * INV_I32;
                 }
             }
             (false, _) => {
                 let src = data.cast::<i32>();
                 for (i, d) in out.iter_mut().enumerate() {
-                    *d = (std::ptr::read_unaligned(src.add(i)) as f32 / 2147483648.).clamp(-1., 1.);
+                    *d = std::ptr::read_unaligned(src.add(i)) as f32 * INV_I32;
                 }
             }
         }

@@ -148,6 +148,7 @@ export class GuestStream {
     () => this.input?.bufferedAmount ?? 0,
   );
   private joinTimer: ReturnType<typeof setTimeout> | undefined;
+  private inputTimer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
 
   private constructor(private ws: Socket) {}
@@ -224,6 +225,8 @@ export class GuestStream {
     stream.joinTimer = setTimeout(() => {
       if (stream.over) return;
       if (!opened) {
+        ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+        ws.close();
         notOpened();
       } else {
         stream.end({ code: 'timeout', message: 'The host did not send its stream in time. Check your network and join again.', wait: true, final: false });
@@ -277,7 +280,12 @@ export class GuestStream {
             const view = message.data;
             this.oncursor?.(view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer);
           } else if (typeof Blob !== 'undefined' && message.data instanceof Blob) {
-            void message.data.arrayBuffer().then((buf) => this.oncursor?.(buf));
+            void message.data
+              .arrayBuffer()
+              .then((buf) => {
+                if (!this.over) this.oncursor?.(buf);
+              })
+              .catch(() => {});
           }
         };
       } else if (event.channel.label === 'gamepad') this.pad = event.channel;
@@ -294,21 +302,35 @@ export class GuestStream {
   /** The picture connected: open the `input` channel when the invite allows keyboard and mouse. */
   private async streaming() {
     clearTimeout(this.joinTimer);
-    if (!this.pc || !this.joined || !keyboardMouse(this.joined.permission)) return;
+    if (this.input || this.over || !this.pc || !this.joined || !keyboardMouse(this.joined.permission)) return;
     const input = this.pc.createDataChannel(INPUT_LABEL, INPUT_OPTIONS);
+    this.input = input;
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('input channel did not open in time')), INPUT_OPEN_TIMEOUT_MS);
+      clearTimeout(this.inputTimer);
+      this.inputTimer = setTimeout(() => reject(new Error('input channel did not open in time')), INPUT_OPEN_TIMEOUT_MS);
       input.onopen = () => {
-        clearTimeout(timer);
+        clearTimeout(this.inputTimer);
+        this.inputTimer = undefined;
         resolve();
       };
       input.onclose = () => {
-        clearTimeout(timer);
+        clearTimeout(this.inputTimer);
+        this.inputTimer = undefined;
         reject(new Error('closed'));
       };
     });
+    if (this.over || this.input !== input) return;
     input.onclose = () => this.end({ code: 'input', message: 'The host closed the input channel.', wait: false, final: false });
-    this.input = input;
+  }
+
+  /** The browser's own WebRTC statistics for the live stream, or null when idle. */
+  async stats(): Promise<RTCStatsReport | null> {
+    if (!this.pc || this.over) return null;
+    try {
+      return await this.pc.getStats();
+    } catch {
+      return null;
+    }
   }
 
   /** Keyboard and mouse, when the invite allows them; dropped otherwise. Motion is coalesced. */
@@ -391,12 +413,23 @@ export class GuestStream {
     if (this.over) return;
     this.over = true;
     clearTimeout(this.joinTimer);
+    clearTimeout(this.inputTimer);
+    this.inputTimer = undefined;
+    this.held.releaseAll();
     this.moves.clear();
     this.renegotiating = Promise.resolve();
-    this.ws.onclose = null;
+    this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null;
     this.ws.close();
-    if (this.input) this.input.onclose = null;
-    this.input?.close();
+    if (this.input) {
+      this.input.onopen = null;
+      this.input.onclose = null;
+    }
+    this.input?.close?.();
+    if (this.pc) {
+      this.pc.onicecandidate = null;
+      this.pc.ontrack = null;
+      this.pc.ondatachannel = null;
+    }
     this.pc?.close();
     this.pc = this.input = this.control = this.pad = null;
     this.onended?.(why);

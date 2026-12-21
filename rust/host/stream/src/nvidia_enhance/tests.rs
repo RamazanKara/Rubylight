@@ -428,4 +428,20 @@ mod opt_tests {
         assert!(tuned.is_some());
         assert!(inner.tuned_revision_pending);
     }
+
+    #[test]
+    fn probe_line_skips_stdout_noise_before_sentinel_prefix() {
+        let lines = [
+            Ok("DXGI layer initialized".to_owned()),
+            Ok("Vulkan overlay attached".to_owned()),
+            Ok(format!("{PROBE_PREFIX}{{\"offered\":3,\"errors\":{{}}}}")),
+            Ok("trailing log".to_owned()),
+        ];
+        assert_eq!(
+            extract_probe_line(lines.into_iter()).as_deref(),
+            Some("{\"offered\":3,\"errors\":{}}")
+        );
+        let noise_only = [Ok("{\"offered\":3}".to_owned())];
+        assert_eq!(extract_probe_line(noise_only.into_iter()), None);
+    }
 }

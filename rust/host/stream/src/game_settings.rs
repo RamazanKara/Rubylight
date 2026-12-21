@@ -446,9 +446,12 @@ pub fn launching(
                 Ok((path.clone(), expanded))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
+        // Serialize with `adopt_locked`/`retry_locked`/`release` so stale-swap cleanup and
+        // `LIVE` registration cannot race background adoption.
+        let _adopting = locked(&ADOPT);
         // Live before it is journaled: the retry thread never takes it for a crash's.
         locked(&LIVE).insert(id.clone());
-        store(&h.directory)
+        let begun = store(&h.directory)
             .begin_with_registry(
                 &id,
                 &game_settings::app_key(app),
@@ -459,7 +462,11 @@ pub fn launching(
                 &reg_keys,
                 &active_swaps,
             )
-            .map(|begun| (begun, files.into_iter().map(|(_, path)| path).collect()))
+            .map(|begun| (begun, files.into_iter().map(|(_, path)| path).collect()));
+        if begun.is_err() {
+            locked(&LIVE).remove(&id);
+        }
+        begun
     })();
     match result {
         Ok((begun, files)) => {
@@ -510,7 +517,7 @@ pub fn adopt(h: &Shared) {
 
 /// [`adopt`] with [`ADOPT`] held, for the retry, which also reads the journal under it.
 fn adopt_locked(h: &Shared) -> bool {
-    if h.current_app.lock().unwrap().is_some() {
+    if h.current_app.lock().unwrap().is_some() || !locked(&LIVE).is_empty() {
         return false;
     }
     let journal = match store(&h.directory).journal() {
@@ -665,10 +672,28 @@ fn retrier(host: &Weak<Host>) {
             .directory
             .join(game_settings::FOLDER)
             .join(game_settings::JOURNAL_FILE);
-        if journal.exists() && !nobody_signed_in() {
-            retry(&h);
-        }
-        let needs_retry = journal.exists() || !locked(&PENDING).is_empty();
+        let has_swaps = if journal.exists() {
+            if !nobody_signed_in() {
+                if let Ok(_transition) = h.launch_transition.try_lock() {
+                    let left = retry(&h);
+                    drop(_transition);
+                    left || store(&h.directory)
+                        .journal()
+                        .map_or(true, |j| !j.swaps.is_empty())
+                } else {
+                    // A launch is in progress; retry on the next tick instead of adopting
+                    // or racing recovery while `launch_transition` is held.
+                    true
+                }
+            } else {
+                store(&h.directory)
+                    .journal()
+                    .map_or(true, |j| !j.swaps.is_empty())
+            }
+        } else {
+            false
+        };
+        let needs_retry = has_swaps || !locked(&PENDING).is_empty();
         let stopped = h.stop.load(std::sync::atomic::Ordering::Acquire);
         drop(h);
         if stopped {

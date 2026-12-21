@@ -139,6 +139,14 @@ impl LensFast {
         let mut at = FIRST_DEGREES + COARSE_STEP * best as f64;
         let mut at_rest = least;
         let mut at_known = true;
+        let mut best_at = at;
+        let mut best_rest = least;
+        let mut record = |deg: f64, rest: f64| {
+            if rest < best_rest {
+                best_rest = rest;
+                best_at = deg;
+            }
+        };
         let mut around = (
             coarse.get(best.wrapping_sub(1)).copied(),
             least,
@@ -147,18 +155,22 @@ impl LensFast {
         let mut step = COARSE_STEP;
         for refine in 0..REFINE_STEPS {
             if refine > 0 {
-                let side = |d: f64| {
-                    let x = at + d;
-                    (FIRST_DEGREES..=LAST_DEGREES)
-                        .contains(&x)
-                        .then(|| self.rest(layout, x))
-                };
                 let middle = if at_known {
                     at_rest
                 } else {
-                    self.rest(layout, at)
+                    let r = self.rest(layout, at);
+                    record(at, r);
+                    r
                 };
-                around = (side(-step), middle, side(step));
+                let mut eval = |d: f64| {
+                    let x = at + d;
+                    (FIRST_DEGREES..=LAST_DEGREES).contains(&x).then(|| {
+                        let r = self.rest(layout, x);
+                        record(x, r);
+                        r
+                    })
+                };
+                around = (eval(-step), middle, eval(step));
                 at_rest = middle;
                 at_known = true;
             }
@@ -169,15 +181,12 @@ impl LensFast {
             }
             step *= 0.5;
         }
-        let final_rest = if at_known {
-            at_rest
-        } else {
-            self.rest(layout, at)
-        };
-        let left = final_rest.min(least);
-        if left <= flat * TAKE {
-            Some(Some(at))
-        } else if left > flat * DROP {
+        if !at_known {
+            record(at, self.rest(layout, at));
+        }
+        if best_rest <= flat * TAKE {
+            Some(Some(best_at))
+        } else if best_rest > flat * DROP {
             Some(None)
         } else {
             None

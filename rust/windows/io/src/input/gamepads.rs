@@ -2,7 +2,9 @@
 
 use super::*;
 use butterpollo_input_policy::{
-    input_policy::{VHF_STEAM_CONTROLLER, VIGEM_DS4},
+    input_policy::{
+        VHF_STEAM_CONTROLLER, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT, VIGEM_DS4,
+    },
     steam_pad,
 };
 
@@ -111,8 +113,18 @@ pub struct Gamepads {
     /// Completed background USB/IP pad attaches waiting to be installed.
     pub(super) attaches:
         std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<attach::CompletedAttach>>>,
+    /// Lock-free readiness flag paired with `attaches` so 250–1000 Hz `apply()` / `attach_ready()`
+    /// skip locking `attaches` when no background attach has completed.
+    pub(super) attach_pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// In-flight USB/IP pad attaches keyed by kind and controller ID -> generation.
     pub(super) attaching: BTreeMap<(attach::AttachKind, u16), u64>,
+    /// Cancellation flags paired with in-flight `attaching` entries.
+    pub(super) attach_cancels:
+        BTreeMap<(attach::AttachKind, u16), std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Bitmask of controllers that received non-zero gyroscope samples since connect/release,
+    /// so `release_all()` zeroes their gyro on silence/Couch Menu/park without sending
+    /// spurious motion packets to non-gyro controllers.
+    motion_seen: u16,
     /// Background USB/IP pad detaches still holding a [`Slot`], joined before reusing `id` or teardown.
     pub(super) detaching: Vec<(u16, std::thread::JoinHandle<()>)>,
     next_attach_gen: u64,
@@ -207,6 +219,28 @@ impl Gamepads {
     ) {
         self.warnings = warnings;
     }
+    pub(super) fn preserves_native_paddles(&self, id: u16) -> bool {
+        self.decks.contains_key(&id)
+            || self.switch2s.contains_key(&id)
+            || matches!(
+                self.profiles.get(&id).copied(),
+                Some(VHF_STEAM_CONTROLLER | VHF_SWITCH_JOYCON_LEFT | VHF_SWITCH_JOYCON_RIGHT)
+            )
+    }
+    pub(super) fn apply_back_grips_for_profile(
+        &self,
+        id: u16,
+        buttons: u32,
+        left_trigger: u8,
+        right_trigger: u8,
+    ) -> (u32, u8, u8) {
+        if self.preserves_native_paddles(id) {
+            (buttons, left_trigger, right_trigger)
+        } else {
+            self.policy
+                .map_back_grips(buttons, left_trigger, right_trigger)
+        }
+    }
     pub(super) fn set_policy(
         &mut self,
         policy: butterpollo_input_policy::input_policy::Policy,
@@ -222,7 +256,7 @@ impl Gamepads {
             if self.dropped.contains(&id) {
                 continue;
             }
-            if let Err(error) = self.ensure(id) {
+            if let Err(error) = self.ensure_and_seed(id) {
                 failure.get_or_insert(error);
                 continue;
             }
@@ -290,7 +324,10 @@ impl Gamepads {
             steam_attributes_unsupported: false,
             lost: false,
             attaches: Default::default(),
+            attach_pending: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             attaching: BTreeMap::new(),
+            attach_cancels: BTreeMap::new(),
+            motion_seen: 0,
             detaching: Vec::new(),
             next_attach_gen: 0,
             wake: None,
@@ -331,7 +368,8 @@ impl Gamepads {
                 retain_usb_pads(&mut self.switch2s, *active, &mut self.detaching);
                 self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
                 self.switch2_failed.retain(|i| active & (1 << *i) != 0);
-                self.attaching.retain(|(_, i), _| active & (1 << *i) != 0);
+                self.retain_attaching_active(*active);
+                self.motion_seen &= *active;
                 self.pending_motion_requests
                     .retain(|(i, _)| active & (1 << *i) != 0);
                 self.arrivals.retain(|i, _| active & (1 << *i) != 0);
@@ -346,7 +384,7 @@ impl Gamepads {
                 }
                 self.steam_attributes.retain(|i, _| active & (1 << *i) != 0);
                 self.pending_steam_attributes
-                    .retain(|i, _| active & (1 << *i) != 0);
+                    .retain(|i, _| left_mask & (1 << *i) == 0);
                 self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
                 self.states.retain(|i, _| active & (1 << *i) != 0);
                 self.last_submitted_state
@@ -383,72 +421,80 @@ impl Gamepads {
                 if active & (1 << id) == 0 {
                     return Ok(());
                 }
-                if let Some(deck) = self.decks.get(id) {
+                if self.decks.contains_key(id) {
                     let state = self
                         .states
                         .entry(*id)
                         .or_insert_with(|| (event.clone(), Default::default()));
                     state.0 = event.clone();
+                    let mut emulated = state.1.update_with_chord(
+                        *buttons,
+                        self.started.elapsed(),
+                        self.policy.back_button_timeout,
+                        self.policy.guide_button_chord.buttons(),
+                    );
                     if self.guide_override == Some(*id) {
-                        let mut with_guide = event.clone();
-                        if let Event::Controller { buttons, .. } = &mut with_guide {
-                            *buttons |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
-                        }
-                        deck.apply(&with_guide);
-                    } else {
-                        deck.apply(event);
+                        emulated |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
+                    }
+                    let out = Event::Controller {
+                        id: *id,
+                        active: *active,
+                        buttons: emulated,
+                        left_trigger: *left_trigger,
+                        right_trigger: *right_trigger,
+                        sticks: *sticks,
+                    };
+                    if let Some(deck) = self.decks.get(id) {
+                        deck.apply(&out);
                     }
                     return Ok(());
                 }
                 // It has grip buttons of its own: no back grip mapping.
                 if self.ensure_switch2(*id)? {
+                    let state = self
+                        .states
+                        .entry(*id)
+                        .or_insert_with(|| (event.clone(), Default::default()));
+                    state.0 = event.clone();
+                    let mut emulated = state.1.update_with_chord(
+                        *buttons,
+                        self.started.elapsed(),
+                        self.policy.back_button_timeout,
+                        self.policy.guide_button_chord.buttons(),
+                    );
+                    if self.guide_override == Some(*id) {
+                        emulated |= butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
+                    }
+                    let out = Event::Controller {
+                        id: *id,
+                        active: *active,
+                        buttons: emulated,
+                        left_trigger: *left_trigger,
+                        right_trigger: *right_trigger,
+                        sticks: *sticks,
+                    };
                     if let Some(pad) = self.switch2s.get(id) {
-                        let state = self
-                            .states
-                            .entry(*id)
-                            .or_insert_with(|| (event.clone(), Default::default()));
-                        state.0 = event.clone();
-                        if self.guide_override == Some(*id) {
-                            let mut with_guide = event.clone();
-                            if let Event::Controller { buttons, .. } = &mut with_guide {
-                                *buttons |=
-                                    butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT;
-                            }
-                            pad.apply(&with_guide);
-                        } else {
-                            pad.apply(event);
-                        }
+                        pad.apply(&out);
                     }
                     return Ok(());
                 }
                 self.ensure(*id)?;
-                // Only the Steam Controller has back grips: on any other pad,
-                // press what each is mapped to.
-                let (buttons, left_trigger, right_trigger) =
-                    if self.profiles.get(id) == Some(&VHF_STEAM_CONTROLLER) {
-                        (*buttons, *left_trigger, *right_trigger)
-                    } else {
-                        self.policy
-                            .map_back_grips(*buttons, *left_trigger, *right_trigger)
-                    };
-                let mapped = Event::Controller {
-                    id: *id,
-                    active: *active,
-                    buttons,
-                    left_trigger,
-                    right_trigger,
-                    sticks: *sticks,
-                };
+                // Store physical buttons before back-grip remapping so `guide_button_chord`
+                // matches physical paddles even when `back_grip_*` remaps those paddles on short
+                // taps, and holding for Guide suppresses the paddle before grip remapping runs.
                 let state = self
                     .states
                     .entry(*id)
-                    .or_insert_with(|| (mapped.clone(), Default::default()));
-                state.0 = mapped;
-                let buttons = state.1.update(
-                    buttons,
+                    .or_insert_with(|| (event.clone(), Default::default()));
+                state.0 = event.clone();
+                let emulated = state.1.update_with_chord(
+                    *buttons,
                     self.started.elapsed(),
                     self.policy.back_button_timeout,
+                    self.policy.guide_button_chord.buttons(),
                 );
+                let (buttons, left_trigger, right_trigger) =
+                    self.apply_back_grips_for_profile(*id, emulated, *left_trigger, *right_trigger);
                 self.submit_state(*id, buttons, left_trigger, right_trigger, sticks)?;
             }
             Event::Arrival {
@@ -463,9 +509,12 @@ impl Gamepads {
                     .get(&id)
                     .is_some_and(|old| *old != (*kind, *capabilities))
                 {
-                    if self
+                    if (self
                         .attaching
                         .contains_key(&(attach::AttachKind::DualSense, id))
+                        || self
+                            .attaching
+                            .contains_key(&(attach::AttachKind::Switch2, id)))
                         && !self.active.contains_key(&id)
                     {
                         self.states.remove(&id);
@@ -476,17 +525,15 @@ impl Gamepads {
                     if let Some(pad) = self.dualsenses.remove(&id) {
                         self.detach_usb_pad(id, pad);
                     }
-                    self.attaching.retain(|(k, i), _| {
-                        *i != id
-                            || !matches!(
-                                k,
-                                attach::AttachKind::Deck | attach::AttachKind::DualSense
-                            )
-                    });
+                    self.cancel_attach(attach::AttachKind::Deck, id);
+                    self.cancel_attach(attach::AttachKind::DualSense, id);
                 }
                 // A controller that is no longer a Switch 2 Pro Controller
                 // (another one in its place) gets its own pad.
-                if self.switch2s.contains_key(&id)
+                if (self.switch2s.contains_key(&id)
+                    || self
+                        .attaching
+                        .contains_key(&(attach::AttachKind::Switch2, id)))
                     && !butterpollo_input_policy::input_policy::wants_switch2(
                         self.profile,
                         self.identities.get(&id).copied(),
@@ -495,7 +542,7 @@ impl Gamepads {
                     if let Some(pad) = self.switch2s.remove(&id) {
                         self.detach_usb_pad(id, pad);
                     }
-                    self.attaching.remove(&(attach::AttachKind::Switch2, id));
+                    self.cancel_attach(attach::AttachKind::Switch2, id);
                 }
                 // Likewise, detach or cancel a Steam Deck attachment if the
                 // arrival or identity now identifies a physical Steam Controller (2026).
@@ -511,7 +558,7 @@ impl Gamepads {
                     if let Some(pad) = self.decks.remove(&id) {
                         self.detach_usb_pad(id, pad);
                     }
-                    self.attaching.remove(&(attach::AttachKind::Deck, id));
+                    self.cancel_attach(attach::AttachKind::Deck, id);
                 }
                 self.last_submitted_state.remove(&id);
                 self.pending_motion_requests
@@ -563,7 +610,7 @@ impl Gamepads {
                 self.dropped.remove(&id);
                 if !self.ensure_switch2(id)? && !self.ensure_deck(id)? {
                     let was_steam = self.profiles.get(&id) == Some(&VHF_STEAM_CONTROLLER);
-                    self.ensure(id)?;
+                    self.ensure_and_seed(id)?;
                     if steam_attrs_updated
                         && was_steam
                         && self.profiles.get(&id) == Some(&VHF_STEAM_CONTROLLER)
@@ -584,25 +631,28 @@ impl Gamepads {
                 }
             }
             Event::Motion { id, kind, xyz } => {
-                if let Some(pad) = self.dualsenses.get(&u16::from(*id)) {
+                let slot = u16::from(*id);
+                if slot < 16 && *kind == 2 && xyz.iter().any(|&v| v != 0.0) {
+                    self.motion_seen |= 1 << slot;
+                }
+                if let Some(pad) = self.dualsenses.get(&slot) {
                     pad.apply(event);
                     return Ok(());
                 }
-                if let Some(pad) = self.switch2s.get(&u16::from(*id)) {
+                if let Some(pad) = self.switch2s.get(&slot) {
                     pad.apply(event);
                     return Ok(());
                 }
-                if let Some(deck) = self.decks.get(&u16::from(*id)) {
+                if let Some(deck) = self.decks.get(&slot) {
                     deck.apply(event);
                     return Ok(());
                 }
                 // Only arrival and state packets create a pad: motion travels on
                 // another channel and can arrive after the pad was removed.
-                if !self.motion_supported(u16::from(*id)) {
+                if !self.motion_supported(slot) {
                     return Ok(());
                 }
-                self.backend
-                    .motion(self.slot(u16::from(*id))?, *kind, xyz)?;
+                self.backend.motion(self.slot(slot)?, *kind, xyz)?;
             }
             Event::ControllerTouch { id, .. } if self.dualsenses.contains_key(&u16::from(*id)) => {
                 self.dualsenses[&u16::from(*id)].apply(event);
@@ -651,11 +701,17 @@ impl Gamepads {
                     pad.apply(event);
                     return Ok(());
                 }
-                // Only the PlayStation, Switch and Steam Controller profiles
-                // have a battery.
+                // Only the PlayStation, Switch (Pro and Joy-Con L/R) and Steam Controller
+                // profiles have a battery.
                 if !matches!(
                     self.profiles.get(&u16::from(*id)).copied(),
-                    Some(5..=7 | VHF_STEAM_CONTROLLER | VIGEM_DS4)
+                    Some(
+                        5..=7
+                            | VHF_STEAM_CONTROLLER
+                            | VHF_SWITCH_JOYCON_LEFT
+                            | VHF_SWITCH_JOYCON_RIGHT
+                            | VIGEM_DS4
+                    )
                 ) {
                     return Ok(());
                 }
@@ -692,15 +748,13 @@ impl Gamepads {
                 let new = (identity.vendor, identity.product);
                 // Another controller in this slot: the arrival that follows
                 // chooses its pad again.
-                if self
-                    .identities
-                    .insert(id, new)
-                    .is_some_and(|old| old != new)
-                {
+                let prev = self.identities.insert(id, new);
+                let changed = prev != Some(new);
+                if prev.is_some_and(|old| old != new) {
                     if let Some(pad) = self.switch2s.remove(&id) {
                         self.detach_usb_pad(id, pad);
                     }
-                    self.attaching.remove(&(attach::AttachKind::Switch2, id));
+                    self.cancel_attach(attach::AttachKind::Switch2, id);
                 }
                 let mut cancelled_deck = false;
                 if (self.decks.contains_key(&id)
@@ -715,7 +769,7 @@ impl Gamepads {
                     if let Some(pad) = self.decks.remove(&id) {
                         self.detach_usb_pad(id, pad);
                     }
-                    self.attaching.remove(&(attach::AttachKind::Deck, id));
+                    self.cancel_attach(attach::AttachKind::Deck, id);
                     cancelled_deck = true;
                 }
                 if cancelled_deck
@@ -728,7 +782,7 @@ impl Gamepads {
                         self.steam_at_arrival.insert(id, running);
                     }
                     self.last_submitted_state.remove(&id);
-                    self.ensure(id)?;
+                    self.ensure_and_seed(id)?;
                     let pad = if self.dualsenses.contains_key(&id) {
                         Some(butterpollo_input_policy::input_policy::VHF_DUALSENSE)
                     } else {
@@ -738,6 +792,16 @@ impl Gamepads {
                         Some(profile) => self.note_steam_controls(id, kind, capabilities, profile),
                         None => self.forget_steam_fallback(id),
                     }
+                } else if changed
+                    && self.active.contains_key(&id)
+                    && self.arrivals.contains_key(&id)
+                    && !self.decks.contains_key(&id)
+                    && !self.switch2s.contains_key(&id)
+                    && !self.dualsenses.contains_key(&id)
+                {
+                    // Reconcile an already-plugged VHF pad if ControllerIdentity arrived late or
+                    // changed (e.g. Joy-Con combining/uncombining), seeding held inputs onto it.
+                    self.ensure_and_seed(id)?;
                 }
             }
             _ => {}
@@ -762,19 +826,28 @@ impl Gamepads {
     }
 
     fn submit_guide_target(&mut self, id: u16) -> Result<()> {
-        let (buttons, lt, rt, sticks) =
+        let (emulated, lt, rt, sticks) =
             self.states
-                .get(&id)
-                .map_or((0, 0, 0, [0; 4]), |(e, _)| match *e {
+                .get_mut(&id)
+                .map_or((0, 0, 0, [0; 4]), |(e, back)| match *e {
                     Event::Controller {
                         buttons,
                         left_trigger,
                         right_trigger,
                         sticks,
                         ..
-                    } => (buttons, left_trigger, right_trigger, sticks),
+                    } => {
+                        let buttons = back.update_with_chord(
+                            buttons,
+                            self.started.elapsed(),
+                            self.policy.back_button_timeout,
+                            self.policy.guide_button_chord.buttons(),
+                        );
+                        (buttons, left_trigger, right_trigger, sticks)
+                    }
                     _ => (0, 0, 0, [0; 4]),
                 });
+        let (buttons, lt, rt) = self.apply_back_grips_for_profile(id, emulated, lt, rt);
         let effective_buttons = if self.guide_override == Some(id) {
             buttons | butterpollo_input_policy::guide_hotkey::GUIDE_BUTTON_BIT
         } else {
@@ -802,6 +875,13 @@ impl Gamepads {
             });
             return Ok(());
         }
+        if self.profile == butterpollo_input_policy::input_policy::USBIP_SWITCH2
+            && self
+                .attaching
+                .contains_key(&(attach::AttachKind::Switch2, id))
+        {
+            return Ok(());
+        }
         self.submit_state(id, buttons, lt, rt, &sticks)
     }
 
@@ -815,7 +895,7 @@ impl Gamepads {
                 .filter(|&id| self.has_any_pad(id))
                 .or_else(|| self.first_active_pad())
                 .unwrap_or(0);
-            if !self.has_any_pad(id) {
+            if !self.has_any_pad(id) && !self.ensure_switch2(id)? {
                 self.ensure(id)?;
             }
             self.guide_override = Some(id);
@@ -829,17 +909,33 @@ impl Gamepads {
     }
     pub(super) fn release_all(&mut self) -> Result<()> {
         let guide_slot = self.guide_override.take();
+        let motion_seen = std::mem::take(&mut self.motion_seen);
+        // Reset feedback deduplication caches so a reconnecting or un-parked
+        // client receives the next rumble/lightbar/trigger write even if it
+        // matches the pre-disconnect value.
+        self.last_feedback.clear();
+        for deck in self.decks.values_mut() {
+            deck.reset_feedback_state();
+        }
+        for pad in self.switch2s.values_mut() {
+            pad.reset_feedback_state();
+        }
+        self.backend.reset_feedback_state();
         // Pending USB pads are absent from the attached set below. A park
         // during attachment must discard any held controls as well.
         self.states.retain(|id, _| {
             self.active.contains_key(id)
-                || !self
+                || (!self
                     .attaching
                     .contains_key(&(attach::AttachKind::DualSense, *id))
+                    && !self
+                        .attaching
+                        .contains_key(&(attach::AttachKind::Switch2, *id)))
         });
         let ids: BTreeSet<_> = self
             .active
             .keys()
+            .filter(|id| !self.dropped.contains(id))
             .chain(self.decks.keys())
             .chain(self.dualsenses.keys())
             .chain(self.switch2s.keys())
@@ -847,13 +943,14 @@ impl Gamepads {
             .collect();
         let active = ids.iter().fold(0, |mask, id| mask | (1 << id));
         // A VHF pad that never got a state or a touch holds nothing (except a slot where
-        // `guide_button_hotkey` pressed Guide without a prior controller state). The
-        // driver refused the neutral report to one a launch's controller
-        // preparation had plugged a millisecond earlier (0x80070016). It
-        // stays in `active`, which would otherwise unplug it.
+        // `guide_button_hotkey` pressed Guide without a prior controller state, or where
+        // non-zero gyro was sent). The driver refused the neutral report to one a launch's
+        // controller preparation had plugged a millisecond earlier (0x80070016). It stays
+        // in `active`, which would otherwise unplug it.
         let untouched = |id: &u16| {
             self.active.contains_key(id)
                 && guide_slot != Some(*id)
+                && (*id >= 16 || motion_seen & (1 << *id) == 0)
                 && !self.states.contains_key(id)
                 && !self.pointers.keys().any(|(pad, _)| u16::from(*pad) == *id)
         };
@@ -901,6 +998,16 @@ impl Gamepads {
                 if let Err(error) = self.apply(&event) {
                     failure.get_or_insert(error);
                 }
+            }
+            if id < 16
+                && motion_seen & (1 << id) != 0
+                && let Err(error) = self.apply(&Event::Motion {
+                    id: id as u8,
+                    kind: 2,
+                    xyz: [0.0; 3],
+                })
+            {
+                failure.get_or_insert(error);
             }
         }
         for pad in self.dualsenses.values() {
@@ -991,7 +1098,8 @@ impl Gamepads {
         self.wake = Some(wake);
     }
     pub(super) fn attach_ready(&self) -> bool {
-        !self.attaches.lock().unwrap().is_empty()
+        self.attach_pending
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 }
 

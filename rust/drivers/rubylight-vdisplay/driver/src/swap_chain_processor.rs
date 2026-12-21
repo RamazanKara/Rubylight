@@ -277,10 +277,14 @@ impl SwapChainProcessor {
             // adapter itself instead of freezing on a heartbeat-alive header while the
             // device is gone (#263).
             if !device.is_alive() {
-                device.mark_removed();
                 dbglog!(
-                    "[rlvd] swap-chain (D3D12): device epoch {} removed (target={target_id}); exiting for reassignment",
-                    device.epoch()
+                    "[rlvd] swap-chain (D3D12): device epoch {} {} (target={target_id}); exiting for reassignment",
+                    device.epoch(),
+                    if device.is_hardware_removed() {
+                        "removed"
+                    } else {
+                        "retired"
+                    }
                 );
                 break;
             }
@@ -291,6 +295,9 @@ impl SwapChainProcessor {
                 pacer.on_idle();
             }
             drop(owner);
+            if device.is_retired() {
+                break;
+            }
             rings.beat();
 
             let mut in_args = IDARG_IN_RELEASEANDACQUIREBUFFER2::default();
@@ -312,6 +319,9 @@ impl SwapChainProcessor {
             };
 
             if (hr as u32) == E_PENDING {
+                // Release completed copy-list references (including DWM swap-chain surfaces)
+                // before idling so idle desktops do not pin swap-chain buffers indefinitely.
+                copier.release_completed();
                 let Some(owner) = monitor.upgrade() else {
                     break;
                 };
@@ -403,7 +413,7 @@ impl SwapChainProcessor {
                 break;
             }
         }
-        rings.teardown(d3d12, &mut copier);
+        rings.teardown(device, d3d12, copier);
         drop(worker_guard);
     }
 
@@ -492,10 +502,14 @@ impl SwapChainProcessor {
             // adapter itself instead of freezing on a heartbeat-alive header while the
             // device is gone (#263).
             if !device.is_alive() {
-                device.mark_removed();
                 dbglog!(
-                    "[rlvd] swap-chain (D3D11): device epoch {} removed (target={target_id}); exiting for reassignment",
-                    device.epoch()
+                    "[rlvd] swap-chain (D3D11): device epoch {} {} (target={target_id}); exiting for reassignment",
+                    device.epoch(),
+                    if device.is_hardware_removed() {
+                        "removed"
+                    } else {
+                        "retired"
+                    }
                 );
                 break;
             }
@@ -506,6 +520,9 @@ impl SwapChainProcessor {
                 pacer.on_idle();
             }
             drop(owner);
+            if device.is_retired() {
+                break;
+            }
             rings.beat();
 
             let mut in_args = IDARG_IN_RELEASEANDACQUIREBUFFER2 {
@@ -645,6 +662,8 @@ struct RingState12 {
     handles: Option<Arc<RingHandles>>,
     open: Option<OpenRing12>,
     retained: Retained12,
+    /// Set when `close_open_ring` already spent its bounded drain budget without completing.
+    drain_failed: bool,
 }
 
 #[derive(Default)]
@@ -676,7 +695,7 @@ impl Retained12 {
             .is_some_and(|(_, d)| shape12(d) == (width, height, format.0 as u32))
         {
             if self.texture.is_some() {
-                copier.drain_gpu(d3d12);
+                let _ = copier.drain_gpu(d3d12);
             }
             self.texture = None;
             self.pending.clear();
@@ -803,20 +822,38 @@ impl Retained12 {
 }
 
 impl RingState12 {
-    fn close_open_ring(&mut self, d3d12: &ID3D12Device, copier: &mut Copier) {
-        if self.open.is_some() {
-            copier.drain_gpu(d3d12);
-        }
+    fn close_open_ring(
+        &mut self,
+        monitor: &Monitor,
+        d3d12: &ID3D12Device,
+        copier: &mut Copier,
+    ) -> bool {
+        monitor.stats.ring_open_gen.store(0, Ordering::Release);
+        let drained = if self.open.is_some() {
+            copier.drain_gpu(d3d12)
+        } else {
+            true
+        };
         self.open = None;
         self.handles = None;
+        drained
     }
 
-    fn teardown(&mut self, d3d12: &ID3D12Device, copier: &mut Copier) {
-        // Always drain in-flight copies (including `Retained12::keep` copies submitted
-        // while no ring was open) before teardown drops retained textures and `copier`.
-        copier.drain_gpu(d3d12);
+    fn teardown(&mut self, device: &Arc<Direct3DDevice>, d3d12: &ID3D12Device, mut copier: Copier) {
+        // Always drain or verify confirmed hardware removal before dropping D3D12
+        // textures, command allocators, and fences — never skip GPU draining merely
+        // because `device` was software-retired (`retire_pool` or a drain timeout).
+        let drained = if self.drain_failed {
+            copier.try_complete_or_removed(d3d12)
+        } else {
+            copier.drain_gpu(d3d12)
+        };
         self.open = None;
         self.handles = None;
+        self.retained.texture = None;
+        if !drained && !device.is_hardware_removed() {
+            crate::copier::defer_drop(copier, Arc::clone(device), d3d12.clone());
+        }
     }
 
     fn is_open(&self) -> bool {
@@ -848,7 +885,13 @@ impl RingState12 {
             monitor.note_ring_settled(worker_id, Some(h.generation), seq);
             return true;
         }
-        self.close_open_ring(d3d12, copier);
+        if !self.close_open_ring(monitor, d3d12, copier) {
+            self.drain_failed = true;
+            if !device.is_hardware_removed() {
+                device.retire();
+            }
+            return true;
+        }
         monitor.note_ring_settled(worker_id, None, seq);
         self.handles = handles;
         let Some(h) = &self.handles else {
@@ -865,7 +908,12 @@ impl RingState12 {
                     h.format,
                     monitor.target_id()
                 );
-                monitor.stats.ring_open.store(true, Ordering::Release);
+                if monitor.ring_gen.load(Ordering::Acquire) == seq {
+                    monitor
+                        .stats
+                        .ring_open_gen
+                        .store(h.generation, Ordering::Release);
+                }
                 self.retained.seed(device, d3d12, copier, &mut open);
                 let generation = h.generation;
                 self.open = Some(open);
@@ -1187,16 +1235,22 @@ impl Retained11 {
 }
 
 impl RingState11 {
-    fn close_open_ring(&mut self, device: &Direct3DDevice) {
-        if self.open.is_some() {
-            device.drain_d3d11_gpu(&mut self.drain_query);
+    fn close_open_ring(&mut self, monitor: Option<&Monitor>, device: &Direct3DDevice) -> bool {
+        if let Some(m) = monitor {
+            m.stats.ring_open_gen.store(0, Ordering::Release);
         }
+        let drained = if self.open.is_some() {
+            device.drain_d3d11_gpu(&mut self.drain_query)
+        } else {
+            true
+        };
         self.open = None;
         self.handles = None;
+        drained
     }
 
     fn teardown(&mut self, device: &Direct3DDevice) {
-        self.close_open_ring(device);
+        let _ = self.close_open_ring(None, device);
         self.drain_query = None;
     }
 
@@ -1236,7 +1290,12 @@ impl RingState11 {
         {
             self.retained.take_from(d3d11, context, open, old);
         }
-        self.close_open_ring(device);
+        if !self.close_open_ring(Some(monitor), device) {
+            if !device.is_hardware_removed() {
+                device.retire();
+            }
+            return true;
+        }
         monitor.note_ring_settled(worker_id, None, seq);
         self.handles = handles;
         let Some(h) = &self.handles else {
@@ -1253,7 +1312,12 @@ impl RingState11 {
                     h.format,
                     monitor.target_id()
                 );
-                monitor.stats.ring_open.store(true, Ordering::Release);
+                if monitor.ring_gen.load(Ordering::Acquire) == seq {
+                    monitor
+                        .stats
+                        .ring_open_gen
+                        .store(h.generation, Ordering::Release);
+                }
                 self.retained.seed(device, d3d11, context, &mut open);
                 let generation = h.generation;
                 self.open = Some(open);

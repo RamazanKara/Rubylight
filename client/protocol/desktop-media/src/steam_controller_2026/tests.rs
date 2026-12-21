@@ -27,7 +27,8 @@ use crate::gamepad_types::MAX_PADS;
 use crate::usb_arbitration::{self, Registry};
 
 use super::hid::{
-    OpenFailureOutcome, OpenFailureTracker, collect_sc26_candidate, is_sc26_hid_ids_for_os,
+    OpenFailureOutcome, OpenFailureTracker, collect_sc26_candidate,
+    is_linux_hidraw_permission_error, is_sc26_hid_ids_for_os,
 };
 
 #[derive(Default)]
@@ -336,8 +337,7 @@ fn streams_input_dual_trackpad_battery_motion_and_forwards_0x5504_0x5505() {
     let haptic = SteamHaptic::new(0, &[0x82, 0, 2, 0xFA]).unwrap();
     assert!(mgr.handle_haptic(&haptic));
     let settings =
-        SteamSettings::new(0, STEAM_SETTINGS_SET_VALUES, &[[SETTING_LIZARD_MODE, 0, 0]])
-            .unwrap();
+        SteamSettings::new(0, STEAM_SETTINGS_SET_VALUES, &[[SETTING_LIZARD_MODE, 0, 0]]).unwrap();
     assert!(mgr.handle_settings(&settings));
 
     let st = state.lock().unwrap();
@@ -538,10 +538,9 @@ fn skips_empty_attributes_probe_and_paces_motion_below_250hz() {
 #[test]
 fn ble_enumerates_streams_0x45_0x47_keepalive_filters_settings_and_restores_lizard_on_close() {
     use nightjar_policy::sc26_hid::{
-        CMD_CLEAR_DIGITAL_MAPPINGS, CMD_SET_DEFAULT_DIGITAL_MAPPINGS,
-        INPUT_REPORT_TIMESTAMPED_ID, INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE,
-        SC26_BLE_PRODUCT_ID, SETTING_STEAM_WATCHDOG_ENABLE, WIRELESS_EVENT_DISCONNECT,
-        WIRELESS_EVENT_REPORT_ID,
+        CMD_CLEAR_DIGITAL_MAPPINGS, CMD_SET_DEFAULT_DIGITAL_MAPPINGS, INPUT_REPORT_TIMESTAMPED_ID,
+        INPUT_REPORT_WIRELESS_ID, INPUT_REPORT_WIRELESS_SIZE, SC26_BLE_PRODUCT_ID,
+        SETTING_STEAM_WATCHDOG_ENABLE, WIRELESS_EVENT_DISCONNECT, WIRELESS_EVENT_REPORT_ID,
     };
     use rubylight_protocol::steam_controller::{
         LI_SCATTR_TRANSPORT_BLE, STEAM_SETTINGS_LOAD_DEFAULTS,
@@ -1046,7 +1045,10 @@ fn worker_runs_hid_io_keepalive_arbitration_and_ble_drop_off_main_thread() {
     assert_eq!(removed, vec![0]);
     let deadline = Instant::now() + Duration::from_secs(2);
     while !mgr.poll_arbitration_applied() {
-        assert!(Instant::now() < deadline, "worker did not ack UpdateArbitration in time");
+        assert!(
+            Instant::now() < deadline,
+            "worker did not ack UpdateArbitration in time"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(
@@ -1127,7 +1129,10 @@ fn worker_arbitrate_closes_undrained_opened_handle_synchronously_before_applied(
     let _ = mgr.arbitrate_hid(&registry, &[], false, 16);
     let deadline = Instant::now() + Duration::from_secs(2);
     while !mgr.poll_arbitration_applied() {
-        assert!(Instant::now() < deadline, "worker did not ack UpdateArbitration in time");
+        assert!(
+            Instant::now() < deadline,
+            "worker did not ack UpdateArbitration in time"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(
@@ -1221,7 +1226,10 @@ fn worker_set_waker_notifies_on_empty_to_non_empty_and_multi_device_blocking() {
     state.lock().unwrap().in_reports.push_back(pkt);
     let deadline = Instant::now() + Duration::from_secs(2);
     while wakes2.load(Ordering::SeqCst) == before {
-        assert!(Instant::now() < deadline, "waker did not fire on input report");
+        assert!(
+            Instant::now() < deadline,
+            "waker did not fire on input report"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
 
@@ -1240,8 +1248,7 @@ fn worker_set_waker_notifies_on_empty_to_non_empty_and_multi_device_blocking() {
 
 #[test]
 fn linux_hidraw_uevent_and_ioctl_helpers_parse_sc26_entries() {
-    let uevent =
-        "DRIVER=hid-generic\nHID_ID=0003:000028DE:00001302\nHID_NAME=Steam Controller\n";
+    let uevent = "DRIVER=hid-generic\nHID_ID=0003:000028DE:00001302\nHID_NAME=Steam Controller\n";
     assert_eq!(
         parse_hid_id_uevent(uevent),
         Some((VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID))
@@ -1639,7 +1646,9 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
     mgr.announce_all(mgr.active_mask(), true, &mut q);
     let xbox_pkts = drain(&mut q);
     assert!(
-        xbox_pkts.iter().all(|p| SteamAttributes::decode(p).is_err()),
+        xbox_pkts
+            .iter()
+            .all(|p| SteamAttributes::decode(p).is_err()),
         "non-Steam override must not send SteamAttributes"
     );
     let arrival = xbox_pkts
@@ -1671,11 +1680,41 @@ fn emulated_controller_override_retypes_sc26_and_scopes_capabilities() {
 
 #[test]
 fn macos_ble_hid_enumeration_accepts_primary_usage_page_0x0001() {
-    assert!(is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, -1, true));
-    assert!(is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, 0, true));
-    assert!(!is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, 1, true));
-    assert!(!is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1303, 0x0001, -1, false));
-    assert!(!is_sc26_hid_ids_for_os(VALVE_VENDOR_ID, 0x1302, 0x0001, -1, true));
+    assert!(is_sc26_hid_ids_for_os(
+        VALVE_VENDOR_ID,
+        0x1303,
+        0x0001,
+        -1,
+        true
+    ));
+    assert!(is_sc26_hid_ids_for_os(
+        VALVE_VENDOR_ID,
+        0x1303,
+        0x0001,
+        0,
+        true
+    ));
+    assert!(!is_sc26_hid_ids_for_os(
+        VALVE_VENDOR_ID,
+        0x1303,
+        0x0001,
+        1,
+        true
+    ));
+    assert!(!is_sc26_hid_ids_for_os(
+        VALVE_VENDOR_ID,
+        0x1303,
+        0x0001,
+        -1,
+        false
+    ));
+    assert!(!is_sc26_hid_ids_for_os(
+        VALVE_VENDOR_ID,
+        0x1302,
+        0x0001,
+        -1,
+        true
+    ));
 }
 
 #[test]
@@ -1683,12 +1722,8 @@ fn sc26_macos_hid_permission_error_detection() {
     assert!(is_macos_hid_permission_error(
         "IOHIDDeviceOpen failed: (0xE00002E2) not permitted"
     ));
-    assert!(is_macos_hid_permission_error(
-        "HID open failed: 0xe00002e2"
-    ));
-    assert!(is_macos_hid_permission_error(
-        "Operation Not Permitted"
-    ));
+    assert!(is_macos_hid_permission_error("HID open failed: 0xe00002e2"));
+    assert!(is_macos_hid_permission_error("Operation Not Permitted"));
     assert!(!is_macos_hid_permission_error(
         "HID device disconnected (0xe00002c0)"
     ));
@@ -1779,9 +1814,14 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
         OpenFailureOutcome {
             logged: true,
             emit_permission_notice: true,
+            emit_hidraw_permission_notice: false,
         }
     );
-    assert_eq!(backend.request_calls.load(Ordering::Acquire), 0, "explained first, prompt deferred");
+    assert_eq!(
+        backend.request_calls.load(Ordering::Acquire),
+        0,
+        "explained first, prompt deferred"
+    );
 
     let repeat = tracker.note_failed(
         "/macos/ble/sc26",
@@ -1793,9 +1833,14 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
         OpenFailureOutcome {
             logged: false,
             emit_permission_notice: false,
+            emit_hidraw_permission_notice: false,
         }
     );
-    assert_eq!(backend.request_calls.load(Ordering::Acquire), 1, "prompted on the next attempt");
+    assert_eq!(
+        backend.request_calls.load(Ordering::Acquire),
+        1,
+        "prompted on the next attempt"
+    );
 
     // Device vanish re-arms only the log line: the permission notice and prompt are
     // process-sticky (the OS prompt never re-appears), so they must not repeat.
@@ -1806,7 +1851,10 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
         backend.as_ref(),
     );
     assert!(after_vanish.logged, "a reappearing device logs again");
-    assert!(!after_vanish.emit_permission_notice, "but the notice does not repeat");
+    assert!(
+        !after_vanish.emit_permission_notice,
+        "but the notice does not repeat"
+    );
     assert_eq!(backend.request_calls.load(Ordering::Acquire), 1);
 
     // A successful open while permission is still missing does not re-arm either.
@@ -1830,9 +1878,21 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
         backend.as_ref(),
     );
     assert!(after_granted_open.logged && after_granted_open.emit_permission_notice);
-    assert_eq!(backend.request_calls.load(Ordering::Acquire), 1, "re-armed sequence explains first again");
-    let _ = tracker.note_failed("/macos/ble/sc26", "IOHIDDeviceOpen failed: (0xe00002e2)", backend.as_ref());
-    assert_eq!(backend.request_calls.load(Ordering::Acquire), 2, "and prompts on the next attempt");
+    assert_eq!(
+        backend.request_calls.load(Ordering::Acquire),
+        1,
+        "re-armed sequence explains first again"
+    );
+    let _ = tracker.note_failed(
+        "/macos/ble/sc26",
+        "IOHIDDeviceOpen failed: (0xe00002e2)",
+        backend.as_ref(),
+    );
+    assert_eq!(
+        backend.request_calls.load(Ordering::Acquire),
+        2,
+        "and prompts on the next attempt"
+    );
 
     // 2. End-to-end sync Sc26Manager check.
     backend.request_calls.store(0, Ordering::Release);
@@ -1843,7 +1903,11 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
         .take_permission_notice()
         .expect("first denied open emits permission notice");
     assert!(notice.contains("Input Monitoring"), "{notice}");
-    assert_eq!(backend.request_calls.load(Ordering::Acquire), 0, "notice first, prompt deferred");
+    assert_eq!(
+        backend.request_calls.load(Ordering::Acquire),
+        0,
+        "notice first, prompt deferred"
+    );
 
     // Repeated forced rescans prompt once (on the second scan) and do not re-emit the notice.
     mgr.scan(&reg, &[], false, 4, true);
@@ -1895,7 +1959,10 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
     // even when a busy runner schedules the worker late.
     let deadline = Instant::now() + Duration::from_secs(2);
     while backend.state.lock().unwrap().open_calls < 4 {
-        assert!(Instant::now() < deadline, "worker did not retry the denied open");
+        assert!(
+            Instant::now() < deadline,
+            "worker did not retry the denied open"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     async_mgr.scan(&reg, &[], false, 4, true);
@@ -1914,6 +1981,243 @@ fn sc26_open_failure_notifies_once_and_rearms_only_on_a_granted_open() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(async_mgr.count(), 1);
+    assert_eq!(async_mgr.take_permission_notice(), None);
+    async_mgr.shutdown();
+}
+
+#[test]
+fn linux_hidraw_permission_denial_notifies_once_without_prompting() {
+    use std::sync::atomic::AtomicUsize;
+
+    assert!(is_linux_hidraw_permission_error(
+        "hidraw open /dev/hidraw4 failed: Permission denied (os error 13)"
+    ));
+    assert!(is_linux_hidraw_permission_error(
+        "hidraw open /dev/hidraw4 failed: Operation not permitted (os error 1)"
+    ));
+    assert!(is_linux_hidraw_permission_error("PERMISSION DENIED"));
+    assert!(is_linux_hidraw_permission_error(
+        "open failed (os error 13)"
+    ));
+    assert!(is_linux_hidraw_permission_error("open failed (os error 1)"));
+    assert!(!is_linux_hidraw_permission_error(
+        "hidraw open /dev/hidraw4 failed: No such device or address (os error 19)"
+    ));
+    assert!(!is_linux_hidraw_permission_error(
+        "hidraw open /dev/hidraw4 failed: Device or resource busy (os error 16)"
+    ));
+    assert!(!is_linux_hidraw_permission_error(
+        "open failed (os error 10)"
+    ));
+    assert!(!is_linux_hidraw_permission_error(
+        "open failed (os error 11)"
+    ));
+    assert!(!is_linux_hidraw_permission_error(
+        "open failed (os error 130)"
+    ));
+    assert!(!is_linux_hidraw_permission_error(
+        "hidraw open /dev/hidraw4 failed: No such file or directory (os error 2)"
+    ));
+
+    struct LinuxPermissionBackendState {
+        fail_error: Option<String>,
+        open_calls: usize,
+    }
+
+    struct LinuxPermissionBackend {
+        state: Mutex<LinuxPermissionBackendState>,
+        request_calls: AtomicUsize,
+    }
+
+    impl HidBackend for LinuxPermissionBackend {
+        fn enumerate_sc26(&self) -> Vec<HidDeviceInfo> {
+            vec![HidDeviceInfo {
+                path: "/dev/hidraw4".into(),
+                vid: VALVE_VENDOR_ID,
+                pid: SC26_PUCK_PRODUCT_ID,
+                usage_page: 0,
+                interface_number: 2,
+                busid: Some("3-3".into()),
+            }]
+        }
+
+        fn open(&self, _path: &str) -> Result<Box<dyn HidDevice>, String> {
+            let mut st = self.state.lock().unwrap();
+            st.open_calls += 1;
+            if let Some(err) = &st.fail_error {
+                return Err(err.clone());
+            }
+            Ok(Box::new(MockHidDevice {
+                state: Arc::new(Mutex::new(MockState::default())),
+            }))
+        }
+
+        fn checks_input_monitoring(&self) -> bool {
+            false
+        }
+
+        fn checks_hidraw_permission(&self) -> bool {
+            true
+        }
+
+        fn input_monitoring_missing(&self) -> bool {
+            false
+        }
+
+        fn request_input_monitoring(&self) {
+            self.request_calls.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    let backend = Arc::new(LinuxPermissionBackend {
+        state: Mutex::new(LinuxPermissionBackendState {
+            fail_error: Some(
+                "hidraw open /dev/hidraw4 failed: Permission denied (os error 13)".into(),
+            ),
+            open_calls: 0,
+        }),
+        request_calls: AtomicUsize::new(0),
+    });
+
+    // 1. Direct tracker check: non-permission errors do not emit a notice; EACCES notifies once
+    // without calling macOS request_input_monitoring().
+    let mut tracker = OpenFailureTracker::default();
+    let other_err = tracker.note_failed(
+        "/dev/hidraw4",
+        "hidraw open /dev/hidraw4 failed: No such device or address (os error 19)",
+        backend.as_ref(),
+    );
+    assert_eq!(
+        other_err,
+        OpenFailureOutcome {
+            logged: true,
+            emit_permission_notice: false,
+            emit_hidraw_permission_notice: false,
+        }
+    );
+
+    let first = tracker.note_failed(
+        "/dev/hidraw4",
+        "hidraw open /dev/hidraw4 failed: Permission denied (os error 13)",
+        backend.as_ref(),
+    );
+    assert_eq!(
+        first,
+        OpenFailureOutcome {
+            logged: true,
+            emit_permission_notice: false,
+            emit_hidraw_permission_notice: true,
+        }
+    );
+    let repeat = tracker.note_failed(
+        "/dev/hidraw4",
+        "hidraw open /dev/hidraw4 failed: Permission denied (os error 13)",
+        backend.as_ref(),
+    );
+    assert_eq!(
+        repeat,
+        OpenFailureOutcome {
+            logged: false,
+            emit_permission_notice: false,
+            emit_hidraw_permission_notice: false,
+        }
+    );
+    tracker.retain_present(&[]);
+    let after_vanish = tracker.note_failed(
+        "/dev/hidraw4",
+        "hidraw open /dev/hidraw4 failed: Permission denied (os error 13)",
+        backend.as_ref(),
+    );
+    assert!(after_vanish.logged);
+    assert!(!after_vanish.emit_hidraw_permission_notice);
+    assert!(!after_vanish.emit_permission_notice);
+    assert_eq!(backend.request_calls.load(Ordering::Acquire), 0);
+
+    // Once an open succeeds, the tracker re-arms for a future denial.
+    tracker.note_opened("/dev/hidraw4", backend.as_ref());
+    let after_ok = tracker.note_failed(
+        "/dev/hidraw4",
+        "hidraw open /dev/hidraw4 failed: Operation not permitted (os error 1)",
+        backend.as_ref(),
+    );
+    assert!(after_ok.logged && after_ok.emit_hidraw_permission_notice);
+    assert!(!after_ok.emit_permission_notice);
+    assert_eq!(backend.request_calls.load(Ordering::Acquire), 0);
+
+    // 2. End-to-end sync Sc26Manager check.
+    let reg = Registry::default();
+    let mut mgr = Sc26Manager::with_backend(Arc::clone(&backend) as Arc<dyn HidBackend>);
+    mgr.scan(&reg, &[], false, 4, true);
+    let notice = mgr
+        .take_permission_notice()
+        .expect("first denied Linux hidraw open emits notice");
+    assert!(notice.contains("/dev/hidraw4"), "{notice}");
+    assert!(
+        notice.contains("70-nightjar-steam-controller.rules"),
+        "{notice}"
+    );
+    assert!(notice.contains("input"), "{notice}");
+    assert!(!notice.contains("Input Monitoring"), "{notice}");
+
+    mgr.scan(&reg, &[], false, 4, true);
+    mgr.scan(&reg, &[], false, 4, true);
+    assert_eq!(mgr.take_permission_notice(), None);
+    assert_eq!(backend.request_calls.load(Ordering::Acquire), 0);
+
+    backend.state.lock().unwrap().fail_error = None;
+    mgr.scan(&reg, &[], false, 4, true);
+    assert_eq!(mgr.open_count(), 1);
+    assert_eq!(mgr.take_permission_notice(), None);
+
+    // 3. End-to-end async worker Sc26Manager check.
+    {
+        let mut st = backend.state.lock().unwrap();
+        st.fail_error =
+            Some("hidraw open /dev/hidraw4 failed: Permission denied (os error 13)".into());
+        st.open_calls = 0;
+    }
+    let mut async_mgr = Sc26Manager::with_worker_backend_intervals(
+        Arc::clone(&backend) as Arc<dyn HidBackend>,
+        Duration::from_millis(10),
+        Duration::from_secs(1),
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut worker_notice = None;
+    while Instant::now() < deadline {
+        async_mgr.scan(&reg, &[], false, 4, false);
+        if let Some(n) = async_mgr.take_permission_notice() {
+            worker_notice = Some(n);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        worker_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("/dev/hidraw4")
+                && n.contains("70-nightjar-steam-controller.rules")
+                && !n.contains("Input Monitoring")),
+        "worker must emit Linux hidraw permission notice once: {worker_notice:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while backend.state.lock().unwrap().open_calls < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "worker did not retry the denied open"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    async_mgr.scan(&reg, &[], false, 4, true);
+    assert_eq!(async_mgr.take_permission_notice(), None);
+    assert_eq!(backend.request_calls.load(Ordering::Acquire), 0);
+
+    backend.state.lock().unwrap().fail_error = None;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && async_mgr.open_count() == 0 {
+        async_mgr.scan(&reg, &[], false, 4, true);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(async_mgr.open_count(), 1);
     assert_eq!(async_mgr.take_permission_notice(), None);
     async_mgr.shutdown();
 }
@@ -2027,4 +2331,780 @@ fn sc26_flush_orders_trackpad_move_and_up_before_controller_state_and_down_after
     assert_eq!(pkt_magic(&up_pkts[2]), magic::CONTROLLER_TOUCH);
     assert_eq!(up_pkts[2][9], sc26_hid::touch_event::DOWN);
     assert_eq!(up_pkts[2][11], 0);
+}
+
+#[test]
+fn sc26_puck_preview_raw_maps_buttons_and_sticks_to_sdl_convention_for_controller_test() {
+    use crate::gamepad_types::{Mapping, PadSettings, sdl_button_index};
+    use nightjar_policy::gamepad_constants::button;
+
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-4")],
+        ..Default::default()
+    }));
+    let registry = Registry::new();
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&state))));
+    assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
+
+    let push_puck_report =
+        |seq: u8, raw_bits: u32, ls: (i16, i16), rs: (i16, i16), lt: i16, rt: i16| {
+            let mut r45 = vec![0u8; nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_SIZE];
+            r45[0] = nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_ID;
+            r45[1] = seq;
+            r45[2..6].copy_from_slice(&raw_bits.to_le_bytes());
+            r45[6..8].copy_from_slice(&lt.to_le_bytes());
+            r45[8..10].copy_from_slice(&rt.to_le_bytes());
+            r45[10..12].copy_from_slice(&ls.0.to_le_bytes());
+            r45[12..14].copy_from_slice(&ls.1.to_le_bytes());
+            r45[14..16].copy_from_slice(&rs.0.to_le_bytes());
+            r45[16..18].copy_from_slice(&rs.1.to_le_bytes());
+            state.lock().unwrap().in_reports.push_back(r45);
+        };
+
+    let map = Mapping::default();
+    let settings = PadSettings::default();
+
+    // Regression for nightjar#417: each physical SC26 button on wireless puck 28de:1304 must
+    // light up its exact matching control after Mapping::apply (never shifted by Moonlight flags).
+    let cases = [
+        (sc26_btn::A, button::A, 0usize),
+        (sc26_btn::B, button::B, 1),
+        (sc26_btn::X, button::X, 2),
+        (sc26_btn::Y, button::Y, 3),
+        (sc26_btn::MENU, button::BACK, 4),
+        (sc26_btn::STEAM, button::SPECIAL, 5),
+        (sc26_btn::VIEW, button::PLAY, 6),
+        (sc26_btn::L3, button::LS_CLK, 7),
+        (sc26_btn::R3, button::RS_CLK, 8),
+        (sc26_btn::L, button::LB, 9),
+        (sc26_btn::R, button::RB, 10),
+        (sc26_btn::DPAD_UP, button::UP, 11),
+        (sc26_btn::DPAD_DOWN, button::DOWN, 12),
+        (sc26_btn::DPAD_LEFT, button::LEFT, 13),
+        (sc26_btn::DPAD_RIGHT, button::RIGHT, 14),
+        (sc26_btn::QAM, button::MISC, 15),
+        (sc26_btn::R4, button::PADDLE1, 16),
+        (sc26_btn::L4, button::PADDLE2, 17),
+        (sc26_btn::R5, button::PADDLE3, 18),
+        (sc26_btn::L5, button::PADDLE4, 19),
+    ];
+    for (i, (raw_bit, expected_moonlight, expected_sdl_idx)) in cases.into_iter().enumerate() {
+        push_puck_report((i + 1) as u8, raw_bit, (0, 0), (0, 0), 0, 0);
+        let _ = mgr.drain_reports(false);
+        let entries = mgr.pad_entries();
+        assert_eq!(entries.len(), 1);
+        let (sdl_buttons, _) = entries[0].read_raw.as_ref().unwrap()();
+        assert_eq!(
+            sdl_buttons,
+            1u32 << expected_sdl_idx,
+            "raw_bit 0x{raw_bit:08x} must map to SDL bit {expected_sdl_idx}"
+        );
+        let report = map.apply(sdl_buttons, [0; 6], settings);
+        assert_eq!(
+            report.buttons, expected_moonlight,
+            "Mapping::apply for raw_bit 0x{raw_bit:08x} must report 0x{expected_moonlight:08x}"
+        );
+    }
+
+    // Hold-East (`stop_test`) must match physical B (bit 1), not D-pad Down (Moonlight 0x0002).
+    push_puck_report(30, sc26_btn::DPAD_DOWN, (0, 0), (0, 0), 0, 0);
+    let _ = mgr.drain_reports(false);
+    let (dpad_down_raw, _) = mgr.pad_entries()[0].read_raw.as_ref().unwrap()();
+    assert_eq!(dpad_down_raw & (1 << sdl_button_index::EAST), 0);
+
+    push_puck_report(31, sc26_btn::B, (0, 0), (0, 0), 0, 0);
+    let _ = mgr.drain_reports(false);
+    let (b_raw, _) = mgr.pad_entries()[0].read_raw.as_ref().unwrap()();
+    assert_ne!(b_raw & (1 << sdl_button_index::EAST), 0);
+
+    // Capacitive touch-only bits must not pollute SDL button bits, and Y-up sticks must invert to
+    // SDL Y-down in preview_raw so Mapping::apply restores Moonlight Y-up (+20000 = up).
+    push_puck_report(
+        32,
+        sc26_btn::LEFT_GRIP_TOUCH | sc26_btn::RIGHT_PAD_TOUCH,
+        (10_000, 20_000),
+        (-12_000, -18_000),
+        32_767,
+        16_384,
+    );
+    let _ = mgr.drain_reports(false);
+    let (raw_buttons, raw_axes) = mgr.pad_entries()[0].read_raw.as_ref().unwrap()();
+    assert_eq!(raw_buttons, 0);
+    assert_eq!(raw_axes[0], 10_000);
+    assert_eq!(raw_axes[1], -20_000);
+    assert_eq!(raw_axes[2], -12_000);
+    assert_eq!(raw_axes[3], 18_000);
+    let report = map.apply(raw_buttons, raw_axes, settings);
+    assert_eq!(report.ls, (10_000, 20_000));
+    assert_eq!(report.rs, (-12_000, -18_000));
+    assert_eq!(report.lt, 255);
+    assert!((i32::from(report.rt) - 128).abs() <= 1);
+}
+
+#[test]
+fn sc26_puck_trackpads_emit_local_menu_pointer_and_suppress_during_live_stream() {
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-5")],
+        ..Default::default()
+    }));
+    let registry = Registry::new();
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&state))));
+    assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
+
+    let push_pad_report =
+        |seq: u8, bits: u32, left: Option<(i16, i16)>, right: Option<(i16, i16)>| {
+            let mut r45 = vec![0u8; nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_SIZE];
+            r45[0] = nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_ID;
+            r45[1] = seq;
+            let mut raw_bits = bits;
+            if let Some((lx, ly)) = left {
+                raw_bits |= sc26_btn::LEFT_PAD_TOUCH;
+                r45[18..20].copy_from_slice(&lx.to_le_bytes());
+                r45[20..22].copy_from_slice(&ly.to_le_bytes());
+                r45[22..24].copy_from_slice(&8000u16.to_le_bytes());
+            }
+            if let Some((rx, ry)) = right {
+                raw_bits |= sc26_btn::RIGHT_PAD_TOUCH;
+                r45[24..26].copy_from_slice(&rx.to_le_bytes());
+                r45[26..28].copy_from_slice(&ry.to_le_bytes());
+                r45[28..30].copy_from_slice(&8000u16.to_le_bytes());
+            }
+            r45[2..6].copy_from_slice(&raw_bits.to_le_bytes());
+            state.lock().unwrap().in_reports.push_back(r45);
+        };
+
+    // 1. Initial right-pad touch seeds position without jumping the cursor.
+    push_pad_report(1, 0, None, Some((0, 0)));
+    let d1 = mgr.drain_reports_with_local_pointer(false, true);
+    assert!(
+        d1.local_pointer.is_empty(),
+        "first contact must not emit a jump"
+    );
+
+    // 2. Sliding right (+x) and down (-y raw -> +y unit) emits a positive menu pointer delta.
+    push_pad_report(2, 0, None, Some((16_384, -16_384)));
+    let d2 = mgr.drain_reports_with_local_pointer(false, true);
+    assert_eq!(d2.local_pointer.len(), 1);
+    match d2.local_pointer[0] {
+        Sc26PointerEvent::Move { dx, dy } => {
+            assert!((dx - 0.25).abs() < 0.002, "expected +0.25 dx, got {dx}");
+            assert!((dy - 0.25).abs() < 0.002, "expected +0.25 dy, got {dy}");
+        }
+        other => panic!("expected Move, got {other:?}"),
+    }
+
+    // 3. Releasing right pad emits no fling delta; touching left pad independently moves cursor.
+    push_pad_report(3, 0, None, None);
+    push_pad_report(4, 0, Some((0, 0)), None);
+    push_pad_report(5, 0, Some((-16_384, 16_384)), None);
+    let d3 = mgr.drain_reports_with_local_pointer(false, true);
+    assert_eq!(d3.local_pointer.len(), 1);
+    match d3.local_pointer[0] {
+        Sc26PointerEvent::Move { dx, dy } => {
+            assert!((dx + 0.25).abs() < 0.002, "expected -0.25 dx, got {dx}");
+            assert!((dy + 0.25).abs() < 0.002, "expected -0.25 dy, got {dy}");
+        }
+        other => panic!("expected Move, got {other:?}"),
+    }
+
+    // 4. Right pad click -> primary (left) button, left pad click -> secondary (right) button.
+    push_pad_report(6, sc26_btn::RIGHT_PAD_CLICK, None, Some((0, 0)));
+    push_pad_report(7, sc26_btn::LEFT_PAD_CLICK, Some((0, 0)), None);
+    let d4 = mgr.drain_reports_with_local_pointer(false, true);
+    assert_eq!(
+        d4.local_pointer,
+        vec![
+            Sc26PointerEvent::Button {
+                primary: true,
+                down: true,
+            },
+            Sc26PointerEvent::Button {
+                primary: true,
+                down: false,
+            },
+            Sc26PointerEvent::Button {
+                primary: false,
+                down: true,
+            },
+        ]
+    );
+
+    // 5. Entering live stream (emit_local_pointer = false) releases held click and stops emitting
+    // local pointer deltas while still forwarding trackpads to the host.
+    let mut q = sunshine_queue();
+    mgr.announce_all(mgr.active_mask(), false, &mut q);
+    let _ = drain(&mut q);
+    push_pad_report(8, 0, None, Some((8_000, 0)));
+    push_pad_report(9, 0, None, Some((16_000, 0)));
+    let d5 = mgr.drain_reports_with_local_pointer(false, false);
+    assert_eq!(
+        d5.local_pointer,
+        vec![Sc26PointerEvent::Button {
+            primary: false,
+            down: false,
+        }]
+    );
+    assert_eq!(
+        d5.events.len(),
+        2,
+        "live stream still receives full HID reports"
+    );
+    // Steady-state live stream trackpad slides produce zero local pointer events.
+    push_pad_report(10, 0, None, Some((24_000, 0)));
+    let d6 = mgr.drain_reports_with_local_pointer(false, false);
+    assert!(d6.local_pointer.is_empty());
+}
+
+#[test]
+fn sc26_menu_cursor_scales_clamps_and_syncs_with_physical_mouse_without_warp_echo() {
+    let mut cursor = Sc26MenuCursor::default();
+    let tv_4k = (3840.0, 2160.0);
+
+    // Without a physical mouse (or SDL_GetMouseState at (0,0) on KMS), seed from window center.
+    let first = cursor
+        .apply(
+            Sc26PointerEvent::Move { dx: 0.1, dy: -0.05 },
+            tv_4k,
+            Some((0.0, 0.0)),
+        )
+        .expect("initial move");
+    // span = 2160 * 1.2 = 2592 px/pad -> dx = +259.2, dy = -129.6 from (1920, 1080).
+    match first {
+        Sc26MenuMouseAction::Motion { x, y, xrel, yrel } => {
+            assert!((x - 2179.2).abs() < 0.1);
+            assert!((y - 950.4).abs() < 0.1);
+            assert!((xrel - 259.2).abs() < 0.1);
+            assert!((yrel + 129.6).abs() < 0.1);
+        }
+        other => panic!("expected Motion, got {other:?}"),
+    }
+
+    // Echo from our own SDL_WarpMouseInWindow must not pull the cursor backward.
+    let second = cursor
+        .apply(Sc26PointerEvent::Move { dx: 0.05, dy: 0.0 }, tv_4k, None)
+        .expect("second move");
+    let Sc26MenuMouseAction::Motion { x: x2, y: y2, .. } = second else {
+        panic!("expected Motion");
+    };
+    cursor.sync(x2.round(), y2.round());
+    assert_eq!(cursor.position(), Some((x2, y2)));
+
+    // A genuinely moved physical mouse updates the shared cursor origin cleanly.
+    cursor.sync(400.0, 300.0);
+    let click = cursor
+        .apply(
+            Sc26PointerEvent::Button {
+                primary: true,
+                down: true,
+            },
+            tv_4k,
+            None,
+        )
+        .expect("click");
+    assert_eq!(
+        click,
+        Sc26MenuMouseAction::Button {
+            x: 400.0,
+            y: 300.0,
+            primary: true,
+            down: true,
+        }
+    );
+
+    // Clamping to window bounds prevents off-screen coordinates and suppresses zero-motion edge spam.
+    let edge = cursor
+        .apply(Sc26PointerEvent::Move { dx: -5.0, dy: 5.0 }, tv_4k, None)
+        .expect("move to bottom-left corner");
+    assert_eq!(
+        edge,
+        Sc26MenuMouseAction::Motion {
+            x: 0.0,
+            y: 2159.0,
+            xrel: -400.0,
+            yrel: 1859.0,
+        }
+    );
+    assert_eq!(
+        cursor.apply(Sc26PointerEvent::Move { dx: -0.2, dy: 0.2 }, tv_4k, None),
+        None
+    );
+
+    // Cancel propagates cleanly even when window dimensions are degenerate (e.g. minimized).
+    assert_eq!(
+        cursor.apply(Sc26PointerEvent::Cancel, tv_4k, None),
+        Some(Sc26MenuMouseAction::Cancel)
+    );
+    assert_eq!(
+        cursor.apply(Sc26PointerEvent::Cancel, (0.0, 0.0), None),
+        Some(Sc26MenuMouseAction::Cancel)
+    );
+}
+
+#[test]
+fn sc26_held_local_pad_click_is_suppressed_in_gameplay_until_physically_released() {
+    use nightjar_policy::gamepad_constants::button;
+    use rubylight_protocol::steam_controller::{LEFT_PAD_CLICK_FLAG, RIGHT_PAD_CLICK_FLAG};
+
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-12")],
+        ..Default::default()
+    }));
+    let registry = Registry::new();
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&state))));
+    let mut q = sunshine_queue();
+    assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
+
+    let push_puck_buttons = |seq: u8, raw_bits: u32| {
+        let mut r45 = vec![0u8; nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_SIZE];
+        r45[0] = nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_ID;
+        r45[1] = seq;
+        r45[2..6].copy_from_slice(&raw_bits.to_le_bytes());
+        state.lock().unwrap().in_reports.push_back(r45);
+    };
+
+    let last_controller_buttons = |q: &mut InputQueue| -> u32 {
+        let pkts = drain(q);
+        let pkt = pkts
+            .iter()
+            .rev()
+            .find(|p| pkt_magic(p) == magic::MULTI_CONTROLLER && p.len() >= 34)
+            .expect("expected MULTI_CONTROLLER packet");
+        let lo = u16::from_le_bytes([pkt[16], pkt[17]]) as u32;
+        let hi = u16::from_le_bytes([pkt[30], pkt[31]]) as u32;
+        (hi << 16) | lo
+    };
+
+    // Link controller while in local menu mode and announce for stream.
+    push_puck_buttons(1, 0);
+    let _ = mgr.drain_reports_with_local_pointer(false, true);
+    mgr.announce_all(mgr.active_mask(), false, &mut q);
+    let _ = drain(&mut q);
+
+    // 1. User presses & holds BOTH right-pad and left-pad clicks inside a local menu.
+    push_puck_buttons(2, sc26_btn::RIGHT_PAD_CLICK | sc26_btn::LEFT_PAD_CLICK);
+    let d_menu = mgr.drain_reports_with_local_pointer(false, true);
+    assert_eq!(
+        d_menu.local_pointer,
+        vec![
+            Sc26PointerEvent::Button {
+                primary: true,
+                down: true,
+            },
+            Sc26PointerEvent::Button {
+                primary: false,
+                down: true,
+            },
+        ]
+    );
+    Sc26Manager::flush_drained_mode(d_menu, mgr.active_mask(), false, false, &mut q);
+    assert!(drain(&mut q).is_empty(), "menu mode must not send gameplay");
+
+    // 2. Return to live gameplay (even if 0 HID reports arrive on the first live tick, then
+    //    reports arrive while both pad clicks are STILL held alongside A): neither locally
+    //    initiated pad-click bit may leak into the remote InputQueue!
+    let d_idle_transition = mgr.drain_reports_with_local_pointer(false, false);
+    assert_eq!(d_idle_transition.local_pointer.len(), 2);
+    push_puck_buttons(
+        3,
+        sc26_btn::RIGHT_PAD_CLICK | sc26_btn::LEFT_PAD_CLICK | sc26_btn::A,
+    );
+    let d_held = mgr.drain_reports_with_local_pointer(false, false);
+    Sc26Manager::flush_drained_mode(d_held, mgr.active_mask(), false, true, &mut q);
+    let buttons = last_controller_buttons(&mut q);
+    assert_ne!(
+        buttons & button::A,
+        0,
+        "other gameplay buttons must forward"
+    );
+    assert_eq!(
+        buttons & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0,
+        "held locally initiated pad clicks must be suppressed in gameplay until released"
+    );
+
+    // 3. Releasing ONLY left-pad click clears left suppression while right-pad click stays
+    //    suppressed; a fresh left-pad click then forwards while original right-pad stays masked.
+    push_puck_buttons(4, sc26_btn::RIGHT_PAD_CLICK);
+    let d_rel_left = mgr.drain_reports_with_local_pointer(false, false);
+    Sc26Manager::flush_drained_mode(d_rel_left, mgr.active_mask(), false, true, &mut q);
+    assert_eq!(last_controller_buttons(&mut q) & RIGHT_PAD_CLICK_FLAG, 0);
+
+    push_puck_buttons(5, sc26_btn::RIGHT_PAD_CLICK | sc26_btn::LEFT_PAD_CLICK);
+    let d_fresh_left = mgr.drain_reports_with_local_pointer(false, false);
+    Sc26Manager::flush_drained_mode(d_fresh_left, mgr.active_mask(), false, true, &mut q);
+    let buttons = last_controller_buttons(&mut q);
+    assert_ne!(
+        buttons & LEFT_PAD_CLICK_FLAG,
+        0,
+        "fresh left-pad click after release must forward normally"
+    );
+    assert_eq!(
+        buttons & RIGHT_PAD_CLICK_FLAG,
+        0,
+        "still-held right-pad click must remain suppressed"
+    );
+
+    // 4. Releasing right-pad click clears suppression; a subsequent fresh right-pad click forwards!
+    push_puck_buttons(6, 0);
+    let d_rel_right = mgr.drain_reports_with_local_pointer(false, false);
+    Sc26Manager::flush_drained_mode(d_rel_right, mgr.active_mask(), false, true, &mut q);
+    assert_eq!(last_controller_buttons(&mut q) & RIGHT_PAD_CLICK_FLAG, 0);
+
+    push_puck_buttons(7, sc26_btn::RIGHT_PAD_CLICK);
+    let d_fresh_right = mgr.drain_reports_with_local_pointer(false, false);
+    Sc26Manager::flush_drained_mode(d_fresh_right, mgr.active_mask(), false, true, &mut q);
+    assert_ne!(
+        last_controller_buttons(&mut q) & RIGHT_PAD_CLICK_FLAG,
+        0,
+        "fresh right-pad click after physical release must forward normally"
+    );
+}
+
+#[test]
+fn sc26_removal_and_usb_arbitration_pause_emit_pointer_cancel_without_click() {
+    use nightjar_policy::sc26_hid::{
+        SC26_BLE_PRODUCT_ID, WIRELESS_EVENT_DISCONNECT, WIRELESS_EVENT_REPORT_ID,
+    };
+
+    // 1. Sync disconnect while holding a local pad click emits `Cancel` (never `Button { down: false }`).
+    let sync_state = Arc::new(Mutex::new(MockState {
+        devices: vec![HidDeviceInfo {
+            path: "/dev/hidraw-ble-cancel".into(),
+            vid: VALVE_VENDOR_ID,
+            pid: SC26_BLE_PRODUCT_ID,
+            usage_page: HID_VENDOR_USAGE_PAGE,
+            interface_number: -1,
+            busid: None,
+        }],
+        ..Default::default()
+    }));
+    let registry = Registry::new();
+    let mut sync_mgr = Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&sync_state))));
+    assert!(sync_mgr.scan(&registry, &[], false, 16, true).is_empty());
+
+    let mut r45 = vec![0u8; nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_SIZE];
+    r45[0] = nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_ID;
+    r45[2..6].copy_from_slice(&sc26_btn::RIGHT_PAD_CLICK.to_le_bytes());
+    sync_state.lock().unwrap().in_reports.push_back(r45);
+    let d_down = sync_mgr.drain_reports_with_local_pointer(false, true);
+    assert_eq!(
+        d_down.local_pointer,
+        vec![Sc26PointerEvent::Button {
+            primary: true,
+            down: true,
+        }]
+    );
+
+    sync_state
+        .lock()
+        .unwrap()
+        .in_reports
+        .push_back(vec![WIRELESS_EVENT_REPORT_ID, WIRELESS_EVENT_DISCONNECT]);
+    let d_disc = sync_mgr.drain_reports_with_local_pointer(false, true);
+    assert_eq!(
+        d_disc.local_pointer,
+        vec![Sc26PointerEvent::Cancel],
+        "controller disconnect must emit Cancel instead of an on-button release click"
+    );
+    assert!(
+        d_disc
+            .local_events
+            .iter()
+            .any(
+                |ev| sdl3_sys::everything::SDL_EventType(unsafe { ev.r#type })
+                    == sdl3_sys::everything::SDL_EVENT_GAMEPAD_REMOVED
+            )
+    );
+
+    // 2. Async worker USB arbitration pause (`WorkerEvent::Paused`) while holding a local pad
+    //    click emits `removed_indices` + `Sc26PointerEvent::Cancel` (zero on-button release click),
+    //    and cleanly reopens when the USB claim ends.
+    let async_state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_USB_PRODUCT_ID, "1-13")],
+        fw_build_time: 0x6A4D_85E3,
+        unit_serial: "FXA113",
+        ..Default::default()
+    }));
+    let mut async_mgr = Sc26Manager::with_worker_backend_intervals(
+        Arc::new(MockBackend(Arc::clone(&async_state))),
+        Duration::from_millis(15),
+        Duration::from_secs(60),
+    );
+    let wait_open = |mgr: &mut Sc26Manager, reg: &Registry| {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mgr.count() < 1 {
+            assert!(
+                Instant::now() < deadline,
+                "worker did not open USB SC26 in time"
+            );
+            let _ = mgr.scan(reg, &[], false, 16, true);
+            let _ = mgr.drain_reports_with_local_pointer(false, true);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let press_and_hold_right_pad = |mgr: &mut Sc26Manager, reg: &Registry| {
+        let mut usb_click = vec![0u8; INPUT_REPORT_SIZE];
+        usb_click[0] = INPUT_REPORT_ID;
+        usb_click[2..6].copy_from_slice(&sc26_btn::RIGHT_PAD_CLICK.to_le_bytes());
+        async_state.lock().unwrap().in_reports.push_back(usb_click);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            let _ = mgr.scan(reg, &[], false, 16, false);
+            let d = mgr.drain_reports_with_local_pointer(false, true);
+            if d.local_pointer.contains(&Sc26PointerEvent::Button {
+                primary: true,
+                down: true,
+            }) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("worker did not deliver local pad-click press in time");
+    };
+
+    wait_open(&mut async_mgr, &registry);
+    press_and_hold_right_pad(&mut async_mgr, &registry);
+
+    // Trigger worker-side USB arbitration pause (`UpdateArbitration` -> `WorkerEvent::Paused`).
+    let claim = registry.claim(
+        registry.owner(),
+        usb_arbitration::Forwarded::new(VALVE_VENDOR_ID, SC26_USB_PRODUCT_ID, "1-13"),
+    );
+    if let super::manager::Sc26Driver::Async {
+        worker: Some(w), ..
+    } = &async_mgr.driver
+    {
+        w.send(super::worker::WorkerCmd::UpdateArbitration {
+            seq: 1,
+            arbitration: registry.clone(),
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut saw_removed_index = false;
+    let mut saw_cancel = false;
+    while !saw_cancel {
+        assert!(
+            Instant::now() < deadline,
+            "USB arbitration WorkerEvent::Paused did not emit Sc26PointerEvent::Cancel in time"
+        );
+        let (_, removed_indices, _) = async_mgr.scan_ex(&registry, &[], false, 16, false);
+        if removed_indices.contains(&0) {
+            saw_removed_index = true;
+        }
+        let d = async_mgr.drain_reports_with_local_pointer(false, true);
+        assert!(
+            !d.local_pointer
+                .iter()
+                .any(|ev| matches!(ev, Sc26PointerEvent::Button { down: false, .. })),
+            "USB arbitration pause must never synthesize an on-button release click"
+        );
+        if d.local_pointer.contains(&Sc26PointerEvent::Cancel) {
+            saw_cancel = true;
+        } else {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(
+        saw_removed_index,
+        "WorkerEvent::Paused must also emit removed_indices for SDL_EVENT_GAMEPAD_REMOVED cleanup"
+    );
+
+    // Release the USB claim and confirm the controller cleanly reopens.
+    drop(claim);
+    let _ = async_mgr.arbitrate_hid(&registry, &[], false, 16);
+    wait_open(&mut async_mgr, &registry);
+
+    // 3. Async worker physical unplug (`WorkerEvent::Vanished`) while holding a local pad click
+    //    emits `removed_indices` + `Sc26PointerEvent::Cancel` (zero on-button release click),
+    //    and re-attaching the same path later reopens cleanly without getting killed by the cancel.
+    press_and_hold_right_pad(&mut async_mgr, &registry);
+    let saved_devices = std::mem::take(&mut async_state.lock().unwrap().devices);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut saw_vanish_cancel = false;
+    let mut saw_vanish_removed = false;
+    while !saw_vanish_cancel {
+        assert!(
+            Instant::now() < deadline,
+            "WorkerEvent::Vanished did not emit Sc26PointerEvent::Cancel in time"
+        );
+        let (_, removed_indices, _) = async_mgr.scan_ex(&registry, &[], false, 16, true);
+        if removed_indices.contains(&0) {
+            saw_vanish_removed = true;
+        }
+        let d = async_mgr.drain_reports_with_local_pointer(false, true);
+        assert!(
+            !d.local_pointer
+                .iter()
+                .any(|ev| matches!(ev, Sc26PointerEvent::Button { down: false, .. })),
+            "controller unplug must never synthesize an on-button release click"
+        );
+        if d.local_pointer.contains(&Sc26PointerEvent::Cancel) {
+            saw_vanish_cancel = true;
+        } else {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(saw_vanish_removed);
+    assert_eq!(async_mgr.count(), 0);
+
+    async_state.lock().unwrap().devices = saved_devices;
+    wait_open(&mut async_mgr, &registry);
+    async_mgr.shutdown();
+}
+
+#[test]
+fn sc26_guide_tap_and_release_never_leak_suppressed_pad_clicks() {
+    use nightjar_policy::gamepad_constants::button;
+    use rubylight_protocol::steam_controller::{LEFT_PAD_CLICK_FLAG, RIGHT_PAD_CLICK_FLAG};
+
+    let state = Arc::new(Mutex::new(MockState {
+        devices: vec![sc26_info(SC26_PUCK_PRODUCT_ID, "1-14")],
+        ..Default::default()
+    }));
+    let registry = Registry::new();
+    let mut mgr = Sc26Manager::with_backend(Arc::new(MockBackend(Arc::clone(&state))));
+    let mut q = sunshine_queue();
+    assert!(mgr.scan(&registry, &[], false, 16, true).is_empty());
+
+    let push_puck_buttons = |seq: u8, raw_bits: u32| {
+        let mut r45 = vec![0u8; nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_SIZE];
+        r45[0] = nightjar_policy::sc26_hid::INPUT_REPORT_WIRELESS_ID;
+        r45[1] = seq;
+        r45[2..6].copy_from_slice(&raw_bits.to_le_bytes());
+        state.lock().unwrap().in_reports.push_back(r45);
+    };
+
+    let last_controller_buttons = |q: &mut InputQueue| -> u32 {
+        let pkts = drain(q);
+        let pkt = pkts
+            .iter()
+            .rev()
+            .find(|p| pkt_magic(p) == magic::MULTI_CONTROLLER && p.len() >= 34)
+            .expect("expected MULTI_CONTROLLER packet");
+        let lo = u16::from_le_bytes([pkt[16], pkt[17]]) as u32;
+        let hi = u16::from_le_bytes([pkt[30], pkt[31]]) as u32;
+        (hi << 16) | lo
+    };
+
+    // Link controller in local menu mode and announce for live stream.
+    push_puck_buttons(1, 0);
+    let _ = mgr.drain_reports_with_local_pointer(false, true);
+    let mask = mgr.active_mask();
+    mgr.announce_all(mask, false, &mut q);
+    let _ = drain(&mut q);
+
+    // 1. User presses & holds BOTH right-pad and left-pad clicks inside a local menu.
+    push_puck_buttons(2, sc26_btn::RIGHT_PAD_CLICK | sc26_btn::LEFT_PAD_CLICK);
+    let d_menu = mgr.drain_reports_with_local_pointer(false, true);
+    Sc26Manager::flush_drained_mode(d_menu, mask, false, false, &mut q);
+    assert!(drain(&mut q).is_empty());
+
+    // 2. Leave local menu for live gameplay while BOTH pad clicks stay physically held.
+    let _ = mgr.drain_reports_with_local_pointer(false, false);
+    assert_eq!(
+        mgr.controllers()[0].last_input.buttons & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0,
+        "leaving local menu must sanitize suppressed pad-click bits out of last_input immediately"
+    );
+
+    // 3. Perform a short Guide tap during gameplay while locally initiated pad clicks stay
+    //    physically held (with A also held):
+    //    3a. Guide down (`STEAM` pressed while pad clicks remain held).
+    push_puck_buttons(
+        3,
+        sc26_btn::RIGHT_PAD_CLICK | sc26_btn::LEFT_PAD_CLICK | sc26_btn::STEAM | sc26_btn::A,
+    );
+    let d_guide_down = mgr.drain_reports_with_local_pointer(false, false);
+    assert_eq!(
+        mgr.controllers()[0].last_input.buttons & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0,
+        "last_input must never retain suppressed pad-click bits during live gameplay"
+    );
+    Sc26Manager::flush_drained_mode(d_guide_down, mask, false, true, &mut q);
+    let down_buttons = last_controller_buttons(&mut q);
+    assert_ne!(down_buttons & button::A, 0);
+    assert_eq!(
+        down_buttons & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0,
+        "Guide press packet must never leak suppressed pad-click bits"
+    );
+
+    //    3b. Guide released quickly (short Guide tap): tap packet sets `button::SPECIAL`.
+    push_puck_buttons(
+        4,
+        sc26_btn::RIGHT_PAD_CLICK | sc26_btn::LEFT_PAD_CLICK | sc26_btn::A,
+    );
+    let mut d_guide_tap = mgr.drain_reports_with_local_pointer(false, false);
+    for ev in &mut d_guide_tap.events {
+        if let Sc26QueuedEvent::Input { decoded, .. } = ev {
+            decoded.buttons |= button::SPECIAL;
+        }
+    }
+    Sc26Manager::flush_drained_mode(d_guide_tap, mask, false, true, &mut q);
+    let tap_buttons = last_controller_buttons(&mut q);
+    assert_ne!(tap_buttons & button::SPECIAL, 0);
+    assert_ne!(tap_buttons & button::A, 0);
+    assert_eq!(
+        tap_buttons & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0,
+        "short Guide tap packet must never leak suppressed pad-click bits"
+    );
+
+    //    3c. Guide release (`guide_tick` reconstructs from `last_input` and calls
+    //        `send_buttons_override`): zero leaked pad clicks!
+    let reconstructed = mgr.controllers()[0].last_input.buttons & !button::SPECIAL;
+    assert_eq!(
+        reconstructed & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0
+    );
+    mgr.send_buttons_override(0, mask, false, reconstructed, &mut q);
+    let rel_buttons = last_controller_buttons(&mut q);
+    assert_eq!(rel_buttons & button::SPECIAL, 0);
+    assert_ne!(rel_buttons & button::A, 0);
+    assert_eq!(
+        rel_buttons & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0,
+        "Guide release override packet must never leak suppressed pad-click bits"
+    );
+
+    //    3d. Defense-in-depth: even if `send_buttons_override` is given raw unmasked pad-click
+    //        bits while `suppressed_pad_clicks` is set, it MUST still mask them out!
+    mgr.send_buttons_override(
+        0,
+        mask,
+        false,
+        button::A | RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG,
+        &mut q,
+    );
+    let raw_override_buttons = last_controller_buttons(&mut q);
+    assert_ne!(raw_override_buttons & button::A, 0);
+    assert_eq!(
+        raw_override_buttons & (RIGHT_PAD_CLICK_FLAG | LEFT_PAD_CLICK_FLAG),
+        0,
+        "send_buttons_override must always enforce suppressed_pad_clicks"
+    );
+
+    // 4. Physically release both pad clicks, then press a fresh right-pad click: both live
+    //    reports and Guide-release `send_buttons_override` now forward it normally!
+    push_puck_buttons(5, 0);
+    let d_rel = mgr.drain_reports_with_local_pointer(false, false);
+    Sc26Manager::flush_drained_mode(d_rel, mask, false, true, &mut q);
+    let _ = drain(&mut q);
+
+    push_puck_buttons(6, sc26_btn::RIGHT_PAD_CLICK);
+    let d_fresh = mgr.drain_reports_with_local_pointer(false, false);
+    Sc26Manager::flush_drained_mode(d_fresh, mask, false, true, &mut q);
+    assert_ne!(
+        last_controller_buttons(&mut q) & RIGHT_PAD_CLICK_FLAG,
+        0,
+        "fresh pad click after physical release must forward normally"
+    );
+
+    let fresh_reconstructed = mgr.controllers()[0].last_input.buttons & !button::SPECIAL;
+    mgr.send_buttons_override(0, mask, false, fresh_reconstructed, &mut q);
+    assert_ne!(
+        last_controller_buttons(&mut q) & RIGHT_PAD_CLICK_FLAG,
+        0,
+        "Guide release after fresh gameplay pad click must preserve the legitimate pad click"
+    );
 }

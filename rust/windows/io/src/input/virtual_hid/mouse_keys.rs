@@ -196,6 +196,7 @@ pub(super) fn resolve_vanish_wake(
 }
 
 /// Whether `inputs` contains at least one mouse move (`MOUSEEVENTF_MOVE`).
+#[cfg(test)]
 pub(in crate::input) fn has_mouse_move(inputs: &[INPUT]) -> bool {
     inputs.iter().any(|input| {
         input.r#type == INPUT_MOUSE
@@ -219,6 +220,7 @@ pub(in crate::input) fn has_relative_mouse_move(inputs: &[INPUT]) -> bool {
 
 /// Whether `inputs` contains at least one absolute mouse move
 /// (`MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE`).
+#[cfg(test)]
 pub(in crate::input) fn has_absolute_mouse_move(inputs: &[INPUT]) -> bool {
     inputs.iter().any(|input| {
         if input.r#type != INPUT_MOUSE {
@@ -232,6 +234,7 @@ pub(in crate::input) fn has_absolute_mouse_move(inputs: &[INPUT]) -> bool {
 
 /// Tracks whether keyboard input may have triggered Windows' `SPI_GETMOUSEVANISH` cursor hide
 /// since the last relative mouse move (which clears vanish natively).
+#[cfg(test)]
 pub(in crate::input) fn update_vanish_wake_pending(
     mut state: VanishWake,
     inputs: &[INPUT],
@@ -255,6 +258,39 @@ pub(in crate::input) fn update_vanish_wake_pending(
     state
 }
 
+/// Single-pass post-delivery scan updating [`VanishWake`] and reporting whether
+/// `inputs` contained any absolute or relative mouse moves, reading `Instant::now()`
+/// lazily only when a key-down is present.
+pub(in crate::input) fn scan_delivered_cursor_wake(
+    mut state: VanishWake,
+    inputs: &[INPUT],
+) -> (VanishWake, bool, bool) {
+    let mut has_abs = false;
+    let mut has_rel = false;
+    let mut now = None;
+    for input in inputs {
+        if input.r#type == INPUT_KEYBOARD {
+            // SAFETY: `input.Anonymous.ki` is valid when `input.r#type == INPUT_KEYBOARD`.
+            let flags = unsafe { input.Anonymous.ki.dwFlags };
+            if !flags.contains(KEYEVENTF_KEYUP) {
+                state = VanishWake::AfterKeyDown(*now.get_or_insert_with(Instant::now));
+            }
+        } else if input.r#type == INPUT_MOUSE {
+            // SAFETY: `input.Anonymous.mi` is valid when `input.r#type == INPUT_MOUSE`.
+            let flags = unsafe { input.Anonymous.mi.dwFlags };
+            if flags.contains(MOUSEEVENTF_MOVE) {
+                if flags.contains(MOUSEEVENTF_ABSOLUTE) {
+                    has_abs = true;
+                } else {
+                    has_rel = true;
+                    state = VanishWake::Idle;
+                }
+            }
+        }
+    }
+    (state, has_abs, has_rel)
+}
+
 pub(in crate::input) fn acquire_cursor_wake() {
     CURSOR_WAKE_USERS.fetch_add(1, Ordering::AcqRel);
 }
@@ -275,7 +311,13 @@ pub(super) fn restore_mouse_keys_in(
         return false;
     };
     saved.cbSize = size_of::<MOUSEKEYS>() as u32;
-    set_mouse_keys(&mut saved)
+    let ok = set_mouse_keys(&mut saved);
+    if !ok {
+        // Retain saved settings so a subsequent stream end (e.g. after unlocking a
+        // secure desktop) can retry restoring Mouse Keys instead of stranding it on.
+        *guard = Some(saved);
+    }
+    ok
 }
 
 fn restore_mouse_keys_if_saved() {
@@ -298,12 +340,31 @@ fn restore_mouse_keys_if_saved() {
     }
 }
 
+#[cfg(test)]
 pub(super) fn enable_mouse_keys_fallback_in(
+    saved_slot: &Mutex<Option<MOUSEKEYS>>,
+    wake_users: &AtomicUsize,
+    get_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+    set_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
+    persist: impl FnOnce(&MOUSEKEYS),
+) {
+    enable_mouse_keys_fallback_with(
+        saved_slot,
+        wake_users,
+        get_mouse_keys,
+        set_mouse_keys,
+        persist,
+        || {},
+    );
+}
+
+pub(super) fn enable_mouse_keys_fallback_with(
     saved_slot: &Mutex<Option<MOUSEKEYS>>,
     wake_users: &AtomicUsize,
     mut get_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
     mut set_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
     persist: impl FnOnce(&MOUSEKEYS),
+    clear_journal: impl FnOnce(),
 ) {
     let mut guard = saved_slot.lock().unwrap();
     if wake_users.load(Ordering::Acquire) == 0 {
@@ -325,9 +386,12 @@ pub(super) fn enable_mouse_keys_fallback_in(
     mk.iTimeToMaxSpeed = mk.iTimeToMaxSpeed.max(1000);
     // Journal the settings being replaced before turning Mouse Keys on, so a
     // crash from here on still restores them at the next startup.
-    if guard.is_none() {
+    let wrote_journal = if guard.is_none() {
         persist(&prior);
-    }
+        true
+    } else {
+        false
+    };
     if set_mouse_keys(&mut mk) {
         if guard.is_none() {
             *guard = Some(prior);
@@ -335,11 +399,13 @@ pub(super) fn enable_mouse_keys_fallback_in(
         tracing::info!(
             "enabled Windows Mouse Keys fallback to keep the OS cursor visible without a physical mouse"
         );
+    } else if wrote_journal && guard.is_none() {
+        clear_journal();
     }
 }
 
 fn enable_mouse_keys_fallback() {
-    enable_mouse_keys_fallback_in(
+    enable_mouse_keys_fallback_with(
         &SAVED_MOUSE_KEYS,
         &CURSOR_WAKE_USERS,
         |mk| {
@@ -368,6 +434,7 @@ fn enable_mouse_keys_fallback() {
             .is_ok()
         },
         persist_mouse_keys,
+        clear_mouse_keys_journal,
     );
 }
 

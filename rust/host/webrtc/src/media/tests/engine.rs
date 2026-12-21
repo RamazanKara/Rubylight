@@ -385,7 +385,7 @@ fn control_and_gamepad_channels_carry_messages_both_ways() {
 fn the_input_channel_is_accepted_only_when_authenticated() {
     let mut link = Link::connected(spec(VideoCodec::H264, false));
     link.client_opens("input");
-    link.run(Duration::from_millis(60));
+    link.run(CHANNEL_CLOSE_WAIT);
     assert!(
         link.host_events
             .contains(&TransportEvent::ChannelRejected("input".into())),
@@ -421,7 +421,7 @@ fn the_input_channel_is_accepted_only_when_authenticated() {
     // Revoking the session closes the channel on the next message.
     link.authenticated.store(false, Ordering::Release);
     link.client_writes_to(input, &[1]);
-    link.run(Duration::from_millis(30));
+    link.run(CHANNEL_CLOSE_WAIT);
     assert!(!link.host_events.contains(&TransportEvent::Input {
         data: vec![1],
         binary: true
@@ -432,6 +432,12 @@ fn the_input_channel_is_accepted_only_when_authenticated() {
         .filter(|e| **e == TransportEvent::ChannelRejected("input".into()))
         .count();
     assert_eq!(rejected, 2, "the revoked channel is refused and closed");
+    let closed = link
+        .closed_by_host
+        .iter()
+        .filter(|label| label.as_str() == "input")
+        .count();
+    assert_eq!(closed, 2, "the revoked channel is closed on the client");
 }
 
 #[test]
@@ -441,7 +447,7 @@ fn unknown_channel_labels_are_closed() {
     link.client_opens("shell");
     // A second channel that claims a host label is refused too.
     link.client_opens("control");
-    link.run(Duration::from_millis(60));
+    link.run(CHANNEL_CLOSE_WAIT);
     assert!(
         link.host_events
             .contains(&TransportEvent::ChannelRejected("shell".into())),

@@ -601,6 +601,16 @@ impl<T> Latest<T> {
                 .is_some_and(|current| Arc::ptr_eq(current, image))
         })
     }
+    /// Whether `image` is still the newest published capture, without cloning
+    /// its `Arc` (which could briefly extend GPU resource ownership).
+    pub(super) fn is_current(&self, image: &Arc<T>) -> Result<bool> {
+        let state = self.state.lock().unwrap();
+        state.check()?;
+        Ok(state
+            .image
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, image)))
+    }
     /// Wait for a frame claim with a high-resolution timer, remaining
     /// interruptible by capture and recovery for the entire wait.
     pub(super) fn wait_if_current_precise(

@@ -438,13 +438,6 @@ pub fn remember_placements_from_arranged_with_monitors(
     Ok(updated)
 }
 
-/// Persist inferred relative placements for any active client virtual displays present
-/// in `arranged`, querying monitors on the active input desktop.
-pub fn remember_placements_from_arranged(h: &Shared, arranged: &[Node]) -> Result<usize> {
-    let monitors = butterpollo_win_io::input::on_input_desktop(display::monitors)?;
-    remember_placements_from_arranged_with_monitors(h, arranged, &monitors)
-}
-
 fn remember_placements(h: &Shared, clients: &[String]) {
     if clients.is_empty() {
         return;

@@ -273,7 +273,9 @@ pub(super) async fn content(
         root.open_file(&refs(&names))
     })
     .await?;
-    let recheck = recheck(&h, &c, &folder, false);
+    let mut recheck = recheck(&h, &c, &folder, false);
+    // Recheck after opening on the blocking pool in case the grant was revoked meanwhile.
+    recheck.force_check()?;
     Ok(files::send_file(h, slot, file, length, recheck))
 }
 
@@ -318,7 +320,7 @@ pub(super) async fn upload(
         }
     };
     if !body.is_end_stream() {
-        tokio::spawn(files::drain(h, body));
+        files::spawn_drain(h, body);
         response = files::closing(response);
     }
     response

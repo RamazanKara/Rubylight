@@ -1,32 +1,17 @@
 package com.limelight.nvstream.http;
 
-import android.app.Application;
-
 import com.limelight.nativeapi.NativeApiFixtures;
 
-import org.junit.runner.RunWith;
-import org.robolectric.RobolectricTestRunner;
-import org.robolectric.annotation.Config;
-
-import org.bouncycastle.asn1.x500.X500Name;
-import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
-import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
-import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.Test;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
-import java.security.cert.X509Certificate;
-import java.util.Date;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -42,8 +27,6 @@ import static org.junit.Assert.assertTrue;
  * streaming app answers on the same ports): serverinfo says so, so the poll keeps the pairing
  * instead of taking that answer's PairStatus 0 as the PC forgetting this device.
  */
-@RunWith(RobolectricTestRunner.class)
-@Config(sdk = 29, application = Application.class)
 public class ServerInfoCertificateTest {
     private static final String SERVERINFO = "<?xml version=\"1.0\" encoding=\"utf-8\"?><root status_code=\"200\">"
             + "<hostname>Other</hostname><uniqueid>other</uniqueid><HttpsPort>47984</HttpsPort>"
@@ -103,17 +86,11 @@ public class ServerInfoCertificateTest {
 
     /** A TLS server with its own certificate, not the one the client pins. */
     private static SSLServerSocket otherHostTls(InetAddress at) throws Exception {
-        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        KeyPair keys = generator.generateKeyPair();
-        X500Name name = new X500Name("CN=Another host");
-        X509Certificate certificate = new JcaX509CertificateConverter().getCertificate(
-                new JcaX509v3CertificateBuilder(name, BigInteger.TEN, new Date(0), new Date(4102444800000L), name,
-                        keys.getPublic()).build(new JcaContentSignerBuilder("SHA256withRSA").build(keys.getPrivate())));
+        NativeApiFixtures.TlsIdentity other = NativeApiFixtures.otherIdentity();
         char[] password = "test".toCharArray();
         KeyStore store = KeyStore.getInstance("PKCS12");
         store.load(null, null);
-        store.setKeyEntry("host", keys.getPrivate(), password, new Certificate[] {certificate});
+        store.setKeyEntry("host", other.keys.getPrivate(), password, new Certificate[] {other.certificate});
         KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         managers.init(store, password);
         SSLContext context = SSLContext.getInstance("TLS");

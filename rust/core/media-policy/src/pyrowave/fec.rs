@@ -207,49 +207,155 @@ pub(super) fn record_hash(bytes: &[u8]) -> u64 {
     fn mix(h: u64, word: u64) -> u64 {
         (h ^ word).wrapping_mul(K).rotate_left(29)
     }
-    #[inline(always)]
-    fn masked_byte(index: usize, byte: u8) -> u64 {
-        u64::from(if index == 3 { byte & 0x8f } else { byte })
-    }
     let len = bytes.len();
-    let (words, rest) = bytes.as_chunks::<8>();
     let mut lanes = [
         0xcbf2_9ce4_8422_2325u64 ^ len as u64,
         0x9e37_79b9_7f4a_7c15u64,
         0xbf58_476d_1ce4_e5b9u64,
         0x94d0_49bb_1331_11ebu64,
     ];
-    let (chunks, remainder) = words.as_chunks::<4>();
-    let mut first_word = true;
-    for chunk in chunks {
-        let word = u64::from_le_bytes(chunk[0]);
-        let word = if first_word {
-            word & !(0x70u64 << 24)
-        } else {
-            word
-        };
-        lanes[0] = mix(lanes[0], word);
-        lanes[1] = mix(lanes[1], u64::from_le_bytes(chunk[1]));
-        lanes[2] = mix(lanes[2], u64::from_le_bytes(chunk[2]));
-        lanes[3] = mix(lanes[3], u64::from_le_bytes(chunk[3]));
-        first_word = false;
-    }
-    for (lane, word) in remainder.iter().enumerate() {
-        let mut word = u64::from_le_bytes(*word);
-        if first_word && lane == 0 {
-            word &= !(0x70u64 << 24);
+    if len < 8 {
+        let mut tail = 0u64;
+        for (i, &byte) in bytes.iter().enumerate() {
+            let b = if i == 3 { byte & 0x8f } else { byte };
+            tail |= u64::from(b) << (i * 8);
         }
-        lanes[lane] = mix(lanes[lane], word);
+        return mix(mix(lanes[0], tail), len as u64);
     }
-    let start = words.len() * 8;
-    for (offset, &byte) in rest.iter().enumerate() {
-        let index = words.len() + offset;
-        lanes[index & 3] = mix(lanes[index & 3], masked_byte(start + offset, byte));
+    let w0 = u64::from_le_bytes(bytes[..8].try_into().unwrap()) & !(0x70u64 << 24);
+    lanes[0] = mix(lanes[0], w0);
+    let (chunks, rem_bytes) = bytes[8..].as_chunks::<32>();
+    for chunk in chunks {
+        lanes[0] = mix(
+            lanes[0],
+            u64::from_le_bytes(chunk[0..8].try_into().unwrap()),
+        );
+        lanes[1] = mix(
+            lanes[1],
+            u64::from_le_bytes(chunk[8..16].try_into().unwrap()),
+        );
+        lanes[2] = mix(
+            lanes[2],
+            u64::from_le_bytes(chunk[16..24].try_into().unwrap()),
+        );
+        lanes[3] = mix(
+            lanes[3],
+            u64::from_le_bytes(chunk[24..32].try_into().unwrap()),
+        );
+    }
+    let (words, rest) = rem_bytes.as_chunks::<8>();
+    for (lane, word) in words.iter().enumerate() {
+        lanes[lane + 1] = mix(lanes[lane + 1], u64::from_le_bytes(*word));
+    }
+    if !rest.is_empty() {
+        let mut tail = 0u64;
+        if rest.len() >= 4 {
+            tail = u64::from(u32::from_le_bytes(rest[..4].try_into().unwrap()));
+            for (i, &byte) in rest[4..].iter().enumerate() {
+                tail |= u64::from(byte) << ((i + 4) * 8);
+            }
+        } else {
+            for (i, &byte) in rest.iter().enumerate() {
+                tail |= u64::from(byte) << (i * 8);
+            }
+        }
+        lanes[0] = mix(lanes[0], tail);
     }
     let a = mix(lanes[0], lanes[1]);
     let b = mix(lanes[2], lanes[3]);
     mix(mix(a, b), len as u64)
 }
+
+/// Dense index ceiling for direct O(1) array lookup in [`DetailFec`] (covers up to
+/// 8K 4:4:4 PyroWave block indices without hashing; larger indices fall back cleanly).
+const DENSE_RECORD_LIMIT: usize = 65_536;
+
+#[derive(Clone, Copy, Default)]
+struct DenseSlot {
+    hash: u64,
+    size: u32,
+    generation: u32,
+}
+
+/// Generation-stamped flat lookup table for dense PyroWave record indices (`0..65536`)
+/// with a sparse [`RecordMap`] overflow fallback. Avoids 32k random hash-table probes
+/// per 4K static frame and clears in O(1) without zeroing the backing buffer.
+struct RecordTable {
+    dense: Vec<DenseSlot>,
+    generation: u32,
+    sparse: RecordMap,
+    count: usize,
+}
+
+impl Default for RecordTable {
+    fn default() -> Self {
+        Self {
+            dense: Vec::new(),
+            generation: 1,
+            sparse: RecordMap::default(),
+            count: 0,
+        }
+    }
+}
+
+impl RecordTable {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.dense.fill(DenseSlot::default());
+            self.generation = 1;
+        }
+        if !self.sparse.is_empty() {
+            self.sparse.clear();
+        }
+        self.count = 0;
+    }
+
+    fn reserve_dense(&mut self, max_dense_idx: usize) {
+        let needed = (max_dense_idx + 1).min(DENSE_RECORD_LIMIT);
+        if self.dense.len() < needed {
+            self.dense.resize(needed, DenseSlot::default());
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: u32) -> Option<(u64, usize)> {
+        let idx = index as usize;
+        if idx < DENSE_RECORD_LIMIT {
+            let slot = self.dense.get(idx)?;
+            (slot.generation == self.generation).then_some((slot.hash, slot.size as usize))
+        } else {
+            self.sparse.get(&index).copied()
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, index: u32, hash: u64, size: usize) {
+        let idx = index as usize;
+        if idx < DENSE_RECORD_LIMIT
+            && let Ok(size32) = u32::try_from(size)
+        {
+            if idx >= self.dense.len() {
+                self.dense.resize(idx + 1, DenseSlot::default());
+            }
+            self.dense[idx] = DenseSlot {
+                hash,
+                size: size32,
+                generation: self.generation,
+            };
+        } else {
+            self.sparse.insert(index, (hash, size));
+        }
+        self.count += 1;
+    }
+}
+
 /// No idle credit: detail protection is bounded by this frame's allowance.
 pub struct DetailFec {
     nominal: f64,
@@ -257,10 +363,9 @@ pub struct DetailFec {
     interval: f64,
     stable: f64,
     /// The last late frame's record hashes by index, and the one being built:
-    /// kept and swapped instead of a fresh map for every late frame, whose
-    /// table a 4K picture's records size to about a megabyte.
-    seen: RecordMap,
-    building: RecordMap,
+    /// kept and swapped instead of allocating per late frame.
+    seen: RecordTable,
+    building: RecordTable,
     /// Uniformly sampled record hashes used to reject moving VRR frames before
     /// hashing all 10k-20k wavelet records.
     sample_seen: RecordMap,
@@ -307,8 +412,8 @@ impl DetailFec {
             previous: None,
             interval: 0.,
             stable: 0.,
-            seen: RecordMap::default(),
-            building: RecordMap::default(),
+            seen: RecordTable::default(),
+            building: RecordTable::default(),
             sample_seen: RecordMap::default(),
             sample_building: RecordMap::default(),
             sample_mask: 0,
@@ -389,7 +494,15 @@ impl DetailFec {
         } else {
             self.sample_seen.clear();
         }
-        let total: usize = records.iter().map(|r| r.size).sum();
+        let mut total = 0usize;
+        let mut max_dense_idx = 0usize;
+        for r in records {
+            total += r.size;
+            let idx = r.index as usize;
+            if idx < DENSE_RECORD_LIMIT && idx > max_dense_idx {
+                max_dense_idx = idx;
+            }
+        }
         if total == 0 {
             self.seen.clear();
             update_interval(&mut self.interval);
@@ -397,10 +510,8 @@ impl DetailFec {
             return Ok((0, 0));
         }
         let had_seen = !self.seen.is_empty();
-        if self.building.capacity() < records.len() {
-            self.building.reserve(records.len());
-        }
         self.building.clear();
+        self.building.reserve_dense(max_dense_idx);
         let (mut unchanged, mut changed) = (0usize, 0usize);
         for r in records.iter() {
             // Reuse the hash already computed for this record in the sample
@@ -416,7 +527,7 @@ impl DetailFec {
             } else {
                 record_hash(&frame[r.offset..r.offset + r.size])
             };
-            if self.seen.get(&r.index) == Some(&(hash, r.size)) {
+            if self.seen.get(r.index) == Some((hash, r.size)) {
                 unchanged += r.size;
             } else {
                 changed += r.size;
@@ -431,7 +542,7 @@ impl DetailFec {
                     return Ok((0, 0));
                 }
             }
-            self.building.insert(r.index, (hash, r.size));
+            self.building.insert(r.index, hash, r.size);
         }
         std::mem::swap(&mut self.seen, &mut self.building);
         update_interval(&mut self.interval);

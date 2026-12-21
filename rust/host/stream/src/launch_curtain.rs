@@ -130,6 +130,37 @@ impl Tracker {
             .is_some_and(|active| active.curtain.active())
     }
 
+    /// Ends any active curtain when the running app stops so a host entering
+    /// idle (`resting`) does not leave a launch curtain stuck active forever.
+    pub fn end_app(&self) {
+        let mut inner = self.locked();
+        let Some(active) = inner.as_mut() else {
+            return;
+        };
+        if !active.curtain.active() {
+            active.display = None;
+            return;
+        }
+        let look = Look {
+            elapsed: active.started.elapsed(),
+            app_running: false,
+            now_unix_ms: now_unix_ms(),
+            ..Default::default()
+        };
+        let changed = active.curtain.look(&look);
+        active.display = None;
+        if changed {
+            tracing::info!(
+                launch = %active.launch_id,
+                phase = ?active.curtain.state().phase,
+                reason = %active.curtain.state().reason,
+                "launch curtain ended with application"
+            );
+            drop(inner);
+            self.bump();
+        }
+    }
+
     /// The state for `launch_id`'s stream: its curtain's, or a lifted one for a launch without
     /// a curtain (a resume, a curtain replaced by a newer launch).
     pub fn state_for(&self, launch_id: &str) -> CurtainState {
@@ -259,7 +290,7 @@ pub fn begin_for(h: &Shared, launch: &crate::state::Launch, resume: bool) {
         return;
     }
     #[cfg(any(test, feature = "test-support"))]
-    let native = h.reconnect_fixture.is_none();
+    let native = h.reconnect_fixture().is_none();
     #[cfg(not(any(test, feature = "test-support")))]
     let native = true;
     let display = native

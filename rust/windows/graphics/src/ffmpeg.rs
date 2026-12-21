@@ -442,10 +442,20 @@ impl Ac3Decoder {
         // decoded frame's fields are read at FFmpeg 8's offsets, `channels` planes of
         // `count` floats each.
         unsafe {
-            let code = (codec.ff.new_packet)(codec.packet, frame.len() as c_int);
+            let len: c_int = frame
+                .len()
+                .try_into()
+                .context("audio packet exceeds FFmpeg size limit")?;
+            let code = (codec.ff.new_packet)(codec.packet, len);
             codec.ff.check(code, "allocating a packet")?;
-            let data = *codec.packet.cast::<u8>().add(PACKET_DATA).cast::<*mut u8>();
-            std::ptr::copy_nonoverlapping(frame.as_ptr(), data, frame.len());
+            if !frame.is_empty() {
+                let data = *codec.packet.cast::<u8>().add(PACKET_DATA).cast::<*mut u8>();
+                if data.is_null() {
+                    (codec.ff.packet_unref)(codec.packet);
+                    bail!("FFmpeg allocated a null audio packet buffer");
+                }
+                std::ptr::copy_nonoverlapping(frame.as_ptr(), data, frame.len());
+            }
             let code = (codec.ff.send_packet)(codec.context, codec.packet);
             (codec.ff.packet_unref)(codec.packet);
             codec.ff.check(code, "decoder input")?;

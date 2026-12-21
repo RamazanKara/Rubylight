@@ -99,7 +99,7 @@ impl PendingEstimate {
 }
 
 /// A loss estimate with its parity tables, for [`StatisticalFec::install`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Estimate {
     loss: f64,
     required: Vec<[u8; MAX_BLOCK_SHARDS + 1]>,
@@ -277,6 +277,9 @@ impl StatisticalFec {
             self.pending = None;
             return Ok(None);
         }
+        if loss.is_some() && loss == self.pending {
+            return Ok(None);
+        }
         match loss {
             Some(loss) if loss > 0. => {
                 self.pending = Some(loss);
@@ -389,9 +392,11 @@ fn tail(n: usize, k: usize, p: f64) -> f64 {
     if p >= 1. {
         return 1.;
     }
+    let ln_p = p.ln();
+    let ln_q = (1. - p).ln();
     if p <= 0.5 {
-        let ln_odds = (p / (1. - p)).ln();
-        let mut ln_term = (n as f64) * (1. - p).ln();
+        let ln_odds = ln_p - ln_q;
+        let mut ln_term = (n as f64) * ln_q;
         let mut cdf = ln_term.exp();
         for i in 0..k {
             ln_term += ((n - i) as f64 / (i + 1) as f64).ln() + ln_odds;
@@ -401,9 +406,8 @@ fn tail(n: usize, k: usize, p: f64) -> f64 {
     } else {
         // Complement Y = n - X ~ Binomial(n, 1 - p): P(X > k) = P(Y <= n - k - 1).
         // Starts from p^n (never underflows for p > 0.5) and sums upper terms directly.
-        let q = 1. - p;
-        let ln_inv_odds = (q / p).ln();
-        let mut ln_term = (n as f64) * p.ln();
+        let ln_inv_odds = ln_q - ln_p;
+        let mut ln_term = (n as f64) * ln_p;
         let mut upper = ln_term.exp();
         let limit = n - k - 1;
         for j in 0..limit {
@@ -541,3 +545,82 @@ impl HostAdaptiveFec {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    fn tail_reference(n: usize, k: usize, p: f64) -> f64 {
+        if k >= n || p <= 0. || p.is_nan() {
+            return 0.;
+        }
+        if p >= 1. {
+            return 1.;
+        }
+        if p <= 0.5 {
+            let ln_odds = (p / (1. - p)).ln();
+            let mut ln_term = (n as f64) * (1. - p).ln();
+            let mut cdf = ln_term.exp();
+            for i in 0..k {
+                ln_term += ((n - i) as f64 / (i + 1) as f64).ln() + ln_odds;
+                cdf += ln_term.exp();
+            }
+            (1. - cdf).clamp(0., 1.)
+        } else {
+            let q = 1. - p;
+            let ln_inv_odds = (q / p).ln();
+            let mut ln_term = (n as f64) * p.ln();
+            let mut upper = ln_term.exp();
+            let limit = n - k - 1;
+            for j in 0..limit {
+                ln_term += ((n - j) as f64 / (j + 1) as f64).ln() + ln_inv_odds;
+                upper += ln_term.exp();
+            }
+            upper.clamp(0., 1.)
+        }
+    }
+
+    #[test]
+    fn tail_with_hoisted_logs_matches_reference_within_epsilon() {
+        for p in [0.001, 0.01, 0.05, 0.1, 0.25, 0.5, 0.6, 0.85, 0.99] {
+            for n in [1usize, 10, 50, 120, 255] {
+                for k in [0, n / 4, n / 2, (3 * n) / 4, n.saturating_sub(1), n] {
+                    let actual = tail(n, k, p);
+                    let expected = tail_reference(n, k, p);
+                    assert!(
+                        (actual - expected).abs() <= 1e-12,
+                        "mismatch for n={n}, k={k}, p={p}: actual={actual}, expected={expected}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn observe_short_circuits_duplicate_pending_loss() {
+        let start = Instant::now();
+        let mut fec = StatisticalFec::new(50, 20, 2, start);
+        let r1 = FecReport {
+            seq: 1,
+            interval_ms: 1000,
+            data_shards: 90,
+            parity_shards: 10,
+            missing_shards: 5,
+            ..Default::default()
+        };
+        let r2 = FecReport { seq: 2, ..r1 };
+        let pending = fec
+            .observe(start, &r1)
+            .unwrap()
+            .expect("first loss pending");
+        assert!(
+            fec.observe(start + Duration::from_secs(1), &r2)
+                .unwrap()
+                .is_none(),
+            "same loss already pending must not trigger a duplicate build"
+        );
+        // The original pending estimate must remain installable.
+        fec.install(pending.build());
+        assert_eq!(fec.loss(), Some(0.05));
+    }
+}

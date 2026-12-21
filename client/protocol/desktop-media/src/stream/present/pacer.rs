@@ -4,6 +4,28 @@
 
 use super::*;
 use nightjar_policy::video_pacing;
+pub use rubylight_protocol::present_clock::LinkProfile;
+
+/// RTT threshold (µs) above which a wired-looking connection uses [`LinkProfile::WanWifi`].
+pub const WAN_RTT_THRESHOLD_US: i64 = 12_000;
+
+/// Chooses the [`LinkProfile`] for [`PresentClock`] from link telemetry: wireless/cellular/metered
+/// links or RTT `>=` [`WAN_RTT_THRESHOLD_US`] select [`LinkProfile::WanWifi`]; wired low-RTT links
+/// (or non-errored non-wireless links before the first RTT sample) select [`LinkProfile::Lan`];
+/// unreadable links with no RTT sample keep [`LinkProfile::Default`].
+pub fn select_link_profile(
+    wireless: bool,
+    network_error: bool,
+    rtt_us: Option<i64>,
+) -> LinkProfile {
+    if wireless || rtt_us.is_some_and(|rtt| rtt >= WAN_RTT_THRESHOLD_US) {
+        LinkProfile::WanWifi
+    } else if rtt_us.is_some() || !network_error {
+        LinkProfile::Lan
+    } else {
+        LinkProfile::Default
+    }
+}
 
 #[path = "skipped_picture.rs"]
 mod skipped_picture;
@@ -185,33 +207,52 @@ pub const DRAW_TIMES: usize = 32;
 /// the margin unless it is added to it (`held_margin_us`).
 #[derive(Clone, Debug, Default)]
 pub struct DrawTime {
-    times: VecDeque<u64>,
+    times: [u64; DRAW_TIMES],
+    len: usize,
+    next: usize,
 }
 
 impl DrawTime {
     pub fn record(&mut self, us: u64) {
-        if self.times.len() == DRAW_TIMES {
-            self.times.pop_front();
+        self.times[self.next] = us;
+        self.next = (self.next + 1) % DRAW_TIMES;
+        if self.len < DRAW_TIMES {
+            self.len += 1;
         }
-        self.times.push_back(us);
     }
 
     /// The 90th percentile of the last `DRAW_TIMES` draws, None before the first.
     pub fn p90_us(&self) -> Option<u64> {
-        let len = self.times.len().min(DRAW_TIMES);
+        let len = self.len;
         if len == 0 {
             return None;
         }
-        let mut sorted = [0u64; DRAW_TIMES];
-        for (dst, &src) in sorted[..len].iter_mut().zip(self.times.iter()) {
-            *dst = src;
+        // For `len` in 1..=32, `(len * 9).div_ceil(10) - 1` is always within the top 4 values
+        // (`rank_from_top = len - 1 - k` is in `0..=3`), so a single scan tracking the 4 largest
+        // samples gives the exact same order statistic as sorting all `len` entries.
+        let k = (len * 9).div_ceil(10) - 1;
+        let rank_from_top = len - 1 - k;
+        let mut top = [0u64; 4];
+        for &v in &self.times[..len] {
+            if v > top[3] {
+                top[3] = v;
+                if top[3] > top[2] {
+                    top.swap(2, 3);
+                    if top[2] > top[1] {
+                        top.swap(1, 2);
+                        if top[1] > top[0] {
+                            top.swap(0, 1);
+                        }
+                    }
+                }
+            }
         }
-        sorted[..len].sort_unstable();
-        Some(sorted[(len * 9).div_ceil(10) - 1])
+        Some(top[rank_from_top])
     }
 
     pub fn reset(&mut self) {
-        self.times.clear();
+        self.len = 0;
+        self.next = 0;
     }
 }
 
@@ -477,6 +518,10 @@ pub struct Pacer {
     /// Frames waiting in the decode queue as the next picture is accepted.
     decode_queue: usize,
     decode_queue_observed: bool,
+    /// Consecutive refreshes where a blocking KMS late-commit woke with exactly two due pictures
+    /// (nightjar#412). Requires a sustained standing queue before replacing the older picture so
+    /// single-frame jitter across the commit deadline does not cause 1/s micro-stutter.
+    kms_two_deep_streak: u8,
 }
 
 impl Pacer {
@@ -510,6 +555,7 @@ impl Pacer {
             held_refreshes: 1,
             decode_queue: 0,
             decode_queue_observed: false,
+            kms_two_deep_streak: 0,
         }
     }
 
@@ -618,6 +664,18 @@ impl Pacer {
         self.clock.set_min_interval_us(min_interval_us);
     }
 
+    /// Updates the [`PresentClock`]'s [`LinkProfile`] when changed.
+    pub fn set_link_profile(&mut self, profile: LinkProfile) {
+        if self.clock.link_profile() != profile {
+            self.clock.set_link_profile(profile);
+        }
+    }
+
+    /// Active [`LinkProfile`] on the [`PresentClock`].
+    pub fn link_profile(&self) -> LinkProfile {
+        self.clock.link_profile()
+    }
+
     /// Updates how many display refreshes fractional V-Sync holds each picture for (1 when off).
     pub fn set_held_refreshes(&mut self, refreshes: u32) {
         let clamped = refreshes.max(1);
@@ -720,7 +778,8 @@ impl Pacer {
             PacingMode::HostTimes => {
                 let s = if self.decode_queue_observed {
                     let behind = self.clock.is_decoder_behind();
-                    self.clock.schedule_with_behind(decoded.rtp, decoded.ready_us, behind)
+                    self.clock
+                        .schedule_with_behind(decoded.rtp, decoded.ready_us, behind)
                 } else {
                     self.clock
                         .schedule_queued(decoded.rtp, decoded.ready_us, self.decode_queue)
@@ -798,15 +857,30 @@ impl Pacer {
     /// Keep only the newest frame it is the oldest due picture instead, one a refresh: an older one
     /// is dropped only once it is more than a frame old and a newer one is due.
     pub fn take_due(&mut self, now_us: u64) -> (Option<Pending>, u32) {
+        self.take_due_for_kms(now_us, false)
+    }
+
+    /// Like [`Self::take_due`], with sustained-queue hysteresis when blocking fixed-refresh KMS
+    /// late-commit is active (`kms_late_commit == true`, nightjar#412): a single transient two-deep
+    /// arrival across the commit deadline shows both frames in turn, while a genuine standing
+    /// queue (`>= 4` consecutive refreshes, a stale front frame, or `>= 3` due frames) drains
+    /// immediately to keep display latency low.
+    pub fn take_due_for_kms(
+        &mut self,
+        now_us: u64,
+        kms_late_commit: bool,
+    ) -> (Option<Pending>, u32) {
+        const KMS_SUSTAINED_QUEUE_REFRESHES: u8 = 4;
         let mut chosen = None;
         let mut dropped = 0;
         let keeps_every_picture = self.keeps_every_picture();
         if !keeps_every_picture && self.balanced_due_at().is_some_and(|gate| now_us < gate) {
             return (None, 0);
         }
+        let stale_us = self.stale_frame_us();
         let mut pending = super::super::pipeline::lock(&self.pending);
         if keeps_every_picture {
-            let stale_us = self.stale_frame_us();
+            self.kms_two_deep_streak = 0;
             while pending.get(1).is_some_and(|next| next.present_us <= now_us)
                 && pending
                     .front()
@@ -820,11 +894,49 @@ impl Pacer {
             }
             return (chosen, dropped);
         }
-        while pending.front().is_some_and(|p| p.present_us <= now_us) {
-            if chosen.is_some() {
-                dropped += 1;
+        if kms_late_commit {
+            let mut due_count = 0usize;
+            for item in pending.iter() {
+                if item.present_us <= now_us {
+                    due_count += 1;
+                    if due_count >= 3 {
+                        break;
+                    }
+                } else {
+                    break;
+                }
             }
-            chosen = pending.pop_front();
+            if due_count == 2 {
+                let front_stale = pending
+                    .front()
+                    .is_some_and(|p| now_us.saturating_sub(p.decoded.ready_us) > stale_us);
+                let next_streak = self.kms_two_deep_streak.saturating_add(1);
+                if !front_stale && next_streak < KMS_SUSTAINED_QUEUE_REFRESHES {
+                    self.kms_two_deep_streak = next_streak;
+                    chosen = pending.pop_front();
+                } else {
+                    self.kms_two_deep_streak = 0;
+                    let _ = pending.pop_front();
+                    dropped = 1;
+                    chosen = pending.pop_front();
+                }
+            } else {
+                self.kms_two_deep_streak = 0;
+                while pending.front().is_some_and(|p| p.present_us <= now_us) {
+                    if chosen.is_some() {
+                        dropped += 1;
+                    }
+                    chosen = pending.pop_front();
+                }
+            }
+        } else {
+            self.kms_two_deep_streak = 0;
+            while pending.front().is_some_and(|p| p.present_us <= now_us) {
+                if chosen.is_some() {
+                    dropped += 1;
+                }
+                chosen = pending.pop_front();
+            }
         }
         drop(pending);
         if chosen.is_some() && self.balanced_on_clock() {

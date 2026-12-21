@@ -114,7 +114,7 @@ public final class ModernController {
         this.gameKey = gameKey == null || gameKey.isEmpty() ? null : gameKey;
         this.store = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         this.gamepad = new LayoutGamepad(sink,
-                PadLayout.Control.values().length + PadCustomButton.MAX_CUSTOM_BUTTONS * 2);
+                PadLayout.Control.values().length + 48);
         this.heldInputs = new PadHeldInputs(sink);
         this.keys = heldInputs.asWasdKeys();
         this.painter = new PadPainter(context);
@@ -358,6 +358,7 @@ public final class ModernController {
         overlay.setHaptics(prefs.vibrateOsc);
         overlay.setPointerSink(pointerSink);
         overlay.sync(layout, shown, editor != null, prefs.oscOpacity / 100f);
+        applyPassiveFrameRateCategory();
         frame.setTag(R.id.pad_safe_insets_observer, safeInsetsListener);
         frame.addOnLayoutChangeListener(resize);
         place();
@@ -387,6 +388,9 @@ public final class ModernController {
             // glows and so under every control; at the default the frame holds what it always held.
             int under = frame.indexOfChild(view.haloLayer());
             if (reaching && area.getParent() == null && under >= 0) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    area.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+                }
                 frame.addView(area, under, new FrameLayout.LayoutParams(0, 0, Gravity.TOP | Gravity.START));
             }
             area.setVisibility(reaching ? View.VISIBLE : View.GONE);
@@ -755,6 +759,23 @@ public final class ModernController {
         overlay.collectVisibleBounds(out);
     }
 
+    /** Keeps passive on-screen controller views from casting Android 15+ frame-rate votes. */
+    public void applyPassiveFrameRateCategory() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            return;
+        }
+        for (PadControlView view : views.values()) {
+            view.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+            view.haloLayer().setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+            view.reachLayer().setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+            View knob = view.knobLayer();
+            if (knob != null) {
+                knob.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE);
+            }
+        }
+        overlay.applyPassiveFrameRateCategory();
+    }
+
     /**
      * The bottom of the top row (View, Home, Menu, and the Touchpad below them) in the frame's pixels, so the microphone button can sit
      * below it; NaN when none of them shows.
@@ -815,6 +836,11 @@ public final class ModernController {
         place();
         frame.addView(editor, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Active named preset bound to this stream's game in storage, or null. */
+    String boundPresetForCurrentGame() {
+        return gameKey == null ? null : PadNamedPresets.boundPresetForGame(store, gameKey);
     }
 
     /** Closes the editor, keeping its layout when {@code save} is true. */

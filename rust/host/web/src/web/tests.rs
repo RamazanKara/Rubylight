@@ -769,7 +769,53 @@ async fn api_tokens_cannot_enroll_devices() {
     }
     // The catalogue still lists the scopes, flagged session-only for the console.
     assert!(tokens::SESSION_ONLY.contains(&"/api/pin"));
-    assert_eq!(tokens::SESSION_ONLY.len(), 3);
+    assert!(tokens::SESSION_ONLY.contains(&"/api/clients/pending/deny"));
+    assert_eq!(tokens::SESSION_ONLY.len(), 4);
+}
+
+#[tokio::test]
+async fn guard_rejects_malformed_and_duplicate_origin_headers() {
+    use axum::{
+        Extension,
+        body::Body,
+        http::{HeaderValue, Request, header},
+    };
+    use base64::Engine;
+    use tower::ServiceExt;
+
+    let f = butterpollo_stream::state::test_support::Fixture::new();
+    signed_up(&f);
+    let basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("user:password1")
+    );
+    let send = |origins: Vec<HeaderValue>| {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/apps/close")
+            .header(header::AUTHORIZATION, &basic)
+            .header(header::HOST, "127.0.0.1:47990")
+            .header(header::CONTENT_TYPE, "application/json");
+        for origin in origins {
+            req = req.header(header::ORIGIN, origin);
+        }
+        router(f.host.clone())
+            .layer(Extension(f.connection(true)))
+            .oneshot(req.body(Body::from("{}")).unwrap())
+    };
+
+    let bad_utf8 = send(vec![HeaderValue::from_bytes(b"\xff").unwrap()])
+        .await
+        .unwrap();
+    assert_eq!(bad_utf8.status(), StatusCode::FORBIDDEN);
+
+    let duplicate = send(vec![
+        HeaderValue::from_static("https://127.0.0.1:47990"),
+        HeaderValue::from_static("https://evil.example"),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(duplicate.status(), StatusCode::FORBIDDEN);
 }
 
 mod regressions;

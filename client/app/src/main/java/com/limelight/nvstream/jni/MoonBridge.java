@@ -55,6 +55,7 @@ public class MoonBridge implements MoonBridgeConstants {
     static volatile boolean frameWarpWanted;
     static volatile boolean frameWarpRequested;
     static volatile boolean frameWarpHostTooOld;
+    static volatile boolean wifiKeepAwakeRequested;
 
     static {
         // The slim native library: AAudio output, USB audio for the DualSense and the controller tables.
@@ -413,8 +414,13 @@ public class MoonBridge implements MoonBridgeConstants {
     }
 
     public static void bridgeClTextInput(int kind, int inputType, int flags, int element) {
+        bridgeClTextInput(kind, inputType, flags, element, -1, -1, -1, -1);
+    }
+
+    public static void bridgeClTextInput(int kind, int inputType, int flags, int element,
+                                         int left, int top, int right, int bottom) {
         NvConnectionListener listener = connectionListener;
-        if (listener != null) listener.textInput(kind, inputType, flags, element);
+        if (listener != null) listener.textInput(kind, inputType, flags, element, left, top, right, bottom);
     }
 
     public static void bridgeClClipboardSync(String text) {
@@ -548,7 +554,7 @@ public class MoonBridge implements MoonBridgeConstants {
                 remoteMonitor, unbatchedInput, networkPriority, roamingRequested, roamingMeteredRequested,
                 audioPassthroughRequested, hdrFormatRequested, videoFecRequested, pyrowaveEarlyRequested,
                 codecDirectRequested, receiveDecodePriorityRequested, frameWarpRequested,
-                receiveCoalescingRequested, decodeQueueBound);
+                receiveCoalescingRequested, decodeQueueBound, wifiKeepAwakeRequested);
     }
 
     /** Call before startConnection(); 0 keeps the native 10 second control timeout. */
@@ -759,6 +765,26 @@ public class MoonBridge implements MoonBridgeConstants {
         frameWarpWanted = wanted;
         frameWarpRequested = wanted && listed;
         frameWarpHostTooOld = !listed && hostTooOld;
+    }
+
+    /**
+     * Call before startConnection(): "Keep Wi-Fi awake" for the next stream (only true when the
+     * user opted in and the route to the PC is Wi-Fi).
+     */
+    public static void requestWifiKeepAwake(boolean requested) {
+        wifiKeepAwakeRequested = requested;
+    }
+
+    /** Whether the running stream negotiated Wi-Fi radio keep-awake at launch. */
+    public static boolean isWifiKeepAwakeActive() {
+        return wifiKeepAwakeRequested && NightjarJni.isAvailable() && NightjarJni.wifiKeepAwakeActive();
+    }
+
+    /** Toggles uplink Wi-Fi keep-awake datagrams live for Stream Doctor apply/undo. */
+    public static void setWifiKeepAwakeUplink(boolean enabled) {
+        if (NightjarJni.isAvailable()) {
+            NightjarJni.setWifiKeepAwakeUplink(enabled);
+        }
     }
 
     /**

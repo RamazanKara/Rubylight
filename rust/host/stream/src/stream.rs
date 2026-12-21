@@ -33,6 +33,7 @@ pub(crate) mod slices;
 mod video;
 use audio_sink::{AudioPace, AudioSink, GameStreamAudio, WebRtcAudio};
 use butterpollo_media_policy::audio_passthrough::Codec;
+pub(crate) use config::console_sdl_gamepad;
 #[cfg(test)]
 use config::{apply_overrides, sets_peak};
 pub use config::{
@@ -136,18 +137,46 @@ fn reopen_on(
 /// a frozen picture there. A backend that fell back for a while, as an
 /// unavailable Rubylight display push does to Windows Graphics Capture, is
 /// therefore tried again on the next reopen.
-fn reopen_backend(kind: &str, switched_to_duplication: bool) -> &str {
-    if switched_to_duplication { "ddx" } else { kind }
+/// Keeps `"wgc"` when AMD Direct Capture already rejected the surface format on
+/// `candidate_output` (matched against the actual active output where rejection occurred,
+/// even when that differs from the requested display during primary-display fallback).
+fn apply_amd_rejection<'a>(
+    backend: &'a str,
+    kind: &str,
+    amd_rejected_output: Option<&str>,
+    candidate_output: &str,
+) -> &'a str {
+    if kind == "amd"
+        && backend == "amd"
+        && amd_rejected_output.is_some_and(|r| candidate_output.eq_ignore_ascii_case(r))
+    {
+        "wgc"
+    } else {
+        backend
+    }
+}
+
+fn reopen_backend(kind: &str, switched_to_duplication: bool, amd_fallback_to_wgc: bool) -> &str {
+    if switched_to_duplication {
+        "ddx"
+    } else if amd_fallback_to_wgc && kind == "amd" {
+        "wgc"
+    } else {
+        kind
+    }
 }
 fn reopen_backend_for_output<'a>(
     kind: &'a str,
     switched_to_duplication: bool,
+    amd_fallback_to_wgc: bool,
     target_output: &str,
     previous_output: &str,
 ) -> &'a str {
+    let same_output = target_output == previous_output;
     reopen_backend(
         kind,
-        switched_to_duplication && target_output == previous_output,
+        switched_to_duplication && same_output,
+        amd_fallback_to_wgc && same_output,
     )
 }
 /// Whether a capture on Desktop Duplication reopens on Windows Graphics
@@ -473,8 +502,9 @@ pub struct Media {
     /// Roaming seqs of the launches, kept across control worker restarts so no launch key
     /// repeats a nonce.
     roam_seqs: butterpollo_session::roaming::SeqMemory,
-    /// Control-stream AES-GCM send sequence & receive replay window per launch id and key,
-    /// kept across control worker restarts so no launch repeats a nonce or resets replay state.
+    /// Control-stream AES-GCM send sequence, receive replay window, and direct-UDP input
+    /// replay window per launch id and key, kept across ENet disconnects and control worker
+    /// restarts so no launch repeats a nonce or resets replay state.
     pub(crate) control_seqs: ControlSeqMemory,
 }
 
@@ -511,16 +541,20 @@ pub(crate) struct ControlSeqState {
 
 type ControlSeqMap = HashMap<(String, [u8; 16]), Arc<Mutex<ControlSeqState>>>;
 
-/// Control encryption sequences and replay windows per `(launch.id, launch.key)`, kept across
-/// control worker restarts so a live launch never repeats an AES-GCM nonce or clears its replay
-/// window while distinct launches starting with an identical key begin cleanly.
+/// Control encryption sequences, ENet control replay windows, and direct-UDP input replay
+/// windows per `(launch.id, launch.key)`, kept across ENet disconnects and control worker
+/// restarts so a live launch never repeats an AES-GCM nonce or clears its replay windows
+/// while distinct launches starting with an identical key begin cleanly.
 #[derive(Clone, Default)]
-pub(crate) struct ControlSeqMemory(Arc<Mutex<ControlSeqMap>>);
+pub(crate) struct ControlSeqMemory {
+    control: Arc<Mutex<ControlSeqMap>>,
+    direct_input: butterpollo_session::direct_input::DirectInputReplayMemory,
+}
 
 impl ControlSeqMemory {
     pub(crate) fn for_launch(&self, id: &str, key: [u8; 16]) -> Arc<Mutex<ControlSeqState>> {
         Arc::clone(
-            self.0
+            self.control
                 .lock()
                 .unwrap()
                 .entry((id.to_owned(), key))
@@ -528,19 +562,27 @@ impl ControlSeqMemory {
         )
     }
 
+    pub(crate) fn direct_input(
+        &self,
+    ) -> &butterpollo_session::direct_input::DirectInputReplayMemory {
+        &self.direct_input
+    }
+
     pub(crate) fn retain_launches<'a>(
         &self,
         live: impl IntoIterator<Item = (&'a str, &'a [u8; 16])>,
     ) {
         let keys: Vec<(&str, [u8; 16])> = live.into_iter().map(|(id, key)| (id, *key)).collect();
-        self.0
+        self.control
             .lock()
             .unwrap()
             .retain(|(id, key), _| keys.iter().any(|(k_id, k_key)| k_id == id && k_key == key));
+        self.direct_input
+            .retain_launches(keys.iter().map(|(id, key)| (*id, key)));
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.lock().unwrap().is_empty()
+        self.control.lock().unwrap().is_empty() && self.direct_input.is_empty()
     }
 }
 /// The first video ping from the path a client roamed to: the client needs a keyframe,
@@ -900,6 +942,10 @@ impl Media {
                             loop {
                                 match socket.receive(&mut b) {
                                     Ok((n, peer, local)) => {
+                                        if rubylight_protocol::wifi_keepawake::is_datagram(&b[..n])
+                                        {
+                                            continue;
+                                        }
                                         let roamed = take_media_ping(
                                             &ping_host,
                                             &m,

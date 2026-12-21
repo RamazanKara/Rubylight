@@ -168,13 +168,8 @@
 <style>
   /* Setting rows reach the panel's edges, above the status. */
   .settings {
-    margin: calc(-1 * var(--space-5)) calc(-1 * var(--space-5)) var(--space-4);
+    margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-4);
     border-bottom: 1px solid var(--line);
-  }
-  @media (max-width: 520px) {
-    .settings {
-      margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) var(--space-4);
-    }
   }
   .links {
     display: grid;

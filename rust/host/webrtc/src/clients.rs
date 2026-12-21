@@ -416,13 +416,7 @@ impl Registry {
         }
         pins.insert(
             id.clone(),
-            HostPendingPin {
-                name: name.to_owned(),
-                certificate: String::new(),
-                address,
-                created: Instant::now(),
-                sender,
-            },
+            HostPendingPin::new(name.to_owned(), String::new(), address, sender),
         );
         (id, receiver)
     }

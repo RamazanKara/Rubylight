@@ -126,8 +126,18 @@ fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -
     let budget = CoverBudget::new(COVER_DOWNLOADS_PER_PASS, COVER_PASS_BUDGET);
     let covers: HashMap<u32, PathBuf> = selected
         .iter()
-        .take_while(|_| !budget.expired())
-        .filter_map(|game| cover(h, game, &budget).map(|path| (game.appid, path)))
+        .filter_map(|game| {
+            let path = if budget.expired() {
+                let png = h
+                    .directory
+                    .join("covers")
+                    .join(format!("steam_{}.png", game.appid));
+                png.is_file().then_some(png)
+            } else {
+                cover(h, game, &budget)
+            };
+            path.map(|path| (game.appid, path))
+        })
         .collect();
     let warn_incomplete = {
         let mut state = INCOMPLETE_WARN
@@ -187,32 +197,25 @@ pub fn update_library(
 ) -> Result<bool> {
     // A sync changes the library as it is on disk, not one another program has since replaced.
     h.reload_apps();
-    let dropped = {
-        let mut apps = h.apps.write().unwrap();
-        let mut document = h.app_document.read().unwrap().clone();
-        let mut values = match serde_json::to_value(&*apps)? {
-            Value::Array(values) => values,
-            _ => vec![],
-        };
-        if !change(&mut values, &mut document) {
-            return Ok(false);
-        }
-        let mut next: Vec<App> = serde_json::from_value(Value::Array(values))?;
-        h.assign_apps(&mut next)?;
-        document["apps"] = serde_json::to_value(&next)?;
-        let dropped = crate::neural::dropped(&apps, &next);
-        // Persist while `apps` is write-locked (honoring `Host::save_apps`'s locking contract)
-        // and before swapping in-memory state so a save failure leaves memory untouched.
-        h.save_apps(&document)?;
-        *apps = next;
-        *h.app_document.write().unwrap() = document;
-        h.config_version
-            .fetch_add(1, std::sync::atomic::Ordering::Release);
-        dropped
+    let mut apps = h.apps.write().unwrap();
+    let mut document = h.app_document.read().unwrap().clone();
+    let mut values = match serde_json::to_value(&*apps)? {
+        Value::Array(values) => values,
+        _ => vec![],
     };
-    // An uninstalled game the sync dropped loses the mod as a deleted one
-    // does, after the apps are unlocked: the removal runs a helper process.
-    crate::neural::remove_dropped(h, &dropped);
+    if !change(&mut values, &mut document) {
+        return Ok(false);
+    }
+    let mut next: Vec<App> = serde_json::from_value(Value::Array(values))?;
+    h.assign_apps(&mut next)?;
+    document["apps"] = serde_json::to_value(&next)?;
+    // Persist while `apps` is write-locked (honoring `Host::save_apps`'s locking contract)
+    // and before swapping in-memory state so a save failure leaves memory untouched.
+    h.save_apps(&document)?;
+    *apps = next;
+    *h.app_document.write().unwrap() = document;
+    h.config_version
+        .fetch_add(1, std::sync::atomic::Ordering::Release);
     Ok(true)
 }
 /// Artwork downloads one sync pass may still make, and the moment the pass stops
@@ -791,12 +794,13 @@ pub fn games(h: &Shared, appid: Option<u32>) -> Result<Value> {
 }
 /// `/api/steam/launch`: start an installed game on this PC through Steam.
 pub fn launch(h: &Shared, appid: u32) -> Result<Value> {
-    let _transition = h.launch_transition.lock().unwrap();
     if crate::updater::installing(h) {
         bail!("Rubylight is installing an update");
     }
+    // Scan the Steam catalog off-lock so a slow HDD/large library never stalls
+    // `launch_transition` for clients or housekeeping.
     let settings = Settings::from_config(&h.config.read().unwrap());
-    let (_, discovery) = catalog(&settings)?;
+    let (_, discovery) = butterpollo_win_io::library::in_background(|| catalog(&settings))?;
     let Some(game) = discovery
         .games
         .iter()
@@ -809,6 +813,10 @@ pub fn launch(h: &Shared, appid: u32) -> Result<Value> {
         || steam::is_excluded(game, &settings.exclusions)
     {
         bail!("Steam app {appid} is excluded");
+    }
+    let _transition = h.launch_transition.lock().unwrap();
+    if crate::updater::installing(h) {
+        bail!("Rubylight is installing an update");
     }
     let environment = butterpollo_win_io::process::user_environment()?;
     butterpollo_win_io::process::Process::shell_detached(

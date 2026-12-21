@@ -1369,7 +1369,10 @@ impl VideoPacketizer {
             }
             Ok(())
         };
-        if sealer.is_some() && total_packets >= 96 {
+        // When FEC is disabled (`fec == 0`), `ring` AES-GCM sealing alone is fast enough that
+        // waking the parallel pool only pays off past 192 packets; keep 96 when FEC is active.
+        let parallel_threshold = if fec == 0 { 192 } else { 96 };
+        if sealer.is_some() && total_packets >= parallel_threshold {
             let chunks = (total_packets / 64)
                 .clamp(2, parallel::concurrency())
                 .min(total_packets);
@@ -1520,7 +1523,8 @@ impl VideoPacketizer {
             }
             Ok(())
         };
-        if sealer.is_some() && total_packets >= 96 {
+        let parallel_threshold = if fec == 0 { 192 } else { 96 };
+        if sealer.is_some() && total_packets >= parallel_threshold {
             let chunks = (total_packets / 64)
                 .clamp(2, parallel::concurrency())
                 .min(total_packets);

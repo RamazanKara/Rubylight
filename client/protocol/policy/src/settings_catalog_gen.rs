@@ -4,9 +4,9 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 211;
+pub const ANDROID_SETTING_COUNT: usize = 216;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 166;
+pub const DESKTOP_SETTING_COUNT: usize = 175;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -104,6 +104,8 @@ pub const ANDROID_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "checkbox_enable_post_stream_toast", replacement: "" },
     RetiredKey { key: "checkbox_drop_late_frames", replacement: "" },
     RetiredKey { key: "checkbox_host_frame_times", replacement: "" },
+    RetiredKey { key: "checkbox_immediate_release", replacement: "list_low_latency_release_mode" },
+    RetiredKey { key: "checkbox_fast_vsync", replacement: "list_low_latency_release_mode" },
     RetiredKey { key: "checkbox_real_vrr", replacement: "checkbox_vrr" },
     RetiredKey { key: "checkbox_codec_low_latency", replacement: "" },
     RetiredKey { key: "checkbox_vendor_low_latency", replacement: "" },
@@ -208,6 +210,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "list_mobile_bitrate_kbps",
+        desktop_key: "mobile_bitrate_kbps",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "video_format",
         desktop_key: "codec",
         tier: "more",
@@ -224,6 +232,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         desktop_key: "hdr_format",
         tier: "more",
         scope: "layer",
+    },
+    SharedSetting {
+        android_key: "checkbox_hdr_max_brightness",
+        desktop_key: "hdr_max_brightness",
+        tier: "more",
+        scope: "global",
     },
     SharedSetting {
         android_key: "sharp_color",
@@ -276,6 +290,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "video_scaling",
         desktop_key: "video_scaling",
+        tier: "main",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "stream_orientation",
+        desktop_key: "stream_orientation",
         tier: "main",
         scope: "global",
     },
@@ -341,6 +361,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "layer",
     },
     SharedSetting {
+        android_key: "touch_mode",
+        desktop_key: "touch_mode",
+        tier: "main",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "checkbox_absolute_mouse_mode",
         desktop_key: "mouse_mode",
         tier: "main",
@@ -349,6 +375,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "controllers",
         desktop_key: "controllers",
+        tier: "main",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "checkbox_show_onscreen_controls",
+        desktop_key: "show_onscreen_controls",
         tier: "main",
         scope: "global",
     },
@@ -401,14 +433,32 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "checkbox_gamepad_motion_fallback",
+        desktop_key: "gamepad_motion_fallback",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "list_rumble_feel",
         desktop_key: "rumble_feel",
         tier: "main",
         scope: "global",
     },
     SharedSetting {
+        android_key: "checkbox_vibrate_fallback",
+        desktop_key: "device_haptics_fallback",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "checkbox_mouse_emulation",
         desktop_key: "controller_mouse",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "gamepad_radial_wheel",
+        desktop_key: "gamepad_radial_wheel",
         tier: "more",
         scope: "global",
     },
@@ -479,6 +529,24 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "list_three_finger_tap",
+        desktop_key: "three_finger_tap",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_four_finger_tap",
+        desktop_key: "four_finger_tap",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "checkbox_pinch_to_zoom",
+        desktop_key: "pinch_to_zoom",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "checkbox_native_touchpad",
         desktop_key: "native_touchpad",
         tier: "more",
@@ -493,6 +561,42 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_right_alt_as_meta",
         desktop_key: "right_alt_as_meta",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_work_shortcut_mode",
+        desktop_key: "work_shortcut_mode",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_osc_stick_mode",
+        desktop_key: "osc_stick_mode",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "checkbox_vibrate_osc",
+        desktop_key: "osc_haptics",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "checkbox_osc_auto_hide",
+        desktop_key: "osc_auto_hide",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "checkbox_only_show_L3R3",
+        desktop_key: "osc_only_l3_r3",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "seekbar_osc_opacity",
+        desktop_key: "osc_opacity",
         tier: "more",
         scope: "global",
     },
@@ -551,6 +655,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "checkbox_mic_allow_bluetooth",
+        desktop_key: "mic_allow_bluetooth",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "audio_output_device",
         desktop_key: "audio_output_device",
         tier: "more",
@@ -571,6 +681,30 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "checkbox_audio_passthrough",
         desktop_key: "audio_passthrough",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "checkbox_audio_haptics",
+        desktop_key: "audio_haptics",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_audio_haptics_scene",
+        desktop_key: "audio_haptics_scene",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "list_audio_haptics_target",
+        desktop_key: "audio_haptics_target",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "seekbar_audio_haptics_intensity",
+        desktop_key: "audio_haptics_intensity",
         tier: "more",
         scope: "global",
     },
@@ -613,6 +747,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "jumbo_frames",
         desktop_key: "jumbo_frames",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
+        android_key: "checkbox_wifi_keepawake",
+        desktop_key: "wifi_keepawake",
         tier: "more",
         scope: "global",
     },

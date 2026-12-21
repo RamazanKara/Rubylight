@@ -93,12 +93,22 @@ pub(super) fn gamepad_step_outcome(
     notes: &mut Vec<String>,
 ) -> DriverStepOutcome {
     let before = notes.len();
+    let before_device = inspect_gamepad_device();
     let (mut restart_needed, executed) = rubylight_gamepad_driver(install, progress, notes);
     let gamepad_notes = notes.len() - before;
+    let settle_outcome = if executed && gamepad_notes == 0 && !restart_needed {
+        let outcome = settle_gamepad_device_after_install(before_device.as_ref());
+        restart_needed |= outcome == SettleOutcome::RestartRequired;
+        outcome
+    } else if restart_needed {
+        SettleOutcome::RestartRequired
+    } else {
+        SettleOutcome::Unconfirmed
+    };
     // Rubylight's own driver uses Root\RubylightVirtualGamepad cleanly alongside
     // another host. Remove the legacy virtual gamepad driver only when not
-    // installing side by side and the new driver started cleanly without reboot.
-    if libvirtualdisplay_replaced(detect::side_by_side(), gamepad_notes > 0, restart_needed) {
+    // installing side by side and the new driver settled as Ready without reboot.
+    if should_remove_legacy_gamepad(detect::side_by_side(), gamepad_notes > 0, settle_outcome) {
         restart_needed |= remove_libvirtualgamepad(progress, notes);
     }
     DriverStepOutcome {
@@ -107,6 +117,374 @@ pub(super) fn gamepad_step_outcome(
         executed,
         unsupported: false,
     }
+}
+
+/// Tri-state outcome of settling `Root\RubylightVirtualGamepad` after running its
+/// install script (#269).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettleOutcome {
+    /// The devnode is started with an active device interface and no pending reboot.
+    Ready,
+    /// The devnode was missing, disabled, or did not finish settling before timeout.
+    Unconfirmed,
+    /// Windows or `pnputil /restart-device` reported a pending restart.
+    RestartRequired,
+}
+
+/// Whether Rubylight's virtual gamepad driver is confirmed ready to replace the
+/// legacy virtual gamepad driver: not side by side, no error notes, and the
+/// post-install settle check returned [`SettleOutcome::Ready`].
+pub(super) fn should_remove_legacy_gamepad(
+    side_by_side: bool,
+    noted: bool,
+    settle_outcome: SettleOutcome,
+) -> bool {
+    !side_by_side && !noted && settle_outcome == SettleOutcome::Ready
+}
+
+/// Hardware ID of Rubylight's first-party virtual gamepad/VHF input driver.
+const RUBYLIGHT_GAMEPAD_HWID: &str = r"Root\RubylightVirtualGamepad";
+/// Device interface GUID registered by `rubylight-vgamepad` once started.
+const RUBYLIGHT_GAMEPAD_INTERFACE: windows::core::GUID =
+    windows::core::GUID::from_u128(0xb8a3e710_4f2d_4c91_9a18_6e2f5b841a01);
+const GAMEPAD_SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
+const GAMEPAD_SETTLE_POLL: Duration = Duration::from_millis(500);
+
+/// PnP snapshot of `Root\RubylightVirtualGamepad` before/after running its install script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct GamepadDeviceSnapshot {
+    pub(super) instance_id: String,
+    /// `SPDRP_DRIVER` registry key; changes whenever Windows switches the device to a new driver package.
+    pub(super) driver_key: Option<String>,
+    pub(super) started: bool,
+    pub(super) disabled: bool,
+    pub(super) restart_required: bool,
+    pub(super) interface_present: bool,
+}
+
+/// Post-install action needed to ensure `Root\RubylightVirtualGamepad` is settled before
+/// setup starts the Rubylight service (#269).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum GamepadPostInstallAction {
+    Ready,
+    RestartRequired,
+    RestartAndSettle(String),
+    WaitToSettle,
+    None,
+}
+
+pub(super) fn gamepad_post_install_action(
+    before: Option<&GamepadDeviceSnapshot>,
+    after: Option<&GamepadDeviceSnapshot>,
+) -> GamepadPostInstallAction {
+    let Some(after) = after else {
+        return GamepadPostInstallAction::None;
+    };
+    if after.disabled {
+        return GamepadPostInstallAction::None;
+    }
+    if after.restart_required {
+        return GamepadPostInstallAction::RestartRequired;
+    }
+    // `pnputil /add-driver /install` upgrades an existing devnode directly when the new INF
+    // ranks higher, leaving the install script's own `$packageChanged` flag false. Restart
+    // and wait for `DN_STARTED` + active device interface whenever the driver binding changed
+    // or the device has not finished starting, so the new host never opens a half-restarted stack.
+    let driver_changed = before.is_some_and(|prev| prev.driver_key != after.driver_key);
+    if driver_changed || !after.started {
+        return GamepadPostInstallAction::RestartAndSettle(after.instance_id.clone());
+    }
+    if !after.interface_present {
+        return GamepadPostInstallAction::WaitToSettle;
+    }
+    GamepadPostInstallAction::Ready
+}
+
+pub(super) fn settle_gamepad_device_with(
+    before: Option<&GamepadDeviceSnapshot>,
+    mut inspect: impl FnMut() -> Option<GamepadDeviceSnapshot>,
+    mut restart_device: impl FnMut(&str) -> anyhow::Result<i32>,
+    mut sleep: impl FnMut(Duration),
+    timeout: Duration,
+    poll: Duration,
+) -> SettleOutcome {
+    let after = inspect();
+    match gamepad_post_install_action(before, after.as_ref()) {
+        GamepadPostInstallAction::Ready => SettleOutcome::Ready,
+        GamepadPostInstallAction::None => SettleOutcome::Unconfirmed,
+        GamepadPostInstallAction::RestartRequired => {
+            line("virtual gamepad device reports a pending Windows restart after driver update");
+            SettleOutcome::RestartRequired
+        }
+        GamepadPostInstallAction::RestartAndSettle(instance_id) => {
+            line(format!(
+                "restarting virtual gamepad device {instance_id} so the updated driver settles"
+            ));
+            match restart_device(&instance_id) {
+                Ok(3010) => {
+                    line(format!(
+                        "pnputil /restart-device {instance_id} requested a Windows restart (3010)"
+                    ));
+                    return SettleOutcome::RestartRequired;
+                }
+                Ok(0) => {}
+                Ok(code) => {
+                    line(format!(
+                        "warning: pnputil /restart-device {instance_id} exited with code {code}"
+                    ));
+                }
+                Err(error) => {
+                    line(format!(
+                        "warning: could not restart virtual gamepad device {instance_id}: {error:#}"
+                    ));
+                }
+            }
+            wait_for_gamepad_settled(&mut inspect, &mut sleep, timeout, poll)
+        }
+        GamepadPostInstallAction::WaitToSettle => {
+            wait_for_gamepad_settled(&mut inspect, &mut sleep, timeout, poll)
+        }
+    }
+}
+
+fn wait_for_gamepad_settled(
+    inspect: &mut impl FnMut() -> Option<GamepadDeviceSnapshot>,
+    sleep: &mut impl FnMut(Duration),
+    timeout: Duration,
+    poll: Duration,
+) -> SettleOutcome {
+    let mut elapsed = Duration::ZERO;
+    loop {
+        if let Some(state) = inspect() {
+            if state.restart_required {
+                line("virtual gamepad device requires a Windows restart after settling");
+                return SettleOutcome::RestartRequired;
+            }
+            if state.disabled {
+                return SettleOutcome::Unconfirmed;
+            }
+            if state.started && state.interface_present {
+                return SettleOutcome::Ready;
+            }
+        }
+        if elapsed >= timeout {
+            line(
+                "warning: virtual gamepad device did not finish settling before starting the host",
+            );
+            return SettleOutcome::Unconfirmed;
+        }
+        let step = poll.min(timeout.saturating_sub(elapsed));
+        if step.is_zero() {
+            return SettleOutcome::Unconfirmed;
+        }
+        sleep(step);
+        elapsed = elapsed.saturating_add(step);
+    }
+}
+
+fn settle_gamepad_device_after_install(before: Option<&GamepadDeviceSnapshot>) -> SettleOutcome {
+    settle_gamepad_device_with(
+        before,
+        inspect_gamepad_device,
+        |instance_id| {
+            Ok(system::run(
+                &system::system32("pnputil.exe"),
+                &["/restart-device", instance_id],
+                Duration::from_secs(60),
+            )?
+            .0)
+        },
+        std::thread::sleep,
+        GAMEPAD_SETTLE_TIMEOUT,
+        GAMEPAD_SETTLE_POLL,
+    )
+}
+
+fn gamepad_interface_present() -> bool {
+    use windows::{
+        Win32::Devices::DeviceAndDriverInstallation::{
+            DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
+            SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
+        },
+        core::PCWSTR,
+    };
+    // SAFETY: valid device interface GUID and sized output struct; set destroyed once.
+    unsafe {
+        let Ok(set) = SetupDiGetClassDevsW(
+            Some(&RUBYLIGHT_GAMEPAD_INTERFACE),
+            PCWSTR::null(),
+            None,
+            DIGCF_DEVICEINTERFACE | DIGCF_PRESENT,
+        ) else {
+            return false;
+        };
+        let mut iface = SP_DEVICE_INTERFACE_DATA {
+            cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+            ..Default::default()
+        };
+        let present =
+            SetupDiEnumDeviceInterfaces(set, None, &RUBYLIGHT_GAMEPAD_INTERFACE, 0, &mut iface)
+                .is_ok();
+        let _ = SetupDiDestroyDeviceInfoList(set);
+        present
+    }
+}
+
+fn setup_reg_strings(
+    set: windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
+    device: &windows::Win32::Devices::DeviceAndDriverInstallation::SP_DEVINFO_DATA,
+    property: windows::Win32::Devices::DeviceAndDriverInstallation::SETUP_DI_REGISTRY_PROPERTY,
+) -> Option<Vec<String>> {
+    use windows::Win32::Devices::DeviceAndDriverInstallation::SetupDiGetDeviceRegistryPropertyW;
+    let mut bytes = vec![0u8; 8192];
+    let mut size = 0u32;
+    // SAFETY: `device` belongs to `set` and `bytes` is writable for its length.
+    unsafe {
+        SetupDiGetDeviceRegistryPropertyW(
+            set,
+            device,
+            property,
+            None,
+            Some(&mut bytes),
+            Some(&mut size),
+        )
+        .ok()?;
+    }
+    if size as usize > bytes.len() || !size.is_multiple_of(2) {
+        return None;
+    }
+    let words: Vec<u16> = bytes[..size as usize]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
+    Some(
+        words
+            .split(|c| *c == 0)
+            .filter(|s| !s.is_empty())
+            .map(String::from_utf16_lossy)
+            .collect(),
+    )
+}
+
+fn inspect_gamepad_device() -> Option<GamepadDeviceSnapshot> {
+    use windows::{
+        Win32::{
+            Devices::DeviceAndDriverInstallation::{
+                CM_DEVNODE_STATUS_FLAGS, CM_PROB, CM_PROB_DISABLED, CM_PROB_DISABLED_SERVICE,
+                CM_PROB_NEED_RESTART, CONFIGRET, CR_FAILURE, CR_SUCCESS, DI_NEEDREBOOT,
+                DI_NEEDRESTART, DIGCF_ALLCLASSES, DIGCF_PRESENT, DN_HAS_PROBLEM, DN_STARTED,
+                HDEVINFO, SP_DEVINFO_DATA, SP_DEVINSTALL_PARAMS_W, SPDRP_DRIVER, SPDRP_HARDWAREID,
+                SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+                SetupDiGetDeviceInstallParamsW, SetupDiGetDeviceInstanceIdW,
+            },
+            Foundation::FreeLibrary,
+            System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
+        },
+        core::{s, w},
+    };
+    type GetDevNodeStatus = unsafe extern "system" fn(
+        *mut CM_DEVNODE_STATUS_FLAGS,
+        *mut CM_PROB,
+        u32,
+        u32,
+    ) -> CONFIGRET;
+    struct DevSet(HDEVINFO);
+    impl Drop for DevSet {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` was returned by `SetupDiGetClassDevsW` and is destroyed once here.
+            let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+        }
+    }
+    // SAFETY: static `"ROOT"` enumerator literal; read-only enumeration of present ROOT devnodes.
+    let set = DevSet(
+        unsafe { SetupDiGetClassDevsW(None, w!("ROOT"), None, DIGCF_ALLCLASSES | DIGCF_PRESENT) }
+            .ok()?,
+    );
+    for index in 0..4096u32 {
+        let mut device = SP_DEVINFO_DATA {
+            cbSize: size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: correctly sized output struct and live device info set.
+        if unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut device) }.is_err() {
+            break;
+        }
+        let Some(ids) = setup_reg_strings(set.0, &device, SPDRP_HARDWAREID) else {
+            continue;
+        };
+        if !ids
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(RUBYLIGHT_GAMEPAD_HWID))
+        {
+            continue;
+        }
+        let mut id_len = 0u32;
+        // SAFETY: length query for device instance ID in live set.
+        let _ = unsafe { SetupDiGetDeviceInstanceIdW(set.0, &device, None, Some(&mut id_len)) };
+        if id_len == 0 || id_len > 1024 {
+            return None;
+        }
+        let mut id_buf = vec![0u16; id_len as usize];
+        // SAFETY: `id_buf` holds `id_len` UTF-16 code units.
+        unsafe { SetupDiGetDeviceInstanceIdW(set.0, &device, Some(&mut id_buf), None) }.ok()?;
+        let len = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
+        let instance_id = String::from_utf16_lossy(&id_buf[..len]);
+        let driver_key = setup_reg_strings(set.0, &device, SPDRP_DRIVER)
+            .and_then(|mut values| values.drain(..).next());
+        let mut status = CM_DEVNODE_STATUS_FLAGS::default();
+        let mut problem = CM_PROB::default();
+        // Load `cfgmgr32.dll` strictly from System32 so a planted DLL beside setup.exe in
+        // Downloads is never loaded elevated (`cfgmgr32.dll` is not a KnownDLL).
+        // SAFETY: `cfgmgr32.dll` is loaded from System32, `device.DevInst` belongs to `set`,
+        // and the module handle is freed before returning.
+        let cr = unsafe {
+            if let Ok(cfgmgr) =
+                LoadLibraryExW(w!("cfgmgr32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+            {
+                let res = match GetProcAddress(cfgmgr, s!("CM_Get_DevNode_Status")) {
+                    Some(proc) => {
+                        let get_status = std::mem::transmute::<
+                            unsafe extern "system" fn() -> isize,
+                            GetDevNodeStatus,
+                        >(proc);
+                        get_status(&mut status, &mut problem, device.DevInst, 0)
+                    }
+                    None => CR_FAILURE,
+                };
+                let _ = FreeLibrary(cfgmgr);
+                res
+            } else {
+                CR_FAILURE
+            }
+        };
+        let mut install = SP_DEVINSTALL_PARAMS_W {
+            cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `device` and sized `install` belong to `set`.
+        let flags = unsafe {
+            SetupDiGetDeviceInstallParamsW(set.0, Some(&device), &mut install)
+                .ok()
+                .map_or(0, |()| install.Flags.0)
+        };
+        let has_problem = cr == CR_SUCCESS && status.contains(DN_HAS_PROBLEM);
+        let disabled =
+            has_problem && matches!(problem, CM_PROB_DISABLED | CM_PROB_DISABLED_SERVICE);
+        let restart_required = flags & (DI_NEEDREBOOT | DI_NEEDRESTART).0 != 0
+            || (has_problem && problem == CM_PROB_NEED_RESTART);
+        let started = cr == CR_SUCCESS && status.contains(DN_STARTED) && !has_problem;
+        return Some(GamepadDeviceSnapshot {
+            instance_id,
+            driver_key,
+            started,
+            disabled,
+            restart_required,
+            interface_present: gamepad_interface_present(),
+        });
+    }
+    None
 }
 
 /// The installer of Rubylight's own virtual gamepad driver in a package.

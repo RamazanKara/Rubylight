@@ -415,22 +415,44 @@ fn is_local_disk_path(path: &Path) -> bool {
     }
 }
 
-/// Do two paths name the same file? A user path may not exist yet, and save
-/// files are written plainly, maybe with short or linked folder names.
+/// Do two paths name the same file? Canonicalizes under [`ACCESS`] (as the signed-in user,
+/// never as SYSTEM) and rejects symlinks/junctions that resolve off a local disk.
 fn same_file(a: &Path, b: &Path) -> bool {
     if !is_local_disk_path(a) || !is_local_disk_path(b) {
         return false;
     }
-    let normal = |path: &Path| {
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        let path = path
+    let canonicalize_as_user = |path: &Path| -> Option<PathBuf> {
+        let mut resolved = None;
+        let _ = ACCESS(&mut || {
+            if let Ok(canon) = std::fs::canonicalize(path) {
+                resolved = Some(canon);
+            }
+        });
+        resolved
+    };
+    let normal = |path: &Path| -> Option<String> {
+        let resolved = match canonicalize_as_user(path) {
+            Some(canon) => {
+                if !is_local_disk_path(&canon) {
+                    return None;
+                }
+                canon
+            }
+            None => path.to_owned(),
+        };
+        let path = resolved
             .to_string_lossy()
             .replace('/', "\\")
             .to_ascii_lowercase();
-        path.strip_prefix(r"\\?\")
-            .map_or(path.clone(), str::to_owned)
+        Some(
+            path.strip_prefix(r"\\?\")
+                .map_or(path.clone(), str::to_owned),
+        )
     };
-    normal(a) == normal(b)
+    match (normal(a), normal(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

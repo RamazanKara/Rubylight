@@ -130,7 +130,7 @@ fn sealed_credentials(paired: &Value, key: PairingEphemeralKey, nonce: &str) -> 
         .unseal_paired(&client_id, nonce, blob)
         .expect("the attempt's key opens its sealed reply");
     assert_eq!(opened.client_id, client_id);
-    (client_id, opened.secret)
+    (client_id, opened.secret.clone())
 }
 
 async fn sign_in(server: &Server, client_id: &str, secret: &str) -> Ws {

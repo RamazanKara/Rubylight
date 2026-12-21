@@ -471,7 +471,20 @@ pub fn check_background_mode(h: &Shared, client: &Client, app_id: u32) -> Result
         [0; 16],
         0,
     );
-    validate_background_launch(h, &launch).map(|_| ())
+    if validate_background_launch(h, &launch)? {
+        use butterpollo_session::nucleus::mode::Mode;
+        if background_provider(h)? == Mode::Workstation {
+            crate::workstation::games::checked(h, &launch)
+                .map_err(|why| LaunchFailure(503, why))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn background_provider(h: &Shared) -> Result<butterpollo_session::nucleus::mode::Mode> {
+    use butterpollo_session::nucleus::mode;
+    let config = h.config.read().unwrap();
+    mode::parse(config.get(mode::KEY, "")).map_err(|_| LaunchFailure(400, mode::INVALID).into())
 }
 pub fn validate_background_launch(h: &Shared, launch: &Launch) -> Result<bool> {
     if launch.role != Role::Stream {
@@ -632,6 +645,7 @@ pub(super) fn prepare_launch_app(
     launch: &Launch,
     resume: bool,
     pre_display_audio: Option<&butterpollo_win_io::audio_route::PreDisplayDefaults>,
+    prepared_vhf_xbox: u32,
 ) -> Result<Option<crate::process::RunningApp>> {
     // A resume never starts a game: one closed while this launch prepared stays closed.
     if resume && launch.role == Role::Stream && h.current_app.lock().unwrap().is_none() {
@@ -642,11 +656,12 @@ pub(super) fn prepare_launch_app(
         crate::quick_suspend::resume_for(h, "a stream of the game starts");
     }
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(fixture) = &h.reconnect_fixture {
+    if let Some(fixture) = h.reconnect_fixture() {
         return fixture.prepare_app(h, app, launch);
     }
     let mut background = false;
     let mut steam_big_picture = false;
+    let mut sdl_gamepad = false;
     let mut effective_host_audio = launch.host_audio;
     if launch.role != Role::InputOnly {
         let config = timed("app configuration", || {
@@ -654,6 +669,13 @@ pub(super) fn prepare_launch_app(
         })?;
         background = butterpollo_session::background::enabled(&config);
         steam_big_picture = config.steam_big_picture();
+        sdl_gamepad = launch
+            .client
+            .allows(butterpollo_input_policy::input::CONTROLLER_PERMISSION)
+            && butterpollo_input_policy::input_policy::sdl_gamepad_compatibility(
+                &config,
+                prepared_vhf_xbox,
+            );
         effective_host_audio = crate::stream::plays_host_audio(&config, launch);
         if config.boolean("stream_audio", true)
             && config.get("audio_capture_mode", "system") == "system"
@@ -712,6 +734,11 @@ pub(super) fn prepare_launch_app(
         let mut process_args = args.clone();
         process_args.insert("clientName".into(), launch.client.name.clone());
         process_args.insert("clientUuid".into(), launch.client.uuid.clone());
+        // Never trust a client-supplied value. Keep the decision across deferred sign-in.
+        process_args.insert(
+            crate::process::SDL_GAMEPAD_ARG.into(),
+            if sdl_gamepad { "1" } else { "0" }.into(),
+        );
         // The host decides this, never the client's launch query. Always write an explicit
         // `"1"` or `"0"` so a per-device/per-app `false` override or Nucleus Co-op launch
         // overrides a global `steam_big_picture = true` cleanly.
@@ -773,7 +800,7 @@ pub(super) fn retain_launch_app(
         }
     }
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(fixture) = &h.reconnect_fixture {
+    if let Some(fixture) = h.reconnect_fixture() {
         fixture.retain_resources();
         return;
     }
@@ -872,7 +899,7 @@ pub fn launch_response(
         }
     }
 }
-/// Driver vertical sync override for this launch (currently off by default).
+/// `nvidia_virtual_display_vsync` for this launch. A failure is shown and the stream starts.
 pub fn force_vsync<'a>(
     h: &'a Shared,
     args: &Args,
@@ -880,11 +907,22 @@ pub fn force_vsync<'a>(
     launch: &Launch,
 ) -> crate::radeon_session::VsyncHold<'a> {
     let config = crate::stream::effective_config(h, launch).ok();
+    let enabled = config
+        .as_ref()
+        .is_some_and(|c| c.boolean("nvidia_virtual_display_vsync", false));
     let adapter = config.as_ref().map_or("", |c| c.get("adapter_name", ""));
+    // Off, the launch's preparation is not looked at.
+    let virtual_display = enabled
+        && launch
+            .preparation
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|preparation| preparation.prepared().on_virtual_display());
     let fps = args
         .get("mode")
         .and_then(|mode| crate::radeon_profile::stream_fps(mode));
-    let wanted = crate::radeon_session::wants_vsync(false, false, app, fps);
+    let wanted = crate::radeon_session::wants_vsync(enabled, virtual_display, app, fps);
     let (hold, result) = h.hold_vsync(&launch.client.uuid, adapter, wanted);
     match result {
         Ok(()) => launch.warnings.clear("driver_vsync"),
@@ -903,6 +941,73 @@ pub fn force_vsync<'a>(
 mod launch_mode_rate_tests {
     use super::parse_launch_mode_rate;
     use butterpollo_media_policy::framegen::Rate;
+
+    #[test]
+    fn sdl_gamepad_launch_uses_host_decision_even_if_the_client_requests_the_opposite() {
+        use crate::{process::SDL_GAMEPAD_ARG, state::test_support::Fixture};
+        use butterpollo_input_policy::input::CONTROLLER_PERMISSION;
+        use butterpollo_session::session::Role;
+
+        let f = Fixture::new();
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("stream_audio".into(), "false".into());
+        let mut launch = f.launch(f.client(CONTROLLER_PERMISSION), Role::Stream);
+        let mut app = f.host.apps.read().unwrap()[0].clone();
+        app.cmd = "if defined SDL_JOYSTICK_RAWINPUT (exit /b 1) else (exit /b 0)".into();
+        let user = butterpollo_win_io::process::user_environment().unwrap_or_default();
+        for (mode, attached, allowed, expected) in [
+            ("auto", 1, true, true),
+            ("auto", 0, true, false),
+            ("off", 1, true, false),
+            ("on", 0, true, true),
+            ("on", 1, false, false),
+        ] {
+            launch.client.perm = if allowed { CONTROLLER_PERMISSION } else { 0 };
+            launch.client.extra.insert(
+                "config_overrides".into(),
+                serde_json::json!({"sdl_gamepad_compatibility":mode}),
+            );
+            let args = super::Args::from([(
+                SDL_GAMEPAD_ARG.into(),
+                if expected { "0" } else { "1" }.into(),
+            )]);
+            let running = super::prepare_launch_app(
+                &f.host,
+                &args,
+                Some(&app),
+                &launch,
+                false,
+                None,
+                attached,
+            )
+            .unwrap()
+            .unwrap();
+            if let Some((_, saved)) = &running.deferred {
+                assert_eq!(saved[SDL_GAMEPAD_ARG], if expected { "1" } else { "0" });
+            } else {
+                // A tester's own SDL hints take priority even for forced On.
+                let raw = user.get("SDL_JOYSTICK_RAWINPUT");
+                let xinput = user
+                    .get("SDL_XINPUT_ENABLED")
+                    .and_then(|v| butterpollo_config::config::parse_boolean(v));
+                let defined = raw.map_or(expected && xinput != Some(false), |v| !v.is_empty());
+                assert_eq!(
+                    running
+                        .child
+                        .as_ref()
+                        .unwrap()
+                        .wait(std::time::Duration::from_secs(5))
+                        .unwrap(),
+                    u32::from(defined),
+                    "{mode} {attached} {allowed}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn parses_zero_and_high_precision_stock_moonlight_mode_rates() {

@@ -282,6 +282,7 @@ final class MediaCodecReconfigure {
     void publishVulkanRenderer(VulkanRendererBridge created) {
         synchronized (vulkanRateLock) {
             r.vulkanRenderer = created;
+            r.refreshHostFrameClockForRendererChangeLocked();
             syncVulkanFrameRateLocked(created);
         }
     }
@@ -313,6 +314,7 @@ final class MediaCodecReconfigure {
                 r.vsyncPacer.invalidateHeldTimingLocked();
                 MoonBridge.resetPhaseLock();
             }
+            r.refreshHostFrameClockLocked();
             syncVulkanFrameRateLocked(r.vulkanRenderer);
         }
         r.frameLatencyStats.resetDecodeTiming();

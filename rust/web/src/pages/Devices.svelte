@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Icon from '../components/Icon.svelte';
-  import { refreshMetadata } from '../lib/session.svelte';
+  import { refreshMetadata, session } from '../lib/session.svelte';
   import Badge from '../components/Badge.svelte';
   import StatusPill from '../components/StatusPill.svelte';
   import Button from '../components/Button.svelte';
   import EmptyState from '../components/EmptyState.svelte';
-  import PageHeader from '../components/PageHeader.svelte';
   import Panel from '../components/Panel.svelte';
   import ClientAgent from '../components/devices/ClientAgent.svelte';
   import DeviceEditor from '../components/devices/DeviceEditor.svelte';
@@ -14,11 +13,28 @@
   import UsbDevices from '../components/devices/UsbDevices.svelte';
   import { showUsb } from '../components/devices/usb';
   import { grantedLabels } from '../components/devices/device';
-  import { accessLabel, accessOf } from '../components/devices/access';
+  import { accessLabel, accessOf, accessSummary } from '../components/devices/access';
   import { api, type Client, type UsbAttachment } from '../lib/api';
   import { confirm, failed } from '../lib/feedback.svelte';
   import { poll } from '../lib/format';
-  import { guardNavigation } from '../lib/router.svelte';
+  import { guardNavigation, link, query } from '../lib/router.svelte';
+
+  // Recovery links open the paired list, so reviewing permissions doesn't
+  // generate a new QR code. Keep the panel through a real PIN handshake.
+  const reviewing = $derived(query('view') === 'paired' && !query('pair'));
+  let pairing = $state(false);
+  const reviewOnly = $derived(reviewing && !pairing && !session.pending.length);
+  $effect(() => {
+    if (!reviewing) pairing = false;
+    else if (session.pending.length) pairing = true;
+  });
+
+  async function showPairing() {
+    pairing = true;
+    await tick();
+    const pin = session.metadata?.enable_pairing && session.metadata.qr_pairing === false;
+    document.getElementById(pin ? 'pair-pin' : 'pair-qr')?.focus();
+  }
 
   let clients = $state<Client[] | null>(null);
   let loadError = $state('');
@@ -250,14 +266,27 @@
 <details class="more" use:menu><summary>Manage<Icon name="chevron" size={14} /></summary><div class="menu-list"><Button variant="danger" size="sm" disabled={acting} busy={busy === 'unpair-all'} onclick={unpairAll}>Unpair all</Button></div></details>
 {/snippet}
 
-<PageHeader title="Devices" subtitle="Phones, tablets, TVs and PCs that play from this PC." />
+{#snippet addDevice()}
+  {#if reviewOnly}
+    <Button variant="primary" icon="link" onclick={showPairing}>Pair a device</Button>
+  {:else if clients?.length}
+    <a class="jump" href="#paired-devices">{clients.length} paired {clients.length === 1 ? 'device' : 'devices'} <Icon name="chevron" size={16} /></a>
+  {/if}
+{/snippet}
+
+<header class="page-header devices-heading">
+  <h1>Devices</h1>
+  {@render addDevice()}
+</header>
 
 <!-- The list polled below tells the pairing panel when a device pairs. -->
-<PairPanel {clients} />
+{#if !reviewOnly}
+  <PairPanel {clients} onrefresh={load} />
+{/if}
 
 <Panel
+  id="paired-devices"
   title="Paired devices"
-  description={clients?.length ? `${clients.length} ${clients.length === 1 ? 'device' : 'devices'}` : undefined}
   actions={clients?.length ? unpairAllAction : undefined}
   flush
 >
@@ -287,7 +316,7 @@
         {@const open = editing === client.uuid}
         <li class:open>
           <div class="device">
-            <span class="avatar" aria-hidden="true">{initial(client.name)}</span>
+            <span class="avatar" class:connected={client.enabled && client.connected} aria-hidden="true">{initial(client.name)}</span>
             <div class="identity">
               <div class="title">
                 <span class="name">{client.name}</span>
@@ -297,12 +326,16 @@
                 {#if client.webrtc}<Badge>WebRTC</Badge>{/if}
               </div>
               <div class="meta muted">
-                <span>Access: {accessLabel(client.perm)}</span>
+                <div>
+                  <span>Game access · {accessLabel(client.perm)}</span>
+                  {#if client.enabled}
+                    <p class="permission">{accessSummary(client.perm)}</p>
+                  {/if}
+                </div>
                 {#if grantedLabels(client.perm)}
-                  <details class="access-details"><summary>All permissions</summary><span>{grantedLabels(client.perm)}</span></details>
+                  <details class="access-details"><summary>View permissions</summary><span>{grantedLabels(client.perm)}</span></details>
                 {/if}
               </div>
-              {#if accessOf(client.perm) === 'view'}<p class="network-memory muted">Can watch streams, but cannot start games or use controls.</p>{/if}
               {#if client.network_loss_routes?.length}
                 <p class="network-memory muted">
                   Recent video loss: future streams at {[...new Set(client.network_loss_routes.map((route) => route.address))].join(', ')} start with smaller packet bursts.
@@ -346,6 +379,10 @@
         </li>
       {/each}
     </ul>
+    <p class="work-link">
+      <Icon name="lock" size={16} />
+      <span>Work access is separate. <a href="/workstations#device-access" use:link>Review Device access in Workstations</a></span>
+    </p>
   {/if}
 </Panel>
 
@@ -354,6 +391,26 @@
 {/if}
 
 <style>
+  .devices-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .jump {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-height);
+    color: var(--accent-text);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+  }
+  .jump:hover { text-decoration: underline; }
+  .jump :global(svg) { transform: rotate(90deg); }
+  :global(#paired-devices) { --sticky-offset: calc(var(--bar-height) + var(--space-3)); }
+  .permission { color: var(--ink-2); font-size: var(--text-sm); }
   /* Row menus: a quiet button that opens a small list over the page. */
   .more { position: relative; }
   .more > summary {
@@ -377,6 +434,7 @@
   .more > summary:hover,
   .more[open] > summary { background: var(--sunken); color: var(--ink); }
   .menu-list {
+    animation: console-enter var(--duration-fast) var(--ease-enter);
     position: absolute;
     right: 0;
     top: calc(100% + var(--space-1));
@@ -396,8 +454,8 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
+    width: 42px;
+    height: 42px;
     border-radius: var(--radius);
     background: var(--sunken);
     border: 1px solid var(--line);
@@ -405,6 +463,15 @@
     font-family: var(--font-display);
     font-size: var(--text-md);
     font-weight: var(--weight-bold);
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard);
+  }
+  .avatar.connected {
+    background: var(--ok-soft);
+    border-color: var(--ok-line);
+    color: var(--ok);
   }
   .open .avatar { background: var(--panel); }
   .network-memory {
@@ -422,32 +489,45 @@
     flex-wrap: wrap;
     margin: var(--space-3) var(--space-5);
   }
+  .work-link {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    color: var(--ink-2);
+    padding: var(--space-4) var(--space-5);
+    border-top: 1px solid var(--line);
+    font-size: var(--text-sm);
+  }
+  .work-link :global(svg) { align-self: flex-start; margin-block-start: 2px; color: var(--muted); }
+  .work-link a { color: var(--accent-text); font-weight: var(--weight-medium); }
   .devices {
     margin: 0;
     padding: 0;
     list-style: none;
     /* clip, not hidden, so the editor's sticky footer still sticks. */
     overflow: clip;
-    border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
   }
   .devices > li + li {
     border-top: 1px solid var(--line);
   }
   .device {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-3) var(--space-4);
     flex-wrap: wrap;
     padding: var(--space-4) var(--space-5);
+    transition: background-color var(--duration-fast) var(--ease-standard);
   }
+  .device:hover,
+  .device:focus-within,
   .open .device {
     background: var(--sunken);
   }
   .identity {
     display: grid;
-    gap: 2px;
-    flex: 1 1 220px;
+    gap: var(--space-1);
+    flex: 1 1 260px;
     min-width: 0;
   }
   .title {
@@ -457,27 +537,41 @@
     flex-wrap: wrap;
   }
   .name {
+    font-size: var(--text);
     font-weight: var(--weight-semibold);
     overflow-wrap: anywhere;
   }
   .meta {
-    display: flex;
-    gap: var(--space-1-5);
-    flex-wrap: wrap;
+    display: grid;
+    gap: var(--space-1);
     font-size: var(--text-sm);
-    align-items: baseline;
   }
   .access-details summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+    padding-block: 0;
     cursor: pointer;
+    color: var(--accent-text);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+  }
+  .access-details span {
+    display: block;
     color: var(--ink-2);
+    font-size: var(--text-xs);
+    line-height: var(--leading-snug);
+    padding-bottom: var(--space-1);
   }
   .actions {
     display: flex;
     align-items: center;
     gap: var(--space-2);
     margin-left: auto;
+    align-self: center;
   }
   @media (max-width: 520px) {
+    .work-link { padding-inline: var(--space-4); }
     .device {
       padding: var(--space-4);
       align-items: flex-start;
@@ -485,7 +579,8 @@
     /* Under the name, lined up with it rather than with the avatar. */
     .actions {
       flex: 1 0 100%;
-      padding-left: calc(40px + var(--space-4));
+      flex-wrap: wrap;
+      padding-inline-start: calc(40px + var(--space-4));
       margin-left: 0;
     }
     .load-error {

@@ -15,12 +15,30 @@ use crate::{amf::check, text::static_wide};
 use anyhow::{Context, Result, bail};
 use butterpollo_win_abi::amf::*;
 use std::{ptr, time::Instant};
-use windows::{Win32::Graphics::Direct3D11::*, core::Interface};
+use windows::{
+    Win32::Graphics::{Direct3D11::*, Dxgi::Common::*},
+    core::Interface,
+};
 
 /// AMD Direct Capture needs AMF 1.4.30 or newer (Foundation Sunshine's floor).
 const MINIMUM_VERSION: u64 = (1 << 48) | (4 << 32) | (30 << 16);
 /// AMD's PCI vendor ID.
 const AMD: u32 = 0x1002;
+
+/// Returned when AMD Direct Capture delivers a surface format that cannot be safely
+/// classified for encoding (e.g. 10-bit SDR `R10G10B10A2_UNORM` on a non-HDR display),
+/// signalling the capture worker to fall back to Windows Graphics Capture instead of
+/// reopening AMD Direct Capture in a loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsupportedSurfaceFormat(pub String);
+
+impl std::fmt::Display for UnsupportedSurfaceFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnsupportedSurfaceFormat {}
 
 /// When the driver presented a captured picture, from the surface's properties.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,12 +58,18 @@ pub struct Session {
     /// The picture last copied, kept until the next so AMF does not reuse it
     /// while the copy may still read it.
     held: *mut AMFSurface,
+    /// D3D12 compute fence for the copy reading `held`, waited on before
+    /// releasing `held` so AMF cannot overwrite the surface mid-read.
+    held_ready: Option<crate::compute::Ready>,
     pub(crate) owned: GpuPool,
     staging: Option<ID3D11Texture2D>,
     /// The last picture's present index.
     pub last: Option<Presented>,
     /// Presents the capture skipped (`FrameIndex` gaps).
     pub skipped: u64,
+    /// Last observed D3D11 surface format, so colour metadata refreshes on format transitions
+    /// instead of locking the watcher cache on every steady-state frame.
+    last_format: Option<DXGI_FORMAT>,
 }
 // SAFETY: The AMF objects are used only through `&mut self` on the capture thread; the D3D11
 // device is multithread-protected (`Device::create`).
@@ -98,6 +122,28 @@ const MAX_FRAME_RATE: u32 = 200;
 fn frame_rate(refresh_hz: u32) -> (u32, bool) {
     let hz = if refresh_hz == 0 { 60 } else { refresh_hz };
     (hz.clamp(1, MAX_FRAME_RATE), hz > MAX_FRAME_RATE)
+}
+
+/// Whether `next_gpu` should refresh DXGI colour state synchronously before validating
+/// `format`: on surface-format transitions (including the first frame) and before rejecting
+/// a non-HDR `R10G10B10A2_UNORM` surface. Steady-state frames use the lock-free published state.
+fn should_refresh_color(
+    format: DXGI_FORMAT,
+    last_format: Option<DXGI_FORMAT>,
+    in_hdr: Option<bool>,
+) -> bool {
+    last_format != Some(format) || (format == DXGI_FORMAT_R10G10B10A2_UNORM && in_hdr != Some(true))
+}
+
+/// Guards against misclassifying a 10-bit SDR (`R10G10B10A2_UNORM` gamma-2.2) swapchain as
+/// `Pixel::Rgba10Pq` (BT.2020 ST.2084 PQ), mirroring Desktop Duplication's HDR guard.
+fn validate_surface_format(format: DXGI_FORMAT, in_hdr: Option<bool>) -> Result<()> {
+    if format == DXGI_FORMAT_R10G10B10A2_UNORM && in_hdr != Some(true) {
+        return Err(anyhow::Error::new(UnsupportedSurfaceFormat(
+            "AMD Direct Capture returned 10-bit R10G10B10A2_UNORM on a non-HDR display, which cannot be encoded as HDR10 PQ".into(),
+        )));
+    }
+    Ok(())
 }
 
 /// What the stream's warning tells the user when AMD Direct Capture could not start with
@@ -253,10 +299,12 @@ impl Session {
                 context,
                 component: ptr::null_mut(),
                 held: ptr::null_mut(),
+                held_ready: None,
                 owned: GpuPool::default(),
                 staging: None,
                 last: None,
                 skipped: 0,
+                last_format: None,
             };
             crate::amf::validate_context(context)?;
             check(((*(*context).pVtbl).InitDX11.unwrap())(
@@ -318,6 +366,11 @@ impl Session {
         }
     }
     fn release_held(&mut self) {
+        if let Some(ready) = self.held_ready.take()
+            && let Err(error) = ready.wait()
+        {
+            tracing::warn!(%error, "waiting for AMD Direct Capture compute copy failed before releasing surface");
+        }
         if !self.held.is_null() {
             // SAFETY: `held` is the one reference this session took in `next_gpu`.
             unsafe {
@@ -384,7 +437,17 @@ impl Session {
                     desc.ArraySize
                 );
             }
+            if should_refresh_color(desc.Format, self.last_format, self.gpu.display_in_hdr()) {
+                self.gpu.refresh_color();
+            }
+            self.last_format = Some(desc.Format);
+            validate_surface_format(desc.Format, self.gpu.display_in_hdr())?;
             let image = self.owned.copy(&self.gpu, texture, None)?;
+            if self.owned.compute.is_some()
+                && let Some(ref img) = image
+            {
+                self.held_ready = img.ready.clone();
+            }
             Ok(image.map(|mut image| {
                 image.captured = Instant::now();
                 image.detected = detected;
@@ -479,6 +542,55 @@ mod tests {
         let other =
             "AMD Direct Capture needs the display on a Radeon; DELL is on another vendor's GPU";
         assert!(fallback_advice(other).contains("not on a Radeon"));
+    }
+
+    #[test]
+    fn non_hdr_10bit_surface_is_rejected_instead_of_tagged_pq() {
+        assert!(validate_surface_format(DXGI_FORMAT_R10G10B10A2_UNORM, Some(true)).is_ok());
+        for in_hdr in [Some(false), None] {
+            let err = validate_surface_format(DXGI_FORMAT_R10G10B10A2_UNORM, in_hdr)
+                .expect_err("non-HDR 10-bit surface must be rejected");
+            assert!(
+                err.downcast_ref::<UnsupportedSurfaceFormat>().is_some(),
+                "error must carry UnsupportedSurfaceFormat for WGC fallback"
+            );
+        }
+        for in_hdr in [Some(true), Some(false), None] {
+            assert!(validate_surface_format(DXGI_FORMAT_B8G8R8A8_UNORM, in_hdr).is_ok());
+            assert!(validate_surface_format(DXGI_FORMAT_R16G16B16A16_FLOAT, in_hdr).is_ok());
+        }
+    }
+
+    #[test]
+    fn color_refresh_runs_on_format_transition_not_steady_state() {
+        // First frame and format transitions refresh synchronously.
+        assert!(should_refresh_color(
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            None,
+            Some(true)
+        ));
+        assert!(should_refresh_color(
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Some(DXGI_FORMAT_B8G8R8A8_UNORM),
+            Some(false)
+        ));
+        // Steady-state FP16 / HDR R10 frames skip synchronous DXGI locking.
+        assert!(!should_refresh_color(
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            Some(DXGI_FORMAT_R16G16B16A16_FLOAT),
+            Some(false)
+        ));
+        assert!(!should_refresh_color(
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(DXGI_FORMAT_R10G10B10A2_UNORM),
+            Some(true)
+        ));
+        // Non-HDR R10 always refreshes once before rejecting.
+        assert!(should_refresh_color(
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+            Some(DXGI_FORMAT_R10G10B10A2_UNORM),
+            Some(false)
+        ));
     }
 
     #[test]

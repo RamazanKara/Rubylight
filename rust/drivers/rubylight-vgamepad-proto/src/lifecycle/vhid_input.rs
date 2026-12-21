@@ -1009,8 +1009,10 @@ impl super::DeviceState {
             hdr.state = SlotState::Active;
             true
         } else {
-            hdr.state = SlotState::Stopping;
-            hdr.vhf = None;
+            if hdr.is_owned_by(owner) && hdr.state == SlotState::Starting {
+                hdr.state = SlotState::Stopping;
+                hdr.vhf = None;
+            }
             false
         }
     }
@@ -1148,10 +1150,12 @@ impl super::DeviceState {
         req: &VhidKeyboardSubmitRequest,
     ) -> Result<Option<VhidPendingSubmit>, DriverStatus> {
         let stopping = self.stopping;
+        let powered = self.powered;
         let hdr = &self.vhid.keyboard.hdr;
         if hdr.state == SlotState::Empty
             || !hdr.is_owned_by(owner)
             || stopping
+            || !powered
             || hdr.state != SlotState::Active
             || hdr.vhf.is_none()
         {
@@ -1170,10 +1174,12 @@ impl super::DeviceState {
         req: &VhidMouseSubmitRequest,
     ) -> Result<Option<VhidPendingSubmit>, DriverStatus> {
         let stopping = self.stopping;
+        let powered = self.powered;
         let hdr = &self.vhid.mouse.hdr;
         if hdr.state == SlotState::Empty
             || !hdr.is_owned_by(owner)
             || stopping
+            || !powered
             || hdr.state != SlotState::Active
             || hdr.vhf.is_none()
         {
@@ -1189,10 +1195,12 @@ impl super::DeviceState {
         req: &VhidTouchpadSubmitRequest,
     ) -> Result<Option<VhidPendingSubmit>, DriverStatus> {
         let stopping = self.stopping;
+        let powered = self.powered;
         let hdr = &self.vhid.touchpad.hdr;
         if hdr.state == SlotState::Empty
             || !hdr.is_owned_by(owner)
             || stopping
+            || !powered
             || hdr.state != SlotState::Active
             || hdr.vhf.is_none()
         {
@@ -1251,7 +1259,7 @@ impl super::DeviceState {
         let powered = self.powered;
         {
             let hdr = self.vhid.header_mut(kind);
-            if hdr.submits_in_flight > 0 {
+            if (hdr.vhf == Some(vhf) || hdr.vhf.is_none()) && hdr.submits_in_flight > 0 {
                 hdr.submits_in_flight -= 1;
             }
         }
@@ -1269,10 +1277,6 @@ impl super::DeviceState {
             }
             token
         } else {
-            let hdr = self.vhid.header_mut(kind);
-            if hdr.state != SlotState::Stopping {
-                hdr.queue.set_ready();
-            }
             None
         }
     }

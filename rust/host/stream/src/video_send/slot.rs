@@ -180,6 +180,7 @@ pub(super) struct State {
     pub(super) next_wire_frame: u32,
     pub(super) skipped: u32,
     pub(super) dvr_discontinuity: bool,
+    pub(super) wake_idle: bool,
     pub(super) error: Option<String>,
 }
 
@@ -307,8 +308,26 @@ impl State {
     }
 }
 
+pub(super) const NO_RECOVERY_LEAD: u64 = u64::MAX;
+
+pub(super) fn encode_recovery_lead(lead: Option<Duration>) -> u64 {
+    match lead {
+        Some(duration) => duration.as_nanos().min(u128::from(u64::MAX - 1)) as u64,
+        None => NO_RECOVERY_LEAD,
+    }
+}
+
+pub(super) fn lead_open(remaining: Option<Duration>, lead_nanos: u64) -> bool {
+    lead_nanos != NO_RECOVERY_LEAD
+        && remaining.is_some_and(|remaining| remaining.as_nanos() <= u128::from(lead_nanos))
+}
+
 pub(super) struct Slot {
     pub(super) state: Mutex<State>,
+    /// Lock-free mirror of `state.recovery_lead` in nanoseconds
+    /// ([`NO_RECOVERY_LEAD`] when unset) so per-batch IDR progress checks skip
+    /// `state.lock()` unless the open/closed state actually changes.
+    pub(super) recovery_lead_nanos: AtomicU64,
     /// Contiguous slabs the packetizer fills again for conventional whole
     /// frames, early blocks and GF(2^16) frames. The pool has its own lock, so
     /// trimming and freeing slabs never runs under the sender `state` mutex.
@@ -319,6 +338,8 @@ pub(super) struct Slot {
     /// The prepared slot: the paced sender waits here for a frame, the
     /// packetizer for room.
     pub(super) ready_changed: Condvar,
+    /// Wakes a timed idle keep-awake wait the instant a new frame or toggle arrives.
+    pub(super) ready_signal: Signal,
     pub(super) stop: AtomicBool,
     /// Set with `stop`, so the paced sender's timer wait ends at once instead
     /// of sleeping out its pace after a stop (the PyroWave sender's signal).
@@ -360,6 +381,12 @@ impl Drop for FinishOnDrop<'_> {
 }
 
 impl Slot {
+    pub(super) fn set_recovery_lead(&self, state: &mut State, lead: Option<Duration>) {
+        state.recovery_lead = lead;
+        self.recovery_lead_nanos
+            .store(encode_recovery_lead(lead), Ordering::Release);
+    }
+
     /// Takes a contiguous slab from the pool, or an empty one that allocates on use.
     pub(super) fn take_slab(&self) -> PacketSlab {
         self.slabs.take()
@@ -384,6 +411,7 @@ impl Slot {
             }
             self.stop.store(true, Ordering::Release);
             let _ = self.stop_signal.set();
+            let _ = self.ready_signal.set();
             let pending = state.pending.take();
             let ready = state.ready.take();
             state.sending = false;
@@ -420,6 +448,7 @@ impl Slot {
         if !self.stop.load(Ordering::Acquire) {
             // The backlog does not shrink: the frame was counted as being sent.
             state.ready = Some(frame);
+            let _ = self.ready_signal.set();
             self.ready_changed.notify_one();
         }
         Ok(())
@@ -470,6 +499,16 @@ impl Slot {
         self.changed.notify_all();
     }
 
+    pub(super) fn wake_transport(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.wake_idle = true;
+        let _ = self.ready_signal.set();
+        self.ready_changed.notify_one();
+    }
+
     pub(super) fn stop(&self) {
         let _state = self
             .state
@@ -477,6 +516,7 @@ impl Slot {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.stop.store(true, Ordering::Release);
         let _ = self.stop_signal.set();
+        let _ = self.ready_signal.set();
         self.changed.notify_all();
         self.ready_changed.notify_all();
     }

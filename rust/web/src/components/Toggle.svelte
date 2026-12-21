@@ -38,8 +38,10 @@
     cursor: pointer;
   }
   .disabled {
-    opacity: 0.55;
     cursor: default;
+  }
+  .disabled .track {
+    opacity: 0.55;
   }
   input {
     position: absolute;

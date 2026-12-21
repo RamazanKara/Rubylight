@@ -19,7 +19,7 @@ use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod recover;
 pub use recover::{Recovered, recover, recover_before};
@@ -120,6 +120,24 @@ impl DvrStore {
         in_flight: &[StoredClip],
     ) -> Result<Vec<String>, quota::Refusal> {
         let _disk = self.disk.lock().unwrap_or_else(PoisonError::into_inner);
+        let in_flight_bytes: u64 = in_flight.iter().map(|clip| clip.bytes).sum();
+        let free_raw = free_bytes_for(dir);
+        // Fast path: `used_bytes_fast` conservatively upper-bounds `list(dir)` without opening
+        // or JSON-parsing every clip sidecar on every recording fragment. When both the quota
+        // and disk-floor checks already pass, no eviction is needed.
+        let used_fast = used_bytes_fast(dir);
+        let within_quota = used_fast
+            .checked_add(in_flight_bytes)
+            .and_then(|total| total.checked_add(incoming))
+            .is_some_and(|total| total <= limit);
+        let within_disk = free_raw.is_none_or(|free| {
+            disk_incoming
+                .checked_add(quota::DISK_FLOOR_BYTES)
+                .is_some_and(|needed| free >= needed)
+        });
+        if within_quota && within_disk {
+            return Ok(Vec::new());
+        }
         let mut stored: Vec<StoredClip> = list(dir)
             .into_iter()
             .map(|clip| StoredClip {
@@ -133,12 +151,10 @@ impl DvrStore {
                 },
             })
             .collect();
-        let in_flight_bytes: u64 = in_flight.iter().map(|clip| clip.bytes).sum();
         stored.extend(in_flight.iter().cloned());
         // `plan` checks the floor against `incoming`; shift the free space so it is checked
         // against `disk_incoming`.
-        let free = free_bytes_for(dir)
-            .map(|free| free.saturating_add(incoming.saturating_sub(disk_incoming)));
+        let free = free_raw.map(|free| free.saturating_add(incoming.saturating_sub(disk_incoming)));
         let evict = quota::plan(&stored, incoming, limit, free, quota::DISK_FLOOR_BYTES)?;
         for id in &evict {
             match delete(dir, id) {
@@ -152,15 +168,21 @@ impl DvrStore {
         }
         if !evict.is_empty() {
             // The plan assumed every evicted byte was freed. Trust only what is on disk now:
-            // a clip still listed (its delete failed or is pending) still counts against the
-            // quota, and the volume's real free space must still clear the floor after
-            // `disk_incoming` more bytes are written.
-            let used_now: u64 = list(dir)
-                .iter()
-                .map(|clip| clip.size_bytes)
-                .sum::<u64>()
-                .saturating_add(in_flight_bytes);
-            if used_now.saturating_add(incoming) > limit {
+            // check `used_bytes_fast` first to avoid re-parsing every sidecar when room is
+            // clearly sufficient, falling back to exact `list(dir)` only if an unparseable
+            // sidecar might have inflated the fast estimate.
+            let used_fast_now = used_bytes_fast(dir).saturating_add(in_flight_bytes);
+            let fits_quota = if used_fast_now.saturating_add(incoming) <= limit {
+                true
+            } else {
+                let used_now: u64 = list(dir)
+                    .iter()
+                    .map(|clip| clip.size_bytes)
+                    .sum::<u64>()
+                    .saturating_add(in_flight_bytes);
+                used_now.saturating_add(incoming) <= limit
+            };
+            if !fits_quota {
                 return Err(quota::Refusal::QuotaExceeded);
             }
             if let Some(free_now) = free_bytes_for(dir)
@@ -199,6 +221,18 @@ fn free_bytes_for(dir: &Path) -> Option<u64> {
         })
 }
 
+/// NTFS stamps file mtimes from Windows' coarse (~15.6 ms) interrupt clock while
+/// `SystemTime::now()` uses `GetSystemTimePreciseAsFileTime`, so a file created right
+/// after `now()` can observe `mtime < now()`. Step the sweep cutoff back by 50 ms so
+/// newly armed clips are never mistaken for crash leftovers from an earlier session.
+const SWEEP_CLOCK_SLACK: Duration = Duration::from_millis(50);
+
+fn sweep_cutoff() -> SystemTime {
+    SystemTime::now()
+        .checked_sub(SWEEP_CLOCK_SLACK)
+        .unwrap_or(UNIX_EPOCH)
+}
+
 /// Resolves what a crash left in the clips folder ([`recover`]) on a thread of its own, so the
 /// host starts at once. A folder that does not exist yet is left alone.
 pub fn recover_at_start(h: &crate::state::Shared) {
@@ -209,7 +243,7 @@ pub fn recover_at_start(h: &crate::state::Shared) {
     if refused(&dir) || !dir.is_dir() {
         return;
     }
-    let started = SystemTime::now();
+    let started = sweep_cutoff();
     let spawned = std::thread::Builder::new()
         .name("dvr-recover".into())
         .spawn(move || {
@@ -230,7 +264,7 @@ pub fn sweep_at_arm(dir: &Path) {
     if refused(dir) || !dir.is_dir() {
         return;
     }
-    let started = SystemTime::now();
+    let started = sweep_cutoff();
     let dir = dir.to_owned();
     let spawned = std::thread::Builder::new()
         .name("dvr-sweep".into())

@@ -295,9 +295,16 @@ impl VirtualDisplay {
         let owned = self.hotplug_monitor()?.clone();
         let routes = self.routes()?;
         // Windows can list the display under another pair after switching it
-        // off and on: its device path stays, so that finds it.
-        let monitor = wait_for_monitor(
-            || Ok(listed_by_path(monitors()?, &owned.monitor_device_path)),
+        // off and on: its device path stays, so that finds it. Poll with
+        // `basic_monitors` (avoiding per-monitor HDR CCD queries every 10 ms)
+        // and query colour state once on the matched monitor.
+        let mut monitor = wait_for_monitor(
+            || {
+                Ok(listed_by_path(
+                    basic_monitors()?,
+                    &owned.monitor_device_path,
+                ))
+            },
             || {
                 // Windows can switch the owned target off during startup,
                 // before the stream starts feeding its lease.
@@ -319,6 +326,10 @@ impl VirtualDisplay {
             },
             Duration::from_secs(10),
         )?;
+        let color = color_state::query(monitor.adapter, monitor.target).unwrap_or_default();
+        monitor.hdr_supported = color.supported;
+        monitor.hdr_enabled = color.enabled;
+        monitor.hdr_requested = color.requested;
         if (monitor.adapter, monitor.target) != (owned.adapter, owned.target) {
             tracing::info!(
                 from_adapter = owned.adapter.LowPart,

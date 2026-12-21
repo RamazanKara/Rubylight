@@ -20,7 +20,7 @@ use sha2::Digest;
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{
-        LazyLock, Mutex,
+        LazyLock, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -82,7 +82,7 @@ pub struct MappingStatus {
 
 static MAPPING: LazyLock<Mutex<MappingStatus>> =
     LazyLock::new(|| Mutex::new(MappingStatus::default()));
-static SERVICE: Mutex<Option<HostService>> = Mutex::new(None);
+static SERVICE: RwLock<Option<HostService>> = RwLock::new(None);
 /// The address the host listens on, kept from [`start`] so invites can start the rendezvous later.
 static BIND: Mutex<Option<IpAddr>> = Mutex::new(None);
 /// The task that keeps the rendezvous's devices current while it runs.
@@ -212,7 +212,11 @@ fn mapping() -> MappingStatus {
 }
 
 fn service() -> Option<HostService> {
-    SERVICE.lock().unwrap().clone()
+    SERVICE.read().unwrap().clone()
+}
+
+pub(super) fn bound_address() -> Option<IpAddr> {
+    *BIND.lock().unwrap()
 }
 
 /// The public IPv4 address Moonlight stores as the PC's remote address (`ExternalIP`): the
@@ -674,7 +678,7 @@ impl InternetPlay {
 /// invite made meanwhile, which starts it through [`ensure`], is never left without one. A call
 /// from the refresh task itself leaves its own handle to end with it (`from_refresh`).
 fn stop_unless_needed(h: &Shared, from_refresh: bool) -> bool {
-    let mut running = SERVICE.lock().unwrap();
+    let mut running = SERVICE.write().unwrap();
     if needed(h) {
         return false;
     }
@@ -684,8 +688,12 @@ fn stop_unless_needed(h: &Shared, from_refresh: bool) -> bool {
     {
         refresh.abort();
     }
-    if let Some(service) = running.take() {
+    let stopped = running.take();
+    if stopped.is_some() {
         HAS_IPV6_SOCKET.store(false, Ordering::Release);
+    }
+    drop(running);
+    if let Some(service) = stopped {
         service.stop();
     }
     true
@@ -702,11 +710,13 @@ pub(crate) fn bound() -> bool {
 }
 
 fn stop_service() {
+    *BIND.lock().unwrap() = None;
     if let Some(refresh) = REFRESH.lock().unwrap().take() {
         refresh.abort();
     }
     HAS_IPV6_SOCKET.store(false, Ordering::Release);
-    if let Some(service) = SERVICE.lock().unwrap().take() {
+    let stopped = SERVICE.write().unwrap().take();
+    if let Some(service) = stopped {
         service.stop();
     }
 }
@@ -724,6 +734,9 @@ pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
 
 /// Starts the rendezvous when it is needed and not running.
 pub(crate) fn ensure(h: &Shared) {
+    if h.stop.load(Ordering::Acquire) {
+        return;
+    }
     let Some(bind) = *BIND.lock().unwrap() else {
         return;
     };
@@ -756,8 +769,12 @@ pub(crate) fn ensure(h: &Shared) {
         _ => traverse::node::any_ipv4(),
     };
     let has_ipv6_socket = node_bind.is_ipv6();
-    let mut running = SERVICE.lock().unwrap();
-    if running.is_some() {
+    let local_ipv6 = ipv6_addresses(&config)
+        .iter()
+        .filter_map(|address| address.parse().ok())
+        .collect();
+    let mut running = SERVICE.write().unwrap();
+    if running.is_some() || h.stop.load(Ordering::Acquire) || BIND.lock().unwrap().is_none() {
         return;
     }
     let host = match HostService::start(HostConfig {
@@ -765,10 +782,7 @@ pub(crate) fn ensure(h: &Shared) {
         service: service_address,
         per_device_source,
         bind: node_bind,
-        local_ipv6: ipv6_addresses(&config)
-            .iter()
-            .filter_map(|address| address.parse().ok())
-            .collect(),
+        local_ipv6,
         stun_servers: traverse::server_list(
             config.get("internet_play_stun_servers", ""),
             traverse::STUN_SERVERS,
@@ -837,7 +851,7 @@ pub(crate) fn ensure(h: &Shared) {
         }
     });
     {
-        let running = SERVICE.lock().unwrap();
+        let running = SERVICE.read().unwrap();
         let mut slot = REFRESH.lock().unwrap();
         if running.is_some() {
             if let Some(previous) = slot.replace(refresh) {

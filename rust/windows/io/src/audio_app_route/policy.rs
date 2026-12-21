@@ -189,6 +189,19 @@ pub(super) struct App {
     /// Its own device for each of [`super::ROLES`] before the stream: "" for none.
     pub(super) before: [String; 2],
     pub(super) applied: String,
+    /// Previous virtual sink applied by this host while switching `applied` to a
+    /// new sink, so rollback or crash recovery still restores roles on the old sink.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) previous_applied: Option<String>,
+}
+impl App {
+    pub(super) fn matches_applied(&self, device: &str) -> bool {
+        device.eq_ignore_ascii_case(&self.applied)
+            || self
+                .previous_applied
+                .as_deref()
+                .is_some_and(|prev| device.eq_ignore_ascii_case(prev))
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Journal {

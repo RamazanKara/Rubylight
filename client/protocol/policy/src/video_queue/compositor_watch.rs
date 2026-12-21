@@ -45,6 +45,7 @@ const STAGE2_PROBE_NS: u64 = 8_000_000_000;
 const STAGE2_GOOD_STREAK_SECS: u8 = 3;
 const STAGE2_COOLDOWN_NS: u64 = 300_000_000_000; // 5 min
 const STAGE2_MAX_FAILURES: u8 = 2;
+const POST_LOCK_LOG_COOLDOWN_NS: u64 = 60_000_000_000; // 60 s
 
 const MIN_CADENCE_NS: u64 = 1_000_000; // 1000 Hz upper bound
 const MAX_CADENCE_NS: u64 = 100_000_000; // 10 Hz lower bound
@@ -132,6 +133,9 @@ pub struct CompositorWatch {
     keep_on_active: bool,
     recent_pulses_ns: VecDeque<u64>,
     stage2_failures: u8,
+    post_lock_judder_streak: u8,
+    post_lock_judder_last_log_ns: u64,
+    post_lock_dead_cb_last_log_ns: u64,
     events: VecDeque<String>,
 }
 
@@ -160,6 +164,9 @@ impl CompositorWatch {
             keep_on_active: false,
             recent_pulses_ns: VecDeque::new(),
             stage2_failures: 0,
+            post_lock_judder_streak: 0,
+            post_lock_judder_last_log_ns: 0,
+            post_lock_dead_cb_last_log_ns: 0,
             events: VecDeque::new(),
         }
     }
@@ -202,6 +209,7 @@ impl CompositorWatch {
         self.bucket_start_ns = None;
         self.prev_release_ns = None;
         self.prev_render_ns = None;
+        self.post_lock_judder_streak = 0;
         self.bucket.clear();
         if !self.is_locked_on() {
             let cooldown = match self.state {
@@ -240,6 +248,20 @@ impl CompositorWatch {
         if self.prev_release_ns.is_none_or(|prev| release_ns >= prev) {
             self.prev_release_ns = Some(release_ns);
         }
+    }
+
+    /// A codec echoed the requested timestamp. The callback proves liveness only.
+    pub fn on_untimed_callback(&mut self, release_ns: u64) {
+        if release_ns == 0
+            || self
+                .remembered_probe_start()
+                .is_some_and(|start| release_ns < start)
+        {
+            return;
+        }
+        self.bucket.rendered = self.bucket.rendered.saturating_add(1);
+        self.prev_render_ns = None;
+        self.bucket.render_gaps_ns.clear();
     }
 
     /// Records a delivered `OnFrameRendered` callback (`render_ns` presentation timestamp).
@@ -315,17 +337,12 @@ impl CompositorWatch {
         if overlay_visible || manual_keepalive_on || expired {
             self.bucket.clear();
             self.bucket_start_ns = Some(now_ns);
+            self.post_lock_judder_streak = 0;
             let act = self.suppress_transient_state();
             return self.finish_action(act);
         }
 
         if !remembered && elapsed < WARMUP_NS {
-            self.bucket.clear();
-            self.bucket_start_ns = Some(now_ns);
-            return CompositorAction::None;
-        }
-
-        if matches!(self.state, State::LockedOn { .. }) {
             self.bucket.clear();
             self.bucket_start_ns = Some(now_ns);
             return CompositorAction::None;
@@ -393,7 +410,43 @@ impl CompositorWatch {
         self.bucket.clear();
 
         match self.state {
-            State::LockedOn { .. } => CompositorAction::None,
+            State::LockedOn { trigger } => {
+                // Keep sampling after lock-on so recovered callbacks do not hide persistent
+                // post-handoff judder (or a later callback dropout) in stream diagnostics.
+                if callbacks_dead {
+                    self.post_lock_judder_streak = 0;
+                    if self.post_lock_dead_cb_last_log_ns == 0
+                        || now_ns.saturating_sub(self.post_lock_dead_cb_last_log_ns)
+                            >= POST_LOCK_LOG_COOLDOWN_NS
+                    {
+                        self.post_lock_dead_cb_last_log_ns = now_ns;
+                        self.push_event(format!(
+                            "CompositorWatch: render callbacks dropped again while locked ON (trigger={trigger}, rendered={rendered}/{expected_cb}, released={released})"
+                        ));
+                    }
+                } else if let Some(s) = stats {
+                    if s.upstream_steady && s.ren_bad_pct >= 20 {
+                        self.post_lock_judder_streak =
+                            self.post_lock_judder_streak.saturating_add(1);
+                        if self.post_lock_judder_streak >= TRIGGER2_JUDDER_STREAK_SECS
+                            && (self.post_lock_judder_last_log_ns == 0
+                                || now_ns.saturating_sub(self.post_lock_judder_last_log_ns)
+                                    >= POST_LOCK_LOG_COOLDOWN_NS)
+                        {
+                            self.post_lock_judder_last_log_ns = now_ns;
+                            self.push_event(format!(
+                                "CompositorWatch: post-lock judder persists with keepalive active (trigger={trigger}, bad={}%, rendered={rendered}/{expected_cb})",
+                                s.ren_bad_pct
+                            ));
+                        }
+                    } else if !s.upstream_steady || s.ren_bad_pct < 10 {
+                        self.post_lock_judder_streak = 0;
+                    }
+                } else {
+                    self.post_lock_judder_streak = 0;
+                }
+                CompositorAction::None
+            }
             State::Watching {
                 mut dead_cb_streak,
                 mut judder_streak,

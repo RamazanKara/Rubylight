@@ -9,7 +9,7 @@ use rubylight_protocol::{
 };
 use std::{
     net::{Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -82,7 +82,9 @@ impl UsbForwarding {
                 port,
             }) => (driver, tcp_port, port),
             Ok(OpenOutcome::Stopped { tcp_port, port }) => {
-                if let Err(error) = unplug_blocking(vhci, port, tcp_port, busid).await {
+                if let Some(tcp_port) = tcp_port
+                    && let Err(error) = unplug_blocking(vhci, port, tcp_port, busid).await
+                {
                     guard.settled = true;
                     return self.stuck(&opened, port, tcp_port, error, Vec::new());
                 }
@@ -191,7 +193,8 @@ enum OpenOutcome {
         port: u32,
     },
     Stopped {
-        tcp_port: u16,
+        /// `None` when stop arrived before the loopback listener / `vhci.attach` started.
+        tcp_port: Option<u16>,
         port: Option<u32>,
     },
 }
@@ -204,6 +207,12 @@ async fn open<T>(
 where
     T: AsyncRead + AsyncWrite + Unpin + Send,
 {
+    if opened.stopped.load(Ordering::Acquire) {
+        return Ok(OpenOutcome::Stopped {
+            tcp_port: None,
+            port: None,
+        });
+    }
     let unbound = |error: anyhow::Error| OpenFailed {
         reason: UsbReason::Driver,
         error,
@@ -221,11 +230,8 @@ where
     let tcp_port = relay.port();
     let busid = opened.device.busid.clone();
     let attaching = vhci.clone();
-    let mut attach = std::pin::pin!(async move {
-        tokio::task::spawn_blocking(move || attaching.attach(tcp_port, &busid))
-            .await
-            .context("the driver's attach stopped")?
-    });
+    // Spawn eagerly so `attach` is never lazily started after `listener` has already dropped.
+    let mut attach = tokio::task::spawn_blocking(move || attaching.attach(tcp_port, &busid));
     let mut stopped = false;
     let (imported, mut attached) = {
         let mut import = std::pin::pin!(tokio::time::timeout(
@@ -234,15 +240,31 @@ where
         ));
         let (mut imported, mut attached) = (None, None);
         while imported.is_none() || attached.is_none() {
+            if opened.stopped.load(Ordering::Acquire) {
+                stopped = true;
+                break;
+            }
             tokio::select! {
                 () = opened.stop.notified() => {
                     stopped = true;
                     break;
                 }
-                result = &mut import, if imported.is_none() => imported = Some(result.unwrap_or_else(|_| {
-                    Err((UsbReason::Driver, anyhow!("the driver did not import the device within {OPEN_TIMEOUT:?}")))
-                })),
+                result = &mut import, if imported.is_none() => {
+                    let outcome = result.unwrap_or_else(|_| {
+                        Err((UsbReason::Driver, anyhow!("the driver did not import the device within {OPEN_TIMEOUT:?}")))
+                    });
+                    let failed = outcome.is_err();
+                    imported = Some(outcome);
+                    if failed {
+                        // Drop `import` (and its loopback listener / accepted driver socket)
+                        // immediately so an in-flight `vhci.attach()` sees EOF and unblocks.
+                        break;
+                    }
+                }
                 result = &mut attach, if attached.is_none() => {
+                    let result = result
+                        .context("the driver's attach stopped")
+                        .and_then(|inner| inner);
                     // A failed attach never imports: stop waiting for it.
                     if result.is_err() && imported.is_none() {
                         imported = Some(Err((UsbReason::Driver, anyhow!("the driver did not import the device"))));
@@ -260,10 +282,30 @@ where
         if attached.is_none() {
             attached = tokio::time::timeout(STOP_ATTACH_WAIT, &mut attach)
                 .await
-                .ok();
+                .ok()
+                .map(|r| {
+                    r.context("the driver's attach stopped")
+                        .and_then(|inner| inner)
+                });
         }
         let port = attached.and_then(Result::ok);
-        return Ok(OpenOutcome::Stopped { tcp_port, port });
+        return Ok(OpenOutcome::Stopped {
+            tcp_port: Some(tcp_port),
+            port,
+        });
+    }
+    if attached.is_none() {
+        // `import` failed or timed out and broke out early; `listener` and any accepted socket
+        // are already dropped. Give `attach` a bounded window to report its allocated hub port
+        // before handing off to `unplug_blocking`.
+        attached = tokio::time::timeout(STOP_ATTACH_WAIT, &mut attach)
+            .await
+            .ok()
+            .map(|r| {
+                r.context("the driver's attach stopped")
+                    .and_then(|inner| inner)
+            })
+            .or_else(|| Some(Err(anyhow!("the driver's attach did not finish in time"))));
     }
     let (imported, attached) = (imported.unwrap(), attached.unwrap());
     // The caller unplugs whatever the driver may hold once the attach started.
@@ -547,7 +589,13 @@ where
                 }
             }
             Header::Unlink { base, unlink } => {
-                flight.lock().unwrap().unlinks.insert(base.seqnum, unlink);
+                let mut flight = flight.lock().unwrap();
+                if flight.unlinks.len() >= MAX_IN_FLIGHT {
+                    bail!("the driver has more than {MAX_IN_FLIGHT} unlinks in flight");
+                }
+                if flight.unlinks.insert(base.seqnum, unlink).is_some() {
+                    bail!("the driver reused unlink seqnum {}", base.seqnum);
+                }
             }
             _ => {}
         }

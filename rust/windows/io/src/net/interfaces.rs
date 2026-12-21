@@ -78,7 +78,7 @@ pub fn advertise_addresses() -> Result<Vec<IpAddr>> {
 
 fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
     use windows::Win32::{
-        Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS},
+        Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, ERROR_SUCCESS},
         NetworkManagement::IpHelper::*,
     };
     let mut size = 15000u32;
@@ -101,6 +101,9 @@ fn collect_unicast_addresses(physical_only: bool) -> Result<Vec<IpAddr>> {
         };
         if status == ERROR_BUFFER_OVERFLOW.0 {
             continue;
+        }
+        if status == ERROR_NO_DATA.0 {
+            return Ok(Vec::new());
         }
         if status != ERROR_SUCCESS.0 {
             return Err(std::io::Error::from_raw_os_error(status as i32).into());
@@ -232,14 +235,28 @@ pub fn tcp_owner(
         if status != NO_ERROR.0 {
             return Err(std::io::Error::from_raw_os_error(status as i32).into());
         }
-        if storage.is_empty() {
+        let capacity = storage.len() * size_of::<u64>();
+        if capacity < size_of::<u32>() {
             return Ok(None);
         }
-        // SAFETY: The call filled `storage` with a MIB_TCPTABLE_OWNER_PID whose `dwNumEntries`
-        // rows follow its count inside the `size` bytes it reported.
+        // SAFETY: `storage` is 8-byte aligned and holds at least the 4-byte `dwNumEntries`
+        // header; we read `count` without forming an oversized `&MIB_TCPTABLE_OWNER_PID`
+        // reference and verify all `count` rows fit inside `capacity` before creating a slice.
         let rows = unsafe {
-            let table = &*storage.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
-            std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize)
+            let base = storage.as_ptr().cast::<u8>();
+            let count = base.cast::<u32>().read() as usize;
+            if count == 0 {
+                return Ok(None);
+            }
+            let table_offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
+            let total_bytes = count
+                .checked_mul(size_of::<MIB_TCPROW_OWNER_PID>())
+                .and_then(|bytes| table_offset.checked_add(bytes));
+            anyhow::ensure!(
+                total_bytes.is_some_and(|total| total <= capacity),
+                "TCP table reported {count} rows exceeding {capacity}-byte buffer"
+            );
+            std::slice::from_raw_parts(base.add(table_offset).cast::<MIB_TCPROW_OWNER_PID>(), count)
         };
         return Ok(rows
             .iter()
@@ -300,7 +317,7 @@ pub fn hyper_v_adapter(description: &str) -> bool {
 /// stays false for it, so any Ethernet/Wi-Fi uplink still wins.
 pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
     use windows::Win32::{
-        Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS},
+        Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, ERROR_SUCCESS},
         NetworkManagement::IpHelper::*,
     };
     let mut size = 15000u32;
@@ -327,13 +344,16 @@ pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
         if status == ERROR_BUFFER_OVERFLOW.0 {
             continue;
         }
+        if status == ERROR_NO_DATA.0 {
+            return Ok(Vec::new());
+        }
         if status != ERROR_SUCCESS.0 {
             return Err(std::io::Error::from_raw_os_error(status as i32).into());
         }
         let mut addresses: Vec<LanInterface> = Vec::new();
-        // SAFETY: As in wake::adapters, the linked records live in `storage`, and each sockaddr is read
-        // as SOCKADDR_IN only when non-null and long enough; the gateway list is read the same way,
-        // the description is a NUL-terminated string in the same buffer, and `interface` is a local.
+        // SAFETY: As in wake::adapters, the linked records live in `storage`, and each sockaddr is
+        // converted only within its reported positive length via `unicast_socket_address`; the
+        // description is a NUL-terminated string in the same buffer, and `interface` is a local.
         unsafe {
             let mut adapter = first;
             while let Some(row) = adapter.as_ref() {
@@ -353,13 +373,12 @@ pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
                     let mut gateways = Vec::new();
                     let mut gateway = row.FirstGatewayAddress;
                     while let Some(hop) = gateway.as_ref() {
-                        if !hop.Address.lpSockaddr.is_null()
-                            && hop.Address.iSockaddrLength as usize >= size_of::<SOCKADDR_IN>()
-                        {
-                            let socket = &*hop.Address.lpSockaddr.cast::<SOCKADDR_IN>();
-                            let address =
-                                std::net::Ipv4Addr::from(socket.sin_addr.S_un.S_addr.to_ne_bytes());
-                            if socket.sin_family == AF_INET && !address.is_unspecified() {
+                        if let Some(SocketAddr::V4(v4)) = unicast_socket_address(
+                            hop.Address.lpSockaddr.cast(),
+                            hop.Address.iSockaddrLength,
+                        ) {
+                            let address = *v4.ip();
+                            if !address.is_unspecified() {
                                 gateways.push(address);
                             }
                         }
@@ -367,26 +386,22 @@ pub fn lan_interfaces() -> Result<Vec<LanInterface>> {
                     }
                     let mut unicast = row.FirstUnicastAddress;
                     while let Some(ip) = unicast.as_ref() {
-                        if !ip.Address.lpSockaddr.is_null()
-                            && ip.Address.iSockaddrLength as usize >= size_of::<SOCKADDR_IN>()
-                        {
-                            let socket = &*ip.Address.lpSockaddr.cast::<SOCKADDR_IN>();
-                            if socket.sin_family == AF_INET {
-                                let address = std::net::Ipv4Addr::from(
-                                    socket.sin_addr.S_un.S_addr.to_ne_bytes(),
-                                );
-                                if !address.is_loopback()
-                                    && !address.is_link_local()
-                                    && !address.is_unspecified()
-                                {
-                                    addresses.push(LanInterface {
-                                        address,
-                                        hardware,
-                                        hyper_v,
-                                        metric: row.Ipv4Metric,
-                                        gateways: gateways.clone(),
-                                    });
-                                }
+                        if let Some(SocketAddr::V4(v4)) = unicast_socket_address(
+                            ip.Address.lpSockaddr.cast(),
+                            ip.Address.iSockaddrLength,
+                        ) {
+                            let address = *v4.ip();
+                            if !address.is_loopback()
+                                && !address.is_link_local()
+                                && !address.is_unspecified()
+                            {
+                                addresses.push(LanInterface {
+                                    address,
+                                    hardware,
+                                    hyper_v,
+                                    metric: row.Ipv4Metric,
+                                    gateways: gateways.clone(),
+                                });
                             }
                         }
                         unicast = ip.Next;
@@ -723,14 +738,26 @@ unsafe fn unicast_socket_address(
     sockaddr: *const u8,
     sockaddr_len: i32,
 ) -> Option<std::net::SocketAddr> {
-    if sockaddr.is_null() || sockaddr_len <= 0 {
+    if sockaddr.is_null() || sockaddr_len < size_of::<ADDRESS_FAMILY>() as i32 {
         return None;
     }
-    // SAFETY: caller guarantees `sockaddr` is readable for at least `size` bytes when non-null.
+    let requested = sockaddr_len as usize;
+    // SAFETY: caller guarantees `sockaddr` is readable for `sockaddr_len` bytes
+    // (`>= size_of::<ADDRESS_FAMILY>()`), and `SOCKADDR` begins with `sa_family`.
+    let family = unsafe { sockaddr.cast::<ADDRESS_FAMILY>().read_unaligned() };
+    let required = match family {
+        AF_INET => size_of::<SOCKADDR_IN>(),
+        AF_INET6 => size_of::<SOCKADDR_IN6>(),
+        _ => return None,
+    };
+    if requested < required {
+        return None;
+    }
+    // SAFETY: `sockaddr` is readable for `requested >= required` bytes for `family`, satisfying
+    // `socket2::SockAddr::try_init`'s length/family safety contract.
     unsafe {
         socket2::SockAddr::try_init(|storage, length| {
             let max_len = (*length).max(0) as usize;
-            let requested = sockaddr_len as usize;
             if requested > max_len {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -758,20 +785,30 @@ mod tests {
             assert_eq!(unicast_socket_address(std::ptr::null(), 16), None);
         }
         let dummy = [0u8; 16];
-        // SAFETY: `dummy` is valid for 16 bytes; negative/zero lengths are rejected before copying.
+        // SAFETY: `dummy` is valid for 16 bytes; negative/zero lengths are rejected before reading.
         unsafe {
             assert_eq!(unicast_socket_address(dummy.as_ptr(), 0), None);
             assert_eq!(unicast_socket_address(dummy.as_ptr(), -1), None);
-            assert_eq!(unicast_socket_address(dummy.as_ptr(), i32::MAX), None);
+            assert_eq!(unicast_socket_address(dummy.as_ptr(), 1), None);
         }
         let valid: socket2::SockAddr =
             std::net::SocketAddr::from(([192, 168, 1, 50], 47989)).into();
-        // SAFETY: `valid.as_ptr()` is initialized for `valid.len()` bytes.
-        let parsed = unsafe { unicast_socket_address(valid.as_ptr().cast(), valid.len()) };
-        assert_eq!(
-            parsed,
-            Some(std::net::SocketAddr::from(([192, 168, 1, 50], 47989)))
-        );
+        // SAFETY: `valid.as_ptr()` is initialized for `valid.len()` bytes; a truncated AF_INET
+        // length must be rejected instead of reading zero-padded trailing bytes.
+        unsafe {
+            assert_eq!(
+                unicast_socket_address(
+                    valid.as_ptr().cast(),
+                    (size_of::<SOCKADDR_IN>() - 1) as i32
+                ),
+                None
+            );
+            let parsed = unicast_socket_address(valid.as_ptr().cast(), valid.len());
+            assert_eq!(
+                parsed,
+                Some(std::net::SocketAddr::from(([192, 168, 1, 50], 47989)))
+            );
+        }
     }
 
     #[test]

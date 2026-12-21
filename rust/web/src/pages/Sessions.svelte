@@ -11,7 +11,7 @@
   import { errorMessage as reason } from '../lib/errors';
   import Panel from '../components/Panel.svelte';
   import Table from '../components/Table.svelte';
-  import { api, CODEC_NAMES, type App, type QuickSuspendStatus, type SessionHistoryEntry, type SessionStatus, type StreamSession } from '../lib/api';
+  import { api, CODEC_NAMES, type App, type PrivacyCurtainStatus, type QuickSuspendStatus, type SessionHistoryEntry, type SessionStatus, type StreamSession } from '../lib/api';
   import { confirm, failed } from '../lib/feedback.svelte';
   import { ago, duration, marked, poll, when } from '../lib/format';
   import { isSuspended } from '../lib/quick-suspend';
@@ -34,6 +34,7 @@
   let streamsError = $state('');
   let status = $state<SessionStatus | null>(null);
   let quick = $state<QuickSuspendStatus | null>(null);
+  let curtain = $state<PrivacyCurtainStatus | null>(null);
   let apps = $state<App[] | null>(null);
   let history = $state<SessionHistoryEntry[] | null>(null);
   let historyError = $state('');
@@ -72,24 +73,35 @@
   }
 
 
+  let alive = true;
+  let latestHistory = 0;
+
   async function loadHistory() {
+    const id = ++latestHistory;
     try {
       const reply = await api.sessions.history();
+      if (!alive || id !== latestHistory) return;
       history = reply.sessions;
       caps = { limit: reply.limit, days: reply.days };
       historyError = '';
     } catch (failure) {
+      if (!alive || id !== latestHistory) return;
       historyError = reason(failure);
     }
   }
 
   /** Why the games list could not be read; without it the live game's name silently went missing. */
   let gamesError = $state('');
+  let latestGames = 0;
   async function loadGames() {
+    const id = ++latestGames;
     try {
-      apps = (await api.apps.list()).apps;
+      const next = (await api.apps.list()).apps;
+      if (!alive || id !== latestGames) return;
+      apps = next;
       gamesError = '';
     } catch (failure) {
+      if (!alive || id !== latestGames) return;
       apps = null;
       gamesError = reason(failure);
     }
@@ -99,14 +111,16 @@
   let latest = 0;
   async function refreshStreams() {
     const id = ++latest;
-    const [reply, current, paused] = await Promise.allSettled([
+    const [reply, current, paused, curtainReply] = await Promise.allSettled([
       api.sessions.streams(),
       fetchSessionStatus(),
       api.sessions.suspendStatus(),
+      api.privacyCurtain.status(),
     ]);
     if (id !== latest) return;
     if (current.status === 'fulfilled') status = current.value;
     quick = paused.status === 'fulfilled' ? paused.value : null;
+    curtain = curtainReply.status === 'fulfilled' ? curtainReply.value : null;
     if (reply.status === 'fulfilled') {
       const next = reply.value.sessions ?? [];
       const ended = aStreamEnded(streams, next);
@@ -127,6 +141,7 @@
     const stopHistory = poll(loadHistory, 15_000);
     const stopStreams = poll(refreshStreams, 2000);
     return () => {
+      alive = false;
       stopHistory();
       stopStreams();
     };
@@ -148,6 +163,7 @@
       {game}
       {status}
       {quick}
+      {curtain}
       stale={Boolean(streamsError)}
       {disconnecting}
       ondisconnect={disconnect}

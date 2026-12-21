@@ -30,7 +30,7 @@ use butterpollo_input_policy::input::{Input, required_permission};
 use butterpollo_session::{
     session::EVENT_PERIOD,
     webrtc::{
-        gamepad::{Action, Control, Gamepads},
+        gamepad::{self, Action, Control, GamepadMessage, Gamepads},
         input::InputChannel,
     },
 };
@@ -324,14 +324,38 @@ impl Core {
             self.summary.dropped += 1;
             return;
         }
-        self.last_owner_gamepad = Some(now);
         self.received = Some(now);
-        match self.pads.handle_message(text, now) {
-            Ok(outcome) => {
+        match gamepad::parse(text) {
+            Ok(message) => {
+                let state_controller = match &message {
+                    GamepadMessage::State(state) => Some(state.controller_id),
+                    _ => None,
+                };
+                let record_activity = state_controller.is_some();
+                let outcome = match message {
+                    GamepadMessage::Connected(connected) => self.pads.connect(&connected),
+                    GamepadMessage::Disconnected { controller_id } => {
+                        self.pads.disconnect(controller_id)
+                    }
+                    GamepadMessage::State(state) => self.pads.state(&state, now),
+                };
+                self.last_owner_gamepad = Some(now);
                 if !outcome.accepted && outcome.actions.is_empty() {
                     self.summary.gamepad_ignored += 1;
                 }
-                self.actions(outcome.actions, now);
+                self.actions(outcome.actions, now, record_activity);
+                if outcome.accepted
+                    && let Some(cid) = state_controller
+                    && self.pads.mouse_moving(cid)
+                    && self
+                        .session
+                        .launch
+                        .client
+                        .allows(required_permission(&Input::Relative { x: 0, y: 0 }))
+                {
+                    self.session
+                        .note_input(&Input::Relative { x: 0, y: 0 }, now);
+                }
             }
             Err(error) => self.invalid("gamepad", &error),
         }
@@ -341,12 +365,12 @@ impl Core {
     /// One `input` channel message received at `now`.
     fn input(&mut self, text: &str, now: Instant) {
         self.summary.input_messages += 1;
-        self.last_owner_input = Some(now);
         self.received = Some(now);
         match butterpollo_session::webrtc::input::parse(text) {
             Ok(message) => {
+                self.last_owner_input = Some(now);
                 let events = self.channel.translate(message);
-                self.dispatch(events, now);
+                self.dispatch(events, now, true);
             }
             Err(error) => self.invalid("input", &error),
         }
@@ -380,7 +404,7 @@ impl Core {
     }
 
     /// What the gamepad state machine decided: events for the injector and messages for the client.
-    fn actions(&mut self, actions: Vec<Action>, now: Instant) {
+    fn actions(&mut self, actions: Vec<Action>, now: Instant, record_activity: bool) {
         let mut events = Vec::new();
         for action in actions {
             match action {
@@ -388,7 +412,7 @@ impl Core {
                 Action::Control(control) => self.send(&control),
             }
         }
-        self.dispatch(events, now);
+        self.dispatch(events, now, record_activity);
     }
 
     fn send(&mut self, control: &Control) {
@@ -427,12 +451,20 @@ impl Core {
 
     /// Check each event against the device's permissions, as the GameStream control loop does,
     /// remember what it holds, and hand the rest to the injector.
-    fn dispatch(&mut self, events: Vec<Input>, now: Instant) {
+    fn dispatch(&mut self, events: Vec<Input>, now: Instant, record_activity: bool) {
         let mut allowed = Vec::with_capacity(events.len());
         for event in events {
             if !self.allowed(&event) {
                 self.summary.dropped += 1;
                 continue;
+            }
+            if record_activity {
+                self.session.note_input(&event, now);
+            } else if let Input::Controller { id, .. } = &event {
+                // Host-synthesized disconnect/release/watchdog neutralizes the slot without
+                // advancing `last_input_ms_ago`, so a newly connected idle pad reusing this slot
+                // will not falsely report controller activity.
+                self.session.clear_controller_active(*id);
             }
             self.channel.observe(&event);
             allowed.push(event);
@@ -499,8 +531,10 @@ impl Core {
         if self.session.stopping() {
             return false;
         }
+        // Synthetic 50 ms mouse-mode ticks replay cached stick state without new client messages,
+        // so they must not refresh `last_input_ms_ago`.
         let actions = self.pads.tick(now);
-        self.actions(actions, now);
+        self.actions(actions, now, false);
         self.stale_watchdog(now);
         if let Some(sink) = &mut self.sink {
             for error in sink.follow_controllers(&self.session, now) {
@@ -511,7 +545,7 @@ impl Core {
         let suspended = self.sink.as_ref().is_some_and(|sink| sink.game_suspended());
         if suspended && !self.was_suspended {
             let pad_actions = self.pads.release_all();
-            self.actions(pad_actions, now);
+            self.actions(pad_actions, now, false);
             self.release_held(now);
             let guests: Vec<u64> = self.guests.keys().copied().collect();
             for id in guests {
@@ -907,7 +941,7 @@ impl Core {
         }
         if neutralize_pads {
             let actions = self.pads.release_all();
-            self.actions(actions, now);
+            self.actions(actions, now, false);
         }
     }
 
@@ -929,7 +963,7 @@ impl Core {
         let ids = self.pads.controller_ids();
         if !ids.iter().any(|&id| guest_of(id).is_some()) {
             let actions = self.pads.close();
-            self.actions(actions, now);
+            self.actions(actions, now, false);
             return;
         }
         self.disconnect(ids.into_iter().filter(|&id| guest_of(id).is_none()), now);
@@ -940,7 +974,7 @@ impl Core {
         for id in ids {
             actions.extend(self.pads.disconnect(id).actions);
         }
-        self.actions(actions, now);
+        self.actions(actions, now, false);
     }
 
     /// Release everything and report. Safe to call twice.
@@ -949,7 +983,7 @@ impl Core {
             self.session.wake_recovery();
         }
         let actions = self.pads.close();
-        self.actions(actions, now);
+        self.actions(actions, now, false);
         let guests: Vec<u64> = self.guests.keys().copied().collect();
         for id in guests {
             self.guest_release(id, now);
@@ -994,7 +1028,7 @@ pub fn spawn(h: Shared) -> Result<InputHandle> {
             return CoopSink::create(&h, session);
         }
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(fixture) = &h.reconnect_fixture {
+        if let Some(fixture) = h.reconnect_fixture() {
             let recorder = Recorder::for_fixture(fixture);
             return recorder.make();
         }

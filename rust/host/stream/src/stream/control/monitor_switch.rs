@@ -100,8 +100,7 @@ fn switch_monitor(h: &Shared, control_wake: &Arc<UdpSocket>, s: &Arc<Session>, i
 
     #[cfg(any(test, feature = "test-support"))]
     let fixture_displays = h
-        .reconnect_fixture
-        .as_ref()
+        .reconnect_fixture()
         .map(|f| f.monitor_displays.lock().unwrap().clone());
     #[cfg(not(any(test, feature = "test-support")))]
     let fixture_displays: Option<Vec<String>> = None;
@@ -137,27 +136,13 @@ fn switch_monitor(h: &Shared, control_wake: &Arc<UdpSocket>, s: &Arc<Session>, i
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(fixture) = &h.reconnect_fixture {
+    if let Some(fixture) = h.reconnect_fixture() {
         fixture
             .monitor_switches
             .lock()
             .unwrap()
             .push(selected.clone());
         apply_selection(h, control_wake, s, None, &selected);
-    }
-}
-
-fn owns_guest_game(h: &Shared, s: &Session) -> bool {
-    if butterpollo_session::state::device_uuid(&s.launch.client.uuid) != s.launch.client.uuid {
-        return false;
-    }
-    let current = h.current_app.lock().unwrap();
-    match current.as_ref() {
-        Some(app) => {
-            !app.background
-                && butterpollo_session::state::device_uuid(&app.owner) == s.launch.client.uuid
-        }
-        None => true,
     }
 }
 
@@ -171,18 +156,8 @@ fn apply_selection(
     if s.stopping() {
         return;
     }
-    let target_output = if let Some(prepared) = prepared {
-        let expected_gen = s.monitor_switch_generation.load(Ordering::Acquire);
-        let prepared_display = prepared.prepared_display_target().0;
-        let next_override = butterpollo_media_policy::monitor_switch::override_for_selection(
-            selected,
-            &prepared_display,
-        );
-        let Some(changed) =
-            prepared.set_monitor_override_if_owned(expected_gen, next_override.clone(), || {
-                !s.stopping() && s.monitor_switch_generation.load(Ordering::Acquire) == expected_gen
-            })
-        else {
+    if let Some(prepared) = prepared {
+        let Some((output, changed)) = prepared.apply_monitor_switch(h, s, selected) else {
             tracing::debug!(
                 client = %s.launch.client.name,
                 selected = %selected,
@@ -190,58 +165,23 @@ fn apply_selection(
             );
             return;
         };
-        let output = prepared.output();
+        let prepared_display = prepared.prepared_display_target().0;
+        let overridden = butterpollo_media_policy::monitor_switch::override_for_selection(
+            selected,
+            &prepared_display,
+        )
+        .is_some();
         tracing::info!(
             client = %s.launch.client.name,
             selected = %selected,
             prepared = %prepared_display,
-            overridden = next_override.is_some(),
+            overridden,
+            output = %output,
             changed,
             "switched stream monitor"
         );
-        output
     } else {
-        selected.to_owned()
-    };
-    if s.stopping() {
-        return;
-    }
-    update_session_outputs(h, control_wake, s, &target_output, selected);
-}
-
-fn update_session_outputs(
-    h: &Shared,
-    control_wake: &Arc<UdpSocket>,
-    s: &Arc<Session>,
-    target_output: &str,
-    cursor_display: &str,
-) {
-    *s.output.write().unwrap() = target_output.to_owned();
-    s.client_cursor.follow_output(cursor_display);
-    let scope = s.switch_scope.read().unwrap().clone();
-    let legacy_guest_fallback = scope.is_none() && owns_guest_game(h, s);
-    let followers: Vec<Arc<Session>> = if scope.is_some() || legacy_guest_fallback {
-        h.sessions
-            .lock()
-            .unwrap()
-            .active
-            .values()
-            .filter(|other| {
-                other.launch.id != s.launch.id
-                    && !other.stopping()
-                    && match &scope {
-                        Some(scope) => other.switch_scope.read().unwrap().as_deref() == Some(scope),
-                        None => other.launch.guest().is_some(),
-                    }
-            })
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    for follower in followers {
-        *follower.output.write().unwrap() = target_output.to_owned();
-        follower.client_cursor.follow_output(cursor_display);
+        crate::display_session::Ready::publish_monitor_switch_outputs(h, s, selected, selected);
     }
     let _ = control_wake.send(&[1]);
 }

@@ -1,7 +1,7 @@
 //! Command-line parsing and subcommand dispatch for the Rubylight host binary.
 use crate::service_tasks;
 use anyhow::{Context, Result};
-use butterpollo_stream::{neural, nvidia_enhance, playnite, state, wake, win_bridge};
+use butterpollo_stream::{nvidia_enhance, playnite, state, wake, win_bridge};
 use clap::Parser;
 use std::{
     net::IpAddr,
@@ -79,13 +79,6 @@ pub struct Args {
     /// One Radeon read or write in a fresh process: stdin carries the request, stdout the answer.
     #[arg(long, hide = true)]
     pub radeon_helper: bool,
-    /// Print the GPUs the AMD compute runtime finds, for Neural Rendering.
-    #[arg(long, hide = true)]
-    pub neural_probe: bool,
-    /// One Neural Rendering request on a game folder, as the signed-in user:
-    /// stdin carries the request, stdout the answer.
-    #[arg(long, hide = true)]
-    pub neural_folder: bool,
     /// Seconds since the last input in this session, as the exit code (the
     /// host runs it in the signed-in user's session).
     #[arg(long, hide = true)]
@@ -112,10 +105,31 @@ pub struct Args {
     /// an elevation wrapper that drops caller env vars).
     #[arg(long, hide = true)]
     pub rust_log: Option<String>,
+    /// Enable the local MCP bridge (disabled by default).
+    #[arg(long)]
+    pub enable_mcp_bridge: bool,
+    /// Allow MCP computer-use control actions without requiring `mcp_computer_use_enabled = true`.
+    #[arg(long)]
+    pub mcp_allow_control: bool,
+    /// Enable the MCP developer diagnostics profile (`dev_*` operations; off by default).
+    #[arg(long)]
+    pub mcp_allow_dev: bool,
+    /// Override the local MCP bridge IPC socket or Windows named-pipe path.
+    #[arg(long, alias = "mcp-pipe", value_name = "PATH")]
+    pub mcp_socket: Option<PathBuf>,
 }
 
 pub fn run() -> Result<()> {
     butterpollo_win_graphics::capture::enable_dpi_awareness();
+    butterpollo_win_io::workstation::webauthn::set_companion(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/workstation_dvc.dll"
+    )));
+    if let Some(result) = butterpollo_win_io::workstation::supervisor::run_helper(
+        butterpollo_stream::workstation::WindowOffers::default(),
+    ) {
+        return result;
+    }
     let args = Args::parse();
     if args.crash_reporter {
         return butterpollo_win_io::crash::reporter();
@@ -125,12 +139,6 @@ pub fn run() -> Result<()> {
     }
     if args.radeon_helper {
         std::process::exit(butterpollo_win_graphics::radeon::helper::run());
-    }
-    if args.neural_probe {
-        std::process::exit(neural::probe_main());
-    }
-    if args.neural_folder {
-        std::process::exit(neural::folder::helper());
     }
     if args.idle_seconds {
         std::process::exit(wake::idle_seconds_exit_code());

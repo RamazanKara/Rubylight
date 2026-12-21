@@ -44,7 +44,13 @@ export function hasMouse(): boolean {
 export function modeFromUrl(href: string): CanvasMode | null {
   const match = /[?&#]canvas=([^?&#]*)/.exec(href);
   if (!match) return null;
-  const value = decodeURIComponent(match[1] ?? '').toLowerCase();
+  let value: string;
+  try {
+    value = decodeURIComponent(match[1] ?? '').toLowerCase();
+  } catch {
+    // A stray `%`: not a mode, and no reason to keep the page from mounting.
+    return null;
+  }
   if (value === '1' || value === 'true') return 'on';
   if (value === '0' || value === 'false') return 'off';
   return (MODES as readonly string[]).includes(value) ? (value as CanvasMode) : null;
@@ -94,7 +100,8 @@ const WATCH_EVENTS = ['loadedmetadata', 'emptied', 'resize', 'timeupdate', 'ende
 
 /**
  * Svelte action: `<video use:canvasMirror={enabled}>`. Adds a canvas after the video and keeps it
- * drawing the current video track while `enabled` is true.
+ * drawing the current video track while `enabled` is true. The canvas shows only once it has drawn
+ * a frame and hides again when it can draw no more, so a failure leaves the video as it was.
  */
 export function canvasMirror(video: HTMLVideoElement, enabled: boolean = wantsCanvas()) {
   let canvas: HTMLCanvasElement | null = null;
@@ -108,55 +115,88 @@ export function canvasMirror(video: HTMLVideoElement, enabled: boolean = wantsCa
     return media.getVideoTracks().find((track) => track.readyState === 'live') ?? null;
   };
 
-  const size = (width: number, height: number) => {
-    if (!canvas || !width || !height) return;
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
+  const hide = () => {
+    if (canvas) canvas.style.display = 'none';
   };
 
-  const pumpTrack = (track: MediaStreamTrack): (() => void) => {
-    const MSTP = (globalThis as unknown as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
-    if (MSTP) {
-      // A clone, so the processor never holds back the video element's own track.
-      const copy = track.clone();
-      let stopped = false;
-      const reader = new MSTP({ track: copy }).readable.getReader();
-      void (async () => {
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done || stopped) {
-              value?.close();
-              break;
-            }
-            size(value.displayWidth, value.displayHeight);
-            ctx?.drawImage(value as unknown as CanvasImageSource, 0, 0, canvas?.width ?? 0, canvas?.height ?? 0);
+  const draw = (source: CanvasImageSource, width: number, height: number) => {
+    if (!canvas || !ctx || !width || !height) return;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    ctx.drawImage(source, 0, 0, width, height);
+    canvas.style.display = '';
+  };
+
+  const failed = (error: unknown) => {
+    hide();
+    console.warn('Rubylight: the canvas picture stopped; showing the video instead.', error);
+  };
+
+  /** Draws the track's own frames, whether or not the video element is painted. */
+  const pumpFrames = (MSTP: Processor, track: MediaStreamTrack): (() => void) => {
+    let stopped = false;
+    let copy: MediaStreamTrack | null = null;
+    let reader: ReadableStreamDefaultReader<TrackFrame> | null = null;
+    const release = () => {
+      if (stopped) return;
+      stopped = true;
+      void reader?.cancel().catch(() => {});
+      copy?.stop();
+    };
+    const pump = async (frames: ReadableStreamDefaultReader<TrackFrame>) => {
+      try {
+        for (;;) {
+          const { done, value } = await frames.read();
+          if (done) break;
+          try {
+            if (stopped) break;
+            draw(value as unknown as CanvasImageSource, value.displayWidth, value.displayHeight);
+          } finally {
             value.close();
           }
-        } catch {
-          // The track ended or the reader was cancelled.
         }
-        // A track that ended by itself (the connection closed) leaves its last frame: look again.
-        if (!stopped) check();
-      })();
-      return () => {
-        stopped = true;
-        void reader.cancel().catch(() => {});
-        copy.stop();
-      };
-    }
-    let frame = 0;
-    const draw = () => {
-      if (video.videoWidth) {
-        size(video.videoWidth, video.videoHeight);
-        ctx?.drawImage(video, 0, 0, canvas?.width ?? 0, canvas?.height ?? 0);
+      } catch (error) {
+        if (stopped) return;
+        release();
+        failed(error);
+        return;
       }
-      frame = requestAnimationFrame(draw);
+      if (stopped) return;
+      // The frames ended by themselves (the connection closed): look for another track.
+      release();
+      hide();
+      check();
     };
-    frame = requestAnimationFrame(draw);
+    try {
+      // A clone, so the processor never holds back the video element's own track.
+      copy = track.clone();
+      reader = new MSTP({ track: copy }).readable.getReader();
+      void pump(reader);
+    } catch (error) {
+      release();
+      failed(error);
+    }
+    return release;
+  };
+
+  /** Copies the video element, for browsers without `MediaStreamTrackProcessor`. */
+  const pumpElement = (): (() => void) => {
+    let frame = 0;
+    const step = () => {
+      try {
+        draw(video, video.videoWidth, video.videoHeight);
+      } catch (error) {
+        failed(error);
+        return;
+      }
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   };
 
+  // A track that failed keeps its id here, so it is not tried again on every event; the next
+  // track is.
   const check = () => {
     const track = currentTrack();
     const id = track?.id ?? '';
@@ -164,18 +204,28 @@ export function canvasMirror(video: HTMLVideoElement, enabled: boolean = wantsCa
     stopPump?.();
     stopPump = null;
     trackId = id;
-    if (track) stopPump = pumpTrack(track);
-    else if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hide();
+    if (!track) return;
+    const MSTP = (globalThis as unknown as { MediaStreamTrackProcessor?: Processor }).MediaStreamTrackProcessor;
+    stopPump = MSTP ? pumpFrames(MSTP, track) : pumpElement();
   };
 
   const start = () => {
     if (canvas) return;
-    canvas = document.createElement('canvas');
+    const made = document.createElement('canvas');
+    const context = made.getContext('2d', { alpha: false, desynchronized: true }) as CanvasRenderingContext2D | null;
+    if (!context) {
+      console.warn('Rubylight: this browser gave no 2D canvas; showing the video instead.');
+      return;
+    }
+    canvas = made;
+    ctx = context;
     canvas.className = 'canvas-mirror';
     canvas.setAttribute('aria-hidden', 'true');
     // Inline, so every page gets it without its own CSS: over the video, letterboxed the same way,
     // and transparent to input so the surface underneath still takes it.
     Object.assign(canvas.style, {
+      display: 'none',
       position: 'absolute',
       inset: '0',
       width: '100%',
@@ -183,7 +233,6 @@ export function canvasMirror(video: HTMLVideoElement, enabled: boolean = wantsCa
       objectFit: 'contain',
       pointerEvents: 'none',
     });
-    ctx = canvas.getContext('2d', { alpha: false, desynchronized: true }) as CanvasRenderingContext2D | null;
     video.after(canvas);
     check();
     for (const name of WATCH_EVENTS) video.addEventListener(name, check);

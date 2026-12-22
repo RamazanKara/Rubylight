@@ -4,7 +4,7 @@ usage: workstation_run.py prepare --package DIR                       records th
        workstation_run.py run --package DIR --tools DIR [--hands] [--switch-installed-driver]
        workstation_run.py clean                                       puts everything back, any time, again and again
        workstation_run.py status
-       workstation_run.py start --package DIR --tools DIR [...]        prepare and run with nobody at the PC, as a job of the queue
+       workstation_run.py start --package DIR --tools DIR [--minutes N] [...]  prepare and run with nobody at the PC, as a job of the queue
 
 All but `start` need an administrator. `--package` is what rust/build.ps1 -Package lays out, unpacked. `--tools` holds
 game_probe.exe, nightjar-cli.exe with its DLLs, and driver_tests.exe (the test program of butterpollo-win-io).
@@ -724,6 +724,8 @@ def stage_driver(record, package, switch):
     for name in ('inf', 'dll', 'cat'):
         shutil.copy2(source / f'rubylight_vgamepad.{name}', work)
     note(record, driver=True, switched=switch)
+    if switch:
+        print(f'{time.strftime("%H:%M:%S")} the installed gamepad device takes the test driver', flush=True)
     status = du.powershell(rf'''
         $catalog = '{work}\rubylight_vgamepad.cat'
         if ((Get-AuthenticodeSignature -LiteralPath $catalog).Status -eq 'Valid') {{ return 'signed already' }}
@@ -946,6 +948,8 @@ class NotRun(Exception):
 
 
 class Run:
+    until = None  # When `--minutes` are over.
+
     def __init__(self, pc, record, args, report, monitor='', password=None):
         self.pc, self.record, self.args, self.report, self.monitor = pc, record, args, report, monitor
         self.package, self.tools, self.folder = FOLDER / 'host', args.tools, report.folder
@@ -969,6 +973,10 @@ class Run:
     def expire(self):
         """The step's time is up: end what it waits for, so that it ends too."""
         self.expired.set()
+        if self.until and time.monotonic() >= self.until - 1:
+            # Nothing hangs, the run is just over: the host ends its game itself, as when a service stops.
+            with contextlib.suppress(Exception):
+                self.stop_host(20)
         for process in self.owned:
             with contextlib.suppress(OSError):
                 process.kill()
@@ -981,6 +989,12 @@ class Run:
         if self.hang:
             self.report.not_tested(name, 'an AMD video-engine hang ended the run')
             return
+        if self.until:
+            left = self.until - time.monotonic()
+            if left < TOO_SHORT:
+                self.report.not_tested(name, 'the minutes for this run were over')
+                return
+            limit = min(limit, left)
         self.expired.clear()
         timer = threading.Timer(limit, self.expire)
         timer.start()
@@ -991,7 +1005,7 @@ class Run:
                 except NotRun as why:
                     self.report.not_tested(name, str(why))
                 if self.expired.is_set():
-                    raise TimeoutError(f'not done within {limit} s')
+                    raise TimeoutError(f'not done within {limit:.0f} s')
         finally:
             timer.cancel()
             with contextlib.suppress(Exception):
@@ -1103,8 +1117,7 @@ class Run:
     def needs_games(self):
         if not self.record.get('switched') and not self.record.get('pad_installed'):
             raise NotRun('the installed gamepad driver has no private pad, and it was not to be switched')
-        # A game's sound needs Steam's virtual speakers. Without them Work's own check says so.
-        self.settings = dict(playback=True, background_games=True)
+        self.settings = dict(GAMES_ON)
         if not self.device:
             self.device = self.pair()
 
@@ -1115,14 +1128,19 @@ class Run:
         self.needs_games()
         uuid = next(key for key, client in self.console.devices().items() if client['name'] == 'Isolated run')
         config = self.console.get('/api/config')
-        if config['background_mode'] != 'workstation':
+        answers = 'background_start' in config
+        if not answers:
+            self.report.not_tested('the console\'s switch for background games', 'this package\'s host does not say yet whether it opens')
+        if config['background_mode'] != 'workstation' and not answers:
+            self.console.post('/api/config', dict(background_mode='workstation'))
+        elif config['background_mode'] != 'workstation':
             start = config['background_start']
             # A copy that an earlier Rubylight put on this PC would run, and rightly open it.
             self.report.check('without a co-op helper its mode keeps the switch locked', start['open'] or start['closed'] == 'no_helper', start)
             self.console.post('/api/config', dict(background_mode='workstation'))
         self.ready()
-        start = self.console.get('/api/config')['background_start']
-        if not start['open']:
+        start = self.console.get('/api/config').get('background_start')
+        if start and not start['open']:
             raise RuntimeError(f'the console keeps Stream in the background locked: {start["reason"]}')
         if not self.console.devices()[uuid].get('background_stream'):
             self.console.post('/api/clients/update', dict(uuid=uuid, background_stream=True))
@@ -1294,6 +1312,8 @@ class Run:
         client.wait(60)
         self.game_ends()
         self.report.check('quit from the device and End game in the console close it', True)
+        state, message = self.checked(60)
+        self.report.check('Work is ready again after the games', state == 'ready', message)
 
     def game_lost(self):
         client, _ = self.game_running(60, 'game-killed.log')
@@ -1386,6 +1406,10 @@ class Run:
         self.clipboard_off()
         gamepad = self.record['before']['gamepad']
         note(self.record, pad_installed=bool(gamepad and du.version(gamepad['version']) >= PAD_SINCE))
+        if self.args.minutes:
+            # From here on the installed device may have the test driver. One check of Work's then has to do for the games too.
+            self.until = time.monotonic() + self.args.minutes * 60
+            self.settings = dict(GAMES_ON)
         for number, (name, limit, action) in enumerate(STEPS, 1):
             if self.args.only and number not in self.args.only:
                 self.report.not_tested(f'{number}. {name}', 'left out with --only')
@@ -1427,6 +1451,10 @@ class Run:
         shutil.rmtree(self.games, ignore_errors=True)
 
 
+# Work's setup with games. A game's sound needs Steam's virtual speakers.
+GAMES_ON = dict(playback=True, background_games=True)
+# Seconds: with fewer left of `--minutes`, a step isn't begun.
+TOO_SHORT = 20
 # The first driver version with a pad that can belong to one Windows session.
 PAD_SINCE = (8, 0, 3)
 # (what, seconds, how). The first four games steps follow each other: the second returns to the first one's game.
@@ -1559,6 +1587,8 @@ def start(pc, args):
                     ('hotkey', ctypes.c_ulong), ('icon', ctypes.c_void_p), ('process', ctypes.c_void_p)]
     command = [str(pathlib.Path(__file__).resolve()), 'unattended', '--package', str(args.package), '--tools', str(args.tools)]
     command += ['--switch-installed-driver'] if args.switch_installed_driver else []
+    command += ['--minutes', str(args.minutes)] if args.minutes else []
+    command += ['--only', *map(str, args.only)] if args.only else []
     LOG.unlink(missing_ok=True)
     # Hand the process over, show no error box, no window.
     execute = Execute(size=ctypes.sizeof(Execute), mask=0x40 | 0x400, verb='runas', file=sys.executable,
@@ -1629,6 +1659,7 @@ def main():
     parser.add_argument('--hands', action='store_true')
     parser.add_argument('--switch-installed-driver', action='store_true')
     parser.add_argument('--only', type=int, nargs='*', help='numbers of STEPS')
+    parser.add_argument('--minutes', type=float, help='how long the steps may take in all; the clean-up follows at once')
     parser.add_argument('--if-due', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if os.name != 'nt' or not (args.what == 'start' or ctypes.windll.shell32.IsUserAnAdmin()):

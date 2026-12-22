@@ -1,4 +1,4 @@
-import contextlib, hashlib, io, json, pathlib, re, tempfile, types, unittest
+import contextlib, hashlib, io, json, pathlib, re, tempfile, time, types, unittest
 from unittest.mock import patch
 
 import yaml
@@ -540,7 +540,7 @@ class Undisturbed(unittest.TestCase):
         for busy in (None, AssertionError('the installed host is streaming'), TimeoutError('no answer')):
             with at_a_pc() as folder, contextlib.redirect_stdout(io.StringIO()):
                 turn, done = self.turn(folder, Pc()), []
-                turn.args = types.SimpleNamespace(only=None, hands=False)
+                turn.args = types.SimpleNamespace(only=None, hands=False, minutes=None)
                 turn.watch_child = turn.lay_out = turn.clipboard_off = lambda: None
                 turn.step = lambda name, limit, action, needed: done.append(name)
                 asked = iter([None, busy, None])
@@ -606,6 +606,47 @@ class TurningGamesOn(unittest.TestCase):
             self.turn(console)
         self.assertNotIn('/api/clients/update', console.sent)
         self.assertEqual(set(self.turn(Console(forgets=True))), {'the console\'s own settings turn background games on'})
+
+
+class Minutes(unittest.TestCase):
+    """The installed gamepad device has the test driver no longer than was agreed."""
+    def turn(self, folder, steps, minutes, console=None):
+        said, turn = [], None
+        def step(name, seconds):
+            def act(turn):
+                said.append(name)
+                if not turn.expired.wait(seconds):
+                    said.append(f'{name} done')
+            return name, 400, act
+        turn = wr.Run(Pc(), new_record(), types.SimpleNamespace(tools=folder, only=None, hands=False, minutes=minutes), wr.du.Report(folder / 'report'))
+        turn.lay_out = turn.clipboard_off = turn.undisturbed = turn.watch_child = lambda: None
+        turn.stop_host, turn.host_pid = lambda within: said.append('the host ends by itself'), lambda: None
+        with patch.object(wr.time, 'monotonic', time.perf_counter), patch.object(wr, 'STEPS', [step(*one) for one in steps]), patch.object(wr, 'NEEDED', 0), patch.object(wr, 'TOO_SHORT', .3), \
+                patch.object(wr, 'note', lambda record, **changes: record.update(changes)), contextlib.redirect_stdout(io.StringIO()):
+            turn.all()
+        return said, {name: passed for name, passed, _ in turn.report.rows}, turn
+
+    def test_when_they_are_over_the_step_ends_and_none_begins(self):
+        with at_a_pc() as folder:
+            began = time.perf_counter()
+            said, rows, turn = self.turn(folder, [('one', .01), ('two', 30), ('three', .01)], 1 / 60)
+        self.assertLess(time.perf_counter() - began, 10)
+        self.assertEqual(said, ['one', 'one done', 'two', 'the host ends by itself'])
+        self.assertIsNone(rows['3. three'])
+        self.assertIn(False, rows.values())
+        # One check of Work's is enough for the games too.
+        self.assertEqual(turn.settings, wr.GAMES_ON)
+
+    def test_without_them_every_step_has_its_own_time(self):
+        with at_a_pc() as folder:
+            said, _, turn = self.turn(folder, [('one', .01), ('two', .01)], None)
+        self.assertEqual(said, ['one', 'one done', 'two', 'two done'])
+        self.assertEqual((turn.until, turn.settings), (None, {}))
+
+    def test_the_choice_reaches_the_program_with_the_rights(self):
+        source = (ROOT / 'rust/release/workstation_run.py').read_text(encoding='utf-8')
+        self.assertIn("command += ['--minutes', str(args.minutes)]", source)
+        self.assertIn("command += ['--only', *map(str, args.only)]", source)
 
 
 class Password(unittest.TestCase):

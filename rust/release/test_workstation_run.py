@@ -482,11 +482,14 @@ class Hang(unittest.TestCase):
             asked = iter(answers)
             return lambda: dict(next(asked))
         with patch.object(Pc, 'state', lambda self, sid: state(children=True)):
-            for after, code in ((LEFT, 0), ({**LEFT, 'last_app': 'started'}, 0), ({**LEFT, 'note': None}, 1), ({**LEFT, 'note_time': 1}, 1)):
+            for after, code in ((LEFT, 0), ({**LEFT, 'last_app': 'started'}, 0), ({**LEFT, 'note': None}, 1), ({}, 1), ({**LEFT, 'note_time': 1}, 1)):
                 with at_a_pc() as folder:
                     self.assertEqual(self.run_it(folder, host=host(LEFT, after)), code, after)
                     kept = json.loads((folder / 'report/installed-host.json').read_text())
                     self.assertEqual((kept['before'], kept['after']), (LEFT, after))
+            with at_a_pc() as folder:
+                without = {**LEFT, 'note': None, 'note_time': None}
+                self.assertEqual(self.run_it(folder, host=host(without, {'error': 'no answer'})), 1, 'not read is not kept')
 
     def test_it_stays_the_result_whatever_else_fails(self):
         def fails(*_):
@@ -577,27 +580,26 @@ class Undisturbed(unittest.TestCase):
         entry = wr.LEFT_NOTE['pending'][0]
         LATE = LEFT['note_time'] + wr.LEFT_FOR
         note = lambda **other: {**LEFT, 'note': json.dumps({**wr.LEFT_NOTE, **other})}
-        self.assertIsNone(wr.only_left_note(LEFT, None, [], 0, LATE))
-        self.assertIsNone(wr.only_left_note(LEFT, 7, [7], 0, LATE), 'the run\'s own child session')
-        for why, host, child, ours, steam, now in (
-                ('a stream', {**LEFT, 'RustHostSessionCount': '1'}, None, [], 0, LATE),
-                ('a stream that begins', {**LEFT, 'RustHostPendingSessionCount': '1'}, None, [], 0, LATE),
-                ('an app it names', {**LEFT, 'currentgame': '4'}, None, [], 0, LATE),
-                ('busy', {**LEFT, 'state': 'SUNSHINE_SERVER_BUSY'}, None, [], 0, LATE),
-                ('a blank answer', {**LEFT, 'RustHostSessionCount': ''}, None, [], 0, LATE),
-                ('no note', {**LEFT, 'note': None}, None, [], 0, LATE),
-                ('a broken note', {**LEFT, 'note': '{'}, None, [], 0, LATE),
-                ('an empty note', note(pending=[]), None, [], 0, LATE),
-                ('two entries', note(pending=[entry, entry]), None, [], 0, LATE),
-                ('another entry', note(pending=[{**entry, 'step': 'display'}]), None, [], 0, LATE),
-                ('a real Work session', note(pending=[{**entry, 'generation': 2}]), None, [], 0, LATE),
-                ('a fresh note', LEFT, None, [], 0, LATE - 1),
-                ('a child session', LEFT, 7, [], 0, LATE),
-                ('another child session than ours', LEFT, 8, [7], 0, LATE),
-                ('an app since', {**LEFT, 'last_app': 'started'}, None, [], 0, LATE),
-                ('a log without any app', {**LEFT, 'last_app': None}, None, [], 0, LATE),
-                ('a Steam game', LEFT, None, [], 440, LATE)):
-            self.assertTrue(wr.only_left_note(host, child, ours, steam, now), why)
+        self.assertIsNone(wr.only_left_note(LEFT, None, [], LATE))
+        self.assertIsNone(wr.only_left_note(LEFT, 7, [7], LATE), 'the run\'s own child session')
+        for why, host, child, ours, now in (
+                ('a stream', {**LEFT, 'RustHostSessionCount': '1'}, None, [], LATE),
+                ('a stream that begins', {**LEFT, 'RustHostPendingSessionCount': '1'}, None, [], LATE),
+                ('an app it names', {**LEFT, 'currentgame': '4'}, None, [], LATE),
+                ('busy', {**LEFT, 'state': 'SUNSHINE_SERVER_BUSY'}, None, [], LATE),
+                ('a blank answer', {**LEFT, 'RustHostSessionCount': ''}, None, [], LATE),
+                ('no note', {**LEFT, 'note': None}, None, [], LATE),
+                ('a broken note', {**LEFT, 'note': '{'}, None, [], LATE),
+                ('an empty note', note(pending=[]), None, [], LATE),
+                ('two entries', note(pending=[entry, entry]), None, [], LATE),
+                ('another entry', note(pending=[{**entry, 'step': 'display'}]), None, [], LATE),
+                ('a real Work session', note(pending=[{**entry, 'generation': 2}]), None, [], LATE),
+                ('a fresh note', LEFT, None, [], LATE - 1),
+                ('a child session', LEFT, 7, [], LATE),
+                ('another child session than ours', LEFT, 8, [7], LATE),
+                ('an app since', {**LEFT, 'last_app': 'started'}, None, [], LATE),
+                ('a log without any app', {**LEFT, 'last_app': None}, None, [], LATE)):
+            self.assertTrue(wr.only_left_note(host, child, ours, now), why)
 
     def test_no_other_word_of_the_installed_host_is_looked_into(self):
         def says(what):
@@ -607,8 +609,12 @@ class Undisturbed(unittest.TestCase):
             pc, record = Pc(), new_record()
             with says(app):
                 wr.installed_free(pc, record)
-                pc.steam = 440
-                self.assertRaisesRegex(AssertionError, 'runs an app: Steam runs the game 440', wr.installed_free, pc, record)
+            for idle in (says(app), patch.dict('sys.modules', e2e_host=types.SimpleNamespace(installed_idle=lambda: None))):
+                with idle:
+                    pc.steam = 0
+                    wr.installed_free(pc, record)
+                    pc.steam = 440
+                    self.assertRaisesRegex(AssertionError, 'Steam runs the game 440', wr.installed_free, pc, record)
             pc.steam = 0
             for other in (AssertionError('the installed host is streaming'), TimeoutError('no answer')):
                 with says(other):
@@ -617,14 +623,15 @@ class Undisturbed(unittest.TestCase):
     def test_the_last_line_on_an_app_counts_and_nothing_is_written(self):
         stop, starts = 'INFO stopping the application reason="close game"', (
             'INFO Moonlight session launched client=a', 'INFO WebRTC session launched client=a',
-            'INFO user signed in; starting the deferred application', 'INFO Co-op helper: session session=1')
+            'INFO user signed in; starting the deferred application', 'INFO Co-op helper: session session=1',
+            'INFO a game an earlier host run left running with its settings files swapped in is the running app: a')
         reply = ('<root><state>SUNSHINE_SERVER_FREE</state><currentgame>0</currentgame><RustHostVersion>8.0.2</RustHostVersion><RustHostSessionCount>0</RustHostSessionCount>'
                  '<RustHostPendingSessionCount>0</RustHostPendingSessionCount><RustHostApplicationActive>1</RustHostApplicationActive></root>')
         Asked = type('Asked', (), {'__enter__': lambda self: self, '__exit__': lambda *_: None, 'get': lambda *_, **__: types.SimpleNamespace(text=reply)})
         with tempfile.TemporaryDirectory() as folder:
             log, note = pathlib.Path(folder) / 'logs/butterpollo.log', pathlib.Path(folder) / 'workstation-recovery-v2.json'
             log.parent.mkdir()
-            with patch.dict('sys.modules', e2e_host=types.SimpleNamespace(INSTALLED_LOG=log), requests=types.SimpleNamespace(Session=Asked)):
+            with patch.dict('sys.modules', e2e_host=types.SimpleNamespace(INSTALLED_LOG=log), requests=types.SimpleNamespace(Session=Asked, ConnectionError=ConnectionError)):
                 for lines, last in (([], None), ([starts[0], stop], 'stopped'), *(([stop, start, 'INFO something else'], 'started') for start in starts)):
                     log.write_text('\n'.join(lines))
                     self.assertEqual(wr.installed_host()['last_app'], last, lines)
@@ -634,6 +641,16 @@ class Undisturbed(unittest.TestCase):
                 log.write_text(f'{starts[0]}\n{stop}')
                 self.assertEqual(wr.installed_host(), LEFT)
                 self.assertEqual((note.read_text(), note.stat().st_mtime), (LEFT['note'], 1000))
+                with patch.object(Asked, 'get', lambda *_, **__: (_ for _ in ()).throw(ConnectionError('stopped'))):
+                    self.assertEqual((wr.installed_host()['state'], wr.installed_host()['note']), (None, LEFT['note']))
+
+    def test_the_runs_own_closing_session_is_waited_for_before_the_host_is_asked(self):
+        with at_a_pc() as folder, contextlib.redirect_stdout(io.StringIO()):
+            pc, order = Pc(), []
+            turn = self.turn(folder, pc)
+            with patch.object(wr.du, 'wait_until', lambda *_: order.append('waited')), patch.object(wr, 'installed_free', lambda *_: order.append('asked')):
+                turn.undisturbed()
+            self.assertEqual(order, ['waited', 'asked'])
 
     def test_no_step_starts_beside_a_session_of_somebody_else(self):
         idle = types.SimpleNamespace(installed_idle=lambda: None)

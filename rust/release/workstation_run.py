@@ -593,7 +593,7 @@ def new_sessions(pc, record):
 LEFT_NOTE = {'version': 2, 'pending': [{'owner': 'rubylight.windows.child.v1', 'generation': 1, 'step': 'desktop',
                                         'resource': 'supervised-child', 'previous': False, 'desired': True}]}
 LEFT_FOR = 3600
-APP_STARTS = re.compile(r'(?:Moonlight|WebRTC) session launched|starting the deferred application|Co-op helper: session')
+APP_STARTS = re.compile(r'(?:Moonlight|WebRTC) session launched|starting the deferred application|Co-op helper: session|is the running app')
 
 
 def installed_host():
@@ -602,7 +602,10 @@ def installed_host():
     import requests, xml.etree.ElementTree as ET
     with requests.Session() as plain:
         plain.trust_env = False
-        info = ET.fromstring(plain.get('http://127.0.0.1:47989/serverinfo', timeout=3).text)
+        try:
+            info = ET.fromstring(plain.get('http://127.0.0.1:47989/serverinfo', timeout=3).text)
+        except requests.ConnectionError:  # Stopped, which `installed_idle` calls idle too.
+            info = ET.Element('stopped')
     names = ('RustHostVersion', 'state', 'currentgame', 'RustHostSessionCount', 'RustHostPendingSessionCount', 'RustHostApplicationActive')
     path, last = INSTALLED_LOG.parents[1] / 'workstation-recovery-v2.json', None
     for line in INSTALLED_LOG.read_text(errors='replace').splitlines():
@@ -614,7 +617,7 @@ def installed_host():
             'note': path.read_text() if path.exists() else None, 'note_time': path.stat().st_mtime if path.exists() else None}
 
 
-def only_left_note(host, child, ours, steam, now):
+def only_left_note(host, child, ours, now):
     """Why the installed host may be in use after all. None: it only waits for a child session that is long gone."""
     said = tuple(host[name] for name in ('state', 'currentgame', 'RustHostSessionCount', 'RustHostPendingSessionCount', 'RustHostApplicationActive'))
     if said != ('SUNSHINE_SERVER_FREE', '0', '0', '0', '1'):
@@ -630,19 +633,21 @@ def only_left_note(host, child, ours, steam, now):
         return 'a child session is open'
     if host['last_app'] != 'stopped':
         return 'its log does not end with a stopped app'
-    return f'Steam runs the game {steam}' if steam else None
+    return None
 
 
 def installed_free(pc, record):
-    """The installed host is idle, or busy only with that note. Anything else is raised as `installed_idle` says it."""
+    """The installed host is idle, or busy only with that note, and Steam runs nothing. Anything else is raised."""
     from e2e_host import installed_idle
+    if game := pc.steam_game(record['sid']):
+        raise AssertionError(f'Steam runs the game {game}')
     try:
         installed_idle()
     except AssertionError as busy:
         if str(busy) != 'the installed host runs an app':
             raise
         ours = new_sessions(pc, record)[0] if record.get('people') else []
-        if why := only_left_note(installed_host(), pc.child(), ours, pc.steam_game(record['sid']), time.time()):
+        if why := only_left_note(installed_host(), pc.child(), ours, time.time()):
             raise AssertionError(f'{busy}: {why}') from busy
 
 
@@ -1096,13 +1101,13 @@ class Run:
 
     def undisturbed(self):
         """Before every step: the run must not get into the way of somebody who came meanwhile."""
+        with contextlib.suppress(TimeoutError):
+            du.wait_until('the end of a session', lambda: not new_sessions(self.pc, self.record)[1], 30)
         try:
             installed_free(self.pc, self.record)
         except Exception as busy:  # No answer is no "idle" either.
             self.report.check('the installed Rubylight is idle', False, f'{type(busy).__name__}: {busy}')
             raise du.Stop('somebody uses the installed Rubylight') from busy
-        with contextlib.suppress(TimeoutError):
-            du.wait_until('the end of a session', lambda: not new_sessions(self.pc, self.record)[1], 30)
         if others := new_sessions(self.pc, self.record)[1]:
             self.report.check('no Windows session of somebody else is open', False, not_proven(others))
             raise du.Stop('a Windows session that is not this run\'s')
@@ -1601,7 +1606,7 @@ def run(pc, args):
         except Exception as error:
             host_after = {'error': f'{type(error).__name__}: {error}'}
         (report.folder / 'installed-host.json').write_text(json.dumps({'before': host_before, 'after': host_after}, indent=1))
-        report.check('the installed host kept its note as it was', all(host_after.get(name) == host_before[name] for name in ('note', 'note_time')),
+        report.check('the installed host kept its note as it was', all(name in host_after and host_after[name] == host_before[name] for name in ('note', 'note_time')),
                      host_after.get('error', ''))
         # Windows writes its report of a hang some seconds later.
         if turn.look_for_hang():

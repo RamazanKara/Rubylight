@@ -524,6 +524,52 @@ fn settings_backup_a_staged_restore_applies_once_and_a_bad_one_is_set_aside() {
     );
 }
 
+/// Neither the archive nor what this PC had on: an assistant is let in here, by hand.
+#[test]
+fn settings_backup_restore_leaves_the_assistant_switches_off_and_says_so() {
+    let switches = [
+        ("mcp_troubleshooting_enabled", "true"),
+        ("mcp_computer_use_enabled", "true"),
+        ("mcp_require_session_approval", "false"),
+    ];
+    let with_switches = || {
+        let root = profile();
+        let path = root.path().join(CONFIG);
+        let mut config = Config::load(&path).unwrap();
+        for (key, value) in switches {
+            config.values.insert(key.into(), value.into());
+        }
+        let text: String = config
+            .values
+            .iter()
+            .map(|(key, value)| format!("{key} = {value}\n"))
+            .collect();
+        std::fs::write(&path, text).unwrap();
+        root
+    };
+    let says = |archive: &Archive, root: &Path| {
+        summarize(archive, root)
+            .changes
+            .iter()
+            .any(|change| change.item == "assistants")
+    };
+    let source = with_switches();
+    for secrets in [false, true] {
+        let archive = read(Cursor::new(backup(source.path(), secrets))).unwrap();
+        for target in [profile(), with_switches()] {
+            let root = target.path();
+            assert!(says(&archive, root));
+            apply(&archive, root, String::new).unwrap();
+            let config = Config::load(&root.join(CONFIG)).unwrap();
+            for (key, _) in switches {
+                assert!(!config.values.contains_key(key), "{key}, {secrets}");
+            }
+        }
+    }
+    let plain = read(Cursor::new(backup(profile().path(), false))).unwrap();
+    assert!(!says(&plain, profile().path()));
+}
+
 #[test]
 fn settings_backup_restore_never_moves_where_this_pc_keeps_its_files() {
     let source = profile();

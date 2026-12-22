@@ -23,6 +23,13 @@ threads-required = "num-test-threads"
 filter = 'test(=stream::frame_warp::tests::the_mesh_turns_a_picture_through_a_lens_as_the_shaders_do) | test(=ui::tests::layout_and_dialog_tests::every_option_is_reachable_with_the_keyboard) | test(=ui::tests::cards_and_hover_tests::the_arrow_keys_keep_the_focus_clear_of_the_chrome_on_every_long_page) | test(=ui::tests::cards_and_hover_tests::the_tabs_never_run_under_the_search_button_in_a_narrow_window)'
 slow-timeout = { period = "30s", terminate-after = 8 }
 
+# Long runs on a real graphics card, ignored unless asked for: every stream the graphics card check
+# tries, one after another, and every size of the downscaling against its reference, which takes
+# 59 s on a laptop.
+[[profile.default.overrides]]
+filter = 'test(=graphics_check::tests::hardware_graphics_check) | test(=gpu_color::tests::downscale::gpu_downscale_coverage_matches_independent_reference)'
+slow-timeout = { period = "30s", terminate-after = 8 }
+
 # Nothing but computing: how long it takes says how busy the PC is.
 [[profile.default.overrides]]
 filter = 'test(=ring::tests::every_interleaving_of_driver_host_and_gpus_keeps_slots_apart)'
@@ -153,6 +160,7 @@ filter = '''
     | test(=tunnel::tests::burst_of_mixed_size_media_datagrams_through_tunnel_all_arrive_intact)
     | test(=tunnel::tests::closing_a_device_tunnel_releases_media_ports_promptly_and_reconnect_retries)
     | test(=native_tests::workstation::live::native_viewer::paired_native_viewer_receives_synthetic_frames_and_survives_controller_loss)
+    | test(=native_tests::workstation::live::native_viewer::browser_video::native_and_browser_viewers_share_the_surviving_track_after_publisher_socket_loss)
     | test(=native_tests::workstation::live::switch_presentation_enforces_capability_viewer_consent_and_atomic_disconnect)
     | test(=native_tests::workstation::live::browser_viewer_incomplete_join_times_out_without_affecting_owner_or_attached_join)
     | test(=native_tests::workstation::live::browser_controller_requires_approval_fences_holder_and_hands_off_truthfully)

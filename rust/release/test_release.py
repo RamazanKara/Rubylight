@@ -515,6 +515,21 @@ class ServiceInputs(unittest.TestCase):
         readme = (ROOT / 'rust/release/README.md').read_text(encoding='utf-8')
         self.assertIn('service_inputs.py --update', readme)
 
+    def test_the_packaged_pages_link_nothing_the_package_lacks(self):
+        # The install folder has the notes and the measurements, not the pages they link to.
+        build = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        pages = re.search(r"foreach \(\$page in ([^)]+)\)", build)[1].replace("'", '').split(', ')
+        pattern, link = re.search(r"\$text -replace '([^']+)', '([^']+)'", build).groups()
+        base = '](https://github.com/RamazanKara/Rubylight/blob/main/'
+        self.assertEqual(link, base + 'rust/')
+        for page in pages:
+            source = (ROOT / 'rust' / page).read_text(encoding='utf-8')
+            packaged = re.sub(pattern, lambda _: link, source)
+            for target in re.findall(r'\]\((?!https?:|#)([^)#\s]+)', packaged):
+                self.assertIn(target, pages, page)
+            for target in re.findall(re.escape(link) + r'([^)#\s]+)', packaged):
+                self.assertTrue((ROOT / 'rust' / target).exists(), f'{page}: {target}')
+
     def test_build_script_loops_never_reuse_a_parameter_name(self):
         # PowerShell names are case-insensitive: `foreach ($package ...)` in
         # rust/build.ps1 assigned to its [switch]$Package and stopped packaging.

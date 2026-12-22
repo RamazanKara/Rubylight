@@ -25,6 +25,7 @@
   import RunningApp from '../components/overview/RunningApp.svelte';
   import LiveCommandStage from '../components/overview/LiveCommandStage.svelte';
   import StreamCard from '../components/overview/StreamCard.svelte';
+  import StreamTipCard from '../components/overview/StreamTipCard.svelte';
   import SuspendedGameBanner from '../components/session/SuspendedGameBanner.svelte';
   import { heroGame, pairedCopy, readyCopy } from '../components/overview/now-playing';
   import {
@@ -683,6 +684,7 @@
   <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
 {/if}
 {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshSessions} />{/if}
+{#if sessions && !sessionsError && !streams.length && !firstRun}<StreamTipCard />{/if}
 {#if staleParts.length}
   <p class="notice danger" role="alert">Some of this page is out of date: {staleParts.join('; ')}.</p>
 {/if}

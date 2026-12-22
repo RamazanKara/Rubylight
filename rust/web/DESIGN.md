@@ -4,7 +4,7 @@ One look for everything Rubylight draws: the console, the browser players (`/pla
 
 - Tokens: [src/styles/tokens.css](src/styles/tokens.css), the only file with raw values. [Tokens.test.mjs](Tokens.test.mjs) checks contrast, [RawCssValues.test.mjs](RawCssValues.test.mjs) rejects raw values elsewhere and tokens that do not exist.
 - Components: [src/components/](src/components/), checked by [Components.test.mjs](Components.test.mjs) and, with Playwright, [Design.browser.cjs](Design.browser.cjs). `npm run dev`, then `/design.html`, shows them.
-- Mirrors: the couch menu's [theme_70.rs](../core/session/src/couch_menu_model/theme_70.rs) and the tray's [status.rs](../windows/io/src/tray/status.rs) repeat the values, each with a test against `tokens.css`. `python3 tools/sync_site_tokens.py` writes the website's copy.
+- Mirrors: the couch menu's [theme.rs](../core/session/src/couch_menu_model/theme.rs) and the tray's [status.rs](../windows/io/src/tray/status.rs) repeat the values, each with a test against `tokens.css`. `python3 tools/sync_site_tokens.py` writes the website's copy.
 
 ## Direction
 

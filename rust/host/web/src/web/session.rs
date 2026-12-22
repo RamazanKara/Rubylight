@@ -83,7 +83,16 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str) -> anyhow::Result<Val
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             });
-            json!({"status":true,"activeSessions":sessions.active.len(),"appRunning":current.is_some(),"appName":current.as_ref().map(|a|a.name.as_str()).unwrap_or(""),"paused":current.is_some()&&sessions.active.is_empty(),"lastEncoderProbeFailed":h.warnings.snapshot().iter().any(|warning| warning.code == "video_encoder"),"running":!sessions.active.is_empty(),"app":current.as_ref().map(|a|json!({"name":a.name,"id":id,"uuid":uuid}))})
+            let mut status = json!({"status":true,"activeSessions":sessions.active.len(),"appRunning":current.is_some(),"appName":current.as_ref().map(|a|a.name.as_str()).unwrap_or(""),"paused":current.is_some()&&sessions.active.is_empty(),"lastEncoderProbeFailed":h.warnings.snapshot().iter().any(|warning| warning.code == "video_encoder"),"running":!sessions.active.is_empty(),"app":current.as_ref().map(|a|json!({"name":a.name,"id":id,"uuid":uuid}))});
+            // Only while an assistant waits or has access, for the shell's banner on every page.
+            let (waiting, access) = super::assistant::open(h);
+            if waiting {
+                status["assistantWaiting"] = json!(true);
+            }
+            if access {
+                status["assistantAccess"] = json!(true);
+            }
+            status
         }
         _ => return Err(anyhow::anyhow!("unknown API endpoint")),
     })

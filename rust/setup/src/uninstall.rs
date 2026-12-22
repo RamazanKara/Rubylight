@@ -5,7 +5,7 @@ mod files;
 
 use files::{
     LAYERS, profile_note, remove_leftover_folders, remove_package_with, remove_profile,
-    untrusted_siblings,
+    steam_account_note, untrusted_siblings,
 };
 pub(crate) use files::{
     remove_earlier_folder, remove_half_replaced, remove_layers, remove_stale_layers,
@@ -320,6 +320,7 @@ pub fn uninstall(options: &Options, progress: &Progress) -> Result<Removed> {
         );
         remove_leftover_folders(&install, &touched);
     }
+    notes.extend(steam_account_note(&profile()));
     if options.factory_reset {
         progress.set("Deleting settings and paired devices…");
         let root = profile().parent().unwrap_or(&profile()).to_path_buf();

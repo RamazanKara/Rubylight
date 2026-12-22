@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "Xbox-kompatibilitás SDL-játékokban",
     "sdl_gamepad_compatibility_desc": "Újra működnek a gombok és az analóg karok azokban a régebbi SDL-játékokban, amelyek csak az LT és RT ravaszt érzékelik. A módosítások érvényesítéséhez lépj ki a játékból, majd indítsd újra.",
     "sdl_gamepad_compatibility_details": "Automatikus módban a Rubylight letiltja az SDL Raw Input használatát, ha 1–4 virtuális Xbox One vagy Xbox Series kontrollerrel indít játékot. Bekapcsolva a később csatlakoztatott kontrollerekre is érvényes. Kikapcsolva megmaradnak a játék alapbeállításai. A külön megadott SDL-bemeneti beállítások elsőbbséget élveznek. Az XInput négy kontrollert támogat, és megváltoztathatja a gombkiosztást.",
+    "stream_tips": "Streamelési tippek",
+    "stream_tips_desc": "Néhány képvesztéses stream után a kezdőlap alacsonyabb bitrátát javasol az adott eszközhöz. Az Ön döntése nélkül semmi sem változik.",
     "capture_gpu_priority": "Magas GPU-prioritás a rögzítéshez",
     "capture_gpu_priority_desc": "A rögzítés és a színátalakítás megelőzi a GPU-t teljesen leterhelő játékot. Kapcsolja ki, ha a GPU erősen terhelt, vagy a kép villog mozdulatlan asztal közvetítésekor."
   },
@@ -1437,7 +1439,7 @@
     "on": "Be",
     "off": "Ki",
     "hint": "Enter/A: kiválasztás  Esc/B: vissza",
-    "hint_first": "Chord: bezárás  A: kiválasztás  B: vissza",
+    "close": "bezárás",
     "confirm_expired": "A megerősítés lejárt - nyomja meg újra",
     "fail_not_paired": "Nincs párosítva - párosítsa újra a konzolban",
     "fail_no_row": "Ez a sor nincs ebben a menüben",
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "MCP vészleállító gyorsbillentyű",
   "mcp_human_takeover_cooldown_ms": "MCP várakozási idő felhasználói átvétel után",
   "mcp_max_actions_per_sec": "MCP műveletek maximuma másodpercenként",
-  "mcp_spectator_virtual_display": "Elszigetelt Spectator virtuális kijelző előnyben részesítése MCP-hez"
+  "mcp_spectator_virtual_display": "Elszigetelt Spectator virtuális kijelző előnyben részesítése MCP-hez",
+  "stream_tip": {
+    "title": "Streamelési tipp",
+    "switch": "Váltás erre: {rate}",
+    "try": "{rate} kipróbálása",
+    "back": "Vissza erre: {rate}",
+    "keep": "{rate} megtartása",
+    "no": "Nem, köszönöm",
+    "why": "Miért?",
+    "why_title": "Miért ez a tipp?",
+    "side": "{rate} · Streamek: {streams} · {minutes} perc",
+    "lossy": "Elveszett képek a másodpercek {percent}%-ában",
+    "done": "A következő streamtől {rate} érvényes itt: {device}.",
+    "undo": "Visszavonás",
+    "loss": "Az utolsó {streams} streamből {lost} során vesztek el képek {rate} mellett. Eszköz: {device}.",
+    "missed": "{rate} nem hozta a várt eredményt itt: {device}. Visszaállítja erre: {before}?",
+    "source": "Ez a számítógép mérte az eszköz jelentései alapján. Semmit sem küldött el sehová.",
+    "promise": "A módosítás a következő streamtől korlátozza a bitrátát itt: {device}. További néhány este után a Rubylight ellenőrzi, hogy segített-e."
+  },
+  "mcp_troubleshooting_enabled": "MI-asszisztens keresheti a streamelési hibákat"
 }

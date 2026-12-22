@@ -3,6 +3,7 @@
   import Icon from '../components/Icon.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import ConnectionHelp from '../components/help/ConnectionHelp.svelte';
+  import GraphicsCheckPanel from '../components/help/GraphicsCheckPanel.svelte';
   import SupportBundlePanel from '../components/help/SupportBundlePanel.svelte';
   import LogAnalysisPanel from '../components/maintenance/LogAnalysisPanel.svelte';
   import { session } from '../lib/session.svelte';
@@ -16,6 +17,7 @@
   </PageHeader>
   <ConnectionHelp metadata={session.metadata} />
   <LogAnalysisPanel />
+  <GraphicsCheckPanel />
   <SupportBundlePanel />
   <footer class="about-footer">
     <span>Rubylight{#if session.metadata?.version}{' '}<span class="num">{session.metadata.version}</span>{/if} · GPL-3.0</span>

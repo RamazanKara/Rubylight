@@ -1837,12 +1837,16 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
             cmd = ['cargo', 'check', '-j', jobs, '--tests', '--locked', '--target-dir', str(target),
                    '--message-format=json', *args]
             return run(cmd, log, root / CLIENT_WORKSPACE, env, json_messages=True) == 0
+        ok = True
         for command in client_commands(root, check.items, use_nextest=has_nextest(env), jobs=int(jobs),
                                        target=target, local=local, check_only=check.check_only):
             if run(command, log, root / CLIENT_WORKSPACE, env,
                    json_messages='--message-format=json' in command) != 0:
-                return False
-        return True
+                ok = False
+                # Before a push one failed test must not hide what Clippy has to say.
+                if not local:
+                    break
+        return ok
     if check.kind == 'service':
         # Its own workspace, in a folder of this worktree's target dir; without a
         # developer's linker flags, as its release build (rust/service/build.ps1).

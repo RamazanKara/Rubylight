@@ -40,6 +40,8 @@ pub const CONTROL_REQUEST_TIMEOUT: Duration =
 /// The host answers these only when they are done: taking control can create the spectator
 /// display and rearrange the others, and long text is typed in checked pieces.
 const SLOW_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// AI troubleshooting reads the log's end and may list the graphics cards.
+const ASSIST_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Target bridge selection mode for `--target`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -598,6 +600,7 @@ struct FramedConn {
 fn request_timeout(op: &McpOp) -> Duration {
     match op {
         McpOp::ScreenCapture { .. } => CAPTURE_REQUEST_TIMEOUT,
+        McpOp::Assist { .. } => ASSIST_REQUEST_TIMEOUT,
         McpOp::KeyboardType { .. }
         | McpOp::AgentControl {
             action: AgentControlAction::RequestControl | AgentControlAction::SelectSpectatorDisplay,

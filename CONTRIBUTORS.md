@@ -32,7 +32,8 @@ People who reported issues, requested features, tested builds and gave feedback 
 - [Annex](https://github.com/mattxslv/annex) by [mattxslv](https://github.com/mattxslv)
 - [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) by [SplitScreen-Me](https://github.com/SplitScreen-Me)
 - [AMDNR](https://github.com/3zwr1/AMD-NR---OptiScaler) by [3zwr1](https://github.com/3zwr1)
-- [Spleen](https://github.com/fcambus/spleen) by [fcambus](https://github.com/fcambus)
+- [Spleen](https://github.com/fcambus/spleen) by [fcambus](https://github.com/fcambus), the couch menu's font up to 8.0
+- [Figtree](https://github.com/erikdkennedy/figtree) by [erikdkennedy](https://github.com/erikdkennedy) and the Figtree Project Authors, the font of the consoles, the couch menu and Nightjar
 
 [NOTICE](NOTICE) and [rust/THIRD_PARTY.md](rust/THIRD_PARTY.md) list every component and its license.
 

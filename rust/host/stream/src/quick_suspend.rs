@@ -96,7 +96,9 @@ impl Tracker {
 }
 
 /// How long a Quick-Suspended game keeps its retained virtual display while
-/// disconnected (`dd_paused_virtual_display_timeout_secs`; 0 = indefinitely).
+/// disconnected (`dd_paused_virtual_display_timeout_secs`; 0 = indefinitely). Displays stay as they
+/// are until then: changing them under a game whose threads are suspended can cost it its swap
+/// chain or its Direct3D device when it resumes.
 pub(crate) fn paused_display_timeout(
     config: &butterpollo_config::config::Config,
 ) -> Option<std::time::Duration> {

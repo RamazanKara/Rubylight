@@ -14,7 +14,7 @@ use super::chord::{
     CornerHold, MOUSE_LEFT, OpenWith, PadChord, TOUCH_CANCEL, TOUCH_CANCEL_ALL, TOUCH_DOWN,
     TOUCH_UP,
 };
-use super::{Nav, Shared};
+use super::{Nav, Shared, Way};
 use crate::input::Input;
 
 pub const REPEAT_DELAY: Duration = Duration::from_millis(400);
@@ -314,8 +314,8 @@ impl Filter {
         self.repeat = None;
         self.accept_held = false;
     }
-    fn request_open(&mut self, out: &mut Outcome) -> bool {
-        match self.shared.open() {
+    fn request_open(&mut self, way: Way, out: &mut Outcome) -> bool {
+        match self.shared.open_by(way) {
             Ok(_) => {
                 self.opened(out);
                 true
@@ -343,11 +343,11 @@ impl Filter {
             if self.open {
                 self.request_close(out);
             } else {
-                self.request_open(out);
+                self.request_open(Way::Controller, out);
             }
         }
         if !self.open && self.corner.fire(now, pointer) {
-            self.request_open(out);
+            self.request_open(Way::Corner, out);
         }
         if let Some((pad, dir, at)) = self.repeat
             && at <= now
@@ -447,7 +447,7 @@ impl Filter {
                 ),
             };
         }
-        if self.open_with.keyboard && key_chord && self.request_open(out) {
+        if self.open_with.keyboard && key_chord && self.request_open(Way::Keyboard, out) {
             return false;
         }
         if let Input::Controller { active, .. } = *event {

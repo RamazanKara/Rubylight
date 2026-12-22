@@ -37,13 +37,9 @@ SITE_URL = "https://ramazankara.github.io/Rubylight/"
 # Internal planning and design notes: in the repository, not on the site.
 # Links to them from published pages go to GitHub.
 INTERNAL = {
-    "docs/rubylight-3.0-plan.md",
     "docs/status.md",
     "docs/couch-menu-design.md",
     "docs/encoder-focus-design.md",
-    "docs/bug-hunt-2026-10-28.md",
-    "docs/stability-audit-2026-10-18.md",
-    "docs/pyrowave-d3d12-audit-2026-10-18.md",
     "docs/webrtc-design.md",
     "docs/wake-and-audio-design.md",
 }
@@ -57,8 +53,10 @@ PAGES = sorted(
     + [
         "rust/PERFORMANCE.md",
         "rust/PERFORMANCE_WORK.md",
+        "rust/performance/2026-10.md",
         "rust/README.md",
         "rust/RELEASE_NOTES.md",
+        "rust/RELEASE_NOTES_OLD.md",
         "rust/THIRD_PARTY.md",
     ]
 )

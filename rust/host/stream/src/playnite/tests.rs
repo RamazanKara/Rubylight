@@ -450,6 +450,7 @@ fn failed_sync_retries_on_the_next_watch_tick() {
         playnite: None,
         settings: String::new(),
         synced: None,
+        covers_waiting: false,
     };
     let at = Instant::now();
     assert!(
@@ -471,6 +472,7 @@ fn failed_sync_retries_on_the_next_watch_tick() {
                 Ok(Outcome {
                     changed: false,
                     games: 2,
+                    covers_waiting: false,
                 })
             },
         )
@@ -478,6 +480,11 @@ fn failed_sync_retries_on_the_next_watch_tick() {
     }
     assert_eq!(calls, 1);
     assert_eq!(watch.synced, Some(at + Duration::from_secs(30)));
+    // Ten minutes to the next sync, one while covers wait.
+    let after = |seconds: u64| at + Duration::from_secs(30 + seconds);
+    assert!(!watch.due(1, "settings", after(599)) && watch.due(1, "settings", after(600)));
+    watch.covers_waiting = true;
+    assert!(!watch.due(1, "settings", after(59)) && watch.due(1, "settings", after(60)));
 }
 #[test]
 fn the_tick_keeps_the_fullscreen_entry_without_rewriting_the_library() {

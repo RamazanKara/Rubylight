@@ -7,40 +7,95 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-    time::SystemTime,
+    sync::{LazyLock, Mutex, PoisonError},
+    time::{Duration, SystemTime},
 };
 
+/// Covers larger than this are neither served nor hashed.
+const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+/// How many files each cache below remembers: covers, wide art and icons of a library of about ten
+/// thousand games. A full one starts over.
+const REMEMBERED: usize = 32_768;
+/// How old a file's time must be before what was read from it is remembered: one changed within the
+/// clock's granularity may change again with the same size and time.
+const SETTLED: Duration = Duration::from_secs(2);
+
+/// A file's size and time: what was read from it holds while neither moved.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct CoverStamp {
+struct FileStamp {
     len: u64,
-    modified: Option<SystemTime>,
+    modified: SystemTime,
+}
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Option<Self> {
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+        })
+    }
+    fn settled(&self) -> bool {
+        self.modified.elapsed().is_ok_and(|age| age >= SETTLED)
+    }
+    /// The stamp of the cover at `path` as the alias state keeps it, with a checksum for the path:
+    /// the state is written with every save.
+    fn saved(&self, path: &Path) -> Option<String> {
+        let since = self.modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        let path = crc(&path.to_string_lossy());
+        Some(format!("{}|{}|{path}", self.len, since.as_nanos()))
+    }
 }
 
-fn cover_hash(path: &Path) -> Option<String> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (CoverStamp, String)>>> = OnceLock::new();
+type Remembered<T> = LazyLock<Mutex<HashMap<PathBuf, (FileStamp, T)>>>;
+fn recall<T: Clone>(cache: &Remembered<T>, path: &Path, stamp: &FileStamp) -> Option<T> {
+    let cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    let (last, value) = cache.get(path)?;
+    (last == stamp).then(|| value.clone())
+}
+fn remember<T>(cache: &Remembered<T>, path: &Path, stamp: FileStamp, value: T) {
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= REMEMBERED && !cache.contains_key(path) {
+        cache.clear();
+    }
+    cache.insert(path.to_owned(), (stamp, value));
+}
+
+/// The covers' hashes this process read, by path.
+static HASHES: Remembered<String> = LazyLock::new(Default::default);
+
+#[cfg(test)]
+thread_local! {
+    /// How many files this thread opened for their first bytes, and how many it read whole.
+    static OPENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The SHA-256 of a cover, and its stamp for the alias state once the file is settled. `known` is
+/// the hash the state holds with the stamp it was read at, so an unchanged cover is not read again,
+/// not even after a restart: a library of 3,000 covers is gigabytes.
+fn cover_hash(path: &Path, known: Option<(&str, &str)>) -> Option<(String, Option<String>)> {
     let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+    if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
         return None;
     }
-    let stamp = CoverStamp {
-        len: meta.len(),
-        modified: meta.modified().ok(),
-    };
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some((cached_stamp, cached_hash)) = cache.lock().unwrap().get(path)
-        && *cached_stamp == stamp
+    let stamp = FileStamp::of(&meta);
+    let saved = stamp
+        .filter(FileStamp::settled)
+        .and_then(|stamp| stamp.saved(path));
+    if let (Some(saved), Some((last, hash))) = (&saved, known)
+        && last == saved
     {
-        return Some(cached_hash.clone());
+        return Some((hash.to_owned(), Some(last.to_owned())));
     }
-    let bytes = std::fs::read(path).ok()?;
-    let digest = hex::encode(crypto::hash(&bytes));
-    let mut guard = cache.lock().unwrap();
-    if guard.len() >= 4096 {
-        guard.clear();
+    if let Some(hash) = stamp.and_then(|stamp| recall(&HASHES, path, &stamp)) {
+        return Some((hash, saved));
     }
-    guard.insert(path.to_path_buf(), (stamp, digest.clone()));
-    Some(digest)
+    #[cfg(test)]
+    HASHED.set(HASHED.get() + 1);
+    let digest = hex::encode(crypto::hash(&std::fs::read(path).ok()?));
+    if let Some(stamp) = stamp {
+        remember(&HASHES, path, stamp, digest.clone());
+    }
+    Some((digest, saved))
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -49,6 +104,9 @@ struct AliasState {
     current_id: String,
     #[serde(default)]
     cover_fingerprint: String,
+    /// The cover file `cover_fingerprint` was read from ([`FileStamp::saved`]), empty when unknown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    cover_file: String,
     #[serde(default, deserialize_with = "aliases")]
     aliases: BTreeSet<String>,
 }
@@ -74,30 +132,39 @@ fn crc(s: &str) -> String {
         .to_string()
 }
 /// Artwork accepted by Moonlight, bounded before it is read for hashing. A network or device path
-/// is never opened ([`crate::network_path`]); [`network_covers`] names the apps that have one.
+/// is never opened ([`crate::network_path`]); [`network_covers`] names the apps that have one. Every
+/// library request and save asks this of every cover, so a settled file is opened once.
 fn image(path: &Path) -> Option<&'static str> {
     use std::io::Read;
+    static KINDS: Remembered<Option<&'static str>> = LazyLock::new(Default::default);
     if crate::network_path::refused(&path.to_string_lossy()).is_some() {
         return None;
     }
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return None;
-    };
-    let mut header = [0; 8];
-    if !(file
-        .metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
-        && file.read_exact(&mut header).is_ok())
-    {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IMAGE_BYTES {
         return None;
     }
-    if &header == b"\x89PNG\r\n\x1a\n" {
+    let stamp = FileStamp::of(&meta).filter(FileStamp::settled);
+    if let Some(kind) = stamp.and_then(|stamp| recall(&KINDS, path, &stamp)) {
+        return kind;
+    }
+    #[cfg(test)]
+    OPENED.set(OPENED.get() + 1);
+    // Not remembered: a file another program holds may be readable the next time.
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0; 8];
+    file.read_exact(&mut header).ok()?;
+    let kind = if &header == b"\x89PNG\r\n\x1a\n" {
         Some("png")
     } else if header.starts_with(b"\xff\xd8\xff") {
         Some("jpeg")
     } else {
         None
+    };
+    if let Some(stamp) = stamp {
+        remember(&KINDS, path, stamp, kind);
     }
+    kind
 }
 /// The icon a Playnite sync saved for `app` (`playnite-icon-path`), served
 /// as `/api/apps/{uuid}/icon`. Only a PNG.
@@ -207,10 +274,18 @@ pub fn assign(apps: &mut [App], document: &mut Value, assets: &Path) -> Result<(
         app.aliases.clear();
         let uuid = app.extra.get("uuid").and_then(Value::as_str).unwrap_or("");
         let path = artwork(app, assets);
-        let hash = if path == assets.join("box.png") {
+        let cover = if path == assets.join("box.png") {
             None
         } else {
-            cover_hash(&path)
+            let known = persisted.get(uuid).and_then(|state| {
+                let hash = state.cover_fingerprint.strip_prefix("sha256:")?;
+                Some((state.cover_file.as_str(), hash))
+            });
+            cover_hash(&path, known)
+        };
+        let (hash, cover_file) = match cover {
+            Some((hash, file)) => (Some(hash), file.unwrap_or_default()),
+            None => (None, String::new()),
         };
         let legacy = if uuid.is_empty() {
             format!("{}{}", app.name, hash.clone().unwrap_or_default())
@@ -238,8 +313,9 @@ pub fn assign(apps: &mut [App], document: &mut Value, assets: &Path) -> Result<(
                 .or_insert_with(|| AliasState {
                     current_id: plain.clone(),
                     cover_fingerprint: fingerprint.clone(),
-                    aliases: BTreeSet::new(),
+                    ..AliasState::default()
                 });
+            state.cover_file = cover_file;
             if state.current_id.is_empty() {
                 state.current_id = plain.clone();
             }
@@ -383,6 +459,73 @@ mod tests {
         assert_ne!(old, apps[0].id());
         assert!(apps[0].aliases.contains(&old));
         assert_eq!(doc["root"]["other"], 123);
+    }
+    /// A library of 3,000 games, each with these pictures, saved an hour ago.
+    fn big_library(folder: &Path, pictures: &[&str]) -> Vec<App> {
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        let art = |name: String| {
+            let path = folder.join(name);
+            let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+            bytes.extend_from_slice(path.to_string_lossy().as_bytes());
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(old).unwrap();
+            path.display().to_string()
+        };
+        (0..GAMES)
+            .map(|at| {
+                let mut app = json!({"name": format!("Game {at}"), "uuid": format!("game-{at}")});
+                for picture in pictures {
+                    app[*picture] = json!(art(format!("{picture}-{at}.png")));
+                }
+                serde_json::from_value(app).unwrap()
+            })
+            .collect()
+    }
+    const GAMES: usize = 3000;
+    #[test]
+    fn covers_of_a_big_library_are_read_once_and_not_again_after_a_restart() {
+        let d = tempfile::tempdir().unwrap();
+        let mut apps = big_library(d.path(), &["image-path"]);
+        let mut state = json!({});
+        let mut reads = |apps: &mut Vec<App>| {
+            HASHED.set(0);
+            assign(apps, &mut state, d.path()).unwrap();
+            HASHED.get()
+        };
+        assert_eq!(reads(&mut apps), GAMES);
+        let ids: Vec<u32> = apps.iter().map(App::id).collect();
+        // A restarted host has only the saved state.
+        HASHES.lock().unwrap().clear();
+        assert_eq!(reads(&mut apps), 0);
+        assert_eq!(apps.iter().map(App::id).collect::<Vec<_>>(), ids);
+        // One new cover is one read, and gives that game alone a new id.
+        let changed = apps[7].extra["image-path"].as_str().unwrap();
+        std::fs::write(changed, b"\x89PNG\r\n\x1a\nanother cover").unwrap();
+        assert_eq!(reads(&mut apps), 1);
+        let differ = apps.iter().zip(&ids).filter(|(app, id)| app.id() != **id);
+        assert_eq!(differ.count(), 1);
+    }
+    #[test]
+    fn a_library_request_opens_a_settled_picture_once() {
+        let d = tempfile::tempdir().unwrap();
+        let apps = big_library(d.path(), &["image-path", "hero-path"]);
+        let look = || {
+            OPENED.set(0);
+            for app in &apps {
+                assert_ne!(artwork(app, d.path()), d.path().join("box.png"));
+                assert!(hero_artwork(app, d.path()).is_some());
+            }
+            OPENED.get()
+        };
+        assert_eq!(look(), 2 * GAMES);
+        assert_eq!(look(), 0);
+        // A picture that is replaced or goes is seen at once.
+        let cover = PathBuf::from(apps[0].extra["image-path"].as_str().unwrap());
+        std::fs::write(&cover, b"no picture any more").unwrap();
+        assert_eq!(artwork(&apps[0], d.path()), d.path().join("box.png"));
+        std::fs::remove_file(&cover).unwrap();
+        assert_eq!(artwork(&apps[0], d.path()), d.path().join("box.png"));
     }
     #[test]
     fn the_icon_is_the_synced_png_and_nothing_else() {

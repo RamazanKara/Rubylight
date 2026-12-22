@@ -533,14 +533,6 @@ Copyright (c) 2002-2020 Lee Salzman, MIT. A copy changed by Rubylight and Nightj
 client/protocol/vendor/rusty_enet; its Cargo.toml lists the changes and its LICENSE holds the full
 notice.
 
-Spleen font
-
-The couch menu embeds bitmaps converted from Spleen 2.2.0 (8x16 and 16x32) by
-Frederic Cambus, Copyright (c) 2018-2026 Frederic Cambus. BSD 2-Clause; the full
-notice, source URL and SHA-256 are in
-rust/core/input-policy/src/couch_menu/font/LICENSE-spleen.txt.
-https://github.com/fcambus/spleen
-
 SADIE II HRTF data
 
 Headphone surround uses head-related impulse responses from the SADIE II database,
@@ -745,9 +737,16 @@ These components ship with their license texts beside them:
   text in client/app/src/main/assets/pyrowave_notices.txt.
 - AMD FSR 1 (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.): text in
   client/app/src/main/assets/NOTICE-FSR1.txt.
-- Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors):
-  text in client/app/src/main/assets/Figtree-OFL.txt and, for the web console and the browser
-  players, in rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them.
+- Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors,
+  https://github.com/erikdkennedy/figtree), in Nightjar and in the Rubylight host:
+  - Nightjar's Android, desktop and website copies: text in
+    client/app/src/main/assets/Figtree-OFL.txt, client/protocol/desktop/assets/Figtree-OFL.txt
+    and client/site/assets/Figtree-OFL.txt;
+  - the web console and browser players, rust/web/src/assets/fonts/Figtree.woff2: text in
+    rust/web/public/licenses/Figtree-OFL.txt, which the host serves beside them;
+  - the couch menu, which embeds client/protocol/desktop/assets/Figtree-400.ttf, -600.ttf and
+    -700.ttf in the host through rust/core/input-policy/src/couch_menu/font.rs. Host packages
+    carry the same text as licenses/Figtree-OFL.txt.
 - dav1d (BSD-2-Clause), linked by the desktop FFmpeg builds: its COPYING is copied into
   desktop packages as licenses-dav1d/COPYING by
   client/protocol/desktop-media/ffmpeg-decode-only.sh, and as licenses/dav1d/COPYING by

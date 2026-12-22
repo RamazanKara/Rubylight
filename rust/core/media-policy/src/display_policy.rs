@@ -199,7 +199,7 @@ fn report_mode_with(
     }
     if check_hdr {
         if requested.2.is_some_and(|hdr| hdr != actual.3) {
-            warnings.set("display_hdr", &format!("Requested display HDR state was not applied; capture source HDR is {}. The display may lack HDR or be shared. Check Windows HDR and the display policy, or reconnect with HDR disabled.", if actual.3 { "on" } else { "off" }));
+            warnings.set("display_hdr", &format!("Requested display HDR state was not applied; capture source HDR is {}. The display may lack HDR or be shared. Check Windows HDR and the display settings, or reconnect with HDR disabled.", if actual.3 { "on" } else { "off" }));
         } else {
             warnings.clear("display_hdr");
         }

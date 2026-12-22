@@ -1,5 +1,5 @@
 import hashlib
-import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest
+import contextlib, http.server, io, json, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile, threading, tomllib, unittest, zipfile
 from unittest import mock
 
 import yaml
@@ -130,6 +130,34 @@ class Filters(unittest.TestCase):
                 if 'key: ios-media-' in line or 'key: tvos-media-' in line:
                     for name in ('ios-deps.sh', *shared, *(ios_only if 'key: ios-' in line else ())):
                         self.assertIn(name, line, f'{wf_path}: {line}')
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the script with stand-ins for its tools')
+    def test_the_mac_media_libraries_answer_with_their_folder_alone_also_when_they_are_built(self):
+        # nightjar-macos.yml takes the folder from the script's output. Only a run without the cache builds here.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            tools = {name: 'echo "$0 $*"; echo progress >&2' for name in
+                     ('cmake', 'meson', 'ninja', 'pkg-config', 'make', 'patch', 'curl', 'clang')}
+            tools['shasum'] = 'cat >/dev/null; case "$*" in *--check*) ;; *) echo 0123456789abcdef ;; esac'
+            tools['tar'] = """echo unpacking
+while [ "$1" != -C ]; do shift; done
+for name in LICENSE.txt LICENSE.md COPYING COPYING.LGPLv2.1; do : > "$2/$name"; done
+printf '#!/bin/sh\necho configuring\n' > "$2/configure"
+chmod +x "$2"/configure"""
+            (tmp / 'bin').mkdir()
+            for name, body in tools.items():
+                (tmp / 'bin' / name).write_text(f'#!/bin/sh\n{body}\n', encoding='utf-8')
+                (tmp / 'bin' / name).chmod(0o755)
+            env = {**os.environ, 'PATH': f'{tmp / "bin"}{os.pathsep}{os.environ["PATH"]}', 'JOBS': '1'}
+            env.pop('NIGHTJAR_PYROWAVE_METAL', None)
+            script = ci.ROOT / 'client/protocol/desktop-media/macos-deps.sh'
+            run = lambda: subprocess.run(['bash', str(script), str(tmp / 'cache'), 'arm64'], env=env,
+                                         capture_output=True, text=True, check=True)
+            built, kept = run(), run()
+            self.assertIn('configuring', built.stderr)
+            self.assertEqual(kept.stderr, '')
+            for answer in (built, kept):
+                self.assertTrue((pathlib.Path(answer.stdout.removesuffix('\n')) / '.complete').is_file(), answer.stdout)
 
     def test_a_nightjar_release_shares_its_apple_library_caches(self):
         # Only a pull request, a manual run of ios.yml or macos.yml, and an earlier dry run fill these in
@@ -546,9 +574,11 @@ class Filters(unittest.TestCase):
             wf = yaml.safe_load((ci.ROOT / wf_path).read_text(encoding='utf-8'))
             desktop_steps = wf['jobs']['desktop']['steps']
             first = next(s for s in desktop_steps if s.get('name') in ('Test the desktop client', 'Test and lint the desktop client'))
-            # Clippy covers the workspace in one of the jobs.
-            self.assertIn('cargo clippy --workspace --all-targets --keep-going --locked -- -D warnings',
-                          '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps']), wf_path)
+            # Clippy covers the workspace in one of the jobs: the C library apart, which has no std to unwind with.
+            runs = '\n'.join(s.get('run', '') for job in wf['jobs'].values() for s in job['steps'])
+            for command in ('cargo clippy --workspace --exclude rubylight-protocol-ffi --all-targets --keep-going',
+                            'CARGO_PROFILE_DEV_PANIC=abort cargo clippy -p rubylight-protocol-ffi --all-targets'):
+                self.assertIn(f'{command} --locked -- -D warnings', runs, wf_path)
             pq = next(s for s in desktop_steps if s.get('name') == 'Test the PQ present pass')
             self.assertEqual(first['env']['NIGHTJAR_REQUIRE_GLSLANG'], '1', wf_path)
             first_line = next(l for l in first['run'].splitlines() if 'cargo nextest run' in l)
@@ -704,6 +734,53 @@ class Watch(unittest.TestCase):
             code, out, _ = self.main([self.runs(('Developer workflow checks', 'completed', 'success', 'push'))])
         self.assertEqual(code, 2, out)
         self.assertIn('Not started: Rubylight Windows', out)
+
+    def test_mac_jobs_without_a_machine_wait_again_and_real_failures_do_not(self):
+        failed = self.runs(('Nightjar macOS', 'completed', 'failure', 'workflow_dispatch'))
+        passed = self.runs(('Nightjar macOS', 'completed', 'success', 'workflow_dispatch'))
+        none = dict(name='DMG', conclusion='cancelled', steps=[])
+        built = dict(name='gate', conclusion='success', steps=[{}])
+
+        def watch(lists, *jobs, name='Nightjar macOS', heads=lambda: 'abc'):
+            calls = []
+
+            def gh(*args, check=True):
+                self.assertFalse(check and args[:2] == ('run', 'rerun'), 'a refused restart ends no wait')
+                calls.append(args)
+                if args[:2] == ('run', 'list'):
+                    return (lists.pop(0) if len(lists) > 1 else lists[0]).replace('Nightjar macOS', name)
+                return json.dumps(dict(jobs=jobs)) if args[:2] == ('run', 'view') else ''
+            with mock.patch.object(ci, 'gh', side_effect=gh), mock.patch.object(ci, 'remote_head', side_effect=lambda _: heads()), \
+                    mock.patch.object(ci, 'branch_files', return_value=[]), mock.patch.object(ci.time, 'sleep'), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = ci.main(['wip/x', '--poll', '0', '--settle', '0', '--digest-lines', '0'])
+            return code, calls.count(('run', 'rerun', '0', '--failed'))
+
+        self.assertEqual(watch([failed, passed], built, none), (0, 1))
+        self.assertEqual(watch([failed], built, none), (1, 3), 'no more than three times')
+        self.assertEqual(watch([failed], none, dict(none, conclusion='failure', steps=[{}])), (1, 0))
+        self.assertEqual(watch([failed], built, dict(none, steps=[{}])), (1, 0), 'stopped while it ran')
+        self.assertEqual(watch([failed], built, none, name='Nightjar Windows'), (1, 0))
+        moved = iter(['abc', 'def'])
+        self.assertEqual(watch([failed], built, none, heads=lambda: next(moved)), (1, 0), "a newer commit's Macs go on")
+
+    def test_a_question_outlives_a_short_outage_and_a_start_is_never_repeated(self):
+        def answers(*items):
+            return mock.patch.object(ci.subprocess, 'run', side_effect=[
+                mock.Mock(returncode=code, stdout=out, stderr=err) for code, out, err in items])
+        away = (1, '', 'failed to get runs: HTTP 503: No server is currently available')
+        with mock.patch.object(ci.time, 'sleep') as sleep:
+            with answers(away, away, (0, '[]', '')):
+                self.assertEqual(ci.gh('run', 'list'), '[]')
+            self.assertEqual(sleep.call_count, 2)
+            sleep.reset_mock()
+            for args, answer in ((('run', 'list'), (1, '', 'HTTP 404: Not Found')), (('workflow', 'run', 'x.yml'), away)):
+                with answers(answer), self.assertRaises(SystemExit):
+                    ci.gh(*args)
+            with answers(*[away] * 6), self.assertRaises(SystemExit) as end:
+                ci.gh('run', 'list')
+            self.assertIn('503', str(end.exception))
+            self.assertEqual(sleep.call_count, 5)
 
     def test_an_unpushed_branch_pushes_nothing(self):
         out = io.StringIO()
@@ -945,7 +1022,7 @@ class NightjarProfiles(unittest.TestCase):
                 for name, job in (workflow.get('jobs') or {}).items():
                     script = '\n'.join(str(step.get('run', '')) for step in job.get('steps', []))
                     # The five desktop crates together hold a program and tests that start it.
-                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace --all-targets)', script):
+                    if re.search(r'cargo (clippy|nextest run)[^\n]*(-p nightjar-desktop |--workspace )', script):
                         env = {**(workflow.get('env') or {}), **(job.get('env') or {})}
                         found.append(f'{folder}/{path.name} {name}')
                         with self.subTest(job=found[-1]):
@@ -971,6 +1048,14 @@ class NightjarPlayWorkflow(unittest.TestCase):
         self.assertIn("!github.event.release.prerelease", upload_if)
         self.assertIn("!contains(inputs.tag, '-')", upload_if)
         self.assertIn("'-rc.'", upload_if)
+
+        # Production only takes a beta release, by hand.
+        self.assertTrue({'promote', 'withdraw_production'} <= set(play_on['workflow_dispatch']['inputs']))
+        self.assertTrue(play['jobs']['upload']['env']['TRACK'].endswith("|| 'beta' }}"))
+        steps = {step.get('name'): step for step in play['jobs']['upload']['steps']}
+        self.assertIn('^(internal|alpha|beta)$', steps['Check auto-upload and service account']['run'])
+        self.assertIn("env.NO_UPLOAD != 'true'", steps['Upload to Google Play']['if'])
+        self.assertIn('--promote', steps['Promote beta to production']['run'])
 
         release_job = release['jobs']['release']
         self.assertIn('published', release_job['outputs'])
@@ -1078,6 +1163,33 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
                     check(required, version)
             for optional in ('_arm-webos44.ipk', 'nightjar-decky.zip', 'linux-aarch64.deb'):
                 check(optional, version)
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with a stand-in for gh')
+    def test_an_android_prerelease_ships_the_pictures_of_its_smoke_test(self):
+        client = ci.ROOT / 'client'
+        workflow = yaml.safe_load((client / '.github/workflows/android.yml').read_text(encoding='utf-8'))
+        step = next(s for s in workflow['jobs']['build']['steps'] if s.get('name') == 'Publish pre-release')
+        smoke = (client / 'scripts/emulator-smoke.py').read_text(encoding='utf-8')
+        shots = re.search(r'(?m)^SHOTS = ROOT / "([^"]+)"', smoke)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            # Both builds are tested, and their pictures carry the same names.
+            for name in ('home.png', 'release/home.png'):
+                (work / shots / name).parent.mkdir(parents=True, exist_ok=True)
+                (work / shots / name).write_text(name, encoding='utf-8')
+            (work / 'bin').mkdir()
+            gh = work / 'bin/gh'
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > gh.txt\n', encoding='utf-8')
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}", TAG='v9.9.9-test.1',
+                       NOTES='', GITHUB_REPOSITORY='example/nightjar', GITHUB_SHA='0' * 40)
+            run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], cwd=work, env=env,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertIn('smoke-screenshots.zip', (work / 'gh.txt').read_text(encoding='utf-8').splitlines())
+            with zipfile.ZipFile(work / 'smoke-screenshots.zip') as pictures:
+                packed = sorted(pictures.read(name).decode() for name in pictures.namelist() if name.endswith('.png'))
+        self.assertEqual(packed, ['home.png', 'release/home.png'])
 
     def test_stable_tag_without_release_notes_fails_preflight(self):
         client = ci.ROOT / 'client'
@@ -1657,6 +1769,13 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         self.assertEqual(re.findall(r'profile\.release\.[^\s\'"]*codegen-units=\d+', build),
                          ['profile.release.package.$($own.name).codegen-units=16'])
 
+    def test_a_mac_run_by_hand_tests_an_intel_mac_too(self):
+        for path in ('.github/workflows/nightjar-macos.yml', 'client/.github/workflows/macos.yml'):
+            mac = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))
+            self.assertIs(mac.get('on', mac.get(True))['workflow_dispatch']['inputs']['include_intel']['default'], True, path)
+            runner = mac['jobs']['desktop']['strategy']['matrix']['runner']
+            self.assertRegex(runner, r"inputs\.include_intel\)? && '\[\"macos-26\",\"macos-15-intel\"\]'", path)
+
     def test_macos_universal_runs_in_parallel_and_uses_distinct_media_caches(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release-apple.yml').read_text(encoding='utf-8'))
         release_caches = [s['with'] for s in release['jobs']['mac']['steps']
@@ -1670,7 +1789,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
             self.assertNotIn('--pyrowave-metal', desktop)
             runs = '\n'.join(s.get('run', '') for s in universal['steps'])
             # The plain bundle is built once per architecture: for Apple silicon here, where its dependencies
-            # are compiled anyway, for Intel in the optional native job. Last, as it replaces the Metal bundle.
+            # are compiled anyway, for Intel in the job on an Intel Mac. Last, as it replaces the Metal bundle.
             plain = [s for s in jobs['desktop']['steps'] if 'package-macos.py --debug\n' in s.get('run', '')]
             self.assertEqual([s['if'] for s in plain], ["matrix.runner != 'macos-26'"], path)
             self.assertLess(runs.index('package-macos-universal.py'), runs.index('package-macos.py --debug\n'), path)

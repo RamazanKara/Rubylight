@@ -3,7 +3,8 @@
 //! Windows 10 22H2 and the early Windows 11 releases lack several APIs the
 //! capture and virtual display paths use. Each one is gated here by the build
 //! it first shipped in, with the reason the host logs when it steps around it,
-//! and with a working path beside it (plan decision 1a): WGC without the
+//! and with a working path beside it ("Standing decisions" in
+//! docs/architecture.md): WGC without the
 //! cursor, border or update-interval switches, Desktop Duplication, and the
 //! physical display when no virtual display driver can load.
 //!

@@ -274,17 +274,20 @@ fn a_cover_the_user_or_a_launcher_set_is_never_replaced() {
 
     // A cover set while the lookup ran wins over the one it brings.
     add(&f, json!({"name": "Late", "uuid": "late"}));
+    let looked_up = Wanted {
+        uuid: "late".into(),
+        name: "Late".into(),
+        steam: None,
+    };
     crate::steam::update_apps(&f.host, |apps| {
         let app = apps.iter_mut().find(|app| app["uuid"] == "late").unwrap();
         app["image-path"] = json!("D:/covers/late.png");
         true
     })
     .unwrap();
-    assert!(!assign(
-        &f.host,
-        "late",
-        &f.host.directory.join("covers").join("sgdb_late.png"),
-    ));
+    assert!(!assign(&f.host, &[looked_up], |_| {
+        f.host.directory.join("covers").join("sgdb_late.png")
+    }));
     assert_eq!(image(&f, "late"), "D:/covers/late.png");
 }
 
@@ -890,4 +893,45 @@ fn should_poll_skips_idle_checks_without_api_key_until_key_or_config_changes() {
     // Storing a key invalidates the cache immediately without waiting for a config bump.
     store_key(&f.host, Some(KEY)).unwrap();
     assert!(should_poll(&f.host));
+}
+
+#[test]
+fn a_big_library_gets_its_covers_in_one_save_a_pass() {
+    const GAMES: usize = 3000;
+    let f = Fixture::new();
+    with_key(&f);
+    crate::steam::update_apps(&f.host, |apps| {
+        apps.extend((0..GAMES).map(|at| {
+            json!({"name": format!("Game {at}"), "uuid": format!("g{at}"), "launcher-managed": "auto"})
+        }));
+        true
+    })
+    .unwrap();
+    let covers = f.host.directory.join("covers");
+    std::fs::create_dir_all(&covers).unwrap();
+    // All but the last 20 have their file already, as after a restored backup.
+    for at in 0..GAMES - 20 {
+        std::fs::write(covers.join(format!("sgdb_g{at}.png")), b"\x89PNG\r\n\x1a\n").unwrap();
+    }
+    let before = f.host.config_version.load(Ordering::Acquire);
+    let fake = steamgriddb(true);
+    watch_with(&f.host, &fake);
+    // One save for the files that were there, one for the covers fetched.
+    let saves = f.host.config_version.load(Ordering::Acquire) - before;
+    assert_eq!(saves, 2);
+    let covered = f
+        .host
+        .apps
+        .read()
+        .unwrap()
+        .iter()
+        .filter(|app| app.extra.contains_key(sgdb::COVER_FIELD))
+        .count();
+    assert_eq!(covered, GAMES - 20 + PER_PASS);
+    assert!(image(&f, "g0").ends_with("sgdb_g0.png"));
+    // Its own saves leave the next pass to its timer.
+    with_pace(&f.host, |pace| {
+        assert!(pace.more);
+        assert_eq!(pace.last_version, before + saves);
+    });
 }

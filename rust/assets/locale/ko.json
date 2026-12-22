@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "SDL 게임의 Xbox 호환성",
     "sdl_gamepad_compatibility_desc": "LT와 RT만 인식하는 구형 SDL 게임에서 버튼과 스틱을 다시 사용할 수 있게 합니다. 변경 사항을 적용하려면 게임을 종료한 후 다시 실행하세요.",
     "sdl_gamepad_compatibility_details": "자동 모드에서는 Rubylight가 가상 Xbox One 또는 Xbox Series 컨트롤러 1~4대를 연결한 상태로 게임을 시작할 때 SDL Raw Input을 끕니다. 이 옵션을 켜면 나중에 연결한 컨트롤러에도 적용됩니다. 끄면 게임 기본값을 유지합니다. 명시적으로 지정한 SDL 입력 설정이 우선합니다. XInput은 컨트롤러를 최대 4대까지 지원하며 버튼 배치가 달라질 수 있습니다.",
+    "stream_tips": "스트림 팁",
+    "stream_tips_desc": "화면 손실이 있는 스트림이 몇 번 이어지면 시작 페이지에서 해당 기기에 더 낮은 비트레이트를 제안합니다. 선택하지 않으면 아무것도 바뀌지 않습니다.",
     "capture_gpu_priority": "캡처에 높은 GPU 우선순위 사용",
     "capture_gpu_priority_desc": "GPU를 모두 사용하는 게임보다 캡처와 색상 변환을 먼저 처리합니다. 정지된 바탕 화면을 스트리밍할 때 GPU 사용량이 높거나 화면이 깜박이면 끄세요."
   },
@@ -1437,7 +1439,7 @@
     "on": "켬",
     "off": "끔",
     "hint": "Enter/A: 선택  Esc/B: 뒤로",
-    "hint_first": "Chord: 종료  A: 선택  B: 뒤로",
+    "close": "종료",
     "confirm_expired": "확인 만료 - 다시 누르세요",
     "fail_not_paired": "페어링되지 않음 - 콘솔에서 다시 페어링하세요",
     "fail_no_row": "해당 행이 이 메뉴에 없습니다",
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "MCP 긴급 제어 회수 단축키",
   "mcp_human_takeover_cooldown_ms": "MCP 사용자 개입 후 대기 시간",
   "mcp_max_actions_per_sec": "MCP 초당 최대 작업 수",
-  "mcp_spectator_virtual_display": "MCP에 격리된 Spectator 가상 디스플레이 우선 사용"
+  "mcp_spectator_virtual_display": "MCP에 격리된 Spectator 가상 디스플레이 우선 사용",
+  "stream_tip": {
+    "title": "스트림 팁",
+    "switch": "{rate}(으)로 전환",
+    "try": "{rate} 사용해 보기",
+    "back": "{rate}(으)로 돌아가기",
+    "keep": "{rate} 유지",
+    "no": "아니요",
+    "why": "이유",
+    "why_title": "이 팁이 표시된 이유",
+    "side": "{rate} · 스트림: {streams}회 · {minutes}분",
+    "lossy": "{percent}%의 시간(초)에서 화면 손실",
+    "done": "다음 스트림부터 {device}에 {rate}이(가) 적용됩니다.",
+    "undo": "실행 취소",
+    "loss": "{device}에 {rate}로 한 최근 스트림 {streams}회 중 {lost}회에서 화면이 손실되었습니다.",
+    "missed": "{device}에서 {rate}(으)로 기대한 효과가 없었습니다. {before}(으)로 돌아갈까요?",
+    "source": "기기가 보고한 내용을 바탕으로 이 PC가 측정했습니다. 어디에도 전송되지 않았습니다.",
+    "promise": "다음 스트림부터 {device}의 비트레이트를 제한합니다. 며칠 더 플레이하면 Rubylight가 도움이 되었는지 확인합니다."
+  },
+  "mcp_troubleshooting_enabled": "AI 비서가 스트리밍 문제를 찾도록 허용"
 }

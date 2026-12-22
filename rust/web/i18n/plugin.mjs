@@ -11,11 +11,14 @@ const VIRTUAL = 'virtual:languages';
 const DEV = '/@languages/';
 const ROOT = SRC.replaceAll('\\', '/');
 
+/** What a stream in the browser hears from the host, with why a launch was refused. */
+const STREAM = /^host\/(webrtc\/|stream\/src\/(nvhttp\/launch|process|process\/launch)\.rs$)/;
+
 /** The host's messages a page can get, by where they are written. */
 const HOST = {
   console: () => true,
-  guest: (file) => file.startsWith('host/webrtc/'),
-  play: (file) => file.startsWith('host/webrtc/'),
+  guest: (file) => STREAM.test(file),
+  play: (file) => STREAM.test(file),
   work: (file) => file.includes('workstation') || file.startsWith('host/webrtc/'),
 };
 

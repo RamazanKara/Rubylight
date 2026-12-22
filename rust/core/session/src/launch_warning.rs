@@ -5,12 +5,15 @@
 
 use crate::session::Warning;
 pub use rubylight_protocol::launch_warning::{
-    MAX_CODE_BYTES, MAX_LINE_BREAKS, MAX_MESSAGE_BYTES, VIRTUAL_DISPLAY_DISABLED_BY_CLIENT,
-    VIRTUAL_DISPLAY_UNAVAILABLE, code, is_control_or_format, message,
+    MAX_CODE_BYTES, MAX_LINE_BREAKS, MAX_MESSAGE_BYTES, STEAM_ACCOUNT_KEPT,
+    VIRTUAL_DISPLAY_DISABLED_BY_CLIENT, VIRTUAL_DISPLAY_UNAVAILABLE, code, is_control_or_format,
+    message,
 };
 
 /// Session warning codes a launch reports, first match wins, with the code sent for each.
 const SETUP_WARNINGS: &[(&str, &str)] = &[
+    // Whose saves the game opens comes before how it looks.
+    (STEAM_ACCOUNT_KEPT, STEAM_ACCOUNT_KEPT),
     ("display_virtual", VIRTUAL_DISPLAY_UNAVAILABLE),
     ("display_second_screen", "display_second_screen"),
     ("display_scale", "display_scale"),
@@ -53,6 +56,11 @@ mod tests {
         assert_eq!(
             pick(&warnings[..2]),
             Some(("display_scale".into(), "Scale lowered to 150%.".into()))
+        );
+        let kept = warning(STEAM_ACCOUNT_KEPT, "Another account.");
+        assert_eq!(
+            pick(&[warnings[2].clone(), kept]),
+            Some((STEAM_ACCOUNT_KEPT.into(), "Another account.".into()))
         );
         assert_eq!(pick(&warnings[..1]), None);
         assert_eq!(pick(&[warning("display_virtual", "<b>x</b>")]), None);

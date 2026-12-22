@@ -36,7 +36,8 @@ passed: before a release, on any PC with gh: ends with 0 only if every part pass
 
 What a runner cannot show, and this never claims:
 - A graphics card. There is none, so one registry entry stands in for setup's check and nothing
-  is captured or encoded. No stream runs.
+  is captured or encoded. No stream runs. 7.9.7's setup refuses Intel's, so while it runs an AMD
+  entry and a library under the name of AMD's encoder stand in.
 - A monitor. The display driver must install, start and answer; a display it creates, HDR and
   refresh rates need a real PC.
 - Windows 10 and 11 themselves. The runner is Windows Server 2025, the same build as Windows 11
@@ -68,7 +69,9 @@ PARTS = {'fresh', *(f'update from {old}' for old in OLD)}
 PROFILE = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'Butterpollo' / 'config'
 INSTALL = pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files')) / 'Rubylight'
 PORTABLE = pathlib.Path(r'C:\RubylightPortable')
+SYSTEM32 = pathlib.Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32'
 SERVICE = 'ApolloService'
+PROBE = 'installed_driver_probe.exe'
 HTTP, HTTPS, WEB = 47989, 47984, 47990
 DEVICES = {'gamepad': r'Root\RubylightVirtualGamepad', 'display': r'Root\RubylightVDisplay'}
 INFS = {'gamepad': r'drivers\rubylight-gamepad\rubylight_vgamepad.inf',
@@ -78,7 +81,11 @@ SETTINGS = {'gamepad': 'vhf_xbox', 'fec_percentage': '33', 'mouse_mode': 'virtua
 # Log lines that only say what a runner lacks. Anything else fails the check.
 EXPECTED_HOST_LOG = (
     r'no graphics adapter yet',
+    # Said only when Windows names no graphics card. 7.9.7 left Intel out of the sentence, so its log does not cover it.
+    r'and Windows lists no graphics card with a working driver on this PC\.',
 )
+# 7.9.7's display driver bears the driver kit's version, 10.0.28000, above every Rubylight version.
+KIT_VERSION = {('7.9.7', 'display')}
 EXPECTED_SETUP_LOG = (
     # taskkill's own answer about a program that does not run.
     r'^ERROR: The process "[^"]+" not found\.$',
@@ -107,6 +114,11 @@ WATCHED = (
 def version(text):
     """A dotted version as numbers, for comparing."""
     return tuple(int(part) for part in text.split('.'))
+
+
+def rose(old, name, was, now, expected):
+    """Whether a driver of the earlier version `old` gave way to the candidate's."""
+    return now == expected != was and ((old, name) in KIT_VERSION or version(now) > version(was))
 
 
 def inf_version(data):
@@ -416,7 +428,8 @@ def sha256(path):
     return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 
 
-def host_log(profile=PROFILE):
+def host_log(profile=None):
+    profile = profile or PROFILE
     logs = sorted((profile / 'logs').glob('butterpollo.log*'), key=lambda path: path.stat().st_mtime)
     return '\n'.join(path.read_text(encoding='utf-8', errors='replace') for path in logs)
 
@@ -563,7 +576,7 @@ class Test:
         # Not from the file's name: a pre-release's says -rc.N, its programs may not.
         self.version = locked_version((self.package / 'licenses' / 'Cargo.lock').read_text(encoding='utf-8'))
         # Beside the package's DLLs, which it needs as the host does.
-        self.probe = self.package / 'installed_driver_probe.exe'
+        self.probe = self.package / PROBE
         if (candidate / self.probe.name).is_file():
             shutil.copy2(candidate / self.probe.name, self.probe)
         else:
@@ -715,13 +728,36 @@ INSTALLED_CHECKS = [service_runs, host_answers, files_are_the_candidates, both_d
 
 # The two runs.
 
-def stand_in_graphics_card():
+DISPLAY_ADAPTERS = r'HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+
+
+def stand_in_graphics_card(key='0099', name='Intel(R) UHD Graphics 770', device=r'PCI\VEN_8086&DEV_4680'):
     """Setup installs only where it finds a graphics card with a video encoder. A runner has none, so one entry among
     the display adapters stands in for it. It changes nothing in setup, and the host does not read it."""
-    key = r'HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0099'
-    for name, value in (('DriverDesc', 'Intel(R) UHD Graphics 770'), ('MatchingDeviceId', r'PCI\VEN_8086&DEV_4680')):
-        if code := as_system(['reg.exe', 'add', key, '/v', name, '/t', 'REG_SZ', '/d', value, '/f'], 60):
+    for value, text in (('DriverDesc', name), ('MatchingDeviceId', device)):
+        if code := as_system(['reg.exe', 'add', rf'{DISPLAY_ADAPTERS}\{key}', '/v', value, '/t', 'REG_SZ', '/d', text, '/f'], 60):
             raise RuntimeError(f'reg add ended with {code}')
+
+
+@contextlib.contextmanager
+def card_for(old):
+    """The card a published setup accepts, while it runs. Before 8.0 that was none of Intel's: it wanted an AMD or NVIDIA
+    entry and, in System32, its driver's encoder library, whose presence is all it looks at. Any other library of
+    Windows stands in for that, and both go again before the candidate is judged."""
+    if version(old) >= (8,):
+        yield
+        return
+    library = SYSTEM32 / 'amfrt64.dll'
+    if library.exists():
+        raise RuntimeError(f'{library} is there already, so this is no PC without a graphics card')
+    stand_in_graphics_card('0098', 'AMD Radeon RX 7900 XTX', r'PCI\VEN_1002&DEV_744C')
+    shutil.copyfile(SYSTEM32 / 'version.dll', library)
+    try:
+        yield
+    finally:
+        library.unlink()
+        if code := as_system(['reg.exe', 'delete', rf'{DISPLAY_ADAPTERS}\0098', '/f'], 60):
+            raise RuntimeError(f'reg delete ended with {code}')
 
 
 class Saved:
@@ -817,7 +853,10 @@ def old_version_is_back(test, label, old, files):
 def cut_off(test, old, drivers):
     """Ends setup while it replaces the files, as a power cut would."""
     files = program_files(tree(INSTALL))
-    written = lambda: {path: (path.stat().st_mtime_ns, path.stat().st_ino) for path in map(INSTALL.joinpath, files)
+    # Setup writes every file anew, in order, and the first ones are the same in both versions: a cut there leaves
+    # nothing to bring back. So it waits for one of those that are new or differ.
+    change = [name for name, digest in tree(test.package).items() if files.get(name) != digest and name != PROBE]
+    written = lambda: {path: (path.stat().st_mtime_ns, path.stat().st_ino) for path in map(INSTALL.joinpath, change)
                        if path.is_file()}
     first = written()
 
@@ -826,11 +865,11 @@ def cut_off(test, old, drivers):
         with contextlib.suppress(OSError):  # A file is being replaced at this moment.
             return written() != first
 
-    end_update(test, 'Cut off', 'setup to replace the first file', replacing)
+    end_update(test, 'Cut off', 'setup to replace the first file that changes', replacing)
     now, record = tree(INSTALL), update_record()
-    changed = differences(files, program_files(now))
-    test.check('Cut off: it was in the middle', record.get('phase') == 'installing' and changed,
-               f'{record}, {len(changed)} files of {len(files)} changed, half written: {half_replaced(now)}')
+    changed = [name for name in differences(files, program_files(now)) if name in change]
+    test.check('Cut off: it was in the middle', record.get('phase') == 'installing' and 0 < len(changed) < len(change),
+               f'{record}, {len(changed)} files of the {len(change)} that change, half written: {half_replaced(now)}')
     old_version_is_back(test, 'Cut off', old, files)
     found = devices()
     test.check('Cut off: both devices are as before', found == drivers, f'{drivers} to {found}')
@@ -874,17 +913,17 @@ def cut_off_at_the_drivers(test, old, drivers):
     test.check(f'{label}: the record said so beforehand', record.get('phase') == 'installing'
                and record.get('drivers_started') is True, record)
     record = old_version_is_back(test, label, old, files)
-    found = {name: device['version'] for name, device in devices().items()}
-    changed = [name for name in DEVICES if found.get(name) != drivers[name]['version']]
-    # The older host shows only the error. From 8.0.3 on it adds what this mark means.
-    test.check(f'{label}: the record tells that the drivers may be newer', changed and record.get('drivers_started') is True,
-               f'{record}, drivers {found}, changed: {changed}')
     # Whichever driver Windows ended up with, the PC works with it, and with the older host.
     try:
         found = wait_until('both devices', lambda: (d := devices()).keys() == DEVICES.keys()
                            and all(x['status'] == 'OK' for x in d.values()) and d, 90, 2)
     except TimeoutError:
         found = devices()
+    versions = {name: device['version'] for name, device in found.items()}
+    changed = [name for name in DEVICES if versions.get(name) != drivers[name]['version']]
+    # The older host shows only the error. From 8.0.3 on it adds what this mark means.
+    test.check(f'{label}: the record tells that the drivers may be newer', changed and record.get('drivers_started') is True,
+               f'{record}, drivers {versions}, changed: {changed}')
     test.check(f'{label}: both devices are started', found.keys() == DEVICES.keys()
                and all(device['status'] == 'OK' for device in found.values()), found)
     test.input(label, older_driver='gamepad' not in changed)
@@ -898,8 +937,9 @@ def update(test, old_setup):
         stand_in_graphics_card()
     with step(f'Install {old}', needed=True):
         # A restart it asks for on a fresh PC is no fault of the update.
-        first_log = test.run_setup(f'Install {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
-                                   clean=False, ok=(0, 3010))
+        with card_for(old):
+            first_log = test.run_setup(f'Install {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
+                                       clean=False, ok=(0, 3010))
         check(f'{old} answers', wait_until(old, host_version, 90) == old, host_version())
         before = wait_until('both drivers', lambda: (d := devices()).keys() == DEVICES.keys() and d, 60, 2)
         check(f'both {old} devices are started', all(d['status'] == 'OK' for d in before.values()), before.values())
@@ -927,7 +967,7 @@ def update(test, old_setup):
         after = devices()
         for name in DEVICES:
             was, now = before[name]['version'], after[name]['version']
-            check(f'the {name} driver rose', version(now) > version(was), f'{was} to {now}')
+            check(f'the {name} driver rose', rose(old, name, was, now, test.driver_versions[name]), f'{was} to {now}')
         if test.signed:
             check(f"both drivers keep {old}'s publisher", publishers() == old_publishers, f'{old_publishers} to {publishers()}')
     with step(f'What {old} saved is kept'):
@@ -981,7 +1021,9 @@ def update(test, old_setup):
     with step(f"{old}'s installer changes nothing while the newer version is there"):
         if newer(test.version, old):
             files = tree(INSTALL)
-            logs, code = test.logs(), run([str(old_setup), '--quiet'], 420, ok=None).returncode
+            logs = test.logs()
+            with card_for(old):
+                code = run([str(old_setup), '--quiet'], 420, ok=None).returncode
             text = test.new_logs('Refused', logs)
             check('the older installer refuses', code not in (0, 3010) and 'is newer than this installer' in text,
                   f"exit code {code}; {' / '.join(text.splitlines()[-4:])}")
@@ -1003,8 +1045,9 @@ def update(test, old_setup):
         check('the settings stay', all(re.search(rf'(?m)^{k}\s*=\s*{v}\s*$', text) for k, v in SETTINGS.items()))
         check('the drivers stay', devices().keys() == DEVICES.keys(), list(devices()))
     with step(f'Back to {old}'):
-        text = test.run_setup(f'Back to {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
-                              clean=False, ok=(0, 3010))
+        with card_for(old):
+            text = test.run_setup(f'Back to {old}', lambda: run([str(old_setup), '--quiet'], 420, ok=None).returncode,
+                                  clean=False, ok=(0, 3010))
         # What it said on the fresh PC too is the PC's or its own, not the way back's.
         known = {shape(line) for line in setup_problems(first_log)}
         problems = [line for line in setup_problems(text) if shape(line) not in known]

@@ -15,21 +15,21 @@ Every row links to the method and the raw numbers in the [full record](../rust/P
 | What | Result | Record |
 | --- | --- | --- |
 | Virtual display refresh with a capped game | A test picture capped at 60 fps on the virtual display, HEVC 1080p60 to a laptop, 5 minutes per setting: frame intervals more than 4 ms off 16.7 ms were 0.04 % at 1000 Hz, 0.23 % at twice and 2.22 % at four times the stream rate, with the same time from capture to send (median 2.7 to 2.9 ms). | [November 16](../rust/PERFORMANCE.md#november-16-virtual-display-refresh-and-a-capped-games-frame-spacing) |
-| Frame timing record, 1080p60, loopback | Median capture to client present, measured on 3.0.0-rc.2: AV1 5.89 ms, H.264 6.92 ms, HEVC 8.37 ms, PyroWave 11.14 ms (with the probe fix). Decode medians 3.17, 3.72, 5.12 and 1.22 ms. | [rc.2 record](../rust/PERFORMANCE.md#october-26-300-rc2-against-the-published-numbers), [baselines](../rust/PERFORMANCE.md#october-23-per-frame-timing-record-baselines) |
+| Frame timing record, 1080p60, loopback | Median capture to client present, measured on 3.0.0-rc.2: AV1 5.89 ms, H.264 6.92 ms, HEVC 8.37 ms, PyroWave 11.14 ms (with the probe fix). Decode medians 3.17, 3.72, 5.12 and 1.22 ms. | [rc.2 record](../rust/performance/2026-10.md#october-26-300-rc2-against-the-published-numbers), [baselines](../rust/performance/2026-10.md#october-23-per-frame-timing-record-baselines) |
 | PyroWave with a link hint | PyroWave 1080p60 at 20 Mbps over loopback, paced as for a wired client that reports its link (as Nightjar does): median capture to client present 2.35 ms; 7.05 ms at 400 Mbps. | [November 1](../rust/PERFORMANCE.md#november-1-pyrowave-send-spread-with-and-without-a-link-hint) |
-| Scene cuts encoded again | HEVC 1440p60 at 250 Mbps with 0.3 % random loss, 45 s, two runs per arm: freezes after scene cuts fell from 15 to 0. | [October 28](../rust/PERFORMANCE.md#october-28-oversize-scene-cuts-encoded-again-as-keyframes) |
-| Wi-Fi pacing from the first frame | HEVC 1080p60 at 47 Mbit/s on 2.4 GHz Wi-Fi, three runs per arm: unrecoverable frames per run 61 to 15.7; median unchanged at 4.7 ms on 5 GHz. | [October 25](../rust/PERFORMANCE.md#october-25-wi-fi-pacing-hint-on-a-real-laptop) |
+| Scene cuts encoded again | HEVC 1440p60 at 250 Mbps with 0.3 % random loss, 45 s, two runs per arm: freezes after scene cuts fell from 15 to 0. | [October 28](../rust/performance/2026-10.md#october-28-oversize-scene-cuts-encoded-again-as-keyframes) |
+| Wi-Fi pacing from the first frame | HEVC 1080p60 at 47 Mbit/s on 2.4 GHz Wi-Fi, three runs per arm: unrecoverable frames per run 61 to 15.7; median unchanged at 4.7 ms on 5 GHz. | [October 25](../rust/performance/2026-10.md#october-25-wi-fi-pacing-hint-on-a-real-laptop) |
 | Client error correction | Retroid Pocket 6 on real Wi-Fi, HEVC 1080p60 at 150 Mbps: Automatic error correction lost 14 frames over six runs without its 10 % floor and none over four runs with it. | [November 1](../rust/PERFORMANCE.md#november-1-client-error-correction-on-real-wi-fi-retroid) |
-| WebRTC | AV1 1080p60, Microsoft Edge on the same PC over loopback: median glass to glass 17 ms. From a frame to its last packet with a game running: 185 µs for P frames (402 µs on 3.1.0), 1,047 µs for key frames (2,825 µs). | [WebRTC run](../rust/PERFORMANCE.md#october-25-webrtc-on-the-real-host-pacing-rtx-90-and-120-fps-4k-and-hdr-b5b), [3.1.1 notes](../rust/RELEASE_NOTES.md#new-in-311) |
-| VRR-aware capture | A 120 Hz game in a 60 fps stream: median age at the encoder 4.68 to 0.25 ms, present to sent 7.27 to 3.50 ms (3.0.0-rc.2), shown frame rate unchanged. Timing the game's own frames brought the age p95 to 2.3 ms (3.71 before). | [rc.2 record](../rust/PERFORMANCE.md#october-26-300-rc2-against-the-published-numbers), [pictures](../rust/PERFORMANCE.md#october-26-vrr-claims-follow-the-games-pictures), [VRR](../rust/PERFORMANCE.md#october-24-predictive-claim-waits-under-vrr) |
-| Link-rate adaptation | 75 Mbps asked of a 50 Mbit/s link: under 2 % of frames lost after the start-up (6.7 % before), the first cut within 1.6 s of the latch, and no change on an emulated 150 Mbit/s Wi-Fi link with 0.5 % loss. With the standing-queue signal added after it, the same link lost 1.17 % and 1.08 % of frames in two runs. | [Link-rate fix](../rust/PERFORMANCE.md#october-24-link-rate-false-cuts-and-the-knee-hold-link-fix), [standing queue](../rust/PERFORMANCE.md#october-24-a-lossless-standing-queue-link-fix-delay-signal) |
-| Stream presets | Lowest latency makes the first keyframe 29 % smaller on HEVC and 38 to 40 % smaller on H.264. The median end to end time of the three presets was within 0.15 ms. | [Presets](../rust/PERFORMANCE.md#october-23-stream-presets-b3) |
-| Slice delivery (on for 4K-size pictures since 3.2.0) | 4K60 HEVC at 80 Mbps: the picture arrives 1.3 to 1.5 ms sooner on loopback and 1.2 to 1.4 ms sooner over Wi-Fi 6E to a laptop running Nightjar desktop. Android phone at 1080p: no measurable gain, so smaller pictures go out whole; the emulated Wi-Fi run missed the 1 ms gate. By picture size on the 3.1.1 package, 4K60 HEVC arrived 1.2 to 1.3 ms sooner over loopback and 0.5 to 1.0 ms sooner paced as for a Wi-Fi client; 1440p and 1080p pictures stay whole. | [Slice delivery](../rust/PERFORMANCE.md#october-23-slice-delivery-b2-step-2f), [by picture size](../rust/PERFORMANCE.md#november-1-slice-delivery-by-picture-size) |
+| WebRTC | AV1 1080p60, Microsoft Edge on the same PC over loopback: median glass to glass 17 ms. From a frame to its last packet with a game running: 185 µs for P frames (402 µs on 3.1.0), 1,047 µs for key frames (2,825 µs). | [WebRTC run](../rust/performance/2026-10.md#october-25-webrtc-on-the-real-host-pacing-rtx-90-and-120-fps-4k-and-hdr-b5b), [3.1.1 notes](../rust/RELEASE_NOTES_OLD.md#new-in-311) |
+| VRR-aware capture | A 120 Hz game in a 60 fps stream: median age at the encoder 4.68 to 0.25 ms, present to sent 7.27 to 3.50 ms (3.0.0-rc.2), shown frame rate unchanged. Timing the game's own frames brought the age p95 to 2.3 ms (3.71 before). | [rc.2 record](../rust/performance/2026-10.md#october-26-300-rc2-against-the-published-numbers), [pictures](../rust/performance/2026-10.md#october-26-vrr-claims-follow-the-games-pictures), [VRR](../rust/performance/2026-10.md#october-24-predictive-claim-waits-under-vrr) |
+| Link-rate adaptation | 75 Mbps asked of a 50 Mbit/s link: under 2 % of frames lost after the start-up (6.7 % before), the first cut within 1.6 s of the latch, and no change on an emulated 150 Mbit/s Wi-Fi link with 0.5 % loss. With the standing-queue signal added after it, the same link lost 1.17 % and 1.08 % of frames in two runs. | [Link-rate fix](../rust/performance/2026-10.md#october-24-link-rate-false-cuts-and-the-knee-hold-link-fix), [standing queue](../rust/performance/2026-10.md#october-24-a-lossless-standing-queue-link-fix-delay-signal) |
+| Stream presets | Lowest latency makes the first keyframe 29 % smaller on HEVC and 38 to 40 % smaller on H.264. The median end to end time of the three presets was within 0.15 ms. | [Presets](../rust/performance/2026-10.md#october-23-stream-presets-b3) |
+| Slice delivery (on for 4K-size pictures since 3.2.0) | 4K60 HEVC at 80 Mbps: the picture arrives 1.3 to 1.5 ms sooner on loopback and 1.2 to 1.4 ms sooner over Wi-Fi 6E to a laptop running Nightjar desktop. Android phone at 1080p: no measurable gain, so smaller pictures go out whole; the emulated Wi-Fi run missed the 1 ms gate. By picture size on the 3.1.1 package, 4K60 HEVC arrived 1.2 to 1.3 ms sooner over loopback and 0.5 to 1.0 ms sooner paced as for a Wi-Fi client; 1440p and 1080p pictures stay whole. | [Slice delivery](../rust/performance/2026-10.md#october-23-slice-delivery-b2-step-2f), [by picture size](../rust/PERFORMANCE.md#november-1-slice-delivery-by-picture-size) |
 | Sending a large frame block by block (on by default) | 4K60 over loopback with frames of about 790 KB: the first packet leaves about 0.55 ms sooner on HEVC and AV1, and HEVC's median end to end falls 0.5 ms. PyroWave 4K60 at 600 Mbps against 3.9.0: 3.4 % of a core less host CPU and packetizing in 0.09 instead of 0.32 ms. | [November 8](../rust/PERFORMANCE.md#november-8-sending-fec-and-amf-output-after-390) |
-| Beam-raced PyroWave (when the client asks) | Nightjar desktop, PyroWave 1080p60 at 399 Mbps, loopback: the picture's middle row is on screen 1.4 ms sooner (median age 5.32 to 3.93 ms). | [Beam-race gate](../rust/PERFORMANCE.md#october-24-beam-raced-pyrowave-gate-b10-step-4-opt-in-missed-its-default-on-gate) |
+| Beam-raced PyroWave (when the client asks) | Nightjar desktop, PyroWave 1080p60 at 399 Mbps, loopback: the picture's middle row is on screen 1.4 ms sooner (median age 5.32 to 3.93 ms). | [Beam-race gate](../rust/performance/2026-10.md#october-24-beam-raced-pyrowave-gate-b10-step-4-opt-in-missed-its-default-on-gate) |
 | Frame Warp (when Nightjar asks, 4.0.0) | Loopback, a test game that takes 50 ms to show a turn, H.264 2560x1440 at 60 fps, two runs: the picture's distance from where the mouse said it should be fell from a median of 64.9 px to 2.2 and 1.4 px (p95 184.2 to 13.4 and 10.6 px), 95.8 and 96.4 % of it removed. Its GPU passes take 0.14 to 0.16 ms a frame (median) from 1080p to 4K; present to send stayed within 0.03 ms. | [November 12](../rust/PERFORMANCE.md#november-12-frame-warp) |
-| Rust engine on Android | Retroid Pocket 6, HEVC 1080p60 at 40 Mbps, four runs of 75 s per engine: median end to end 6.92 ms against 7.04 ms for the classic engine. | [Rust engine](../rust/PERFORMANCE.md#october-23-rust-engine-against-the-c-engine-on-android-b8) |
-| Against 2.6.0 | 56 streams on physical and virtual displays, ABBA order: every mean picture age within 0.15 ms of 2.6.0. Wired LAN to a second PC: mean host processing 0.45 ms. | [alpha.1 gate](../rust/PERFORMANCE.md#october-22-30-alpha1-hardware-gate) |
+| Rust engine on Android | Retroid Pocket 6, HEVC 1080p60 at 40 Mbps, four runs of 75 s per engine: median end to end 6.92 ms against 7.04 ms for the classic engine. | [Rust engine](../rust/performance/2026-10.md#october-23-rust-engine-against-the-c-engine-on-android-b8) |
+| Against 2.6.0 | 56 streams on physical and virtual displays, ABBA order: every mean picture age within 0.15 ms of 2.6.0. Wired LAN to a second PC: mean host processing 0.45 ms. | [alpha.1 gate](../rust/performance/2026-10.md#october-22-30-alpha1-hardware-gate) |
 
 ### VRR capture age
 
@@ -41,9 +41,9 @@ With variable refresh, a game that runs faster than the stream can reach the enc
 | 240 Hz | 2.53 / 0.23 ms | 4.76 / 2.83 ms |
 | 60 Hz | 0.26 / 0.23 ms | 2.81 / 2.80 ms |
 
-On 3.0.0-rc.2 the 120 Hz case measured a median age of 0.25 ms and present to sent of 3.50 ms ([rc.2 record](../rust/PERFORMANCE.md#october-26-300-rc2-against-the-published-numbers)).
+On 3.0.0-rc.2 the 120 Hz case measured a median age of 0.25 ms and present to sent of 3.50 ms ([rc.2 record](../rust/performance/2026-10.md#october-26-300-rc2-against-the-published-numbers)).
 
-The pacer times the game's own frames rather than each capture: under VRR Windows can capture each frame of a 120 Hz game two or three times, which made some claims stop waiting just before the game's next frame. With that change (3.0.0-rc.3) the 120 Hz game's age p95 is 2.3 ms (3.71 on October 24) and present to sent p95 4.7 ms (6.39), with the median unchanged ([pictures](../rust/PERFORMANCE.md#october-26-vrr-claims-follow-the-games-pictures)).
+The pacer times the game's own frames rather than each capture: under VRR Windows can capture each frame of a 120 Hz game two or three times, which made some claims stop waiting just before the game's next frame. With that change (3.0.0-rc.3) the 120 Hz game's age p95 is 2.3 ms (3.71 on October 24) and present to sent p95 4.7 ms (6.39), with the median unchanged ([pictures](../rust/performance/2026-10.md#october-26-vrr-claims-follow-the-games-pictures)).
 
 ### Soak and correctness
 
@@ -57,9 +57,9 @@ The 2.5.0 work targets smoother recovery, more accurate downscaling and an optio
 
 - **Recovery cadence:** four native-resolution HEVC runs reduced the mean gap after a keyframe from **8.44 to 5.30 ms**. All **6,941 frames decoded**, and every recovery follow-up carried a fresh source timestamp. Overall picture age did not consistently improve. This is a shorter recovery gap, with the same pacing, FEC and encoder settings.
 - **Downscaling:** an independent area reference checks thin moving features, fractional ratios, aspect bars and SDR/HDR across three GPU conversion paths. Native resolution, enlargement and aligned 2× output preserve their pixels. See the detailed record for accuracy, encoded output and GPU costs.
-- **Fence transport:** host-side claim duration fell from about **32 to 1.8 µs** in a two-device component fixture. Completed conversion improved about **0.06 ms** on average, with one HDR pair slower. The [installed-driver follow-up](../rust/PERFORMANCE.md#october-17-installed-driver-fence-comparison) found mixed streaming results and fewer fresh pictures in some loaded fence runs, so the option stayed off by default in 2.5. The fence ring became the default in 3.0 after the [loaded comparison of October 22](../rust/PERFORMANCE.md#october-22-fence-ring-under-gpu-load).
+- **Fence transport:** host-side claim duration fell from about **32 to 1.8 µs** in a two-device component fixture. Completed conversion improved about **0.06 ms** on average, with one HDR pair slower. The [installed-driver follow-up](../rust/performance/2026-10.md#october-17-installed-driver-fence-comparison) found mixed streaming results and fewer fresh pictures in some loaded fence runs, so the option stayed off by default in 2.5. The fence ring became the default in 3.0 after the [loaded comparison of October 22](../rust/performance/2026-10.md#october-22-fence-ring-under-gpu-load).
 
-The [full settings, results and limitations](../rust/PERFORMANCE.md#october-17-focused-250-comparisons) distinguish recovery timing, scaler accuracy and component overhead. These measurements do not establish a market-wide ranking or input-to-display latency.
+The [full settings, results and limitations](../rust/performance/2026-10.md#october-17-focused-250-comparisons) distinguish recovery timing, scaler accuracy and component overhead. These measurements do not establish a market-wide ranking or input-to-display latency.
 
 ## What the numbers mean
 
@@ -93,7 +93,7 @@ Rubylight's display driver supplies textures for host encoding. Matching Moonlig
 
 The conventional sender emits a throttled `paced video frame delayed` line for a send lasting at least two frame periods or a queue wait of one period. It records actual encoded/wire bytes, the effective pacing rate, ideal wire time, queue time, deliberate pacing waits, socket-call time and writable-buffer waits. This distinguishes a large frame serialized at a low pacing rate from a socket stall. `packet_pacing` in the session API describes the automatic pacing controller; the adaptive-bitrate and lost-keyframe limits can further lower the effective rate shown in the sender log.
 
-Measured on the RX 7900 XT, October 15, with an isolated host streaming 2560×1440 from the 240 Hz monitor to a receiver on the same PC (two runs per case; [method, every rate and the virtual display](../rust/PERFORMANCE.md#october-15-where-host-latency-goes)). WGC here is the helper process the service uses:
+Measured on the RX 7900 XT, October 15, with an isolated host streaming 2560×1440 from the 240 Hz monitor to a receiver on the same PC (two runs per case; [method, every rate and the virtual display](../rust/performance/2026-10.md#october-15-where-host-latency-goes)). WGC here is the helper process the service uses:
 
 | 2560×1440 at 120 fps, mean ms | Moonlight shows | Present to sent (p99) | Of which capture |
 | --- | ---: | ---: | ---: |
@@ -120,7 +120,7 @@ Rubylight 2.4.0, installed, streamed the Desktop app on a per-device virtual dis
 | H.264, 15 s | 385 / 385 | 0 | 2.9 / 3.6 ms | 16.5 ms |
 | HEVC 10-bit HDR (BT.2020/PQ), 15 s | 378 / 378 | 0 | 2.9 / 4.6 ms | 20.4 ms |
 
-- **Capture through the driver takes 0.2 ms** (p95 0.3 ms), from the driver's acquire to the host holding the frame, against about 0.9 ms through WGC on a virtual display ([October 15](../rust/PERFORMANCE.md#october-15-where-host-latency-goes)). Each stream had its first picture from the driver's retained frame about 0.5 s after launch, and the HDR stream kept running through a swap-chain replacement when the display switched to HDR.
+- **Capture through the driver takes 0.2 ms** (p95 0.3 ms), from the driver's acquire to the host holding the frame, against about 0.9 ms through WGC on a virtual display ([October 15](../rust/performance/2026-10.md#october-15-where-host-latency-goes)). Each stream had its first picture from the driver's retained frame about 0.5 s after launch, and the HDR stream kept running through a swap-chain replacement when the display switched to HDR.
 - **What is left is the encode.** For new pictures on the final build: capture 0.22 ms, convert 0.26 ms, AMF HEVC encode 2.43 ms (p95 3.12 ms), packetization 0.03 ms. Moonlight's host processing, which starts at the claim, read 2.69 ms mean and 3.63 ms p95 for them; present to sent read 3.54 ms, the difference being capture and the wait for the claim.
 - **The release check passed** on the published installer: H.264, HEVC, AV1, HEVC with VRR, with keyframe requests, at 2560×1440 and 120 fps (plain and launched as Artemis's Warp does) and PyroWave SDR and HDR 4:4:4 all held their rate (60.05–60.12 and 120.12–120.13 fps) through an isolated host on loopback, with no decode failures. The protocol checks, the display self-test and the install passed too. Results: [`VALIDATION.json`](https://github.com/RamazanKara/Rubylight/releases/download/v2.4.0/VALIDATION.json).
 - **Limits.** The table's runs used the first 2.4.0 build, whose Moonlight field started a new picture at its present stamp; most frames were repeats, which start at the claim either way. One run per case, beside a game, on a still desktop: the waits for the claim are those of rare new pictures, not of a moving stream. The NUC has no AV1 decoder, so AV1 was not part of this check.
@@ -147,9 +147,9 @@ The AV1 host p95 was **8.4 ms in both morning repeats**. A [25-run follow-up](..
 
 The separate SDR VRR capture sweep has **20 valid requested-mode phases** and **12 unavailable phases** whose observed Windows refresh rates differed from the requested modes. Their timings are excluded rather than relabelled. The historical private HDR/RTSS source is unavailable.
 
-The [October 12, 2026 release record](../rust/PERFORMANCE.md#october-12-rubylight-229-released-package-refresh) includes **81/81 repeat-frame encoder cases**, CPU/GPU conversion, FEC, packet, wait/input/ENet and PyroWave checks. The [32 current-default AMF quality cases](../rust/PERFORMANCE_WORK.md#current-amf-default-quality) and [116 settings variants](../rust/PERFORMANCE_WORK.md#current-amf-quality-settings-comparison) all encoded and scored **180 frames per case**. Passing means successful execution and scoring, not a minimum quality score. Settings readback was verified in 106 variants; it was unavailable for ten high-motion-boost requests. HDR quality here uses SDR clips converted to HDR, not native HDR capture.
+The [October 12, 2026 release record](../rust/performance/2026-10.md#october-12-rubylight-229-released-package-refresh) includes **81/81 repeat-frame encoder cases**, CPU/GPU conversion, FEC, packet, wait/input/ENet and PyroWave checks. The [32 current-default AMF quality cases](../rust/PERFORMANCE_WORK.md#current-amf-default-quality) and [116 settings variants](../rust/PERFORMANCE_WORK.md#current-amf-quality-settings-comparison) all encoded and scored **180 frames per case**. Passing means successful execution and scoring, not a minimum quality score. Settings readback was verified in 106 variants; it was unavailable for ten high-motion-boost requests. HDR quality here uses SDR clips converted to HDR, not native HDR capture.
 
-The [AMF property sweeps](../rust/PERFORMANCE.md#retained-amf-property-sweeps-october-12) passed **1,018/1,030 probes**: 30/30 low-latency, 280/280 rate-control and 708/720 split-frame cases. All 12 failures used HEVC or AV1 4K SDR at 60 fps/80 Mbps with preanalysis enabled: ten did not complete the measured frames, and two reported 181 completed frames for 180 timing samples. Passing checks completion and accounting; it does not establish a latency target or prove that every optional setting applied. These synthetic encoder and clip-quality probes exclude capture, network, decoding and display timing.
+The [AMF property sweeps](../rust/performance/2026-10.md#retained-amf-property-sweeps-october-12) passed **1,018/1,030 probes**: 30/30 low-latency, 280/280 rate-control and 708/720 split-frame cases. All 12 failures used HEVC or AV1 4K SDR at 60 fps/80 Mbps with preanalysis enabled: ten did not complete the measured frames, and two reported 181 completed frames for 180 timing samples. Passing checks completion and accounting; it does not establish a latency target or prove that every optional setting applied. These synthetic encoder and clip-quality probes exclude capture, network, decoding and display timing.
 
 The stream refresh passed **36/36 short release streams** and **12/12 static-keyframe checks**. Both **4K120 HEVC** runs and both **5120×1440 at 240 FPS** saturation attempts failed the unchanged stream gates. The separate [audio/load/outage batch](../rust/PERFORMANCE_WORK.md#audio-under-load-and-80-ms-outage-recovery) passed **6/11 full-stream checks**, while **all 11 kept continuous audio with zero source underruns**. [Per-run measurements and failures →](../rust/PERFORMANCE_WORK.md#rubylight-229-short-release-streams-2026-10-12)
 
@@ -205,7 +205,7 @@ An earlier whole-host comparison on October 4 showed the same pattern at a heavi
 
 The idle comparison measured 16.0 ms versus 13.8 ms. Most of the loaded gap is not the compute path: with compute off, Rubylight still delivered about 57 fresh pictures a second beside the same load in an earlier batch, and the [same-build comparison](#isolating-radeon-compute) puts the compute gain at 7.5 ms. Vibepollo handed its native AMF encoder about 24 frames a second, and the encoder logged that its output had not caught up. Rubylight's author contributed that encoder to Vibepollo ([Vibepollo #342](https://github.com/Nonary/Vibepollo/pull/342)).
 
-[Baseline revision, workload and recorded runs →](../rust/PERFORMANCE.md#against-vibepollo-20)
+[Baseline revision, workload and recorded runs →](../rust/performance/2026-10.md#against-vibepollo-20)
 
 ## On a real client over Wi-Fi
 
@@ -243,7 +243,7 @@ This separate test changes one setting in the **same Rubylight build**: compute 
 
 This isolates the benefit of moving frame preparation onto compute. The whole-host result above includes the combined implementation. [Queue placement and synchronization](architecture.md#the-radeon-frame-path) explain the change.
 
-[Same-build runs and component probes →](../rust/PERFORMANCE.md#1080p-at-60-fps)
+[Same-build runs and component probes →](../rust/performance/2026-10.md#1080p-at-60-fps)
 
 ## Radeon under pressure
 
@@ -260,7 +260,7 @@ The PyroWave probe measures repeat-frame processing through colour conversion an
 
 The encoder-queue test compared rc.18 with rc.19 at 150 Mbps, with two alternating runs each. Limiting pictures in flight to two reduced stale frames waiting for the saturated encoder; throughput stayed at 220 fps in both builds.
 
-[PyroWave runs →](../rust/PERFORMANCE.md#october-7-pyrowave-conversion-on-the-compute-queue) · [Encoder queue runs →](../rust/PERFORMANCE.md#october-7-two-frames-in-the-encoder)
+[PyroWave runs →](../rust/performance/2026-10.md#october-7-pyrowave-conversion-on-the-compute-queue) · [Encoder queue runs →](../rust/performance/2026-10.md#october-7-two-frames-in-the-encoder)
 
 **Earlier AMF low-latency measurements.** With the default ultra-low-latency usage, the driver already applies its internal low-latency mode and AV1's lowest latency; forcing them changed neither encode time nor output size, so they stay on Driver default. [When forcing them helps →](configuration.md#capture-and-video)
 
@@ -275,7 +275,7 @@ Every client's input passes through one host thread. Recent changes give virtual
 
 Smaller changes take a few tens of microseconds off every input packet (the network acknowledgement goes out after the input is applied) and remove 2–18 ms pauses at a stream's first input and while its display is created or renamed.
 
-[Method and all runs →](../rust/PERFORMANCE.md#october-7-input-on-the-control-thread)
+[Method and all runs →](../rust/performance/2026-10.md#october-7-input-on-the-control-thread)
 
 **Rumble and touch, November 8.** An Xbox 360 (ViGEmBus) pad now gets every rumble change as it happens: at 500 changes a second all 3000 were forwarded in a median 0.065 ms, where the build before forwarded about a quarter at 6.6 ms and, in that run, never the final stop. A two-finger pinch reaches Windows as one touch frame per pass instead of 2 to 4, in 28 to 34 µs instead of 49 to 145 µs. Over a loopback stream, mouse input took a median 0.14 to 0.15 ms from the first packet read to Windows. [Method and all runs →](../rust/PERFORMANCE.md#november-8-gamepad-feedback-touch-and-input-under-load)
 
@@ -287,7 +287,7 @@ In an earlier controlled local 720p60 AV1 comparison, a first form of this pacin
 
 These WGC results use a different fixture from the DDX comparisons above. The full record includes slower sources, 120 FPS operation, helper recovery and GPU saturation.
 
-[Pacing comparisons](../rust/PERFORMANCE.md#guarded-ab-stress-and-compatibility-checks) · [Default-path checks](../rust/PERFORMANCE.md#hdr-state-correction-and-current-sdr-validation)
+[Pacing comparisons](../rust/performance/2026-10.md#guarded-ab-stress-and-compatibility-checks) · [Default-path checks](../rust/performance/2026-10.md#hdr-state-correction-and-current-sdr-validation)
 
 ## HDR and PyroWave validation
 
@@ -305,11 +305,11 @@ The native HDR tests include four reference-frame pixel dumps. Their per-channel
 
 PyroWave streams carry 10-bit 4:4:4, validated here with encrypted 1080p/120 transport and independent decoding.
 
-[Native HDR evidence](../rust/PERFORMANCE.md#final-native-virtual-hdr-pixels-excluding-physical-panel-calibration) · [PyroWave transport](../rust/PERFORMANCE.md#vibepollo-20-pyrowave-transport)
+[Native HDR evidence](../rust/performance/2026-10.md#final-native-virtual-hdr-pixels-excluding-physical-panel-calibration) · [PyroWave transport](../rust/performance/2026-10.md#vibepollo-20-pyrowave-transport)
 
 ## CPU and correctness work
 
-Video error correction uses **21–29% less CPU time** than the original C++ implementation on the recorded video blocks, with byte-identical parity. [FEC sources and reproduction](../rust/PERFORMANCE.md#controlled-comparison-with-the-original-c-fec) keep this component result separate from stream latency.
+Video error correction uses **21–29% less CPU time** than the original C++ implementation on the recorded video blocks, with byte-identical parity. [FEC sources and reproduction](../rust/performance/2026-10.md#controlled-comparison-with-the-original-c-fec) keep this component result separate from stream latency.
 
 The [Windows workflow](../.github/workflows/rust-windows.yml) runs the Rust and release-script tests, web-console checks, formatting and Clippy for relevant code changes. Documentation-only changes run the [Pages build](../.github/workflows/pages.yml). These checks validate software and documentation; they do not replace hardware measurements. [Build and validation guide](building.md#development-checks).
 

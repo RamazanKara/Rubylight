@@ -227,6 +227,10 @@ impl ConfigExt for Config {
                 crate::nucleus::mode::parse(&next.values[crate::nucleus::mode::KEY])
                     .map_err(anyhow::Error::msg)?;
             }
+            if changed("steam_account") {
+                crate::steam::accounts::check_setting(&next.values["steam_account"])
+                    .map_err(anyhow::Error::msg)?;
+            }
             check_display_and_mode_values(next, changed)?;
             encoder_policy::check_amf_rate_limits(next, changed)?;
             for key in audio_haptics::SETTINGS {
@@ -259,6 +263,9 @@ impl ConfigExt for Config {
             }
             if key == crate::library::ROM_PROFILES_KEY {
                 crate::library::parse_rom_profiles(value).map_err(anyhow::Error::msg)?;
+            }
+            if key == "steam_account" {
+                crate::steam::accounts::check_setting(value).map_err(anyhow::Error::msg)?;
             }
             if key == crate::steamgriddb::KEY_SETTING {
                 crate::steamgriddb::check_key(value).map_err(|message| anyhow::anyhow!(message))?;

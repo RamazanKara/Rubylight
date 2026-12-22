@@ -62,7 +62,7 @@ test('the groups most people leave alone fold in place, open when customized', a
     'GOG options', 'Game folders', 'HDR', 'Hardware metrics', 'Keyboard', 'Library sync', 'Lossless Scaling',
     'Microsoft Store and Xbox options', 'Mouse, pen and touch', 'Play together', 'Playnite',
     'Privacy', 'ROM folders', 'RTX HDR', 'RTX Video enhancement', 'Remote monitors', 'Resolution and refresh rate', 'Shared folders',
-    'Sleep and wake', 'Steam Deck and back grips', 'Steam options', 'Stream DVR and clips', 'Streams', 'Tray',
+    'Sleep and wake', 'Steam Deck and back grips', 'Steam options', 'Stream DVR and clips', 'Stream tips', 'Streams', 'Tray',
     'USB devices', 'Ubisoft Connect options', 'Updates', 'Virtual speakers', 'WebRTC',
   ]);
   for (const group of FOLDED_GROUPS) {

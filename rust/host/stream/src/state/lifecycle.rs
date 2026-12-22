@@ -781,6 +781,8 @@ impl Host {
         );
         let session = crate::session_control::Control::new(&directory);
         let session_history = crate::session_history::History::load(&directory);
+        let stream_tips = crate::stream_tips::StreamTips::load(&directory, config.stream_tips());
+        let steam_account = crate::steam_account::Keeper::load(&directory);
         let hub = crate::hub_store::HubStore::load(&directory, &warnings);
         let work_access = butterpollo_session::workstation::access::AccessStore::new(&directory);
         if let Err(error) = butterpollo_win_io::audio_party_route::recover(&directory) {
@@ -916,6 +918,8 @@ impl Host {
             dvr: Default::default(),
             session: Mutex::new(session),
             session_history,
+            stream_tips,
+            graphics_check: Default::default(),
             hub,
             work_access,
             workspaces: Default::default(),
@@ -948,6 +952,7 @@ impl Host {
             radeon: crate::radeon_session::Radeon::default(),
             game_files: crate::game_files::GameFiles::default(),
             notes: crate::session_notes::SessionNotes::default(),
+            steam_account,
             moves: crate::continue_here::Moves::default(),
             wake: Default::default(),
             webhooks: crate::webhooks::Webhooks::new(crate::webhooks::Policy::DEFAULT)?,

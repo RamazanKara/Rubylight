@@ -20,7 +20,7 @@ use butterpollo_input_policy::{
     couch_menu::{self as menu, Filter, Frame, Layout, Nav, chord::OpenWith},
     input::Input,
 };
-use butterpollo_media_policy::stream_preset;
+use butterpollo_media_policy::{framegen::Rate, stream_preset};
 use butterpollo_session::{
     couch_menu_model::{
         self, Action, Availability, Menu, Setting, Snapshot, Strings, Target, model::RadeonPage,
@@ -516,7 +516,7 @@ fn strings(locale: &str, registry: &[&dyn items::Item]) -> Result<Strings, Strin
             }
             Some(label) => {
                 if let Some(c) = menu::font::uncovered(&label) {
-                    tracing::warn!(path, char = ?c, "couch menu: item label outside Latin-1; using its key");
+                    tracing::warn!(path, char = ?c, "couch menu: item label the font cannot draw; using its key");
                 }
             }
         }
@@ -524,7 +524,7 @@ fn strings(locale: &str, registry: &[&dyn items::Item]) -> Result<Strings, Strin
     Ok(strings)
 }
 
-/// Free text (a command name, the status line) as the atlas can draw it:
+/// Free text (a command name, the status line) as the menu can draw it:
 /// punctuation mapped to ASCII, anything else uncovered becomes `?`
 /// rather than silently drawing as one.
 fn ascii_name(text: &str) -> String {
@@ -536,7 +536,7 @@ fn ascii_name(text: &str) -> String {
             '\u{20ac}' => out.push_str("EUR"),
             '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}' => out.push('\''),
             '\u{201c}' | '\u{201d}' | '\u{201e}' => out.push('"'),
-            _ if menu::font::Font::has(c) => out.push(c),
+            _ if menu::font::has(c) => out.push(c),
             _ => out.push('?'),
         }
     }
@@ -781,10 +781,17 @@ impl Page {
         let effective = live_effective_config(h, s);
         let scale = effective.as_ref().and_then(text_scale);
         match Layout::for_stream_with_scale(mode.width, mode.height, scale) {
-            Ok(layout) => Some(Self {
-                snap: snapshot(h, s, items::ITEMS, locale, cache, effective.as_ref()),
-                layout,
-            }),
+            Ok(layout) => {
+                let mut snap = snapshot(h, s, items::ITEMS, locale, cache, effective.as_ref());
+                // The filter warns about values it refuses; here they are
+                // only read again for the hint.
+                let open_with = effective
+                    .as_ref()
+                    .map(|config| OpenWith::read(config, &mut |_, _, _| {}))
+                    .unwrap_or_default();
+                snap.close = open_with.close_keys(shared.opened_by());
+                Some(Self { snap, layout })
+            }
             Err(small) => {
                 tracing::warn!("{small}; closing the couch menu");
                 shared.refuse(Some(small.to_string()));
@@ -804,7 +811,7 @@ impl Page {
         // An unchanged page is not rendered again unless the shared state moved
         // (e.g. closed and reopened externally, clearing the published frame).
         let current_state = shared.load();
-        let now_digest = menu.lines_digest(&self.snap, &self.layout);
+        let now_digest = menu.digest(&self.snap, &self.layout);
         if *digest == Some(now_digest) && shown.is_some() && *published_state == Some(current_state)
         {
             return;
@@ -1097,9 +1104,9 @@ fn codec(codec: u32) -> &'static str {
 }
 
 /// The panel's text scale from the `couch_menu_text_scale` setting:
-/// Automatic (None: the layout table's choice by stream size), or a forced
-/// step of the table's 1..3 the layout still steps down from when the
-/// stream cannot fit it. An unreadable name is Automatic, as a hand-edited
+/// Automatic (None: the layout's choice by stream size), or one of the
+/// layout's steps 1 to 3, which it still lowers when the stream cannot fit
+/// it. An unreadable name is Automatic, as a hand-edited
 /// value the save validation refused is read leniently everywhere else.
 fn text_scale(config: &Config) -> Option<u32> {
     match config.get("couch_menu_text_scale", "auto") {
@@ -1173,6 +1180,7 @@ fn snapshot(
             })
         })
         .collect();
+    let mode = s.stream_mode();
     let radeon = device
         .as_ref()
         .filter(|device| session_actions::require_view_or_launch(device).is_ok())
@@ -1181,9 +1189,12 @@ fn snapshot(
             radeon_page(h, s, &view)
         });
     Snapshot {
+        // Facts the panel can drop from the end when they do not all fit.
         status: ascii_name(&format!(
-            "{} {} {} Mb/s",
-            s.stream_mode(),
+            "{} × {} · {} Hz · {} · {} Mb/s",
+            mode.width,
+            mode.height,
+            Rate(mode.fps_millihz),
             codec(s.config.codec.into()),
             s.bitrate.load(Ordering::Relaxed) / 1000
         )),
@@ -1191,6 +1202,7 @@ fn snapshot(
         radeon,
         preset: effective.and_then(preset_setting),
         items,
+        close: Vec::new(),
         commands,
     }
 }
@@ -1275,18 +1287,21 @@ pub(crate) struct VideoOverlay {
     /// The published panel while the menu is open.
     frame: Option<Arc<Frame>>,
     overlay: Option<Overlay>,
+    /// The menu may open in this stream.
+    pub allowed: bool,
     /// The overlay changed: give it to the encoder and encode a new frame,
     /// not a repeat.
     pub dirty: bool,
 }
 
 impl VideoOverlay {
-    /// One atomic load while nothing changed. The worker draws at the
+    /// Two atomic loads while nothing changed. The worker draws at the
     /// session's mode, which can differ from the `target` encode size (a mode
     /// the client just asked for, or one the encoder refused): a panel laid
     /// out for another size waits for a redraw. One laid out for this size
     /// that does not fit closes the menu.
     pub(crate) fn poll(&mut self, shared: &menu::Shared, target: [u32; 2]) {
+        self.allowed = shared.allowed();
         let state = shared.load();
         if state == self.state && target == self.target {
             return;

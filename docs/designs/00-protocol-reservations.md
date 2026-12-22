@@ -23,7 +23,9 @@ Follow `origin/main`'s official workflow skills when wiring any entry here:
 
 ## 2. Control-Stream Message IDs (`client/protocol/core/src/ids.rs`)
 
-Add `pub const RUBYLIGHT_7_CONTROL_IDS: RangeInclusive<u16> = 0x5548..=0x554F;` (with `0x5548..=0x554E` active and `0x554F` in `RESERVED_CONTROL_IDS`) and extend `ids.rs` uniqueness/range tests.
+Add `pub const RUBYLIGHT_7_CONTROL_IDS: RangeInclusive<u16> = 0x5548..=0x554F;` (with `0x5548..=0x554C` active and `0x554F` in `RESERVED_CONTROL_IDS`) and extend `ids.rs` uniqueness/range tests.
+
+Rows marked *reserved, not built* here and below belong to designs 06, 13 and 14: no code sends, accepts or offers them. `ids.rs` does not list `0x554D` and `0x554E` as reserved; this page does.
 
 | ID | Constant & Module (`client/protocol/core/src/`) | Item | Direction | Delivery | Summary |
 | --- | --- | --- | --- | --- | --- |
@@ -32,15 +34,15 @@ Add `pub const RUBYLIGHT_7_CONTROL_IDS: RangeInclusive<u16> = 0x5548..=0x554F;` 
 | `0x554A` | `stream_dvr::DVR_STATE_MESSAGE_TYPE` | 05 `stream-dvr` | Bidirectional | Reliable | Instant-replay clip save / manual record toggle and host DVR ring status / clip result |
 | `0x554B` | `quick_suspend::QUICK_SUSPEND_MESSAGE_TYPE` | 08 `quick-suspend` | Bidirectional | Reliable | Freeze / unfreeze active game process tree, state confirmation, refusal reason |
 | `0x554C` | `party_audio::PARTY_AUDIO_CONTROL_MESSAGE_TYPE` | 10 `couch-party-audio` | Bidirectional | Reliable | Live per-guest audio mix, voice ducking, and local/remote speaker balance |
-| `0x554D` | `input_deck::INPUT_DECK_ACTION_MESSAGE_TYPE` | 13 `client-input-deck` | Bidirectional | Reliable | Radial/chord action trigger, virtual pad slot profile switch, active layer sync |
-| `0x554E` | `coherence::COHERENCE_WINDOW_MESSAGE_TYPE` | 14 `coherence-workstation` | Bidirectional | Reliable | Multi-window list, active window focus/bounds/DPI change, close/minimize command |
+| `0x554D` | `input_deck::INPUT_DECK_ACTION_MESSAGE_TYPE` | 13 `client-input-deck` *(reserved, not built)* | Bidirectional | Reliable | Radial/chord action trigger, virtual pad slot profile switch, active layer sync |
+| `0x554E` | `coherence::COHERENCE_WINDOW_MESSAGE_TYPE` | 14 `coherence-workstation` *(reserved, not built)* | Bidirectional | Reliable | Multi-window list, active window focus/bounds/DPI change, close/minimize command |
 | `0x554F` | *(Reserved in `RESERVED_CONTROL_IDS`)* | 7.0.x headroom | — | — | Kept free and asserted unused in `ids.rs::tests::reserved_ids_stay_free` |
 
 ## 3. Input Packet Magics (`client/protocol/core/src/ids.rs`)
 
 | Magic (`u32` LE) | Constant & Module | Item | Direction | Summary |
 | --- | --- | --- | --- | --- |
-| `0x5500_0081` | `input_deck::INPUT_DECK_VIRTUAL_AXIS_MAGIC` | 13 `client-input-deck` | Client → Host | High-rate virtual analog stick / radial dial / gyro-mapped axis routed to `rubylight-vgamepad` VHF slots (no unsigned KMDF) |
+| `0x5500_0081` | `input_deck::INPUT_DECK_VIRTUAL_AXIS_MAGIC` | 13 `client-input-deck` *(reserved, not built)* | Client → Host | High-rate virtual analog stick / radial dial / gyro-mapped axis routed to `rubylight-vgamepad` VHF slots (no unsigned KMDF) |
 
 ## 4. `/serverinfo` Elements, RTSP `DESCRIBE` / `ANNOUNCE`, and Launch Parameters
 
@@ -51,14 +53,14 @@ All fields appear in `rust/core/media-policy/src/extensions.rs` (`Offered`) only
 | 03 `launch-curtain` | `LaunchCurtainVersion` | `1` | `a=x-rl-control:0x5548` | Launch `rlLaunchCurtain=1` |
 | 04 `frame-warp-2` | `FrameWarpProtocol` *(replaces `FrameWarpVersion`, which 7.0 hosts no longer send)* | `2` | `a=x-rl-control:0x5549` *(with `0x5543..0x5546`)* | Request `0x5543` version 2 (12 bytes) |
 | 05 `stream-dvr` | `StreamDvrVersion` | `1` | `a=x-rl-control:0x554A` | Control `0x554A` or Native API |
-| 06 `hdr-sdr-tonemap` | `HdrToneMapVersion` | `1` | `a=x-rl-video.sdrToneMap:1` | Launch `rlSdrToneMap=auto\|bt2390\|off` |
+| 06 `hdr-sdr-tonemap` *(reserved, not built)* | `HdrToneMapVersion` | `1` | `a=x-rl-video.sdrToneMap:1` | Launch `rlSdrToneMap=auto\|bt2390\|off` |
 | 08 `quick-suspend` | `QuickSuspendVersion` | `1` | `a=x-rl-control:0x554B` | Control `0x554B` or Native API |
 | 09 `host-hub-sync` | *(via `NativeApiVersion`)* | `1` | *(none)* | Native API v1 `hub.sync` |
 | 10 `couch-party-audio` | `PartyAudioVersion` | `1` | `a=x-rl-control:0x554C` | Launch `rlPartyAudio=1` + control `0x554C` |
 | 11 `stream-doctor` | *(via `NativeApiVersion`)* | `1` | *(reuses `0x5536`, `0x5538`, `0x5539`, `0x553D`)* | Native API v1 `stream.doctor_v2` |
 | 12 `phone-safe-area` | *(client-only)* | — | *(reuses existing `0x5532` reconfigure)* | None |
-| 13 `client-input-deck` | `InputDeckVersion` | `1` | `a=x-rl-control:0x554D` | Launch `rlInputDeck=1` + control `0x554D` |
-| 14 `coherence-workstation` | `CoherenceVersion` | `1` | `a=x-rl-control:0x554E` | Launch `rlCoherence=1` |
+| 13 `client-input-deck` *(reserved, not built)* | `InputDeckVersion` | `1` | `a=x-rl-control:0x554D` | Launch `rlInputDeck=1` + control `0x554D` |
+| 14 `coherence-workstation` *(reserved, not built)* | `CoherenceVersion` | `1` | `a=x-rl-control:0x554E` | Launch `rlCoherence=1` |
 | 15 `away-wake-relay` | `AwayWakeRelayVersion` | `1` | *(none; `rubylight-traverse` peer relay)* | Native API v1 `wake.relay` |
 
 ## 5. Native API v1 Features & Routes (`client/protocol/native-api/src/` & `rust/host/web/src/native_api/`)
@@ -69,13 +71,13 @@ All routes live under `/api/native/v1`, authenticate paired device TLS certifica
 | --- | --- | --- | --- |
 | 03 `launch-curtain` | `LAUNCH_CURTAIN = "session.launch_curtain"` | `GET /session/curtain`, `POST /session/curtain/dismiss` | `view` (read), `launch` (dismiss) |
 | 05 `stream-dvr` | `STREAM_DVR = "stream.dvr"` | `GET /dvr`, `POST /dvr/clip`, `POST /dvr/record`, `GET /dvr/clips`, `DELETE /dvr/clips/{id}` | `view` (read), `launch` (clip/record), `host_control` (delete) |
-| 06 `hdr-sdr-tonemap` | `STREAM_SETTINGS = "stream.settings"`, `HDR_SDR_TONEMAP = "video.sdr_tonemap"` | **New** `GET /stream/settings`, `POST /stream/settings` (`client/protocol/native-api/src/stream.rs`, `rust/host/web/src/native_api/stream_settings.rs`) | `launch` |
+| 06 `hdr-sdr-tonemap` *(reserved, not built)* | `STREAM_SETTINGS = "stream.settings"`, `HDR_SDR_TONEMAP = "video.sdr_tonemap"` | **New** `GET /stream/settings`, `POST /stream/settings` (`client/protocol/native-api/src/stream.rs`, `rust/host/web/src/native_api/stream_settings.rs`) | `launch` |
 | 08 `quick-suspend` | `QUICK_SUSPEND = "session.quick_suspend"` | `GET /session/suspend`, `POST /session/suspend`, `POST /session/resume` | `view` (read), `launch` (owner) or `host_control` |
 | 09 `host-hub-sync` | `HUB_SYNC = "hub.sync"` | `GET /hub/snapshot`, `PUT /hub/profiles/{id}` *(64 KiB body limit)*, `DELETE /hub/profiles/{id}`, `GET /hub/covers/{app_id}` | `list` (read), `launch` (own device profiles) |
 | 10 `couch-party-audio` | `AUDIO_PARTY = "audio.party"` | `GET /audio/party`, `POST /audio/party` | `view` (read), `launch` or active guest (own slot) |
 | 11 `stream-doctor` | `STREAM_DOCTOR_V2 = "stream.doctor_v2"` | `GET /stream/doctor`, `POST /stream/doctor/apply` | `view` (read), `launch` (apply safe recommendation) |
-| 13 `client-input-deck` | `INPUT_DECK = "input.deck"` | `GET /input/decks`, `PUT /input/decks/{id}` *(64 KiB body limit)*, `DELETE /input/decks/{id}`, `POST /input/decks/active` | `launch` (own device decks) |
-| 14 `coherence-workstation` | `COHERENCE = "session.coherence"` | `GET /session/windows`, `POST /session/windows/select`, `POST /session/windows/action` | `view` (list), `launch` (select/action) |
+| 13 `client-input-deck` *(reserved, not built)* | `INPUT_DECK = "input.deck"` | `GET /input/decks`, `PUT /input/decks/{id}` *(64 KiB body limit)*, `DELETE /input/decks/{id}`, `POST /input/decks/active` | `launch` (own device decks) |
+| 14 `coherence-workstation` *(reserved, not built)* | `COHERENCE = "session.coherence"` | `GET /session/windows`, `POST /session/windows/select`, `POST /session/windows/action` | `view` (list), `launch` (select/action) |
 | 15 `away-wake-relay` | `WAKE_RELAY = "wake.relay"` | `GET /wake/relay`, `POST /wake/relay/enroll` (`/wake/relay/wake` stays reserved, unused: a device asks a relay over Traverse) | `host_control` (enroll), `launch` (keys) |
 
 ## 6. Nightjar `HostCapabilities::Feature` Mapping
@@ -87,13 +89,13 @@ Every new capability is added in lockstep to `client/protocol/policy/src/http/ca
 | 03 | `LaunchCurtain` / `LAUNCH_CURTAIN` | `LaunchCurtainVersion >= 1` or native `session.launch_curtain` |
 | 04 | `FrameWarp` / `FRAME_WARP` *(no new feature)* | `FrameWarpProtocol >= 2`; `FrameWarpVersion` without it is `Unsupported(UpdateHost)` |
 | 05 | `StreamDvr` / `STREAM_DVR` | `StreamDvrVersion >= 1` and native `stream.dvr` |
-| 06 | `HdrSdrToneMap` / `HDR_SDR_TONEMAP` | `HdrToneMapVersion >= 1` or native `video.sdr_tonemap` |
+| 06 *(reserved, not built)* | `HdrSdrToneMap` / `HDR_SDR_TONEMAP` | `HdrToneMapVersion >= 1` or native `video.sdr_tonemap` |
 | 08 | `QuickSuspend` / `QUICK_SUSPEND` | `QuickSuspendVersion >= 1` and native `session.quick_suspend` |
 | 09 | `HubSync` / `HUB_SYNC` | Native `hub.sync` |
 | 10 | `PartyAudio` / `PARTY_AUDIO` | `PartyAudioVersion >= 1` and native `audio.party` |
 | 11 | `StreamDoctorV2` / `STREAM_DOCTOR_V2` | Native `stream.doctor_v2` |
-| 13 | `InputDeck` / `INPUT_DECK` | `InputDeckVersion >= 1` and native `input.deck` |
-| 14 | `Coherence` / `COHERENCE` | `CoherenceVersion >= 1` and native `session.coherence` |
+| 13 *(reserved, not built)* | `InputDeck` / `INPUT_DECK` | `InputDeckVersion >= 1` and native `input.deck` |
+| 14 *(reserved, not built)* | `Coherence` / `COHERENCE` | `CoherenceVersion >= 1` and native `session.coherence` |
 | 15 | `AwayWakeRelay` / `AWAY_WAKE_RELAY` | `AwayWakeRelayVersion >= 1` and native `wake.relay` |
 
 ## 7. Items Requiring Zero Wire Changes
@@ -110,6 +112,8 @@ Zero collision with `RUBYLIGHT_7_CONTROL_IDS = 0x5548..=0x554F`, `INPUT_DECK_VIR
 | **23** | RTSP `a=x-ss-audio-codec-offer:AC3\|EAC3`, `a=x-ss-audio-codec-accept:AC3\|EAC3`, response `X-SS-Audio-Codec` | Used ONLY when `a=x-rl-audio.codecs` is absent and channels in `{2, 6}`; case-insensitive response confirms Dolby (`32 ms`, unchunked `4096 + 64` B receive/RS cap, NO `assemble_frames()` / `ChunkHeader`). |
 | **25** | Control `0x5602` (unreliable ENet ch `0x08`, 992 B), `x-ml-general.featureFlags` bit `0x08`, PS cap `0x4000` (`type == 0x02`), Input `0x5500_0009` (20 B) | **Strict `0x5500_0009` length disambiguation:** `20 B` (`declared==16`) -> Vibepollo `ControllerSpeakerBinding` (ONLY with `ml_features & 0x08` + encrypted proto 13); `40 B` (`declared==36`) -> Foundation `Touchpad` (ONLY with `native_touchpad`). **`0x4000` scoping:** PS speaker ONLY on `type == 0x02`; `type == 0x04` keeps `LI_CCAP_STEAM_ATTRIBUTES`. Client NEVER emits `0x5500_0009`/`0x08`/`0x4000` if host offers `0x5533` in `a=x-rl-control` OR Foundation `x-ss-general.featureFlags & 0x10`. `0x5602` is right beside `0x5601`, bit-15 clear. |
 | **26** | Existing `0x5500_0008`, `0x5504`, `0x5505` | Reuses already-registered `STEAM_ATTRIBUTES_MAGIC` (`0x5500_0008`), `STEAM_HAPTIC_MESSAGE_TYPE` (`0x5504`), and `STEAM_SETTINGS_MESSAGE_TYPE` (`0x5505`) for physical Steam Controller (2026) (`28de:1302`/`1304`), preserving `0x40_0000` Switch 2 C-button vs `LEFT_GRIP_TOUCH_FLAG` guard. |
+
+Nightjar leaves out three launch parameters of Moonlight's family on purpose: `surroundParams` (its single digits cannot name the 12-channel 7.1.4 layout), `clientName` (redundant, and it tells the host a device name it does not need) and `continuousAudio` (design 22 expected it to conflict with how silence and pacing are handled here).
 
 ## 9. Item 30: Automatic mouse mode
 

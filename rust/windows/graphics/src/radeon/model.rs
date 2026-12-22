@@ -21,7 +21,7 @@ fn intern(text: &str) -> &'static str {
     leaked
 }
 
-/// The five states of plan decision 5, as named in `docs/native-api.md`.
+/// The five states of a driver control, as named in `docs/native-api.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {

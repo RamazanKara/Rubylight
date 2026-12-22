@@ -683,7 +683,7 @@ pub fn report_stream_resolution_cap(
     warnings.set(
         "stream_resolution_cap",
         format!(
-            "This stream is {}x{} because Maximum stream resolution (max_stream_resolution) is {cap_width}x{cap_height}. The PC's display keeps {display_width}x{display_height}, so the picture is scaled to the smaller size; set max_stream_resolution to native for the size the device asks for.",
+            "This stream is {}x{} because Max encode resolution (max_stream_resolution) is {cap_width}x{cap_height}. The PC's display keeps {display_width}x{display_height}, so the picture is scaled to the smaller size; set max_stream_resolution to native for the size the device asks for.",
             stream.width, stream.height
         ),
     );

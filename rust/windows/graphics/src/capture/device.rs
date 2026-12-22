@@ -88,6 +88,14 @@ impl Device {
             shaders: Default::default(),
         })
     }
+    /// Whether the couch menu may open over the pictures of this device: only then what draws it is
+    /// made while it is closed.
+    pub fn expect_menu(&self, expected: bool) {
+        self.shaders.expect_menu(expected);
+    }
+    pub(crate) fn menu_expected(&self) -> bool {
+        self.shaders.menu_expected()
+    }
     /// The D3D11 device's identity, to tell a recreated device from this one.
     pub fn key(&self) -> usize {
         self.device.as_raw() as usize

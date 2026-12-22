@@ -448,7 +448,7 @@ fn worker_privacy_loss_between_pieces_blocks_delivery_and_releases_input() {
 
 #[test]
 fn interleaving_does_not_extend_either_clipboard_deadline() {
-    let mut p = paired_timeout(127, Duration::from_millis(500));
+    let mut p = paired_timeout(127, SHORT);
     let (board, _) = p.bind_interleaved();
     let (speaker, play) = p.bind(Service::Playback);
     p.start_download(&board, rev(1));

@@ -124,6 +124,12 @@ pub(super) fn summarize_parts(
         .and_then(|bytes| std::str::from_utf8(bytes).ok())
         .and_then(|text| Config::parse(text).ok())
         .unwrap_or_default();
+    let on = |config: &Config| {
+        ASSISTANT_KEYS[..2]
+            .iter()
+            .any(|key| config.values.get(*key).is_some_and(|value| value == "true"))
+    };
+    let assistants = on(&archive_config) || on(&current);
     let restored = merged_config_from(archive_config, secrets, &current);
     let json_file =
         |name: &str| -> Option<Value> { serde_json::from_slice(files_map.get(name)?).ok() };
@@ -134,6 +140,12 @@ pub(super) fn summarize_parts(
         *hooks = stripped;
     }
     let mut changes = Vec::new();
+    if assistants {
+        changes.push(Change {
+            item: "assistants",
+            detail: "AI troubleshooting and MCP computer use are off after the restore. Turn them on again in the settings if you want them.".into(),
+        });
+    }
     let keys: BTreeSet<&String> = restored
         .values
         .keys()
@@ -289,6 +301,14 @@ pub(super) fn summarize_parts(
     }
 }
 
+/// The switches for AI assistants, and the question before each control: a restore leaves them at
+/// their defaults, off and asking.
+const ASSISTANT_KEYS: [&str; 3] = [
+    "mcp_troubleshooting_enabled",
+    "mcp_computer_use_enabled",
+    "mcp_require_session_approval",
+];
+
 /// Config with `LOCATION_KEYS` preserved from `current` and secret keys stripped when `!secrets`.
 fn merged_config_from(mut config: Config, secrets: bool, current: &Config) -> Config {
     // Where this PC keeps its files stays this PC's: a backup from another
@@ -299,6 +319,10 @@ fn merged_config_from(mut config: Config, secrets: bool, current: &Config) -> Co
             Some(value) => config.values.insert(key.into(), value.clone()),
             None => config.values.remove(key),
         };
+    }
+    // What an assistant may do is allowed at this PC, never by a file.
+    for key in ASSISTANT_KEYS {
+        config.values.remove(key);
     }
     if !secrets {
         // Strip every secret key in the archive first so a non-secret restore cannot inject

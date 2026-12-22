@@ -7,6 +7,7 @@
   import CopyButton from './components/CopyButton.svelte';
   import ConfirmHost from './components/ConfirmHost.svelte';
   import Toaster from './components/Toaster.svelte';
+  import AssistantBanner from './components/AssistantBanner.svelte';
   import PairingBanner from './components/PairingBanner.svelte';
   import GuestJoinBanner from './components/GuestJoinBanner.svelte';
   import QuickSwitcher from './components/QuickSwitcher.svelte';
@@ -383,6 +384,9 @@
       <main id="main-content" tabindex="-1" bind:this={content}>
         {#if session.pending.length && route.path !== '/devices' && route.path !== '/'}
           <PairingBanner requests={session.pending} />
+        {/if}
+        {#if (session.assistantWaiting || session.assistantAccess) && route.path !== '/settings/advanced'}
+          <AssistantBanner waiting={session.assistantWaiting} />
         {/if}
         {#if session.guestStatus?.waiting.length && route.path !== '/'}
           <GuestJoinBanner status={session.guestStatus} />

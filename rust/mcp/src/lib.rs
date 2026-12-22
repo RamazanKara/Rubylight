@@ -3,7 +3,8 @@
 //!
 //! Exposes Profile A (`computer-use`, 9 tools) by default and opts into
 //! Profile B (`diagnostics`, 8 additional `dev_*` tools) only when `--dev` is
-//! explicitly enabled. Communicates with the running Nightjar Desktop or
+//! explicitly enabled. `--troubleshoot` serves the AI troubleshooting tools
+//! instead of either ([`troubleshoot`]). Communicates with the running Nightjar Desktop or
 //! Rubylight Host bridge over bounded localhost IPC using the shared
 //! [`rubylight_native_api::mcp_ipc`] wire protocol.
 
@@ -12,6 +13,7 @@ pub mod image_util;
 pub mod ipc;
 pub mod process;
 pub mod tools;
+pub mod troubleshoot;
 
 pub use http::{
     DEFAULT_MAX_HTTP_BODY_BYTES, HttpServerConfig, build_http_router,
@@ -28,3 +30,4 @@ pub use process::{
     ProcessManager, RunManifest,
 };
 pub use tools::{RubylightMcpServer, poll_interval_for_rate_limit};
+pub use troubleshoot::TroubleshootServer;

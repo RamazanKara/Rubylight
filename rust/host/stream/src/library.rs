@@ -492,8 +492,17 @@ pub fn discovery(h: &Shared) -> Result<Value> {
     Ok(json!({ "status": true, "sources": sources, "games": games }))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many deleted games [`dismissed`] copied out of a document on this thread.
+    static DISMISSED_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The games deleted from the library that no sync may bring back.
 pub fn dismissed(document: &Value) -> Vec<String> {
+    #[cfg(test)]
+    DISMISSED_READ
+        .set(DISMISSED_READ.get() + document[library::DISMISSED].as_array().map_or(0, Vec::len));
     document[library::DISMISSED]
         .as_array()
         .map(|list| {
@@ -505,13 +514,14 @@ pub fn dismissed(document: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Remembers a deleted app's games so no sync brings them back: its Steam, launcher and
-/// Playnite game, whoever added the app. `app` is the deleted app as JSON.
-pub fn dismiss(document: &mut Value, app: &Value) {
+/// Remembers the deleted apps' games so no sync brings them back: each one's Steam, launcher and
+/// Playnite game, whoever added the app. `apps` are the deleted apps as JSON.
+pub fn dismiss(document: &mut Value, apps: &[Value]) {
     let mut list = dismissed(document);
     let before = list.len();
-    for key in library::dismissal_keys(app) {
-        if !list.contains(&key) {
+    let mut known: HashSet<String> = list.iter().cloned().collect();
+    for key in apps.iter().flat_map(library::dismissal_keys) {
+        if known.insert(key.clone()) {
             list.push(key);
         }
     }
@@ -644,6 +654,7 @@ fn launcher_cover(h: &Shared, game: &mut library::Game, budget: &crate::steam::C
     };
     match converted {
         Ok(_) => {
+            budget.note_made();
             if let Some(stamp) = &stamp {
                 let _ = butterpollo_session::state::atomic_write(&meta, stamp.as_bytes());
             }
@@ -722,7 +733,7 @@ fn downloaded_cover(
     }
     // This pass's download budget spent: no try and no failure marker; the next
     // pass retries it (see `crate::steam::CoverBudget`).
-    if !budget.allow_download() {
+    if !budget.allow_download_from(url) {
         return None;
     }
     let saved = download(url).and_then(|bytes| {
@@ -734,6 +745,9 @@ fn downloaded_cover(
         Ok(()) => Some(file),
         Err(error) => {
             tracing::debug!(error = %format!("{error:#}"), url, "Launcher box art unavailable");
+            if crate::steam::store_asked_to_wait(url) {
+                return None;
+            }
             let _ = std::fs::create_dir_all(folder);
             let _ = std::fs::write(&failed, failures.saturating_add(1).to_string());
             None
@@ -895,8 +909,9 @@ fn sync_discovering_reported(
 
 /// Each game's cover made ready where the sync may use it: for a game no app has yet, and for
 /// one whose own app (by `launcher-source` and `launcher-id`) has no cover. Any other game's
-/// cover is dropped, so only a converted cover reaches the library.
-fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<()> {
+/// cover is dropped, so only a converted cover reaches the library. True when covers wait for
+/// the next pass.
+fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<bool> {
     let apps: Vec<Value> = h
         .apps
         .read()
@@ -924,10 +939,7 @@ fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<()> {
     // `crate::steam::CoverBudget`): a cover deferred here is prepared on the next
     // pass, its raw launcher file dropped so only a converted cover reaches the
     // library.
-    let budget = crate::steam::CoverBudget::new(
-        crate::steam::COVER_DOWNLOADS_PER_PASS,
-        crate::steam::COVER_PASS_BUDGET,
-    );
+    let budget = crate::steam::CoverBudget::pass(h, crate::steam::COVER_DOWNLOADS_PER_PASS);
     for game in games {
         if budget.expired() {
             game.cover = None;
@@ -943,7 +955,7 @@ fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<()> {
             game.cover = None;
         }
     }
-    Ok(())
+    Ok(budget.more())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1015,7 +1027,10 @@ fn sync_games_reported(
 ) -> Result<(library::SyncChange, KeptUninstalled)> {
     // Only what the sync keeps needs a cover.
     games.retain(|game| settings.options(game.source).is_some_and(|o| o.enabled));
-    prepare_covers(h, &mut games)?;
+    let covers_waiting = prepare_covers(h, &mut games)?;
+    if let Some(last) = lock_synced().get_mut(&h.directory) {
+        last.covers_waiting = covers_waiting;
+    }
     let mut change = library::SyncChange::default();
     let mut kept = KeptUninstalled::default();
     crate::steam::update_library(h, |apps, document| {
@@ -1034,7 +1049,10 @@ fn sync_games_reported(
             kept_uninstalled_setting = kept.setting,
             "launcher library synced"
         );
-        invalidate(h);
+        // Covers alone say nothing new about what is installed.
+        if change.added + change.removed + change.updated + change.handed_over > 0 {
+            invalidate(h);
+        }
         if change.added > 0 {
             crate::steamgriddb::trigger(h);
         }
@@ -1042,9 +1060,28 @@ fn sync_games_reported(
     Ok((change, kept))
 }
 
-/// The last automatic launcher sync by profile directory, with the settings it ran with.
-static SYNCED: LazyLock<Mutex<HashMap<PathBuf, (Instant, String)>>> =
-    LazyLock::new(Default::default);
+/// The last automatic launcher sync, with the settings it ran with.
+struct Synced {
+    at: Instant,
+    settings: String,
+    /// It left covers for the next one.
+    covers_waiting: bool,
+}
+impl Synced {
+    fn due(&self, settings: &str, now: Instant) -> bool {
+        let every = if self.covers_waiting {
+            crate::steam::MORE_COVERS_AFTER
+        } else {
+            SCAN_EVERY
+        };
+        self.settings != settings || now.saturating_duration_since(self.at) >= every
+    }
+}
+/// By profile directory.
+static SYNCED: LazyLock<Mutex<HashMap<PathBuf, Synced>>> = LazyLock::new(Default::default);
+fn lock_synced() -> MutexGuard<'static, HashMap<PathBuf, Synced>> {
+    SYNCED.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What Steam's library looked like at the last housekeeping tick, by profile directory.
 static STEAM_STAMPS: LazyLock<Mutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
@@ -1241,7 +1278,8 @@ fn sweep_cover_files(
 }
 
 /// The automatic launcher sync, from the 30-second housekeeping tick: at once when the launcher
-/// settings change or Steam's library does, else every five minutes like the cached scan. A game
+/// settings change or Steam's library does, a minute after a sync that left covers waiting, else
+/// every five minutes like the cached scan. A game
 /// installed or removed in Steam, or a collection edited, reaches the next library request after
 /// one tick, whether or not the sync is on. Deferred while streaming.
 pub fn watch(h: &Shared, steam: &crate::steam::Roots) {
@@ -1262,14 +1300,22 @@ fn watch_stamp(h: &Shared, stamp: u64) {
     }
     let key = format!("{settings:?}");
     {
-        let mut synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
-        let due = synced
+        let mut synced = lock_synced();
+        let now = Instant::now();
+        if synced
             .get(&h.directory)
-            .is_none_or(|(at, last)| *last != key || at.elapsed() >= SCAN_EVERY);
-        if !due {
+            .is_some_and(|last| !last.due(&key, now))
+        {
             return;
         }
-        synced.insert(h.directory.clone(), (Instant::now(), key));
+        synced.insert(
+            h.directory.clone(),
+            Synced {
+                at: now,
+                settings: key,
+                covers_waiting: false,
+            },
+        );
     }
     if let Err(error) = sync_with(h, true) {
         tracing::warn!(error = %format!("{error:#}"), "the launcher library sync failed");
@@ -1309,10 +1355,7 @@ pub(crate) fn import_games(
         .iter()
         .map(|entry| (entry.source, entry.id.clone()))
         .collect();
-    let budget = crate::steam::CoverBudget::new(
-        crate::steam::COVER_DOWNLOADS_PER_PASS,
-        crate::steam::COVER_PASS_BUDGET,
-    );
+    let budget = crate::steam::CoverBudget::asked(crate::steam::COVER_DOWNLOADS_PER_PASS);
     for game in &mut games {
         if index.matches(&existing, game) {
             continue;
@@ -1326,16 +1369,13 @@ pub(crate) fn import_games(
     crate::steam::update_library(h, |apps, document| {
         results = library::import(apps, &games, selected);
         // A game imported again was wanted after all: the sync may keep it in step.
-        let before = dismissed(document);
-        let kept: Vec<&String> = before
+        let added: HashSet<String> = results
             .iter()
-            .filter(|key| {
-                !results.iter().any(|result| {
-                    result.result == "added"
-                        && **key == library::dismissed_key(result.source, &result.id)
-                })
-            })
+            .filter(|result| result.result == "added")
+            .map(|result| library::dismissed_key(result.source, &result.id))
             .collect();
+        let before = dismissed(document);
+        let kept: Vec<&String> = before.iter().filter(|key| !added.contains(*key)).collect();
         let undismissed = kept.len() != before.len();
         if undismissed {
             document[library::DISMISSED] = json!(kept);

@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 /// arrive. Both matter right after the picture stopped, so resends start at
 /// the stream rate and come further apart the longer it stays still.
 ///
+/// A desktop on which something small changes several times a second never
+/// stays still that long. Once that has gone on for a while, each change gets
+/// a few resends and the rest only when the next change is late (#315).
+///
 /// They count toward no rate and never move the pacing of new pictures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StillRefresh {
@@ -26,6 +30,10 @@ pub struct StillRefresh {
     /// When the picture last changed, or was encoded again as a keyframe.
     since: Option<Instant>,
     due: Instant,
+    /// Since when the picture has changed again and again, how far apart its
+    /// latest two changes were, and the resends since the latest one.
+    ticking: Option<(Instant, Duration)>,
+    resends: u32,
     /// The stream's period, when the latest picture went to the encoder, and
     /// how many in a row have come a period apart since the rate changed, until
     /// the client can know it (`show_rate`).
@@ -38,6 +46,13 @@ impl StillRefresh {
     /// animation: nothing is sent again before one is this late. A 24 fps film
     /// reaches a 60 Hz display 33 and 50 ms apart in turn, plus some jitter.
     const LIVE: Duration = Duration::from_millis(60);
+    /// Changes at most this far apart belong together: a progress bar, a
+    /// spinner or a meter that redraws a few times a second.
+    const TICK: Duration = Duration::from_millis(250);
+    /// Such changes are a habit after this long, not somebody typing a word.
+    const HABIT: Duration = Duration::from_secs(2);
+    /// The resends each of them gets before the next one is late.
+    const TICK_RESENDS: u32 = 2;
     /// The longest time between two resends unless the user set a rate.
     const SLOWEST: Duration = Duration::from_millis(500);
     /// Resends a second a display that follows the stream (VRR) gets at most:
@@ -86,6 +101,8 @@ impl StillRefresh {
             fraction: if stream.codec == 3 { 1 } else { 8 },
             since: None,
             due: now + first,
+            ticking: None,
+            resends: 0,
             period,
             sent: None,
             showing: None,
@@ -141,10 +158,15 @@ impl StillRefresh {
     /// stream is no running source yet.
     pub fn changed(&mut self, begin: Instant) {
         self.sent(begin);
-        let live = self
+        let gap = self
             .since
-            .is_some_and(|since| begin.saturating_duration_since(since) <= Self::LIVE);
-        self.since = Some(begin);
+            .replace(begin)
+            .map(|since| begin.saturating_duration_since(since));
+        let live = gap.is_some_and(|gap| gap <= Self::LIVE);
+        self.ticking = gap
+            .filter(|gap| *gap <= Self::TICK)
+            .map(|gap| (self.ticking.map_or(begin, |(from, _)| from), gap));
+        self.resends = 0;
         self.due = if self.showing.is_some() {
             grid_next(self.due, begin, self.period) + self.period
         } else if live {
@@ -167,5 +189,24 @@ impl StillRefresh {
             (still / self.fraction).clamp(self.first, self.last)
         };
         self.due = grid_next(self.due, begin, step) + step;
+        self.resends = self.resends.saturating_add(1);
+        if self.resends == Self::TICK_RESENDS
+            && let Some(late) = self.tick_late()
+        {
+            // Whole periods, for the same reason as `hold`.
+            let wait = late.saturating_duration_since(self.due);
+            self.due +=
+                self.period * wait.as_nanos().div_ceil(self.period.as_nanos().max(1)) as u32;
+        }
+    }
+    /// When the next change of a picture that keeps changing is late: half as
+    /// long again after the latest one as that came after the one before. None
+    /// for any other picture, for a rate that holds however still the picture
+    /// is (the user's, or a VRR desktop's), and while a new rate is shown.
+    fn tick_late(&self) -> Option<Instant> {
+        let (from, gap) = self.ticking?;
+        let since = self.since?;
+        let habit = since.saturating_duration_since(from) >= Self::HABIT;
+        (habit && self.first < self.last && self.showing.is_none()).then(|| since + gap * 3 / 2)
     }
 }

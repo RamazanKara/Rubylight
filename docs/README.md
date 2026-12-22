@@ -119,6 +119,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | A controller does nothing | [A controller or other input does nothing](troubleshooting.md#a-controller-or-other-input-does-nothing) |
 | The service is stopped or a driver is missing | [A driver is missing or out of date](troubleshooting.md#a-driver-is-missing-or-out-of-date) |
 | Monitors stay off after a stream | [Monitors stay on, or the display layout does not return](troubleshooting.md#monitors-stay-on-or-the-display-layout-does-not-return) |
+| Let my AI assistant look for the cause | [AI troubleshooting](ai-troubleshooting.md) |
 | Report a problem | [Logs and a useful report](troubleshooting.md#logs-and-a-useful-report) |
 
 ## Reference
@@ -178,9 +179,9 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 
 Working documents from the project's development: plans, designs, investigations and audits. Each records the state on the date it was written and is not maintained as user documentation; where a note and a guide disagree, the guide is current.
 
-- Status: [the status table](status.md), the living record of each feature. History: [Rubylight 3.0 plan](rubylight-3.0-plan.md).
+- Status: [the status table](status.md), the living record of each feature.
 - Designs: [couch menu](couch-menu-design.md), [encoder focus](encoder-focus-design.md), [Wake-on-LAN, sleep and couch audio](wake-and-audio-design.md), [WebRTC server](webrtc-design.md), [slice delivery](b2-slice-delivery.md).
-- Audits: [streaming stability, October 18](stability-audit-2026-10-18.md), [PyroWave and D3D12, October 18](pyrowave-d3d12-audit-2026-10-18.md), [bug hunt, October 28](bug-hunt-2026-10-28.md).
+- Finished plans and audits, as of 8.0.1: [Rubylight 3.0 plan](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/rubylight-3.0-plan.md), [streaming stability, October 18](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/stability-audit-2026-10-18.md), [PyroWave and D3D12, October 18](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/pyrowave-d3d12-audit-2026-10-18.md), [bug hunt, October 28](https://github.com/RamazanKara/Rubylight/blob/v8.0.1/docs/bug-hunt-2026-10-28.md), [the 7.0 designs](designs/README.md#finished-designs).
 - Work log: [Windows performance work, October 2](../rust/PERFORMANCE_WORK.md).
 
 ## Project

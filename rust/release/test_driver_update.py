@@ -57,6 +57,24 @@ class Reading(unittest.TestCase):
         self.assertEqual(len(du.host_problems(log)), 3)
         self.assertEqual(du.host_problems(log, levels=('ERROR',)), ['ERROR butterpollo_y: driver lost'])
 
+    def test_only_a_missing_graphics_card_excuses_a_codec(self):
+        line = ('2026-12-22T02:00:00.000001Z  WARN butterpollo_stream::state::codec_probe: codec not advertised codec="HEVC" '
+                'reason=HEVC encoding is not available: the encoder driver refused it.')
+        missing = ' Rubylight needs an AMD Radeon, NVIDIA or Intel graphics card, and Windows lists no graphics card with a working driver on this PC.'
+        self.assertEqual(du.host_problems(line + missing), [])
+        self.assertEqual(len(du.host_problems(line)), 1)
+
+    def test_a_driver_rises_to_the_candidates_version(self):
+        kit, new = '10.0.28000.2526', '8.0.3.8540'
+        self.assertTrue(du.rose('8.0.2', 'display', '8.0.2.8537', new, new))
+        self.assertFalse(du.rose('8.0.2', 'display', new, new, new), 'the version stayed')
+        self.assertFalse(du.rose('8.0.2', 'display', '8.0.2.8537', '8.0.2.8538', new), "not the candidate's")
+        # 7.9.7's display driver bears the driver kit's version; nothing else may start higher.
+        self.assertTrue(du.rose('7.9.7', 'display', kit, new, new))
+        self.assertFalse(du.rose('7.9.7', 'display', kit, kit, new), 'the old driver stayed')
+        self.assertFalse(du.rose('7.9.7', 'gamepad', kit, new, new))
+        self.assertFalse(du.rose('8.0.2', 'display', kit, new, new))
+
     def test_leftovers_name_only_what_is_new(self):
         before = {'services': ['a', 'b'], 'files': ['x']}
         after = {'services': ['b', 'ApolloService'], 'files': ['x'], 'tasks': ['t']}
@@ -156,12 +174,15 @@ class Report(unittest.TestCase):
 class Pc:
     """A PC whose setup, service and drivers only move files and notes about. The whole of update() and fresh() runs
     against it, so that a wrong name, path or return value shows here and not after the build on GitHub."""
-    OLD, NEW = '8.0.1', '8.0.3'
+    NEW = '8.0.3'
     INFS = {'gamepad': 'drivers/gamepad.inf', 'display': 'drivers/display.inf'}
     INSTANCES = {'gamepad': r'ROOT\SYSTEM\0001', 'display': r'ROOT\DISPLAY\0000'}
 
-    def __init__(self, root, **faults):
-        self.root, self.faults = root, faults
+    def __init__(self, root, old='8.0.1', **faults):
+        self.root, self.OLD, self.faults, self.cards = root, old, faults, {}
+        self.system32 = root / 'System32'
+        self.system32.mkdir()
+        (self.system32 / 'version.dll').write_text('a library')
         self.install, self.profile, self.portable = root / 'Rubylight', root / 'config', root / 'portable'
         self.version, self.running, self.host, self.drivers = None, False, None, {}
         self.updates, self.logs, self.killed, self.before = 0, 0, threading.Event(), {}
@@ -181,7 +202,9 @@ class Pc:
             'print("PASSED")\n')
 
     def package(self, version):
-        files = {f'butterpollo{part}.exe': f'{part} {version}' for part in ('', '-service', '-setup')}
+        # The first ones are the same in every version, as in the real packages.
+        files = {f'assets/{number}.png': 'a picture' for number in range(4)}
+        files |= {f'butterpollo{part}.exe': f'{part} {version}' for part in ('', '-service', '-setup')}
         infs = {inf: f'DriverVer = 12/22/2026,{version}.7\n' for inf in self.INFS.values()}
         return {**files, **infs, 'uninstall.exe': f'setup {version}', **{f'{n}.dll': f'{n} {version}' for n in range(5)}}
 
@@ -242,6 +265,13 @@ class Pc:
         if words[1:3] == ['--quiet', '--update']:
             assert words[0].endswith(f'rubylight-setup-{self.NEW}.exe') and words[3:] == ['--install-dir', str(self.install)]
             return self.update()
+        if words[0] == 'reg.exe':
+            key = words[2].rsplit('\\', 1)[1]
+            if words[1] == 'delete':
+                del self.cards[key]
+            else:
+                self.cards.setdefault(key, {})[words[4]] = words[8]
+            return 0
         assert words == [str(self.install / 'uninstall.exe'), '--repair-drivers'], words
         self.log('repaired')
         return self.installs(self.version)
@@ -254,7 +284,12 @@ class Pc:
         elif program == 'pnputil':
             self.drivers = {name: version for name, version in self.drivers.items() if self.INSTANCES[name] != rest[1]}
         elif program == self.old_setup.name:
-            if self.version and self.version != self.OLD:
+            vendors = ''.join(card['MatchingDeviceId'] for card in self.cards.values())
+            encodes = 'VEN_1002' in vendors and (self.system32 / 'amfrt64.dll').is_file()
+            if not (encodes if self.OLD == '7.9.7' else vendors):
+                self.log('error: This PC cannot run Rubylight')
+                code = 1
+            elif self.version and self.version != self.OLD:
                 self.log(f'Rubylight {self.version} is newer than this installer ({self.OLD}).')
                 code = 1
             else:
@@ -351,19 +386,20 @@ class Pc:
         user = types.SimpleNamespace(NAME='somebody', profile=self.root / 'user', start=self.start_portable)
         with patch('builtins.print'), patch('traceback.print_exc'), patch.object(tempfile, 'tempdir', str(self.root / 'temp')), \
                 patch.object(du.subprocess, 'Popen', self.popen), patch.multiple(
-                    du, INSTALL=self.install, PROFILE=self.profile, PORTABLE=self.portable, INFS=self.INFS,
+                    du, INSTALL=self.install, SYSTEM32=self.system32, PROFILE=self.profile, PORTABLE=self.portable, INFS=self.INFS,
                     OLD={self.OLD: du.sha256(self.old_setup)}, as_system=self.as_system, run=self.run, powershell=self.powershell,
                     service=lambda: 'Running' if self.running else 'Stopped' if self.version else '',
                     host_version=lambda: self.host, devices=self.devices, driver_in_use=self.driver_in_use,
                     publishers=lambda: {'gamepad': {'us'}, 'display': {'us'}}, driver_signers=lambda folder, label: None,
                     snapshot=lambda: {'services': [], 'certificates': [], 'packages': []},
-                    stand_in_graphics_card=lambda: None, end_driver_process=lambda: '7', StandardUser=lambda: user,
+                    end_driver_process=lambda: '7', StandardUser=lambda: user,
                     Console=self.console, Device=self.device):
             test = du.Test(report, self.candidate, signed=True, without_xinput=True)
             try:
                 du.update(test, self.old_setup) if part == 'update' else du.fresh(test)
             except du.Stop as stopped:
                 report.check(f'stopped after {stopped}', False)
+        assert list(self.cards) == ['0099'] and not (self.system32 / 'amfrt64.dll').exists(), 'a stand-in stayed'
         return {name: (passed, detail) for name, passed, detail in report.rows}
 
 
@@ -374,12 +410,16 @@ class DryRun(unittest.TestCase):
         return {name: detail for name, (passed, detail) in self.rows.items() if passed is False}
 
     def test_the_whole_update_and_the_way_back_go_through(self):
-        self.assertEqual(self.failed('update'), {})
-        self.assertGreater(len(self.rows), 100)
-        for name in ("Cut off: every program file is 8.0.1's again", "Cut off at the drivers: every program file is 8.0.1's again",
-                     'Cut off at the drivers: the settings are kept', 'the older installer refuses',
-                     'Back: controller, keyboard, mouse and touchpad arrive', 'Back: the settings are kept'):
-            self.assertIn(name, self.rows)
+        # 7.9.7's setup refuses a PC without an AMD or NVIDIA card, whenever it runs.
+        for old in ('7.9.7', '8.0.1'):
+            with self.subTest(old=old):
+                self.assertEqual(self.failed('update', old=old), {})
+                self.assertGreater(len(self.rows), 100)
+                for name in ('Cut off: it was in the middle', f"Cut off: every program file is {old}'s again",
+                             f"Cut off at the drivers: every program file is {old}'s again",
+                             'Cut off at the drivers: the settings are kept', 'the older installer refuses',
+                             'Back: controller, keyboard, mouse and touchpad arrive', 'Back: the settings are kept'):
+                    self.assertIn(name, self.rows)
 
     def test_a_fresh_installation_and_the_portable_package_go_through(self):
         self.assertEqual(self.failed('fresh'), {})
@@ -391,6 +431,14 @@ class DryRun(unittest.TestCase):
                                           'Back: controller, keyboard, mouse and touchpad arrive',
                                           'Cut off at the drivers: controller, keyboard, mouse and touchpad arrive',
                                           'Cut off at the drivers: the record tells that the drivers may be newer'])
+
+    def test_the_host_log_is_the_one_of_the_profile_in_use(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logs = pathlib.Path(folder) / 'logs'
+            logs.mkdir()
+            (logs / 'butterpollo.log').write_bytes(b'its own log')
+            with patch.object(du, 'PROFILE', pathlib.Path(folder)):
+                self.assertEqual(du.host_log(), 'its own log')
 
 
 class CutOff(unittest.TestCase):

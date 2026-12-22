@@ -2,14 +2,14 @@
 
 [Rubylight docs](README.md) › [Engineering notes](README.md#engineering-notes)
 
-Design for the host half of B2 step 2 in [rubylight-3.0-plan.md](rubylight-3.0-plan.md). Status: 2a (core) is implemented; the host half (2b to 2f) is not. Section 10 lists where the code differs from this design.
+The design of slice delivery, built and on by default for 4K-size H.264 and HEVC pictures since November 1 ([status](status.md)). Section 10 lists where the code differs from it, by step: 2a core, 2b AMF, 2c sending inline, 2d the sender thread, 2e timing, 2f the hardware runs.
 Step 1 passed (`rust/release/fixtures/amf-unit-probe-7900xt.json`): at 4K60 on the RX 7900 XT, AMF returns 4 or 8
 HEVC or H.264 slices per frame, the first 3.6 to 4.5 ms before the whole frame would arrive in frame mode.
 
 Goal: start sending a P-frame when its first slice comes out of `QueryOutput`, not after the last. Each slice (or group
 of slices) becomes one of Moonlight's FEC blocks, with its own parity. No client change, no `PROTOCOL_VERSION` change;
 stock Moonlight and Nightjar receive a normal multi-block frame. The client still decodes the whole frame (Nightjar's
-partial MediaCodec input is a separate client brief), so the only gain is network time overlapped with encode time.
+partial MediaCodec input is separate client work), so the only gain is network time overlapped with encode time.
 
 Recommendation: **go**, behind `video_slice_delivery = off` by default, H.264 and HEVC P-frames only. AV1 is out
 (tile frames were 2.6x to 4.7x the target size in step 1, and the AV1 depacketizer uses `lastPayloadLen`).
@@ -96,7 +96,7 @@ for the rest of the session. Loud, never a silently broken stream. Unit test it 
   `recovery_progress` in `transport.rs` are untouched. A started frame cannot be skipped by `skip_pending`; if the
   stream abandons it (shutdown, encoder reset), later units of that frame are dropped and its frame index stays
   consumed, as `abandoning_conventional_blocks_keeps_frame_and_nonce_progress` already requires.
-- LTR: references are per frame, unchanged. Verify in 2f that `h264_reference_recovery` still sees one picture.
+- LTR: references are per frame, unchanged. That `h264_reference_recovery` still sees one picture was to be checked on hardware; no such check is recorded.
 - Intra refresh: off in v1 when slice delivery is on (refresh stripes and slices interact); revisit with data.
 - A8 (`rust/core/src/performance.rs`, `docs/timing-record.md`): `Claim::sent(encoded, packetized, first_sent,
   last_sent)` gets `encoded` = poll time of the last unit, `first_sent` = first packet of block 0, so `first_sent`
@@ -111,7 +111,7 @@ Today `rust/core/src/encoder_policy.rs` (~476-484) sets `SlicesPerFrame`/`HevcSl
 request, best effort, and output mode stays frame. `rust/PERFORMANCE.md` (~3420-3510) shows slices cost no encode time
 or bytes at our settings, but there is **no quality data**. Slices break intra prediction and entropy context at
 slice edges, so expect a small SSIM loss. With slice delivery on, set slices to `max(client request, B)` and
-`OutputMode`/`HevcOutputMode = 1`. 2f measures SSIM with `rust/release/amf_sweep.py` (slices 1 vs B at fixed bitrate);
+`OutputMode`/`HevcOutputMode = 1`. The hardware runs measure SSIM with `rust/release/amf_sweep.py` (slices 1 vs B at fixed bitrate);
 more than 0.002 SSIM loss is a kill (section 8).
 
 ## 5. Encoder output and threading
@@ -144,14 +144,15 @@ feeds `SendLoss::push_block` (the streamed counterpart of `block_layout`).
 Config: `video_slice_delivery = off | 2 | 4` (blocks), default `off`, in `docs/configuration.md`, not in the console (since 2026-11-01 `auto` is the default: four blocks for 4K-size pictures, off below; [PERFORMANCE.md](../rust/PERFORMANCE.md#november-1-slice-delivery-by-picture-size))
 until it passes the gate. Off means frame output mode and the exact current code path.
 
-Tests (each brief adds its own; every one fails on today's code or guards a fallback):
+Tests (every one fails on today's code or guards a fallback):
 
 - `packet/tests.rs`: streamed frame with one slice per block equals `conventional_blocks` bytes when the block
   boundaries match; carry across blocks keeps every non-EOF packet full size; per-block `dataShards`/`pct` and fixed
   block count on every packet; hold-back with a tiny frame; cap rule at a 500 Mbps-sized cap; FEC recovery per block
   using the existing gf helpers; overflow returns an error and keeps frame/nonce progress.
-- Decode check: a test reassembles streamed packets with the same rules as `RtpVideoQueue.c` and compares bytes;
-  2f runs the real C receiver and stock Moonlight.
+- Decode check: a test reassembles streamed packets with the same rules as `RtpVideoQueue.c` and compares bytes.
+  The October 23 hardware runs used the real C receiver on loopback, and Nightjar on a laptop and a phone over Wi-Fi.
+  No run with stock Moonlight is recorded there.
 - `amf.rs`: unit sequencing with a fake output (slice, slice, last), concatenation for ineligible frames.
 - `stream_policy.rs`: incremental `SendLoss` matches whole-frame `SendLoss` on the same layout.
 - `video_send.rs`: a streamed frame is not skipped by a newer pending frame.
@@ -179,11 +180,11 @@ finishes `min(W * (N - 1) / N, E - E1)` sooner.
 - Wi-Fi at 160 Mbps pace, same stream (W ~10 ms): ~3.6 ms, bounded by the slice lead.
 - 1080p60 on Wi-Fi: ~1.3 ms. H.264 gains ~0.5 ms more (later last slice in step 1).
 
-These are estimates from step 1 numbers, not measurements; 2f measures them.
+These are estimates from step 1 numbers, not measurements; the [October 23 runs](../rust/performance/2026-10.md#october-23-slice-delivery-b2-step-2f) measured them.
 
 ## 8. Kill criteria
 
-Stop and revert to `off`-only (remove the code) if any of these hold after 2f:
+Stop and revert to `off`-only (remove the code) if any of these hold after the hardware runs:
 
 - median picture age improves by less than 1 ms on emulated and real Wi-Fi;
 - 1% loss regresses frame loss or p99 picture age;
@@ -191,21 +192,6 @@ Stop and revert to `off`-only (remove the code) if any of these hold after 2f:
 - decoder errors or corruption on stock Moonlight or Nightjar;
 - any frame exceeds the cap in a gate run;
 - any AMD encoder hang (exit code 3 from `e2e.py`): stop, investigate, never retry.
-
-## 9. Briefs (in order, one implementer each, ~100 turns)
-
-- **2a core** (`rust/core/src/packet.rs`, `packet/tests.rs`, `stream_policy.rs`): `fill_block` refactor with
-  byte-identical output (existing fingerprint tests must pass unchanged), `StreamedFrame`, streamed `block_layout`,
-  incremental `SendLoss`, `BUTTERPOLLO_TEST_SEND_LOSS`. Check: `cargo test -p butterpollo-core`.
-- **2b AMF** (`rust/windows/src/amf.rs`, `encoder.rs`, `encoder_policy.rs`, config): slice output mode when on,
-  `Unit`, concatenation for ineligible frames, intra refresh off. Check: unit tests plus `amf_unit_probe` unchanged.
-- **2c inline send** (`rust/host/src/stream.rs`): streamed frames on the inline path, overflow handling and counter.
-  Check: host tests, loopback `e2e.py` with `video_slice_delivery = 4`.
-- **2d threaded send** (`video_send.rs`, `video_send/transport.rs`): units through the packetizer thread, streaming
-  state in `State`. Check: video_send tests, paced loopback run.
-- **2e timing** (`performance.rs`, `docs/timing-record.md`, `timing_report.py` and its tests): `first_unit_us`,
-  `early_blocks`, `overlap` stage.
-- **2f measurement** (runner, no code): section 6 runs and SSIM; result into `rust/PERFORMANCE.md` and the plan table.
 
 ## 10. Where the code differs from this design
 

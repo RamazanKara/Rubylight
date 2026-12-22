@@ -657,6 +657,10 @@ mod unix_e2e {
                     },
                 )
             }
+            // `tests/troubleshoot.rs` has these.
+            McpOp::Assist { .. } => {
+                McpIpcResponse::err(id, McpErrorCode::Disabled, "AI troubleshooting is off")
+            }
             McpOp::DevWatchdogs => McpIpcResponse::ok(
                 id,
                 McpResult::DevWatchdogs(WatchdogReport {

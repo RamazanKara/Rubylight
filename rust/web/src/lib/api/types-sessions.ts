@@ -100,7 +100,7 @@ export interface StreamSession {
   device_name: string;
   width: number;
   height: number;
-  /** The size the PC's display keeps; differs from `width`/`height` when Maximum stream resolution caps the coded picture. */
+  /** The size the PC's display keeps; differs from `width`/`height` when Max encode resolution caps the coded picture. */
   display_width?: number;
   display_height?: number;
   /** The rate the stream is encoded at. */
@@ -227,6 +227,35 @@ export interface SessionHistory {
   bytes: number;
 }
 
+/** The streams at one bitrate, in a stream tip's numbers. */
+export interface StreamTipSide {
+  streams: number;
+  minutes: number;
+  /** Seconds in which a picture was lost, per thousand; absent when the device reported nothing. */
+  lossy?: number;
+  /** Streams that lost too many pictures. */
+  troubled: number;
+}
+/** A bitrate limit to try for one device, or the way back when an earlier one did not help. */
+export interface StreamTip {
+  id: string;
+  device: string;
+  missed: boolean;
+  from_kbps: number;
+  to_kbps: number;
+  now: StreamTipSide;
+  /** The streams at `to_kbps`, when there were any. */
+  other: StreamTipSide | null;
+}
+export type StreamTipAnswer = 'accept' | 'dismiss';
+/** `GET /api/advice`: at most one of the two. */
+export interface StreamTipState {
+  status: true;
+  tip: StreamTip | null;
+  /** The limit set on a tip, while it can be undone and until OK. */
+  applied: { device: string; kbps: number } | null;
+}
+
 export interface SessionStatus {
   status: true;
   activeSessions: number;
@@ -236,6 +265,10 @@ export interface SessionStatus {
   running: boolean;
   /** `uuid` is the library app that runs; null for one that is no longer in the library. */
   app: { name: string; id: number; uuid?: string | null } | null;
+  /** Only while an AI assistant waits for access or for an answer to its suggestion. */
+  assistantWaiting?: true;
+  /** An AI assistant has access right now. */
+  assistantAccess?: true;
 }
 /**
  * Quick Suspend (`GET /api/session/suspend`): whether the running game can be paused, is paused,

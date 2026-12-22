@@ -292,7 +292,7 @@ found it idle, so the probe said "no VRR" and presented whole pictures, which is
 What the run did show is the row order over real Wi-Fi: in one ABBA set at 399 Mbps every frame stayed in
 row order, no slice was late, the first slice was ready 2.4 to 2.6 ms after the frame's first packet (1.65 ms
 on loopback), and turning the row order on cost nothing we could separate from the 2 ms spread between
-runs. The numbers are in [PERFORMANCE.md](../rust/PERFORMANCE.md#october-26-beam-raced-pyrowave-over-wi-fi-6e-to-the-780m-laptop-b10-quick-pass).
+runs. The numbers are in [PERFORMANCE.md](../rust/performance/2026-10.md#october-26-beam-raced-pyrowave-over-wi-fi-6e-to-the-780m-laptop-b10-quick-pass).
 
 ## Status and how to try it
 
@@ -312,6 +312,6 @@ Android is out of scope. The client asks for the row order on Wi-Fi only when to
 above forced it with `NIGHTJAR_PYROWAVE_LINK_MBPS`), and a raced present over Wi-Fi has not been measured. On Linux, Wayland compositors cannot race the beam either; it would need direct scan-out through a
 KMS lease or similar.
 
-The full records are in Rubylight's [PERFORMANCE.md](../rust/PERFORMANCE.md#october-24-beam-raced-pyrowave-gate-b10-step-4-opt-in-missed-its-default-on-gate)
-and the [3.0 plan](rubylight-3.0-plan.md) (B10), and in Nightjar's `docs/beam-racing.md`,
+The full records are in Rubylight's [PERFORMANCE.md](../rust/performance/2026-10.md#october-24-beam-raced-pyrowave-gate-b10-step-4-opt-in-missed-its-default-on-gate)
+and the [status table](status.md) (B10), and in Nightjar's `docs/beam-racing.md`,
 `docs/pyrowave-decode.md` and `docs/early-decode.md`.

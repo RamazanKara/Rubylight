@@ -10,6 +10,7 @@
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
+  import SteamAccountSelect from '../settings/SteamAccountSelect.svelte';
   import type { Setting } from '../../lib/settings-types';
   import {
     CASCADE_GROUPS,
@@ -135,7 +136,14 @@
             </header>
             <div class="edit">
               <label class="visually-hidden" for={field}>{setting.label} for {top?.name}</label>
-              {#if control.kind === 'toggle' || control.kind === 'select'}
+              {#if control.kind === 'steam-account'}
+                <SteamAccountSelect
+                  id={field}
+                  value={text}
+                  inherit={inherit(setting)}
+                  onchange={(value) => onset(setting.key, storedValue(setting, value))}
+                />
+              {:else if control.kind === 'toggle' || control.kind === 'select'}
                 <select
                   id={field}
                   class="select"

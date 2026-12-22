@@ -1,5 +1,6 @@
 //! Rubylight host stream runtime: Moonlight HTTP/RTSP/ENet servers, session lifecycle,
 //! capture/encode/audio/input workers, and hardware/process orchestration.
+pub mod assist;
 pub mod auto_lock;
 pub mod continue_here;
 pub mod controller_sessions;
@@ -58,6 +59,7 @@ mod soak_fault;
 pub mod stall_watch;
 pub mod state;
 pub mod steam;
+pub mod steam_account;
 pub mod steamgriddb;
 pub mod stream;
 pub mod stream_focus;
@@ -67,6 +69,7 @@ pub fn display_scale(output: &str) -> anyhow::Result<u32> {
     butterpollo_win_display::display::output_scale(output)
 }
 pub mod stream_notice;
+pub mod stream_tips;
 pub mod telemetry;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_log;

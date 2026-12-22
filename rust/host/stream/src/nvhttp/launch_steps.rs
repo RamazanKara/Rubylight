@@ -684,6 +684,7 @@ pub(super) fn prepare_launch_app(
     let mut background = false;
     let mut steam_big_picture = false;
     let mut sdl_gamepad = false;
+    let mut steam_account = String::new();
     let mut effective_host_audio = launch.host_audio;
     if launch.role != Role::InputOnly {
         let config = timed("app configuration", || {
@@ -691,6 +692,7 @@ pub(super) fn prepare_launch_app(
         })?;
         background = butterpollo_session::background::enabled(&config);
         steam_big_picture = config.steam_big_picture();
+        steam_account = config.get("steam_account", "").to_owned();
         sdl_gamepad = launch
             .client
             .allows(butterpollo_input_policy::input::CONTROLLER_PERMISSION)
@@ -756,11 +758,7 @@ pub(super) fn prepare_launch_app(
         let mut process_args = args.clone();
         process_args.insert("clientName".into(), launch.client.name.clone());
         process_args.insert("clientUuid".into(), launch.client.uuid.clone());
-        // Never trust a client-supplied value. Keep the decision across deferred sign-in.
-        process_args.insert(
-            crate::process::SDL_GAMEPAD_ARG.into(),
-            if sdl_gamepad { "1" } else { "0" }.into(),
-        );
+        host_decides(&mut process_args, sdl_gamepad, steam_account);
         // The host decides this, never the client's launch query. Always write an explicit
         // `"1"` or `"0"` so a per-device/per-app `false` override or Nucleus Co-op launch
         // overrides a global `steam_big_picture = true` cleanly.
@@ -792,14 +790,20 @@ pub(super) fn prepare_launch_app(
         if let Some(app) = app {
             crate::game_updates::note_at_start(h, app);
         }
-        return timed("app start", || {
+        let running = timed("app start", || {
             crate::process::launch(
                 h,
                 app.ok_or_else(|| anyhow::Error::new(LaunchFailure(404, APPLICATION_NOT_FOUND)))?,
                 &process_args,
             )
-        })
-        .map(Some);
+        })?;
+        if let Some(message) = h.steam_account.kept() {
+            launch.warnings.set(
+                butterpollo_session::launch_warning::STEAM_ACCOUNT_KEPT,
+                message,
+            );
+        }
+        return Ok(Some(running));
     }
     Ok(None)
 }
@@ -980,6 +984,35 @@ pub fn force_vsync<'a>(
         }
     }
     hold
+}
+
+/// What the host alone decides about starting an app, written over whatever the client's request
+/// says. It stays with an app that waits for someone to sign in to Windows.
+fn host_decides(args: &mut Args, sdl_gamepad: bool, steam_account: String) {
+    args.insert(
+        crate::process::SDL_GAMEPAD_ARG.into(),
+        if sdl_gamepad { "1" } else { "0" }.into(),
+    );
+    args.insert(crate::steam_account::ARG.into(), steam_account);
+}
+
+#[cfg(test)]
+mod host_decides_tests {
+    use super::*;
+
+    #[test]
+    fn a_client_can_not_name_the_steam_account_or_the_gamepad_mode() {
+        use crate::{process::SDL_GAMEPAD_ARG, steam_account::ARG};
+        for own in ["", "steam:76561197960266729"] {
+            let mut args = Args::from([
+                (ARG.to_owned(), "steam:76561197960266730".to_owned()),
+                (SDL_GAMEPAD_ARG.to_owned(), "1".to_owned()),
+            ]);
+            host_decides(&mut args, false, own.to_owned());
+            assert_eq!(args[ARG], own);
+            assert_eq!(args[SDL_GAMEPAD_ARG], "0");
+        }
+    }
 }
 
 #[cfg(test)]

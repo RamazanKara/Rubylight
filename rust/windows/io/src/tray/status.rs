@@ -1,4 +1,4 @@
-//! What state the host is in and how the tray shows it: the status, its 7.0
+//! What state the host is in and how the tray shows it: the status, its
 //! badge colour (mirroring `rust/web/src/styles/tokens.css`), the badge
 //! composited onto the brand icon as pure RGBA, the menu's header line and the
 //! status-first menu. Win32 stays in `tray.rs` and `tray/icon.rs`.
@@ -15,8 +15,8 @@ pub const MEDIA_WARN: [u8; 3] = [0xf1, 0xbf, 0x4e];
 pub const MEDIA_DANGER: [u8; 3] = [0xfb, 0x87, 0x63];
 /// The badge's outer hairline: reads on dark taskbars.
 pub const RING_LIGHT: [u8; 3] = [0xff, 0xff, 0xff];
-/// The badge's inner ring: reads on light taskbars and gives the fill a crisp edge.
-pub const RING_DARK: [u8; 3] = [0x0b, 0x0d, 0x12];
+/// `--media-bg`, the badge's inner ring: reads on light taskbars and gives the fill a crisp edge.
+pub const RING_DARK: [u8; 3] = [0x0b, 0x0a, 0x0e];
 
 /// What the host is doing, as the tray shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Status {
         }
     }
 
-    /// The status's 7.0 colour.
+    /// The status's colour.
     pub fn color(self) -> [u8; 3] {
         match self {
             Status::Idle => BRAND,

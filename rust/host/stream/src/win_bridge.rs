@@ -236,6 +236,15 @@ pub(crate) fn probe_packed(
     butterpollo_win_graphics::codec_probe::packed_with(config, stream, stop, &HostUserLauncher)
 }
 
+/// Tries one stream of the graphics card check (`state::graphics_check`).
+pub fn check_graphics(
+    config: &Config,
+    case: butterpollo_media_policy::graphics_check::Case,
+    stop: &dyn Fn() -> bool,
+) -> Result<butterpollo_media_policy::graphics_check::Outcome> {
+    butterpollo_win_graphics::codec_probe::check_with(config, case, stop, &HostUserLauncher)
+}
+
 pub(crate) fn probe_pyrowave(config: &Config, stop: &dyn Fn() -> bool) -> Result<u32> {
     butterpollo_win_graphics::codec_probe::pyrowave_with(config, stop, &HostUserLauncher)
 }

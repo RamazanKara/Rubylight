@@ -31,9 +31,11 @@ pub struct Rehearsed {
 
 impl Encoder {
     /// Makes an encoder for `stream` on the GPU a stream would use, encodes one grey picture and
-    /// drops both. `stop` is asked between the driver calls, which cannot be interrupted; `None`
-    /// when it stopped the rehearsal. A GPU that Windows reset meanwhile is always an error that
-    /// carries [`DeviceLost`], whatever the encoder's own library reported.
+    /// drops both. The process keeps its GPU scheduling class, so a game on this PC loses nothing,
+    /// and no stream is given the queue made here ([`crate::compute::Compute`]). `stop` is asked
+    /// between the driver calls, which cannot be interrupted; `None` when it stopped the rehearsal.
+    /// A GPU that Windows reset meanwhile is always an error that carries [`DeviceLost`], whatever
+    /// the encoder's own library reported.
     pub fn rehearse(
         stream: &Negotiated,
         config: &Config,

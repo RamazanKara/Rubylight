@@ -141,4 +141,5 @@ export const OVERRIDE_ALLOWED: readonly string[] = [
   'privacy_curtain_mode',
   'privacy_curtain_image',
   'steam_big_picture',
+  'steam_account',
 ];

@@ -7,6 +7,7 @@
 //!   the `--manifest` endpoints when `--manifest` is supplied, verifying
 //!   `bridge_info` identity), prints a JSON diagnostic report, and exits `0`
 //!   when healthy or `2` otherwise.
+//! - `--troubleshoot`: only the AI troubleshooting tools, over stdio.
 //! - `--http <127.0.0.1:port>`: hardened loopback-only Streamable HTTP
 //!   requiring a CSPRNG Bearer token, exact loopback `Host` header, loopback-only
 //!   `Origin`, and a 2 MiB request body cap.
@@ -20,8 +21,8 @@ use clap::{Parser, ValueEnum};
 use rmcp::ServiceExt;
 use rubylight_mcp::{
     HttpServerConfig, IpcTargetMode, McpIpcClient, ProcessManager, RubylightMcpServer, RunManifest,
-    build_http_router_with_process_manager, evaluate_doctor_probes, generate_bearer_token,
-    validate_loopback_addr, validate_socket_override,
+    TroubleshootServer, build_http_router_with_process_manager, evaluate_doctor_probes,
+    generate_bearer_token, validate_loopback_addr, validate_socket_override,
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -54,6 +55,11 @@ struct Cli {
     /// Enable Profile B diagnostic tools (`dev_*`). Disabled by default.
     #[arg(long)]
     dev: bool,
+
+    /// Offer only the AI troubleshooting tools: stream measurements and proposed settings,
+    /// no screen, input or clipboard. Needs the owner's consent in the console.
+    #[arg(long, conflicts_with_all = ["dev", "http"])]
+    troubleshoot: bool,
 
     /// Which localhost bridge to target.
     #[arg(long, value_enum, default_value_t = TargetArg::Auto)]
@@ -154,6 +160,19 @@ async fn main() -> Result<()> {
         if !eval.ok {
             std::process::exit(2);
         }
+        return Ok(());
+    }
+
+    if cli.troubleshoot {
+        let server = TroubleshootServer::new(ipc).map_err(anyhow::Error::msg)?;
+        let service = server
+            .serve(rmcp::transport::io::stdio())
+            .await
+            .context("failed to initialize stdio MCP transport")?;
+        service
+            .waiting()
+            .await
+            .context("stdio MCP service failed")?;
         return Ok(());
     }
 

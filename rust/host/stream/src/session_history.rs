@@ -8,11 +8,11 @@
 //! the store, so a slow disk or a virus scanner never delays a stream's teardown; the
 //! console only reads.
 use crate::state::{Host, Session};
-use butterpollo_media_policy::timing_record::codec_name;
+use butterpollo_media_policy::{stutter_report::Stage, timing_record::codec_name};
 use butterpollo_session::{
     log_analysis,
     session::{Role, Transport},
-    session_history::{self as history, Caps, Entry, Store},
+    session_history::{self as history, Caps, Entry, Store, Timing},
     session_state::Journal,
 };
 use rubylight_native_api::session::State;
@@ -252,7 +252,7 @@ impl Host {
     /// Writes the history entry of a stream that just ended; `reason` is one of
     /// the `session_history::REASON_*` values. Input-only and remote-monitor
     /// sessions are not history: only streams carry the statistics.
-    pub fn record_session(&self, session: &Session, reason: &str) {
+    pub fn record_session(self: &Arc<Self>, session: &Session, reason: &str) {
         if session.launch.role != Role::Stream {
             return;
         }
@@ -270,8 +270,9 @@ impl Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&session.launch.id);
-        self.session_history
-            .push(entry(session, reason, app, samples.as_ref()));
+        let entry = entry(session, reason, app, samples.as_ref());
+        crate::stream_tips::ended(self, session, &entry);
+        self.session_history.push(entry);
     }
 
     /// Writes the entry of a stream the previous host stopped during: its journal
@@ -361,7 +362,9 @@ fn entry(session: &Session, reason: &str, app: String, samples: Option<&Samples>
         .flatten()
         .map(category_name);
     let ended_unix_ms = now_ms();
+    let timing = started.then(|| timing(session, seconds)).flatten();
     Entry {
+        timing,
         id: launch.id.clone(),
         device: launch.client.uuid.clone(),
         device_name: launch.client.name.clone(),
@@ -405,6 +408,51 @@ fn entry(session: &Session, reason: &str, app: String, samples: Option<&Samples>
         ended_unix_ms,
         duration_ms,
     }
+}
+
+/// Where the stream's pictures spent their time; `None` without a measured one.
+fn timing(session: &Session, seconds: f64) -> Option<Timing> {
+    let stats = &session.stats;
+    let report = stats
+        .stutter_window()
+        .report(session.stream_mode().period());
+    if report.pictures() == 0 || seconds <= 0. {
+        return None;
+    }
+    let counts = session.pipeline_counts();
+    let performance = {
+        let performance = stats
+            .performance
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        performance.window(Instant::now())
+    };
+    let encode_p95_ms = performance.snapshot()["encode_p95_ms"]
+        .as_f64()
+        .unwrap_or(0.);
+    let lost = |stage| rounded(report.lost_us(stage) as f64 / 1000., 10.);
+    let link = session.link_rate_snapshot();
+    let congestion = session.congestion_snapshot();
+    let cuts = |key: &str| congestion[key].as_u64().unwrap_or(0);
+    Some(Timing {
+        encoder: session
+            .encoder
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
+        game_fps: rounded(counts.source as f64 / seconds, 10.),
+        captured_fps: rounded(counts.capture as f64 / seconds, 10.),
+        encode_p95_ms: rounded(encode_p95_ms, 10.),
+        pictures: report.pictures(),
+        late_pictures: report.late_pictures(),
+        lost_capture_ms: lost(Stage::Capture),
+        lost_convert_ms: lost(Stage::Convert),
+        lost_encode_ms: lost(Stage::Encode),
+        lost_packetize_ms: lost(Stage::Packetize),
+        lost_send_ms: lost(Stage::Send),
+        bitrate_held_down: matches!(link["state"].as_str(), Some("limited" | "floor"))
+            || cuts("overuse_cuts") + cuts("loss_cuts") > 0,
+    })
 }
 
 fn role_name(role: Role) -> &'static str {

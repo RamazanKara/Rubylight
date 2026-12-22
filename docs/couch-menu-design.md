@@ -21,12 +21,12 @@ Naming: code, config and the native API say `couch_menu`. Text on screen says "H
 | Where it draws | A **second, rect-sized dispatch** in the same D3D12 compute command list. It uses its own PSO and root signature and runs only while the menu is open. The D3D11 graphics fallback gets one extra pixel-shader draw per plane. The closed path keeps the same PSOs, the same command list and one dispatch. |
 | Panel | Opaque, so the menu pass never reads the capture. Text is drawn in target colour space: sRGB, BT.2020 SDR, or PQ at the SDR white level. The panel goes through each format's own writer code, so NV12, P010, packed 4:4:4 v1 and v2, and PyroWave 4:2:0 and 4:4:4 are all handled. |
 | Static desktops | A new menu revision forces one repeat encode of the last image, as a recovery does. While open, the `static_period` repeats continue unchanged. |
-| Text | Embedded Spleen bitmap font (BSD-2-Clause), 8×16 and 16×32, Latin-1. The CPU draws the panel once per change at 1×. The shader scales it up by a whole number with nearest sampling. |
+| Text | Figtree (OFL-1.1) in three weights, anti-aliased and kerned, at least Latin-1. The CPU draws the panel once per change, at the size the viewer sees (section 6.4). |
 | Strings | `couch_menu/*` keys in `rust/assets/locale/en.json` and `de.json`, looked up by the host's `console::i18n`. `locale` = `de*` gives German; every other locale gives English (v1). |
 | Permissions | Exactly the native API rules: Disconnect needs View or Launch; End needs Launch; Close game needs Launch plus `host_control`; every Radeon write, restore and preset change needs `host_control`. A locked row is shown with its reason, never hidden. |
 | Preset change | Saved as the device's `config_overrides.stream_preset` through the console's own validation. It applies **from the next stream**, and the row says so. A live encoder rebuild is deferred until it has been measured. |
 | Nightjar | An "Open host menu" item, gated by the native feature, never by host brand. No new native toggles: Nightjar already has native Radeon and session panels. Each sibling feature brings its own native setting in its own design. |
-| Closed cost | No new GPU work, upload, PSO, descriptor or thread. Each frame does one atomic load. Each input event does one bitmask compare. |
+| Closed cost | No new GPU work, upload or descriptor. The menu's PSO is made once, on a short-lived thread a second into the stream (D3D12). Each frame does one atomic load. Each input event does one bitmask compare. |
 | Open cost | Shown per frame in a new `overlay` column of the timing record, and per 5 s in `menu_frames`/`menu_uploads` on the `stream timings` line. |
 
 ## 2. Goals and non-goals
@@ -140,7 +140,7 @@ Input-only peers (`Role::InputOnly`) get no filter.
 ### 4.1 Pages
 
 Main page:
-1. **Status line**, read-only: GPU temperature, power, clock and load (up to four metrics, in `hardware_metrics_selection` order), plus the stream mode (for example `2560x1440 120 Hz HEVC 80 Mb/s`). It refreshes once a second while open. With `hardware_metrics = false` the line says "GPU readings are off (hardware_metrics)".
+1. **Header**: the gem, the title and, on its right, the stream in quiet text (`2560 × 1440 · 120 Hz · HEVC · 80 Mb/s`). It refreshes once a second while open. Facts that do not fit beside the title are left out from the end.
 2. **Back to game**.
 3. **Radeon settings ▸**, if the `radeon.read` feature applies. Its page lists `current_view(h)`:
    - Left and Right step through each setting. Writes go through the journal.
@@ -152,51 +152,20 @@ Main page:
    - Left and Right change it, which needs `host_control`.
    - The note "Applies from the next stream" is always shown.
 5. **Extension rows** from the registry (section 4.3). None exist until a sibling feature registers one.
-6. **Disconnect (game keeps running)**.
+6. **PC commands** the device may run, each after a second press, then **Disconnect (game keeps running)**.
 7. **End session**, which asks to be pressed again to confirm within 5 s.
-8. **Close game**, which asks the same and needs `host_control`.
+8. **Quit game**, which asks the same and needs `host_control`.
 
-Errors appear in red on a status line at the bottom.
-- The text is "Failed: <message>", using the `Failure` message.
+Rows stand in groups with space between them: back, settings, PC commands, Disconnect, and last End session and Quit game in the danger colour.
+
+Confirmations and errors appear in a tinted area under the rows.
+- The text of an error is "Failed: <message>", using the `Failure` message, in up to three lines.
 - Failure messages are in English even when the menu is in German.
-- The status line stays until the next action.
+- The message stays until the next action.
+- The rows never move when a message appears: the panel only grows downward, so a second tap lands on the same row.
+- A focused locked row shows its reason under its label, or under the rows when it is too long for that. A focused label that is cut shows whole there too.
 - While an action runs, the row says "Working..." and further accepts are ignored.
 - Every failure is also logged at `warn` with the action and the error code.
-
-### 4.2 Reuse map (no duplicate logic)
-
-| Row | Calls | Change needed |
-|---|---|---|
-| Disconnect, End, Close game | `session_control::{disconnect_session, end_session, close_game}` with the session's client uuid, re-read from `h.paired` for every action. Each runs on the menu worker; End and Close can block for up to 5 s. | none |
-| Permission check | The same `require` and `require_host_control` rules as `native_api.rs` | make the helpers `pub(crate)` |
-| Radeon read, write, restore | `native_api/radeon.rs` | Split `write_settings(h, connection, body)` and `restore_settings` into `write_for(h, &Client, SettingsWrite)` and `restore_for(h, &Client)`. The HTTP handlers and the menu both call those. |
-| GPU readings | `telemetry.rs`, the hardware-metrics worker | add `sample_blocking(h, client)` for the worker thread |
-| Preset | `/api/clients/update` in `web/clients.rs` (with `stream_preset::check_overrides`) | Extract `set_device_override(h, uuid, key, value)` and use it in both places |
-| Strings | `console/i18n.rs` | add `pub fn lookup(locale, path) -> Option<String>` |
-
-### 4.3 Extension registry (`rust/host/src/couch_menu/items.rs`)
-
-`ITEMS` is the one registration point for rows beyond the built-in ones.
-
-```rust
-pub(crate) trait Item: Sync {
-    fn key(&self) -> &'static str;              // one of model::items, label at "couch_menu/items/<key>"
-    fn available(&self, h: &Host, s: &Session) -> Availability; // Hidden | Locked(reason) | Ready
-    fn value(&self, h: &Host, s: &Session) -> Control;          // Toggle | Choice | Integer | Text
-    fn set(&self, h: &Host, s: &Session, client: &Client, v: radeon::Value) -> Result<(), Failure>;
-    fn needs_host_control(&self) -> bool;
-    fn applies(&self) -> Applies;               // Live | NextStream (row shows the note)
-}
-pub(crate) static ITEMS: &[&dyn Item] = &[];    // each sibling feature adds one line
-```
-
-Expected entries:
-- `audio_night_mode`: Bool, Live.
-- `audio_headphone_surround`: Bool, Live.
-- `encoder_focus`: Bool or Choice; Live if its design rebuilds nothing, otherwise NextStream.
-- `sleep_after_idle_minutes`: Choice of Off, 15, 30, 60 or 120; needs host control; Live.
-
-None of the four has a runtime setter on main yet, so `ITEMS` is empty and the menu shows none of them; a row that is not registered does not exist. Their labels are in the catalogue already (en and de), and the worker refuses to start if a registered row's label is missing or outside Latin-1. Each item's `set` calls that feature's own setter, so the menu holds no feature logic; the worker checks Host control first when `needs_host_control` says so. The tests use a fake item.
 
 ## 5. Host architecture
 
@@ -249,9 +218,9 @@ The single hook is `Encoder::set_overlay(Option<Arc<windows::overlay::Overlay>>)
   - The thread-to-block mapping is already in target-block units: 2×2 for yuv420, pyro and pack v2, 2×1 for pack v1. The packed regions and the co-sited chroma are therefore written by the same code.
 
 **Resources.**
-- `Texture2D<float4> menuImage : register(t2)` holds RGBA8 sRGB at 1×.
+- `Texture2D<float4> menuImage : register(t2)` holds the panel as premultiplied RGBA8 sRGB. `scale` is 1 up to 4K, so one texel is one target pixel.
 - `menu_rgb(t)` loads `menuImage[clamp((t - origin) / scale)]`.
-- A clamp at the rect's edges keeps the chroma filter's left neighbour inside the panel. The panel has a 2 px border of one colour, so no seam shows.
+- A clamp at the rect's edges keeps the chroma filter's left neighbour inside the panel. The panel has a hairline edge of one colour, so no seam shows.
 
 **Colour, after the panel colour `c`.** `c` is sRGB; `rgb()` returns it in the space `nonlinear()` returns:
 
@@ -269,7 +238,7 @@ Range, 10-bit and PyroWave codes all come from the existing `lumaCode`, `chromaC
 3. b0 is the slot's colour region, as in the main pass. b2 (`cbuffer Menu`, `Overlay::constants`: `menuOrigin`, `menuSize`, `menuOriginBlocks`, `menuBlocks`, `menuScale`) points at a second 256-byte region per slot, so the constant buffer grows from `SLOTS×256` to `SLOTS×512`. A separate cbuffer, rather than more `Config` fields, keeps the closed entries' bytecode byte-identical.
 4. `Dispatch(ceil(menuBlocks / 8))`.
 
-The menu PSOs and root are created on the first open, and that first-open cost is logged.
+The menu PSO and root are made on a thread of their own after the converter's first 60 pictures, so the first open does not hold up the video loop (making them took 31 ms in a 60 Hz stream, a gap of 57 ms between two pictures). A menu opened earlier makes them itself. The time is logged either way.
 
 **Upload.**
 - A ring of 3 DEFAULT textures and one UPLOAD buffer per converter.
@@ -287,36 +256,38 @@ This path runs when textures cannot be shared, for 5 minutes after two encoder f
 
 A full-plane pass while open is the price of keeping the packed layouts in one code path. When closed, the only change is a CPU branch.
 
-### 6.4 Layout and scale (core `couch_menu::layout`)
+### 6.4 Size (core `couch_menu::layout`) and geometry (`couch_menu_model/panel.rs`)
 
-`s = min(width, height)` of the encoder target:
+Every length is given in pixels of a 1080p picture and multiplied by one unit, which follows `s = min(width, height)` of the encoder target:
 
-| s | Font | Scale | Line |
-|---|---|---|---|
-| < 720 | 8×16 | 1 | 16 px |
-| 720 to 1439 | 16×32 | 1 | 32 px (4.4% at 720p, 3% at 1080p) |
-| 1440 to 2159 | 16×32 | 2 | 64 px |
-| ≥ 2160 | 16×32 | 3 | 96 px |
+| s | Unit | Rows | Row text | Notes |
+|---|---|---|---|---|
+| 360 | 0.55 | 31 px | 11 px | 8 px |
+| 720 | 0.83 | 47 px | 17 px | 13 px |
+| 1080 | 1 | 56 px | 20 px | 15 px |
+| 1440 | 1.33 | 75 px | 27 px | 20 px |
+| 2160 | 2 | 112 px | 40 px | 30 px |
 
-- The panel is centred, 34 columns wide, with as many rows as the page needs (at most 12 rows plus a title, a status line and a hint).
-- Its origin and size are rounded to multiples of 16 target pixels, the strictest block size.
-- If the panel does not fit at the chosen scale, the scale drops by one. If it does not fit at 8×16 ×1, opening is refused with the log line `couch menu: stream too small (WxH)`.
-- Portrait streams use the same rule.
+- From 1080p up the menu keeps its share of the picture. Below, it shrinks less than the picture, so 720p stays readable from a sofa.
+- The panel is drawn at the target's own pixels, never enlarged. The exception is 8K, where a 4K panel is doubled to keep its upload small.
+- `couch_menu_text_scale` picks the unit a 1080p, 1440p or 4K stream gets (Small, Normal, Large), lowered until most pages fit whole.
+- The panel is 640 units wide and as high as its page. Its origin and size are multiples of 16 target pixels, the strictest block size.
+- Room for the largest message is always kept free. Rows that do not fit scroll by whole rows beside a scroll bar, with the focus in view, and PageUp and PageDown move by what fits, at most 12 rows.
+- `Panel` holds the box of every row and of the message. The renderer draws from it and `Panel::hit` maps taps with it, so a target is always what is drawn.
+- A stream too small for a unit of 0.45 refuses to open with the log line `couch menu: stream too small (WxH)`. 288×272 still opens.
 
-### 6.5 Text and atlas (core `couch_menu::font`, `render`)
+### 6.5 Text and look (core `couch_menu::font`, `couch_menu_model/render.rs`)
 
-- Spleen 2.x `spleen-8x16.bdf` and `spleen-16x32.bdf` are converted once by `font/convert_bdf.py`, a dev tool that is not part of the build.
-- The output is 1 bpp, Latin-1 (U+0020 to U+00FF) and about 14 KB per size, committed and loaded with `include_bytes!`.
-- The license file and its source SHA-256 sit next to it, and `NOTICE` gains a line.
-- The converter fails if any glyph is missing. A core test asserts that every character in the EN and DE `couch_menu` strings, every digit and `°%./:-` are in both atlases.
-- Rendering is crisp 1-bit text on an opaque panel:
-  - panel `#17171C`;
-  - text `#F0F0F0`;
-  - disabled `#8A8A93`;
-  - focus bar in ruby `#E0115F`;
-  - error `#FF5A5A`.
-- A page is drawn into a 1× RGBA8 `Frame` in well under 1 ms, only on a change.
-- The menu strings must be Latin-1: "..." and never "…". A test checks this.
+- The font is Figtree in weights 400, 600 and 700, the static cuts Nightjar desktop ships, loaded with `include_bytes!`. `ttf-parser` reads outlines and kerning, `ab_glyph_rasterizer` turns them into coverage at the exact size, so there are no atlases.
+- It covers Latin-1, German quotes, dashes and "…". Text from outside the catalogue is mapped first (`ascii_name`), and what is still missing is drawn as "?".
+- Title 26, rows 20, messages 17, notes and hints 15, key caps 14, in units of section 6.4.
+- The look follows [the console's design guide](../rust/web/DESIGN.md): one calm panel with an 18-unit corner, no boxes around rows, space between groups.
+- The footer names keys as caps. The hint that closes the menu shows the configured pad chord by the names on the pad (L3 + R3), or the keyboard chord when that opened the menu (`OpenWith::close_keys`). A corner hold has no key, and more than three keys are no hint, so it is left out then, or when the footer is too narrow. Back leads out too.
+- The row under the mouse gets a quiet fill, without a pointer of its own. A mouse that moves inside one row draws and copies nothing.
+- The focused row gets a lighter fill, a 2-unit light ring and full ink. Ruby marks only what is switched on and a slider's filled part.
+- Colours live in `couch_menu_model/theme.rs`. A test keeps them equal to the console's dark tokens, others check every text pair for 4.5:1 and every control for 3:1.
+- The strings stay "..." and at most 34 characters, so nothing of the menu's own is ever cut. A test checks this in every language the menu speaks.
+- The worker thread draws a page once per change, never the video thread. The drawing is then copied once, on the frame that first shows it: about 7 MB for the usual main page on a 4K stream, 10 MB at most, 1.8 MB and 2.6 MB at 1080p. The first version's panel was at most 1.3 MB. Closed, nothing is drawn or copied. The time of a drawing and a copy at 4K is not measured yet (section 9). The review dump prints the slowest drawing per size.
 
 ### 6.6 Paths the menu does not draw on (loud)
 
@@ -386,7 +357,7 @@ Report the numbers measured at 1080p and 2160p, SDR and HDR, AMF and PyroWave. T
 
 ## 10. Tests (summary; the full lists are in the briefs)
 
-- **Core.** Chord timing at 999 ms and 1000 ms, an extra button cancelling, multiple pads, the keyboard chord, corner hold for each source, leaving the box cancelling, release masking after close, nav repeat, model permissions and confirm flow, layout table and alignment, a renderer golden hash per page, atlas coverage, and `next_due() == None` while closed and idle.
+- **Core.** Chord timing at 999 ms and 1000 ms, an extra button cancelling, multiple pads, the keyboard chord, corner hold for each source, leaving the box cancelling, release masking after close, nav repeat, model permissions and confirm flow, sizes and alignment, geometry of every state at every size (nothing overlaps, rows stay when a message appears, hits match what is drawn), the colours of each state, glyph coverage, and `next_due() == None` while closed and idle.
 - **Windows.**
   - Overlay validation and dispatch rect maths (pure).
   - GPU tests (`#[ignore]`): closed bit-identity; inside the rect matching a CPU reference within ±1 code; outside the rect identical to closed; uploads only on a new revision. These run for the D3D12 and D3D11 paths, NV12/P010/pack v1 and v2/pyro 420 and 444, SDR709/BT2020/PQ.
@@ -408,12 +379,14 @@ Report the numbers measured at 1080p and 2160p, SDR and HDR, AMF and PyroWave. T
 4. **Shader refactor and the closed path.** If fxc emits different code for the existing entries, the closed path changes. The bit-identity hashes and the A/B are the gate. If either fails, generate the menu entries from macros instead of a shared body.
 5. **The D3D11 fallback costs a full-plane pass while open.** This is acceptable only because it is a fallback; measure it.
 6. **Stock Moonlight after Disconnect or End from the menu.** Check that the graceful code (`disconnect_now(0)`) shows no error dialog on moonlight-qt and Android.
-7. **Glyph coverage.** Spleen Latin-1 coverage must be confirmed at conversion, and the converter fails loudly. Terminus (OFL) is the fallback font.
+7. **Upload size.** The panel is drawn at the target's own pixels, so a 4K panel is several megabytes. It is copied on the frame that first shows a change (section 6.5).
 8. **Overlapping files with sibling designs.** `encoder_focus` may touch `amf.rs`, `encoder.rs` or `compute.rs`, so sequence it with Brief 2 rather than running both at once.
 9. **Bitrate.** Sharp text on a low-bitrate stream may look soft for a frame or two after each change. That is the encoder's rate control at work, not a menu bug.
 10. **Changing the preset live** needs an encoder rebuild, which means an IDR and a short stall. It is deferred until measured. Users may expect the change to take effect at once, so the row's note must stay visible.
 
 ## 12. Implementer briefs
+
+These are the briefs the first version was built from. Its bitmap font, 34-column layout and golden hashes are gone: sections 6.4 and 6.5 describe what replaced them.
 
 Order: Briefs 1 and 2 run in parallel (disjoint files). Brief 3 runs after both are on main. Brief 4 runs after Brief 1's native-api change is pushed. Each brief runs in its own worktree under `C:\src`. Never use `git stash`.
 
@@ -429,15 +402,13 @@ The quick loop for each brief is `C:\src\rl-quick.ps1 -Repo <worktree> -Crates <
 - `rust/core/src/couch_menu/layout.rs`
 - `rust/core/src/couch_menu/render.rs`
 - `rust/core/src/couch_menu/font.rs`
-- `rust/core/src/couch_menu/font/spleen-8x16.bin` and `spleen-16x32.bin`
-- `rust/core/src/couch_menu/font/LICENSE-spleen.txt` (with source URL, version and SHA-256)
-- `rust/core/src/couch_menu/font/convert_bdf.py`
+- `rust/core/src/couch_menu/font/` (the bitmap font of the first version)
 - `rust/core/src/lib.rs` (one `pub mod` line)
 - `rust/core/native-api/src/lib.rs` (`feature::COUCH_MENU`)
 - `rust/core/native-api/src/session.rs` (`CouchMenuRequest`, `CouchMenu`)
 - `rust/core/native-api/Cargo.toml` (version 1.1.0)
 - `Cargo.lock` (that version line only)
-- `NOTICE` (append the Spleen credit; keep everything else intact)
+- `NOTICE` (append the font credit; keep everything else intact)
 
 **Steps.**
 1. Implement sections 3.2, 3.3, 4.1 (model only; the host fills `Snapshot`), 6.4 and 6.5 as pure code with no OS calls.
@@ -487,7 +458,7 @@ The quick loop for each brief is `C:\src\rl-quick.ps1 -Repo <worktree> -Crates <
 2. Implement 6.2 and 6.3 exactly:
    - the shared bodies with `bool menu`;
    - the new entries;
-   - the menu root, PSOs (created lazily) and upload ring;
+   - the menu root, PSOs (made ahead while closed) and upload ring;
    - the second dispatch only when an overlay is set;
    - the D3D11 menu PS draws.
 3. `Encoder::set_overlay` stores the overlay. AMF and PyroWave pass it to their converters. `encode()` errors when an overlay is set.

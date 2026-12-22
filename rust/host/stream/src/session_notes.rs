@@ -10,7 +10,7 @@ use butterpollo_session::{
 };
 use rubylight_native_api::{
     session::State,
-    session::{LauncherNotice, ProfileState, RadeonProfile},
+    session::{LaunchStep, LauncherNotice, ProfileState, RadeonProfile},
 };
 use std::{
     collections::BTreeSet,
@@ -33,6 +33,8 @@ struct Inner {
     /// Follows the launcher windows of the device's launched game.
     watching: Option<(String, Watch)>,
     profile: Option<(String, Held)>,
+    /// The device whose launch waits for Steam to change its account.
+    steam_account: Option<String>,
     /// Added to the machine's revision. Moves on every change of the notes.
     bump: u64,
     generation: u64,
@@ -89,6 +91,21 @@ impl SessionNotes {
         let mut inner = locked(&self.inner);
         inner.watching = None;
         if inner.launcher.take().is_some() {
+            inner.bump += 1;
+        }
+    }
+    /// The launch of `device` waits for Steam to change its account.
+    pub fn steam_account(&self, device: &str) {
+        let mut inner = locked(&self.inner);
+        if inner.steam_account.as_deref() != Some(device) {
+            inner.steam_account = Some(device.to_owned());
+            inner.bump += 1;
+        }
+    }
+    /// That wait is over.
+    pub fn steam_account_done(&self) {
+        let mut inner = locked(&self.inner);
+        if inner.steam_account.take().is_some() {
             inner.bump += 1;
         }
     }
@@ -187,6 +204,11 @@ impl SessionNotes {
         if snapshot.state == State::Idle {
             return;
         }
+        snapshot.launch_step = inner
+            .steam_account
+            .as_deref()
+            .filter(|device| *device == owner)
+            .map(|_| LaunchStep::SteamAccount);
         snapshot.launcher = inner
             .launcher
             .as_ref()
@@ -297,6 +319,24 @@ mod tests {
         let mut again = snapshot("me", State::Streaming);
         notes.fill(&mut again, |_| true);
         assert_eq!(again.revision, gone.revision);
+    }
+
+    #[test]
+    fn the_wait_for_another_steam_account_shows_to_the_launching_device_only() {
+        let notes = SessionNotes::default();
+        let shown = |owner: &str| {
+            let mut seen = snapshot(owner, State::Preparing);
+            notes.fill(&mut seen, |_| true);
+            (seen.launch_step, seen.revision)
+        };
+        assert_eq!(shown("me"), (None, 10));
+        notes.steam_account("me");
+        notes.steam_account("me");
+        assert_eq!(shown("me"), (Some(LaunchStep::SteamAccount), 11));
+        assert_eq!(shown("you").0, None);
+        notes.steam_account_done();
+        notes.steam_account_done();
+        assert_eq!(shown("me"), (None, 12));
     }
 
     #[test]

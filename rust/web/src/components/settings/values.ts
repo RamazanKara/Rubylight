@@ -359,6 +359,8 @@ export function describeDefault(setting: Setting): DefaultText {
       const preset = control.presets?.find((candidate) => candidate.value === toText(value));
       return preset ? word(preset.label) : literal(toText(value), 'Not set');
     }
+    case 'steam-account':
+      return literal(toText(value), 'Leave Steam as it is');
     case 'display':
     case 'adapter':
       return literal(toText(value), 'Automatic');

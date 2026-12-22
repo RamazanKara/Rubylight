@@ -3,7 +3,7 @@
    dark in both. Tokens.test.mjs checks every text/background pair for 4.5:1 and keeps the two
    dark blocks identical, so edit both together. RawCssValues.test.mjs rejects raw colours,
    shadows, radii, layers and durations everywhere else. The host's other surfaces mirror
-   these values: the couch menu's theme_70.rs, the tray's status.rs and the website's tokens.css. */
+   these values: the couch menu's theme.rs, the tray's status.rs and the website's tokens.css. */
 :root {
   /* Type: Figtree (fonts.css), then the system's own face for the scripts it lacks. */
   --font: 'Figtree', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;

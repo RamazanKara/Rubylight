@@ -129,7 +129,7 @@ impl PeerLayout {
                 warnings.set(
                     WARNING,
                     format!(
-                        "The device's keyboard layout could not be read ({error}); keys follow this PC's layout. Set Keyboard layout under Input to a layout id this PC has, or to us."
+                        "The device's keyboard layout could not be read ({error}); keys follow this PC's layout. Set Keyboard layout under Keyboard to a layout id this PC has, or to us."
                     ),
                 );
                 None

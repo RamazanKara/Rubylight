@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "SDL oyunlarında Xbox uyumluluğu",
     "sdl_gamepad_compatibility_desc": "Yalnızca LT ve RT’yi algılayan eski SDL oyunlarında düğmelerin ve analog çubukların yeniden çalışmasını sağlar. Değişiklikleri uygulamak için oyunu kapatıp yeniden başlatın.",
     "sdl_gamepad_compatibility_details": "Otomatik modda Rubylight, 1–4 sanal Xbox One veya Xbox Series oyun kumandasıyla oyun başlattığında SDL Raw Input özelliğini devre dışı bırakır. Bu ayarı açarsanız daha sonra bağlanan kumandalar da kapsama girer. Kapatırsanız oyunun varsayılan ayarları korunur. Açıkça belirtilen SDL giriş ayarları önceliklidir. XInput dört kumandayı destekler ve tuş eşlemelerini değiştirebilir.",
+    "stream_tips": "Yayın ipuçları",
+    "stream_tips_desc": "Görüntü kaybı olan birkaç yayından sonra başlangıç sayfası o cihaz için daha düşük bir bit hızı önerir. Siz seçmedikçe hiçbir şey değişmez.",
     "capture_gpu_priority": "Yakalama için yüksek GPU önceliği",
     "capture_gpu_priority_desc": "Yakalama ve renk dönüştürme, GPU'yu tamamen kullanan bir oyunun önüne geçer. Hareketsiz bir masaüstü yayınlanırken GPU yoğunsa veya görüntü titriyorsa kapatın."
   },
@@ -1437,7 +1439,7 @@
     "on": "Açık",
     "off": "Kapalı",
     "hint": "Enter/A: seç  Esc/B: geri",
-    "hint_first": "Chord: kapat  A: seç  B: geri",
+    "close": "kapat",
     "confirm_expired": "Onay süresi doldu - yeniden basın",
     "fail_not_paired": "Eşleştirilmedi - konsolda yeniden eşleştirin",
     "fail_no_row": "Bu satır bu menüde yok",
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "MCP acil devralma kısayolu",
   "mcp_human_takeover_cooldown_ms": "MCP insan müdahalesi bekleme süresi",
   "mcp_max_actions_per_sec": "Saniyede en fazla MCP eylemi",
-  "mcp_spectator_virtual_display": "MCP için yalıtılmış Spectator sanal ekranını tercih et"
+  "mcp_spectator_virtual_display": "MCP için yalıtılmış Spectator sanal ekranını tercih et",
+  "stream_tip": {
+    "title": "Yayın ipucu",
+    "switch": "{rate} ayarına geç",
+    "try": "{rate} dene",
+    "back": "{rate} ayarına dön",
+    "keep": "{rate} kalsın",
+    "no": "Hayır, teşekkürler",
+    "why": "Neden?",
+    "why_title": "Neden bu ipucu?",
+    "side": "{rate} · Yayın: {streams} · {minutes} dk",
+    "lossy": "Saniyelerin %{percent} kadarında kayıp görüntü",
+    "done": "{rate}, {device} için bir sonraki yayından itibaren ayarlandı.",
+    "undo": "Geri al",
+    "loss": "{device} cihazına {rate} ile yapılan son {streams} yayının {lost} tanesinde görüntü kaybı oldu.",
+    "missed": "{rate}, {device} cihazında bekleneni vermedi. {before} ayarına dönülsün mü?",
+    "source": "Bu bilgisayar, cihazın bildirdiklerine göre ölçtü. Hiçbir yere bir şey gönderilmedi.",
+    "promise": "Değişiklik, bir sonraki yayından itibaren {device} için bit hızını sınırlar. Birkaç akşam daha oynandıktan sonra Rubylight işe yarayıp yaramadığını denetler."
+  },
+  "mcp_troubleshooting_enabled": "Bir yapay zekâ asistanının yayın sorunlarını bulmasına izin ver"
 }

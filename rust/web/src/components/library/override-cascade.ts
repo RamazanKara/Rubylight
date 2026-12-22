@@ -8,6 +8,7 @@
  */
 import { schema } from '../../lib/settings-schema';
 import type { Setting } from '../../lib/settings-types';
+import { accountText, steamAccounts } from '../../lib/steam-accounts.svelte';
 import { OVERRIDE_ALLOWED } from '../../lib/schema/overrides.gen';
 import { choice, numberError, sameValue, textError, toBoolean, toNumber, toText, withUnit } from '../settings/values';
 
@@ -71,6 +72,7 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
   },
   { id: 'sound', title: 'Sound', keys: ['play_audio_on_pc', 'audio_capture_mode', 'virtual_sink', 'stream_mic'] },
   { id: 'input', title: 'Input', keys: ['mouse_mode', 'controller', 'sdl_gamepad_compatibility'] },
+  { id: 'steam', title: 'Steam', keys: ['steam_account'] },
 ];
 
 export const CASCADE_KEYS: readonly string[] = CASCADE_GROUPS.flatMap((group) => group.keys);
@@ -110,6 +112,7 @@ export function shown(setting: Setting, value: unknown): string {
   if (setting.key === 'minimum_fps_target' && setting.defaultText && (value === '' || toNumber(value) === 0)) {
     return setting.defaultText;
   }
+  if (control.kind === 'steam-account') return accountText(toText(value).trim(), steamAccounts.list);
   if (!isSet(value)) return 'Not set';
   if (control.kind === 'toggle') {
     const on = toBoolean(value);

@@ -11,7 +11,10 @@ use crate::capture::{Device, GpuImage, Pixel};
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::rtsp::Negotiated;
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
@@ -19,9 +22,19 @@ use windows::Win32::Graphics::{Direct3D11::*, Dxgi::Common::*};
 /// The compute shaders of one D3D11 device by entry point. [`Device`] holds it, never the D3D11
 /// device itself: a shader keeps its device alive, and the two would never be freed.
 #[derive(Default)]
-pub(crate) struct Shaders(Mutex<Vec<(&'static [u8], ID3D11ComputeShader)>>);
+pub(crate) struct Shaders {
+    kept: Mutex<Vec<(&'static [u8], ID3D11ComputeShader)>>,
+    /// [`Device::expect_menu`]: here because every copy of the device shares it.
+    menu_expected: AtomicBool,
+}
 
 impl Shaders {
+    pub(crate) fn expect_menu(&self, expected: bool) {
+        self.menu_expected.store(expected, Ordering::Relaxed);
+    }
+    pub(crate) fn menu_expected(&self) -> bool {
+        self.menu_expected.load(Ordering::Relaxed)
+    }
     /// The shader for `entry`, made on `device` the first time. The lock is held meanwhile, so
     /// that a second encoder waits for the driver's translation instead of asking for another.
     pub(super) fn compute(
@@ -29,20 +42,38 @@ impl Shaders {
         device: &ID3D11Device,
         entry: &'static [u8],
     ) -> Result<ID3D11ComputeShader> {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, shader)) = kept.iter().find(|(name, _)| *name == entry) {
             return Ok(shader.clone());
         }
-        let mut shader = None;
-        // SAFETY: `device` is live, the entry points are NUL-terminated and the bytecode outlives
-        // the call that reads it.
-        unsafe {
-            device.CreateComputeShader(&compile(entry, b"cs_5_0\0")?, None, Some(&mut shader))?;
-        }
-        let shader = shader.context("no compute shader")?;
+        let shader = make(device, entry)?;
         kept.push((entry, shader.clone()));
         Ok(shader)
     }
+    /// Makes the shader for `entry` unless it is there. The lock is free meanwhile: an encoder
+    /// that opens in that time must not wait for a shader it does not need.
+    pub(super) fn make_ahead(&self, device: &ID3D11Device, entry: &'static [u8]) -> Result<()> {
+        let kept = || self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept().iter().any(|(name, _)| *name == entry) {
+            return Ok(());
+        }
+        let shader = make(device, entry)?;
+        let mut kept = kept();
+        if !kept.iter().any(|(name, _)| *name == entry) {
+            kept.push((entry, shader));
+        }
+        Ok(())
+    }
+}
+
+fn make(device: &ID3D11Device, entry: &'static [u8]) -> Result<ID3D11ComputeShader> {
+    let mut shader = None;
+    // SAFETY: `device` is live, the entry points are NUL-terminated and the bytecode outlives
+    // the call that reads it.
+    unsafe {
+        device.CreateComputeShader(&compile(entry, b"cs_5_0\0")?, None, Some(&mut shader))?;
+    }
+    shader.context("no compute shader")
 }
 
 /// What a conversion made ahead of its stream took, by the call that waited.
@@ -118,7 +149,7 @@ pub(crate) fn warm(gpu: &Device, ten_bit: bool, limit: Duration) -> Result<Warme
 }
 
 /// Waits until the GPU has done what `gpu`'s context was given.
-fn finished(gpu: &Device, limit: Duration) -> Result<()> {
+pub(crate) fn finished(gpu: &Device, limit: Duration) -> Result<()> {
     let deadline = Instant::now() + limit;
     // SAFETY: the query is made on and read through the live device and context, and `done` is a
     // live BOOL of the size passed.
@@ -185,13 +216,38 @@ mod tests {
     use super::*;
     use windows::core::Interface;
 
+    /// Whether `gpu` has the 10-bit texture a converter draws HDR into. Windows Server 2022, which
+    /// GitHub tests on, draws in software without one.
+    fn has_ten_bit(gpu: &Device) -> bool {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 128,
+            Height: 128,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_P010,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET.0
+                | D3D11_BIND_SHADER_RESOURCE.0
+                | D3D11_BIND_UNORDERED_ACCESS.0) as u32,
+            ..Default::default()
+        };
+        let mut made = None;
+        // SAFETY: the device and the description are live, and `made` takes the texture.
+        unsafe { gpu.device.CreateTexture2D(&desc, None, Some(&mut made)) }.is_ok()
+    }
+
     #[test]
     fn every_converter_of_a_device_uses_the_shader_made_first() -> Result<()> {
         let gpu = Device::warp_for_test()?;
-        warm(&gpu, true, Duration::from_secs(30))?;
+        let ten_bit = has_ten_bit(&gpu);
+        warm(&gpu, ten_bit, Duration::from_secs(30))?;
         let made = gpu.shaders.compute(&gpu.device, b"yuv420_cs\0")?.as_raw();
         // A stream's encoder holds a clone of the capture's device; 8 and 10 bit share one entry.
-        for hdr in [false, true] {
+        for hdr in [false, true].into_iter().filter(|hdr| !hdr || ten_bit) {
             let stream = Negotiated {
                 width: 128,
                 height: 128,
@@ -203,7 +259,7 @@ mod tests {
             let converter = Converter::new(&gpu.clone(), &stream, (128, 128, Pixel::Bgra8))?;
             assert_eq!(converter.compute.as_raw(), made, "hdr {hdr}");
         }
-        assert_eq!(gpu.shaders.0.lock().unwrap().len(), 1);
+        assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 1);
         // Neither does a converter remade with the menu open ask for the menu's shader again.
         for _ in 0..2 {
             let mut menu = crate::gpu_color::menu::Menu::default();
@@ -217,8 +273,46 @@ mod tests {
             let mut values = [0; 20];
             values[2..4].fill(128);
             menu.prepare(&gpu, &values, [2, 2], b"yuv420_menu_cs\0")?;
-            assert_eq!(gpu.shaders.0.lock().unwrap().len(), 2);
+            assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 2);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_menus_shader_is_made_before_the_menu_opens() -> Result<()> {
+        const ENTRY: &[u8] = b"yuv420_menu_cs\0";
+        let gpu = Device::warp_for_test()?;
+        let made = || gpu.shaders.kept.lock().unwrap().len();
+        let mut menu = crate::gpu_color::menu::Menu::default();
+        let mut values = [0; 20];
+        values[2..4].fill(128);
+        let closed = |menu: &mut crate::gpu_color::menu::Menu, pictures| -> Result<()> {
+            for _ in 0..pictures {
+                menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
+            }
+            menu.wait_for(ENTRY);
+            Ok(())
+        };
+        // Never while the menu is off, however long the stream runs.
+        closed(&mut menu, 3 * crate::compute::MAKE_MENU_AFTER)?;
+        assert_eq!(made(), 0);
+        assert!(menu.making.is_none(), "and no thread for it");
+        // Turned on in the console: with the next picture.
+        gpu.clone().expect_menu(true);
+        closed(&mut menu, 1)?;
+        assert_eq!(made(), 1);
+        // A stream that starts with it on makes it, but not beside its first pictures.
+        let gpu = Device::warp_for_test()?;
+        gpu.expect_menu(true);
+        let mut menu = crate::gpu_color::menu::Menu::default();
+        for _ in 0..crate::compute::MAKE_MENU_AFTER {
+            menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
+        }
+        menu.wait_for(ENTRY);
+        assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 0);
+        menu.prepare(&gpu, &values, [2, 2], ENTRY)?;
+        menu.wait_for(ENTRY);
+        assert_eq!(gpu.shaders.kept.lock().unwrap().len(), 1);
         Ok(())
     }
 

@@ -7,7 +7,7 @@
 use std::sync::{Arc, PoisonError};
 
 use butterpollo_config::config::Config;
-use butterpollo_session::{background, session::Role};
+use butterpollo_session::{background, session::Role, state::device_uuid};
 
 use crate::state::{Launch, Session, Shared};
 
@@ -50,14 +50,22 @@ pub enum Refused {
     Apart,
 }
 
-/// The live streams of `device` when it may act on the PC through them: it has one, and none of
-/// them leaves the PC to the person sitting at it.
+/// The live streams of `device` when it may act on the PC through them: it has one, and neither
+/// they nor those of its other screen leave the PC to the person sitting at it.
 pub fn at_the_pc(h: &Shared, device: &str) -> Result<Vec<Arc<Session>>, Refused> {
     let own = own_streams(h, device);
     if own.is_empty() {
         return Err(Refused::NoStream);
     }
-    if own.iter().any(|s| !may_reach_pc(h, &s.launch)) {
+    // A second screen asks under a name of its own.
+    let screens: Vec<_> = {
+        let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let same = |s: &&Arc<Session>| {
+            !s.stopping() && device_uuid(&s.launch.client.uuid) == device_uuid(device)
+        };
+        sessions.active.values().filter(same).cloned().collect()
+    };
+    if screens.iter().any(|s| !may_reach_pc(h, &s.launch)) {
         return Err(Refused::Apart);
     }
     Ok(own)
@@ -102,6 +110,24 @@ mod tests {
             start(&f, &device, "beside", Role::Stream, change);
             assert_eq!(refused(), Some(Refused::Apart), "{name}");
         }
+    }
+
+    #[test]
+    fn neither_screen_of_a_device_reaches_the_pc_beside_an_apart_stream() {
+        let f = Fixture::new();
+        let device = f.client(u32::MAX);
+        let mut second = device.clone();
+        second.uuid = butterpollo_session::state::second_screen_uuid(&device.uuid);
+        start(&f, &device, "main", Role::Stream, |l| l.isolated = true);
+        start(&f, &second, "second", Role::Stream, |_| {});
+        for uuid in [&device.uuid, &second.uuid] {
+            assert_eq!(at_the_pc(&f.host, uuid).err(), Some(Refused::Apart));
+        }
+        // Another device's stream is no reason to refuse this one.
+        let mut other = device.clone();
+        other.uuid = "another device".into();
+        start(&f, &other, "other", Role::Stream, |_| {});
+        assert!(at_the_pc(&f.host, &other.uuid).is_ok());
     }
 
     #[test]

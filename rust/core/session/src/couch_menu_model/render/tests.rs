@@ -1,29 +1,17 @@
-//! Tests for the 7.0 couch menu panel: golden hashes of settled pages, the
-//! colours of each row state and control, opacity and size per layout, and
-//! the review dump (`dump`).
+//! Tests for the couch menu's geometry and drawing: every state keeps its
+//! rows, words and controls apart at every size, rows stay where they are
+//! when a message appears, the colours of each row state and control, and the
+//! review dump (`dump`).
 mod dump;
 
 use std::time::Instant;
 
 use super::super::model::tests::{snapshot, strings};
-use super::super::model::{Snapshot, Style};
-use super::super::theme_70::*;
+use super::super::model::{Snapshot, View};
+use super::super::panel::Hit;
+use super::super::theme::*;
 use super::*;
 use butterpollo_input_policy::couch_menu::Nav;
-
-fn fnv1a(frame: &Frame) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    let header = [frame.origin, frame.size, [frame.scale, 0]];
-    for byte in header
-        .iter()
-        .flatten()
-        .flat_map(|v| v.to_le_bytes())
-        .chain(frame.rgba.iter().copied())
-    {
-        hash = (hash ^ byte as u64).wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
-}
 
 /// A menu opened on `snap`, driven by the helpers below.
 pub(super) struct Driver {
@@ -47,244 +35,337 @@ impl Driver {
     pub fn nav(&mut self, nav: Nav) -> Option<super::super::Action> {
         self.menu.nav(nav, self.now, &self.snap, &self.layout)
     }
-    /// Moves the focus down to the row whose text starts with `label`.
+    pub fn view(&self) -> View {
+        self.menu.view(&self.snap)
+    }
+    /// Moves the focus down to the row whose label starts with `label`.
     pub fn focus(&mut self, label: &str) {
-        for _ in 0..32 {
-            let lines = self.menu.lines(&self.snap);
-            let focused = lines
-                .iter()
-                .find(|l| matches!(l.style, Style::Row { focus: true, .. }));
-            if focused.is_some_and(|l| l.text.starts_with(label)) {
+        for _ in 0..64 {
+            let view = self.view();
+            if view.rows[view.focus].label.starts_with(label) {
                 return;
             }
             self.nav(Nav::Down);
         }
         panic!("no row {label}");
     }
-    /// The line index of the row whose text starts with `label`.
-    pub fn line(&self, label: &str) -> u32 {
-        let lines = self.menu.lines(&self.snap);
-        lines
-            .iter()
-            .position(|l| l.text.starts_with(label))
-            .unwrap() as u32
+    pub fn panel(&self) -> Panel {
+        Panel::new(self.view(), &self.layout)
     }
     pub fn frame(&self) -> Frame {
         render(&self.menu, &self.snap, &self.layout)
     }
 }
 
-/// The main page and the Radeon page, as the tests' snapshot shows them.
-fn pages(layout: &Layout) -> [Frame; 2] {
-    let mut run = Driver::new(Menu::new(strings(false)), snapshot(), *layout);
-    let main = run.frame();
-    run.nav(Nav::Down);
-    run.nav(Nav::Accept);
-    run.nav(Nav::Down);
-    [main, run.frame()]
+fn open(target: [u32; 2]) -> Driver {
+    let layout = Layout::for_stream(target[0], target[1]).unwrap();
+    Driver::new(Menu::new(strings(false)), snapshot(), layout)
 }
 
-fn colour(frame: &Frame, x: u32, y: u32) -> Rgb {
-    let width = frame.size[0] / frame.scale;
+fn pixel(frame: &Frame, x: i32, y: i32) -> [u8; 4] {
+    let width = (frame.size[0] / frame.scale) as i32;
     let at = ((y * width + x) * 4) as usize;
-    frame.rgba[at..at + 3].try_into().unwrap()
+    frame.rgba[at..at + 4].try_into().unwrap()
 }
 
-#[test]
-fn couch_menu_render_golden_hash_per_page() {
-    // Changing a page's look changes these: check the dump by eye, then
-    // update them.
-    let golden = [
-        (
-            [1280, 720],
-            [5_289_969_921_668_039_755, 5_480_707_666_791_323_953],
-        ),
-        (
-            [3840, 2160],
-            [15_204_303_504_063_794_462, 10_819_160_769_845_272_796],
-        ),
-    ];
-    let mut got = Vec::new();
-    for (target, _) in golden {
-        let layout = Layout::for_stream(target[0], target[1]).unwrap();
-        got.push((target, pages(&layout).map(|page| fnv1a(&page))));
-    }
-    let want: Vec<_> = golden.to_vec();
-    assert_eq!(got, want, "golden hashes");
+fn colour(frame: &Frame, x: i32, y: i32) -> Rgb {
+    let [r, g, b, a] = pixel(frame, x, y);
+    assert_eq!(a, 255, "opaque at {x},{y}");
+    [r, g, b]
 }
 
+const TARGETS: [[u32; 2]; 10] = [
+    [288, 272],
+    [640, 360],
+    [1280, 720],
+    [1280, 800],
+    [1920, 1080],
+    [2560, 1080],
+    [2560, 1440],
+    [3840, 2160],
+    [7680, 4320],
+    [1080, 2400],
+];
+
 #[test]
-fn couch_menu_render_is_opaque_hairlined_and_sized_for_the_layout() {
-    for [w, h] in [
-        [640, 360],
-        [1280, 720],
-        [1920, 1080],
-        [3840, 2160],
-        [1080, 2400],
-    ] {
-        let layout = Layout::for_stream(w, h).unwrap();
-        for frame in pages(&layout) {
-            let [fw, fh] = frame.size.map(|v| v / frame.scale);
-            assert_eq!(frame.size, [fw, fh].map(|v| v * layout.scale));
-            assert_eq!(frame.rgba.len(), (fw * fh * 4) as usize);
+fn couch_menu_render_is_aligned_and_opaque_but_for_its_corners() {
+    for target in TARGETS {
+        // The main page, then the Radeon page.
+        let mut run = open(target);
+        let main = run.frame();
+        run.focus("Radeon settings");
+        run.nav(Nav::Accept);
+        for frame in [main, run.frame()] {
+            let [w, h] = frame.size.map(|v| (v / frame.scale) as i32);
+            assert_eq!(frame.rgba.len(), (w * h * 4) as usize);
             assert!(frame.origin.iter().chain(&frame.size).all(|v| v % 16 == 0));
-            // Outside the rounded corner is premultiplied transparent; interior is opaque.
-            assert_eq!(&frame.rgba[..4], &[0, 0, 0, 0], "rounded corner outside");
-            let mid_at = ((fh / 2 * fw + fw / 2) * 4) as usize;
-            assert_eq!(frame.rgba[mid_at + 3], 0xff, "interior opaque");
-            assert_eq!(colour(&frame, fw / 2, 0), EDGE_TOP, "specular top rim");
-            for (x, y) in [(0, fh / 2), (fw - 1, fh / 2), (fw / 2, fh - 1)] {
-                assert_eq!(colour(&frame, x, y), HAIRLINE, "border at {x},{y}");
+            for i in 0..2 {
+                assert!(frame.origin[i] + frame.size[i] <= target[i], "{target:?}");
             }
-            for (x, y) in [(fw / 2, 1), (2, fh / 2), (fw - 2, fh / 2)] {
-                assert_eq!(colour(&frame, x, y), STAGE, "stage at {x},{y}");
+            assert_eq!(pixel(&frame, 0, 0), [0; 4], "outside the corner");
+            for (x, y) in [(w / 2, 0), (0, h / 2), (w - 1, h / 2), (w / 2, h - 1)] {
+                assert_eq!(colour(&frame, x, y), EDGE, "{target:?} at {x},{y}");
+            }
+            // Only the corners' squares hold transparent pixels.
+            let corner = (19. * run.layout.unit).ceil() as i32;
+            for y in 0..h {
+                for x in 0..w {
+                    let near = |v: i32, size: i32| v < corner || v >= size - corner;
+                    if !(near(x, w) && near(y, h)) {
+                        assert_eq!(pixel(&frame, x, y)[3], 255, "{target:?} at {x},{y}");
+                    }
+                }
             }
         }
     }
 }
 
-/// The row states and controls at 1920x1080 (16x32 cells at 1x, so the
-/// widgets' unit is 1): sampled where each colour must be exact.
+/// Everything a page places is inside the panel and apart from its
+/// neighbours, in every state of the review dump.
 #[test]
-fn couch_menu_render_draws_cards_switches_sliders_and_markers() {
-    let layout = Layout::for_stream(1920, 1080).unwrap();
-    let mut run = Driver::new(Menu::new(strings(false)), snapshot(), layout);
-    let [pad_x, pad_y] = layout.padding();
-    let right = pad_x + COLUMNS * 16;
-    let top = |line: u32| pad_y + line * 32;
-    let mid = |line: u32| top(line) + 16;
+fn couch_menu_panel_keeps_everything_apart_in_every_state() {
+    for target in TARGETS {
+        let layout = Layout::for_stream(target[0], target[1]).unwrap();
+        for (name, run) in dump::states(layout) {
+            let at = format!("{name} at {target:?}");
+            let panel = run.panel();
+            let types = Types::new(&layout);
+            let [left, right] = panel.content.map(|v| v as f32);
+            let mut below = panel.header + types.title.px / 2.;
+            for row in &panel.rows {
+                let [x, y, w, h] = row.area;
+                assert!(y as f32 >= below, "{at}: {} overlaps", row.label);
+                assert!(x > 0 && x + w < panel.size[0], "{at}: {}", row.label);
+                below = (y + h) as f32;
+                let words = types
+                    .label
+                    .width(&row.label)
+                    .max(row.note.as_ref().map_or(0., |note| types.note.width(note)));
+                assert!(!row.label.is_empty(), "{at}");
+                assert!(
+                    left + words + 8. * layout.unit <= right - row.side,
+                    "{at}: {} touches its value",
+                    row.label
+                );
+            }
+            assert!(panel.rows.iter().any(|row| row.index == panel.view.focus));
+            if let Some(banner) = &panel.banner {
+                let [_, y, _, h] = banner.area;
+                assert!(y as f32 > below, "{at}: banner");
+                below = (y + h) as f32;
+            }
+            assert!(panel.footer - types.note.px > below, "{at}: footer");
+            assert!(panel.footer + types.note.px < panel.size[1] as f32, "{at}");
+            // The hints fit whole, and so does the title.
+            assert_eq!(panel.hints, panel.view.hints, "{at}: a hint is missing");
+            assert!(!panel.hints.is_empty(), "{at}");
+            assert!(types.title.width(&panel.view.title) < (right - left) * 0.7);
+        }
+    }
+}
+
+#[test]
+fn couch_menu_panel_rows_stay_when_a_message_appears() {
+    for target in TARGETS {
+        let mut run = open(target);
+        for label in ["End session", "Quit game"] {
+            run.focus(label);
+            let places = |run: &Driver| {
+                let panel = run.panel();
+                let rows = panel.rows.iter().map(|row| (row.index, row.area));
+                (panel.rect.origin, rows.collect::<Vec<_>>())
+            };
+            let before = places(&run);
+            assert!(run.panel().banner.is_none());
+            run.nav(Nav::Accept);
+            assert!(run.panel().banner.is_some());
+            assert_eq!(places(&run), before, "confirm at {target:?}");
+            assert!(run.nav(Nav::Accept).is_some());
+            let long = "The host could not write its driver settings journal. ".repeat(6);
+            run.menu.finish(Err(long));
+            let panel = run.panel();
+            assert_eq!(panel.banner.unwrap().lines.len(), 3);
+            assert_eq!(places(&run), before, "error at {target:?}");
+            let rect = panel.rect;
+            assert!(rect.origin[1] + rect.size[1] <= target[1], "{target:?}");
+            run.nav(Nav::Closed);
+            run.nav(Nav::Opened);
+        }
+    }
+}
+
+#[test]
+fn couch_menu_panel_hits_what_is_drawn() {
+    for target in TARGETS {
+        let run = open(target);
+        let panel = run.panel();
+        let hit = |x: i32, y: i32| {
+            let at = [x, y].map(|v| (v as f32 + 0.5) * run.layout.scale as f32);
+            panel.hit([0, 1].map(|i| (panel.rect.origin[i] as f32 + at[i]) / target[i] as f32))
+        };
+        for row in &panel.rows {
+            let [x, y, w, h] = row.area;
+            for (px, py) in [(x, y), (x + w - 1, y + h - 1), (x + w / 2, y + h / 2)] {
+                assert_eq!(hit(px, py), Hit::Row(row.index), "{target:?}");
+            }
+            assert_eq!(hit(x - 1, y + h / 2), Hit::Panel);
+        }
+        assert_eq!(hit(-1, 40), Hit::Outside);
+        assert_eq!(hit(panel.size[0], 40), Hit::Outside);
+        assert_eq!(hit(panel.size[0] / 2, panel.footer as i32), Hit::Panel);
+    }
+}
+
+#[test]
+fn couch_menu_panel_scrolls_whole_rows_and_shows_a_locked_reason_in_the_row() {
+    let mut run = open([1920, 1080]);
+    run.focus("Radeon settings");
+    run.nav(Nav::Accept);
+    run.focus("Radeon Chill");
+    let reason = |run: &Driver| {
+        let panel = run.panel();
+        let row = panel.rows.iter().find(|row| row.index == panel.view.focus);
+        (
+            row.unwrap().note.clone(),
+            panel.banner.map(|banner| banner.lines.join(" ")),
+        )
+    };
+    let short = "Not supported on this GPU".to_owned();
+    assert_eq!(reason(&run), (Some(short), None));
+    // One too long for the row goes under the rows, whole.
+    let long =
+        "This setting is managed by the graphics driver as long as another app on this PC uses it.";
+    let page = run.snap.radeon.as_mut().unwrap();
+    page.settings[2].availability = super::super::Availability::Locked(long.into());
+    assert_eq!(reason(&run), (None, Some(long.to_owned())));
+
+    let mut run = open([1920, 1080]);
+    run.snap.commands = (0..20).map(|i| format!("Command {i}")).collect();
+    run.nav(Nav::End);
+    let panel = run.panel();
+    assert_eq!(panel.rows.len(), Panel::rows_per_page(&run.layout));
+    assert_eq!(panel.rows.last().unwrap().index, panel.view.rows.len() - 1);
+    let [[track, length], [thumb, height]] = panel.scroll.unwrap();
+    assert!(thumb > track && thumb + height <= track + length);
+    // A command whose name is cut in its row shows it whole below.
+    let name = "Start the backup of every game folder and then lock this PC";
+    run.snap.commands[19] = name.into();
+    run.focus(name);
+    assert_eq!(reason(&run).1.as_deref(), Some(name));
+}
+
+/// The row states and controls at 1920x1080, where one design pixel is one
+/// panel pixel: sampled where each colour must be exact.
+#[test]
+fn couch_menu_render_draws_focus_switches_sliders_and_messages() {
+    let mut run = open([1920, 1080]);
+    let area = |run: &Driver, label: &str| {
+        let panel = run.panel();
+        let row = panel.rows.iter().find(|row| row.label == label);
+        row.unwrap().area
+    };
+    let right = run.panel().content[1];
     let frame = run.frame();
-    let width = frame.size[0];
-    // The focused first row is a ruby card with a luminous top rim; the
-    // others are framed cards separated by STAGE gutters.
-    let back = run.line("Back to game");
-    assert_eq!(colour(&frame, width / 2, top(back) + 1), FOCUS_RIM);
-    assert_eq!(colour(&frame, width / 2, mid(back)), FOCUS);
-    let end = run.line("End session");
-    assert_eq!(colour(&frame, width / 2, top(end) + 1), CARD_RIM);
-    assert_eq!(colour(&frame, width / 2, mid(end)), CARD);
-    assert_eq!(colour(&frame, width / 2, top(end)), STAGE);
-    assert_eq!(colour(&frame, width / 2, top(end) + 31), STAGE);
-    // The card's 7-px rounded corner blends cleanly across its outer rim.
-    let corner = colour(&frame, pad_x / 2 + 2, top(end) + 3);
-    assert!(corner != STAGE && corner != CARD, "{corner:?}");
-    // The header badge: ruby with a white mark, under it the rule.
-    assert_eq!(colour(&frame, pad_x + 12, pad_y + 4 + 12), FOCUS_INK);
-    assert_eq!(colour(&frame, pad_x + 12, pad_y + 4 + 2), BRAND);
-    assert_eq!(colour(&frame, width / 2, pad_y + 31), HAIRLINE);
-    // Night mode, off: a framed track pill with an INK_2 knob on the left.
-    let night = run.line("Night mode");
-    assert_eq!(colour(&frame, right - 28, mid(night)), INK_2);
-    assert_eq!(colour(&frame, right - 6, mid(night)), TRACK);
-    // Focused, off: a high-contrast recessed ruby trough with a white knob.
+    let [x, y, w, h] = area(&run, "Back to game");
+    assert_eq!(colour(&frame, x + w / 2, y), FOCUS, "ring");
+    assert_eq!(colour(&frame, x + w / 2, y + 1), FOCUS, "ring");
+    assert_eq!(colour(&frame, x + w / 2, y + 2), ROW_FOCUS);
+    assert_eq!(colour(&frame, x + 1, y + h / 2), FOCUS, "ring");
+    assert_eq!(colour(&frame, x + w / 2, y + h), PANEL);
+    // Other rows have no box.
+    let [x, y, w, h] = area(&run, "End session");
+    for (px, py) in [(x, y + h / 2), (x + w / 2, y), (x + w / 2, y + h / 2)] {
+        assert_eq!(colour(&frame, px, py), PANEL);
+    }
+    // Its words are in the danger colour, the others' are not.
+    let uses = |frame: &Frame, [x, y, w, h]: [i32; 4], ink: Rgb| {
+        (y..y + h).any(|py| (x..x + w).any(|px| colour(frame, px, py) == ink))
+    };
+    assert!(uses(&frame, [x, y, w, h], DANGER));
+    let disconnect = area(&run, "Disconnect (game keeps running)");
+    assert!(uses(&frame, disconnect, INK_2) && !uses(&frame, disconnect, DANGER));
+
+    // Night mode, off: an outline with a quiet knob on the left.
+    let [_, y, _, h] = area(&run, "Night mode");
+    let middle = y + h / 2;
+    assert_eq!(colour(&frame, right - 36, middle), INK_2, "knob");
+    assert_eq!(colour(&frame, right - 2, middle), OUTLINE);
+    assert_eq!(colour(&frame, right - 10, middle), PANEL);
     run.focus("Night mode");
     let frame = run.frame();
-    assert_eq!(colour(&frame, right - 28, mid(night)), FOCUS_INK);
-    assert_eq!(colour(&frame, right - 6, mid(night)), FOCUS_TROUGH);
+    assert_eq!(
+        colour(&frame, right - 2, middle),
+        MUTED,
+        "clear on the fill"
+    );
 
-    // The Radeon page: Anti-Lag on, an OK pill with a stage knob on the right.
     run.focus("Radeon settings");
     run.nav(Nav::Accept);
     let frame = run.frame();
-    let anti_lag = run.line("Anti-Lag");
-    assert_eq!(colour(&frame, right - 10, mid(anti_lag)), STAGE);
-    assert_eq!(colour(&frame, right - 32, mid(anti_lag)), OK);
-    // Image sharpening at 80 of 0..100: rail of 5 columns before "80 %".
-    let rail = pad_x + (COLUMNS - 4 - 1 - 5) * 16;
-    let sharpening = run.line("Image sharpening");
-    assert_eq!(colour(&frame, rail + 4, mid(sharpening)), INK_2, "fill");
-    assert_eq!(colour(&frame, rail + 76, mid(sharpening)), TRACK, "rail");
-    assert_eq!(colour(&frame, rail + 8 + 52, mid(sharpening)), INK, "knob");
-    run.focus("Image sharpening");
-    let frame = run.frame();
-    assert_eq!(colour(&frame, rail + 4, mid(sharpening)), FOCUS_INK);
-    assert_eq!(
-        colour(&frame, rail + 76, mid(sharpening)),
-        FOCUS_TROUGH,
-        "focused unfilled rail stays high-contrast"
-    );
-    assert_eq!(colour(&frame, rail + 8 + 52, mid(sharpening)), FOCUS_INK);
-    // The locked Radeon Chill keeps a card with a crisp 2-px ruby focus ring
-    // and left accent marker that never collides with its toggle switch.
-    run.focus("Radeon Chill");
-    let frame = run.frame();
-    let chill = run.line("Radeon Chill");
-    assert_eq!(colour(&frame, width / 2, mid(chill)), CARD);
-    assert_eq!(
-        colour(&frame, pad_x / 2 + 5, mid(chill)),
-        FOCUS_RIM,
-        "marker"
-    );
-    assert_eq!(colour(&frame, width / 2, top(chill) + 2), FOCUS, "outline");
-    assert_eq!(
-        colour(&frame, width / 2, top(chill) + 5),
-        CARD,
-        "inside the 2 px outline"
-    );
-    // Clear CARD margin between the 2-px focus outline and the 20-px switch pill.
-    assert_eq!(
-        colour(&frame, right - 18, top(chill) + 4),
-        CARD,
-        "switch clears top outline"
-    );
-    assert_eq!(
-        colour(&frame, right - 28, mid(chill)),
-        MUTED,
-        "locked switch"
-    );
+    let [_, y, _, h] = area(&run, "Anti-Lag");
+    let middle = y + h / 2;
+    assert_eq!(colour(&frame, right - 14, middle), ACCENT_INK, "knob");
+    assert_eq!(colour(&frame, right - 40, middle), ACCENT);
+    // Image sharpening at 80 of 0 to 100.
+    let [_, y, _, h] = area(&run, "Image sharpening");
+    let middle = y + h / 2;
+    let rail = right - 58 - 16 - 168;
+    assert_eq!(colour(&frame, rail + 20, middle), ACCENT, "filled");
+    assert_eq!(colour(&frame, rail + 10 + 118, middle), INK, "knob");
+    assert_eq!(colour(&frame, rail + 160, middle), OUTLINE, "rail");
+    // A locked switch has no ruby.
+    let [x, y, w, h] = area(&run, "Radeon Chill");
+    assert!(uses(&frame, [x, y, w, h], MUTED) && !uses(&frame, [x, y, w, h], ACCENT));
+
+    // A confirmation, then a failure.
+    run.focus("Restore Radeon settings");
+    for (ground, mark) in [(WARN_SOFT, WARN), (DANGER_SOFT, DANGER)] {
+        let action = run.nav(Nav::Accept);
+        if ground == DANGER_SOFT {
+            assert!(action.is_some());
+            run.menu.finish(Err("no answer".into()));
+        }
+        let [x, y, w, h] = run.panel().banner.unwrap().area;
+        let frame = run.frame();
+        assert_eq!(colour(&frame, x + w - 20, y + h / 2), ground);
+        assert_eq!(colour(&frame, x + 22, y + h / 2), mark);
+    }
 }
 
 #[test]
-fn couch_menu_render_single_space_localized_hints_render_keycap_pills() {
-    // Single-space localized first-open hints (fr, it, pt) must parse
-    // into individual keycap pills rather than falling back to plain text.
-    for raw in [
-        "Kombi: zu  A: wählen  B: zurück",
-        "Combo: fermer A: choisir B: retour",
-        "Combo: esci A: scegli B: indietro",
-        "Combo: sair A: escolher B: voltar",
-        "Kombo: stäng  A: välj  B: tillbaka",
-        "A: wählen  B: zurück  Kombi: zu",
-        "A: select  B: back  Chord: close",
-    ] {
-        let parsed = parse_hint_segments(raw);
-        assert!(parsed.len() >= 2, "failed to parse hint segments: {raw:?}");
+fn couch_menu_render_marks_the_row_under_the_mouse() {
+    for target in [[1920, 1080], [3840, 2160], [7680, 4320]] {
+        let mut run = open(target);
+        let panel = run.panel();
+        let row = panel.rows.iter().find(|row| row.label == "Night mode");
+        let [x, y, w, h] = row.unwrap().area;
+        let middle = [x + w / 2, y + h / 2];
+        assert_eq!(colour(&run.frame(), middle[0], middle[1]), PANEL);
+        let at = [0, 1].map(|i| {
+            let inside = middle[i] as f32 * run.layout.scale as f32;
+            (panel.rect.origin[i] as f32 + inside) / target[i] as f32
+        });
+        run.nav(Nav::Hover { x: at[0], y: at[1] });
+        let frame = run.frame();
+        assert_eq!(colour(&frame, middle[0], middle[1]), QUIET, "{target:?}");
+        assert_eq!(colour(&frame, middle[0], y - 1), PANEL, "{target:?}");
     }
-    let layout = Layout::for_stream(1920, 1080).unwrap();
-    let mut localized = strings(true);
-    localized.hint_first = "Combo: fermer A: choisir B: retour".into();
-    let run = Driver::new(Menu::new(localized), snapshot(), layout);
-    let frame = run.frame();
-    let [pad_x, pad_y] = layout.padding();
-    let lines = run.menu.lines(&run.snap);
-    let hint_y = pad_y + (lines.len() as u32 - 1) * 32;
-    // Keycap pill border (`EDGE_TOP`) must be drawn around the first key at the left of the footer.
-    assert_eq!(
-        colour(&frame, pad_x + 12, hint_y + 3),
-        EDGE_TOP,
-        "a single-space hint_first must draw keycap pills"
-    );
 }
 
 #[test]
-fn couch_menu_render_text_uses_the_theme_inks() {
-    let layout = Layout::for_stream(1920, 1080).unwrap();
-    let run = Driver::new(Menu::new(strings(false)), snapshot(), layout);
-    let frame = run.frame();
-    let used: std::collections::HashSet<Rgb> = frame
-        .rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| [p[0], p[1], p[2]])
-        .collect();
-    for ink in [
-        INK, INK_2, MUTED, FOCUS_INK, FOCUS, CARD, STAGE, HAIRLINE, BRAND,
-    ] {
-        assert!(used.contains(&ink), "{ink:?}");
+fn couch_menu_panel_drops_only_the_closing_hint_when_the_footer_is_full() {
+    let mut run = open([1920, 1080]);
+    let actions = |run: &Driver| -> Vec<String> {
+        let hints = run.panel().hints;
+        hints.into_iter().map(|hint| hint.action).collect()
+    };
+    for keys in [vec!["L3", "R3"], vec!["Ctrl", "Alt", "Backspace"]] {
+        run.snap.close = keys;
+        assert_eq!(actions(&run), ["close", "select", "back"]);
     }
-    // No colour of the 6.x panel is left.
-    for old in [[0x17, 0x17, 0x1c], [0xe0, 0x11, 0x5f]] {
-        assert!(!used.contains(&old), "{old:?}");
-    }
+    let wide = run.panel().hint_gaps;
+    run.snap.close = vec!["Touchpad", "Touchpad", "Touchpad"];
+    run.menu = Menu::new(strings(true));
+    assert_eq!(actions(&run), ["wählen", "zurück"]);
+    assert_eq!(run.panel().hint_gaps, wide, "room for all of them again");
 }

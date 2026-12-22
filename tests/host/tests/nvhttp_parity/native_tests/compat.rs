@@ -193,7 +193,7 @@ async fn native_requests_do_not_change_what_moonlight_sees() {
 
 #[tokio::test]
 async fn stock_cancel_with_launch_permission_alone_ends_the_streams_and_the_game() {
-    // No Host control and no List or View: decision 2 freezes `/cancel`, which needs Launch only.
+    // No Host control and no List or View: `/cancel` stays as stock Moonlight knows it and needs Launch only.
     let s = Setup::with(LAUNCH);
     let stream = s.streaming();
     let reply = send(&s.f, true, &s.connection, "GET", "/cancel", None, vec![]).await;

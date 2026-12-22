@@ -27,7 +27,7 @@ pub(crate) fn require_hdr_source(
             "the display left HDR during the stream; the HDR stream ended instead of showing SDR as HDR. Keep Windows HDR on for this display, or start an SDR stream"
         ),
         Some(false) => bail!(
-            "HDR was requested but the display is not in HDR; turn on HDR for this display in Windows settings (or set the HDR policy to auto in the host's display settings), or start an SDR stream"
+            "HDR was requested but the display is not in HDR; turn on HDR for this display in Windows settings (or set Windows HDR mode to Match stream in the host's display settings), or start an SDR stream"
         ),
         // A reading that fails mid-stream is the capture's to report (it ends on a colour space
         // error itself); only a display seen leaving HDR ends the stream here.
@@ -244,7 +244,7 @@ fn hdr_fallback_warning(mid_stream: bool) -> &'static str {
     if mid_stream {
         "Display HDR turned off during the stream; this stream fell back to 10-bit SDR and will return to HDR automatically if HDR turns back on."
     } else {
-        "Requested display HDR state was not applied; capture source HDR is off, so this stream fell back to SDR. Check Windows HDR and the display policy, or reconnect with HDR disabled."
+        "Requested display HDR state was not applied; capture source HDR is off, so this stream fell back to SDR. Check Windows HDR and the display settings, or reconnect with HDR disabled."
     }
 }
 

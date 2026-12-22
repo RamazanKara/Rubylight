@@ -418,6 +418,7 @@ pub mod frame_warp;
 pub(crate) mod hdr_stats;
 #[path = "compute_menu.rs"]
 mod menu;
+pub(crate) use menu::{KEEP_CLOSED as KEEP_MENU_CLOSED, MAKE_AFTER as MAKE_MENU_AFTER};
 mod planar;
 pub use hdr_stats::{HDR_STATS_BINS, HdrStatsReadout};
 use planar::InitialPipeline;

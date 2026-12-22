@@ -716,6 +716,15 @@ mod hsc16_tests {
             }
         }
 
+        // The runtime's own listener takes its locks for a moment at every tick, and a taken lock
+        // counts as busy. Only a host that stays busy is wrong here.
+        let assert_idle = |h: &Shared, label: &str| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while h.workstation_busy() {
+                assert!(std::time::Instant::now() < until, "{label}: stays busy");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
         let assert_blocked = |h: &Shared, label: &str| {
             assert!(h.workstation_busy(), "{label}: workstation_busy");
             assert_eq!(
@@ -780,17 +789,14 @@ mod hsc16_tests {
         )
         .unwrap();
         let runtime = h.work_runtime.get().expect("registered runtime");
-        assert!(
-            !h.workstation_busy(),
-            "idle registered runtime must not be busy"
-        );
+        assert_idle(h, "idle registered runtime");
 
         // 3. Starting (admission gate held during Work start reservation).
         {
             let _admission = runtime.admission.lock().unwrap();
             assert_blocked(h, "runtime admission starting");
         }
-        assert!(!h.workstation_busy());
+        assert_idle(h, "admission released");
 
         // Pair client and grant non-prompted LAN control so Start transitions directly to Active.
         let client = f.client(u32::MAX);
@@ -919,11 +925,15 @@ mod hsc16_tests {
             ended_status["ready"], true,
             "cleanly ended session on a verified host must report ready=true: {ended_status}"
         );
-        assert!(
-            !h.workstation_busy(),
-            "ended clean Work session must be idle"
-        );
-        assert!(crate::power_action::idle(h).is_some());
-        assert!(!busy(h));
+        assert_idle(h, "ended clean Work session");
+        // Both ask the same runtime, so its tick can meet them too.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while crate::power_action::idle(h).is_none() || busy(h) {
+            assert!(
+                std::time::Instant::now() < until,
+                "power and updates stay busy"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }

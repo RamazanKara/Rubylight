@@ -1,6 +1,6 @@
 //! Tests for couch menu setting changes, busy/error states, pointer taps, scrolling, and PC commands.
 use super::super::*;
-use super::{Run, choice, layout, preset, snapshot, toggle};
+use super::{Run, choice, hints, layout, preset, snapshot, toggle};
 use rubylight_native_api::radeon::{Choice, Range};
 
 #[test]
@@ -16,7 +16,7 @@ fn couch_menu_model_changes_go_out_as_native_api_changes() {
         })
     };
     run.focus("Stream preset");
-    assert_eq!(run.focused(), "Stream preset         < Balanced >");
+    assert_eq!(run.focused(), "Stream preset | Balanced");
     let reference = Value::Choice("reference".into());
     assert_eq!(
         run.nav(Nav::Right),
@@ -60,7 +60,7 @@ fn couch_menu_model_changes_go_out_as_native_api_changes() {
     run.focus("Radeon settings");
     run.nav(Nav::Accept);
     run.focus("Image sharpening");
-    assert_eq!(run.focused(), "Image sharpening          < 80 % >");
+    assert_eq!(run.focused(), "Image sharpening | 80 %");
     let radeon = Target::Radeon { gpu: 0 };
     let sharp = "graphics.sharpness";
     assert_eq!(
@@ -94,7 +94,10 @@ fn couch_menu_model_working_and_failures() {
     assert_eq!(run.nav(Nav::Accept), None, "Disconnect needs a confirm");
     assert_eq!(run.nav(Nav::Accept), Some(Action::Disconnect));
     assert!(run.menu.busy());
-    assert_eq!(run.focused(), "Disconnect (game kee... Working...");
+    assert_eq!(
+        run.focused(),
+        "Disconnect (game keeps running) | Working..."
+    );
     assert_eq!(run.nav(Nav::Accept), None, "accepts wait for the action");
     assert_eq!(run.nav(Nav::Down), None, "focus moves wait too");
     assert!(run.focused().starts_with("Disconnect"), "nothing queued");
@@ -106,7 +109,7 @@ fn couch_menu_model_working_and_failures() {
     assert_eq!(
         run.message(),
         "Failed: access denied by the session owner",
-        "wrapped over two lines, nothing cut"
+        "nothing cut"
     );
     run.nav(Nav::Down);
     assert_eq!(
@@ -123,16 +126,21 @@ fn couch_menu_model_working_and_failures() {
 #[test]
 fn couch_menu_model_a_tap_focuses_then_activates_its_row() {
     let mut run = Run::new(snapshot());
-    let lines = run.text();
-    let rect = layout().panel(lines.len() as u32);
-    let at = |line: usize| Nav::Point {
-        x: (rect.origin[0] + 100) as f32 / 1920.,
-        y: (rect.origin[1] + 16 + line as u32 * 32 + 10) as f32 / 1080.,
+    // Rows never move, so one layout serves all taps.
+    let panel = run.panel();
+    let at = |[x, y]: [i32; 2]| Nav::Point {
+        x: (panel.rect.origin[0] as i32 + x) as f32 / 1920.,
+        y: (panel.rect.origin[1] as i32 + y) as f32 / 1080.,
     };
-    let disconnect = lines
-        .iter()
-        .position(|l| l.starts_with("Disconnect"))
-        .unwrap();
+    let row = |label: &str| {
+        let row = panel.rows.iter().find(|row| row.label.starts_with(label));
+        row.unwrap().area
+    };
+    let middle = |label: &str| {
+        let [x, y, w, h] = row(label);
+        [x + w / 2, y + h / 2]
+    };
+    let disconnect = middle("Disconnect");
     assert_eq!(run.nav(at(disconnect)), None, "a first tap only focuses");
     assert!(run.focused().starts_with("Disconnect"));
     assert_eq!(
@@ -146,10 +154,9 @@ fn couch_menu_model_a_tap_focuses_then_activates_its_row() {
         "the third tap confirms"
     );
     run.menu.finish(Ok(()));
-    let note = lines
-        .iter()
-        .position(|l| l.starts_with("  Applies"))
-        .unwrap();
+    // The note under the label is part of its row, down to the last pixel.
+    let [x, y, _, h] = row("Stream preset");
+    let note = [x + 40, y + h - 1];
     assert_eq!(run.nav(at(note)), None, "the note's row only focuses");
     assert!(run.focused().starts_with("Stream preset"));
     let balanced = Value::Choice("reference".into());
@@ -165,7 +172,7 @@ fn couch_menu_model_a_tap_focuses_then_activates_its_row() {
         "a note belongs to its row"
     );
     run.menu.finish(Ok(()));
-    let end = lines.iter().position(|l| l == "End session").unwrap();
+    let end = middle("End session");
     assert_eq!(run.nav(at(end)), None, "first tap focuses");
     assert_eq!(run.nav(at(end)), None, "second tap arms");
     assert_eq!(
@@ -173,7 +180,12 @@ fn couch_menu_model_a_tap_focuses_then_activates_its_row() {
         Some(Action::EndSession),
         "third tap confirms"
     );
-    assert_eq!(run.nav(at(0)), None, "the title is no row");
+    run.menu.finish(Ok(()));
+    let focused = run.focused();
+    assert_eq!(run.nav(at([60, 40])), None, "the title is no row");
+    let gap = [x + 40, row("End session")[1] - 4];
+    assert_eq!(run.nav(at(gap)), None, "nor is the space between groups");
+    assert_eq!(run.focused(), focused);
 }
 
 #[test]
@@ -207,21 +219,13 @@ fn couch_menu_model_long_pages_scroll_to_the_focus() {
         .collect();
     let mut run = Run::new(snap);
     for _ in 0..30 {
-        let lines = run.menu.lines(&run.snap);
-        assert!(lines.len() <= MAX_LINES as usize);
-        assert!(
-            lines
-                .iter()
-                .any(|l| matches!(l.style, Style::Row { focus: true, .. }))
-        );
-        assert!(
-            lines
-                .iter()
-                .all(|l| l.text.chars().count() <= COLUMNS as usize)
-        );
+        let panel = run.panel();
+        let focus = panel.view.focus;
+        assert!(panel.rows.iter().any(|row| row.index == focus));
+        assert!(panel.rows.len() < panel.view.rows.len());
+        assert!(panel.scroll.is_some());
         run.nav(Nav::Down);
     }
-    assert!(Layout::for_stream(640, 360).is_ok());
 }
 
 #[test]
@@ -252,7 +256,7 @@ fn couch_menu_model_odd_host_values_do_not_panic_the_worker() {
         run.nav(nav);
         run.menu.finish(Ok(()));
     }
-    assert!(run.text().len() <= MAX_LINES as usize);
+    run.panel();
 }
 
 #[test]
@@ -339,24 +343,12 @@ fn couch_menu_model_pc_commands_run_by_index_after_a_confirm() {
         commands: vec!["Lock PC".into(), "Desktop pet".into()],
         ..snapshot()
     });
-    let text = run.text();
-    let at = |label: &str| {
-        text.iter()
-            .position(|line| line.starts_with(label))
-            .unwrap()
-    };
+    let rows = run.rows();
+    let at = |label: &str| rows.iter().position(|row| row.starts_with(label));
     assert!(at("Night mode") < at("Lock PC"));
     assert!(at("Desktop pet") < at("Disconnect"));
     run.focus("Desktop pet");
-    assert_eq!(
-        run.focused().trim_end(),
-        "Desktop pet                    Run"
-    );
-    assert_eq!(
-        run.message(),
-        "Desktop pet",
-        "the focused command's full name shows above its confirm"
-    );
+    assert_eq!(run.focused(), "Desktop pet | Run");
     assert_eq!(run.nav(Nav::Accept), None, "a command needs a confirm");
     assert_eq!(run.message(), "Press again within 5 s to confirm");
     assert_eq!(
@@ -375,7 +367,7 @@ fn couch_menu_model_pc_commands_run_by_index_after_a_confirm() {
     assert_eq!(run.nav(Nav::Accept), None);
     // Without commands there are no rows.
     let run = Run::new(snapshot());
-    assert!(!run.text().iter().any(|line| line.ends_with("Run")));
+    assert!(!run.rows().iter().any(|row| row.ends_with("Run")));
 }
 
 #[test]
@@ -392,9 +384,9 @@ fn couch_menu_model_action_item_triggers_on_accept_without_chevrons() {
     let mut run = Run::new(snap);
     run.focus("Save clip");
     assert_eq!(
-        run.focused().trim_end(),
-        "Save clip                     30 s",
-        "action rows show their right-aligned status without choice chevrons"
+        run.focused(),
+        "Save clip | 30 s",
+        "action rows show their status"
     );
     assert_eq!(run.nav(Nav::Left), None);
     assert_eq!(run.nav(Nav::Right), None);
@@ -409,10 +401,7 @@ fn couch_menu_model_action_item_triggers_on_accept_without_chevrons() {
         })
     );
     assert!(run.menu.busy());
-    assert_eq!(
-        run.focused().trim_end(),
-        "Save clip               Working..."
-    );
+    assert_eq!(run.focused(), "Save clip | Working...");
     run.menu.finish(Ok(()));
     assert!(!run.menu.busy());
 
@@ -420,5 +409,65 @@ fn couch_menu_model_action_item_triggers_on_accept_without_chevrons() {
     run.snap.items.last_mut().unwrap().availability =
         Availability::Locked("Another clip is being saved.".into());
     assert_eq!(run.nav(Nav::Accept), None);
-    assert_eq!(run.message(), "Another clip is being saved.");
+    assert_eq!(
+        run.reason().as_deref(),
+        Some("Another clip is being saved.")
+    );
+}
+
+#[test]
+fn couch_menu_model_shows_the_keys_that_close_it() {
+    let mut run = Run::new(snapshot());
+    // The first open says first how to leave, until the first press.
+    assert_eq!(hints(&run), ["L3+R3 close", "A select", "B back"]);
+    run.nav(Nav::Down);
+    assert_eq!(hints(&run), ["A select", "B back", "L3+R3 close"]);
+    // Whatever the host says closes it, and nothing when it says nothing.
+    run.snap.close = vec!["Ctrl", "Alt", "Backspace"];
+    assert_eq!(hints(&run)[2], "Ctrl+Alt+Backspace close");
+    run.snap.close.clear();
+    assert_eq!(hints(&run), ["A select", "B back"]);
+}
+
+#[test]
+fn couch_menu_model_a_mouse_moving_inside_a_row_changes_nothing() {
+    let mut run = Run::new(snapshot());
+    let panel = run.panel();
+    let at = |x: i32, y: i32| Nav::Hover {
+        x: (panel.rect.origin[0] as i32 + x) as f32 / 1920.,
+        y: (panel.rect.origin[1] as i32 + y) as f32 / 1080.,
+    };
+    let row = |label: &str| {
+        let row = panel.rows.iter().find(|row| row.label.starts_with(label));
+        row.unwrap().area
+    };
+    let digest = |run: &Run| run.menu.digest(&run.snap, &layout());
+    let still = digest(&run);
+    // Beside the rows, and over the one that has the focus: as before.
+    let [x, y, w, h] = row("Back to game");
+    for (px, py) in [(-50, 5), (30, 30), (x + 5, y + 5), (x + w - 5, y + h - 5)] {
+        assert_eq!(run.nav(at(px, py)), None);
+        assert_eq!(digest(&run), still, "at {px},{py}");
+    }
+    // Another row is marked once, wherever in it the mouse is.
+    let [x, y, w, h] = row("Night mode");
+    run.nav(at(x + 5, y + 5));
+    let marked = digest(&run);
+    assert_ne!(marked, still);
+    assert_eq!(run.view().hover, Some(3));
+    for (px, py) in [
+        (x + 6, y + 5),
+        (x + w / 2, y + h / 2),
+        (x + w - 1, y + h - 1),
+    ] {
+        run.nav(at(px, py));
+        assert_eq!(digest(&run), marked, "at {px},{py}");
+    }
+    assert!(run.focused().starts_with("Back to game"), "no focus");
+    run.nav(at(30, 30));
+    assert_eq!(digest(&run), still, "gone when the mouse leaves");
+    // A press on another device takes the mark away.
+    run.nav(at(x + 5, y + 5));
+    run.nav(Nav::Down);
+    assert_eq!(run.view().hover, None);
 }

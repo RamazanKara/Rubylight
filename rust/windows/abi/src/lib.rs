@@ -114,4 +114,41 @@ mod tests {
         }
         assert!(shaders::rtx_video_shader_bytecode(b"missing\0", b"ps_5_0\0").is_none());
     }
+
+    /// How often a compiled shader has the instruction `opcode` (`D3D10_SB_OPCODE_TYPE`).
+    fn instructions(dxbc: &[u8], opcode: u32) -> usize {
+        const CUSTOM_DATA: u32 = 53;
+        let word = |at: usize| u32::from_le_bytes(dxbc[at..at + 4].try_into().unwrap());
+        // The container's header names each part's offset; a part is its name, its size, its data.
+        let code = (0..word(28) as usize)
+            .map(|part| word(32 + 4 * part) as usize)
+            .find(|&at| &dxbc[at..at + 4] == b"SHEX")
+            .expect("a shader model 5 program");
+        // Version, length in words, then the instructions.
+        let (mut at, end) = (code + 16, code + 8 + 4 * word(code + 12) as usize);
+        let mut found = 0;
+        while at < end {
+            let token = word(at);
+            found += usize::from(token & 0x7ff == opcode);
+            let words = match token & 0x7ff {
+                CUSTOM_DATA => word(at + 4),
+                _ => (token >> 24) & 0x7f,
+            };
+            at += 4 * (words as usize).max(1);
+        }
+        found
+    }
+
+    /// `load_pixel` runs for every source pixel a picture is scaled from. Its line for composed
+    /// HDR10 codes is 66 of the 625 `if`s in this shader. Without its `[branch]` they are gone
+    /// (559), and every picture, whatever its format, pays for one more power calculation per
+    /// source pixel: 0.4 to 0.5 ms a picture on a Radeon 780M. The count only stands for that: a
+    /// lower one says to measure, and an equal one does not prove that nothing got slower.
+    #[test]
+    fn the_colour_conversion_keeps_its_real_branches() {
+        const IF: u32 = 31;
+        let conversion = shaders::shader_bytecode(b"yuv420_cs\0", b"cs_5_0\0").unwrap();
+        let branches = instructions(conversion, IF);
+        assert!(branches >= 600, "{branches} real branches");
+    }
 }

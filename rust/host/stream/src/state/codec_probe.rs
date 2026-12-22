@@ -312,7 +312,7 @@ impl Host {
     }
 
     /// A launch is being prepared, or a stream runs or closes.
-    fn launching_or_streaming(&self) -> bool {
+    pub(super) fn launching_or_streaming(&self) -> bool {
         matches!(
             self.launch_transition.try_lock(),
             Err(std::sync::TryLockError::WouldBlock)

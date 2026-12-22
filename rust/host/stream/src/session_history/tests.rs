@@ -49,6 +49,50 @@ fn a_stream_is_recorded_with_what_it_ran_and_how_it_went() {
 }
 
 #[test]
+fn a_stream_without_a_measured_picture_has_no_timing() {
+    let f = Fixture::new();
+    let session = f.session(f.client(0x071f1f00), Role::Stream);
+    f.host.record_session(&session, history::REASON_ENDED);
+    assert_eq!(f.host.session_history.entries()[0].timing, None);
+}
+
+#[test]
+fn a_measured_stream_keeps_where_its_pictures_spent_their_time() {
+    use butterpollo_media_policy::performance::Stamps;
+    let f = Fixture::new();
+    let session = f.session(f.client(0x071f1f00), Role::Stream);
+    let start = Instant::now();
+    for picture in 0..120 {
+        let at = start + Duration::from_micros(16_667 * picture);
+        let after = |us| at + Duration::from_micros(us);
+        let stamps = Stamps {
+            presented: at,
+            detected: at,
+            acquired: after(1_000),
+            published: after(1_020),
+            claimed: after(1_025),
+            submitted: after(1_325),
+            ready: after(1_325),
+            encoded: after(5_325),
+            packetized: after(5_335),
+            prepared: after(5_375),
+            first_sent: after(5_425),
+            last_sent: after(5_925),
+            streamed: None,
+        };
+        let mut performance = session.stats.performance.lock().unwrap();
+        performance.record_stages(&stamps, 0);
+    }
+    // Its length counts in whole milliseconds, and one of zero has no figures.
+    std::thread::sleep(Duration::from_millis(2));
+    f.host.record_session(&session, history::REASON_ENDED);
+    let entries = f.host.session_history.entries();
+    let timing = entries[0].timing.as_ref().expect("a measured stream");
+    assert_eq!((timing.pictures, timing.late_pictures), (120, 0));
+    assert_eq!(timing.lost_encode_ms, 0.);
+}
+
+#[test]
 fn a_client_that_reported_no_loss_is_not_the_same_as_one_that_did_not_report() {
     let f = Fixture::new();
     let client = f.client(0x071f1f00);

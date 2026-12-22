@@ -776,6 +776,8 @@
     "sdl_gamepad_compatibility": "Xbox compatibility in SDL games",
     "sdl_gamepad_compatibility_desc": "Restores buttons and sticks when older SDL games detect only LT and RT. Quit and relaunch the game to apply changes.",
     "sdl_gamepad_compatibility_details": "Automatic disables SDL Raw Input when Rubylight launches a game with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game’s defaults. Explicit SDL input settings take priority. XInput supports four controllers and may change button mappings.",
+    "stream_tips": "Stream tips",
+    "stream_tips_desc": "After a few streams with lost pictures, the start page suggests a lower bitrate for that device. Nothing changes unless you choose it.",
     "capture_gpu_priority": "High GPU priority for capture",
     "capture_gpu_priority_desc": "Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed."
   },
@@ -1442,7 +1444,7 @@
     "on": "On",
     "off": "Off",
     "hint": "Enter/A: select  Esc/B: back",
-    "hint_first": "Chord: close  A: select  B: back",
+    "close": "close",
     "confirm_expired": "Confirm expired - press again",
     "fail_not_paired": "Not paired - re-pair in console",
     "fail_no_row": "That row is not in this menu",
@@ -1511,5 +1513,24 @@
   "mcp_panic_hotkey": "MCP panic takeover hotkey",
   "mcp_human_takeover_cooldown_ms": "MCP human takeover cooldown",
   "mcp_max_actions_per_sec": "MCP max actions per second",
-  "mcp_spectator_virtual_display": "Prefer isolated Spectator virtual display for MCP"
+  "mcp_spectator_virtual_display": "Prefer isolated Spectator virtual display for MCP",
+  "stream_tip": {
+    "title": "Stream tip",
+    "switch": "Switch to {rate}",
+    "try": "Try {rate}",
+    "back": "Go back to {rate}",
+    "keep": "Keep {rate}",
+    "no": "No thanks",
+    "why": "Why?",
+    "why_title": "Why this tip?",
+    "side": "{rate} · Streams: {streams} · {minutes} min",
+    "lossy": "Pictures lost in {percent} % of the seconds",
+    "done": "{rate} is set for {device} from the next stream.",
+    "undo": "Undo",
+    "loss": "Pictures were lost in {lost} of the last {streams} streams at {rate} to {device}.",
+    "missed": "{rate} did not bring what was expected on {device}. Go back to {before}?",
+    "source": "Measured by this PC from what the device reported. Nothing was sent anywhere.",
+    "promise": "The change sets a bitrate limit for {device} from the next stream. After a few more evenings, Rubylight checks whether it helped."
+  },
+  "mcp_troubleshooting_enabled": "Let an AI assistant find stream problems"
 }

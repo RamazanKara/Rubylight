@@ -12,7 +12,9 @@ use std::{
     sync::{LazyLock, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-pub use support_bundle::{bundle, manifest as bundle_manifest, sweep as sweep_support_bundles};
+pub use support_bundle::{
+    bundle, log_end, manifest as bundle_manifest, people_redactor, sweep as sweep_support_bundles,
+};
 
 static SWEPT_SUPPORT_DIRS: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));

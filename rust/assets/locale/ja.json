@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "SDL ゲームの Xbox 互換性",
     "sdl_gamepad_compatibility_desc": "LT と RT しか認識しない古い SDL ゲームで、ボタンやスティックを使えるようにします。変更を適用するには、ゲームを終了してから再起動してください。",
     "sdl_gamepad_compatibility_details": "自動では、Rubylight が仮想 Xbox One または Xbox Series コントローラーを 1～4 台接続した状態でゲームを起動すると、SDL Raw Input を無効にします。オンにすると起動後に接続したコントローラーにも適用されます。オフではゲームの既定値を使用します。明示的に指定した SDL の入力設定が優先されます。XInput はコントローラーを最大 4 台までサポートし、ボタンの割り当てが変わる場合があります。",
+    "stream_tips": "ストリームのヒント",
+    "stream_tips_desc": "映像が失われるストリームが何回か続くと、開始ページがそのデバイス向けに低いビットレートを提案します。選択しない限り何も変わりません。",
     "capture_gpu_priority": "キャプチャの GPU 優先度を高くする",
     "capture_gpu_priority_desc": "GPU を使い切るゲームよりも、キャプチャと色変換を先に処理します。静止したデスクトップの配信中に GPU の負荷が高い場合や画面がちらつく場合は、オフにしてください。"
   },
@@ -1437,7 +1439,7 @@
     "on": "オン",
     "off": "オフ",
     "hint": "Enter/A: 選択  Esc/B: 戻る",
-    "hint_first": "Chord: 終了  A: 選択  B: 戻る",
+    "close": "終了",
     "confirm_expired": "確認期限切れ - 再押下",
     "fail_not_paired": "未ペアリング - コンソールで再ペアリング",
     "fail_no_row": "その行はこのメニューにありません",
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "MCP 緊急停止ホットキー",
   "mcp_human_takeover_cooldown_ms": "MCP 人間操作後のクールダウン",
   "mcp_max_actions_per_sec": "MCP 1 秒あたりの最大操作数",
-  "mcp_spectator_virtual_display": "MCP に独立した Spectator 仮想ディスプレイを優先"
+  "mcp_spectator_virtual_display": "MCP に独立した Spectator 仮想ディスプレイを優先",
+  "stream_tip": {
+    "title": "ストリームのヒント",
+    "switch": "{rate} に切り替える",
+    "try": "{rate} を試す",
+    "back": "{rate} に戻す",
+    "keep": "{rate} のままにする",
+    "no": "いいえ",
+    "why": "理由",
+    "why_title": "このヒントの理由",
+    "side": "{rate} · ストリーム: {streams} 回 · {minutes} 分",
+    "lossy": "{percent} % の秒で映像が失われました",
+    "done": "次回のストリームから {device} で {rate} を使用します。",
+    "undo": "元に戻す",
+    "loss": "{device} への {rate} での直近 {streams} 回のストリームのうち {lost} 回で映像が失われました。",
+    "missed": "{device} では {rate} で期待した効果がありませんでした。{before} に戻しますか？",
+    "source": "デバイスからの報告をもとに、この PC が測定しました。どこにも送信されていません。",
+    "promise": "次回のストリームから {device} のビットレートに上限を設定します。さらに数日プレイした後、効果があったかを Rubylight が確認します。"
+  },
+  "mcp_troubleshooting_enabled": "AI アシスタントに配信の問題を調べさせる"
 }

@@ -535,3 +535,89 @@ fn overlay_uploads_once_per_revision_and_again_for_a_new_converter() -> Result<(
     assert!(run(&mut converter).is_err());
     Ok(())
 }
+
+/// The menu's own panel on a 4K stream, 7 MB.
+fn sofa_panel(revision: u64) -> Overlay {
+    let size = [1280, 1440];
+    Overlay {
+        revision,
+        origin: [1280, 368],
+        size,
+        scale: 1,
+        rgba: vec![revision as u8 | 0x80; (size[0] * size[1] * 4) as usize].into(),
+    }
+}
+
+#[test]
+#[ignore = "requires D3D11 video UAVs and D3D12 compute"]
+fn overlay_pass_is_made_before_the_menu_opens() -> Result<()> {
+    let rig = Rig::new()?;
+    let image = &rig.sdr;
+    let config = Negotiated {
+        width: 3840,
+        height: 2160,
+        ..config(Kind::Yuv420, Colour::Sdr709)
+    };
+    let opened = rig.compute.open(&image.texture)?;
+    image.gpu.expect_menu(true);
+    for ahead in [false, true] {
+        let mut converter = crate::compute::Converter::new(rig.compute.clone(), 3840, 2160, false)?;
+        converter.values = constants(
+            &config,
+            (image.width, image.height, image.pixel),
+            [100., 1.],
+            None,
+        );
+        // How long the video loop is busy with one picture.
+        let run = |converter: &mut crate::compute::Converter| -> Result<f64> {
+            let started = Instant::now();
+            let converted =
+                converter.convert(&opened, crate::compute::format(image.pixel), None, image)?;
+            let busy = started.elapsed().as_secs_f64() * 1e3;
+            converted.wait()?;
+            Ok(busy)
+        };
+        for _ in 0..30 {
+            run(&mut converter)?;
+        }
+        assert!(
+            !converter.menu_made_ahead(),
+            "not beside the first pictures"
+        );
+        let mut closed = Vec::new();
+        if ahead {
+            for _ in 0..60 {
+                closed.push(run(&mut converter)?);
+            }
+            assert!(converter.menu_made_ahead(), "made while closed");
+            assert_eq!(converter.menu_counts(), (0, 0), "and nothing drawn");
+        }
+        let mut open = Vec::new();
+        for revision in 1..6 {
+            converter.set_overlay(Some(&sofa_panel(revision)));
+            open.push(run(&mut converter)?);
+        }
+        assert_eq!(converter.menu_counts(), (5, 5));
+        println!("made ahead: {ahead}, closed ms: {closed:.2?}, first five panels ms: {open:.2?}");
+    }
+    // D3D11 keeps the shader with the device, where another thread put it.
+    let mut converter =
+        Converter::new(&rig.gpu, &config, (image.width, image.height, image.pixel))?;
+    let mut run = |overlay: Option<&Overlay>| -> Result<f64> {
+        if overlay.is_some() {
+            converter.menu.wait_for(b"yuv420_menu_cs\0");
+        }
+        converter.set_overlay(overlay);
+        let started = Instant::now();
+        converter.convert(image)?;
+        // SAFETY: The immediate context of this test's own device, used on this thread only.
+        unsafe { rig.gpu.context.Flush() };
+        Ok(started.elapsed().as_secs_f64() * 1e3)
+    };
+    let closed = (0..90).map(|_| run(None)).collect::<Result<Vec<_>>>()?;
+    let open = (1..6)
+        .map(|revision| run(Some(&sofa_panel(revision))))
+        .collect::<Result<Vec<_>>>()?;
+    println!("D3D11, closed ms: {closed:.2?}, first five panels ms: {open:.2?}");
+    Ok(())
+}

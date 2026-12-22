@@ -206,7 +206,9 @@ float3 load_pixel(int2 p, bool linearize_pq) {
             isfinite(rgb.b) ? clamp(rgb.b, -65504.0, 65504.0) : 0.0
         );
     }
-    if (pixel == 3) rgb = composed_codes(rgb);
+    // A real branch: flattened, every source pixel an ordinary picture is scaled from would pay
+    // for the three powers in `composed_codes`.
+    [branch] if (pixel == 3) rgb = composed_codes(rgb);
     // Convert/scale desktop pixels into output linear light before pointer
     // compositing so cursor luminance uses its own white-nits scale instead of
     // being double-scaled by `hdrScale`, and so BGRA8->HDR honors per-cursor

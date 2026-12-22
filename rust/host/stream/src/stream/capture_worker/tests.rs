@@ -14,6 +14,114 @@ impl Drop for Capture {
     }
 }
 
+/// A thread that makes the couch menu's step in a slow driver until this is dropped, which waits
+/// for its end. A test holds [`first_picture::alone`] meanwhile.
+struct Busy(Option<std::sync::mpsc::Sender<()>>);
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0 = None;
+        ahead::wait_side_gone(Duration::from_secs(30), &|| false);
+    }
+}
+fn busy_menu_thread() -> Busy {
+    let (go_on, slow) = std::sync::mpsc::channel::<()>();
+    let work = move || {
+        let _ = slow.recv();
+    };
+    ahead::on_the_side("slow-driver", work).unwrap();
+    Busy(Some(go_on))
+}
+
+#[test]
+fn a_change_of_size_or_hdr_does_not_wait_for_the_menus_thread() {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let waits = |kind, gpu_lost, stop: &dyn Fn() -> bool| {
+        waited_for_the_old_device(kind, gpu_lost, deadline, stop)
+    };
+    let _alone = first_picture::alone();
+    let _busy = busy_menu_thread();
+    for kind in ["wgc", "idd-push", "amd"] {
+        assert!(!waits(kind, false, &|| panic!("{kind} waits")));
+    }
+    // Nor did that give the thread up: a capture that has to wait still does.
+    assert!(waits("ddx", false, &|| true));
+}
+
+#[test]
+fn a_lost_gpu_and_desktop_duplication_wait_for_the_menus_thread() {
+    let _alone = first_picture::alone();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    for (kind, gpu_lost) in [
+        ("wgc", true),
+        ("ddx", false),
+        ("dxgi", false),
+        ("dda", false),
+    ] {
+        let busy = busy_menu_thread();
+        let (waiting, waits) = std::sync::mpsc::channel();
+        let reopen = thread::spawn(move || {
+            waited_for_the_old_device(kind, gpu_lost, deadline, &|| waiting.send(()).is_err())
+        });
+        waits.recv().expect("it waits for the thread");
+        assert!(!reopen.is_finished());
+        drop(busy);
+        assert!(reopen.join().unwrap(), "{kind} looks at the display again");
+        // Without such a thread nothing is waited for.
+        let nothing = waited_for_the_old_device(kind, gpu_lost, deadline, &|| panic!("no wait"));
+        assert!(!nothing);
+    }
+    // No time left: no wait, and the thread still counts for the next capture.
+    let _busy = busy_menu_thread();
+    let over = Instant::now();
+    assert!(!waited_for_the_old_device("ddx", true, over, &|| panic!(
+        "no wait"
+    )));
+    assert!(waited_for_the_old_device("ddx", true, deadline, &|| true));
+}
+
+#[test]
+fn a_foldable_changes_its_size_while_the_menus_thread_is_busy() {
+    use butterpollo_media_policy::screen_change::fence::Fence;
+    // The display worker gives the capture one second to go and two for the new picture.
+    const PARK: Duration = Duration::from_millis(1000);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let _alone = first_picture::alone();
+    let busy = busy_menu_thread();
+    let reopen = |fence: Arc<Fence>, gpu_lost, waiting: std::sync::mpsc::Sender<()>| {
+        thread::spawn(move || {
+            // The loop of `reopen`, without the display.
+            loop {
+                if fence.is_closed() {
+                    fence.park(deadline, || false);
+                }
+                let stop = || waiting.send(()).is_err() || fence.is_closed();
+                if !waited_for_the_old_device("wgc", gpu_lost, deadline, &stop) {
+                    return;
+                }
+            }
+        })
+    };
+    // The fold closes the capture, which opens at the new size at once.
+    let fence = Arc::new(Fence::default());
+    let closed = fence.close();
+    let (waiting, waits) = std::sync::mpsc::channel();
+    let capture = reopen(fence.clone(), false, waiting);
+    assert!(closed.wait_parked(Instant::now() + PARK, || false));
+    drop(closed);
+    capture.join().unwrap();
+    assert!(waits.try_recv().is_err(), "it did not wait for the thread");
+    // A fold while the capture waits after a lost GPU: the display goes first.
+    let (waiting, waits) = std::sync::mpsc::channel();
+    let capture = reopen(fence.clone(), true, waiting);
+    waits.recv().expect("it waits for the thread");
+    let closed = fence.close();
+    assert!(closed.wait_parked(Instant::now() + PARK, || false));
+    drop(closed);
+    drop(waits);
+    drop(busy);
+    capture.join().unwrap();
+}
+
 #[test]
 fn a_lost_capture_drops_only_after_its_consumers_released_it() -> Result<()> {
     let alive = Arc::new(AtomicBool::new(true));

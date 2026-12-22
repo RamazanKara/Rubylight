@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "Kompatibilita s Xboxem ve hrách s SDL",
     "sdl_gamepad_compatibility_desc": "Zprovozní tlačítka a páčky ve starších hrách s SDL, které rozpoznávají jen LT a RT. Změny se projeví po ukončení a opětovném spuštění hry.",
     "sdl_gamepad_compatibility_details": "V automatickém režimu Rubylight vypne SDL Raw Input, když spustí hru s 1–4 virtuálními ovladači Xbox One nebo Xbox Series. Zapnutím zahrnete i ovladače připojené později. Vypnutím zachováte výchozí nastavení hry. Výslovně zadaná nastavení vstupu SDL mají přednost. XInput podporuje čtyři ovladače a může změnit přiřazení tlačítek.",
+    "stream_tips": "Tipy ke streamu",
+    "stream_tips_desc": "Po několika streamech se ztracenými snímky navrhne úvodní stránka pro dané zařízení nižší datový tok. Bez vaší volby se nic nezmění.",
     "capture_gpu_priority": "Vysoká priorita GPU pro snímání",
     "capture_gpu_priority_desc": "Snímání a převod barev dostanou přednost před hrou, která plně vytěžuje GPU. Vypněte ji, pokud je GPU vytížené nebo obraz bliká, když se streamuje nehybná plocha."
   },
@@ -1437,7 +1439,7 @@
     "on": "Zapnuto",
     "off": "Vypnuto",
     "hint": "Enter/A: vybrat  Esc/B: zpět",
-    "hint_first": "Chord: ukončit  A: vybrat  B: zpět",
+    "close": "ukončit",
     "confirm_expired": "Potvrzení vypršelo - stiskněte znovu",
     "fail_not_paired": "Není spárováno - znovu spárujte v konzoli",
     "fail_no_row": "Tento řádek není v této nabídce",
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "Nouzová klávesová zkratka pro převzetí od MCP",
   "mcp_human_takeover_cooldown_ms": "Čekací doba po převzetí člověkem pro MCP",
   "mcp_max_actions_per_sec": "Maximum akcí MCP za sekundu",
-  "mcp_spectator_virtual_display": "Upřednostnit izolovaný virtuální displej Spectator pro MCP"
+  "mcp_spectator_virtual_display": "Upřednostnit izolovaný virtuální displej Spectator pro MCP",
+  "stream_tip": {
+    "title": "Tip ke streamu",
+    "switch": "Přepnout na {rate}",
+    "try": "Vyzkoušet {rate}",
+    "back": "Vrátit se na {rate}",
+    "keep": "Ponechat {rate}",
+    "no": "Ne, děkuji",
+    "why": "Proč?",
+    "why_title": "Proč tento tip?",
+    "side": "{rate} · Streamy: {streams} · {minutes} min",
+    "lossy": "Ztracené snímky v {percent} % sekund",
+    "done": "Od příštího streamu platí pro {device} hodnota {rate}.",
+    "undo": "Vrátit zpět",
+    "loss": "V {lost} z posledních {streams} streamů s {rate} se ztrácely snímky. Zařízení: {device}.",
+    "missed": "{rate} nepřineslo očekávaný výsledek. Zařízení: {device}. Vrátit se na {before}?",
+    "source": "Změřeno tímto počítačem z hlášení zařízení. Nic se nikam neodeslalo.",
+    "promise": "Změna od příštího streamu omezí datový tok. Zařízení: {device}. Po několika dalších večerech Rubylight ověří, zda pomohla."
+  },
+  "mcp_troubleshooting_enabled": "Povolit asistentovi AI hledat problémy se streamem"
 }

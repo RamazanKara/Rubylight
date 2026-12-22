@@ -543,7 +543,8 @@ impl Host {
             }
         }
         crate::quick_suspend::tick(self);
-        // Each running stream's frame rate, for the Sessions page's p95 figure.
+        // Each running stream's frame rate, for the Sessions page's p95 figure, and the pictures
+        // its device lost, for the stream tips.
         let now = std::time::Instant::now();
         let sessions = locked(&self.sessions);
         for session in sessions.active.values() {
@@ -556,6 +557,10 @@ impl Host {
                         .load(std::sync::atomic::Ordering::Relaxed),
                     now,
                 );
+                let lost = locked(&session.stats.performance)
+                    .fec_totals()
+                    .unrecoverable_frames;
+                self.stream_tips.sample(&session.launch.id, lost);
             }
         }
     }
@@ -926,6 +931,7 @@ impl Host {
         self.session_flush();
         // The last stream's entry, written on the saver thread.
         self.session_history.flush();
+        self.stream_tips.flush();
     }
     /// Wait until the journal writer has applied everything it was told, up
     /// to five seconds. For a clean shutdown and for tests.

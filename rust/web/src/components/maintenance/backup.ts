@@ -13,6 +13,7 @@ const LABELS: Record<BackupChange['item'], string> = {
   pairing: 'Pairing identity',
   credentials: 'Sign-in and API tokens',
   webhooks: 'Webhooks',
+  assistants: 'AI assistants',
 };
 
 export function changeLabel(item: BackupChange['item']): string {

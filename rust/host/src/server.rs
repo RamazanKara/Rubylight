@@ -76,7 +76,9 @@ impl StartupWriter {
 }
 
 impl std::io::Write for StartupWriterGuard {
+    /// `buf` is one whole event: the log library writes each with one call.
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let event = butterpollo_session::logfile::one_event(buf);
         let mut sink = self
             .0
             .lock()
@@ -84,12 +86,12 @@ impl std::io::Write for StartupWriterGuard {
         match &mut *sink {
             StartupSink::Buffer(pending) => {
                 let room = STARTUP_LOG_BUFFER_MAX.saturating_sub(pending.len());
-                let take = buf.len().min(room);
-                pending.extend_from_slice(&buf[..take]);
-                Ok(buf.len())
+                let take = event.len().min(room);
+                pending.extend_from_slice(&event[..take]);
             }
-            StartupSink::Live(writer) => writer.write(buf),
+            StartupSink::Live(writer) => writer.write_all(&event)?,
         }
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -621,27 +623,13 @@ async fn run_logged(
     // Start the local MCP bridge when opted in via CLI flags or host config,
     // and track config_version so guard settings apply live without restart.
     let mcp_watcher = {
-        use butterpollo_session::config_ext::ConfigExt;
-        let read_guard_cfg = |host: &state::Shared, force_control: bool| {
-            let mut cfg = host.config.read().unwrap().mcp_guard_config();
-            if force_control {
-                cfg.enabled = true;
-            }
-            cfg
+        let start = mcp_bridge::BridgeStart {
+            force: args.enable_mcp_bridge,
+            control: args.mcp_allow_control,
+            dev: args.mcp_allow_dev,
+            endpoint: args.mcp_socket.clone(),
         };
-        let force_start = args.enable_mcp_bridge || args.mcp_allow_control || args.mcp_allow_dev;
-        let force_control = args.mcp_allow_control;
-        let allow_dev = args.mcp_allow_dev;
-        let endpoint_override = args.mcp_socket.clone();
-        let initial_cfg = read_guard_cfg(&h, force_control);
-        if (force_start || initial_cfg.enabled)
-            && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
-                h.clone(),
-                initial_cfg,
-                allow_dev,
-                endpoint_override.clone(),
-            )
-        {
+        if let Err(err) = mcp_bridge::sync_bridge(&h, &start) {
             tracing::error!(%err, "host MCP bridge failed to start");
         }
         let host_watch = h.clone();
@@ -657,17 +645,10 @@ async fn run_logged(
                     continue;
                 }
                 last_ver = ver;
-                let next_cfg = read_guard_cfg(&host_watch, force_control);
-                if let Some(bridge) = mcp_bridge::active_bridge(&host_watch) {
-                    let _ = bridge.update_config(next_cfg);
-                } else if next_cfg.enabled
-                    && let Err(err) = mcp_bridge::StreamMcpBridge::start_server(
-                        host_watch.clone(),
-                        next_cfg,
-                        allow_dev,
-                        endpoint_override.clone(),
-                    )
-                {
+                let (host, start) = (host_watch.clone(), start.clone());
+                let synced =
+                    tokio::task::spawn_blocking(move || mcp_bridge::sync_bridge(&host, &start));
+                if let Ok(Err(err)) = synced.await {
                     tracing::error!(%err, "host MCP bridge failed to start after config update");
                 }
             }

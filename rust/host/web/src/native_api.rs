@@ -35,7 +35,7 @@ use axum::{
     Extension, Router,
     body::{Bytes, HttpBody, to_bytes},
     extract::{DefaultBodyLimit, Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{any, get, post, put},
 };
@@ -110,6 +110,35 @@ pub(super) fn json<T: Serialize>(status: StatusCode, body: &T) -> Response {
             )
                 .into_response()
         }
+    }
+}
+/// [`json`] with an `ETag` of its bytes, or 304 with no body for a client whose `If-None-Match`
+/// says it holds this very answer.
+fn json_unless_known<T: Serialize>(headers: &HeaderMap, body: &T) -> Response {
+    let Ok(bytes) = serde_json::to_vec(body) else {
+        return json(StatusCode::OK, body);
+    };
+    let digest = butterpollo_crypto::crypto::hash(&bytes);
+    let tag: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let tag = format!("\"{tag}\"");
+    let known = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|held| held.trim() == tag);
+    let fields = [
+        (
+            header::CONTENT_TYPE,
+            "application/json; charset=utf-8".to_owned(),
+        ),
+        (header::CACHE_CONTROL, "no-store".to_owned()),
+        (header::ETAG, tag),
+    ];
+    if known {
+        (StatusCode::NOT_MODIFIED, fields).into_response()
+    } else {
+        (StatusCode::OK, fields, bytes).into_response()
     }
 }
 
@@ -600,6 +629,7 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
             feature::SESSION,
             feature::CLOSE_GAME,
             feature::SESSION_LAUNCHER,
+            feature::SESSION_LAUNCH_STEP,
             feature::WAKE,
             // Night mode and headphone surround of the caller's own stream.
             feature::AUDIO_NIGHT_MODE,
@@ -760,6 +790,54 @@ mod tests {
         assert!(!said.to_lowercase().contains("pair"), "{said}");
         set(true, u32::MAX);
         assert_eq!(caller(&f.host, &connection).unwrap().uuid, "tv");
+    }
+
+    #[tokio::test]
+    async fn a_client_that_holds_the_library_is_sent_no_body() {
+        let library = |running| native_api::library::Library {
+            revision: "r".into(),
+            games: (0..3000)
+                .map(|at| native_api::library::Game {
+                    install_id: format!("c6f1a9a4-4b51-5f43-9d0b-{at:012}"),
+                    app_id: at,
+                    title: format!("Game {at}"),
+                    game_id: None,
+                    store: None,
+                    installed: Some(true),
+                    running: running && at == 7,
+                    artwork: native_api::library::Artwork {
+                        cover: None,
+                        hero: None,
+                        version: String::new(),
+                    },
+                    last_played: None,
+                    playtime_minutes: None,
+                    collections: Vec::new(),
+                    update: None,
+                })
+                .collect(),
+        };
+        let ask = async |held: Option<&str>, running| {
+            let mut headers = HeaderMap::new();
+            if let Some(held) = held {
+                headers.insert(header::IF_NONE_MATCH, held.parse().unwrap());
+            }
+            let reply = json_unless_known(&headers, &library(running));
+            let tag = reply.headers()[header::ETAG].to_str().unwrap().to_owned();
+            let status = reply.status();
+            let body = to_bytes(reply.into_body(), usize::MAX).await.unwrap();
+            (status, tag, body.len())
+        };
+        let (status, tag, sent) = ask(None, false).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(sent > 300_000, "{sent}");
+        let same = (StatusCode::NOT_MODIFIED, tag.clone(), 0);
+        assert_eq!(ask(Some(&tag), false).await, same);
+        assert_eq!(ask(Some(&format!("\"old\", {tag}")), false).await, same);
+        // A game that started is not in `revision`, but it is in the answer.
+        let (status, other, sent) = ask(Some(&tag), true).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(sent > 300_000 && other != tag);
     }
 
     #[tokio::test]

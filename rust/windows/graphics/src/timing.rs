@@ -484,6 +484,7 @@ pub struct StreamingScope(());
 struct Streams {
     count: usize,
     process_priority: Option<ProcessPriorityScope>,
+    gpu_priority: Option<crate::gpu_priority::Raised>,
     /// Optional Wi-Fi media streaming guard returned by the host on stream start.
     wlan: Option<Box<dyn Send>>,
     /// Mouse Keys as they were before the first stream turned them on.
@@ -492,6 +493,7 @@ struct Streams {
 static STREAMS: std::sync::Mutex<Streams> = std::sync::Mutex::new(Streams {
     count: 0,
     process_priority: None,
+    gpu_priority: None,
     wlan: None,
     mouse_keys: None,
 });
@@ -629,10 +631,7 @@ impl StreamingScope {
     pub fn enter_with(on_first: impl FnOnce() -> Option<Box<dyn Send>>) -> Self {
         let mut streams = STREAMS.lock().unwrap();
         if streams.count == 0 {
-            // A reconnect may reuse capture after the last stream restored the process priority.
-            if let Err(error) = crate::gpu_priority::resume() {
-                tracing::debug!(%error, "resuming GPU process scheduling failed");
-            }
+            streams.gpu_priority = Some(crate::gpu_priority::for_stream());
             // SAFETY: DwmEnableMMCSS takes only a BOOL.
             unsafe {
                 let _ = windows::Win32::Graphics::Dwm::DwmEnableMMCSS(true);
@@ -657,11 +656,9 @@ impl Drop for StreamingScope {
         streams.count -= 1;
         if streams.count == 0 {
             streams.process_priority = None;
-            // SAFETY: GPU priority restore and DwmEnableMMCSS take only plain values.
+            streams.gpu_priority = None;
+            // SAFETY: DwmEnableMMCSS takes only a BOOL.
             unsafe {
-                if let Err(error) = crate::gpu_priority::restore() {
-                    tracing::debug!(%error, "restoring GPU process scheduling failed");
-                }
                 let _ = windows::Win32::Graphics::Dwm::DwmEnableMMCSS(false);
             }
             drop(streams.wlan.take());

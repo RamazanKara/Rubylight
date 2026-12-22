@@ -156,7 +156,7 @@ Every client receives the HDR state once per stream ([#11](https://github.com/Ra
 
 `AMF output range mismatch` or `AMF full-range output cannot be established` stops the encoder instead of letting it produce the wrong range. Reconnect with limited range or update the AMD driver. Optional input-range properties that older drivers reject are not fatal.
 
-For a report, include the log from stream startup, especially `stream configured`, `source_pixel`, `hdr`, `full_range` and any AMF range or HDR-metadata warnings; a timing-only excerpt cannot establish the negotiated colour path. Rubylight's HEVC and AV1 HDR path is checked down to reference pixels; see the [native HDR record](../rust/PERFORMANCE.md#final-native-virtual-hdr-pixels-excluding-physical-panel-calibration).
+For a report, include the log from stream startup, especially `stream configured`, `source_pixel`, `hdr`, `full_range` and any AMF range or HDR-metadata warnings; a timing-only excerpt cannot establish the negotiated colour path. Rubylight's HEVC and AV1 HDR path is checked down to reference pixels; see the [native HDR record](../rust/performance/2026-10.md#final-native-virtual-hdr-pixels-excluding-physical-panel-calibration).
 
 ## Rainbow bands or wrong colours on the virtual display with a Radeon GPU
 
@@ -268,7 +268,7 @@ Audio and video share the network path. On Wi-Fi, a video burst can fill the ada
    When keyframes themselves are lost on such a path, the picture freezes on every recovery. The host then paces the rest of the stream at twice the encoder bitrate and the stream card says so. A fixed limit avoids the first frozen moments too. Clients that report a Wi-Fi or cellular route, such as Nightjar, are paced adaptively from the first frame (**Packet pacing** on Automatic).
 3. **Packet pacing** set to `always` is an alternative when the suitable rate is unknown. Choose Always instead of a fixed rate. It starts conservatively, then probes faster rates while video is active and control feedback is healthy; a confirmed loss during a probe restores the previous rate. Startup is slower, and probing can still lose packets. Automatic does not use it on a wired route, and a fixed rate replaces it. If loss continues, lower the client's bitrate too; pacing cannot create network capacity.
 
-Compare Moonlight's loss statistics and the host log before and after. `reference_invalidations` counts reference-loss feedback separately from `idr_requests`; neither counts lost packets. PyroWave has no inter-frame references, so its recovery feedback does not force another encode or increase FEC. A steadily rising request counter alone does not establish Wi-Fi loss. [Capture and video](configuration.md#capture-and-video) has the pacing details, and the [transport record](../rust/PERFORMANCE.md#october-7-pyrowave-recovery-feedback) the limits of the local tests.
+Compare Moonlight's loss statistics and the host log before and after. `reference_invalidations` counts reference-loss feedback separately from `idr_requests`; neither counts lost packets. PyroWave has no inter-frame references, so its recovery feedback does not force another encode or increase FEC. A steadily rising request counter alone does not establish Wi-Fi loss. [Capture and video](configuration.md#capture-and-video) has the pacing details, and the [transport record](../rust/performance/2026-10.md#october-7-pyrowave-recovery-feedback) the limits of the local tests.
 
 ## A controller or other input does nothing
 
@@ -354,6 +354,8 @@ If a Radeon setting is greyed out, its state says why: some need a one-time setu
 ## Logs and a useful report
 
 **Help → Log analysis** reads the newest part of the host log on the host itself and explains the encoder, capture, network and driver failures it recognises, each with how often and when it last happened and a link to its section here. It sends nothing anywhere.
+
+**Help → Graphics card check** tries a few made-up streams on this PC's graphics card, for example when somebody asks how streaming runs on a card or driver. Close games, choose **Start the check** and wait about a minute; a stream that starts meanwhile ends it. The report names the graphics card, its driver, Windows, the encoder settings and, for each codec, whether every picture came back, how long one took, and whether keyframes, a lower bitrate and a repair after a loss worked. It stays on this PC until you copy or save it, and Rubylight forgets it when it ends. Names, addresses, folders and serial numbers it recognizes are left out; read it before you share it. The check measures the graphics card alone, without a game, the network or your device.
 
 Use **Advanced → Logs → Download log** for the host log, or **Download support bundle** (on **Help** and **Logs**) for a ZIP with the host, service and setup logs and configuration diagnostics. The bundle replaces IP and MAC addresses, user names and folders, the PC's, devices' and games' names and secrets with marks such as `[lan-ip]`, `[user]` and `[device-1]`, and keeps error codes, GPU, driver, codec and timings. The newest crash memory dump comes only when you turn on **Include the crash memory dump**: a memory dump holds whatever Rubylight had in memory, which can't be redacted, so share it only with someone you trust. Review the contents before posting them publicly.
 

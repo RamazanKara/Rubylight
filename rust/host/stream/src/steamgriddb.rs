@@ -538,19 +538,20 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
     }
     let _running = RunningGuard(h);
     let folder = h.directory.join("covers");
+    let png = |app: &Wanted| folder.join(format!("sgdb_{}.png", app.uuid));
+    // Covers that are there already, as after a restored backup, need no request.
+    let (ready, missing): (Vec<Wanted>, Vec<Wanted>) =
+        wanted(h).into_iter().partition(|app| png(app).is_file());
+    let mut own_changes = u64::from(assign(h, &ready, png));
+    let mut fetched = vec![];
     let mut asked = 0;
     let mut more = false;
-    let mut own_changes = 0;
-    for app in wanted(h) {
-        let png = folder.join(format!("sgdb_{}.png", app.uuid));
-        if png.is_file() {
-            own_changes += u64::from(assign(h, &app.uuid, &png));
-            continue;
-        }
+    for app in missing {
         if waiting(&folder, &app.uuid, app.fingerprint()) {
             continue;
         }
-        if asked >= PER_PASS {
+        // A stream that started meanwhile has the network to itself.
+        if asked >= PER_PASS || crate::updater::streaming(h) {
             more = true;
             continue;
         }
@@ -563,7 +564,7 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
             Lookup::Found(url) => match save(http, &folder, &app.uuid, &url) {
                 Ok(()) => {
                     tracing::info!(app = %app.name, "SteamGridDB cover added");
-                    own_changes += u64::from(assign(h, &app.uuid, &png));
+                    fetched.push(app);
                 }
                 Err(error) => {
                     tracing::info!(error = %format!("{error:#}"), app = %app.name, "SteamGridDB cover unavailable");
@@ -582,6 +583,7 @@ pub(crate) fn watch_with(h: &Shared, http: &dyn Http) {
             }
         }
     }
+    own_changes += u64::from(assign(h, &fetched, png));
     // The covers this pass gave changed the library: only someone else's change, also one made
     // while the pass ran, starts the next pass early.
     with_pace(h, |pace| {
@@ -810,26 +812,37 @@ fn failed(folder: &Path, uuid: &str, fingerprint: u64) {
     );
 }
 
-/// `png` becomes the app's cover, marked as SteamGridDB's, unless the app got one meanwhile or is
-/// gone. True when the library changed.
-fn assign(h: &Shared, uuid: &str, png: &Path) -> bool {
-    let image = png.to_string_lossy().replace('\\', "/");
+/// Each app's file (`png`) becomes its cover, marked as SteamGridDB's, unless the app got one
+/// meanwhile or is gone. One save for all of them: each save writes the whole library, and each
+/// makes the devices read it again. True when the library changed.
+fn assign(h: &Shared, covers: &[Wanted], png: impl Fn(&Wanted) -> PathBuf) -> bool {
+    if covers.is_empty() {
+        return false;
+    }
+    let mut images: HashMap<&str, String> = covers
+        .iter()
+        .map(|app| {
+            let image = png(app).to_string_lossy().replace('\\', "/");
+            (app.uuid.as_str(), image)
+        })
+        .collect();
     let result = crate::steam::update_apps(h, |apps| {
-        let Some(app) = apps
-            .iter_mut()
-            .find(|app| app.get("uuid").and_then(Value::as_str) == Some(uuid))
-        else {
-            return false;
-        };
-        if !wants_cover(app) {
-            return false;
+        let mut changed = false;
+        for app in apps.iter_mut() {
+            let uuid = app.get("uuid").and_then(Value::as_str);
+            let Some(image) = uuid.and_then(|uuid| images.remove(uuid)) else {
+                continue;
+            };
+            if wants_cover(app) {
+                app["image-path"] = json!(image);
+                app[sgdb::COVER_FIELD] = json!(image);
+                changed = true;
+            }
         }
-        app["image-path"] = json!(image);
-        app[sgdb::COVER_FIELD] = json!(image);
-        true
+        changed
     });
     result.unwrap_or_else(|error| {
-        tracing::warn!(error = %format!("{error:#}"), "the SteamGridDB cover could not be saved to the app");
+        tracing::warn!(error = %format!("{error:#}"), "the SteamGridDB covers could not be saved to the apps");
         false
     })
 }

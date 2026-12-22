@@ -912,6 +912,11 @@ class Execution(unittest.TestCase):
                                          pathlib.Path(directory) / 'check.log', pathlib.Path(directory)))
             self.assertEqual(run.call_count, 1)
             self.assertIn('--locked', run.call_args.args[0])
+            # Before a push both are wanted: round 3 of 8.0.3 reached GitHub with five lint errors nobody had seen.
+            run.reset_mock()
+            self.assertFalse(dev.execute(dev.Check('client', 'client', ['nightjar-desktop']), ROOT,
+                                         pathlib.Path(directory) / 'check.log', pathlib.Path(directory), local=True))
+            self.assertIn('clippy', run.call_args.args[0])
 
     def test_run_logs_and_summaries_are_unique_and_fail_fast_is_optional(self):
         with tempfile.TemporaryDirectory() as directory:

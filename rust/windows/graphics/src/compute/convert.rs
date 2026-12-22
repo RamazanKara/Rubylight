@@ -370,6 +370,7 @@ impl Converter {
         self.slots[slot].capture = None;
         self.reset_hdr_stats(slot);
         let (entry, block) = self.layout.menu_entry(self.packs_chroma, self.values[11]);
+        self.menu.expected = image.gpu.menu_expected();
         let menu = self.menu_pass(slot, entry, 0, self.layout.uav_count(), block)?;
         let pointer_uploads = self.prepare_pointer_uploads()?;
         let focus_active = self

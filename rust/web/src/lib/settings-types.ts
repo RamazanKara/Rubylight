@@ -81,7 +81,9 @@ export type Control =
    * is the setting (`partOf` this one) that keeps the device ID, written only
    * for a card whose name another card shares.
    */
-  | { kind: 'adapter'; pnp?: string };
+  | { kind: 'adapter'; pnp?: string }
+  /** An account Steam remembers on the host, stored as `steam:<SteamID64>` (empty = leave Steam alone). */
+  | { kind: 'steam-account' };
 
 /**
  * Other spellings the host reads as one of a select's options, so a value

@@ -189,6 +189,9 @@ fn display_awake_preserves_and_restores_thread_power_requirements() -> Result<()
 #[test]
 #[ignore = "requires a GPU and briefly changes process scheduling and Wi-Fi streaming mode"]
 fn native_streaming_scope_is_restored_after_the_last_stream() -> Result<()> {
+    let _alone = crate::gpu_priority::CLASS_TESTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let power = || -> Result<(u32, u32)> {
         let mut state = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,

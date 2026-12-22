@@ -198,6 +198,14 @@ const replies = {
     reason: 'Rubylight already runs on the physical console.' } },
   '/api/display/golden_status': { status: true, exists: true, comparison_available: true, current_mismatch_reason: '' },
   '/api/privacy-curtain': { status: true, mode: 'off', active: false, emergency_dismissed: false, can_toggle: false, monitors_covered: 0 },
+  // SHOT_TIP: tip, back (it did not help) or applied.
+  '/api/advice': { status: true, tip: null, applied: null, ...{
+    tip: { tip: { id: 'loss:80000kbps>55000kbps', device: 'Living room TV', missed: false, from_kbps: 80_000, to_kbps: 55_000,
+      now: { streams: 5, minutes: 412, lossy: 48, troubled: 4 }, other: null } },
+    back: { tip: { id: 'missed:loss:80000kbps>55000kbps', device: 'Living room TV', missed: true, from_kbps: 55_000, to_kbps: 80_000,
+      now: { streams: 3, minutes: 190, lossy: 44, troubled: 3 }, other: { streams: 5, minutes: 412, lossy: 48, troubled: 4 } } },
+    applied: { applied: { device: 'Living room TV', kbps: 55_000 } },
+  }[process.env.SHOT_TIP] },
   '/api/frame-limiter/status': { enabled: false, configured_provider: 'none', active_provider: 'none', resolved_path: '' },
   '/api/power': power(),
 };

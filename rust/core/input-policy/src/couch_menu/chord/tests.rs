@@ -614,3 +614,34 @@ fn couch_menu_relative_mouse_hold_requires_corner_at_press_and_cancels_on_drag()
     assert_eq!(corner.next_due(), None);
     assert!(!corner.fire(t2 + 1500 * MS, &mut in_corner));
 }
+
+#[test]
+fn couch_menu_close_keys_name_the_configured_buttons() {
+    let keys = |chord: &str, way| {
+        OpenWith {
+            pad_chord: PadButtons::parse(chord).unwrap(),
+            ..OpenWith::default()
+        }
+        .close_keys(way)
+    };
+    assert_eq!(
+        OpenWith::default().close_keys(Way::Controller),
+        ["L3", "R3"]
+    );
+    assert_eq!(keys("select+y", Way::Controller), ["Back", "Y"]);
+    assert_eq!(keys("r1+l1+x", Way::Controller), ["LB", "RB", "X"]);
+    let long = "l1+r1+l3+r3";
+    assert!(keys(long, Way::Controller).is_empty(), "too many to hint");
+    // The keyboard's own chord, whatever the pad's is.
+    assert_eq!(keys(long, Way::Keyboard), ["Ctrl", "Alt", "Backspace"]);
+    for (name, _) in KEY_CHORDS {
+        let labels = KeyChord::parse(name).unwrap().labels();
+        assert_eq!(labels.join("+").to_ascii_lowercase(), name);
+    }
+    assert!(keys("l3+r3", Way::Corner).is_empty(), "a hold has no key");
+    // The menu's font has every name.
+    for (_, bit, label) in BUTTONS {
+        assert_eq!(PadButtons(bit).labels(), [label]);
+        assert_eq!(super::super::font::uncovered(label), None);
+    }
+}

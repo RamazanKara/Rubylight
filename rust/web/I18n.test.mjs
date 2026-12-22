@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createTestServer } from './test-server.mjs';
 import { hostTexts, sentences } from './i18n/host.mjs';
 import { LANGUAGES, flaws, pluralForms, readLocale, textId } from './i18n/locale.mjs';
@@ -71,6 +75,8 @@ test('names, identifiers, paths and what a person typed are no texts', () => {
   const app = transform(readFileSync(new URL('./src/App.svelte', import.meta.url), 'utf8'), { file: 'App.svelte', runtime: './lib/i18n' });
   assert.match(app.code, /return 'Settings';/);
   assert.match(app.code, /return 'Overview';/);
+  // The words on the screen pad's buttons are names; "View" is a command elsewhere.
+  assert.deepEqual(step("<script>const MIDDLE = [{ button: 8, name: 'View' }, { button: 16, name: 'Guide' }, { button: 9, name: 'Menu' }];</script>", 'play/PlayScreenPad.svelte').keys, []);
 });
 
 test('a word before a name, a button and a snippet stay inside their sentence', () => {
@@ -212,6 +218,76 @@ test('sentences are read from Rust without comments, logs and tests', () => {
     #[cfg(test)] mod tests { const A: &str = "A test is no message."; }`;
   assert.deepEqual(sentences(rust).map(({ key }) => key), ['The file {path} is too large: {value}']);
   assert.ok(hostTexts().length > 500);
+});
+
+test('the release build, made in a copied folder, finds the same sentences', () => {
+  const copy = mkdtempSync(join(tmpdir(), 'rubylight-texts-'));
+  try {
+    copyFileSync(new URL('./i18n/host.mjs', import.meta.url), join(copy, 'host.mjs'));
+    const count = (sources) => spawnSync(process.execPath, ['--input-type=module', '-e', "console.log((await import('./host.mjs')).hostTexts().length)"],
+      { cwd: copy, encoding: 'utf8', env: { ...process.env, RUBYLIGHT_RUST_SOURCES: sources } });
+    assert.equal(count(fileURLToPath(new URL('..', import.meta.url))).stdout.trim(), String(hostTexts().length));
+    assert.notEqual(count('').status, 0, 'without the sources the build must stop, not ship English');
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+});
+
+test('what the co-op helper, Battle.net, the tips and the graphics card check answer is found', () => {
+  const said = new Set(hostTexts().map(({ key }) => key));
+  for (const key of [
+    "Player {value}'s game window is not open", 'This Battle.net product is not recognized. Add it manually.', 'There is nothing to undo.',
+    'The check is already running.', 'This proposal is no longer open.',
+  ]) assert.ok(said.has(key), key);
+  // Names of games and the check's report stay as they are.
+  for (const key of ['Overwatch', 'World of Warcraft', 'You stopped it.']) assert.ok(!said.has(key), key);
+});
+
+test("warnings a player can act on are found, a driver's own words are not", () => {
+  const said = [...new Set(hostTexts().map(({ key }) => key))];
+  for (const start of ['This game only offers HDR on a real HDR display, not on a virtual one.', 'Audio capture interrupted ({error});', "Night mode doesn't apply:", 'a DualSense, which has a touchpad', 'There is no game to watch right now.']) {
+    assert.ok(said.some((key) => key.startsWith(start)), start);
+  }
+  assert.deepEqual(said.filter((key) => /\b(PyroWave|RTSP|WGC|FEC)\b.*\b(fell back|failed)\b/.test(key)), []);
+  const play = languageFile('de', [], 'play');
+  assert.ok(Object.hasOwn(play.texts, textId('The launch was stopped before the game started.')), 'why a launch in the browser was refused');
+});
+
+test('warnings name settings as the console does today', () => {
+  const said = [...new Set(hostTexts().map(({ key }) => key))];
+  const old = /Maximum stream resolution|Mouse input method|DSU server port|HDR policy|display policy|capture sink|under Input\b/;
+  assert.deepEqual(said.filter((key) => old.test(key)), []);
+  const { all } = everything();
+  for (const label of ['Max encode resolution', 'Mouse driver mode', 'Windows injection', 'Motion server port', 'Windows HDR mode', 'Match stream', 'Audio output device', 'Keyboard layout']) {
+    assert.ok(all.has(label), `${label} is a name in the console`);
+    assert.ok(said.some((key) => key.includes(label)), `a warning names ${label}`);
+  }
+});
+
+test('a warning put together from parts is shown whole in the language', () => {
+  const de = readLocale('de');
+  i18n.useLanguage('de', languageFile('de', null));
+  try {
+    const cases = {
+      "The PC's audio device took stereo instead of 7.1; the client hears stereo. Pick a device or driver that takes 7.1, or choose stereo.":
+        'Das Audiogerät des PCs hat stereo statt 7.1 übernommen; du hörst stereo. Nimm ein Gerät oder einen Treiber für 7.1 oder wähle stereo.',
+      "The PC's audio device took stereo instead of 5.1; the client hears stereo. Pick a device or driver that takes 5.1.":
+        'Das Audiogerät des PCs hat stereo statt 5.1 übernommen; du hörst stereo. Nimm ein Gerät oder einen Treiber für 5.1.',
+      'The gamepad driver has no Switch Pro profile, so the Nintendo controller plays as a DualSense, which keeps its gyro. Run Rubylight setup again to update the gamepad driver, then reconnect.':
+        'Der Gamepad-Treiber hat kein Profil für den Switch Pro, der Nintendo-Controller spielt deshalb als DualSense (mit Gyroskop). Führe das Setup von Rubylight erneut aus, um den Gamepad-Treiber zu aktualisieren, und verbinde dich dann neu.',
+      'The host stopped during a session ("Streaming"). The session was cleared; a game it started may still be running.':
+        'Der Host wurde während einer Sitzung beendet ("Streaming"). Die Sitzung wurde aufgeräumt; ein von ihr gestartetes Spiel läuft vielleicht noch.',
+      'The host stopped during a session of Portal 2 ("Streaming"). The session was cleared; a game it started may still be running.':
+        'Der Host wurde während einer Sitzung von Portal 2 beendet ("Streaming"). Die Sitzung wurde aufgeräumt; ein von ihr gestartetes Spiel läuft vielleicht noch.',
+    };
+    for (const [english, german] of Object.entries(cases)) assert.equal(i18n.hostText(english), german);
+    const interrupted = i18n.hostText('Audio capture interrupted (lost); sending silence until this display has a verified app again.');
+    const past = i18n.hostWords({ end_detail: 'Stream ended: the driver was reset', end_reason: 'error' });
+    assert.deepEqual(past, { end_detail: 'Stream beendet: the driver was reset', end_reason: 'error' });
+    assert.ok(interrupted.endsWith(de['sending silence until this display has a verified app again.']), interrupted);
+  } finally {
+    inEnglish();
+  }
 });
 
 test('every text has a name of its own, the same in the build and on the page', async () => {

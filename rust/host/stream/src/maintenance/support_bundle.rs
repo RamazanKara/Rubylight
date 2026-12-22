@@ -39,6 +39,24 @@ pub fn bundle(h: &Shared, include_dump: bool) -> Result<PathBuf> {
 
 /// Every name of a user, the PC, a web address of the user's, a device or an app the logs may hold.
 fn redactor(h: &Host) -> Redactor {
+    let mut redactor = people_redactor(h);
+    for client in &h.paired.read().unwrap().clients {
+        redactor.device(&client.name);
+    }
+    for app in h.apps.read().unwrap().iter() {
+        redactor.app(&app.name);
+    }
+    // The logs reach further back than the lists: a device or a game removed since.
+    for stream in h.session_history.entries() {
+        redactor.device(&stream.device_name);
+        redactor.app(&stream.app);
+    }
+    redactor
+}
+
+/// A redactor that knows this PC's users, its names and the user's web addresses, and no
+/// device or app yet.
+pub fn people_redactor(h: &Host) -> Redactor {
     let mut redactor = Redactor::new();
     if let Some(name) = std::env::var_os("USERNAME") {
         redactor.user(&name.to_string_lossy());
@@ -82,18 +100,26 @@ fn redactor(h: &Host) -> Redactor {
             redactor.host(name);
         }
     }
-    for client in &h.paired.read().unwrap().clients {
-        redactor.device(&client.name);
-    }
-    for app in h.apps.read().unwrap().iter() {
-        redactor.app(&app.name);
-    }
-    // The logs reach further back than the lists: a device or a game removed since.
-    for stream in h.session_history.entries() {
-        redactor.device(&stream.device_name);
-        redactor.app(&stream.app);
-    }
     redactor
+}
+
+/// The last `max` bytes of the log at `path`, from a whole line on; empty when it
+/// cannot be read.
+pub fn log_end(path: &Path, max: u64) -> String {
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut file = std::fs::File::open(path)?;
+        let start = file.metadata()?.len().saturating_sub(max);
+        file.seek(SeekFrom::Start(start))?;
+        let mut reader = BufReader::new(file.take(max));
+        let mut bytes = Vec::new();
+        if start > 0 {
+            reader.read_until(b'\n', &mut bytes)?;
+            bytes.clear();
+        }
+        reader.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    String::from_utf8_lossy(&read().unwrap_or_default()).into_owned()
 }
 
 /// Copies the end of the log at `source`, line by line through `redactor`, into `writer`. A line

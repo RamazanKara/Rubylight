@@ -20,6 +20,7 @@ import type {
   PendingPairing,
   PlayniteStatus,
   RadeonPanel,
+  SteamAccounts,
   SteamStatus,
   TokenScope,
   UsbAttachment,
@@ -44,6 +45,8 @@ import type {
   SessionHistory,
   SessionStatus,
   StreamSession,
+  StreamTipAnswer,
+  StreamTipState,
 } from './api/types-sessions';
 import type {
   BrowseListing,
@@ -74,6 +77,8 @@ import type {
 } from './api/types-network';
 import { parseWorkstationsJson, workstationsEndpoints } from './workstations';
 import { dvrEndpoints } from './api/dvr';
+import { assistantEndpoints } from './assistant';
+import { graphicsCheckEndpoints } from './graphics-check';
 
 import { neutral } from './neutral';
 
@@ -444,6 +449,9 @@ export const api = {
   },
   steam: {
     status: () => get<SteamStatus>('/api/steam/status'),
+    accounts: () => get<SteamAccounts>('/api/steam/accounts'),
+    /** Forget what is left behind; the answer is the new list. */
+    clearAccounts: () => post<SteamAccounts>('/api/steam/accounts/clear', {}, ACTION_TIMEOUT_MS),
     sync: () =>
       post<{ status: true; changed: boolean; game_count: number; importable_game_count: number }>(
         '/api/steam/force_sync',
@@ -510,6 +518,14 @@ export const api = {
     suspendStatus: () => get<QuickSuspendStatus>('/api/session/suspend'),
     suspend: () => post<QuickSuspendStatus>('/api/session/suspend', {}, ACTION_TIMEOUT_MS),
     resume: () => post<QuickSuspendStatus>('/api/session/resume', {}, ACTION_TIMEOUT_MS),
+  },
+  /** Home's stream tip; an answer and Undo return what the card shows next. */
+  streamTip: {
+    get: () => get<StreamTipState>('/api/advice'),
+    answer: (id: string, answer: StreamTipAnswer) => post<StreamTipState>('/api/advice/answer', { id, answer }, ACTION_TIMEOUT_MS),
+    undo: () => post<StreamTipState>('/api/advice/undo', {}, ACTION_TIMEOUT_MS),
+    /** Puts the card with Undo away; the change stays. */
+    done: () => post<StreamTipState>('/api/advice/answer', { answer: 'done' }, ACTION_TIMEOUT_MS),
   },
   displays: {
     devices: () => get<DisplayDevice[]>('/api/display-devices'),
@@ -642,6 +658,9 @@ export const api = {
   /** Stream DVR: instant replay, recording and the saved clips (`lib/api/dvr.ts`). */
   dvr: dvrEndpoints(json),
   workstations: workstationsEndpoints(workstationsJson),
+  /** AI troubleshooting: who asks, what was read and suggested (`lib/assistant.ts`). */
+  assistant: assistantEndpoints(json),
+  graphicsCheck: graphicsCheckEndpoints(json),
   updates: {
     state: () => get<UpdatesState>('/api/updates'),
     check: () => post<Ok>('/api/updates/check'),

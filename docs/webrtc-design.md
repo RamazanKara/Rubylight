@@ -69,7 +69,7 @@ code and socket settings. It adds no native dependency and builds on both toolch
 What str0m needs from us:
 
 - Clear the default codecs and set fixed payload types.
-- Offer NACK with RTX for video; disable transport-cc and REMB in the offer.
+- Offer NACK with RTX for video; disable REMB in the offer. (Transport-cc was off at first too; it is on since bitrate adaptation uses it, `rust/host/webrtc/src/bwe.rs`.)
 - Add the playout-delay extension `http://www.webrtc.org/experiments/rtp-hdrext/playout-delay` to the
   extension map.
 - Set the H.265 fmtp ourselves. str0m defaults to `profile-id=1;level-id=180`.
@@ -296,7 +296,7 @@ audio() ── Opus packet ──▶ webrtc sink (instead of the GameStream audi
   The only new code on the hot path is one `None` check in `send_frames`.
 - **Frame path.** The media thread wakes when a frame arrives and packetizes it at once through str0m.
   It drains `poll_output` straight into our pacer with no batching timer. `SO_SNDBUF` is 4 MB.
-  - There is no BWE, so str0m's null pacer applies.
+  - str0m's own BWE stays off, so its null pacer applies; `rust/host/webrtc/src/bwe.rs` adapts the bitrate.
   - The pacer sends 1 ms groups at a rate above the stream's bitrate. B2 starts from the existing
     `network_pacing` frame-wire-rate maths and caps the rate at the routed link.
   - B5 A/B tests paced against unpaced on a 4K keyframe and keeps whichever measures better.
@@ -392,7 +392,7 @@ itself, HDR decode inside a browser), it is hardened and fake-tested.
     scaling, and the held-input tracker releases everything on close.
 - **Unit (host, str0m).**
   - The offer has one codec at a fixed PT and exactly one correct `imageattr`.
-  - The offer has the playout-delay extension and RTX for video, and no transport-cc or REMB.
+  - The offer has the playout-delay extension and RTX for video, and no REMB. Transport-cc came later, for bitrate adaptation.
   - The H.265 fmtp level matches the mode, for Main and Main10.
   - The AV1 fmtp matches the mode, and HDR offers carry the colour-space extension, which is never
     sent.

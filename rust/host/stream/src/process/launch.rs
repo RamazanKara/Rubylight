@@ -426,6 +426,10 @@ pub(super) fn launch_with_environment(
             app.name
         );
     }
+    // Before the settings files and preparation commands: a refusal leaves nothing to undo.
+    crate::nvhttp::launch::timed("Steam account", || {
+        crate::steam_account::before_launch(h, &app, args, &config, background)
+    })?;
     let sdl_gamepad = !fullscreen
         && playnite_id.is_none()
         && match args.get(SDL_GAMEPAD_ARG) {

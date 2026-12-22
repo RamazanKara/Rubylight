@@ -166,6 +166,9 @@ pub struct Compute {
     pub(super) vendor_id: u32,
     /// Whether `amd_realtime_gpu_priority` was requested for this compute context.
     pub(super) amd_realtime: bool,
+    /// Whether the process's GPU scheduling class was raised before the queue was made. One made
+    /// earlier, as the encoder's rehearsal does, is not handed to a stream.
+    pub(crate) raised: bool,
     /// Set when the queue cannot safely be reused after an ordering error or timeout.
     pub(super) stuck: std::sync::atomic::AtomicBool,
 }
@@ -330,6 +333,7 @@ impl Compute {
     }
     pub(super) fn create(luid: LUID, amd_realtime: bool) -> Result<Arc<Self>> {
         allow_compute_generation(luid)?;
+        let raised = crate::gpu_priority::raised();
         // SAFETY: `adapter` comes from a live DXGI factory, the device out-parameter is a live
         // local checked for None, and the queue and fence are created on that device.
         unsafe {
@@ -350,6 +354,7 @@ impl Compute {
             tracing::info!(
                 vendor = format!("{vendor:#x}"),
                 priority,
+                raised,
                 "compute queue ready for colour conversion"
             );
             Ok(Arc::new(Self {
@@ -367,6 +372,7 @@ impl Compute {
                 priority,
                 vendor_id: vendor,
                 amd_realtime,
+                raised,
                 stuck: std::sync::atomic::AtomicBool::new(false),
             }))
         }
@@ -403,11 +409,14 @@ impl Compute {
         };
         let wants_realtime = amd_realtime && butterpollo_media_policy::encoder_gpu::is_amd(vendor);
         let key = (luid.LowPart, luid.HighPart, wants_realtime);
+        let raised = crate::gpu_priority::raised();
         get_or_create_shared(
             &SHARED,
             key,
             |compute| {
-                !compute.stuck.load(std::sync::atomic::Ordering::Acquire) && compute.completed(0)
+                !compute.stuck.load(std::sync::atomic::Ordering::Acquire)
+                    && compute.completed(0)
+                    && (compute.raised || !raised)
             },
             || Self::new_with_realtime(luid, wants_realtime),
         )
@@ -984,6 +993,30 @@ mod shared_cache_tests {
         }
     }
 
+    #[test]
+    fn a_queue_older_than_the_raised_class_is_not_handed_to_a_stream() -> Result<()> {
+        let _alone = crate::gpu_priority::CLASS_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let gpu = crate::capture::Device::warp_for_test()?;
+        // SAFETY: the device is live; its adapter and the description are owned.
+        let luid = unsafe {
+            let dxgi: IDXGIDevice = gpu.device.cast()?;
+            dxgi.GetAdapter()?.GetDesc()?.AdapterLuid
+        };
+        let rehearsal = Compute::for_device(&gpu.device)?;
+        assert!(!rehearsal.raised);
+        assert!(Arc::ptr_eq(&rehearsal, &Compute::for_device(&gpu.device)?));
+        let held = crate::gpu_priority::raise_ahead(gpu.vendor, luid, &Default::default())?;
+        let stream = Compute::for_device(&gpu.device)?;
+        assert!(stream.raised);
+        assert!(!Arc::ptr_eq(&rehearsal, &stream));
+        assert!(Arc::ptr_eq(&stream, &Compute::for_device(&gpu.device)?));
+        // A capture outlives its stream: its queue serves the next one too.
+        drop(held);
+        assert!(Arc::ptr_eq(&stream, &Compute::for_device(&gpu.device)?));
+        Ok(())
+    }
     #[test]
     #[ignore = "requires native D3D12"]
     fn live_compute_queue_defaults_to_high_and_caches_realtime_separately() -> Result<()> {

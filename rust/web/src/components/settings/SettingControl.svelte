@@ -5,6 +5,7 @@
   import RomProfilesControl from './RomProfilesControl.svelte';
   import ListControl from './ListControl.svelte';
   import SelectControl from './SelectControl.svelte';
+  import SteamAccountSelect from './SteamAccountSelect.svelte';
   import Switch from './Switch.svelte';
   import type { ConfigValue } from '../../lib/api';
   import type { Option, Setting } from '../../lib/settings-types';
@@ -273,6 +274,8 @@
 
 {#if control.kind === 'toggle'}
   <Switch {id} {describedby} checked={value === true} onchange={(checked) => onchange(checked)} />
+{:else if control.kind === 'steam-account'}
+  <SteamAccountSelect {id} value={current} {describedby} {onchange} />
 {:else if isSelect}
   <SelectControl {setting} {id} {value} {onchange} {describedby} {pnp} />
 {:else if control.kind === 'number' || control.kind === 'text'}

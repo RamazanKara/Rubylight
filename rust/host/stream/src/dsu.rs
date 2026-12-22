@@ -87,7 +87,7 @@ pub fn start(port: Option<u16>, lan: bool, warnings: &Warnings) {
             warnings.set(
                 WARNING,
                 format!(
-                    "Emulators can't read controller motion: UDP port {port} could not be opened ({error}). Choose another DSU server port or close the program using it, then restart the host."
+                    "Emulators can't read controller motion: UDP port {port} could not be opened ({error}). Choose another Motion server port or close the program using it, then restart the host."
                 ),
             );
             return;

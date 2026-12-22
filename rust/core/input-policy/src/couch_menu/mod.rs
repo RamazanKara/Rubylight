@@ -3,7 +3,7 @@
 //! (`docs/couch-menu-design.md`). Shipped as Experimental.
 //!
 //! Everything here is pure: [`chord`] and [`filter`] watch and capture the
-//! input, [`layout`] places the panel with the embedded [`font`], and
+//! input, [`layout`] sizes the panel for a stream, [`font`] draws its text, and
 //! `butterpollo_session::couch_menu_model` holds the pages, actions, and panel
 //! rendering. The host wires them: the control loop runs the [`Filter`], a
 //! menu worker owns the menu, and the video loop reads [`Shared`] once per
@@ -14,7 +14,7 @@ pub mod font;
 pub mod layout;
 
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub use filter::{Filter, Outcome};
@@ -38,8 +38,8 @@ pub enum Nav {
     Home,
     /// Jump to the last row (End).
     End,
-    /// The pointer moved over the open menu: draw the cursor there,
-    /// without focusing or activating anything.
+    /// The pointer moved over the open menu: mark the row under it, without
+    /// focusing or activating anything.
     Hover {
         x: f32,
         y: f32,
@@ -55,9 +55,22 @@ pub enum Nav {
     Closed,
 }
 
+/// How the menu was opened, for the hint that closes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Way {
+    /// A pad's chord, or the native API.
+    #[default]
+    Controller,
+    Keyboard,
+    /// A hold in the corner: touch, pen or mouse.
+    Corner,
+}
+
 /// The panel the worker drew, as the encoder composites it. `origin` and
-/// `size` are in target pixels and multiples of 16; `rgba` is the panel at
-/// 1×, `size / scale` pixels, RGBA8 sRGB, alpha 255.
+/// `size` are in target pixels and multiples of 16; `rgba` is the panel's
+/// `size / scale` pixels, premultiplied RGBA8 sRGB, opaque but for the
+/// rounded corners.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub origin: [u32; 2],
@@ -82,6 +95,8 @@ pub struct Shared {
     /// Rises on every open, so a close and reopen between two filter passes
     /// is still seen as one.
     opens: AtomicU64,
+    /// The [`Way`] of the last open.
+    way: AtomicU8,
     /// Held by every change of `state` and `frame`; never by a reader.
     lock: Mutex<()>,
     /// The published panel, from `Arc::into_raw`, or null.
@@ -92,6 +107,8 @@ pub struct Shared {
     /// Why the menu cannot open in this session (read-back encode path,
     /// stream too small), set by the host.
     refusal: Mutex<Option<String>>,
+    /// Whether there is a `refusal`, for the video loop.
+    refused: AtomicBool,
     /// Wakes the stream loop (`capture_wake.set()`).
     wake: Wake,
     /// Wakes the control loop, so its filter sees an open or close from
@@ -142,11 +159,29 @@ impl Shared {
     /// From now on [`Shared::open`] fails with `reason`; `None` allows it again.
     /// Does not close a menu that is open.
     pub fn refuse(&self, reason: Option<String>) {
-        *self.refusal.lock().unwrap() = reason;
+        let mut refusal = self.refusal.lock().unwrap();
+        self.refused.store(reason.is_some(), Ordering::Release);
+        *refusal = reason;
+    }
+    /// Whether [`Shared::open`] would open it now: off or impossible in this session otherwise.
+    pub fn allowed(&self) -> bool {
+        !self.refused.load(Ordering::Acquire)
     }
     /// Opens the menu. `Ok(false)` if it was open already; `Err` with the
     /// reason if this session cannot show it.
     pub fn open(&self) -> Result<bool, String> {
+        self.open_by(Way::Controller)
+    }
+    /// The way the menu was last opened.
+    pub fn opened_by(&self) -> Way {
+        let way = self.way.load(Ordering::Acquire);
+        [Way::Keyboard, Way::Corner]
+            .into_iter()
+            .find(|known| *known as u8 == way)
+            .unwrap_or_default()
+    }
+    /// [`Shared::open`], saying how the player did it.
+    pub fn open_by(&self, way: Way) -> Result<bool, String> {
         if let Some(reason) = self.refusal.lock().unwrap().clone() {
             return Err(reason);
         }
@@ -157,6 +192,7 @@ impl Shared {
             // Before the open bit is stored, so whoever sees it open also
             // sees this open counted.
             self.opens.fetch_add(1, Ordering::AcqRel);
+            self.way.store(way as u8, Ordering::Release);
             Some(Self::OPEN)
         });
         if changed {
@@ -341,6 +377,23 @@ mod tests {
     }
 
     #[test]
+    fn couch_menu_shared_remembers_how_it_was_opened() {
+        let shared = Shared::new();
+        for way in [Way::Keyboard, Way::Corner, Way::Controller] {
+            assert_eq!(shared.open_by(way), Ok(true));
+            assert_eq!(shared.opened_by(), way);
+            // An open menu keeps the way it was opened.
+            assert_eq!(shared.open_by(Way::Keyboard), Ok(false));
+            assert_eq!(shared.opened_by(), way);
+            shared.close();
+        }
+        shared.open_by(Way::Corner).unwrap();
+        shared.close();
+        shared.open().unwrap();
+        assert_eq!(shared.opened_by(), Way::Controller, "the native API");
+    }
+
+    #[test]
     fn couch_menu_shared_tick_is_asked_once_and_taken_once() {
         let shared = Shared::new();
         assert!(!shared.take_tick());
@@ -359,7 +412,9 @@ mod tests {
             Err("couch menu: needs wgc_direct_encoder_input".into())
         );
         assert_eq!(shared.load(), 0);
+        assert!(!shared.allowed());
         shared.refuse(None);
+        assert!(shared.allowed());
         assert_eq!(shared.open(), Ok(true));
     }
 

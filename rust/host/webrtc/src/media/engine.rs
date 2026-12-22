@@ -663,9 +663,9 @@ impl Engine {
             }
             _ => {
                 if std::mem::replace(&mut self.refused_channel, true) {
-                    tracing::debug!("webrtc: refusing the client's {label:?} channel");
+                    tracing::debug!(?label, "webrtc: refusing a channel of the client");
                 } else {
-                    tracing::warn!("webrtc: refusing the client's {label:?} channel");
+                    tracing::warn!(?label, "webrtc: refusing a channel of the client");
                 }
                 self.rtc.direct_api().close_data_channel(id);
                 self.events.push(TransportEvent::ChannelRejected(label));

@@ -122,6 +122,16 @@ fn a_lost_connection_keeps_the_display_and_leaving_does_not() {
 }
 
 #[test]
+fn a_game_in_its_own_windows_session_keeps_no_display() {
+    let setup = Setup::new("");
+    let mut launch = setup.streams("phone");
+    launch.isolated = true;
+    setup.fixture.host.note_lost_connection(&launch);
+    setup.gone_since("phone", TEN_SECONDS);
+    assert!(setup.kept().is_empty());
+}
+
+#[test]
 fn the_display_goes_when_the_device_has_not_come_back_within_a_minute() {
     let setup = Setup::new("");
     setup.lost("phone");

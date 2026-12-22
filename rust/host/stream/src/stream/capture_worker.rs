@@ -7,7 +7,7 @@ mod stall;
 mod state;
 
 use super::*;
-use butterpollo_win_graphics::capture::{TEN_BIT_WARNING, TenBitCheck};
+use butterpollo_win_graphics::capture::{TEN_BIT_WARNING, TenBitCheck, ahead};
 use refused_wgc::{RefusedWgc, opens_with_wgc};
 use single_flight::{IN_FLIGHT_CAPTURES, SingleFlight, acquire_single_flight};
 use stall::{PHYSICAL_WGC_DUPLICATION_WARNING, PhysicalWgcRecovery, PhysicalWgcStall};
@@ -89,6 +89,40 @@ fn keep_until_consumers_released<C>(
         }
         wait();
     }
+}
+
+/// Before a capture opens again with `kind`: waits for a thread that still holds the lost
+/// capture's device because it makes the couch menu's step ([`ahead::on_the_side`]). Only where
+/// the stale adapter hurts: with Desktop Duplication, which loses access on it at once, and while
+/// the GPU itself was lost (`gpu_lost`), whose dead device D3D12 hands out until it is let go.
+/// Every other capture opens beside the thread, so a game that changes the display's size or HDR
+/// as it starts costs no more than the reopen. True after a wait: look at the display again, it
+/// may be another one by now.
+fn waited_for_the_old_device(
+    kind: &str,
+    gpu_lost: bool,
+    deadline: Instant,
+    stop: &dyn Fn() -> bool,
+) -> bool {
+    let left = deadline
+        .saturating_duration_since(Instant::now())
+        .min(super::first_picture::OLDER_DEVICES);
+    // Without time left there is no wait: one of no length would give the thread up for good.
+    if !(gpu_lost || matches!(kind, "ddx" | "dxgi" | "dda")) || left.is_zero() {
+        return false;
+    }
+    let waited = ahead::wait_side_gone(left, stop);
+    if waited.took.is_zero() {
+        return false;
+    }
+    tracing::info!(
+        waited_ms = waited.took.as_millis() as u64,
+        gave_up = waited.gave_up,
+        gpu_lost,
+        kind,
+        "capture recovery waited for the couch menu's step on the lost device"
+    );
+    true
 }
 
 /// Drop a lost capture only once every stream that may still read a texture it
@@ -401,6 +435,14 @@ impl Media {
                     let mut missing_since = None;
                     let mut override_fail: Option<(String, Instant)> = None;
                     let mut reset_backend = false;
+                    // A display that is about to change its size does not wait for that thread.
+                    let held_up = |kind: &str| {
+                        waited_for_the_old_device(kind, worker.recovering(), deadline, &|| {
+                            worker_stop.load(Ordering::Acquire)
+                                || worker.check().is_err()
+                                || worker_targets.changing().is_some()
+                        })
+                    };
                     loop {
                         // A foldable's display changes its size: nothing opens until that is
                         // over, and the display missing meanwhile does not count.
@@ -463,6 +505,9 @@ impl Media {
                                     amd_rejected_output,
                                     &next.0,
                                 );
+                                if held_up(stream_kind) {
+                                    continue;
+                                }
                                 match wb::open_capture(
                                     &next.0,
                                     stream_kind,
@@ -506,6 +551,9 @@ impl Media {
                             }
                             // By name: the WGC helper checks it opened the display asked for.
                             ReopenOn::Primary => {
+                                if held_up(&kind) {
+                                    continue;
+                                }
                                 butterpollo_win_graphics::capture::primary_display()
                                     .context("no display is on the desktop")
                                     .and_then(|primary| {

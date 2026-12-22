@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# The couch menu's text: Figtree's outlines and kerning, and their coverage.
+ab_glyph_rasterizer = "0.1.10"
 anyhow.workspace = true
 butterpollo-config = { path = "../config" }
 crc32fast = "1.5"
@@ -13,6 +15,7 @@ rubylight-protocol = { path = "../../../client/protocol/core" }
 rubylight-wire = { path = "../../../client/protocol/wire" }
 serde_json.workspace = true
 tracing.workspace = true
+ttf-parser = { version = "0.25.1", default-features = false, features = ["std", "opentype-layout"] }
 
 [dev-dependencies]
 hex = "0.4"

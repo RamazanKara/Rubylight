@@ -27,6 +27,33 @@ pub fn cached() -> &'static HostSystemInfo {
     INFO.get_or_init(probe_system_info)
 }
 
+/// Whether hardware-accelerated GPU scheduling is turned on in Windows; `None` where Windows
+/// keeps no choice.
+pub fn hardware_scheduling() -> Option<bool> {
+    let mut mode = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: the names are static null-terminated wide strings, and `mode` is a live u32 of
+    // `size` bytes.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers"),
+            w!("HwSchMode"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut mode).cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    match mode {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
 fn probe_system_info() -> HostSystemInfo {
     let os = read_windows_os();
     let (gpu, gpu_driver) = read_primary_gpu();

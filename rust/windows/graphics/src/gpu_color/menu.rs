@@ -1,8 +1,9 @@
 //! The couch menu's pass on D3D11 (docs/couch-menu-design.md 6.3): while an
 //! overlay is set, each closed compute dispatch is followed by its `*_menu_cs`
-//! entry over the panel's blocks. Closed, nothing here runs.
+//! entry over the panel's blocks. Closed, nothing here runs on the GPU.
 use super::*;
 use crate::overlay::Overlay;
+use std::sync::mpsc::{Receiver, channel};
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -12,6 +13,13 @@ pub(super) struct Menu {
     constants: Option<(ID3D11Buffer, Option<[u32; 12]>)>,
     /// The panel image, its size and revision.
     image: Option<(ID3D11Texture2D, ID3D11ShaderResourceView, [u32; 2], u64)>,
+    /// The entry whose shader a thread of its own makes or made for the device, and what ends
+    /// with that thread.
+    pub(super) making: Option<(&'static [u8], Receiver<()>)>,
+    /// Conversions with the menu closed, up to `MAKE_MENU_AFTER`.
+    closed: u32,
+    /// Since when the menu is closed.
+    closed_since: Option<std::time::Instant>,
     /// Images uploaded and passes run, for the tests.
     pub(super) uploads: u64,
     pub(super) passes: u64,
@@ -34,6 +42,38 @@ impl Menu {
             self.overlay = overlay.cloned();
         }
     }
+    /// While the menu is closed: has `entry`'s shader made on another thread, once per entry and
+    /// after the stream's first pictures, unless the menu is off. Intel's driver can take seconds
+    /// for it, and the stream would stand still that long when the menu opens.
+    fn make_ahead(&mut self, gpu: &Device, entry: &'static [u8]) {
+        if self.closed < crate::compute::MAKE_MENU_AFTER {
+            self.closed += 1;
+            return;
+        }
+        if !gpu.menu_expected() {
+            return;
+        }
+        if self.making.as_ref().is_some_and(|(made, _)| *made == entry) {
+            return;
+        }
+        let (sender, receiver) = channel();
+        let (device, shaders) = (gpu.device.clone(), gpu.shaders.clone());
+        // Without a thread the sender is dropped, and the first open makes it.
+        let _ = crate::capture::ahead::on_the_side("couch-menu-pass", move || {
+            let _done = sender;
+            if let Err(error) = shaders.make_ahead(&device, entry) {
+                let error = format!("{error:#}");
+                tracing::warn!(error, "couch menu: D3D11 shader not made ahead");
+            }
+        });
+        self.making = Some((entry, receiver));
+    }
+    /// Waits for `entry`'s shader if another thread is still making it.
+    pub(super) fn wait_for(&self, entry: &'static [u8]) {
+        if let Some((_, done)) = self.making.as_ref().filter(|(made, _)| *made == entry) {
+            let _ = done.recv();
+        }
+    }
     /// The next conversion's pass with the `compute` entry whose threads cover
     /// `block`-sized target blocks; `None` while closed. Everything fallible
     /// happens here, outside the context lock.
@@ -45,8 +85,15 @@ impl Menu {
         compute_entry: &'static [u8],
     ) -> Result<Option<Pass>> {
         let Some(overlay) = &self.overlay else {
+            let now = std::time::Instant::now();
+            let since = *self.closed_since.get_or_insert(now);
+            if now.duration_since(since) >= crate::compute::KEEP_MENU_CLOSED {
+                self.image = None;
+            }
+            self.make_ahead(gpu, compute_entry);
             return Ok(None);
         };
+        self.closed_since = None;
         overlay.validate([values[2], values[3]])?;
         let started = std::time::Instant::now();
         let mut made = false;
@@ -56,7 +103,8 @@ impl Menu {
             let compute = match self.compute.iter().find(|(e, _)| *e == compute_entry) {
                 Some((_, shader)) => shader.clone(),
                 None => {
-                    // Kept with the device: Intel's driver can take seconds to translate it.
+                    // Kept with the device, and usually made ahead.
+                    self.wait_for(compute_entry);
                     let shader = gpu.shaders.compute(&gpu.device, compute_entry)?;
                     self.compute.push((compute_entry, shader.clone()));
                     made = true;

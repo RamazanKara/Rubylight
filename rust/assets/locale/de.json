@@ -785,6 +785,8 @@
     "sdl_gamepad_compatibility": "Xbox-Kompatibilität in SDL-Spielen",
     "sdl_gamepad_compatibility_desc": "Sorgt dafür, dass Tasten und Sticks auch in älteren SDL-Spielen funktionieren, die nur LT und RT erkennen. Beende das Spiel und starte es erneut, damit die Änderungen wirksam werden.",
     "sdl_gamepad_compatibility_details": "In der Einstellung „Automatisch“ deaktiviert Rubylight SDL Raw Input beim Spielstart mit 1–4 virtuellen Xbox One- oder Xbox Series-Controllern. „Ein“ berücksichtigt auch später verbundene Controller. „Aus“ behält die Voreinstellungen des Spiels bei. Eigene SDL-Eingabeeinstellungen haben Vorrang. XInput unterstützt vier Controller und kann die Tastenbelegung ändern.",
+    "stream_tips": "Stream-Tipps",
+    "stream_tips_desc": "Nach einigen Streams mit verlorenen Bildern schlägt die Startseite für das Gerät eine niedrigere Bitrate vor. Ohne deine Zustimmung ändert sich nichts.",
     "capture_gpu_priority": "Hohe GPU-Priorität für die Aufnahme",
     "capture_gpu_priority_desc": "Aufnahme und Farbumwandlung kommen vor einem Spiel an die Reihe, das die GPU voll auslastet. Schalte es aus, wenn die GPU stark ausgelastet ist oder das Bild flackert, während ein stiller Desktop gestreamt wird."
   },
@@ -1439,8 +1441,8 @@
     "needs_host_control": "Benötigt Host-Steuerung",
     "on": "Ein",
     "off": "Aus",
-    "hint": "A: wählen  B: zurück  Kombi: zu",
-    "hint_first": "Kombi: zu  A: wählen  B: zurück",
+    "hint": "A: wählen  B: zurück",
+    "close": "schließen",
     "confirm_expired": "Abgelaufen - erneut drücken",
     "fail_not_paired": "Ungekoppelt - in Web-UI koppeln",
     "fail_no_row": "Diese Zeile nicht in diesem Menü",
@@ -1509,5 +1511,24 @@
   "mcp_panic_hotkey": "MCP-Notfall-Tastenkombination",
   "mcp_human_takeover_cooldown_ms": "MCP-Abklingzeit nach menschlicher Übernahme",
   "mcp_max_actions_per_sec": "Maximale MCP-Aktionen pro Sekunde",
-  "mcp_spectator_virtual_display": "Isolierten Spectator-Monitor für MCP bevorzugen"
+  "mcp_spectator_virtual_display": "Isolierten Spectator-Monitor für MCP bevorzugen",
+  "stream_tip": {
+    "title": "Stream-Tipp",
+    "switch": "Zu {rate} wechseln",
+    "try": "{rate} ausprobieren",
+    "back": "Zurück zu {rate}",
+    "keep": "{rate} behalten",
+    "no": "Nein danke",
+    "why": "Warum?",
+    "why_title": "Warum dieser Tipp?",
+    "side": "{rate} · Streams: {streams} · {minutes} Min.",
+    "lossy": "Verlorene Bilder in {percent} % der Sekunden",
+    "done": "{rate} ist für {device} ab dem nächsten Stream eingestellt.",
+    "undo": "Rückgängig",
+    "loss": "In {lost} der letzten {streams} Streams mit {rate} zu {device} gingen Bilder verloren.",
+    "missed": "{rate} hat auf {device} nicht das Erwartete gebracht. Zurück zu {before}?",
+    "source": "Von diesem PC anhand der Meldungen des Geräts gemessen. Nichts wurde irgendwohin gesendet.",
+    "promise": "Die Änderung begrenzt die Bitrate für {device} ab dem nächsten Stream. Nach einigen weiteren Abenden prüft Rubylight, ob sie geholfen hat."
+  },
+  "mcp_troubleshooting_enabled": "KI-Assistent darf Streamprobleme suchen"
 }

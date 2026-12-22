@@ -183,7 +183,7 @@ impl Host {
     /// unless a setting of the user's says how long displays stay. Quick, and asks Windows
     /// nothing: the control loop carries every device's input.
     pub(crate) fn note_lost_connection(&self, launch: &Launch) {
-        if launch.role != Role::Stream || launch.guest().is_some() || launch.nucleus.is_some() {
+        if launch.role != Role::Stream || launch.guest().is_some() || launch.runs_apart() {
             return;
         }
         let config = self.config_snapshot();

@@ -185,6 +185,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
             }
             ended_usb(h);
             h.packed_settings_saved(&before);
+            butterpollo_stream::stream_tips::settings_saved(h);
             // Stream DVR turned on during a stream arms it now.
             butterpollo_stream::stream::dvr::arm_owner(h);
             h.metadata.lock().unwrap().take();

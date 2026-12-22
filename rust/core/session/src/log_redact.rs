@@ -68,6 +68,9 @@ static BEARER: LazyLock<Regex> =
 /// (`S-1-5-18`, `S-1-5-32-544`) say nothing about anyone and stay.
 static ACCOUNT_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-(?:5-21|12-1)(?:-[0-9]+)+").unwrap());
+/// The SteamID64 of a person's Steam account. The newest ones start with 76561200 to 76561202.
+static STEAM_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b76561(?:19[0-9]|20[0-2])[0-9]{9}\b").unwrap());
 static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}").unwrap()
 });
@@ -452,6 +455,16 @@ impl Redactor {
         }
     }
 
+    /// Any other name, with the mark its caller already uses for it elsewhere.
+    pub fn named(&mut self, name: &str, mark: &str) {
+        self.add(name, mark.to_owned(), false);
+    }
+
+    /// Whether an app's title is one every default library has and says nothing about anyone.
+    pub fn public_app(name: &str) -> bool {
+        PUBLIC_APPS.contains(&name.trim())
+    }
+
     /// An app's title; the default library's apps are left alone.
     pub fn app(&mut self, name: &str) {
         if PUBLIC_APPS.contains(&name.trim()) {
@@ -489,6 +502,7 @@ impl Redactor {
         // After the names: a known name with a space goes whole before the path takes a word.
         text = apply_cow(text, |s| USER_PATH.replace_all(s, "${1}[user]${2}"));
         text = apply_cow(text, |s| ACCOUNT_SID.replace_all(s, "[sid]"));
+        text = apply_cow(text, |s| STEAM_ID.replace_all(s, "[steam-id]"));
         text = apply_cow(text, |s| MAC_COLONS.replace_all(s, "[mac]"));
         text = apply_cow(text, |s| MAC_DASHES.replace_all(s, "[mac]"));
         text = apply_cow(text, |s| {
@@ -538,6 +552,28 @@ mod tests {
         r.app("Cyberpunk 2077");
         r.app("Desktop");
         r
+    }
+
+    #[test]
+    fn a_steam_account_leaves_and_an_app_id_stays() {
+        assert_eq!(
+            redactor().line("steam_account = steam:76561197960266729 steam-id=1086940"),
+            "steam_account = steam:[steam-id] steam-id=1086940"
+        );
+        // The newest and the last there can be.
+        for id in ["76561200000000001", "76561202255233023"] {
+            assert_eq!(
+                redactor().line(&format!("before={id}")),
+                "before=[steam-id]"
+            );
+        }
+        // No account's, and no part of a longer number.
+        for other in ["76561203000000000", "176561197960266729"] {
+            assert_eq!(
+                redactor().line(&format!("frame={other}")),
+                format!("frame={other}")
+            );
+        }
     }
 
     #[test]

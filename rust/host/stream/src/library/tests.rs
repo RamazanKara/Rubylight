@@ -1,5 +1,6 @@
 use super::*;
 use crate::state::test_support::Fixture;
+use anyhow::bail;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -157,7 +158,7 @@ fn the_launcher_sync_adds_games_keeps_deleted_ones_out_and_an_import_brings_one_
     // Deleted from the library (as the console's delete does): the sync leaves it out.
     crate::steam::update_library(&f.host, |apps, document| {
         apps.retain(|app| !game.matches(app));
-        dismiss(document, &app);
+        dismiss(document, std::slice::from_ref(&app));
         true
     })
     .unwrap();
@@ -297,7 +298,7 @@ fn a_restore_brings_back_the_chosen_removed_games_or_all_of_them_on_the_next_syn
     assert_eq!(synced(&f.host), [true, true]);
     crate::steam::update_library(&f.host, |apps, document| {
         for app in std::mem::take(apps) {
-            dismiss(document, &app);
+            dismiss(document, std::slice::from_ref(&app));
         }
         true
     })
@@ -567,6 +568,37 @@ fn a_launcher_cover_is_reconverted_when_its_source_changes() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// A sync leaves covers to its next pass while somebody streams; for an import none may come.
+#[test]
+fn a_game_imported_during_a_stream_still_gets_its_cover_looked_for() {
+    let f = Fixture::new();
+    let _stream = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    let mut game = library::ubisoft("13504", Path::new("F:/Games/Mirage"), "Mirage").unwrap();
+    game.cover_url = Some("https://asked.invalid/tall.jpg".into());
+    let tried = f
+        .host
+        .directory
+        .join("covers")
+        .join(format!("launcher_{}.download.failed", game.uuid()));
+    // Outside the host's runtime no download can work: the mark of a failed try is what is left.
+    let mut synced = game.clone();
+    launcher_cover(
+        &f.host,
+        &mut synced,
+        &crate::steam::CoverBudget::pass(&f.host, 8),
+    );
+    assert!(!tried.exists(), "the sync's pass waits for the stream");
+    let selection = Selection {
+        source: game.source,
+        id: game.id.clone(),
+    };
+    import_games(&f.host, vec![game], &[selection]).unwrap();
+    assert!(tried.exists());
+}
+
 #[test]
 fn a_downloaded_launcher_cover_is_deleted_once_converted() {
     let f = Fixture::new();
@@ -649,7 +681,7 @@ fn rom_profile_games_sync_remove_dismiss_and_restore_end_to_end() {
             .position(|a| a.get("launcher-source").and_then(Value::as_str) == Some("rom"))
             .unwrap();
         let removed = apps.remove(index);
-        dismiss(doc, &removed);
+        dismiss(doc, std::slice::from_ref(&removed));
         true
     })
     .unwrap();
@@ -872,4 +904,72 @@ fn sync_reports_uninstalled_apps_kept_as_user_owned_or_by_setting() {
             setting: 1,
         }
     );
+}
+
+#[test]
+fn deleting_a_big_library_reads_the_deleted_games_once() {
+    let apps: Vec<Value> = (0..3000)
+        .map(|at| json!({"launcher-source": "gog", "launcher-id": at.to_string()}))
+        .collect();
+    let mut document = json!({"launcher-dismissed": ["gog:7", "epic:earlier"]});
+    DISMISSED_READ.set(0);
+    dismiss(&mut document, &apps);
+    assert_eq!(DISMISSED_READ.get(), 2);
+    let list = document["launcher-dismissed"].as_array().unwrap();
+    // Each game once, in the order they were deleted.
+    assert_eq!(list.len(), 3001);
+    assert_eq!(list[..4], ["gog:7", "epic:earlier", "gog:0", "gog:1"]);
+    // Deleted again, nothing changes.
+    let before = document.clone();
+    dismiss(&mut document, &apps);
+    assert_eq!(document, before);
+}
+
+#[test]
+fn the_launcher_sync_comes_back_soon_while_covers_wait() {
+    let at = Instant::now();
+    let mut last = Synced {
+        at,
+        settings: "all".into(),
+        covers_waiting: false,
+    };
+    let after = |seconds| at + Duration::from_secs(seconds);
+    assert!(!last.due("all", after(299)) && last.due("all", after(300)));
+    assert!(last.due("other", at));
+    last.covers_waiting = true;
+    assert!(!last.due("all", after(59)) && last.due("all", after(60)));
+}
+
+#[test]
+fn a_server_that_wants_fewer_requests_costs_no_game_its_next_try() {
+    let f = Fixture::new();
+    let covers = f.host.directory.join("covers");
+    let url = "https://busy-epic.invalid/tall.jpg";
+    let budget = crate::steam::CoverBudget::new(32, Duration::from_secs(60));
+    let asked = std::cell::Cell::new(0);
+    let answer = |uuid: &str, url: &str, status: u16| {
+        let cover = downloaded_cover(&covers, uuid, url, &budget, |url| {
+            asked.set(asked.get() + 1);
+            crate::steam::note_store(url, Some(status), None);
+            bail!("status {status}")
+        });
+        assert_eq!(cover, None);
+        covers
+            .join(format!("launcher_{uuid}.download.failed"))
+            .exists()
+    };
+    // A picture that is missing makes its game wait, also when it is the one that brings the
+    // pause, so that it does not come first after every pause.
+    assert!(answer("missing", url, 404));
+    let failing = "https://failing-epic.invalid/tall.jpg";
+    for uuid in ["one", "two", "three"] {
+        assert!(answer(uuid, failing, 503), "{uuid}");
+    }
+    assert!(!answer("four", failing, 503), "not asked in the pause");
+    assert_eq!(asked.get(), 4);
+    // "Too many requests" is no answer about the picture: 3,000 games ask once in all.
+    for game in 0..3_000 {
+        assert!(!answer(&format!("game-{game}"), url, 429));
+    }
+    assert_eq!(asked.get(), 5);
 }

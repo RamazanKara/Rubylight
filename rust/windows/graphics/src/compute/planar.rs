@@ -117,6 +117,7 @@ impl Converter {
         self.compute.wait(self.slots[slot].last())?;
         self.slots[slot].capture = None;
         self.reset_hdr_stats(slot);
+        self.menu.expected = image.is_some_and(|image| image.gpu.menu_expected());
         let menu = self.menu_pass(slot, b"pyro_menu_cs\0", 2, 3, [2, 2])?;
         let pointer_uploads = self.prepare_pointer_uploads()?;
         self.slots[slot].inputs = [

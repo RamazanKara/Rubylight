@@ -17,12 +17,15 @@ pub(super) fn bump_generation() {
 }
 
 /// The console labels the legacy enrollment scopes as session-only. Declining a
-/// pending request is also session-only and has no issuable token scope at all.
-pub(super) const SESSION_ONLY: [&str; 4] = [
+/// pending request and stream tips are also session-only and have no issuable token scope at all.
+pub(super) const SESSION_ONLY: [&str; 7] = [
     "/api/pin",
     "/api/otp",
     "/api/pairing/qr",
     "/api/clients/pending/deny",
+    "/api/advice",
+    "/api/advice/answer",
+    "/api/advice/undo",
 ];
 
 pub(super) fn catalog() -> Vec<auth::Scope> {
@@ -174,4 +177,28 @@ pub(super) fn revoke(h: &Shared, hash: &str) -> anyhow::Result<Value> {
     *document = next;
     bump_generation();
     Ok(json!({"status":true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// They are names of people: for the signed-in console alone.
+    #[test]
+    fn no_api_token_reaches_the_steam_accounts() {
+        // One that may do everything a token can.
+        let (secret, token) = auth::issue("owner".into(), catalog(), &catalog()).unwrap();
+        let may = |path: (&str, &str)| {
+            auth::permits(
+                std::slice::from_ref(&token),
+                &secret,
+                "owner",
+                path.0,
+                path.1,
+            )
+        };
+        assert!(may(("/api/steam/games", "GET")));
+        assert!(!may(("/api/steam/accounts", "GET")));
+        assert!(!may(("/api/steam/accounts/clear", "POST")));
+    }
 }

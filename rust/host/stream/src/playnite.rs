@@ -270,6 +270,7 @@ fn png(
     };
     match butterpollo_win_graphics::image::to_png_bytes(&bytes, &png) {
         Ok(_) => {
+            budget.note_made();
             let _ = butterpollo_session::state::atomic_write(&record, stamp.as_bytes());
             Some(png)
         }
@@ -291,7 +292,12 @@ fn safe_cover_id(raw: &str) -> Option<String> {
 pub struct Outcome {
     pub changed: bool,
     pub games: usize,
+    /// The pass left covers for the next one.
+    pub covers_waiting: bool,
 }
+/// Covers and icons one pass may convert; its time ([`crate::steam::COVER_PASS_BUDGET`]) usually
+/// ends it first.
+const CONVERSIONS_PER_PASS: usize = 256;
 /// Fetch Playnite's library and bring the apps in line with it.
 pub fn sync(h: &Shared) -> Result<Outcome> {
     let _sync = SYNC.lock().unwrap_or_else(PoisonError::into_inner);
@@ -342,9 +348,8 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         .iter()
         .map(|v| v.to_lowercase())
         .collect();
-    // Conversions per pass, cover and icon alike: 32 spends, i.e. 16 games' artwork,
-    // within the launcher covers' pass budget; the rest wait for the next pass.
-    let budget = crate::steam::CoverBudget::new(32, crate::steam::COVER_PASS_BUDGET);
+    // What the pass does not convert waits for the next one.
+    let budget = crate::steam::CoverBudget::pass(h, CONVERSIONS_PER_PASS);
     let artwork: Artwork = games
         .iter()
         .filter_map(|game| {
@@ -404,17 +409,37 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
     Ok(Outcome {
         changed,
         games: games.len(),
+        covers_waiting: budget.more(),
     })
 }
 struct Watch {
     playnite: Option<u32>,
     settings: String,
     synced: Option<Instant>,
+    /// The last sync left covers for the next one.
+    covers_waiting: bool,
+}
+impl Watch {
+    /// Whether to sync with the Playnite process `pid` at `at`: when Playnite started, the
+    /// settings changed, ten minutes passed, or covers wait.
+    fn due(&self, pid: u32, settings: &str, at: Instant) -> bool {
+        let every = if self.covers_waiting {
+            crate::steam::MORE_COVERS_AFTER
+        } else {
+            Duration::from_secs(600)
+        };
+        self.playnite != Some(pid)
+            || self.settings != settings
+            || self
+                .synced
+                .is_none_or(|last| at.duration_since(last) >= every)
+    }
 }
 static WATCH: Mutex<Watch> = Mutex::new(Watch {
     playnite: None,
     settings: String::new(),
     synced: None,
+    covers_waiting: false,
 });
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -441,24 +466,20 @@ fn sync_if_due(
     at: Instant,
     sync: impl FnOnce() -> Result<Outcome>,
 ) -> Result<()> {
-    if watch.playnite == Some(pid)
-        && watch.settings == settings
-        && watch
-            .synced
-            .is_some_and(|last| at.duration_since(last) < Duration::from_secs(600))
-    {
+    if !watch.due(pid, &settings, at) {
         return Ok(());
     }
-    sync()?;
+    let outcome = sync()?;
     *watch = Watch {
         playnite: Some(pid),
         settings,
         synced: Some(at),
+        covers_waiting: outcome.covers_waiting,
     };
     Ok(())
 }
 /// The auto-sync check, every 30 seconds: keep the fullscreen entry as set,
-/// and sync when Playnite starts, the settings change, or every ten minutes.
+/// and sync when [`Watch::due`] says so.
 /// Deferred while streaming.
 pub fn watch(h: &Shared) {
     if crate::updater::streaming(h) {
@@ -486,22 +507,19 @@ pub fn watch(h: &Shared) {
     {
         let settings_key = format!("{settings:?}");
         let at = Instant::now();
-        let due = {
-            let watch = WATCH.lock().unwrap_or_else(PoisonError::into_inner);
-            !(watch.playnite == Some(pid)
-                && watch.settings == settings_key
-                && watch
-                    .synced
-                    .is_some_and(|last| at.duration_since(last) < Duration::from_secs(600)))
-        };
+        let due = WATCH
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .due(pid, &settings_key, at);
         if due {
             // Release WATCH before sync so slow pipe/cover work never holds the watch lock.
             match sync(h) {
-                Ok(_) => {
+                Ok(outcome) => {
                     *WATCH.lock().unwrap_or_else(PoisonError::into_inner) = Watch {
                         playnite: Some(pid),
                         settings: settings_key,
                         synced: Some(at),
+                        covers_waiting: outcome.covers_waiting,
                     };
                 }
                 Err(error) => {

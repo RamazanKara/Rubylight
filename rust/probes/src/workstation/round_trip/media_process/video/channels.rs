@@ -47,6 +47,10 @@ fn paired_with(marker: u8) -> Pair<impl WindowSource<Encoded = AccessUnit>> {
     paired_timeout(marker, std::time::Duration::from_secs(5))
 }
 
+/// A deadline a test waits for. A busy build machine once needed more than half a second for the
+/// steps before it.
+const SHORT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn paired_timeout(
     marker: u8,
     timeout: std::time::Duration,
@@ -382,7 +386,7 @@ fn expire_partial(deadline: Option<std::time::Instant>) {
 fn overdue_upload_fences_worker_reads_even_without_a_receive_tick() {
     use std::sync::atomic::Ordering::SeqCst;
     for playback in [true, false] {
-        let mut p = paired_timeout(127, std::time::Duration::from_millis(500));
+        let mut p = paired_timeout(127, SHORT);
         let (board, copy) = p.bind(Service::Clipboard);
         let (speaker, _) = p.bind(Service::Playback);
         let (_, keys) = p.bind(Service::Input);
@@ -430,7 +434,7 @@ fn overdue_upload_fences_worker_reads_even_without_a_receive_tick() {
 fn overdue_download_fences_mic_and_copy_before_invoking_the_device() {
     use std::time::{Duration, Instant};
     for capture in [true, false] {
-        let mut p = paired_timeout(127, Duration::from_millis(500));
+        let mut p = paired_timeout(127, SHORT);
         let (board, copy) = p.bind(Service::Clipboard);
         let (_, mic) = p.bind(Service::Microphone);
         let (_, keys) = p.bind(Service::Input);

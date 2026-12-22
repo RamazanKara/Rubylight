@@ -141,7 +141,7 @@ export function categoriesOf(setting: { category: CategoryId }): { id: string; l
  * which start folded, come last, Debug switches at the very end.
  */
 const GROUP_ORDER: Record<TabId, readonly string[]> = {
-  pc: ['Name and language', 'Updates', 'Sleep and wake', 'Privacy', 'Tray', 'Hardware metrics'],
+  pc: ['Name and language', 'Updates', 'Sleep and wake', 'Privacy', 'Tray', 'Hardware metrics', 'Stream tips'],
   picture: [
     'Preset', 'Streamed display', 'Resolution and refresh rate', 'HDR', 'RTX HDR', 'Codecs', 'Bitrate and network',
     'Frame pacing', 'Frame limiter', 'Encoder', 'RTX Video enhancement', 'Capture', 'After a stream',
@@ -157,7 +157,7 @@ const GROUP_ORDER: Record<TabId, readonly string[]> = {
     'Covers', 'Play together', 'Lossless Scaling', 'Commands around every app', 'Commands from devices',
   ],
   network: ['Pairing', 'Discovery and internet', 'Streams', 'WebRTC', 'File transfer', 'Shared folders', 'Clipboard'],
-  advanced: ['Logging', 'MCP computer use'],
+  advanced: ['Logging', 'AI troubleshooting', 'MCP computer use'],
 };
 
 /** Sort key of a group within its tab (see GROUP_ORDER); ties keep schema order. */

@@ -51,15 +51,26 @@ _ANSI_RE = log_digest.ANSI_RE
 _ISO_TS_RE = log_digest.ISO_TS_RE
 
 
-def run(*command, check=True):
-    out = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', cwd=ROOT)
+# GitHub or the network is away for a moment, as gh says it.
+AWAY = re.compile(r'HTTP 5\d\d|timed? ?out|connection (?:reset|refused)|no such host|error connecting', re.I)
+
+
+def run(*command, check=True, again=()):
+    """The output of `command`, which runs once more after each wait in `again` while GitHub is away."""
+    for wait in (*again, None):
+        out = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', cwd=ROOT)
+        if not out.returncode or wait is None or not AWAY.search(out.stderr or ''):
+            break
+        time.sleep(wait)
     if check and out.returncode:
         raise SystemExit(f'{" ".join(command)} failed: {(out.stderr or out.stdout).strip()}')
     return out.stdout
 
 
 def gh(*args, check=True):
-    return run('gh', '-R', REPO, *args, check=check)
+    # Asking twice is harmless, starting a run twice is not: the first try may have arrived.
+    starts = args[:2] in (('workflow', 'run'), ('run', 'rerun'))
+    return run('gh', '-R', REPO, *args, check=check, again=() if starts else (5, 15, 30, 60, 120))
 
 
 def glob_regex(pattern):
@@ -183,6 +194,15 @@ def wait_until_compiled(branch, sha, args, earlier=()):
         if args.no_wait or waited >= args.timeout:
             return f'No Mac started: {COMPILES[1]} is still running on {sha[:9]}.', 3
         time.sleep(args.poll)
+
+
+def only_lacked_a_machine(run_info):
+    """Whether a failed run of the Macs has no other fault than jobs GitHub found no machine for in half an hour."""
+    if run_info['conclusion'] != 'failure' or run_info['workflowName'] not in {WORKFLOW_NAMES[k] for k in SCARCE}:
+        return False
+    jobs = json.loads(gh('run', 'view', str(run_info['databaseId']), '--json', 'jobs', check=False) or '{}').get('jobs', [])
+    bad = [job for job in jobs if job.get('conclusion') not in ('success', 'skipped')]
+    return bool(bad) and all(job.get('conclusion') == 'cancelled' and not job.get('steps') for job in bad)
 
 
 def failed_jobs_detail(run_id):
@@ -382,6 +402,7 @@ def main(argv=None):
     expected_names = sorted(want_names)
     started = time.monotonic()
     last = None
+    restarted = {}
     while True:
         found = runs_for(branch, sha)
         if wanted:
@@ -398,6 +419,20 @@ def main(argv=None):
         missing = want_names - set(latest)
         settled = time.monotonic() - started >= args.settle
         done = all(r['status'] == 'completed' for r in latest.values())
+        # main restarts such jobs by itself (retry-apple-runner.yml), a working branch does not.
+        if latest and done and not args.no_wait and branch != 'main':
+            lacking = [r for r in latest.values() if restarted.get(r['databaseId'], 0) < 3 and only_lacked_a_machine(r)]
+            # A branch has one Mac run at a time: an old commit's jobs would stop those of a newer one.
+            if lacking and remote_head(branch) != sha:
+                lacking = []
+            for r in lacking:
+                # Refused, or already waiting because somebody else asked: the next look tells.
+                gh('run', 'rerun', str(r['databaseId']), '--failed', check=False)
+                restarted[r['databaseId']] = restarted.get(r['databaseId'], 0) + 1
+                say(f'  {r["workflowName"]}: GitHub had no Mac for it; its jobs wait again', flush=True)
+            if lacking and time.monotonic() - started < args.timeout:
+                time.sleep(args.poll)
+                continue
         if args.no_wait or (latest and done and (not missing or settled)) or (not latest and settled):
             break
         if time.monotonic() - started >= args.timeout:

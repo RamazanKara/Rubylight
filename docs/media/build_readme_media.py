@@ -9,7 +9,7 @@
     console/browser/browser-{play,guest}.png node docs/media/capture_readme.cjs <captures>/console browser
     console/tour/frame-*.jpg, frames.txt     node docs/media/capture_readme.cjs <captures>/console tour
     console/mcp-demo/frame-*.jpg, frames.txt node docs/media/capture_readme.cjs <captures>/console mcp-demo
-    couch/1920x1080-switches-on-focused.png  RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch cargo test ...
+    couch/readme.png                         RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch cargo test ...
     android/                                 Android JVM previews with NIGHTJAR_PREVIEW_OUTPUT=<captures>/android
     desktop/                                 NIGHTJAR_SHOTS=<captures>/desktop, desktop-ui screenshot tests
 
@@ -259,61 +259,25 @@ def browser(captures):
 
 
 def couch(captures):
-    """Composites the real 8.0 CPU-rasterized Couch Menu panel over the 16:9 Redline backdrop."""
-    dump = captures / 'couch/1920x1080-switches-on-focused.png'
+    """Puts the couch menu, drawn by the host's own renderer for a 1600x1000 stream, over the demo game."""
+    dump = captures / 'couch/readme.png'
     backdrop_path = REDLINE
     if not dump.exists() or not backdrop_path.exists():
         return
-    src_dump = Image.open(dump).convert('RGBA')
-    # Measure exact obsidian panel bounding box (produced deterministically by couch_menu_model).
-    w, h = src_dump.size
-    px = src_dump.load()
-    xs, ys = [], []
-    for y in range(h):
-        for x in range(w):
-            r, g, b, _ = px[x, y]
-            if r < 40 and g < 40 and b < 45:
-                xs.append(x)
-                ys.append(y)
-    box = (min(xs), min(ys), max(xs) + 1, max(ys) + 1)
-    panel = src_dump.crop(box)
-    # Build a crisp 8px rounded-rectangle mask matching render.rs corner geometry.
-    mask = Image.new('L', panel.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, panel.width - 1, panel.height - 1), radius=8, fill=255)
-    panel.putalpha(mask)
-
-    # Prepare 1600x1000 16:10 backdrop cropped cleanly from client/site/assets/redline.webp
-    # so it sits flush beside 16:10 Console stills in the README.
-    canvas_w, canvas_h = 1600, 1000
-    bg = Image.open(backdrop_path).convert('RGBA')
-    scale = max(canvas_w / bg.width, canvas_h / bg.height)
-    bg_resized = bg.resize((round(bg.width * scale), round(bg.height * scale)), Image.LANCZOS)
-    left = (bg_resized.width - canvas_w) // 2
-    top = round((bg_resized.height - canvas_h) * 0.42)
-    canvas = bg_resized.crop((left, top, left + canvas_w, top + canvas_h))
-    # Subtle cinematic vignette so the centered Couch Menu pops with crisp contrast.
-    dim = Image.new('RGBA', canvas.size, (8, 10, 16, 62))
-    canvas = Image.alpha_composite(canvas, dim)
-
-    # Scale panel gently so every pixel-aligned glyph stays super legible at README display widths.
-    panel_w = round(panel.width * 1.18)
-    panel_h = round(panel.height * 1.18)
-    panel_scaled = panel.resize((panel_w, panel_h), Image.LANCZOS)
-
-    # Soft drop shadow under the rounded panel.
-    shadow = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
-    px_x = (canvas_w - panel_w) // 2
-    px_y = (canvas_h - panel_h) // 2
-    ImageDraw.Draw(shadow).rounded_rectangle(
-        (px_x, px_y + 10, px_x + panel_w, px_y + panel_h + 10), radius=10, fill=(0, 0, 0, 175)
-    )
-    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=22))
-    canvas = Image.alpha_composite(canvas, shadow)
-    canvas.paste(panel_scaled, (px_x, px_y), panel_scaled)
+    panel = Image.open(dump).convert('RGBA')
+    # 16:10, so it sits flush beside the console's stills in the README.
+    width, height = panel.size
+    game = Image.open(backdrop_path).convert('RGBA')
+    scale = max(width / game.width, height / game.height)
+    game = game.resize((round(game.width * scale), round(game.height * scale)), Image.LANCZOS)
+    left = (game.width - width) // 2
+    top = round((game.height - height) * 0.42)
+    canvas = game.crop((left, top, left + width, top + height))
+    canvas = Image.alpha_composite(canvas, panel)
 
     target = HOST_OUT / 'couch-menu.webp'
     canvas.convert('RGB').save(target, 'WEBP', quality=91, method=6)
-    print(f'{target.relative_to(OUT)}  {canvas_w}x{canvas_h}  {target.stat().st_size // 1024} KB')
+    print(f'{target.relative_to(OUT)}  {width}x{height}  {target.stat().st_size // 1024} KB')
 
 
 def mcp_demo(captures):

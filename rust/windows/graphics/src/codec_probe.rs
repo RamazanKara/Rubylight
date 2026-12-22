@@ -9,7 +9,10 @@ use crate::{
 };
 use anyhow::{Result, bail, ensure};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::rtsp::Negotiated;
+use butterpollo_media_policy::{
+    graphics_check::{Case, Measured, Outcome, shortened},
+    rtsp::Negotiated,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -169,13 +172,28 @@ struct Request {
     packed: Option<Negotiated>,
     #[serde(default)]
     encoder_options: BTreeMap<String, String>,
+    /// A try of the graphics card check instead of a probe.
+    #[serde(default)]
+    check: Option<Case>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 enum Reply {
-    Done { flags: u32, errors: Vec<String> },
-    Error { message: String },
+    Done {
+        flags: u32,
+        errors: Vec<String>,
+    },
+    Error {
+        message: String,
+    },
+    Checked {
+        measured: Box<Measured>,
+    },
+    /// Windows reset the graphics card during a check.
+    Lost {
+        message: String,
+    },
 }
 
 /// Probe PyroWave in a child process. `stop` is checked while it runs:
@@ -211,12 +229,96 @@ pub fn packed_with(
     Ok(())
 }
 
+/// Tries one stream of the graphics card check in a child process, so that a driver that fails
+/// takes only the child along. The error is [`Interrupted`] or [`SessionNotReady`] when nothing
+/// was tried.
+pub fn check_with(
+    config: &Config,
+    case: Case,
+    stop: &dyn Fn() -> bool,
+    launcher: &dyn UserLauncher,
+) -> Result<Outcome> {
+    let request = Request {
+        encoder_options: encoder_options(config),
+        check: Some(case),
+        ..Request::on_gpu_of(config)
+    };
+    checked(ask(&request, stop, launcher))
+}
+
+/// What a check's answer says about the driver.
+fn checked(reply: Result<Reply>) -> Result<Outcome> {
+    match reply {
+        Ok(Reply::Checked { measured }) => Ok(Outcome::Measured(measured)),
+        Ok(Reply::Error { message }) => Ok(Outcome::Refused(message)),
+        Ok(Reply::Lost { message }) => Ok(Outcome::Broke(message)),
+        Ok(Reply::Done { .. }) => bail!("the graphics card check got a probe's answer"),
+        Err(error) if error.is::<Interrupted>() || error.is::<SessionNotReady>() => Err(error),
+        Err(error) if error.is::<TimedOut>() => Ok(Outcome::Unfinished),
+        // It crashed or failed as it closed the encoder.
+        Err(error) => Ok(Outcome::Broke(format!("{error:#}"))),
+    }
+}
+
+impl Request {
+    /// A request for the GPU a stream with `config` encodes on.
+    fn on_gpu_of(config: &Config) -> Self {
+        Self {
+            output: config.get("output_name", "").into(),
+            adapter_name: config.get("adapter_name", "").into(),
+            adapter_pnp_id: config.get("adapter_pnp_id", "").into(),
+            capture: config.get("capture", "auto").into(),
+            packed: None,
+            encoder_options: BTreeMap::new(),
+            check: None,
+        }
+    }
+}
+
 fn run(
     config: &Config,
     packed: Option<&Negotiated>,
     stop: &dyn Fn() -> bool,
     launcher: &dyn UserLauncher,
 ) -> Result<u32> {
+    let mut request = Request::on_gpu_of(config);
+    if let Some(stream) = packed {
+        request.packed = Some(stream.clone());
+        request.encoder_options = encoder_options(config);
+    }
+    match ask(&request, stop, launcher)? {
+        Reply::Done { flags, errors } => {
+            let allowed = if packed.is_some() {
+                u32::from(rubylight_protocol::packed444::ALL_MODES)
+            } else {
+                FLAGS
+            };
+            ensure!(flags & !allowed == 0, "invalid optional codec flags");
+            if packed.is_some() {
+                ensure!(
+                    flags != 0,
+                    "packed encoder unavailable: {}",
+                    errors.join("; ")
+                );
+                return Ok(flags);
+            }
+            if flags == 0 {
+                tracing::warn!(errors = %errors.join("; "), "PyroWave has no usable codec mode; clients may select H.264, HEVC or AV1 instead. Check the packaged PyroWave DLL and the graphics driver, then reconnect");
+            }
+            for error in errors {
+                tracing::debug!(%error, "optional codec mode unavailable");
+            }
+            Ok(flags)
+        }
+        Reply::Error { message } | Reply::Lost { message } => {
+            bail!("optional codec probe: {message}")
+        }
+        Reply::Checked { .. } => bail!("the optional codec probe got a check's answer"),
+    }
+}
+
+/// Starts a child, hands it `request` and returns its answer.
+fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) -> Result<Reply> {
     // A stream that started while the caller waited gets the encoder alone.
     if stop() {
         return Err(Interrupted.into());
@@ -253,23 +355,8 @@ fn run(
     while !pipe.connected(pid)? {
         check(None)?;
     }
-    send_json(
-        &*pipe,
-        &Request {
-            output: config.get("output_name", "").into(),
-            adapter_name: config.get("adapter_name", "").into(),
-            adapter_pnp_id: config.get("adapter_pnp_id", "").into(),
-            capture: config.get("capture", "auto").into(),
-            packed: packed.cloned(),
-            encoder_options: if packed.is_some() {
-                encoder_options(config)
-            } else {
-                BTreeMap::new()
-            },
-        },
-    )
-    .map_err(|error| ended(&*worker, error))?;
-    let requested = hang_watch(packed);
+    send_json(&*pipe, request).map_err(|error| ended(&*worker, error))?;
+    let requested = hang_watch(request.packed.as_ref());
     let reply = loop {
         match receive_json::<Reply>(&*pipe) {
             Ok(Some(reply)) => break reply,
@@ -282,32 +369,7 @@ fn run(
         worker.wait(Duration::from_secs(1))? == 0,
         "optional codec probe failed during shutdown"
     );
-    match reply {
-        Reply::Done { flags, errors } => {
-            let allowed = if packed.is_some() {
-                u32::from(rubylight_protocol::packed444::ALL_MODES)
-            } else {
-                FLAGS
-            };
-            ensure!(flags & !allowed == 0, "invalid optional codec flags");
-            if packed.is_some() {
-                ensure!(
-                    flags != 0,
-                    "packed encoder unavailable: {}",
-                    errors.join("; ")
-                );
-                return Ok(flags);
-            }
-            if flags == 0 {
-                tracing::warn!(errors = %errors.join("; "), "PyroWave has no usable codec mode; clients may select H.264, HEVC or AV1 instead. Check the packaged PyroWave DLL and the graphics driver, then reconnect");
-            }
-            for error in errors {
-                tracing::debug!(%error, "optional codec mode unavailable");
-            }
-            Ok(flags)
-        }
-        Reply::Error { message } => bail!("optional codec probe: {message}"),
-    }
+    Ok(reply)
 }
 
 /// The settings the packed probe's encoder reads: the encoder choice and
@@ -346,6 +408,23 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
         if !value.is_empty() {
             gpu.values.insert(key.into(), value.clone());
         }
+    }
+    if let Some(case) = request.check {
+        gpu.values.extend(request.encoder_options.clone());
+        return Ok(
+            crate::graphics_check::measure(case, &request.output, &gpu).map_or_else(
+                |error| {
+                    let message = shortened(&format!("{error:#}"), 600);
+                    match crate::device_loss::DeviceLost::from_error(&error) {
+                        Some(_) => Reply::Lost { message },
+                        None => Reply::Error { message },
+                    }
+                },
+                |measured| Reply::Checked {
+                    measured: Box::new(measured),
+                },
+            ),
+        );
     }
     if let Some(mode) = &request.packed {
         mode.validate()?;

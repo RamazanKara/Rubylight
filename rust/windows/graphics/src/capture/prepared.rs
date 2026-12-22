@@ -39,6 +39,8 @@ pub(super) struct Devices {
     pub(super) queue: Option<Arc<crate::compute::Compute>>,
     /// What the conversion made ahead left on the device ([`warm_conversion`]).
     pub(super) shaders: Arc<crate::gpu_color::Shaders>,
+    /// Until the stream holds the process's GPU scheduling class itself, or nobody came.
+    _class: Option<crate::gpu_priority::Raised>,
     /// Last, so that it goes after them. A capture that takes the devices lets it go.
     _early: super::ahead::Early,
 }
@@ -307,23 +309,26 @@ fn make(luid: Luid, config: &butterpollo_config::config::Config, ten_bit: bool) 
         })
     }
     .context("the stream's GPU is not listed")?;
+    // SAFETY: `adapter` is a live DXGI adapter; GetDesc1 returns an owned struct.
+    let desc = unsafe { adapter.GetDesc1() }?;
+    // Before the queue, as in a capture that makes its own devices: Windows is told how to schedule
+    // this process before the queue every picture goes through exists.
+    let class = crate::gpu_priority::raise_ahead(desc.VendorId, desc.AdapterLuid, config)
+        .inspect_err(|error| tracing::debug!(%error, "GPU priority remains at the process default"))
+        .ok();
     let (device, context) = super::device::create_d3d11(&adapter)?;
-    // A realtime queue needs the process's priority class, which the capture sets on its device.
-    let queue = if crate::gpu_priority::amd_realtime(config) {
-        None
-    } else {
-        crate::compute::Compute::for_device_for_config(&device, config)
-            .inspect_err(
-                |error| tracing::debug!(error = %format!("{error:#}"), "no compute queue ahead"),
-            )
-            .ok()
-    };
+    let queue = crate::compute::Compute::for_device_for_config(&device, config)
+        .inspect_err(
+            |error| tracing::debug!(error = %format!("{error:#}"), "no compute queue ahead"),
+        )
+        .ok();
     let shaders = warm_conversion(&adapter, &device, &context, ten_bit);
     Ok(Devices {
         device,
         context,
         queue,
         shaders,
+        _class: class,
         _early: early,
     })
 }
@@ -432,7 +437,10 @@ mod tests {
     }
 
     #[test]
-    fn devices_made_ahead_count_as_older_until_they_are_gone() -> Result<()> {
+    fn devices_made_ahead_raise_the_class_first_and_count_as_older_until_gone() -> Result<()> {
+        let _alone = crate::gpu_priority::CLASS_TESTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the factory is a live COM object; WARP's adapter and its description are owned.
         let luid = unsafe {
             CreateDXGIFactory1::<IDXGIFactory4>()?
@@ -447,7 +455,11 @@ mod tests {
             false,
         )?;
         assert!(gone().gave_up, "a new display waits for them");
+        let queue = made.queue.as_ref().context("no compute queue on WARP")?;
+        assert!(queue.raised, "the class comes before the queue");
+        assert!(crate::gpu_priority::raised());
         drop(made);
+        assert!(!crate::gpu_priority::raised(), "nobody streams");
         assert_eq!(gone().took, Duration::ZERO);
         assert!(!gone().gave_up);
         Ok(())

@@ -453,6 +453,8 @@ fn launch_back_half(
     let role = launch.role;
     let app_id = launch.app_id;
     let id = launch.id.clone();
+    // Before anything of this launch reaches Windows as input.
+    h.steam_account.launching();
     // Select before supersede, display preparation, controller parking
     // or any co-op probing. A refusal must leave existing streams alone.
     if coop.is_none()

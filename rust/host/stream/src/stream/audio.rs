@@ -604,7 +604,7 @@ impl Media {
                     };
                     if selected != sink {
                         if !sink.is_empty() {
-                            s.launch.warnings.event("audio_device_changed", "Audio capture device changed because the Windows default playback device changed. WASAPI is reopening and sound may briefly pause; select a fixed capture sink if the change was unintended.", butterpollo_session::session::EVENT_PERIOD);
+                            s.launch.warnings.event("audio_device_changed", "Audio capture device changed because the Windows default playback device changed. WASAPI is reopening and sound may briefly pause; choose an Audio output device in the settings if the change was unintended.", butterpollo_session::session::EVENT_PERIOD);
                         }
                         if let Some(mut old) = capture.take() {
                             let waited = old.since_drained();

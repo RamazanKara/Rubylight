@@ -15,8 +15,8 @@ use crate::state::{App, Client};
 use rubylight_native_api::error::ErrorCode;
 use rubylight_native_api::library::{Artwork, Game, Library, Store};
 use rubylight_native_api::session::{
-    Action, ActionId, LauncherNotice, MovedTo, Owner, PlayingOn, RadeonProfile, Session,
-    SessionApp, State,
+    Action, ActionId, LaunchStep, LauncherNotice, MovedTo, Owner, PlayingOn, RadeonProfile,
+    Session, SessionApp, State,
 };
 
 /// List apps, the same bits as `authenticated()` checks in `nvhttp.rs`.
@@ -595,6 +595,8 @@ pub struct SessionSnapshot {
     /// A launcher shows a prompt in place of the game. The host adds it; the machine does not
     /// know it.
     pub launcher: Option<LauncherNotice>,
+    /// What a launch waits for before its game starts. The host adds it.
+    pub launch_step: Option<LaunchStep>,
     /// The Radeon profile of the running app, as applied. The host adds it too.
     pub radeon_profile: Option<RadeonProfile>,
     /// The device playing the game, the one another device can continue from. The host adds it.
@@ -618,6 +620,7 @@ impl Default for SessionSnapshot {
             since_unix_ms: None,
             suspended_until_unix_ms: None,
             launcher: None,
+            launch_step: None,
             radeon_profile: None,
             holder: None,
         }
@@ -755,6 +758,7 @@ pub fn session_view(snapshot: &SessionSnapshot, caller: &Client) -> Session {
             .filter(|_| details && state == State::Suspended),
         // What the host noticed about the owner's own game is the owner's to see.
         launcher: snapshot.launcher.clone().filter(|_| details),
+        launch_step: snapshot.launch_step.filter(|_| details),
         radeon_profile: snapshot.radeon_profile.clone().filter(|_| details),
         // The host's microphone receiver knows this, not the snapshot; it sets it.
         microphone_busy: false,

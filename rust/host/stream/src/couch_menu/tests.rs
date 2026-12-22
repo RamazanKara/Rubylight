@@ -322,8 +322,14 @@ fn frame(origin: [u32; 2], size: [u32; 2]) -> Frame {
 fn couch_menu_video_overlay_follows_the_shared_state() {
     let shared = menu::Shared::new();
     let mut video = VideoOverlay::default();
+    // Turned off, then on in the console: the next look at it sees that, though nothing else
+    // changed.
+    shared.refuse(Some("off".into()));
     video.poll(&shared, [1920, 1080]);
-    assert!(!video.dirty && !video.has_overlay());
+    assert!(!video.allowed);
+    shared.refuse(None);
+    video.poll(&shared, [1920, 1080]);
+    assert!(video.allowed && !video.dirty && !video.has_overlay());
     shared.open().unwrap();
     video.poll(&shared, [1920, 1080]);
     // Open with nothing drawn yet: no panel.

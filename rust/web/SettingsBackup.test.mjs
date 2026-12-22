@@ -33,7 +33,7 @@ test('the restore note warns about a pairing identity only when the backup has o
   assert.match(plain, /saves the current settings first/);
   assert.doesNotMatch(plain, /pairing identity/);
   assert.match(restoreNote(inspection(true)), /pairing identity and sign-in: this PC takes them over/);
-  for (const item of ['settings', 'apps', 'covers', 'game_settings', 'devices', 'pairing', 'credentials', 'webhooks']) {
+  for (const item of ['settings', 'apps', 'covers', 'game_settings', 'devices', 'pairing', 'credentials', 'webhooks', 'assistants']) {
     assert.notEqual(changeLabel(item), item, item);
   }
 });

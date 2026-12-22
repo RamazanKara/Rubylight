@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "Zgodność z kontrolerami Xbox w grach SDL",
     "sdl_gamepad_compatibility_desc": "Przywraca działanie przycisków i drążków w starszych grach SDL, które wykrywają tylko LT i RT. Aby zastosować zmiany, zamknij grę i uruchom ją ponownie.",
     "sdl_gamepad_compatibility_details": "W trybie automatycznym Rubylight wyłącza SDL Raw Input, gdy uruchamia grę z 1–4 wirtualnymi kontrolerami Xbox One lub Xbox Series. Włącz tę opcję, aby uwzględnić też kontrolery podłączone później, lub wyłącz ją, aby zachować domyślne ustawienia gry. Ustawienia wejścia SDL podane wprost mają pierwszeństwo. XInput obsługuje cztery kontrolery i może zmienić przypisanie przycisków.",
+    "stream_tips": "Wskazówki dotyczące strumienia",
+    "stream_tips_desc": "Po kilku strumieniach ze zgubionymi klatkami strona główna proponuje niższą szybkość transmisji dla tego urządzenia. Bez twojej zgody nic się nie zmienia.",
     "capture_gpu_priority": "Wysoki priorytet GPU dla przechwytywania",
     "capture_gpu_priority_desc": "Przechwytywanie i konwersja kolorów mają pierwszeństwo przed grą, która w pełni obciąża GPU. Wyłącz, jeśli GPU jest mocno obciążone lub obraz migocze podczas strumieniowania nieruchomego pulpitu."
   },
@@ -1437,7 +1439,7 @@
     "on": "Wł.",
     "off": "Wył.",
     "hint": "Enter/A: wybór  Esc/B: wstecz",
-    "hint_first": "Chord: zamknij  A: wybór  B: wstecz",
+    "close": "zamknij",
     "confirm_expired": "Potwierdzenie wygasło - naciśnij ponownie",
     "fail_not_paired": "Niesparowane - sparuj ponownie w konsoli",
     "fail_no_row": "Ten wiersz nie występuje w tym menu",
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "Skrót awaryjnego przejęcia kontroli od MCP",
   "mcp_human_takeover_cooldown_ms": "Czas oczekiwania po przejęciu przez użytkownika (MCP)",
   "mcp_max_actions_per_sec": "Maksymalna liczba akcji MCP na sekundę",
-  "mcp_spectator_virtual_display": "Preferuj izolowany wirtualny ekran Spectator dla MCP"
+  "mcp_spectator_virtual_display": "Preferuj izolowany wirtualny ekran Spectator dla MCP",
+  "stream_tip": {
+    "title": "Wskazówka dotycząca strumienia",
+    "switch": "Przełącz na {rate}",
+    "try": "Wypróbuj {rate}",
+    "back": "Wróć do {rate}",
+    "keep": "Zostaw {rate}",
+    "no": "Nie, dziękuję",
+    "why": "Dlaczego?",
+    "why_title": "Skąd ta wskazówka?",
+    "side": "{rate} · Strumienie: {streams} · {minutes} min",
+    "lossy": "Zgubione klatki w {percent} % sekund",
+    "done": "Ustawiono {rate} dla {device} od następnego strumienia.",
+    "undo": "Cofnij",
+    "loss": "W {lost} z ostatnich {streams} strumieni do {device} przy {rate} gubiły się klatki.",
+    "missed": "{rate} nie dało oczekiwanego efektu na {device}. Wrócić do {before}?",
+    "source": "Zmierzone przez ten komputer na podstawie zgłoszeń urządzenia. Nic nigdzie nie wysłano.",
+    "promise": "Zmiana ogranicza szybkość transmisji dla {device} od następnego strumienia. Po kilku kolejnych wieczorach Rubylight sprawdzi, czy pomogła."
+  },
+  "mcp_troubleshooting_enabled": "Pozwól asystentowi AI szukać problemów ze strumieniem"
 }

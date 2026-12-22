@@ -1,0 +1,1 @@
+- **Less work on a desktop that is almost still.** When something small keeps changing a few times a second, such as a progress bar or a meter, Rubylight sends each change three times and no longer about seven times. That means less work for the video encoder and your device, and less data. Everything else is sharpened as before, and a rate you set yourself stays.

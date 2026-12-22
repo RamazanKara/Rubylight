@@ -214,9 +214,17 @@ export function hostText(message: string): string {
   let words = typeof exact === 'string' ? exact : message;
   if (words === message) {
     patterns ??= file.host.map(([from, to]) => {
-      const names = [...from.matchAll(PLACEHOLDER)].map((match) => match[1]!);
-      const body = from.split(/\{\w+\}/).map(escaped).join('([\\s\\S]+?)');
-      return { test: new RegExp(`^${body}$`), start: from.split('{')[0]!, to, names };
+      const names: string[] = [];
+      const parts = from.trimStart().split(/\{(\w+)\}/);
+      const body = parts.map((part, index) => {
+        if (index % 2 === 0) return escaped(part);
+        // The same value again has to read the same.
+        if (names.includes(part)) return `(?:\\${names.indexOf(part) + 1})`;
+        names.push(part);
+        // A value right behind another one is left out or goes on with the sentence: ", or choose stereo".
+        return index > 1 && !parts[index - 1] ? '((?:(?:[,:;]| \\()[\\s\\S]*?)?)' : '([\\s\\S]*?)';
+      }).join('');
+      return { test: new RegExp(`^${body}$`), start: parts[0]!, to, names };
     });
     for (const pattern of patterns) {
       const match = said.startsWith(pattern.start) ? said.match(pattern.test) : null;
@@ -243,7 +251,7 @@ export function hostText(message: string): string {
 const SAID = new Set([
   'error', 'message', 'title', 'detail', 'summary', 'explanation', 'fix', 'reason', 'warnings', 'hint', 'note', 'steps', 'skipped',
   'next_step', 'unavailable_reason', 'repair_blocked_reason', 'current_mismatch_reason', 'throttle_reason', 'gpu_limit_reason',
-  'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label',
+  'block_reason', 'gpu_error', 'audio_error', 'check_error', 'catalog_error', 'last_error', 'setup_message', 'errors', 'label', 'end_detail',
 ]);
 
 /** Names in the host's list of launchers that hold words; any other name is somebody's own. */

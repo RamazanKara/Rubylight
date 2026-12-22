@@ -109,7 +109,7 @@ impl Injector {
             self.warnings.set(
                 "mouse_virtual_unavailable",
                 format!(
-                    "Mouse input uses Windows injection instead of the virtual mouse: {why}. Install the USB audio and haptics driver with the setup, or set Mouse input method to Injection."
+                    "Mouse input uses Windows injection instead of the virtual mouse: {why}. Install the USB audio and haptics driver with the setup, or set Mouse driver mode to Windows injection."
                 ),
             );
         } else {

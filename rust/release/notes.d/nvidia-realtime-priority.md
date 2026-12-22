@@ -1,0 +1,3 @@
+# NVIDIA GPU priority
+- **The setting for realtime GPU priority says what it costs.** It keeps the stream fast beside a game that fills the graphics card, but the game can lose a few frames per second and other programs can stop drawing. A volunteer with an RTX 2070 SUPER reported 66 instead of 70 fps in one demanding test and almost no loss in another, while each picture was encoded in about 2 instead of 7 to 9 ms. It stays on. If the game or your other programs matter more, turn off **Realtime GPU priority (HAGS)** in the encoder settings.
+- **Turned off now means off.** If Windows didn't say whether hardware-accelerated GPU scheduling is on, Rubylight used realtime priority anyway.

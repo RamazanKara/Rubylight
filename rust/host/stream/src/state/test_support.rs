@@ -124,6 +124,7 @@ impl Drop for Fixture {
         // The journal and history writers must be done before the directory goes.
         self.host.session_flush();
         self.host.session_history.flush();
+        self.host.stream_tips.flush();
         let _ = std::fs::remove_dir_all(&self.host.directory);
     }
 }

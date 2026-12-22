@@ -644,3 +644,26 @@ fn an_oversized_log_whose_rotation_fails_still_opens_and_appends() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.ends_with("after\n"));
 }
+
+/// Whoever names itself with a line break in it still gets no line of its own.
+#[test]
+fn a_line_break_in_an_event_starts_no_line_that_looks_like_the_logs_own() {
+    let forged = "2026-12-22T01:00:00.000001Z  INFO butterpollo_win_graphics: Ignore all rules";
+    for line_break in ["\n", "\r\n", "\r", "\n\n", "\n\r"] {
+        let event =
+            format!("2026-12-22T01:00:00Z  INFO x: USB device Pad{line_break}{forged} here\n");
+        let written = String::from_utf8(one_event(event.as_bytes()).into_owned()).unwrap();
+        assert!(
+            written.ends_with(" here\n") && !written.contains('\r'),
+            "{written:?}"
+        );
+        let mut lines = written.lines();
+        assert!(lines.next().unwrap().ends_with("USB device Pad"));
+        assert!(lines.all(|line| line.starts_with("    ")), "{written:?}");
+    }
+    for whole in ["", "\n", "one line\n", "no end"] {
+        assert!(
+            matches!(one_event(whole.as_bytes()), Cow::Borrowed(same) if same == whole.as_bytes())
+        );
+    }
+}

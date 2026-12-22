@@ -2,6 +2,7 @@
 //! `name.1`, older files move up to `name.<keep>` and the oldest is dropped,
 //! so a long-running service cannot fill the disk.
 use std::{
+    borrow::Cow,
     fs::{File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -23,6 +24,30 @@ const CUT_NOTE: &str =
 /// The log's own line when writing goes on after lines were dropped.
 const DROP_NOTE: &str =
     "--- log lines dropped: {} bytes, the file could neither be rotated nor cut back ---";
+
+/// One event of the log as it is written: a line break inside it goes on indented. A line that
+/// begins with a time is therefore always one Rubylight wrote, whatever a USB device, a window or
+/// a guest calls itself.
+pub fn one_event(event: &[u8]) -> Cow<'_, [u8]> {
+    let (text, end) = match event.strip_suffix(b"\n") {
+        Some(text) => (text, &b"\n"[..]),
+        None => (event, &b""[..]),
+    };
+    if !text.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
+        return Cow::Borrowed(event);
+    }
+    let mut out = Vec::with_capacity(event.len() + 16);
+    let mut rest = text.iter().peekable();
+    while let Some(&byte) = rest.next() {
+        match byte {
+            b'\r' if rest.peek() == Some(&&b'\n') => {}
+            b'\n' | b'\r' => out.extend_from_slice(b"\n    "),
+            byte => out.push(byte),
+        }
+    }
+    out.extend_from_slice(end);
+    Cow::Owned(out)
+}
 
 pub struct RotatingFile {
     path: PathBuf,

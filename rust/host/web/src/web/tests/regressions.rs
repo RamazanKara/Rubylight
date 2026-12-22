@@ -5,7 +5,7 @@ use crate::test_support::value;
 use butterpollo_stream::state::test_support::Fixture;
 use std::time::{Duration, Instant};
 
-async fn log_in(f: &Fixture) -> Value {
+pub(super) async fn log_in(f: &Fixture) -> Value {
     let response = console_request(
         f,
         "POST",
@@ -558,4 +558,39 @@ async fn workstation_setup_is_private_and_writes_need_csrf_and_current_revision(
     assert_eq!(saved["revision"], revision + 1);
     let stale = console_request(&f, "POST", ROUTE, &headers, Some(update)).await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn ai_troubleshooting_is_for_a_signed_in_console_only() {
+    const ROUTE: &str = "/api/assistant";
+    let f = Fixture::new();
+    signed_up(&f);
+    let allow = json!({"action": "allow", "id": "ask-1"});
+    for (method, body) in [("GET", None), ("POST", Some(allow.clone()))] {
+        let response = console_request(&f, method, ROUTE, &[], body).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    assert!(
+        !token_catalog().iter().any(|scope| scope.path == ROUTE),
+        "an assistant's API token must not reach it"
+    );
+    let login = log_in(&f).await;
+    let cookie = format!(
+        "__Host-apollo_session={}",
+        login["access_token"].as_str().unwrap()
+    );
+    let headers = [
+        ("Cookie", cookie.as_str()),
+        ("X-CSRF-Token", login["csrf_token"].as_str().unwrap()),
+    ];
+    let status = value(
+        console_request(&f, "GET", ROUTE, &headers, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(status["enabled"], false);
+    let response = console_request(&f, "POST", ROUTE, &headers[..1], Some(allow.clone())).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "no CSRF token");
+    let response = console_request(&f, "POST", ROUTE, &headers, Some(allow)).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT, "nobody asked");
 }

@@ -270,6 +270,10 @@ impl<T> Latest<T> {
         state.check()?;
         Ok(std::mem::take(&mut state.recovery.restart))
     }
+    /// The GPU was lost, and no picture was encoded on the new device yet.
+    pub(super) fn recovering(&self) -> bool {
+        self.recovering.load(Ordering::Acquire)
+    }
     pub(super) fn device_recovered(&self, warnings: &butterpollo_session::session::Warnings) {
         if !self.recovering.load(Ordering::Acquire) {
             return;

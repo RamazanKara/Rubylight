@@ -510,6 +510,7 @@ pub(super) fn encode_frame(
             active.set_luminance(white, scale);
             *applied_luminance = Some((white, scale));
         }
+        image.gpu.expect_menu(menu.allowed);
         if menu.dirty || (rebuilt && menu.has_overlay()) {
             active.set_overlay(menu.for_encoder([stream.width, stream.height]));
         }

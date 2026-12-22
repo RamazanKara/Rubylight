@@ -243,3 +243,90 @@ fn a_keyframe_of_a_still_picture_is_sharpened_again() {
     still.changed(keyframe);
     assert!(still.due() - keyframe < MS * 17);
 }
+
+fn period_of(stream: &Negotiated) -> Duration {
+    Duration::from_secs_f64(1_000. / f64::from(stream.fps_millihz()))
+}
+/// A desktop on which something changes every `gap` for `ticks` times: how many
+/// resends each change got, and when the ones after the last change came.
+fn ticks(
+    still: &mut StillRefresh,
+    start: Instant,
+    gap: Duration,
+    ticks: u32,
+) -> (Vec<u32>, Vec<Duration>) {
+    let mut resends = vec![];
+    for tick in 0..ticks {
+        let at = start + gap * tick;
+        still.changed(at);
+        let mut count = 0;
+        while tick + 1 < ticks && still.due() < at + gap {
+            still.resent(still.due());
+            count += 1;
+        }
+        if tick + 1 < ticks {
+            resends.push(count);
+        }
+    }
+    let last = start + gap * (ticks - 1);
+    let after = (0..12)
+        .map(|_| {
+            let due = still.due();
+            still.resent(due);
+            due - last
+        })
+        .collect();
+    (resends, after)
+}
+
+#[test]
+fn a_desktop_that_keeps_ticking_gets_a_few_resends_for_each_change() {
+    let start = Instant::now();
+    // #315: about nine changes a second, each sent six times over.
+    for (stream, gap) in [
+        (at_rate(60_000), 110),
+        (at_rate(60_000), 80),
+        (at_rate(60_000), 200),
+        (at_rate(120_000), 110),
+    ] {
+        let mut still = StillRefresh::new(start, &stream, "", true);
+        let (resends, after) = ticks(&mut still, start, MS * gap, 100);
+        let name = format!("{gap} ms on {} mHz", stream.fps_millihz());
+        // The first two seconds as ever, then two for each change.
+        let habit = (2_000 / gap + 2) as usize;
+        assert!(resends[0] > 2, "{name}: {resends:?}");
+        assert!(
+            resends[habit..].iter().all(|count| *count == 2),
+            "{name}: {resends:?}"
+        );
+        // They come at once, and the rest as soon as the next change is late.
+        let period = period_of(&stream);
+        assert!(after[1] <= period * 2 + MS, "{name}: {after:?}");
+        assert!(after[2] >= MS * gap * 3 / 2 - MS, "{name}: {after:?}");
+        assert!(after[2] <= MS * gap * 3 / 2 + period, "{name}: {after:?}");
+        // Sharpened to the end then, on the beat.
+        assert!(after[7] <= MS * gap * 3 / 2 + MS * 300, "{name}: {after:?}");
+        let beats = after[2].as_secs_f64() / period.as_secs_f64();
+        assert!((beats - beats.round()).abs() < 0.01, "{name}: {beats}");
+    }
+}
+
+#[test]
+fn a_change_after_a_pause_and_a_rate_that_holds_are_resent_as_ever() {
+    let start = Instant::now();
+    let mut still = StillRefresh::new(start, &at_rate(60_000), "", true);
+    ticks(&mut still, start, MS * 110, 100);
+    // Something else happens a second later: a click opens a window.
+    let click = start + MS * 13_000;
+    still.changed(click);
+    for resend in 1..=6 {
+        assert!(still.due() - click <= period_of(&at_rate(60_000)) * resend + MS);
+        still.resent(still.due());
+    }
+    // The user's own rate, and a VRR desktop, whose display follows it.
+    for (stream, minimum) in [(at_rate(60_000), "60"), (vrr(120_000), "")] {
+        let mut still = StillRefresh::new(start, &stream, minimum, true);
+        let (resends, _) = ticks(&mut still, start, MS * 110, 100);
+        assert!(resends.iter().all(|count| *count >= 5), "{resends:?}");
+    }
+}

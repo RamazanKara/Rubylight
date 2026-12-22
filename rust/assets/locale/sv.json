@@ -782,6 +782,8 @@
     "sdl_gamepad_compatibility": "Xbox-kompatibilitet i SDL-spel",
     "sdl_gamepad_compatibility_desc": "Får knappar och styrspakar att fungera i äldre SDL-spel som bara känner av LT och RT. Avsluta och starta om spelet för att tillämpa ändringarna.",
     "sdl_gamepad_compatibility_details": "I automatiskt läge stänger Rubylight av SDL Raw Input när ett spel startas med 1–4 virtuella Xbox One- eller Xbox Series-kontroller. Välj På för att även ta med kontroller som ansluts senare. Av behåller spelets standardinställningar. Uttryckliga inmatningsinställningar för SDL har företräde. XInput stöder fyra kontroller och kan ändra knapparnas funktioner.",
+    "stream_tips": "Strömningstips",
+    "stream_tips_desc": "Efter några strömmar med förlorade bilder föreslår startsidan en lägre bithastighet för enheten. Inget ändras utan att du väljer det.",
     "capture_gpu_priority": "Hög GPU-prioritet för inspelning av skärmen",
     "capture_gpu_priority_desc": "Skärminspelning och färgkonvertering går före ett spel som belastar GPU:n fullt ut. Stäng av om GPU:n är hårt belastad eller bilden flimrar när ett stillastående skrivbord strömmas."
   },
@@ -1436,8 +1438,8 @@
     "needs_host_control": "Kräver värdstyrning",
     "on": "På",
     "off": "Av",
-    "hint": "A: välj  B: tillbaka  Kombo: stäng",
-    "hint_first": "Kombo: stäng  A: välj  B: tillbaka",
+    "hint": "A: välj  B: tillbaka",
+    "close": "avsluta",
     "confirm_expired": "Bekräftelse utgången - tryck igen",
     "fail_not_paired": "Ej parkopplad - gör om i konsolen",
     "fail_no_row": "Raden finns inte i menyn",
@@ -1506,5 +1508,24 @@
   "mcp_panic_hotkey": "Nödsnabbknapp för att ta över från MCP",
   "mcp_human_takeover_cooldown_ms": "Väntetid efter mänskligt övertagande (MCP)",
   "mcp_max_actions_per_sec": "Max antal MCP-åtgärder per sekund",
-  "mcp_spectator_virtual_display": "Föredra isolerad Spectator-virtuell skärm för MCP"
+  "mcp_spectator_virtual_display": "Föredra isolerad Spectator-virtuell skärm för MCP",
+  "stream_tip": {
+    "title": "Strömningstips",
+    "switch": "Byt till {rate}",
+    "try": "Prova {rate}",
+    "back": "Gå tillbaka till {rate}",
+    "keep": "Behåll {rate}",
+    "no": "Nej tack",
+    "why": "Varför?",
+    "why_title": "Varför det här tipset?",
+    "side": "{rate} · Strömmar: {streams} · {minutes} min",
+    "lossy": "Förlorade bilder i {percent} % av sekunderna",
+    "done": "{rate} gäller för {device} från nästa ström.",
+    "undo": "Ångra",
+    "loss": "Bilder gick förlorade i {lost} av de senaste {streams} strömmarna med {rate} till {device}.",
+    "missed": "{rate} gav inte det väntade resultatet på {device}. Gå tillbaka till {before}?",
+    "source": "Uppmätt av den här datorn utifrån det enheten rapporterade. Inget har skickats någonstans.",
+    "promise": "Ändringen begränsar bithastigheten för {device} från nästa ström. Efter ytterligare några kvällar kontrollerar Rubylight om den hjälpte."
+  },
+  "mcp_troubleshooting_enabled": "Låt en AI-assistent söka efter strömningsproblem"
 }

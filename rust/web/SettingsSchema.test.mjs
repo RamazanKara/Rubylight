@@ -1155,7 +1155,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 277);
+  assert.equal(parts.length, 281);
 });
 
 test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, and warns when enabled', () => {
@@ -1170,6 +1170,16 @@ test('D3D12 copy-queue virtual display defaults off, is advanced, overridable, a
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: true }), true);
   assert.equal(setting.cautionWhen({ virtual_display_d3d12: false }), undefined);
   assert.match(setting.cautionWhen({ virtual_display_d3d12: true }), /RX 9070 XT/);
+});
+
+test('a Steam account is off by default, chosen from the PC\'s own and set per device or game', () => {
+  const account = shipped.get('steam_account');
+  assert.equal(account.default, '');
+  assert.equal(account.control.kind, 'steam-account');
+  assert.deepEqual([account.category, account.group], ['library', 'App behavior']);
+  const back = shipped.get('steam_account_return');
+  assert.equal(back.default, true);
+  assert.equal(back.control.kind, 'toggle');
 });
 
 test('stream-scoped Steam Big Picture and physical monitor privacy curtain default off and are overridable', () => {

@@ -35,6 +35,7 @@ fn snapshot(state: State, owner: &str) -> SessionSnapshot {
         since_unix_ms: Some(10),
         suspended_until_unix_ms: Some(20),
         launcher: None,
+        launch_step: None,
         radeon_profile: None,
         holder: None,
     }
@@ -644,7 +645,7 @@ fn idle_has_nothing_to_resume_end_or_disconnect() {
 
 #[test]
 fn what_the_host_noticed_about_the_game_is_the_owners_to_see() {
-    use rubylight_native_api::session::{LauncherKind, ProfileState};
+    use rubylight_native_api::session::{LaunchStep, LauncherKind, ProfileState};
     let mut noticed = snapshot(State::Streaming, "me");
     noticed.launcher = Some(LauncherNotice {
         launcher: "steam".into(),
@@ -658,20 +659,25 @@ fn what_the_host_noticed_about_the_game_is_the_owners_to_see() {
         message: None,
         settings: vec!["anisotropic_filtering.enabled".into()],
     });
+    noticed.launch_step = Some(LaunchStep::SteamAccount);
     let mine = session_view(&noticed, &client(ALL, json!({})));
     assert_eq!(mine.launcher, noticed.launcher);
+    assert_eq!(mine.launch_step, noticed.launch_step);
     assert_eq!(mine.radeon_profile, noticed.radeon_profile);
     // Another device, or one that may neither view nor launch, sees neither.
     let mut other = client(ALL, json!({}));
     other.uuid = "someone-else".into();
     let theirs = session_view(&noticed, &other);
     assert!(theirs.launcher.is_none() && theirs.radeon_profile.is_none());
+    assert!(theirs.launch_step.is_none());
     let blind = session_view(&noticed, &client(0, json!({})));
     assert!(blind.launcher.is_none() && blind.radeon_profile.is_none());
+    assert!(blind.launch_step.is_none());
     // Nothing noticed, nothing on the wire.
     let plain = session_view(&snapshot(State::Streaming, "me"), &client(ALL, json!({})));
     let text = serde_json::to_string(&plain).unwrap();
     assert!(!text.contains("launcher") && !text.contains("radeon_profile"));
+    assert!(!text.contains("launch_step"));
 }
 
 #[test]

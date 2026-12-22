@@ -6,7 +6,7 @@ const SIZES: [usize; 4] = [16, 24, 32, 48];
 const TASKBAR_LIGHT: [u8; 3] = [0xf3, 0xf3, 0xf3];
 const TASKBAR_DARK: [u8; 3] = [0x1c, 0x1c, 0x1c];
 
-/// The first value of `--name` in the 7.0 tokens.
+/// The first value of `--name` in the tokens.
 fn token(css: &str, name: &str) -> [u8; 3] {
     let start = css.find(&format!("{name}:")).expect(name) + name.len() + 1;
     let value = css[start..].split(';').next().unwrap().trim();
@@ -16,7 +16,7 @@ fn token(css: &str, name: &str) -> [u8; 3] {
 }
 
 #[test]
-fn the_status_colours_are_the_70_tokens() {
+fn the_status_colours_are_the_console_tokens() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/styles/tokens.css");
     let css = std::fs::read_to_string(&path).expect("rust/web/src/styles/tokens.css");
@@ -25,6 +25,7 @@ fn the_status_colours_are_the_70_tokens() {
     assert_eq!(Status::Attention.color(), token(&css, "--media-warn"));
     assert_eq!(Status::Error.color(), token(&css, "--media-danger"));
     assert_eq!(BRAND, [0xc4, 0x12, 0x42]);
+    assert_eq!(RING_DARK, token(&css, "--media-bg"));
 }
 
 fn luminance(rgb: [u8; 3]) -> f64 {

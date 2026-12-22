@@ -90,6 +90,35 @@ pub struct Entry {
     pub started_unix_ms: u64,
     pub ended_unix_ms: u64,
     pub duration_ms: u64,
+    /// Where the pictures' time went on the host. `None` for a stream without a
+    /// measured picture and for one from before the host kept this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<Timing>,
+}
+
+/// An ended stream's timing summary, from the measurements the running stream
+/// showed: rates over the whole stream, and its stutter report.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Timing {
+    /// `amf`, `nvenc`, `qsv` or `pyrowave`.
+    pub encoder: String,
+    /// New pictures a second the game or desktop drew, and the host captured.
+    pub game_fps: f64,
+    pub captured_fps: f64,
+    /// 95% of the stream's last pictures were encoded within this time.
+    pub encode_p95_ms: f64,
+    /// New pictures measured, and those at least half a frame later than usual.
+    pub pictures: u64,
+    pub late_pictures: u64,
+    /// The time the late pictures lost, by the stage that took it.
+    pub lost_capture_ms: f64,
+    pub lost_convert_ms: f64,
+    pub lost_encode_ms: f64,
+    pub lost_packetize_ms: f64,
+    pub lost_send_ms: f64,
+    /// The host lowered the bitrate because the network could not keep up.
+    pub bitrate_held_down: bool,
 }
 
 /// The limits [`Store::prune`] applies.

@@ -9,8 +9,8 @@ usage: python tools/code_map.py find WORDS... [--in PATH] [--top N]
 find   where to start reading: the files whose path, comments and names of
        functions and types fit the words best, e.g. `find wake a sleeping PC`,
        and the two rows of the hand-written maps that fit best. It takes four
-       seconds and keeps no index. Given the titles of 400 past changes, it
-       named a file they changed for 272. --in PATH searches one folder only.
+       seconds and keeps no index. Given the titles of 4,512 past changes, its
+       first 8 named a file they changed for 2,802. --in PATH searches one folder.
        `git grep` finds an exact name.
 index  one line per source file under PATH: lines, tests, and the
        first sentence of its header comment (`//!` in Rust, the class Javadoc,
@@ -261,7 +261,7 @@ def terms(path, text):
     header = HEADER.match(text[:20000])
     for source, weight in ((words(path), 4), (words(header[1]) if header else (), 3),
                            (set(words(' '.join(DEFINED.findall(text)))), 1.5),
-                           (set(words(' '.join(COMMENT.findall(text)))), 1)):
+                           (set(words(' '.join(COMMENT.findall(text)))), 2)):
         for word in source:
             weights[word] += weight
     return weights

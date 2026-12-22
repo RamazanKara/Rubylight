@@ -247,7 +247,7 @@ No app required on a borrowed laptop, TV browser, or friend’s computer. The pl
 - **Launch Curtain:** See the game's cover in Nightjar instead of the desktop while the game starts. Turn on **Settings → Games → Launch curtain**.
 
 <p align="center">
-  <img src="docs/media/readme/couch-menu.webp" width="49%" alt="Rubylight 8.0 Host-Drawn Couch Menu over Redline showing GPU temperature, power, 2560x1440 120 Hz telemetry, Radeon settings, Stream preset, Night mode, Headphone surround toggle, and gamepad keycap hints.">
+  <img src="docs/media/readme/couch-menu.webp" width="49%" alt="The host menu drawn over the demo game Redline, with the stream mode, Radeon settings, Stream preset, Night mode, Headphone surround in focus, Privacy curtain, Disconnect, End session and Quit game.">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-clips-dark.webp">
     <img src="docs/media/readme/console-clips-light.webp" width="49%" alt="The Clips page, with a replay buffer of 120 seconds ready to save and five saved clips.">
@@ -361,6 +361,7 @@ The [hardware matrix](docs/hardware-matrix.md) records what has been tested on e
 | Installing, pairing, and the first stream | [Getting started](docs/getting-started.md) |
 | Streaming isolated Windows apps | [Workstation Mode](docs/workstation-mode.md) |
 | Remote AI control, guardrails, and standalone `rubylight-mcp` server | [MCP Computer Use](docs/mcp-computer-use.md) |
+| Letting an AI assistant find the cause of a stream problem | [AI troubleshooting](docs/ai-troubleshooting.md) |
 | Displays, HDR, codecs, audio, controllers, per-game settings, and every configuration key | [Configuration](docs/configuration.md) |
 | Pairing, picture, colour, smoothness, and update problems | [Troubleshooting](docs/troubleshooting.md) |
 | Complete feature list | [Features](docs/features.md) |
@@ -460,7 +461,7 @@ Rubylight began as a fork of [Vibepollo](https://github.com/Nonary/Vibepollo) (w
 - Rubylight’s virtual display driver, zero-copy in-driver virtual display encoding pool, AU ring consumer, [shared GF(2^16) video FEC](client/protocol/wire/src/fec.rs), lossless Hi-Res PCM and loss-gated audio redundancy, certificate-bound SPAKE2 pairing, ChaCha20-Poly1305/AEAD media crypto, deterministic ABR simulator, acknowledged long-term reference repairs, and Nightjar’s post-loss reanchor gate adapt parts of **Enrico Bühler’s (unom)** [punktfunk](https://git.unom.io/unom/punktfunk) (MIT OR Apache-2.0, used under MIT).
 - Rubylight’s virtual gamepad driver is adapted from **Chase Payne’s** [Nonary/libvirtualgamepad](https://github.com/Nonary/libvirtualgamepad) (MIT), including **jlobue10’s** Steam Controller (2026) profile.
 - The bundled usbip-win2 installer is **Vadym Hrynchyshyn’s** (BSD-2-Clause); the control connection’s ENet transport is **Lee Salzman’s** (MIT), via rusty_enet.
-- The couch menu’s bitmaps are **Frederic Cambus’s** Spleen font (BSD-2-Clause); headphone surround uses the **University of York’s** SADIE II HRTF data (Apache-2.0).
+- The web console and the couch menu are set in **the Figtree Project Authors’** [Figtree](https://github.com/erikdkennedy/figtree) (OFL-1.1); headphone surround uses the **University of York’s** SADIE II HRTF data (Apache-2.0).
 - The virtual display driver’s vendored WDK bindings are **Microsoft’s** windows-drivers-rs (MIT OR Apache-2.0); its INF draws on **MolotovCherry’s** virtual-display-rs and **SudoVDA’s** control-device DACL.
 - Nightjar’s audio-to-haptics scene modes draw inspiration from **AlkaidLab’s** moonlight-audio-haptics (Apache-2.0); its Razer Kishi waveform facts are **PeaSyo’s** documented wire format (AGPL-3.0, facts only).
 - Quick Sync uses **Intel’s** [Video Processing Library](https://github.com/intel/libvpl) headers (MIT).

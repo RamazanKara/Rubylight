@@ -299,6 +299,11 @@ impl UploadRing {
         }
     }
 
+    /// Whether no conversion copies from any of them any more.
+    pub(super) fn idle(&self, completed: impl Fn(u64) -> bool) -> bool {
+        self.buffers.iter().all(|upload| completed(upload.fence))
+    }
+
     pub(super) fn submitting(&mut self, index: usize) {
         if let Some(upload) = self.buffers.get_mut(index) {
             upload.fence = u64::MAX;

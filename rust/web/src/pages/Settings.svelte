@@ -6,6 +6,7 @@
   import Panel from '../components/Panel.svelte';
   import PlaceList from '../components/PlaceList.svelte';
   import GameSourcesPanel from '../components/settings/GameSourcesPanel.svelte';
+  import AssistantCard from '../components/settings/AssistantCard.svelte';
   import McpSetupCard from '../components/settings/McpSetupCard.svelte';
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
@@ -543,6 +544,9 @@
   {#if setting.key === PRESET && (presetProblem || handSet.length || (!compact && preset.id !== 'balanced'))}
     <PresetNote description={compact ? '' : preset.description} problem={presetProblem} {handSet} />
   {/if}
+  {#if setting.key === 'mcp_troubleshooting_enabled' && flagOn(values, 'mcp_troubleshooting_enabled', false)}
+    <AssistantCard unsaved={pending.has('mcp_troubleshooting_enabled')} />
+  {/if}
   {#if setting.key === 'mcp_computer_use_enabled' && flagOn(values, 'mcp_computer_use_enabled', false)}
     <McpSetupCard unsaved={pending.has('mcp_computer_use_enabled')} />
   {/if}
@@ -822,7 +826,8 @@
   .placeholder { font-size: var(--text-sm); }
   .rows { display: grid; }
   .rows > :global(.setting + .setting),
-  .rows > :global([data-mcp-setup] + .setting) { border-top: 1px solid var(--line); }
+  .rows > :global([data-mcp-setup] + .setting),
+  .rows > :global([data-assistant] + .setting) { border-top: 1px solid var(--line); }
   .integration-panels { display: grid; gap: var(--space-4); min-width: 0; }
   .show-keys {
     display: inline-flex;

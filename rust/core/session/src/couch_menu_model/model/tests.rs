@@ -6,8 +6,12 @@ use std::time::{Duration, Instant};
 use super::*;
 use rubylight_native_api::radeon::{Choice, Range};
 
+/// The longest string of the menu's own a translation may use: with it every
+/// label and message fits its place without being cut.
+const LONGEST: usize = 34;
+
 /// The `couch_menu` catalogue in English and German, copied from the host's
-/// catalogue rule (Latin-1 only, "..." never "…").
+/// catalogue rule ("..." never "…").
 pub(crate) const CATALOGUE: &[(&str, &str, &str)] = &[
     ("title", "Host menu", "Host-Menü"),
     ("back_to_game", "Back to game", "Zurück zum Spiel"),
@@ -48,14 +52,10 @@ pub(crate) const CATALOGUE: &[(&str, &str, &str)] = &[
     ("off", "Off", "Aus"),
     (
         "hint",
-        "A: select  B: back  Chord: close",
+        "A: select  B: back",
         "Enter/A: wählen  Esc/B: zurück",
     ),
-    (
-        "hint_first",
-        "Chord: close  A: select  B: back",
-        "Chord: close  A: select  B: back",
-    ),
+    ("close", "close", "schließen"),
     (
         "confirm_expired",
         "Confirm expired - press again",
@@ -191,7 +191,7 @@ pub(crate) fn snapshot() -> Snapshot {
         ..choice(id, label, 0, &[])
     };
     Snapshot {
-        status: "72 °C 210 W 98% 2560x1440 120 Hz".into(),
+        status: "2560 × 1440 · 120 Hz · HEVC · 80 Mb/s".into(),
         host_control: true,
         radeon: Some(RadeonPage {
             gpu: 0,
@@ -211,12 +211,31 @@ pub(crate) fn snapshot() -> Snapshot {
         }),
         preset: Some(preset()),
         items: vec![toggle(items::AUDIO_NIGHT_MODE, "Night mode", false)],
+        close: vec!["L3", "R3"],
         commands: vec![],
     }
 }
 
 fn layout() -> Layout {
     Layout::for_stream(1920, 1080).unwrap()
+}
+
+/// A row as "label | value", or only its label.
+fn words(row: &Line) -> String {
+    if row.value.is_empty() {
+        row.label.clone()
+    } else {
+        format!("{} | {}", row.label, row.value)
+    }
+}
+
+/// The footer's hints in words, keys held together joined with "+".
+fn hints(run: &Run) -> Vec<String> {
+    let words = |hint: Hint| {
+        let keys = hint.keys.join(if hint.together { "+" } else { "/" });
+        format!("{keys} {}", hint.action)
+    };
+    run.view().hints.into_iter().map(words).collect()
 }
 
 struct Run {
@@ -241,35 +260,30 @@ impl Run {
     fn after(&mut self, by: Duration) {
         self.now += by;
     }
-    fn text(&self) -> Vec<String> {
-        self.menu
-            .lines(&self.snap)
-            .into_iter()
-            .map(|l| l.text.trim_end().to_owned())
-            .collect()
+    fn view(&self) -> View {
+        self.menu.view(&self.snap)
+    }
+    /// Each row as its label and value.
+    fn rows(&self) -> Vec<String> {
+        self.view().rows.iter().map(words).collect()
     }
     fn focused(&self) -> String {
-        let lines = self.menu.lines(&self.snap);
-        let line = lines
-            .iter()
-            .find(|l| matches!(l.style, Style::Row { focus: true, .. }))
-            .unwrap();
-        line.text.clone()
+        let view = self.view();
+        words(&view.rows[view.focus])
+    }
+    fn focused_line(&self) -> Line {
+        let view = self.view();
+        view.rows[view.focus].clone()
     }
     fn message(&self) -> String {
-        let lines = self.menu.lines(&self.snap);
-        // The message lines sit above the hint; a wrapped message joins
-        // back into one string.
-        let mut parts: Vec<&str> = Vec::new();
-        for line in lines[..lines.len() - 1].iter().rev() {
-            if matches!(line.style, Style::Message | Style::Error) {
-                parts.push(line.text.trim());
-            } else {
-                break;
-            }
-        }
-        parts.reverse();
-        parts.join(" ")
+        self.view().message.map_or(String::new(), |(_, text)| text)
+    }
+    /// Why the focused row is locked.
+    fn reason(&self) -> Option<String> {
+        self.focused_line().locked
+    }
+    fn panel(&self) -> Panel {
+        Panel::new(self.view(), &layout())
     }
     /// Moves the focus down to the row whose text starts with `label`.
     fn focus(&mut self, label: &str) {
@@ -320,11 +334,11 @@ fn couch_menu_strings_load_from_the_catalogue_and_fail_softly() {
     // One bad string must not refuse the whole menu: it falls back to English.
     let missing =
         Strings::from_lookup(|path| (path != "couch_menu/hint").then(|| "x".into())).unwrap();
-    assert_eq!(missing.hint, "A: select  B: back  Chord: close");
-    let ellipsis = Strings::from_lookup(|path| {
+    assert_eq!(missing.hint, "A: select  B: back");
+    let cyrillic = Strings::from_lookup(|path| {
         Some(
             if path == "couch_menu/working" {
-                "Working…"
+                "Работаем"
             } else {
                 "x"
             }
@@ -332,17 +346,14 @@ fn couch_menu_strings_load_from_the_catalogue_and_fail_softly() {
         )
     })
     .unwrap();
-    assert_eq!(ellipsis.working, "Working...");
+    assert_eq!(cyrillic.working, "Working...");
 }
 
 #[test]
 fn couch_menu_font_covers_every_catalogue_string() {
     for (_, en, de) in CATALOGUE {
         for text in [en, de] {
-            assert!(
-                text.chars().count() <= COLUMNS as usize,
-                "{text} is wider than a line"
-            );
+            assert!(text.chars().count() <= LONGEST, "{text} is too long");
         }
     }
     let host = HOST_STRINGS.iter().flat_map(|(en, de)| [en, de]);
@@ -375,8 +386,8 @@ fn couch_menu_all_latin1_locale_catalogues_are_valid() {
                 continue;
             };
             assert!(
-                text.chars().count() <= COLUMNS as usize,
-                "{locale} couch_menu/{key}: {text:?} exceeds {COLUMNS} chars"
+                text.chars().count() <= LONGEST,
+                "{locale} couch_menu/{key}: {text:?} exceeds {LONGEST} chars"
             );
             assert!(!text.contains('…'), "{locale} couch_menu/{key} uses …");
         }
@@ -385,8 +396,8 @@ fn couch_menu_all_latin1_locale_catalogues_are_valid() {
             let label = lookup(&path).unwrap_or_else(|| panic!("{locale} missing {path}"));
             assert_eq!(font::uncovered(&label), None, "{locale} {path}: {label}");
             assert!(
-                label.chars().count() <= COLUMNS as usize,
-                "{locale} {path}: {label:?} exceeds {COLUMNS} chars"
+                label.chars().count() <= LONGEST,
+                "{locale} {path}: {label:?} exceeds {LONGEST} chars"
             );
         }
         for key in ["curtain_blank", "curtain_poster"] {
@@ -394,8 +405,8 @@ fn couch_menu_all_latin1_locale_catalogues_are_valid() {
             let label = lookup(&path).unwrap_or_else(|| panic!("{locale} missing {path}"));
             assert_eq!(font::uncovered(&label), None, "{locale} {path}: {label}");
             assert!(
-                label.chars().count() <= COLUMNS as usize,
-                "{locale} {path}: {label:?} exceeds {COLUMNS} chars"
+                label.chars().count() <= LONGEST,
+                "{locale} {path}: {label:?} exceeds {LONGEST} chars"
             );
         }
     }
@@ -404,40 +415,47 @@ fn couch_menu_all_latin1_locale_catalogues_are_valid() {
 #[test]
 fn couch_menu_model_main_page_rows_in_order() {
     let run = Run::new(snapshot());
+    let view = run.view();
+    assert_eq!(view.title, "Host menu");
+    assert_eq!(view.info, "2560 × 1440 · 120 Hz · HEVC · 80 Mb/s");
     assert_eq!(
-        run.text(),
+        run.rows(),
         [
-            "Host menu",
-            "72 °C 210 W 98% 2560x1440 120 Hz",
             "Back to game",
-            "Radeon settings                  >",
-            "Stream preset             Balanced",
-            "  Applies from the next stream",
-            "Night mode                     Off",
+            "Radeon settings",
+            "Stream preset | Balanced",
+            "Night mode | Off",
             "Disconnect (game keeps running)",
             "End session",
             "Quit game",
-            "",
-            "Chord: close  A: select  B: back",
         ]
     );
-    assert!(run.focused().starts_with("Back to game"));
-    // Without readings, Radeon or items, the page shrinks to what is left.
+    assert_eq!(view.rows[1].widget, Widget::Link);
+    assert_eq!(
+        view.rows[2].note.as_deref(),
+        Some("Applies from the next stream")
+    );
+    assert_eq!(view.message, None);
+    assert_eq!(hints(&run), ["L3+R3 close", "A select", "B back"]);
+    assert_eq!(run.focused(), "Back to game");
+    // Only what ends the game or the stream looks like it, in its own group.
+    let danger: Vec<_> = view.rows.iter().map(|row| row.danger).collect();
+    assert_eq!(danger, [false, false, false, false, false, true, true]);
+    let groups: Vec<_> = view.rows.iter().map(|row| row.group).collect();
+    assert_eq!(groups, [0, 1, 1, 1, 3, 4, 4]);
+    // Without Radeon or items, the page shrinks to what is left.
     let run = Run::new(Snapshot {
-        status: "GPU readings are off (hardware_metrics)".into(),
         host_control: true,
         ..Snapshot::default()
     });
     assert_eq!(
-        run.text()[1..6],
+        run.rows(),
         [
-            "GPU readings are off (hardware_...",
             "Back to game",
             "Disconnect (game keeps running)",
             "End session",
             "Quit game",
-        ],
-        "a long line is cut to 34 columns"
+        ]
     );
 }
 
@@ -447,20 +465,13 @@ fn couch_menu_model_locked_rows_keep_their_reason() {
     run.nav(Nav::Down);
     run.nav(Nav::Accept);
     run.focus("Radeon Chill");
-    assert_eq!(run.message(), "Not supported on this GPU");
-    assert_eq!(
-        run.focused().trim_end(),
-        "Radeon Chill                   Off",
-        "no arrows"
-    );
+    let reason = Some("Not supported on this GPU".to_owned());
+    assert_eq!(run.reason(), reason);
+    assert_eq!(run.focused(), "Radeon Chill | Off");
     for nav in [Nav::Accept, Nav::Left, Nav::Right] {
         assert_eq!(run.nav(nav), None, "{nav:?}");
     }
-    assert_eq!(
-        run.message(),
-        "Not supported on this GPU",
-        "the reason stays"
-    );
+    assert_eq!(run.reason(), reason, "the reason stays");
 
     // Without host control every row that needs it is locked with that reason.
     let mut run = Run::new(Snapshot {
@@ -468,18 +479,23 @@ fn couch_menu_model_locked_rows_keep_their_reason() {
         ..snapshot()
     });
     run.focus("Stream preset");
-    assert_eq!(run.message(), "Needs host control");
+    assert_eq!(run.reason().as_deref(), Some("Needs host control"));
     assert_eq!(run.nav(Nav::Right), None);
+    assert_eq!(
+        run.focused_line().widget,
+        Widget::Text,
+        "no chevrons on a choice that cannot change"
+    );
     run.focus("Night mode");
     assert_eq!(
-        run.message(),
-        "",
+        run.reason(),
+        None,
         "an item that does not need it stays ready"
     );
     assert!(run.nav(Nav::Accept).is_some());
     run.menu.finish(Ok(()));
     run.focus("Quit game");
-    assert_eq!(run.message(), "Needs host control");
+    assert_eq!(run.reason().as_deref(), Some("Needs host control"));
     assert_eq!(run.nav(Nav::Accept), None);
     assert_eq!(run.nav(Nav::Accept), None);
 
@@ -487,7 +503,7 @@ fn couch_menu_model_locked_rows_keep_their_reason() {
     let mut snap = snapshot();
     snap.items[0].availability = Availability::Hidden;
     let run = Run::new(snap);
-    assert!(!run.text().iter().any(|line| line.starts_with("Night mode")));
+    assert!(!run.rows().iter().any(|row| row.starts_with("Night mode")));
 }
 
 #[test]
@@ -540,10 +556,10 @@ fn couch_menu_model_back_and_close() {
     // Back on the Radeon page goes to the main page, focus on its row.
     run.nav(Nav::Down);
     run.nav(Nav::Accept);
-    assert_eq!(run.text()[0], "Radeon settings");
-    assert_eq!(run.text()[1], "Profile: Rubylight");
+    assert_eq!(run.view().title, "Radeon settings");
+    assert_eq!(run.view().info, "Profile: Rubylight");
     assert_eq!(run.nav(Nav::Back), None);
-    assert_eq!(run.text()[0], "Host menu");
+    assert_eq!(run.view().title, "Host menu");
     assert!(run.focused().starts_with("Radeon settings"));
     // So does its Back row.
     run.nav(Nav::Accept);
@@ -555,7 +571,7 @@ fn couch_menu_model_back_and_close() {
         run.nav(Nav::Point { x: 0.05, y: 0.05 }),
         Some(Action::Close)
     );
-    let rect = layout().panel(run.text().len() as u32);
+    let rect = run.panel().rect;
     let (x, y) = (
         (rect.origin[0] + 4) as f32 / 1920.,
         (rect.origin[1] + 4) as f32 / 1080.,
@@ -564,7 +580,7 @@ fn couch_menu_model_back_and_close() {
     // The Radeon page going away mid-page falls back to the main page.
     run.nav(Nav::Accept);
     run.snap.radeon = None;
-    assert_eq!(run.text()[0], "Host menu");
+    assert_eq!(run.view().title, "Host menu");
     assert_eq!(run.nav(Nav::Back), Some(Action::Close));
     // Opened and Closed reset to the main page's first row.
     run.snap = snapshot();
@@ -574,37 +590,4 @@ fn couch_menu_model_back_and_close() {
     run.nav(Nav::Opened);
     assert!(run.focused().starts_with("Back to game"));
     assert_eq!(run.message(), "");
-}
-
-/// A value too wide for its row is cut, never the menu, and the label keeps its first
-/// characters; a row that fits is drawn as before.
-#[test]
-fn a_wide_value_is_cut_and_the_label_keeps_its_first_characters() {
-    let width = COLUMNS as usize;
-    let mut values: Vec<String> = [32, 34, 40, 26, 28].map(|n| "x".repeat(n)).to_vec();
-    values.push(format!("< {} >", "y".repeat(30)));
-    for value in &values {
-        for (label, start) in [("Label", "Label"), ("Fullscreen optimizations", "Fulls")] {
-            let line = columns(label, value);
-            assert!(line.chars().count() <= width, "{line:?}");
-            assert!(line.starts_with(start), "{line:?}");
-        }
-    }
-    // The value gives way, not the label.
-    let line = columns("Label", &"x".repeat(40));
-    assert_eq!(line, format!("Label {}...", "x".repeat(25)));
-    // Rows that fit are unchanged.
-    assert_eq!(columns("Label", "On"), format!("Label{}On", " ".repeat(27)));
-    assert_eq!(
-        columns("Label", &"x".repeat(26)),
-        format!("Label   {}", "x".repeat(26))
-    );
-    let long = "A label far too long to fit in its row";
-    assert_eq!(columns(long, "Off"), format!("{}... Off", &long[..27]));
-    assert_eq!(columns("", &"x".repeat(34)), "x".repeat(34));
-    // Never wider than asked, even below the width of "...".
-    for width in 0..=3 {
-        assert!(fit("abcdef", width).chars().count() <= width);
-    }
-    assert_eq!(fit("abcdef", 2), "ab");
 }

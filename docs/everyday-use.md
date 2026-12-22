@@ -15,7 +15,7 @@ The console is Rubylight's web page on the PC, at **https://localhost:47990**. *
 | **Workstations** | Set up [Workstation Mode](workstation-mode.md), a second Windows desktop for work, and choose which devices may use it. |
 | **Devices** | **Pair a device**, and choose what each one may do and its own stream settings. |
 | **Settings** | Opens on **Essentials**, the few settings most people change. The tabs beside it hold all the others, and **Search settings** finds any of them, ready to change in the results. |
-| **Help** | The PC's address for a device that doesn't find it, **Log analysis** and the **Support bundle**. |
+| **Help** | The PC's address for a device that doesn't find it, **Log analysis**, the **Graphics card check** and the **Support bundle**. |
 | **Advanced → Troubleshoot** | Restart or quit Rubylight, arrange the displays and bring back the saved layout, check the Windows session, the USB/IP driver and the co-op helper, and find crash reports and **Settings backup**. |
 | **Advanced → Sessions** | What streams now and the streams that ended, with why each ended. |
 | **Advanced → Clips** | Instant replays and recordings saved on this PC, with the live replay and recording controls while a device streams ([Stream DVR and clips](configuration.md#stream-dvr-and-clips)). |
@@ -30,6 +30,18 @@ The button with the PC's name at the foot of the sidebar (on a phone, the end of
 1. On **Home**, check the game and connected device. The row below them shows the stream's health and recent readings. If it says **Waiting for PC**, wait for the next update.
 2. Select that row to open **Stream details**. Compare frame rate, bitrate and host frame time over the last two minutes. The timing breakdown shows where the PC spent time capturing, converting, encoding and sending frames.
 3. Choose **Copy diagnostics** there while the problem is happening, and paste it into your report. After the stream ends, **Advanced → Sessions** shows how it ran and **How it ended**. For ongoing issues, open **Help**: **Log analysis** explains known failures, and **Download support bundle** makes the file for a bug report.
+
+### Stream tips
+
+When a device keeps losing pictures at its bitrate, **Home** shows one card after a stream: "Pictures were lost in 4 of the last 5 streams at 80 Mbps to Living room TV." It never appears while a device streams, and nothing changes unless you choose it.
+
+- **Try 55 Mbps** sets that bitrate as the limit of this one device (`max_bitrate` in its settings) from its next stream. **OK** puts the card away, **Undo** puts back exactly what the device had before. If you changed the limit yourself in the meantime, yours stays.
+- After four more evenings, Rubylight checks whether it helped. If pictures are still lost, the card offers the way back.
+- **No thanks** ends that tip for good. So does leaving it unanswered on three days. **Why?** shows the numbers.
+
+A tip needs lost pictures on four of the last five evenings, in streams of five minutes or more. An evening counts once, however many streams it had. The PC knows only what the device reports as lost, not how fast it decodes. Nightjar 8.0.3 and later gives its own tips, so the card covers Moonlight and other apps. Nightjar does not tell the PC its version, so the card also stays away from slightly older ones.
+
+The measurements and your answers stay on this PC in `stream-tips.json`, without device names. If that file is lost, the tips start over; a limit you accepted stays in the device's settings. **All settings → This PC › Stream tips** (`stream_tips`) turns the tips off and deletes the file.
 
 ## Games and apps
 

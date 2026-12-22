@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use libloading::Library;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use windows::Win32::{Foundation::LUID, System::Threading::GetCurrentProcess};
 use windows::{
     Win32::Graphics::{
@@ -55,13 +56,18 @@ pub fn amd_realtime(config: &butterpollo_config::config::Config) -> bool {
 /// (`amd_realtime_gpu_priority = true`, #256). NVIDIA adapters request realtime
 /// by default (including under Windows Hardware-Accelerated GPU Scheduling,
 /// where class 4 lets GPU-heavy games and frame generation stall NVENC on every
-/// other frame, #255). Setting `nvenc_realtime_hags = false` lowers NVIDIA+HAGS
-/// to high (class 4) for setups where realtime WDDM priority starves 3D game
-/// contexts (e.g. virtualized GPUs, #249). Unelevated processes fall back
-/// cleanly to high (4).
-fn priority(vendor: u32, hags: bool, realtime_hags: bool, amd_realtime: bool) -> i32 {
+/// other frame, #255: 7.8.0 had class 4 there and 7.8.1 took it back).
+///
+/// Realtime has a price beside a game that fills the GPU: the game loses some
+/// frames and other programs can stop drawing (docs/nvenc.md has the numbers).
+/// `nvenc_realtime_hags = false` lowers NVIDIA to high (class 4) for whom that
+/// matters more. It counts unless HAGS is known to be off: `hags` is `None`
+/// when Windows didn't say, and the user's choice stands then. Where realtime
+/// is refused, [`apply_priority`] falls back to high.
+fn priority(vendor: u32, hags: Option<bool>, realtime_hags: bool, amd_realtime: bool) -> i32 {
     if (butterpollo_media_policy::encoder_gpu::is_amd(vendor) && amd_realtime)
-        || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor) && (!hags || realtime_hags))
+        || (butterpollo_media_policy::encoder_gpu::is_nvidia(vendor)
+            && (hags == Some(false) || realtime_hags))
     {
         REALTIME
     } else {
@@ -111,10 +117,11 @@ pub(crate) fn raise_new_device(device: &ID3D11Device, vendor: u32) {
 
 /// Default process GPU scheduling class for `vendor` and HAGS state.
 #[cfg(test)]
-fn default_priority(vendor: u32, hags: bool) -> i32 {
+fn default_priority(vendor: u32, hags: Option<bool>) -> i32 {
     priority(vendor, hags, true, false)
 }
-/// Whether hardware-accelerated GPU scheduling is on for the adapter `luid`.
+/// Whether hardware-accelerated GPU scheduling is on for the adapter `luid`, or `None` when
+/// Windows doesn't answer.
 ///
 /// # Safety
 /// The symbols are gdi32's D3DKMT exports with these signatures.
@@ -123,13 +130,13 @@ unsafe fn hags(
     open: unsafe extern "system" fn(*mut Open) -> i32,
     query: unsafe extern "system" fn(*mut Query) -> i32,
     close: unsafe extern "system" fn(*mut Close) -> i32,
-) -> bool {
+) -> Option<bool> {
     let mut adapter = Open { luid, adapter: 0 };
     // SAFETY: Per the contract; every pointer is a live local, and the adapter handle is closed
     // once after the query.
     unsafe {
         if open(&mut adapter) < 0 {
-            return false;
+            return None;
         }
         let mut caps = 0u32;
         let mut info = Query {
@@ -142,21 +149,230 @@ unsafe fn hags(
         close(&mut Close {
             adapter: adapter.adapter,
         });
-        result >= 0 && caps & 2 != 0
+        (result >= 0).then_some(caps & 2 != 0)
     }
 }
+type SetClass = unsafe extern "system" fn(*mut std::ffi::c_void, i32) -> i32;
+type GetClass = unsafe extern "system" fn(*mut std::ffi::c_void, *mut i32) -> i32;
+/// The class of a process nobody changed.
+const NORMAL: i32 = 2;
+
+/// This process's class in the graphics kernel.
+trait Kernel {
+    /// The class now, if Windows tells.
+    fn class(&self) -> Option<i32>;
+    /// Sets the class; an NTSTATUS.
+    fn set_class(&self, class: i32) -> i32;
+}
+/// gdi32's D3DKMT exports.
+struct Gdi {
+    set: SetClass,
+    get: Option<GetClass>,
+    /// Outlives the functions above.
+    library: Library,
+}
+impl Gdi {
+    fn open() -> Result<Self> {
+        let directory = std::env::var_os("SystemRoot").context("Windows directory missing")?;
+        // SAFETY: gdi32 is a system library, the exports have these signatures, and the copied
+        // function pointers are kept beside the library.
+        unsafe {
+            let library =
+                Library::new(std::path::PathBuf::from(directory).join("System32/gdi32.dll"))?;
+            let set = *library.get::<SetClass>(b"D3DKMTSetProcessSchedulingPriorityClass\0")?;
+            let get = library
+                .get::<GetClass>(b"D3DKMTGetProcessSchedulingPriorityClass\0")
+                .ok()
+                .map(|get| *get);
+            Ok(Self { set, get, library })
+        }
+    }
+    /// Whether hardware-accelerated GPU scheduling is on for `vendor`'s adapter `luid`, or `None`
+    /// when Windows doesn't say. Asked only where the class or the log needs it.
+    fn hags(&self, vendor: u32, luid: LUID) -> Option<bool> {
+        use butterpollo_media_policy::encoder_gpu::{is_amd, is_nvidia};
+        if !is_nvidia(vendor) && !is_amd(vendor) {
+            return None;
+        }
+        // SAFETY: the exports have these signatures and the library outlives the calls.
+        unsafe {
+            let (Ok(open), Ok(query), Ok(close)) = (
+                self.library
+                    .get::<unsafe extern "system" fn(*mut Open) -> i32>(
+                        b"D3DKMTOpenAdapterFromLuid\0",
+                    ),
+                self.library
+                    .get::<unsafe extern "system" fn(*mut Query) -> i32>(
+                        b"D3DKMTQueryAdapterInfo\0",
+                    ),
+                self.library
+                    .get::<unsafe extern "system" fn(*mut Close) -> i32>(b"D3DKMTCloseAdapter\0"),
+            ) else {
+                return None;
+            };
+            hags(luid, *open, *query, *close)
+        }
+    }
+}
+impl Kernel for Gdi {
+    fn class(&self) -> Option<i32> {
+        let mut class = NORMAL;
+        // SAFETY: the export has this signature and `class` is a live local.
+        (unsafe { (self.get?)(GetCurrentProcess().0, &mut class) } >= 0).then_some(class)
+    }
+    fn set_class(&self, class: i32) -> i32 {
+        // SAFETY: the export has this signature and takes the process's pseudo handle.
+        unsafe { (self.set)(GetCurrentProcess().0, class) }
+    }
+}
+
 struct ProcessPriority {
+    /// The class before it was raised, while it is raised.
     previous: Option<i32>,
     configured: Option<i32>,
+    /// The highest class given to those who hold it now. A second device's launch on another
+    /// graphics card, or after a changed setting, does not lower it for a running stream.
+    held: Option<i32>,
+    /// How many [`Raised`] exist. The last one gives the class back.
+    holders: usize,
     /// A denied realtime class has been warned about.
     realtime_warned: bool,
 }
-static PROCESS_PRIORITY: std::sync::Mutex<ProcessPriority> =
-    std::sync::Mutex::new(ProcessPriority {
-        previous: None,
-        configured: None,
-        realtime_warned: false,
-    });
+impl ProcessPriority {
+    const fn new() -> Self {
+        Self {
+            previous: None,
+            configured: None,
+            held: None,
+            holders: 0,
+            realtime_warned: false,
+        }
+    }
+    /// Raises the class to `wanted`, or to high where realtime is denied, but never below what a
+    /// holder was given. Returns the class set.
+    fn raise(&mut self, kernel: &impl Kernel, wanted: i32) -> Result<i32> {
+        let before = self
+            .previous
+            .unwrap_or_else(|| kernel.class().unwrap_or(NORMAL));
+        let class = apply_priority(
+            |class| kernel.set_class(class),
+            self.held.map_or(wanted, |held| wanted.max(held)),
+            &mut self.realtime_warned,
+        )?;
+        self.previous = Some(before);
+        self.configured = Some(class);
+        if self.holders > 0 {
+            self.held = Some(class);
+        }
+        Ok(class)
+    }
+    /// [`Self::raise`] for a new holder.
+    fn raise_and_hold(&mut self, kernel: &impl Kernel, wanted: i32) -> Result<i32> {
+        let class = self.raise(kernel, wanted)?;
+        self.holders += 1;
+        self.held = Some(class);
+        Ok(class)
+    }
+    /// A stream holds the class, which returns to what the last capture had; the stream's own
+    /// capture may still ask for less, after a changed setting. It counts even when Windows
+    /// refuses. `kernel` is only asked for when there is something to set.
+    fn hold_for_stream<K: Kernel>(&mut self, kernel: impl FnOnce() -> Result<K>) -> Result<()> {
+        self.holders += 1;
+        let Some(class) = self.configured else {
+            return Ok(());
+        };
+        let kernel = kernel()?;
+        let before = self
+            .previous
+            .unwrap_or_else(|| kernel.class().unwrap_or(NORMAL));
+        let code = kernel.set_class(class);
+        if code < 0 {
+            bail!("resuming GPU process scheduling priority was denied ({code:#x})");
+        }
+        self.previous = Some(before);
+        Ok(())
+    }
+    /// One [`Raised`] is gone; the last one gives back the class from before.
+    fn let_go<K: Kernel>(&mut self, kernel: impl FnOnce() -> Result<K>) -> Result<()> {
+        self.holders = self.holders.saturating_sub(1);
+        if self.holders > 0 {
+            return Ok(());
+        }
+        self.held = None;
+        let Some(class) = self.previous else {
+            return Ok(());
+        };
+        let code = kernel()?.set_class(class);
+        if code < 0 {
+            bail!("restoring GPU process scheduling priority was denied ({code:#x})");
+        }
+        self.previous = None;
+        Ok(())
+    }
+}
+static PROCESS_PRIORITY: Mutex<ProcessPriority> = Mutex::new(ProcessPriority::new());
+
+fn state() -> MutexGuard<'static, ProcessPriority> {
+    PROCESS_PRIORITY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps the process's class raised. Streams and the devices made ahead of one each hold it; the
+/// class from before returns with the last of them.
+pub(crate) struct Raised(());
+impl Drop for Raised {
+    fn drop(&mut self) {
+        if let Err(error) = state().let_go(Gdi::open) {
+            tracing::debug!(%error, "restoring GPU process scheduling failed");
+        }
+    }
+}
+
+/// Whether the class is raised now. A stream's queue is made while it is
+/// ([`crate::compute::Compute`]), as in a capture that makes its own.
+pub(crate) fn raised() -> bool {
+    state().previous.is_some()
+}
+
+/// For a stream's life. A reconnect may reuse a capture after the last stream gave the class back,
+/// so what the last capture had returns at once.
+pub(crate) fn for_stream() -> Raised {
+    if let Err(error) = state().hold_for_stream(Gdi::open) {
+        tracing::debug!(%error, "resuming GPU process scheduling failed");
+    }
+    Raised(())
+}
+
+/// For devices made ahead of their stream on `vendor`'s adapter `luid`: the class [`configure`]
+/// would set, before there is a device.
+pub(crate) fn raise_ahead(
+    vendor: u32,
+    luid: LUID,
+    config: &butterpollo_config::config::Config,
+) -> Result<Raised> {
+    let kernel = Gdi::open()?;
+    let wanted = wanted(vendor, kernel.hags(vendor, luid), config);
+    let mut state = state();
+    let class = state.raise_and_hold(&kernel, wanted)?;
+    tracing::info!(
+        vendor = format!("{vendor:#x}"),
+        wanted,
+        priority = class,
+        "GPU process scheduling raised for devices made ahead"
+    );
+    Ok(Raised(()))
+}
+
+fn wanted(vendor: u32, hags: Option<bool>, config: &butterpollo_config::config::Config) -> i32 {
+    priority(
+        vendor,
+        hags,
+        config.boolean("nvenc_realtime_hags", true),
+        amd_realtime(config),
+    )
+}
+
 /// Set the scheduling class `wanted` through `set`, which returns an
 /// NTSTATUS. Realtime needs administrator rights, which the capture helper in
 /// the user's session lacks: a denied realtime falls back to high, the next
@@ -177,142 +393,53 @@ fn apply_priority(mut set: impl FnMut(i32) -> i32, wanted: i32, warned: &mut boo
     if !std::mem::replace(warned, true) {
         tracing::warn!(
             status = format!("{code:#x}"),
-            "realtime GPU scheduling was denied (it needs administrator rights), so the host runs at high, where encoding can fall behind a game that fills the GPU"
+            "Windows refused realtime GPU scheduling (it can need administrator rights), so the host runs at high, where encoding can fall behind a game that fills the GPU"
         );
     }
     Ok(HIGH)
 }
 
-pub(crate) fn resume() -> Result<()> {
-    let mut state = PROCESS_PRIORITY.lock().unwrap();
-    let Some(priority) = state.configured else {
-        return Ok(());
-    };
-    let directory = std::env::var_os("SystemRoot").context("Windows directory missing")?;
-    // SAFETY: The exports have the documented D3DKMT signatures, the output is live, and the
-    // library outlives the calls.
-    unsafe {
-        let library = Library::new(std::path::PathBuf::from(directory).join("System32/gdi32.dll"))?;
-        let set = library.get::<unsafe extern "system" fn(*mut std::ffi::c_void, i32) -> i32>(
-            b"D3DKMTSetProcessSchedulingPriorityClass\0",
-        )?;
-        let mut original = 2;
-        if state.previous.is_none()
-            && let Ok(get) =
-                library.get::<unsafe extern "system" fn(*mut std::ffi::c_void, *mut i32) -> i32>(
-                    b"D3DKMTGetProcessSchedulingPriorityClass\0",
-                )
-        {
-            let _ = get(GetCurrentProcess().0, &mut original);
-        }
-        let code = set(GetCurrentProcess().0, priority);
-        if code < 0 {
-            bail!("resuming GPU process scheduling priority was denied ({code:#x})");
-        }
-        state.previous.get_or_insert(original);
-    }
-    Ok(())
-}
-
-pub(crate) fn restore() -> Result<()> {
-    let mut state = PROCESS_PRIORITY.lock().unwrap();
-    let Some(priority) = state.previous else {
-        return Ok(());
-    };
-    let directory = std::env::var_os("SystemRoot").context("Windows directory missing")?;
-    // SAFETY: The export has the documented D3DKMT signature and the library outlives the call.
-    unsafe {
-        let library = Library::new(std::path::PathBuf::from(directory).join("System32/gdi32.dll"))?;
-        let set = library.get::<unsafe extern "system" fn(*mut std::ffi::c_void, i32) -> i32>(
-            b"D3DKMTSetProcessSchedulingPriorityClass\0",
-        )?;
-        let code = set(GetCurrentProcess().0, priority);
-        if code < 0 {
-            bail!("restoring GPU process scheduling priority was denied ({code:#x})");
-        }
-    }
-    state.previous = None;
-    Ok(())
-}
 pub fn configure(
     gpu: &crate::capture::Device,
     config: &butterpollo_config::config::Config,
 ) -> Result<()> {
-    // SAFETY: the symbol types and repr(C) structs match the D3DKMT exports (the test checks their
-    // layout), every pointer passed is a live local, and `library` outlives each symbol.
-    unsafe {
-        let device = gpu.device.cast::<IDXGIDevice>()?;
-        // These device settings are independent of the privileged process
-        // scheduling class. Preserve them even if that later request is denied.
-        let thread_priority =
-            thread_priority(gpu.vendor, Some(config.boolean(CAPTURE_PRIORITY_KEY, true)));
-        // Also when it is normal: `raise_new_device` may have raised this device.
-        set_thread_priority(&gpu.device, thread_priority);
-        if let Err(error) = gpu.device.cast::<IDXGIDevice1>()?.SetMaximumFrameLatency(1) {
-            tracing::debug!(%error, "capture GPU frame latency remains at its default");
-        }
-        let directory = std::env::var_os("SystemRoot").context("Windows directory missing")?;
-        let library = Library::new(std::path::PathBuf::from(directory).join("System32/gdi32.dll"))?;
-        let set = library.get::<unsafe extern "system" fn(*mut std::ffi::c_void, i32) -> i32>(
-            b"D3DKMTSetProcessSchedulingPriorityClass\0",
-        )?;
-        let hags = if butterpollo_media_policy::encoder_gpu::is_nvidia(gpu.vendor)
-            || butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor)
-        {
-            if let (Ok(open), Ok(query), Ok(close)) = (
-                library.get::<unsafe extern "system" fn(*mut Open) -> i32>(
-                    b"D3DKMTOpenAdapterFromLuid\0",
-                ),
-                library.get::<unsafe extern "system" fn(*mut Query) -> i32>(
-                    b"D3DKMTQueryAdapterInfo\0",
-                ),
-                library
-                    .get::<unsafe extern "system" fn(*mut Close) -> i32>(b"D3DKMTCloseAdapter\0"),
-            ) {
-                device
-                    .GetAdapter()
-                    .and_then(|adapter| adapter.GetDesc())
-                    .map(|desc| hags(desc.AdapterLuid, *open, *query, *close))
-                    .unwrap_or(false)
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        let mut state = PROCESS_PRIORITY.lock().unwrap();
-        let mut original = 2;
-        if state.previous.is_none()
-            && let Ok(get) =
-                library.get::<unsafe extern "system" fn(*mut std::ffi::c_void, *mut i32) -> i32>(
-                    b"D3DKMTGetProcessSchedulingPriorityClass\0",
-                )
-        {
-            let _ = get(GetCurrentProcess().0, &mut original);
-        }
-        let realtime_hags = config.boolean("nvenc_realtime_hags", true);
-        let amd_realtime = amd_realtime(config);
-        let wanted = priority(gpu.vendor, hags, realtime_hags, amd_realtime);
-        let priority = apply_priority(
-            |class| set(GetCurrentProcess().0, class),
-            wanted,
-            &mut state.realtime_warned,
-        )?;
-        state.previous.get_or_insert(original);
-        state.configured = Some(priority);
-        tracing::info!(
-            vendor = format!("{:#x}", gpu.vendor),
-            hags,
-            amd_realtime,
-            realtime_hags,
-            wanted,
-            priority,
-            thread_priority,
-            "GPU process scheduling configured"
-        );
-        Ok(())
+    // These device settings are independent of the privileged process
+    // scheduling class. Preserve them even if that later request is denied.
+    let thread_priority =
+        thread_priority(gpu.vendor, Some(config.boolean(CAPTURE_PRIORITY_KEY, true)));
+    // Also when it is normal: `raise_new_device` may have raised this device.
+    set_thread_priority(&gpu.device, thread_priority);
+    // SAFETY: the D3D11 device is live and the call takes a plain number.
+    if let Err(error) = unsafe { gpu.device.cast::<IDXGIDevice1>()?.SetMaximumFrameLatency(1) } {
+        tracing::debug!(%error, "capture GPU frame latency remains at its default");
     }
+    let kernel = Gdi::open()?;
+    // SAFETY: the D3D11 device is live; its adapter and the description are owned.
+    let hags = unsafe { gpu.device.cast::<IDXGIDevice>()?.GetAdapter() }
+        .and_then(|adapter| {
+            // SAFETY: as above.
+            unsafe { adapter.GetDesc() }
+        })
+        .ok()
+        .and_then(|desc| kernel.hags(gpu.vendor, desc.AdapterLuid));
+    let wanted = wanted(gpu.vendor, hags, config);
+    let priority = state().raise(&kernel, wanted)?;
+    tracing::info!(
+        vendor = format!("{:#x}", gpu.vendor),
+        // Absent when Windows didn't say.
+        hags,
+        amd_realtime = amd_realtime(config),
+        realtime_hags = config.boolean("nvenc_realtime_hags", true),
+        wanted,
+        priority,
+        thread_priority,
+        "GPU process scheduling configured"
+    );
+    Ok(())
 }
+/// Held by tests that change this process's class or make queues that depend on it.
+#[cfg(test)]
+pub(crate) static CLASS_TESTS: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,14 +452,14 @@ mod tests {
             butterpollo_config::config::Config::parse("amd_realtime_gpu_priority = true\n")
                 .unwrap();
         assert!(amd_realtime(&opted_in));
-        for hags in [false, true] {
+        for hags in [None, Some(false), Some(true)] {
             for realtime_hags in [false, true] {
                 assert_eq!(priority(0x1002, hags, realtime_hags, false), HIGH);
                 assert_eq!(priority(0x1002, hags, realtime_hags, true), REALTIME);
             }
         }
         for vendor in [0x8086, 0] {
-            for hags in [false, true] {
+            for hags in [None, Some(false), Some(true)] {
                 for realtime_hags in [false, true] {
                     for amd_rt in [false, true] {
                         assert_eq!(priority(vendor, hags, realtime_hags, amd_rt), HIGH);
@@ -345,16 +472,48 @@ mod tests {
     fn nvidia_requests_realtime_under_hags_by_default_and_high_when_disabled() {
         assert_eq!(REALTIME, 5);
         assert!(butterpollo_config::config::Config::default().boolean("nvenc_realtime_hags", true));
-        assert_eq!(default_priority(0x10de, false), REALTIME);
-        assert_eq!(default_priority(0x10de, true), REALTIME);
-        assert_eq!(default_priority(0x1002, true), HIGH);
-        assert_eq!(default_priority(0x1002, false), HIGH);
-        for amd_rt in [false, true] {
-            assert_eq!(priority(0x10de, false, true, amd_rt), REALTIME);
-            assert_eq!(priority(0x10de, false, false, amd_rt), REALTIME);
-            assert_eq!(priority(0x10de, true, true, amd_rt), REALTIME);
-            assert_eq!(priority(0x10de, true, false, amd_rt), HIGH);
+        for hags in [None, Some(false), Some(true)] {
+            assert_eq!(default_priority(0x10de, hags), REALTIME);
+            assert_eq!(default_priority(0x1002, hags), HIGH);
         }
+        for amd_rt in [false, true] {
+            assert_eq!(priority(0x10de, Some(false), true, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, Some(false), false, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, Some(true), true, amd_rt), REALTIME);
+            assert_eq!(priority(0x10de, Some(true), false, amd_rt), HIGH);
+        }
+    }
+    #[test]
+    fn nvidia_stays_high_when_realtime_is_off_and_windows_does_not_say_whether_hags_is_on() {
+        unsafe extern "system" fn opened(_: *mut Open) -> i32 {
+            0
+        }
+        unsafe extern "system" fn refused_open(_: *mut Open) -> i32 {
+            -1
+        }
+        unsafe extern "system" fn refused(_: *mut Query) -> i32 {
+            -1
+        }
+        unsafe extern "system" fn off(_: *mut Query) -> i32 {
+            0
+        }
+        unsafe extern "system" fn on(query: *mut Query) -> i32 {
+            // SAFETY: `hags` passes a live query whose data is one u32.
+            unsafe { *(*query).data.cast::<u32>() = 2 };
+            0
+        }
+        unsafe extern "system" fn closed(_: *mut Close) -> i32 {
+            0
+        }
+        // SAFETY: the stand-ins have the exports' signatures.
+        let class = |open, query| unsafe {
+            let hags = hags(LUID::default(), open, query, closed);
+            (hags, priority(0x10de, hags, false, false))
+        };
+        assert_eq!(class(refused_open, on), (None, HIGH));
+        assert_eq!(class(opened, refused), (None, HIGH));
+        assert_eq!(class(opened, on), (Some(true), HIGH));
+        assert_eq!(class(opened, off), (Some(false), REALTIME));
     }
     #[test]
     fn capture_devices_are_raised_on_every_gpu_unless_the_setting_is_off() {
@@ -434,6 +593,90 @@ mod tests {
         assert!(!fresh);
         Ok(())
     }
+    /// A process whose class only the code under test changes.
+    struct Fake {
+        class: std::cell::Cell<i32>,
+        sets: std::cell::RefCell<Vec<i32>>,
+    }
+    impl Fake {
+        fn new(class: i32) -> Self {
+            Self {
+                class: std::cell::Cell::new(class),
+                sets: Default::default(),
+            }
+        }
+    }
+    impl Kernel for &Fake {
+        fn class(&self) -> Option<i32> {
+            Some(self.class.get())
+        }
+        fn set_class(&self, class: i32) -> i32 {
+            self.class.set(class);
+            self.sets.borrow_mut().push(class);
+            0
+        }
+    }
+    #[test]
+    fn a_launch_nobody_streams_gives_the_class_back() -> Result<()> {
+        // Not the default, so that a guess instead of the class from before shows.
+        let process = &Fake::new(3);
+        let mut state = ProcessPriority::new();
+        state.raise_and_hold(&process, HIGH)?;
+        assert_eq!(process.class.get(), HIGH);
+        state.let_go(|| Ok(process))?;
+        assert_eq!(process.class.get(), 3);
+        assert!(state.previous.is_none());
+        Ok(())
+    }
+    #[test]
+    fn the_class_stays_raised_from_the_launch_to_the_end_of_the_last_stream() -> Result<()> {
+        let process = &Fake::new(3);
+        let mut state = ProcessPriority::new();
+        // The launch's devices, then the stream, whose capture takes them and asks once more.
+        state.raise_and_hold(&process, HIGH)?;
+        state.hold_for_stream(|| Ok(process))?;
+        state.let_go(|| Ok(process))?;
+        state.raise(&process, HIGH)?;
+        assert_eq!(*process.sets.borrow(), [HIGH, HIGH, HIGH]);
+        // The next launch makes its devices before this stream ends, and is given up later.
+        state.raise_and_hold(&process, HIGH)?;
+        state.let_go(|| Ok(process))?;
+        assert_eq!(process.class.get(), HIGH, "the launch still needs it");
+        state.let_go(|| Ok(process))?;
+        assert_eq!(process.class.get(), 3);
+        assert_eq!(
+            process.sets.borrow().iter().filter(|c| **c == 3).count(),
+            1,
+            "given back once"
+        );
+        // A reconnect to the capture that is still there.
+        state.hold_for_stream(|| Ok(process))?;
+        assert_eq!(process.class.get(), HIGH);
+        state.let_go(|| Ok(process))?;
+        assert_eq!(process.class.get(), 3);
+        Ok(())
+    }
+    #[test]
+    fn another_devices_launch_never_lowers_the_class_of_a_running_stream() -> Result<()> {
+        let process = &Fake::new(NORMAL);
+        let mut state = ProcessPriority::new();
+        // A stream on a card with realtime, then a launch and its capture that want high.
+        state.hold_for_stream(|| Ok(process))?;
+        assert_eq!(state.raise(&process, REALTIME)?, REALTIME);
+        assert_eq!(state.raise_and_hold(&process, HIGH)?, REALTIME);
+        assert_eq!(state.raise(&process, HIGH)?, REALTIME);
+        assert!(process.sets.borrow().iter().all(|c| *c == REALTIME));
+        state.let_go(|| Ok(process))?;
+        state.let_go(|| Ok(process))?;
+        assert_eq!(process.class.get(), NORMAL);
+        // Realtime was turned off since: the next stream starts with what the last one had, and
+        // its own capture lowers it.
+        state.hold_for_stream(|| Ok(process))?;
+        assert_eq!(process.class.get(), REALTIME);
+        assert_eq!(state.raise(&process, HIGH)?, HIGH);
+        assert_eq!(process.class.get(), HIGH);
+        Ok(())
+    }
     #[test]
     fn d3dkmt_structs_match_the_kernel_layout() {
         assert_eq!(std::mem::size_of::<Open>(), 12);
@@ -445,8 +688,10 @@ mod tests {
     #[test]
     #[ignore = "requires a native D3D11 GPU"]
     fn live_adapter_configures_amd_high_by_default_and_realtime_when_opted_in() -> Result<()> {
+        let _alone = CLASS_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         let _com = crate::capture::ComGuard::new()?;
         let gpu = crate::capture::Device::new("")?;
+        let held = for_stream();
         let default_cfg = butterpollo_config::config::Config::default();
         configure(&gpu, &default_cfg)?;
         let device = gpu.device.cast::<IDXGIDevice>()?;
@@ -455,14 +700,14 @@ mod tests {
             unsafe { device.GetGPUThreadPriority() }
         };
         assert_eq!(thread()?, HIGHEST_THREAD);
-        let default_class = PROCESS_PRIORITY.lock().unwrap().configured;
+        let default_class = state().configured;
         if butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor) {
             assert_eq!(default_class, Some(HIGH));
         }
         let opted_in =
             butterpollo_config::config::Config::parse("amd_realtime_gpu_priority = true\n")?;
         configure(&gpu, &opted_in)?;
-        let opted_in_class = PROCESS_PRIORITY.lock().unwrap().configured;
+        let opted_in_class = state().configured;
         if butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor) {
             assert!(
                 matches!(opted_in_class, Some(HIGH) | Some(REALTIME)),
@@ -472,7 +717,8 @@ mod tests {
         let off = butterpollo_config::config::Config::parse("capture_gpu_priority = false\n")?;
         configure(&gpu, &off)?;
         assert_eq!(thread()?, NORMAL_THREAD);
-        restore()?;
+        drop(held);
+        assert!(!raised());
         Ok(())
     }
 }

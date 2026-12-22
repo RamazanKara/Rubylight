@@ -169,6 +169,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "privacy_curtain_mode",
     "privacy_curtain_image",
     "steam_big_picture",
+    "steam_account",
 ];
 
 /// Settings read only when the host starts (`restart_required`).
@@ -402,6 +403,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         && !parse_integer(&next.values["wan_encryption_mode"]).is_some_and(|n| (0..=2).contains(&n))
     {
         bail!("wan_encryption_mode must be between 0 and 2");
+    }
+    if changed("mcp_troubleshooting_enabled")
+        && parse_boolean(&next.values["mcp_troubleshooting_enabled"]).is_none()
+    {
+        bail!("mcp_troubleshooting_enabled must be true or false");
     }
     if changed("mcp_computer_use_enabled")
         && parse_boolean(&next.values["mcp_computer_use_enabled"]).is_none()
@@ -646,6 +652,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     if changed("steam_big_picture") && parse_boolean(&next.values["steam_big_picture"]).is_none() {
         bail!("steam_big_picture must be true or false");
     }
+    if changed("steam_account_return")
+        && parse_boolean(&next.values["steam_account_return"]).is_none()
+    {
+        bail!("steam_account_return must be true or false");
+    }
     if changed("library_recent_games")
         && !parse_integer(&next.values["library_recent_games"])
             .is_some_and(|n| (0..=200).contains(&n))
@@ -706,6 +717,10 @@ impl Config {
                 UpdatesMode::TellMe
             }
         }
+    }
+    /// Stream tips on the console's start page (`stream_tips`, on unless turned off).
+    pub fn stream_tips(&self) -> bool {
+        self.boolean("stream_tips", true)
     }
     /// Physical monitor privacy curtain mode: `off` (default), `blank`, or `poster`.
     pub fn privacy_curtain_mode(&self) -> PrivacyCurtainMode {
@@ -912,6 +927,10 @@ impl Config {
     /// Whether Steam-mediated library games automatically open and close Steam Big Picture (`steam_big_picture`, off by default).
     pub fn steam_big_picture(&self) -> bool {
         self.boolean("steam_big_picture", false)
+    }
+    /// Whether the Steam account from before a device's own comes back after the stream (`steam_account_return`, on by default).
+    pub fn steam_account_return(&self) -> bool {
+        self.boolean("steam_account_return", true)
     }
     /// Stylus barrel roll, 0x5500000B (on by default).
     pub fn pen_barrel_roll(&self) -> bool {

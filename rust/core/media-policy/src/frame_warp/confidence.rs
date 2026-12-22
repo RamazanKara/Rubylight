@@ -11,7 +11,7 @@
 //!   the picture did not make ([`Confidence::on_check`]), held for [`SPIKE_HOLD_US`] or until
 //!   the picture follows the input again.
 //!
-//! The state machine (design 04): a stream starts warm from the game's saved prior or cold,
+//! The state machine: a stream starts warm from the game's saved prior or cold,
 //! locks once a model fits, decays while a signal holds, and unlocks after
 //! [`UNLOCK_AFTER_US`] of it until [`CONFIRM`] chunks in a row confirm the model again. The host
 //! sends the confidence as it stands; the client shapes the fall and the rise.
@@ -223,7 +223,7 @@ pub fn scene_change(prev: &Thumbnail, cur: &Thumbnail) -> Option<Scene> {
     scene_change_stats(&prev, &cur)
 }
 
-/// The calibration and confidence states of design 04.
+/// The calibration and confidence states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     /// Off: no work.

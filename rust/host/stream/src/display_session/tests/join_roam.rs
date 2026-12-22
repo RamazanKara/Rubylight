@@ -1036,7 +1036,7 @@ fn hdr_fallback_preserves_display_hdr_warning_across_mode_reports() {
         144_000,
     );
     report.publish(Ok((2560, 1440, 144_000, false)));
-    let fallback = "Requested display HDR state was not applied; capture source HDR is off, so this stream fell back to SDR. Check Windows HDR and the display policy, or reconnect with HDR disabled.";
+    let fallback = "Requested display HDR state was not applied; capture source HDR is off, so this stream fell back to SDR. Check Windows HDR and the display settings, or reconnect with HDR disabled.";
     warnings.set("display_hdr", fallback);
     report.hdr_fell_back();
 

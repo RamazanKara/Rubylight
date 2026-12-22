@@ -357,6 +357,7 @@ impl Machine {
                 })
                 .flatten(),
             launcher: None,
+            launch_step: None,
             radeon_profile: None,
             holder: None,
         }

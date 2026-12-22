@@ -38,7 +38,7 @@ pub fn warning_in<'a>(list: &'a [BrokenClient], user_agent: &str) -> Option<&'a 
 /// `3.2.0`, `3.2` or `3.2.0-rc.1` as numbers. A pre-release counts as its
 /// release, so a broken range that ends at `3.2.0` does not cover `3.2.0-rc.1`;
 /// list such builds by their own range.
-fn version_of(text: &str) -> Option<(u32, u32, u32)> {
+pub(crate) fn version_of(text: &str) -> Option<(u32, u32, u32)> {
     let core = text.split(['-', '+', ' ', '(']).next()?;
     let mut parts = core.split('.').map(str::parse::<u32>);
     let major = parts.next()?.ok()?;

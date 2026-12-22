@@ -4,6 +4,8 @@
 
 All communication with the running streaming host or desktop client uses the shared, `serde`-only localhost IPC wire protocol in `client/protocol/native-api/src/mcp_ipc.rs` (`MAX_IPC_REQUEST_BYTES = 64 KiB`, `MAX_IPC_RESPONSE_BYTES = 16 MiB`, the bridge answers a capture within 5 s and a control action within 2 s; the client waits 1 s longer, and up to 20 s for `request_control`, `select_spectator_display` and `keyboard_type`).
 
+This page is about an assistant that sees the screen and controls it. To let one only find out what is wrong with a stream, see [AI troubleshooting](ai-troubleshooting.md): `rubylight-mcp --troubleshoot`, a permission of its own.
+
 ## Build & Stage
 
 Build via the shared incremental Cargo pool (never leave a private `target/` inside the worktree):
@@ -50,6 +52,7 @@ rubylight-mcp --target auto --dev
 | Flag | Description |
 | --- | --- |
 | `--dev` | Register the 8 `dev_*` diagnostic tools in addition to the 9 computer-use tools (default: off). |
+| `--troubleshoot` | Serve only the [AI troubleshooting](ai-troubleshooting.md#tools) tools, over stdio. Not with `--dev` or `--http`. |
 | `--target auto\|nightjar\|host` | Localhost bridge to connect to (`auto` tries Nightjar first, then Host). |
 | `--socket <path>` | Override the default Unix socket or Windows named-pipe path (when combined with `--manifest`, must match one of the manifest's declared endpoints for `--target` or startup fails closed). |
 | `--manifest <path>` | Load and validate an isolated JSON `RunManifest` (`isolated: true`, non-empty `run_id`, non-installed `profile_dir`, `ports` within `48518..=48599`), scoping `dev_process` ownership/launch verification, restricting endpoint discovery exclusively to manifest endpoints, and verifying `bridge_info` (endpoint + exact `run_id`) on every IPC connect/reconnect. |

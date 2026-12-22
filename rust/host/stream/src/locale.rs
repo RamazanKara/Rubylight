@@ -140,12 +140,12 @@ pub fn lookup<'a>(language: &'a Dictionary, english: &str, path: Option<&str>) -
         .map(String::as_str)
 }
 
-/// Locales whose shipped translations fit the Couch Menu's Latin-1 bitmap font.
+/// Locales whose shipped translations the couch menu's font can draw.
 const COUCH_MENU_LOCALES: &[&str] = &["de", "es", "fr", "it", "pt", "pt_BR", "sv"];
 
 /// A catalogue string by its path (`couch_menu/title`): uses the requested locale
-/// when its shipped translations fit the Couch Menu's Latin-1 bitmap font, falling
-/// back to English for non-Latin-1 scripts or missing/uncovered entries.
+/// when the couch menu's font can draw its shipped translations, falling back
+/// to English for other scripts or missing/uncovered entries.
 pub fn catalogue(raw_locale: &str, path: &str) -> Option<String> {
     let key = format!("/{path}");
     let normalized = locale(raw_locale);

@@ -141,7 +141,7 @@ fn a_deleted_steam_game_stays_out_of_the_sync_until_add_games_brings_it_back() {
     // Deleted from the library, as the console's delete does.
     update_library(&f.host, |apps, document| {
         apps.retain(|app| steam::game_of(app) != Some(570));
-        crate::library::dismiss(document, &app);
+        crate::library::dismiss(document, std::slice::from_ref(&app));
         true
     })
     .unwrap();
@@ -292,6 +292,77 @@ fn a_cover_budget_spends_its_downloads_and_stops_at_its_deadline() {
     let lapsed = CoverBudget::new(8, Duration::ZERO);
     assert!(lapsed.expired());
     assert!(!lapsed.allow_download(), "nothing starts past the deadline");
+}
+
+#[test]
+fn covers_of_a_big_library_follow_each_other_until_none_waits() {
+    let mut missing = 3000;
+    let mut passes = 0;
+    loop {
+        let budget = CoverBudget::new(COVER_DOWNLOADS_PER_PASS, COVER_PASS_BUDGET);
+        let waiting = missing;
+        for _ in 0..waiting {
+            if budget.allow_download() {
+                budget.note_made();
+                missing -= 1;
+            }
+        }
+        passes += 1;
+        if !budget.more() {
+            break;
+        }
+    }
+    assert_eq!((missing, passes), (0, 94));
+    // Nothing done (no network): the usual interval, not a pass a minute.
+    let offline = CoverBudget::new(1, COVER_PASS_BUDGET);
+    assert!(offline.allow_download() && !offline.allow_download());
+    assert!(!offline.more());
+}
+
+#[test]
+fn an_image_server_that_wants_fewer_requests_or_keeps_failing_is_left_alone() {
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let mut store = StorePace::default();
+    // Missing covers are answers, however many there are.
+    (0..100).for_each(|_| store.note(Some(404), None, start));
+    assert!(!store.paused(start));
+    // Three failures in a row pause it for a minute, the next one for two.
+    store.note(None, None, start);
+    store.note(Some(503), None, start);
+    assert!(!store.paused(start));
+    store.note(Some(403), None, start);
+    assert!(store.paused(after(59)) && !store.paused(after(60)));
+    store.note(None, None, after(60));
+    assert!(store.paused(after(179)) && !store.paused(after(180)));
+    // One good answer ends it.
+    store.note(Some(200), None, after(180));
+    store.note(None, None, after(180));
+    assert!(!store.paused(after(180)));
+    // Too many requests: at once, for as long as it says.
+    store.note(Some(429), Some("300"), after(200));
+    assert!(store.paused(after(499)) && !store.paused(after(500)));
+
+    // A paused server takes no download of the pass, and leaves the others alone.
+    let url = "https://paused.invalid/a.jpg";
+    note_store(url, Some(429), None);
+    let budget = CoverBudget::new(2, COVER_PASS_BUDGET);
+    assert!(!budget.allow_download_from(url));
+    assert!(download_artwork(url).is_err());
+    assert!(budget.allow_download_from("https://fine.invalid/a.jpg"));
+    assert!(budget.allow_download_from("https://fine.invalid/b.jpg"));
+}
+
+#[test]
+fn a_stream_that_starts_ends_the_cover_pass() {
+    let f = Fixture::new();
+    let budget = CoverBudget::pass(&f.host, 8);
+    assert!(budget.allow_download());
+    let _stream = f.session(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    assert!(budget.expired() && !budget.allow_download());
 }
 
 #[test]
@@ -866,6 +937,7 @@ mod hsc13_tests {
             fingerprint: 0,
             synced: None,
             failed: None,
+            covers_waiting: false,
         };
         assert!(watch.is_due(11, start));
         watch.record_err(11, start);
@@ -882,5 +954,10 @@ mod hsc13_tests {
         watch.record_ok(12, start + Duration::from_secs(100));
         assert!(!watch.is_due(12, start + Duration::from_secs(399)));
         assert!(watch.is_due(12, start + Duration::from_secs(400)));
+
+        // Covers left waiting: the next sync comes after a minute.
+        watch.covers_waiting = true;
+        assert!(!watch.is_due(12, start + Duration::from_secs(159)));
+        assert!(watch.is_due(12, start + Duration::from_secs(160)));
     }
 }

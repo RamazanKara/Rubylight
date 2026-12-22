@@ -303,6 +303,14 @@ pub(super) async fn steam(
             let id = query.get("appid").and_then(|v| v.parse().ok());
             tokio::task::spawn_blocking(move || butterpollo_stream::steam::games(&h, id)).await
         }
+        // Names of people: for the signed-in console, and in no API token's reach (`tokens.rs`).
+        ("GET", "accounts") => {
+            tokio::task::spawn_blocking(move || Ok(butterpollo_stream::steam_account::list(&h)))
+                .await
+        }
+        ("POST", "accounts/clear") => {
+            tokio::task::spawn_blocking(move || butterpollo_stream::steam_account::clear(&h)).await
+        }
         ("POST", "force_sync") => {
             tokio::task::spawn_blocking(move || {
                 butterpollo_stream::steam::sync(&h).map(|outcome| {
@@ -648,14 +656,8 @@ fn delete_apps(h: &Shared, ids: &[&str]) -> anyhow::Result<usize> {
     let mut doc = h.app_document.read().unwrap().clone();
     // A deleted game stays deleted: no sync adds it again until an import or a restore
     // brings it back.
-    let count = deleted.len();
-    let deleted_apps: Vec<Value> = deleted
-        .iter()
-        .filter_map(|app| app.as_ref().ok().cloned())
-        .collect();
-    for app in deleted {
-        butterpollo_stream::library::dismiss(&mut doc, &app?);
-    }
+    let deleted: Vec<Value> = deleted.into_iter().collect::<Result<_, _>>()?;
+    butterpollo_stream::library::dismiss(&mut doc, &deleted);
     doc["apps"] = serde_json::to_value(&next)?;
     h.save_apps(&doc)?;
     *apps = next;
@@ -665,8 +667,8 @@ fn delete_apps(h: &Shared, ids: &[&str]) -> anyhow::Result<usize> {
     // The deleted apps' converted covers go with them (the library sweep's rules,
     // with the apps write lock released first).
     drop(apps);
-    butterpollo_stream::library::cleanup_deleted_covers(h, &deleted_apps);
-    Ok(count)
+    butterpollo_stream::library::cleanup_deleted_covers(h, &deleted);
+    Ok(deleted.len())
 }
 
 pub(super) async fn library(h: &Shared, method: &Method, action: &str, data: &Value) -> Response {

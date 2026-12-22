@@ -413,7 +413,10 @@ pub(super) fn handle_command(engine: &mut Engine, shared: &Shared, command: Comm
                 );
             }
             Err(error) => {
-                tracing::warn!("webrtc: ignoring ICE restart answer: {error:#}");
+                // The error can quote the browser's answer, so it is a field of its own: the log an
+                // assistant reads keeps this part's sentences.
+                let detail = format!("{error:#}");
+                tracing::warn!(?detail, "webrtc: ignoring ICE restart answer");
             }
         },
         Command::Stop => {}

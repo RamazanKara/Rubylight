@@ -8,6 +8,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
+use super::Way;
 use crate::input::Input;
 use butterpollo_config::config::Config;
 
@@ -207,6 +208,26 @@ impl OpenWith {
     }
 }
 
+/// More keys than this are no hint: Back closes the menu too.
+const MOST_CLOSE_KEYS: usize = 3;
+
+impl OpenWith {
+    /// The keys that close a menu opened `way`, held together, for its
+    /// footer. None for a corner hold, which has no key, and for a chord of
+    /// more than [`MOST_CLOSE_KEYS`].
+    pub fn close_keys(&self, way: Way) -> Vec<&'static str> {
+        let keys = match way {
+            Way::Controller => self.pad_chord.labels(),
+            Way::Keyboard => self.key_chord.labels(),
+            Way::Corner => Vec::new(),
+        };
+        if keys.len() > MOST_CLOSE_KEYS {
+            return Vec::new();
+        }
+        keys
+    }
+}
+
 /// Checks a value for one of [`SETTINGS`] as the console saves it. `Ok`
 /// carries a warning to log when the value works but may not reach the host.
 /// Other keys pass.
@@ -237,29 +258,29 @@ pub fn parse_hold(key: &str, value: &str, range: RangeInclusive<u64>) -> Result<
 }
 
 /// Moonlight's button flags by the names `couch_menu_controller_chord` uses,
-/// in the order a chord is written back.
-const BUTTONS: [(&str, u32); 21] = [
-    ("up", UP),
-    ("down", DOWN),
-    ("left", LEFT),
-    ("right", RIGHT),
-    ("start", START),
-    ("select", SELECT),
-    ("l3", LS_CLK),
-    ("r3", RS_CLK),
-    ("l1", L1),
-    ("r1", R1),
-    ("guide", GUIDE),
-    ("a", A),
-    ("b", B),
-    ("x", X),
-    ("y", 0x8000),
-    ("paddle1", 0x01_0000),
-    ("paddle2", 0x02_0000),
-    ("paddle3", 0x04_0000),
-    ("paddle4", 0x08_0000),
-    ("touchpad", 0x10_0000),
-    ("misc", 0x20_0000),
+/// in the order a chord is written back, and the names on the pad.
+const BUTTONS: [(&str, u32, &str); 21] = [
+    ("up", UP, "Up"),
+    ("down", DOWN, "Down"),
+    ("left", LEFT, "Left"),
+    ("right", RIGHT, "Right"),
+    ("start", START, "Start"),
+    ("select", SELECT, "Back"),
+    ("l3", LS_CLK, "L3"),
+    ("r3", RS_CLK, "R3"),
+    ("l1", L1, "LB"),
+    ("r1", R1, "RB"),
+    ("guide", GUIDE, "Guide"),
+    ("a", A, "A"),
+    ("b", B, "B"),
+    ("x", X, "X"),
+    ("y", 0x8000, "Y"),
+    ("paddle1", 0x01_0000, "P1"),
+    ("paddle2", 0x02_0000, "P2"),
+    ("paddle3", 0x04_0000, "P3"),
+    ("paddle4", 0x08_0000, "P4"),
+    ("touchpad", 0x10_0000, "Touchpad"),
+    ("misc", 0x20_0000, "Share"),
 ];
 const UP: u32 = 0x0001;
 const DOWN: u32 = 0x0002;
@@ -352,7 +373,7 @@ impl PadButtons {
         let mut buttons = 0;
         for name in value.split('+').map(str::trim) {
             let name = name.to_ascii_lowercase();
-            let Some(&(_, bit)) = BUTTONS.iter().find(|(known, _)| *known == name) else {
+            let Some(&(_, bit, _)) = BUTTONS.iter().find(|(known, ..)| *known == name) else {
                 return Err(format!(
                     "couch_menu_controller_chord: unknown button {name:?} in {value:?} \
                      (use select, l3, r3, l1, r1, guide, x, y, paddle1 to paddle4, \
@@ -376,6 +397,11 @@ impl PadButtons {
     pub fn buttons(self) -> u32 {
         self.0
     }
+    /// The chord's buttons as a player knows them, such as L3 and R3.
+    pub fn labels(self) -> Vec<&'static str> {
+        let held = BUTTONS.iter().filter(|(_, bit, _)| self.0 & bit != 0);
+        held.map(|(_, _, label)| *label).collect()
+    }
     /// Why the chord may not reach the host although it is allowed.
     pub fn warning(self) -> Option<&'static str> {
         (self.0 & GUIDE != 0).then_some(
@@ -390,8 +416,8 @@ impl fmt::Display for PadButtons {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut names = BUTTONS
             .iter()
-            .filter(|(_, bit)| self.0 & bit != 0)
-            .map(|(name, _)| name);
+            .filter(|(_, bit, _)| self.0 & bit != 0)
+            .map(|(name, ..)| name);
         if let Some(first) = names.next() {
             f.write_str(first)?;
         }
@@ -408,6 +434,9 @@ pub const KEY_CHORDS: [(&str, u16); 4] = [
     ("ctrl+alt+end", 0x23),
     ("ctrl+alt+insert", 0x2d),
 ];
+
+/// The last key of each of [`KEY_CHORDS`], as its cap says.
+const LAST_KEYS: [&str; KEY_CHORDS.len()] = ["Backspace", "Home", "End", "Insert"];
 
 /// `couch_menu_keyboard_chord`: one of [`KEY_CHORDS`], the first by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -453,6 +482,10 @@ impl KeyChord {
     }
     pub fn key(self) -> u16 {
         KEY_CHORDS[self.0].1
+    }
+    /// The chord's keys as their caps say.
+    pub fn labels(self) -> Vec<&'static str> {
+        vec!["Ctrl", "Alt", LAST_KEYS[self.0]]
     }
     /// The chord's key down with Ctrl and Alt, without Shift. Meta does not
     /// matter.

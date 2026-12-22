@@ -10,7 +10,7 @@ At home a paired device finds the PC by itself. Away from home it needs a way in
 | --- | --- | --- | --- |
 | [Tailscale or another VPN](#tailscale-or-another-vpn) | The PC as if you were at home, from any network, for every client. Nothing on the PC is open to the internet. | An app and an account on the PC and on each device. A relayed route adds delay. | You can install an app on the device. This is the recommended way. |
 | [Automatic port forwarding](#automatic-port-forwarding) | Moonlight and Nightjar reach the PC at your public address. | The streaming ports are open to the internet; the router must allow UPnP, PCP or NAT-PMP. | Your router has a public address and you can't use a VPN. |
-| [Play over the internet](#play-over-the-internet) | Nightjar reaches the PC even where no port can be forwarded, such as behind carrier-grade NAT. | Nightjar only. The device learns the way once on your home network. Two routers that both change ports per destination can't be passed. | Port forwarding is impossible and you use Nightjar. |
+| [Play over the internet](#play-over-the-internet) | Nightjar reaches the PC even where no port can be forwarded, such as behind carrier-grade NAT. | Nightjar only. The device learns the way once, at home or through a VPN. Two routers that both change ports per destination can't be passed. | Port forwarding is impossible and you use Nightjar. |
 | [Invite a friend over the internet](multiclient.md#invite-a-friend-over-the-internet) | A friend with Nightjar joins your game from a one-time link, with no PIN and no port forwarding. | Guest rights only, for a day by default; you are asked before they join. | You want to share your game with a friend who uses Nightjar. |
 | [Guests in the browser](browser-guests.md) | A friend watches or plays along from a link, with no app and no pairing. | The guest ports are reachable from where the friend is; **Invite → On the internet** asks your router to forward them. | You want to share your game with someone else, not play your own. |
 
@@ -34,8 +34,8 @@ Rubylight treats a Tailscale connection as your own network: it needs no port fo
 **Play over the internet** (**Settings → Network → Discovery and internet**, off by default, applies after a restart) lets Nightjar reach the PC when no port can be forwarded. The PC and the device find each other through a public peer-to-peer directory that holds only encrypted notes, and open a direct path through both routers. No server of ours or anyone else's carries the stream ([how it works](internet-play.md), [privacy](privacy.md#third-party-services)).
 
 1. Turn it on and restart Rubylight.
-2. Open Nightjar once on your home network, so the device learns the way.
-3. Away from home, Nightjar tries your network, the PC's IPv6 address, a forwarded port and then the direct path, in that order. The PC's line names the path in use, or says what to do when none works.
+2. Open Nightjar once at home or through a VPN such as Tailscale, so the device learns the way.
+3. Away from home, Nightjar tries your network, the PC's IPv6 address and a forwarded port, and looks for the direct path as well if none of them answers within a second. The PC's line names the path in use, or says what to do when none works.
 
 Leave it off if every device you use away from home has a VPN.
 

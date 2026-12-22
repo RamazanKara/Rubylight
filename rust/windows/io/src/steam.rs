@@ -9,6 +9,8 @@ use windows::{
     core::PCWSTR,
 };
 
+pub mod account;
+
 /// A string registry value; an empty `value` reads the key's default value.
 pub(crate) fn registry_string(root: HKEY, key: &str, value: &str) -> Option<String> {
     let key: Vec<u16> = key.encode_utf16().chain(Some(0)).collect();
@@ -43,6 +45,13 @@ pub fn is_running() -> bool {
     })
 }
 
+/// The folder the signed-in user's Steam last ran from. SYSTEM's own HKCU has no Steam: their
+/// hive has it.
+fn users_own() -> Option<PathBuf> {
+    let key = format!(r"{}\Software\Valve\Steam", crate::process::user_sid()?);
+    registry_string(HKEY_USERS, &key, "SteamPath").map(PathBuf::from)
+}
+
 /// Steam installations: the installer's and the signed-in user's registry
 /// entries, then the usual folders. The host runs as SYSTEM, so the signed-in user's folders come
 /// from that user's environment, and a folder on a network share is skipped.
@@ -60,17 +69,7 @@ pub fn roots() -> Vec<PathBuf> {
     .filter_map(|(root, key, value)| registry_string(root, key, value))
     .map(PathBuf::from)
     .collect();
-    // SYSTEM's own HKCU has no Steam: the signed-in user's hive has the
-    // folder Steam runs from.
-    if let Some(path) = crate::process::user_sid().and_then(|sid| {
-        registry_string(
-            HKEY_USERS,
-            &format!(r"{sid}\Software\Valve\Steam"),
-            "SteamPath",
-        )
-    }) {
-        candidates.push(PathBuf::from(path));
-    }
+    candidates.extend(users_own());
     let user = crate::process::user_environment().unwrap_or_default();
     for variable in ["PROGRAMFILES(X86)", "PROGRAMFILES"] {
         if let Some(folder) = std::env::var_os(variable) {

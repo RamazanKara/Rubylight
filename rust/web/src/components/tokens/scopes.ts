@@ -5,8 +5,11 @@ export function displayPath(path: string): string {
   return path.replace(/\[\^\/\]\+/g, '{id}').replace(/\[0-9\]\+/g, '{number}');
 }
 
-/** Only the signed-in console can decide pairing requests. Mirrors the host's session-only list. */
-export const SESSION_ONLY_SCOPES: readonly string[] = ['/api/pin', '/api/otp', '/api/pairing/qr', '/api/clients/pending/deny'];
+/** Only the signed-in console can decide pairing requests and stream tips. Mirrors the host's session-only list. */
+export const SESSION_ONLY_SCOPES: readonly string[] = [
+  '/api/pin', '/api/otp', '/api/pairing/qr', '/api/clients/pending/deny',
+  '/api/advice', '/api/advice/answer', '/api/advice/undo',
+];
 
 /** Whether a scope path needs the host sign-in session, by the host's own list when given. */
 export function isSessionOnlyScope(path: string, sessionOnly: readonly string[] = SESSION_ONLY_SCOPES): boolean {

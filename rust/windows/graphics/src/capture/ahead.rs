@@ -1,5 +1,6 @@
 //! Which GPU devices were made before the stream they are for, and still exist: those of a launch
-//! ([`super::prepared`]) and of the encoder's rehearsal. Windows hands out a stale adapter while
+//! ([`super::prepared`]), of the encoder's rehearsal, and those a thread beside a stream still holds
+//! ([`on_the_side`]). Windows hands out a stale adapter while
 //! the process holds a device older than a display that arrives, so a launch that makes a display
 //! waits here for them ([`wait_gone`]). A driver call cannot be interrupted, and one can take
 //! seconds: 5.7 in a recorded rehearsal, 16.4 for Quick Sync's conversion (#257).
@@ -11,8 +12,15 @@ use std::{
 
 struct Contents {
     issued: u64,
-    /// Devices that exist or are being made, and whether a launch already waited for them in vain.
-    alive: Vec<(u64, bool)>,
+    /// Devices that exist or are being made.
+    alive: Vec<Alive>,
+}
+struct Alive {
+    id: u64,
+    /// Somebody already waited for it in vain.
+    given_up: bool,
+    /// Held by a thread of [`on_the_side`].
+    on_the_side: bool,
 }
 struct Ahead {
     contents: Mutex<Contents>,
@@ -28,7 +36,7 @@ pub struct Early {
 }
 impl Drop for Early {
     fn drop(&mut self) {
-        self.of.lock().alive.retain(|(id, _)| *id != self.id);
+        self.of.lock().alive.retain(|device| device.id != self.id);
         self.of.changed.notify_all();
     }
 }
@@ -56,17 +64,48 @@ impl Ahead {
         self.contents.lock().unwrap_or_else(PoisonError::into_inner)
     }
     fn early(&'static self) -> Early {
+        self.announce(false)
+    }
+    fn announce(&'static self, on_the_side: bool) -> Early {
         let mut contents = self.lock();
         contents.issued += 1;
         let id = contents.issued;
-        contents.alive.push((id, false));
+        contents.alive.push(Alive {
+            id,
+            given_up: false,
+            on_the_side,
+        });
         Early { of: self, id }
     }
     /// Whether a wait would wait: one that a launch gave up on does not count.
     fn any(&self) -> bool {
-        self.lock().alive.iter().any(|(_, given_up)| !given_up)
+        self.lock().alive.iter().any(|device| !device.given_up)
+    }
+    fn on_the_side(
+        &'static self,
+        name: &str,
+        work: impl FnOnce() + Send + 'static,
+    ) -> std::io::Result<()> {
+        let early = self.announce(true);
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                lower_current_thread();
+                work();
+                // What `work` held is gone with it.
+                drop(early);
+            })
+            .map(drop)
     }
     fn wait_gone(&self, limit: Duration, stop: &dyn Fn() -> bool) -> Waited {
+        self.wait(limit, stop, |_| true)
+    }
+    fn wait(
+        &self,
+        limit: Duration,
+        stop: &dyn Fn() -> bool,
+        for_it: impl Fn(&Alive) -> bool,
+    ) -> Waited {
         let began = Instant::now();
         let mut waited = Waited {
             took: Duration::ZERO,
@@ -74,12 +113,12 @@ impl Ahead {
         };
         loop {
             let mut contents = self.lock();
-            if contents.alive.iter().all(|(_, given_up)| *given_up) {
+            if !contents.alive.iter().any(|d| for_it(d) && !d.given_up) {
                 return waited;
             }
             if began.elapsed() >= limit {
-                for (_, given_up) in &mut contents.alive {
-                    *given_up = true;
+                for device in contents.alive.iter_mut().filter(|d| for_it(d)) {
+                    device.given_up = true;
                 }
                 waited.gave_up = true;
                 return waited;
@@ -106,6 +145,22 @@ pub fn early() -> Early {
     AHEAD.early()
 }
 
+/// Runs `work`, which owns a device of the running stream, on a thread of its own below normal
+/// priority: it runs beside the game. The device counts as an older one until `work` is over. An
+/// error means that there is no thread, and `work` is dropped.
+pub fn on_the_side(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    AHEAD.on_the_side(name, work)
+}
+
+fn lower_current_thread() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: the pseudo handle of the current thread needs no closing, and the call takes no
+    // pointers.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+}
+
 /// Whether [`wait_gone`] has anything to wait for.
 pub fn any() -> bool {
     AHEAD.any()
@@ -115,6 +170,13 @@ pub fn any() -> bool {
 /// at once.
 pub fn wait_gone(limit: Duration, stop: &dyn Fn() -> bool) -> Waited {
     AHEAD.wait_gone(limit, stop)
+}
+
+/// [`wait_gone`] for the threads of [`on_the_side`] alone, for a capture that opens again on a new
+/// device: they can still hold its old one. A launch of another client meanwhile has nothing to do
+/// with it.
+pub fn wait_side_gone(limit: Duration, stop: &dyn Fn() -> bool) -> Waited {
+    AHEAD.wait(limit, stop, |device| device.on_the_side)
 }
 
 #[cfg(test)]
@@ -154,6 +216,42 @@ mod tests {
         drop(second);
         let waited = launch.join().expect("the launch went on");
         assert!(waited.took > Duration::ZERO && !waited.gave_up);
+    }
+
+    #[test]
+    fn a_thread_beside_the_stream_is_waited_for_until_its_device_is_gone() {
+        /// Stands for the device: gone when dropped.
+        struct Fake(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Fake {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let ahead = ahead();
+        let gone = std::sync::Arc::default();
+        let device = Fake(std::sync::Arc::clone(&gone));
+        let (go_on, slow) = std::sync::mpsc::channel::<()>();
+        let work = move || {
+            let _device = device;
+            let _ = slow.recv();
+        };
+        ahead.on_the_side("slow-driver", work).unwrap();
+        // Another client's launch is no reason for this stream's capture to wait.
+        let launch = ahead.early();
+        let side = |device: &Alive| device.on_the_side;
+        let (waiting, waits) = std::sync::mpsc::channel();
+        let reopen =
+            std::thread::spawn(move || ahead.wait(LONG, &|| waiting.send(()).is_err(), side));
+        waits.recv().expect("the capture waits");
+        waits.recv().expect("the thread is still at it");
+        assert!(ahead.any() && !gone.load(std::sync::atomic::Ordering::Acquire));
+        drop(go_on);
+        let waited = reopen.join().expect("the capture opened again");
+        assert!(waited.took > Duration::ZERO && !waited.gave_up);
+        assert!(gone.load(std::sync::atomic::Ordering::Acquire));
+        assert!(ahead.any(), "the launch's own device is there still");
+        drop(launch);
+        assert!(!ahead.any());
     }
 
     #[test]

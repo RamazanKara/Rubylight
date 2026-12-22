@@ -105,6 +105,12 @@ class CleaningUp(unittest.TestCase):
             for name, value in kept.items():
                 setattr(wr, name, value)
 
+    def test_nothing_starts_where_windows_would_ask_a_person_for_the_rights(self):
+        self.assertFalse(wr.asks_first(1, 0))
+        self.assertFalse(wr.asks_first(0, 5))
+        for prompt in (1, 2, 3, 4, 5):
+            self.assertTrue(wr.asks_first(1, prompt))
+
     def test_a_failed_step_that_all_others_need_ends_the_run(self):
         turn = wr.Run.__new__(wr.Run)
         turn.hang, turn.guard, turn.owned, turn.over, turn.expired = None, None, [], None, wr.threading.Event()

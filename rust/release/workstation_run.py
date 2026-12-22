@@ -4,10 +4,10 @@ usage: workstation_run.py prepare --package DIR                       records th
        workstation_run.py run --package DIR --tools DIR [--hands] [--switch-installed-driver]
        workstation_run.py clean                                       puts everything back, any time, again and again
        workstation_run.py status
-       workstation_run.py start --package DIR --tools DIR [...]        prepare and run with nobody at the PC, also by SSH
+       workstation_run.py start --package DIR --tools DIR [...]        prepare and run with nobody at the PC, as a job of the queue
        workstation_run.py runner --package DIR --tools DIR --old DIR   on GitHub's throw-away Windows
 
-All of them need an administrator. `--package` is what rust/build.ps1 -Package lays out, unpacked. `--tools` holds
+All but `start` need an administrator. `--package` is what rust/build.ps1 -Package lays out, unpacked. `--tools` holds
 game_probe.exe, nightjar-cli.exe with its DLLs, and driver_tests.exe (the test program of butterpollo-win-io);
 on GitHub only the last one.
 
@@ -19,9 +19,10 @@ prepare   refuses a PC that Work can't run on, Windows Home first of all. Writes
 run       starts an isolated host (own profile, ports and RunManifest) as SYSTEM through one scheduled task,
           goes through STEPS, each with a time limit, and cleans up, also after a failure. `--hands` keeps the
           host running at the end for the steps that need a person.
-start     does both in the session at the screen through a scheduled task that deletes itself first, and writes to
-          RubylightWorkRun/last.log in the account's folder. Where a person would be needed, such as for a new
-          sign-in, it cleans up and ends.
+start     does both from an ordinary program in the session at the screen, on a PC that gives administrators their
+          rights without asking. It writes to RubylightWorkRun/last.log in the account's folder and goes on if the
+          program that started it is ended. Where a person would be needed, such as for a new sign-in, it cleans
+          up and ends.
 clean     ends the host and its child session, takes the test driver and the test certificate out, turns child
           sessions, clipboard settings and default sound devices back, and compares the PC with RECORD.
 
@@ -50,7 +51,7 @@ from gpu_hang import EXIT_GPU_HANG, Guard
 
 FOLDER = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'RubylightWorkRun'
 RECORD = FOLDER / 'record.json'
-HOST_TASK, CLEAN_TASK, START_TASK = 'RubylightWorkRun-host', 'RubylightWorkRun-clean', 'RubylightWorkRun-start'
+HOST_TASK, CLEAN_TASK = 'RubylightWorkRun-host', 'RubylightWorkRun-clean'
 SUBJECT = 'CN=Rubylight isolated run (throw-away test certificate)'
 # Inside the block of isolated tests, 48518 to 48599. The host's other ports follow from its HTTP port.
 HTTP, WORK_PORT = 48523, 48590
@@ -61,7 +62,7 @@ EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboar
 # Work refuses to start with one of these on.
 PRIVACY = ('EnableClipboardHistory', 'EnableCloudClipboard')
 ELSEWHERE = 'Start this at the PC itself, not through Remote Desktop or SSH.'
-# What `start` writes, for reading it by SSH.
+# What `start` writes, for reading it from elsewhere.
 LOG = pathlib.Path.home() / 'RubylightWorkRun' / 'last.log'
 LOUD = .001  # A default output above this plays something.
 CLIPBOARD = r'Software\Microsoft\Clipboard'
@@ -1285,8 +1286,6 @@ def run(pc, args):
 
 def unattended(pc, args):
     """`prepare` and `run` with nobody there: what needs a person ends it, with the PC as it was."""
-    with contextlib.suppress(Exception):
-        du.run(['schtasks', '/delete', '/f', '/tn', START_TASK], ok=None)  # This very task; it goes on without it.
     if code := prepare(pc, args):
         return code
     try:
@@ -1299,18 +1298,45 @@ def unattended(pc, args):
         return 1
 
 
-def start(args):
-    """Starts `unattended` in the session at the screen, with the administrator rights of whoever calls this."""
+def asks_first(uac, prompt):
+    """Whether Windows shows a question before it gives an administrator's program its rights."""
+    return bool(uac) and prompt != 0
+
+
+def start(pc, args):
+    """Runs `unattended` with administrator rights from an ordinary program of the person who is signed in, such as
+    a job of the test queue, and repeats what it writes. It goes on by itself if this program is ended."""
+    import winreg
+    if pc.session() != pc.console():
+        raise Refused(ELSEWHERE)
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System') as policy:
+        uac, prompt = (winreg.QueryValueEx(policy, name)[0] for name in ('EnableLUA', 'ConsentPromptBehaviorAdmin'))
+    if asks_first(uac, prompt):
+        raise Refused('Windows would ask for administrator rights on the screen, and nobody is there to answer.')
+
+    class Execute(ctypes.Structure):
+        _fields_ = [('size', ctypes.c_ulong), ('mask', ctypes.c_ulong), ('window', ctypes.c_void_p), ('verb', ctypes.c_wchar_p),
+                    ('file', ctypes.c_wchar_p), ('parameters', ctypes.c_wchar_p), ('folder', ctypes.c_wchar_p), ('show', ctypes.c_int),
+                    ('instance', ctypes.c_void_p), ('ids', ctypes.c_void_p), ('kind', ctypes.c_wchar_p), ('key', ctypes.c_void_p),
+                    ('hotkey', ctypes.c_ulong), ('icon', ctypes.c_void_p), ('process', ctypes.c_void_p)]
     command = [str(pathlib.Path(__file__).resolve()), 'unattended', '--package', str(args.package), '--tools', str(args.tools)]
     command += ['--switch-installed-driver'] if args.switch_installed_driver else []
-    words = subprocess.list2cmdline(command).replace("'", "''")
-    du.powershell(rf"""
-        $action = New-ScheduledTaskAction -Execute '{sys.executable}' -Argument '{words}'
-        $person = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
-        Register-ScheduledTask -TaskName '{START_TASK}' -Action $action -Principal $person -Force | Out-Null
-        Start-ScheduledTask -TaskName '{START_TASK}'""")
-    print(f'Started. It writes to {LOG}.')
-    return 0
+    LOG.unlink(missing_ok=True)
+    # Hand the process over, show no error box, no window.
+    execute = Execute(size=ctypes.sizeof(Execute), mask=0x40 | 0x400, verb='runas', file=sys.executable,
+                      parameters=subprocess.list2cmdline(command), show=0)
+    if not ctypes.WinDLL('shell32', use_last_error=True).ShellExecuteExW(ctypes.byref(execute)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    print(f'Started. It writes to {LOG}.', flush=True)
+    process, code, told = ctypes.c_void_p(execute.process), ctypes.c_ulong(), 0
+    while True:
+        over = pc.kernel.WaitForSingleObject(process, 1000) == 0
+        text = LOG.read_text(encoding='utf-8', errors='replace') if LOG.is_file() else ''
+        print(text[told:], end='', flush=True)
+        told = len(text)
+        if over:
+            pc.kernel.GetExitCodeProcess(process, ctypes.byref(code))
+            return code.value
 
 
 def clean_now(pc, if_due):
@@ -1387,7 +1413,7 @@ def main():
     parser.add_argument('--if-due', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     hosted = os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
-    if os.name != 'nt' or not ctypes.windll.shell32.IsUserAnAdmin():
+    if os.name != 'nt' or not (args.what == 'start' or ctypes.windll.shell32.IsUserAnAdmin()):
         parser.error('it needs Windows and an administrator')
     if (args.what == 'runner') and not hosted:
         parser.error('runner replaces the installed gamepad driver: only a GitHub-hosted Windows runner may run it')
@@ -1401,9 +1427,13 @@ def main():
     os.environ.pop('PSModulePath', None)
     if args.what == 'host':
         return host_as_system(json.loads((FOLDER / 'host.json').read_text(encoding='utf-8')))
-    if args.what == 'start':
-        return start(args)
     pc = Pc()
+    if args.what == 'start':
+        try:
+            return start(pc, args)
+        except Refused as why:
+            print(f'{why} Nothing was changed.')
+            return 1
     if args.what == 'status':
         record = load()
         print(json.dumps({key: value for key, value in (record or {'phase': 'nothing open'}).items() if key != 'before'}, indent=1))

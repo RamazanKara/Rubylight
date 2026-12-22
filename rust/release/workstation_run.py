@@ -429,6 +429,15 @@ class Pc:
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion') as key:
             return winreg.QueryValueEx(key, 'EditionID')[0]
 
+    def steam_game(self, sid):
+        """The game Steam runs, 0 without one or without Steam."""
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_USERS, rf'{sid}\Software\Valve\Steam') as key:
+                return winreg.QueryValueEx(key, 'RunningAppID')[0]
+        except FileNotFoundError:
+            return 0
+
     def signed_in(self, sid):
         """Whether the person's own settings can be read and written now."""
         import winreg
@@ -577,6 +586,64 @@ def new_sessions(pc, record):
     ours = [number for number in new if number not in others and
             (number in now or open_now[number] and [number, open_now[number]] in record['ours'])]
     return ours, [number for number in new if number not in ours]
+
+
+# Rubylight 8.0.2 asks Windows only once whether the child session of its own Work check is gone. When that comes too
+# early, this note stays and the host counts as busy until it restarts, with nobody at it.
+LEFT_NOTE = {'version': 2, 'pending': [{'owner': 'rubylight.windows.child.v1', 'generation': 1, 'step': 'desktop',
+                                        'resource': 'supervised-child', 'previous': False, 'desired': True}]}
+LEFT_FOR = 3600
+APP_STARTS = re.compile(r'(?:Moonlight|WebRTC) session launched|starting the deferred application|Co-op helper: session')
+
+
+def installed_host():
+    """What the installed host says of itself, the note it left and when, and its last line on an app. Only read."""
+    from e2e_host import INSTALLED_LOG
+    import requests, xml.etree.ElementTree as ET
+    with requests.Session() as plain:
+        plain.trust_env = False
+        info = ET.fromstring(plain.get('http://127.0.0.1:47989/serverinfo', timeout=3).text)
+    names = ('RustHostVersion', 'state', 'currentgame', 'RustHostSessionCount', 'RustHostPendingSessionCount', 'RustHostApplicationActive')
+    path, last = INSTALLED_LOG.parents[1] / 'workstation-recovery-v2.json', None
+    for line in INSTALLED_LOG.read_text(errors='replace').splitlines():
+        if APP_STARTS.search(line):
+            last = 'started'
+        elif 'stopping the application' in line:
+            last = 'stopped'
+    return {**{name: info.findtext(name) for name in names}, 'last_app': last,
+            'note': path.read_text() if path.exists() else None, 'note_time': path.stat().st_mtime if path.exists() else None}
+
+
+def only_left_note(host, child, ours, steam, now):
+    """Why the installed host may be in use after all. None: it only waits for a child session that is long gone."""
+    said = tuple(host[name] for name in ('state', 'currentgame', 'RustHostSessionCount', 'RustHostPendingSessionCount', 'RustHostApplicationActive'))
+    if said != ('SUNSHINE_SERVER_FREE', '0', '0', '0', '1'):
+        return 'it does not say that it is free'
+    try:
+        if json.loads(host['note'] or 'null') != LEFT_NOTE:
+            return 'no note of exactly one Work check is there'
+    except ValueError:
+        return 'its note cannot be read'
+    if now - host['note_time'] < LEFT_FOR:
+        return 'its note is less than an hour old'
+    if child is not None and child not in ours:
+        return 'a child session is open'
+    if host['last_app'] != 'stopped':
+        return 'its log does not end with a stopped app'
+    return f'Steam runs the game {steam}' if steam else None
+
+
+def installed_free(pc, record):
+    """The installed host is idle, or busy only with that note. Anything else is raised as `installed_idle` says it."""
+    from e2e_host import installed_idle
+    try:
+        installed_idle()
+    except AssertionError as busy:
+        if str(busy) != 'the installed host runs an app':
+            raise
+        ours = new_sessions(pc, record)[0] if record.get('people') else []
+        if why := only_left_note(installed_host(), pc.child(), ours, pc.steam_game(record['sid']), time.time()):
+            raise AssertionError(f'{busy}: {why}') from busy
 
 
 def not_proven(numbers):
@@ -1029,9 +1096,8 @@ class Run:
 
     def undisturbed(self):
         """Before every step: the run must not get into the way of somebody who came meanwhile."""
-        from e2e_host import installed_idle
         try:
-            installed_idle()
+            installed_free(self.pc, self.record)
         except Exception as busy:  # No answer is no "idle" either.
             self.report.check('the installed Rubylight is idle', False, f'{type(busy).__name__}: {busy}')
             raise du.Stop('somebody uses the installed Rubylight') from busy
@@ -1487,7 +1553,6 @@ def evidence():
 
 
 def run(pc, args):
-    from e2e_host import installed_idle
     record = load()
     if not record or record['phase'] != 'prepared':
         raise Refused('Run `workstation_run.py prepare` first, then sign out and in again.' if not record else
@@ -1497,7 +1562,8 @@ def run(pc, args):
     if pc.child() is not None:
         raise Refused('A child session is open already. It is not ours.')
     try:
-        installed_idle()
+        installed_free(pc, record)
+        host_before = installed_host()
     except AssertionError as busy:
         raise Refused(f'Not now: {busy}.') from busy
     password = None
@@ -1514,6 +1580,7 @@ def run(pc, args):
     # Whoever is signed in now was there before the first session of this run.
     note(record, phase='running', boot=boot(), people=sorted(pc.sessions()), ours=[])
     turn = Run(pc, record, args, report, monitor, password)
+    (report.folder / 'installed-host.json').write_text(json.dumps({'before': host_before}, indent=1))
     code = 1
     try:
         try:
@@ -1529,6 +1596,13 @@ def run(pc, args):
             time.sleep(STALL_GRACE)
         turn.look_for_hang()
         whole = clean(pc, record, report.check)
+        try:
+            host_after = installed_host()
+        except Exception as error:
+            host_after = {'error': f'{type(error).__name__}: {error}'}
+        (report.folder / 'installed-host.json').write_text(json.dumps({'before': host_before, 'after': host_after}, indent=1))
+        report.check('the installed host kept its note as it was', all(host_after.get(name) == host_before[name] for name in ('note', 'note_time')),
+                     host_after.get('error', ''))
         # Windows writes its report of a hang some seconds later.
         if turn.look_for_hang():
             report.check('no AMD video-engine hang until the end', False, turn.hang)

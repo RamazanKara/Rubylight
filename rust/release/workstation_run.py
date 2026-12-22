@@ -10,9 +10,11 @@ All of them need an administrator. `--package` is what rust/build.ps1 -Package l
 game_probe.exe, nightjar-cli.exe with its DLLs, and driver_tests.exe (the test program of butterpollo-win-io);
 on GitHub only the last one.
 
-prepare   refuses a PC that Work can't run on. Writes RECORD before it changes anything, lists the exact commands that bring the installed
-          gamepad driver back in RESTORE.txt, and turns Windows child sessions on. Then the person signs out
-          and in again with the password, which Windows needs before it opens such a session.
+prepare   refuses a PC that Work can't run on, Windows Home first of all. Writes RECORD before it changes
+          anything, lists the exact commands that bring the installed gamepad driver back in RESTORE.txt, proves
+          that the clean-up task can start, and turns Windows child sessions on. If they were off, or the last
+          sign-in was not with the password, the person signs out and in again with the password, which Windows
+          needs before it opens such a session.
 run       starts an isolated host (own profile, ports and RunManifest) as SYSTEM through one scheduled task,
           goes through STEPS, each with a time limit, and cleans up, also after a failure. `--hands` keeps the
           host running at the end for the steps that need a person.
@@ -21,7 +23,11 @@ clean     ends the host and its child session, takes the test driver and the tes
 
 A second scheduled task looks every five minutes and cleans up when this script died, Windows restarted, or
 nobody came back after `prepare` (see `due`). A child session that does not end is never answered with a
-restart: the run stops, says so, and leaves the rest of its record for a person.
+restart: the run stops, says so, and leaves the rest of its record for a person. After a restart nobody may be
+signed in yet: everything of the PC itself goes back at once, the person's own settings and the comparison follow
+with the sign-in.
+
+No setting of a monitor is changed. The one ordinary stream shows the 1080p monitor and no other.
 
 The installed Rubylight is not touched. Its gamepad device keeps its driver: the test driver only waits in
 Windows' driver store, where the pads of a test find it. The published drivers up to 8.0.2 have no private
@@ -47,9 +53,10 @@ HTTP, WORK_PORT = 48523, 48590
 # After this long a PC that was only prepared goes back by itself.
 FORGOTTEN = 3 * 3600
 # What has to be as before. Everything else in the comparison is Windows' own life and only listed.
-EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboard', 'sound', 'remote_desktop')
+EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboard', 'sound', 'remote_desktop', 'screens')
 # Work refuses to start with one of these on.
 PRIVACY = ('EnableClipboardHistory', 'EnableCloudClipboard')
+ELSEWHERE = 'Start this at the PC itself, not through Remote Desktop or SSH.'
 LOUD = .001  # A default output above this plays something.
 CLIPBOARD = r'Software\Microsoft\Clipboard'
 
@@ -69,6 +76,31 @@ def due(record, now, held):
 
 class Refused(Exception):
     """The run can't start here, and nothing was changed."""
+
+
+def no_work(edition):
+    """Why Windows itself has no Work here, None if it does. The host's own list: rust/windows/io/src/workstation.rs."""
+    if edition.startswith(('Professional', 'Education', 'Enterprise')):
+        return None
+    name = 'Windows Home' if edition.startswith('Core') else f'the Windows edition "{edition}"'
+    return f'This is {name}, which can\'t run Workstation Mode. It needs Windows Pro, Education or Enterprise.'
+
+
+def test_monitor(diagnostics):
+    """The device id of the monitor that the ordinary stream shows: the only one, or the only one with 1080p.
+    `diagnostics` is what `butterpollo.exe --diagnostics` prints."""
+    sizes = {display['display_name']: (display['width'], display['height']) for display in diagnostics['displays']}
+    monitors = diagnostics['monitors']
+    if len(monitors) > 1:
+        monitors = [monitor for monitor in monitors if sizes.get(monitor['display_name']) == (1920, 1080)]
+    if len(monitors) != 1:
+        raise Refused(f'The run needs exactly one 1080p monitor for its ordinary stream, and {len(monitors)} are on.')
+    return monitors[0]['device_id']
+
+
+def restarted(before, now):
+    """Whether Windows started again between two readings of `boot`. The clock is set a little now and then."""
+    return before is not None and abs(now - before) > 60
 
 
 def obstacles(state):
@@ -98,6 +130,8 @@ def compare(before, after):
     found, after = {}, same_driver(before, after)
     for kind in sorted(before.keys() | after.keys()):
         old, new = before.get(kind), after.get(kind)
+        if kind == 'screens' and None in (old, new):
+            continue  # SYSTEM in session 0 sees no monitor.
         if isinstance(old, list) and isinstance(new, list):
             old, new = ([item for item in items if 'RubylightWorkRun' not in item] for items in (old, new))
             lines = [f'gone: {item}' for item in sorted((Counter(old) - Counter(new)).elements())]
@@ -316,6 +350,31 @@ class Pc:
         read = lambda path: (data := path.read_bytes()).decode('utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig', 'replace')
         return pad_packages((path.name, read(path)) for path in folder.glob('oem*.inf'))
 
+    def edition(self):
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows NT\CurrentVersion') as key:
+            return winreg.QueryValueEx(key, 'EditionID')[0]
+
+    def signed_in(self, sid):
+        """Whether the person's own settings can be read and written now."""
+        import winreg
+        try:
+            winreg.OpenKey(winreg.HKEY_USERS, rf'{sid}\Software').Close()
+            return True
+        except FileNotFoundError:
+            return False
+
+    def screens(self):
+        """Each monitor's place, size, refresh rate and which is the main one. None where no monitor can be seen."""
+        if self.session() != self.console():
+            return None
+        from e2e_result import display_refresh
+        found = json.loads(du.powershell(r'''
+            Add-Type -AssemblyName System.Windows.Forms
+            ConvertTo-Json -Compress -InputObject @([Windows.Forms.Screen]::AllScreens | ForEach-Object {
+                "$($_.DeviceName) $($_.Bounds)$(if ($_.Primary) { ' main' })" })'''))
+        return [f'{line} {display_refresh(line.split(" ")[0])} Hz' for line in found]
+
     def owner(self):
         """The SID of the person at the PC, whose settings count, also when SYSTEM asks."""
         return du.powershell(r'''
@@ -386,7 +445,7 @@ class Pc:
     def state(self, sid):
         """Everything `compare` looks at."""
         return {**du.snapshot(), 'children': self.children(), 'gamepad': self.gamepad(), 'sound': self.sound(),
-                'clipboard': self.clipboard(sid), 'remote_desktop': self.remote_desktop()}
+                'clipboard': self.clipboard(sid), 'remote_desktop': self.remote_desktop(), 'screens': self.screens()}
 
 
 # The run's own files and tasks.
@@ -438,7 +497,7 @@ def make_folder():
     du.run(['icacls', str(FOLDER), '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX'])
     du.run(['icacls', str(FOLDER), '/setowner', '*S-1-5-32-544'])
     here = pathlib.Path(__file__).parent
-    for name in ('workstation_run.py', 'driver_update.py', 'gpu_hang.py'):
+    for name in ('workstation_run.py', 'driver_update.py', 'gpu_hang.py', 'e2e_result.py'):
         shutil.copy2(here / name, FOLDER / name)
 
 
@@ -512,14 +571,22 @@ def record_pc(pc, package, work=True):
         write(FOLDER / 'RESTORE.txt', restore_text(gamepad, backup))
         record = dict(phase='preparing', sid=sid, before=state, pad_packages=pc.pad_packages(), child=None, package=str(package))
         note(record)
+        # Whether SYSTEM can start the clean-up at all. It finds this script at work and does nothing.
+        if code := du.as_system([sys.executable, FOLDER / 'workstation_run.py', 'clean', '--if-due'], 60):
+            raise Refused(f'The clean-up can\'t start as SYSTEM (exit code {code}).')
+        system_task(CLEAN_TASK, ['clean', '--if-due'], '/sc', 'minute', '/mo', '5')
     except BaseException:
         shutil.rmtree(FOLDER)
         raise
-    system_task(CLEAN_TASK, ['clean', '--if-due'], '/sc', 'minute', '/mo', '5')
     return record
 
 
 def prepare(pc, args):
+    # First of all: without Work there is nothing to record.
+    if why := no_work(pc.edition()):
+        raise Refused(why)
+    if pc.session() != pc.console():
+        raise Refused(ELSEWHERE)
     record = record_pc(pc, args.package)
     if not record['before']['children']:
         pc.set_children(True)
@@ -571,6 +638,8 @@ def test_packages(pc, record):
 
 def driver_out(pc, record):
     """The test driver out again, and the installed device back on its own package."""
+    if not record.get('driver'):
+        return  # Never staged. The pads in Windows then belong to the installed Rubylight.
     for instance in json.loads(du.powershell(r'''
             ConvertTo-Json -Compress -InputObject @(Get-PnpDevice -ErrorAction SilentlyContinue |
                 Where-Object InstanceId -Like 'SWD\RubylightXInput\*' | ForEach-Object InstanceId)''')):
@@ -648,19 +717,24 @@ CLEANING = (('the isolated host is gone', host_out), ('its child session is gone
 
 
 def clean(pc, record, check=None):
-    """Puts everything back and compares. True if the PC is as it was. Can run again at any time."""
+    """Puts everything back and compares. True if the PC is as it was. Can run again at any time.
+    While nobody is signed in the person's own settings can't be read: the task comes back for them."""
     say = check or (lambda name, passed, detail='': print('ok  ' if passed else 'FAIL', name, detail, flush=True))
-    after_restart = record.get('boot') not in (None, boot())
-    if after_restart:
+    if restarted(record.get('boot'), boot()):
         record['child'] = None  # Another session may have its number now.
     note(record, phase='cleaning')
-    whole = True
+    whole, here = True, pc.signed_in(record['sid'])
     for name, back in CLEANING:
+        if back is clipboard_back and not here:
+            continue
         try:
             back(pc, record)
             say(name, True)
         except Exception as error:
             whole = say(name, False, f'{type(error).__name__}: {error}') and False
+    if not here:
+        print('Nobody is signed in. The clipboard settings and the comparison follow after the sign-in.', flush=True)
+        return False
     try:
         wrong, others = compare(record['before'], pc.state(record['sid']))
         write(FOLDER / 'comparison.json', json.dumps(dict(must_not_be=wrong, windows_own=others), indent=1))
@@ -687,10 +761,10 @@ def forget():
 
 
 def boot():
-    """When Windows started, to the minute."""
+    """When Windows started, in seconds. See `restarted`."""
     kernel = ctypes.WinDLL('kernel32')
     kernel.GetTickCount64.restype = ctypes.c_ulonglong
-    return round((time.time() - kernel.GetTickCount64() / 1000) / 60)
+    return time.time() - kernel.GetTickCount64() / 1000
 
 
 # The steps.
@@ -700,8 +774,8 @@ class NotRun(Exception):
 
 
 class Run:
-    def __init__(self, pc, record, args, report):
-        self.pc, self.record, self.args, self.report = pc, record, args, report
+    def __init__(self, pc, record, args, report, monitor=''):
+        self.pc, self.record, self.args, self.report, self.monitor = pc, record, args, report, monitor
         self.package, self.tools, self.folder = FOLDER / 'host', args.tools, report.folder
         self.profile = FOLDER / 'profile'
         self.games = pathlib.Path(os.environ['PUBLIC']) / 'RubylightWorkRunGame'
@@ -1067,8 +1141,10 @@ class Run:
         # The game runs as the PC's user and writes its report beside itself.
         du.run(['icacls', str(self.games), '/grant', '*S-1-5-32-545:(OI)(CI)M'])
         (self.profile / 'sunshine.conf').write_text('\n'.join([
-            f'port = {HTTP}', 'capture = wgc', 'virtual_display_mode = disabled', 'dd_configuration_option = disabled', 'upnp = false',
-            'enable_discovery = false', 'system_tray = false', 'updates = off', 'vulkan_hdr_layer = false', 'frame_limiter_enable = false',
+            f'port = {HTTP}', 'capture = wgc', f'output_name = {self.monitor}', 'virtual_display_mode = disabled',
+            'dd_configuration_option = disabled', 'dd_resolution_option = disabled', 'dd_refresh_rate_option = disabled',
+            'dd_hdr_option = disabled', 'dd_always_restore_from_golden = false', 'dd_config_revert_on_disconnect = false',
+            'upnp = false', 'enable_discovery = false', 'system_tray = false', 'updates = off', 'vulkan_hdr_layer = false', 'frame_limiter_enable = false',
             'install_steam_audio_drivers = false', 'keep_sink_default = false', 'auto_capture_sink = false', 'background_mode = workstation', '']))
         (self.profile / 'apps.json').write_text(json.dumps({'apps': [
             {'name': 'Desktop', 'cmd': '', 'virtual-display': False},
@@ -1166,17 +1242,21 @@ def run(pc, args):
         raise Refused('Run `workstation_run.py prepare` first, then sign out and in again.' if not record else
                       f'The last run is "{record["phase"]}". Run `workstation_run.py clean` first.')
     if pc.session() != pc.console():
-        raise Refused('Start this at the PC itself, not through Remote Desktop or SSH.')
+        raise Refused(ELSEWHERE)
     if pc.child() is not None:
         raise Refused('A child session is open already. It is not ours.')
-    installed_idle()
+    try:
+        installed_idle()
+    except AssertionError as busy:
+        raise Refused(f'Not now: {busy}.') from busy
+    monitor = test_monitor(json.loads(du.run([str(args.package / 'butterpollo.exe'), '--diagnostics']).stdout))
     ports()
     report = du.Report(evidence())
     now = pc.state(record['sid'])
     wrong, _ = compare({**record['before'], 'children': True}, now)
     report.check('the PC is still as recorded', not wrong, json.dumps(wrong) if wrong else '')
     note(record, phase='running', boot=boot())
-    turn = Run(pc, record, args, report)
+    turn = Run(pc, record, args, report, monitor)
     try:
         if not wrong:
             turn.all()
@@ -1223,6 +1303,8 @@ def on_runner(pc, args):
     report = du.Report(pathlib.Path(os.environ['RUNNER_TEMP']) / 'workstation-run' / 'evidence')
     with report.step('What this Windows is'):
         print(du.run(['cmd', '/c', 'ver']).stdout, du.run(['query', 'session'], ok=None).stdout, du.run(['whoami', '/all']).stdout)
+        print('edition', pc.edition(), '\nscreens', pc.screens())
+        report.check('prepare would refuse this Windows Server', bool(no_work(pc.edition())), no_work(pc.edition()) or '')
     with report.step('The published driver, as an installed Rubylight has it', needed=True):
         installer = args.old / 'drivers' / 'rubylight-gamepad' / 'install-local.ps1'
         du.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(installer)], 300)

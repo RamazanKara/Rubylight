@@ -5,11 +5,13 @@ import workstation_run as wr
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GAMEPAD = {'instance': 'ROOT\\SYSTEM\\0001', 'status': 'OK', 'inf': 'oem12.inf', 'version': '8.0.2.9000'}
 
+WIDE, SMALL = '\\\\.\\DISPLAY1 5120x1440 main 240 Hz', '\\\\.\\DISPLAY2 1920x1080 60 Hz'
+
 
 def state(**changes):
     return {'children': False, 'gamepad': GAMEPAD, 'packages': ['oem12.inf CatalogFile=rubylight_vgamepad.cat', 'oem3.inf CatalogFile=other.cat'],
             'certificates': ['Root CN=Somebody AA'], 'sound': ['0/0 speakers'], 'files': ['C:\\ProgramData\\Butterpollo'],
-            'clipboard': {'EnableClipboardHistory': 1}, 'remote_desktop': {'service': 'Running', 'refused': 0, 'nla': 1}, **changes}
+            'clipboard': {'EnableClipboardHistory': 1}, 'remote_desktop': {'service': 'Running', 'refused': 0, 'nla': 1}, 'screens': [WIDE, SMALL], **changes}
 
 
 class CleaningUp(unittest.TestCase):
@@ -31,7 +33,8 @@ class CleaningUp(unittest.TestCase):
         self.assertEqual(wr.compare(state(), state()), ({}, {}))
         changes = {'children': True, 'gamepad': None, 'packages': ['oem12.inf CatalogFile=rubylight_vgamepad.cat'],
                    'certificates': ['Root CN=Somebody AA', f'Root {wr.SUBJECT} BB'], 'sound': ['0/0 others'],
-                   'clipboard': {'EnableClipboardHistory': 0}, 'remote_desktop': {'service': 'Stopped', 'refused': 0, 'nla': 1}}
+                   'clipboard': {'EnableClipboardHistory': 0}, 'remote_desktop': {'service': 'Stopped', 'refused': 0, 'nla': 1},
+                   'screens': [WIDE.replace('240', '120'), SMALL]}
         for kind, value in changes.items():
             wrong, others = wr.compare(state(), state(**{kind: value}))
             self.assertEqual((list(wrong), others), ([kind], {}))
@@ -72,6 +75,34 @@ class CleaningUp(unittest.TestCase):
         pc.version = '8.0.3.1'  # The installed device still has the test driver.
         self.assertEqual(wr.test_packages(pc, record), ['oem40.inf', 'oem41.inf'])
 
+    def test_windows_home_is_refused_before_anything_else_is_looked_at(self):
+        class Pc:  # Anything but the edition would be an AttributeError.
+            def __init__(self, edition):
+                self.edition = lambda: edition
+        for edition, name in (('Core', 'Windows Home'), ('CoreSingleLanguage', 'Windows Home'), ('ServerDatacenter', 'ServerDatacenter')):
+            with self.assertRaisesRegex(wr.Refused, f"{name}.* can't run Workstation Mode"):
+                wr.prepare(Pc(edition), None)
+        for edition in ('Professional', 'ProfessionalWorkstation', 'EducationN', 'EnterpriseS'):
+            self.assertIsNone(wr.no_work(edition))
+
+    def test_the_ordinary_stream_shows_the_1080p_monitor_and_never_another(self):
+        def found(*sizes):
+            names = [f'DISPLAY{at}' for at in range(len(sizes))]
+            return wr.test_monitor({'monitors': [{'display_name': name, 'device_id': f'id of {name}', 'primary': name == names[0]} for name in names],
+                                    'displays': [dict(display_name=name, width=size[0], height=size[1]) for name, size in zip(names, sizes)]})
+        self.assertEqual(found((5120, 1440), (1920, 1080)), 'id of DISPLAY1')
+        self.assertEqual(found((2560, 1440)), 'id of DISPLAY0', 'the only one there is')
+        for sizes in ((), ((5120, 1440), (2560, 1440)), ((1920, 1080), (1920, 1080))):
+            self.assertRaises(wr.Refused, found, *sizes)
+
+    def test_a_clock_that_is_set_a_little_is_no_restart(self):
+        self.assertFalse(wr.restarted(None, 1000))
+        self.assertFalse(wr.restarted(1000, 1031))
+        self.assertTrue(wr.restarted(1000, 1300))
+
+    def test_monitors_are_compared_only_where_they_can_be_seen(self):
+        self.assertEqual(wr.compare(state(), state(screens=None)), ({}, {}))
+
     def test_no_run_starts_where_it_would_need_another_remote_desktop_setting(self):
         self.assertEqual(wr.obstacles(state()), [])
         for change in ({'refused': 1}, {'nla': 0}, {'nla': None}, {'service': 'Stopped'}):
@@ -93,6 +124,11 @@ class CleaningUp(unittest.TestCase):
             raise RuntimeError('stays')
 
         class Pc:
+            here = True
+
+            def signed_in(self, sid):
+                return self.here
+
             def state(self, sid):
                 return state()
         steps = (('first', fail), ('second', lambda pc, record: done.append('second')))
@@ -109,9 +145,16 @@ class CleaningUp(unittest.TestCase):
             wr.CLEANING = steps[1:]
             self.assertTrue(wr.clean(Pc(), record, say))
             self.assertEqual((notes[-1], record['child']), ('closed', 4))
-            wr.boot = lambda: 9
-            wr.clean(Pc(), record, say)
+            wr.boot = lambda: 900
+            pc = Pc()
+            pc.here = False
+            wr.CLEANING = (*steps[1:], ('clipboard', wr.clipboard_back))
+            done.clear()
+            self.assertFalse(wr.clean(pc, record, say))
             self.assertIsNone(record['child'], 'after a restart the number is somebody else\'s')
+            # Nobody is signed in: the PC itself is put back, and the task stays for the rest.
+            self.assertEqual((done, notes[-1]), (['second'], 'cleaning'))
+            self.assertTrue(wr.due({'phase': notes[-1], 'at': 0}, 1, held=False))
         finally:
             for name, value in kept.items():
                 setattr(wr, name, value)

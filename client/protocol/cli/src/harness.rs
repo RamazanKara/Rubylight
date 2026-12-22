@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use nightjar_core::frame_warp::FrameWarp;
+use nightjar_core::input::packets::capability;
 use nightjar_core::input::InputError;
 use nightjar_core::session::InputHandle;
 use nightjar_core::timing_record as record;
@@ -221,6 +222,39 @@ impl SentMouse {
             }
         });
     }
+}
+
+/// The test controller's kind, `LI_CTYPE_XBOX`, and what it can do.
+pub(crate) const PAD_XBOX: u8 = 1;
+pub(crate) const PAD_CAPABILITIES: u16 = capability::ANALOG_TRIGGERS | capability::RUMBLE;
+
+/// How long [`pad_state`] holds each state.
+pub(crate) const PAD_STEP: Duration = Duration::from_millis(500);
+
+/// One state of the test controller: buttons, triggers and the left stick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PadState {
+    pub(crate) buttons: u32,
+    pub(crate) triggers: (u8, u8),
+    pub(crate) left_stick: (i16, i16),
+}
+
+/// `NIGHTJAR_CLI_PAD`: what the controller holds in its `step`th half second. A, then the left
+/// trigger, then the left stick, then nothing, so whoever reads it can tell it from any other
+/// controller and from one that rests.
+pub(crate) fn pad_state(step: u64) -> PadState {
+    let mut state = PadState {
+        buttons: 0,
+        triggers: (0, 0),
+        left_stick: (0, 0),
+    };
+    match step % 4 {
+        0 => state.buttons = 0x1000,
+        1 => state.triggers.0 = 200,
+        2 => state.left_stick = (16_000, -8_000),
+        _ => {}
+    }
+    state
 }
 
 /// `NIGHTJAR_CLI_FRAME_WARP`'s CSV header: a row per decoded picture.

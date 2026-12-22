@@ -50,6 +50,11 @@ test = false
 required-features = ["dev-probes"]
 
 [[bin]]
+name = "game_probe"
+path = "src/game_probe.rs"
+test = true
+
+[[bin]]
 name = "input_latency_probe"
 path = "src/input_latency_probe.rs"
 test = true
@@ -172,6 +177,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Input_Pointer",
+    "Win32_UI_Input_XboxController",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

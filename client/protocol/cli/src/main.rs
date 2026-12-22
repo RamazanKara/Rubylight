@@ -12,6 +12,7 @@
 //! Beyond that client, for the host's input and Frame Warp tests: `NIGHTJAR_CLI_MOUSE_HZ` (a
 //! one-count mouse jitter), `NIGHTJAR_CLI_LOOK` (a mouse-look pattern, `LookPattern`) and
 //! `NIGHTJAR_CLI_FRAME_WARP` (a CSV of the shift Frame Warp gives each picture, `WarpLog`).
+//! `NIGHTJAR_CLI_PAD=1` plugs in one controller that repeats `pad_state`; rumble is printed.
 //! Set `NIGHTJAR_CLI_GF16=1` to require negotiated GF(2^16) video FEC for a stream test.
 
 mod decode;
@@ -466,6 +467,33 @@ fn run() -> i32 {
             }
         })
     });
+    // NIGHTJAR_CLI_PAD: one Xbox controller, for tests of where its input arrives.
+    let pad = env_is("NIGHTJAR_CLI_PAD", "1").then(|| {
+        let (input, stop) = (session.input_handle(), mouse_stop.clone());
+        println!("PAD plugged in");
+        std::thread::spawn(move || {
+            input.input(|q| {
+                let _ = q.send_controller_arrival(0, 1, PAD_XBOX, 0xffff, PAD_CAPABILITIES);
+            });
+            let mut step = 0;
+            while !stop.load(Ordering::Relaxed) {
+                let state = pad_state(step);
+                input.input(|q| {
+                    let _ = q.send_controller(
+                        0,
+                        1,
+                        state.buttons,
+                        state.triggers.0,
+                        state.triggers.1,
+                        state.left_stick,
+                        (0, 0),
+                    );
+                });
+                step += 1;
+                std::thread::sleep(PAD_STEP);
+            }
+        })
+    });
     let mut last_clock_probe_us = 0u64;
     let started = clock::ms();
     let probe_started = session::now_us();
@@ -513,6 +541,9 @@ fn run() -> i32 {
     }
     if let Some(look) = look {
         let _ = look.join();
+    }
+    if let Some(pad) = pad {
+        let _ = pad.join();
     }
     let seconds = (clock::ms() - started) / 1000.0;
     let premature =

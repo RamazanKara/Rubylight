@@ -473,6 +473,14 @@ impl Listener for Events {
                 }
                 return;
             }
+            ControlEvent::Rumble {
+                controller,
+                low_frequency,
+                high_frequency,
+            } => {
+                println!("RUMBLE controller={controller} low={low_frequency} high={high_frequency}");
+                return;
+            }
             ControlEvent::LinkNotice(notice) => {
                 println!("{}", link_notice_line(&notice));
                 return;

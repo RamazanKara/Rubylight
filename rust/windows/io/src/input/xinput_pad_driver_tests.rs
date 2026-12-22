@@ -1,12 +1,17 @@
-//! The XInput pad with the real driver, read as a game reads it. Both tests need Rubylight's
+//! The XInput pad with the real driver, read as a game reads it. These tests need Rubylight's
 //! gamepad driver on this PC, administrator rights and no other controller, so they run on a PC
 //! that is thrown away afterwards (the driver's README has the commands). No automatic check runs
 //! them, so somebody has to before a release. They don't show that a pad works without focus:
 //! that takes a game with another window in front, by hand.
 
 use super::*;
+use crate::{
+    input::{XUSB, device_interfaces, pad_owner},
+    process::current_session,
+};
 use anyhow::ensure;
 use butterpollo_input_policy::xinput_players::XINPUT_FULL;
+use butterpollo_session::workstation::game::controllers::Owner;
 
 /// How long XInput may take to notice that a pad came or went.
 const NOTICE: Duration = Duration::from_secs(10);
@@ -229,6 +234,62 @@ fn four_pads_reach_games_through_every_xinput_library() -> Result<()> {
 
     drop(pads);
     main.settle(0)?;
+    Ok(())
+}
+
+/// A background game's pad belongs to one Windows session. Its programs read it; programs of any
+/// other session find the device but neither its input nor whose it is, even an administrator's.
+#[test]
+#[ignore = "plugs a pad on the installed gamepad driver; for a throw-away PC without controllers"]
+fn a_private_pad_is_read_in_its_own_session_only() -> Result<()> {
+    let libraries: Vec<_> = ["xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"]
+        .into_iter()
+        .filter_map(|name| Some((name, XInput::load(name)?)))
+        .collect();
+    ensure!(!libraries.is_empty(), "this Windows has no XInput");
+    let nobody = |when: &str| {
+        for (name, library) in &libraries {
+            let players = library.players();
+            ensure!(players.is_empty(), "{name} has players {players:?} {when}");
+        }
+        Ok(())
+    };
+    let owners = || -> Vec<Option<Owner>> {
+        let paths = device_interfaces(&XUSB, None).unwrap_or_default();
+        paths.iter().map(|path| pad_owner(path)).collect()
+    };
+    nobody("before the test")?;
+    let here = current_session()?;
+    let held = [0x1000, 0, 0]; // A, and no trigger.
+
+    let mut pads = Client::open(Some(here));
+    pads.plug(0)?;
+    started(&mut pads, 0)?;
+    pads.submit(0, held[0], held[1], held[2], &[0; 4])?;
+    for (name, library) in &libraries {
+        let player = library.settle(1).with_context(|| name.to_string())?[0];
+        wait_until(Instant::now() + NOTICE, || {
+            (library.read(player)?.buttons == 0x1000).then_some(())
+        })
+        .with_context(|| format!("{name} does not read the pad of its own session"))?;
+    }
+    ensure!(owners() == [Some(Owner::Session(here))], "{:?}", owners());
+    drop(pads);
+    libraries[0].1.settle(0)?;
+
+    let mut pads = Client::open(Some(here + 1));
+    pads.plug(0)?;
+    started(&mut pads, 0)?;
+    // As long as XInput may take to notice a pad, so that nobody seeing it means something.
+    let until = Instant::now() + NOTICE;
+    while Instant::now() < until {
+        // The host's own side works all the while.
+        pads.submit(0, held[0], held[1], held[2], &[0; 4])?;
+        nobody("while another session's pad is plugged in")?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ensure!(owners() == [Some(Owner::Hidden)], "{:?}", owners());
+    println!("the pad of session {here} is read here, that of another session is not");
     Ok(())
 }
 

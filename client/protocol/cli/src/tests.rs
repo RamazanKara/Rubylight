@@ -205,3 +205,21 @@ fn atoi_saturates_instead_of_returning_zero_or_wrapping_i32() {
     assert_eq!(atoi_i32("4294967936"), i32::MAX);
     assert_eq!(atoi_i32("-4294967936"), i32::MIN);
 }
+
+#[test]
+fn the_test_controller_shows_every_part_and_then_rests() {
+    let round: Vec<PadState> = (0..4).map(pad_state).collect();
+    assert_eq!(round[0].buttons, 0x1000);
+    assert_eq!(round[1].triggers, (200, 0));
+    assert_eq!(round[2].left_stick, (16_000, -8_000));
+    let rest = round[3];
+    assert_eq!(
+        (rest.buttons, rest.triggers, rest.left_stick),
+        (0, (0, 0), (0, 0))
+    );
+    // Only one part moves at a time, so a mixed-up field shows.
+    for state in &round[..3] {
+        assert_ne!(*state, rest);
+    }
+    assert!((4..8).map(pad_state).eq(round));
+}

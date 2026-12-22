@@ -120,6 +120,13 @@ pub fn raise_sign_in_before_plug() {
     );
 }
 
+/// Whether the sign-in screen is in front where input goes now: a touch keyboard started now
+/// serves it in full (the gamepad PIN numpad among it).
+#[cfg(windows)]
+pub(super) fn sign_in_in_front() -> bool {
+    look() == Front::SignIn
+}
+
 /// Presses and releases Ctrl where input goes now, the secure desktop included. It lifts the
 /// curtain and types nothing into the PIN box. No other key, and not for other modules: this
 /// also reaches the sign-in screen. On a thread of its own, so the caller's keeps its desktop.

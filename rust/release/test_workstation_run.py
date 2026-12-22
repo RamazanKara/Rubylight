@@ -1,4 +1,6 @@
-import pathlib, re, tempfile, unittest
+import contextlib, hashlib, io, json, pathlib, re, tempfile, types, unittest
+from unittest.mock import patch
+
 import yaml
 import workstation_run as wr
 
@@ -114,7 +116,6 @@ class CleaningUp(unittest.TestCase):
     def test_a_failed_step_that_all_others_need_ends_the_run(self):
         turn = wr.Run.__new__(wr.Run)
         turn.hang, turn.guard, turn.owned, turn.over, turn.expired = None, None, [], None, wr.threading.Event()
-        turn.note_child = lambda: None
         with tempfile.TemporaryDirectory() as folder:
             turn.report = wr.du.Report(pathlib.Path(folder))
             fail = lambda: turn.report.check('works', False)
@@ -147,10 +148,12 @@ class CleaningUp(unittest.TestCase):
 
     def test_every_change_has_its_way_back(self):
         backs = [back for _, back in wr.CLEANING]
-        for back in (wr.host_out, wr.child_out, wr.driver_out, wr.certificate_out, wr.children_back, wr.clipboard_back, wr.sound_back):
+        for back in (wr.host_out, wr.child_out, wr.driver_out, wr.certificate_out, wr.children_back, wr.clipboard_back, wr.sound_back, wr.games_out):
             self.assertIn(back, backs)
         # Child sessions can't be turned off while one is open.
         self.assertLess(backs.index(wr.child_out), backs.index(wr.children_back))
+        # Its end takes the proof along whose session it is.
+        self.assertLess(backs.index(wr.child_known), backs.index(wr.host_out))
         # Windows deletes no package that a program still has open.
         self.assertLess(backs.index(wr.host_out), backs.index(wr.driver_out))
 
@@ -159,42 +162,55 @@ class CleaningUp(unittest.TestCase):
 
         def fail(pc, record):
             raise RuntimeError('stays')
-
-        class Pc:
-            here = True
-
-            def signed_in(self, sid):
-                return self.here
-
-            def state(self, sid):
-                return state()
         steps = (('first', fail), ('second', lambda pc, record: done.append('second')))
-        kept = {name: getattr(wr, name) for name in ('CLEANING', 'note', 'boot', 'write', 'remove_task')}
-        try:
-            wr.CLEANING, wr.boot = steps, lambda: 1
-            wr.note = lambda record, **changes: notes.append(changes['phase'])
-            wr.write, wr.remove_task = lambda *_: None, lambda name: done.append(name)
-            record = {'before': state(), 'sid': 'S', 'child': 4, 'boot': 1}
-            say = lambda name, passed, detail='': said.setdefault(name, passed)
-            self.assertFalse(wr.clean(Pc(), record, say))
-            self.assertEqual((done, notes), (['second', wr.CLEAN_TASK], ['cleaning', 'stuck']))
+        say = lambda name, passed, detail='': said.setdefault(name, passed)
+        with at_a_pc() as folder, patch.object(wr, 'note', lambda record, **changes: notes.append(changes.get('phase'))):
+            pc, record = Pc(), new_record()
+            with patch.object(wr, 'CLEANING', steps):
+                self.assertFalse(wr.clean(pc, record, say))
+            self.assertEqual((done, notes), (['second'], ['cleaning', 'stuck']))
             self.assertEqual(said, {'first': False, 'second': True, 'the PC is as recorded': True})
-            wr.CLEANING = steps[1:]
-            self.assertTrue(wr.clean(Pc(), record, say))
-            self.assertEqual((notes[-1], record['child']), ('closed', 4))
-            wr.boot = lambda: 900
-            pc = Pc()
-            pc.here = False
-            wr.CLEANING = (*steps[1:], ('clipboard', wr.clipboard_back))
+            with patch.object(wr, 'CLEANING', steps[1:]):
+                self.assertTrue(wr.clean(pc, record, say))
+            self.assertEqual(notes[-1], 'closed')
+            # After a restart, with nobody signed in yet: the PC itself is put back, and the task stays for the rest.
+            record.update(ours=[[7, 700]])
+            pc.here, pc.open = False, {1: 100, 7: 990}
             done.clear()
-            self.assertFalse(wr.clean(pc, record, say))
-            self.assertIsNone(record['child'], 'after a restart the number is somebody else\'s')
-            # Nobody is signed in: the PC itself is put back, and the task stays for the rest.
+            with patch.object(wr, 'boot', lambda: 900), patch.object(wr, 'CLEANING', (*steps[1:], ('clipboard', wr.clipboard_back))):
+                self.assertFalse(wr.clean(pc, record, say))
+            self.assertEqual((record['ours'], record['people']), ([], [1, 7]), 'the number is somebody else\'s now')
             self.assertEqual((done, notes[-1]), (['second'], 'cleaning'))
             self.assertTrue(wr.due({'phase': notes[-1], 'at': 0}, 1, held=False))
-        finally:
-            for name, value in kept.items():
-                setattr(wr, name, value)
+
+    def test_the_task_tells_what_it_could_not_put_back_and_never_ends_itself(self):
+        def fail(pc, record):
+            raise RuntimeError('stays')
+        with at_a_pc() as folder:
+            commands = []
+
+            def run(command, *_, **__):
+                if '/delete' in command:
+                    self.assertIn('NOT CLEAN', wr.CLEANED.read_text(encoding='utf-8'), 'the log is copied before the task goes')
+                commands.append(command)
+                return types.SimpleNamespace(returncode=1, stdout='', stderr='')
+            wr.note(new_record(), phase='cleaning')
+            with patch.object(wr.du, 'run', run), patch.object(wr, 'CLEANING', (('the driver', fail),)):
+                self.assertEqual(wr.clean_now(Pc(), if_due=True), 1)
+            self.assertEqual(commands, [['schtasks', '/delete', '/f', '/tn', wr.CLEAN_TASK]])
+            self.assertIn('FAIL the driver RuntimeError: stays', wr.CLEANED.read_text(encoding='utf-8'))
+            self.assertEqual(wr.load()['phase'], 'stuck')
+
+    def test_two_drivers_of_one_version_are_not_taken_for_each_other(self):
+        self.assertEqual(wr.driver_version('[Version]\nDriverVer   = 12/22/2026,8.0.3.9100\n'), '8.0.3.9100')
+        self.assertIsNone(wr.driver_version('; DriverVer = 1,2'))
+        with at_a_pc() as folder:
+            source = folder / 'drivers' / 'rubylight-gamepad'
+            source.mkdir(parents=True)
+            (source / 'rubylight_vgamepad.inf').write_text(f'DriverVer = 01/01/2026,{GAMEPAD["version"]}\n')
+            wr.RECORD.unlink(missing_ok=True)
+            with self.assertRaisesRegex(wr.Refused, 'could not be told apart'):
+                wr.record_pc(Pc(), folder)
 
     def test_the_sheet_for_the_old_driver_names_this_pcs_own_package(self):
         text = wr.restore_text(GAMEPAD, 'D:\\copy')
@@ -206,6 +222,221 @@ class CleaningUp(unittest.TestCase):
         listing = [('oem1.inf', '[Version]\nCatalogFile = rubylight_vgamepad.cat\n'), ('oem2.inf', 'CatalogFile.NTamd64=RUBYLIGHT_VGAMEPAD.CAT'),
                    ('oem3.inf', 'CatalogFile=rubylight_vdisplay.cat'), ('oem4.inf', '; rubylight_vgamepad.cat')]
         self.assertEqual(wr.pad_packages(reversed(listing)), ['oem1.inf', 'oem2.inf'])
+
+
+HOST, GAME, INSTALLED = str(wr.FOLDER / 'host' / 'butterpollo.exe'), str(wr.GAMES / 'game_probe.exe'), r'C:\Program Files\Rubylight\butterpollo.exe'
+
+
+class Pc:
+    """A PC with somebody at the screen in session 1. `later` are changes that happen as time passes."""
+    def __init__(self):
+        self.open, self.running, self.here = {0: 0, 1: 100}, [(10, 'butterpollo.exe', INSTALLED, 1)], True
+        self.later, self.off, self.switched, self.at_screen = [], [], [], 1
+
+    def console(self):
+        return self.at_screen
+
+    def child(self):
+        return next((number for number in self.open if number > 1), None)
+
+    def sessions(self):
+        return dict(self.open)
+
+    def programs(self):
+        return list(self.running)
+
+    def sign_off(self, number):
+        self.off.append(number)
+        self.open.pop(number)
+
+    def set_children(self, on):
+        self.switched.append(on)
+
+    def owner(self):
+        return 'S'
+
+    def signed_in(self, sid):
+        return self.here
+
+    def state(self, sid):
+        return state()
+
+    def pass_time(self, _):
+        if self.later:
+            self.later.pop(0)()
+
+    def opens(self, number, *programs):
+        self.open[number] = number * 100
+        self.running += [(number * 10 + at, pathlib.PureWindowsPath(path or 'butterpollo.exe').name, path, number) for at, path in enumerate(programs)]
+
+    def host_ends(self, *_):
+        self.running = [one for one in self.running if one[2] != HOST]
+
+
+def new_record(**changes):
+    return {'phase': 'running', 'at': 0, 'before': state(), 'sid': 'S', 'boot': 1, 'people': [0, 1], 'ours': [], 'pad_packages': [], **changes}
+
+
+@contextlib.contextmanager
+def at_a_pc():
+    """A folder of the run's own, a clock that runs only when somebody waits, and nothing of Windows."""
+    clock = [0]
+    with tempfile.TemporaryDirectory() as name:
+        folder = pathlib.Path(name)
+        nothing = lambda command, *_, **__: types.SimpleNamespace(returncode=1, stdout='', stderr='')
+        with patch.multiple(wr, RECORD=folder / 'record.json', CLEANED=folder / 'cleaned.log', FOLDER=folder, boot=lambda: 1), \
+                patch.object(wr.du, 'run', nothing), patch.object(wr.du.time, 'monotonic', lambda: clock[0]), \
+                patch.object(wr.du.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds)):
+            yield folder
+
+
+class WhoseSession(unittest.TestCase):
+    """What is signed off may hold somebody's unsaved work, and what stays unseen blocks Work on the installed Rubylight."""
+
+    def clean(self, pc, record):
+        said = {}
+        steps = [(name, back) for name, back in wr.CLEANING if back in (wr.child_known, wr.child_out, wr.children_back)]
+        steps.insert(1, ('the host', pc.host_ends))
+        real = wr.du.time.sleep
+
+        def sleep(seconds):
+            real(seconds)
+            pc.pass_time(seconds)
+        with patch.object(wr, 'CLEANING', steps), patch.object(wr.du.time, 'sleep', sleep), contextlib.redirect_stdout(io.StringIO()):
+            whole = wr.clean(pc, record, lambda name, passed, detail='': said.update({name: (passed, detail)}) or passed)
+        return whole, said
+
+    def setUp(self):
+        # Before the folder is a temporary one: the paths of the programs above are the real ones.
+        kept = patch.object(wr, 'is_ours', lambda path: path in (HOST, GAME))
+        kept.start()
+        self.addCleanup(kept.stop)
+
+    def test_only_the_runs_own_programs_are_its_own(self):
+        patch.stopall()
+        for path in (HOST, HOST.upper(), GAME):
+            self.assertTrue(wr.is_ours(path), path)
+        for path in (INSTALLED, None, '', str(wr.FOLDER) + 'host\\butterpollo.exe', str(wr.FOLDER / 'hosts' / 'butterpollo.exe')):
+            self.assertFalse(wr.is_ours(path), path)
+
+    def test_a_session_that_shows_itself_after_the_script_died_is_signed_off(self):
+        with at_a_pc():
+            pc, record = Pc(), new_record()
+            pc.running.append((11, 'butterpollo.exe', HOST, 1))  # The host still runs, and nothing noted a session.
+            pc.later = [lambda: None, lambda: pc.opens(7), lambda: pc.opens(7, HOST)]
+            whole, said = self.clean(pc, record)
+            self.assertEqual((whole, pc.off), (True, [7]), said)
+            self.assertEqual(record['ours'], [[7, 700]])
+
+    def test_a_session_of_somebody_else_is_left_alone_and_named(self):
+        # The installed Rubylight's Work, a program nobody can look at, somebody's own programs, nothing yet.
+        for programs in ((INSTALLED,), (None,), (r'C:\Windows\explorer.exe', r'C:\Windows\System32\notepad.exe'), ()):
+            with at_a_pc():
+                pc, record = Pc(), new_record()
+                pc.opens(7, *programs)
+                whole, said = self.clean(pc, record)
+                self.assertEqual((whole, pc.off, pc.switched), (False, [], []), programs)
+                self.assertRegex(said['its child session is gone'][1], 'session 7 .*a person has to look')
+                self.assertIn('new: Windows session 7', said['the PC is as recorded'][1])
+                self.assertEqual(record['phase'], 'stuck')
+
+    def test_one_of_ours_stays_ours_after_its_programs_ended_but_not_for_the_next_one_with_its_number(self):
+        for signed_in, off in ((700, [7]), (701, []), (0, [])):
+            with at_a_pc():
+                pc, record = Pc(), new_record(ours=[[7, 700], [7, 0]])
+                pc.open[7] = signed_in
+                self.clean(pc, record)
+                self.assertEqual(pc.off, off, signed_in)
+
+    def test_another_rubylight_in_a_session_of_ours_is_a_reason_to_leave_it(self):
+        with at_a_pc():
+            pc, record = Pc(), new_record(ours=[[7, 700]])
+            pc.opens(7, GAME, INSTALLED)
+            self.assertEqual((self.clean(pc, record)[0], pc.off), (False, []))
+
+    def test_the_session_at_the_screen_is_never_ours_although_the_host_runs_in_it(self):
+        with at_a_pc():
+            pc, record = Pc(), new_record()
+            pc.opens(3, HOST)
+            pc.at_screen = 3  # Somebody else signed in there, and the host started in it.
+            wr.note_ours(pc, record)
+            pc.at_screen = 1  # The first one is back at the screen; the other one stays signed in.
+            self.clean(pc, record)
+            self.assertEqual((pc.off, record['ours'], record['people']), ([], [], [0, 1, 3]))
+
+    def test_a_worker_of_the_installed_host_is_never_taken_for_the_one_to_hang_or_kill(self):
+        turn = wr.Run.__new__(wr.Run)
+        turn.pc = Pc()
+        turn.pc.opens(7, INSTALLED, HOST)
+        self.assertEqual(turn.worker_comes(), 71)
+
+
+class Undisturbed(unittest.TestCase):
+    def turn(self, folder, pc):
+        turn = wr.Run.__new__(wr.Run)
+        turn.pc, turn.record, turn.report, turn.hang = pc, new_record(), wr.du.Report(folder / 'report'), None
+        return turn
+
+    def test_every_step_first_asks_whether_somebody_uses_the_installed_host(self):
+        for busy in (None, AssertionError('the installed host is streaming'), TimeoutError('no answer')):
+            with at_a_pc() as folder, contextlib.redirect_stdout(io.StringIO()):
+                turn, done = self.turn(folder, Pc()), []
+                turn.args = types.SimpleNamespace(only=None, hands=False)
+                turn.watch_child = turn.lay_out = turn.clipboard_off = lambda: None
+                turn.step = lambda name, limit, action, needed: done.append(name)
+                asked = iter([None, busy, None])
+                idle = types.SimpleNamespace(installed_idle=lambda: (_ for _ in ()).throw(why) if (why := next(asked)) else None)
+                with patch.object(wr, 'STEPS', [('one', 1, None), ('two', 1, None), ('three', 1, None)]), patch.dict('sys.modules', e2e_host=idle):
+                    if busy:
+                        self.assertRaises(wr.du.Stop, turn.all)
+                        self.assertIn(str(busy), turn.report.rows[-1][2])
+                    else:
+                        turn.all()
+                self.assertEqual(len(done), 1 if busy else 3, busy)
+
+    def test_no_step_starts_beside_a_session_of_somebody_else(self):
+        idle = types.SimpleNamespace(installed_idle=lambda: None)
+        with at_a_pc() as folder, patch.dict('sys.modules', e2e_host=idle), contextlib.redirect_stdout(io.StringIO()):
+            pc = Pc()
+            turn = self.turn(folder, pc)
+            pc.opens(7, INSTALLED)
+            self.assertRaises(wr.du.Stop, turn.undisturbed)
+            self.assertIn('session 7', turn.report.rows[-1][2])
+
+
+class Password(unittest.TestCase):
+    def test_each_run_has_its_own_and_writes_it_nowhere(self):
+        with at_a_pc() as folder:
+            package, tools, games, said, commands = folder / 'package', folder / 'tools', folder / 'games', io.StringIO(), []
+            package.mkdir()
+            tools.mkdir()
+            (tools / 'game_probe.exe').write_text('')
+            used = []
+            with patch.object(wr, 'GAMES', games), patch.object(wr, 'note', lambda record, **changes: record.update(changes)), \
+                    patch.object(wr.du, 'run', lambda command, *_, **__: commands.append(command)), contextlib.redirect_stdout(said), \
+                    patch.object(wr.du, 'host_version', lambda port: '8'), patch.object(wr.du, 'Console', lambda *account: used.append(account)):
+                args = types.SimpleNamespace(package=package, tools=tools)
+                turn, other = (wr.Run(Pc(), new_record(), args, wr.du.Report(folder / 'report')) for _ in range(2))
+                turn.lay_out()
+                turn.host_pid = lambda: 5
+                turn.start_host()
+                print(turn.record, commands)
+            self.assertNotEqual(turn.password, other.password)
+            self.assertGreaterEqual(len(turn.password), 32)
+            self.assertEqual(used, [('test', turn.password)])
+            self.assertNotIn(turn.password, said.getvalue())
+            files = [path for path in folder.rglob('*') if path.is_file()]
+            self.assertIn(folder / 'profile' / 'sunshine_state.json', files)
+            for path in files:
+                self.assertNotIn(turn.password, path.read_text(encoding='utf-8'), path)
+            # What the host reads: the account is there before the host starts, so nobody can claim it first.
+            kept = json.loads((folder / 'profile' / 'sunshine_state.json').read_text())
+            digest = hashlib.sha256((turn.password + kept['salt']).encode()).digest()[::-1].hex().upper()
+            self.assertEqual((kept['username'], kept['password']), ('test', digest))
+
+    def test_no_password_stands_in_the_script(self):
+        script = (ROOT / 'rust/release/workstation_run.py').read_text(encoding='utf-8')
+        self.assertNotIn('rust-smoke-only', script)
 
 
 class Judging(unittest.TestCase):

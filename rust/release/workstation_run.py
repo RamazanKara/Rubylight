@@ -23,8 +23,12 @@ start     does both from an ordinary program in the session at the screen, on a 
           rights without asking. It writes to RubylightWorkRun/last.log in the account's folder and goes on if the
           program that started it is ended. Where a person would be needed, such as for a new sign-in, it cleans
           up and ends.
-clean     ends the host and its child session, takes the test driver and the test certificate out, turns child
+clean     ends the host and its own child session, takes the test driver and the test certificate out, turns child
           sessions, clipboard settings and default sound devices back, and compares the PC with RECORD.
+
+A child session counts as this run's own only if one of the run's programs was seen running in it. Any other new
+Windows session may hold somebody's unsaved work: it is left alone and named, and the PC is then NOT CLEAN. Before every
+step the installed Rubylight has to be idle and no such session open; otherwise the run cleans up and ends.
 
 A second scheduled task looks every five minutes and cleans up when this script died, Windows restarted, or
 nobody came back after `prepare` (see `due`). A child session that does not end is never answered with a
@@ -42,7 +46,7 @@ own yes.
 
 An AMD video-engine hang ends the run with exit code 3 (gpu_hang.py): find out why, never start it again.
 """
-import argparse, contextlib, ctypes, hashlib, json, os, pathlib, re, shutil, subprocess, sys, threading, time
+import argparse, contextlib, ctypes, getpass, hashlib, json, os, pathlib, re, secrets, shutil, subprocess, sys, threading, time
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -51,14 +55,19 @@ from gpu_hang import EXIT_GPU_HANG, Guard
 
 FOLDER = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'RubylightWorkRun'
 RECORD = FOLDER / 'record.json'
+# The game of the steps, where the PC's user may write, and what the clean-up task said last.
+GAMES = pathlib.Path(os.environ.get('PUBLIC', r'C:\Users\Public')) / 'RubylightWorkRunGame'
+CLEANED = FOLDER.with_name('RubylightWorkRun-cleaned.log')
 HOST_TASK, CLEAN_TASK = 'RubylightWorkRun-host', 'RubylightWorkRun-clean'
 SUBJECT = 'CN=Rubylight isolated run (throw-away test certificate)'
 # Inside the block of isolated tests, 48518 to 48599. The host's other ports follow from its HTTP port.
 HTTP, WORK_PORT = 48523, 48590
 # After this long a PC that was only prepared goes back by itself.
 FORGOTTEN = 3 * 3600
+# A host whose script died may still be opening a session. It shows itself within this time, or not at all.
+PENDING = 60
 # What has to be as before. Everything else in the comparison is Windows' own life and only listed.
-EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboard', 'sound', 'remote_desktop', 'screens')
+EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboard', 'sound', 'remote_desktop', 'screens', 'sessions')
 # Work refuses to start with one of these on.
 PRIVACY = ('EnableClipboardHistory', 'EnableCloudClipboard')
 ELSEWHERE = 'Start this at the PC itself, not through Remote Desktop or SSH.'
@@ -149,6 +158,33 @@ def compare(before, after):
             found[kind] = lines
     return ({kind: lines for kind, lines in found.items() if kind in EXACT},
             {kind: lines for kind, lines in found.items() if kind not in EXACT})
+
+
+def is_ours(path):
+    """Whether a program of this run lies at `path`. None, a path Windows would not tell, is no."""
+    found = pathlib.PureWindowsPath(path or '')
+    return any(found.is_relative_to(str(folder)) for folder in (FOLDER / 'host', GAMES))
+
+
+def proofs(programs, people):
+    """The sessions that prove to be this run's: one of its programs runs in them. `programs` is what
+    `Pc.programs` found. Never one of `people`, where somebody was signed in at the screen and this run's host
+    itself runs, and never one with another Rubylight in it: that may be the installed one's Work."""
+    ours = {session for _, _, path, session in programs if is_ours(path)}
+    return ours - {0, *people} - {session for _, name, path, session in programs if name.lower() == 'butterpollo.exe' and not is_ours(path)}
+
+
+def driver_version(inf):
+    """The version in a driver's INF text, None without one."""
+    found = re.search(r'(?im)^\s*DriverVer\s*=\s*[^,\n]+,\s*([\d.]+)', inf)
+    return found and found[1]
+
+
+def account(password):
+    """sunshine_state.json with the console's account, so that nobody can claim the console first."""
+    salt = secrets.token_hex(8)
+    digest = hashlib.sha256((password + salt).encode()).digest()[::-1].hex().upper()
+    return json.dumps({'username': 'test', 'salt': salt, 'password': digest})
 
 
 def pad_packages(listing):
@@ -292,36 +328,62 @@ class Pc:
         return None
 
     def sessions(self):
-        """Every session Windows still has, by number."""
+        """{number: when somebody signed in there} of every session Windows still has, without its listeners.
+        0 for a time Windows does not tell. A number alone may be another session's later."""
         class Info(ctypes.Structure):
             _fields_ = [('id', ctypes.c_ulong), ('name', ctypes.c_wchar_p), ('state', ctypes.c_int)]
+
+        class Times(ctypes.Structure):  # WTSINFOW
+            _fields_ = [('state', ctypes.c_int), ('id', ctypes.c_ulong), ('traffic', ctypes.c_ulong * 6), ('station', ctypes.c_wchar * 32),
+                        ('domain', ctypes.c_wchar * 17), ('user', ctypes.c_wchar * 21), ('connected', ctypes.c_longlong),
+                        ('left', ctypes.c_longlong), ('input', ctypes.c_longlong), ('signed_in', ctypes.c_longlong), ('now', ctypes.c_longlong)]
+
+        def signed_in(session):
+            times, size = ctypes.POINTER(Times)(), ctypes.c_ulong()
+            if not self.wts.WTSQuerySessionInformationW(None, session, 24, ctypes.byref(times), ctypes.byref(size)):
+                return 0
+            try:
+                return times.contents.signed_in if size.value >= ctypes.sizeof(Times) else 0
+            finally:
+                self.wts.WTSFreeMemory(times)
         items, count = ctypes.POINTER(Info)(), ctypes.c_ulong()
         if not self.wts.WTSEnumerateSessionsW(None, 0, 1, ctypes.byref(items), ctypes.byref(count)):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            return {items[at].id for at in range(count.value)}
+            listening = 6
+            return {items[at].id: signed_in(items[at].id) for at in range(count.value) if items[at].state != listening}
         finally:
             self.wts.WTSFreeMemory(items)
 
     def sign_off(self, session):
         self.wts.WTSLogoffSession(None, session, 0)
 
-    def processes(self, name):
-        """[(pid, session)] of the running programs called `name`."""
+    def programs(self):
+        """[(pid, name, path, session)] of everything that runs outside of session 0. The path is None where
+        Windows does not tell it."""
         class Entry(ctypes.Structure):
             _fields_ = [('size', ctypes.c_ulong), ('usage', ctypes.c_ulong), ('pid', ctypes.c_ulong), ('heap', ctypes.c_void_p),
                         ('module', ctypes.c_ulong), ('threads', ctypes.c_ulong), ('parent', ctypes.c_ulong), ('priority', ctypes.c_long),
                         ('flags', ctypes.c_ulong), ('exe', ctypes.c_wchar * 260)]
-        self.kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        self.kernel.CreateToolhelp32Snapshot.restype = self.kernel.OpenProcess.restype = ctypes.c_void_p
+
+        def path(pid):
+            handle = ctypes.c_void_p(self.kernel.OpenProcess(0x1000, False, pid))
+            if not handle.value:
+                return None
+            try:
+                text, size = ctypes.create_unicode_buffer(32768), ctypes.c_ulong(32768)
+                return text.value if self.kernel.QueryFullProcessImageNameW(handle, 0, text, ctypes.byref(size)) else None
+            finally:
+                self.kernel.CloseHandle(handle)
         snapshot = ctypes.c_void_p(self.kernel.CreateToolhelp32Snapshot(2, 0))
         entry, found = Entry(size=ctypes.sizeof(Entry)), []
         try:
             more = self.kernel.Process32FirstW(snapshot, ctypes.byref(entry))
             while more:
-                if entry.exe.lower() == name.lower():
-                    session = ctypes.c_ulong()
-                    if self.kernel.ProcessIdToSessionId(entry.pid, ctypes.byref(session)):
-                        found.append((entry.pid, session.value))
+                session = ctypes.c_ulong()
+                if self.kernel.ProcessIdToSessionId(entry.pid, ctypes.byref(session)) and session.value:
+                    found.append((entry.pid, entry.exe, path(entry.pid), session.value))
                 more = self.kernel.Process32NextW(snapshot, ctypes.byref(entry))
         finally:
             self.kernel.CloseHandle(snapshot)
@@ -354,8 +416,7 @@ class Pc:
 
     def pad_packages(self):
         folder = pathlib.Path(os.environ['SystemRoot']) / 'INF'
-        read = lambda path: (data := path.read_bytes()).decode('utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig', 'replace')
-        return pad_packages((path.name, read(path)) for path in folder.glob('oem*.inf'))
+        return pad_packages((path.name, read_inf(path)) for path in folder.glob('oem*.inf'))
 
     def edition(self):
         import winreg
@@ -457,6 +518,11 @@ class Pc:
 
 # The run's own files and tasks.
 
+def read_inf(path):
+    data = path.read_bytes()
+    return data.decode('utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig', 'replace')
+
+
 def write(path, text):
     """Whole or not at all: a script that dies here leaves the older record."""
     half = path.with_name(path.name + '.half')
@@ -471,7 +537,7 @@ def load():
     return json.loads(RECORD.read_text(encoding='utf-8')) if RECORD.is_file() else None
 
 
-NOTING = threading.Lock()
+NOTING = threading.RLock()
 
 
 def note(record, **changes):
@@ -479,6 +545,37 @@ def note(record, **changes):
     with NOTING:
         record.update(changes, at=time.time())
         write(RECORD, json.dumps(record, indent=1))
+
+
+def note_ours(pc, record):
+    """Notes which open sessions prove to be this run's, and which have been at the screen. Returns the numbers
+    of those that prove it now."""
+    console, open_now = pc.console(), pc.sessions()
+    with NOTING:
+        if console in open_now and console not in record['people']:
+            note(record, people=[*record['people'], console])
+        now = {number for number in proofs(pc.programs(), record['people']) if number in open_now}
+        seen = [[number, open_now[number]] for number in sorted(now)]
+        if fresh := [one for one in seen if one not in record['ours']]:
+            note(record, ours=[*record['ours'], *fresh])
+    return now
+
+
+def new_sessions(pc, record):
+    """(this run's own, not proven to be) of the sessions that nobody was signed in to at the screen. One of
+    this run's stays its own after its programs ended, as long as it is the same sign-in and no other Rubylight
+    runs in it."""
+    now, open_now = note_ours(pc, record), pc.sessions()
+    others = {session for _, name, path, session in pc.programs() if name.lower() == 'butterpollo.exe' and not is_ours(path)}
+    new = sorted(open_now.keys() - {0, pc.console(), *record['people']})
+    ours = [number for number in new if number not in others and
+            (number in now or open_now[number] and [number, open_now[number]] in record['ours'])]
+    return ours, [number for number in new if number not in ours]
+
+
+def not_proven(numbers):
+    return (f'Windows session {", ".join(map(str, numbers))} does not prove to be this run\'s. It is left alone: '
+            'a person has to look at what is open in it.')
 
 
 @contextlib.contextmanager
@@ -564,7 +661,12 @@ def record_pc(pc, package, work=True):
         raise Refused(f'Windows session {child} is a child session that is not ours.')
     if not (sid := pc.owner()):
         raise Refused('Nobody is signed in at the PC itself.')
+    if GAMES.exists():
+        raise Refused(f'{GAMES} is there already. This run did not make it; look at it and take it away.')
     state = pc.state(sid)
+    staged = driver_version(read_inf(package / 'drivers' / 'rubylight-gamepad' / 'rubylight_vgamepad.inf'))
+    if state['gamepad'] and state['gamepad']['version'] == staged:
+        raise Refused(f'The installed gamepad driver is {staged} too, so the two could not be told apart.')
     if work and (why := obstacles(state)):
         raise Refused(f'Work can\'t run here: {"; ".join(why)}. This run changes no Remote Desktop setting.')
     make_folder()
@@ -576,7 +678,8 @@ def record_pc(pc, package, work=True):
             if not list(backup.rglob('rubylight_vgamepad.dll')):
                 raise Refused(f'The copy of {gamepad["inf"]} has no driver in it.')
         write(FOLDER / 'RESTORE.txt', restore_text(gamepad, backup))
-        record = dict(phase='preparing', sid=sid, before=state, pad_packages=pc.pad_packages(), child=None, package=str(package))
+        record = dict(phase='preparing', sid=sid, before=state, pad_packages=pc.pad_packages(), package=str(package),
+                      boot=boot(), people=sorted(pc.sessions()), ours=[])
         note(record)
         # Whether SYSTEM can start the clean-up at all. It finds this script at work and does nothing.
         if code := du.as_system([sys.executable, FOLDER / 'workstation_run.py', 'clean', '--if-due'], 60):
@@ -669,10 +772,13 @@ def driver_out(pc, record):
 
 def certificate_out(pc, record):
     left = du.powershell(rf'''
-        foreach ($store in 'Root', 'TrustedPublisher', 'My') {{
-            Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Subject -eq '{SUBJECT}' | Remove-Item }}
-        @(foreach ($store in 'Root', 'TrustedPublisher', 'My') {{
-            Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Subject -eq '{SUBJECT}' }}).Count''').strip()
+        # In every store: Windows may put a copy of a new certificate into others by itself.
+        $ours = {{ Get-ChildItem Cert:\LocalMachine -Recurse -ErrorAction SilentlyContinue | Where-Object {{ -not $_.PSIsContainer -and $_.Subject -eq '{SUBJECT}' }} }}
+        foreach ($one in @(& $ours)) {{
+            $path = $one.PSPath -replace '^.*::', 'Cert:\'
+            if ($one.HasPrivateKey) {{ Remove-Item $path -DeleteKey -ErrorAction SilentlyContinue }}
+            else {{ Remove-Item $path -ErrorAction SilentlyContinue }} }}
+        @(& $ours).Count''').strip()
     if left != '0':
         raise RuntimeError(f'{left} test certificates are still trusted')
 
@@ -685,22 +791,39 @@ def host_out(pc, record):
         ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}''')
 
 
+def child_known(pc, record):
+    """While the host still runs: which session is its own. Its end takes the proof along, and a script that died
+    may have asked for a session that Windows shows only now."""
+    host = lambda: any(is_ours(path) and name.lower() == 'butterpollo.exe' for _, name, path, _ in pc.programs())
+    with contextlib.suppress(TimeoutError):
+        du.wait_until('a session of the run\'s own', lambda: note_ours(pc, record) or not host(), PENDING)
+
+
 def child_out(pc, record):
-    """Signs the run's own child session off, and nobody else's. Only this run's stand-in programs are in it."""
-    child = record['child']
-    if child is None or child not in pc.sessions():
-        return
-    pc.sign_off(child)
-    try:
-        du.wait_until(f'Windows session {child}', lambda: child not in pc.sessions(), 45)
-    except TimeoutError as error:
-        raise RuntimeError(f'child session {child} does not end. Do not restart the PC; tell the lead.') from error
+    """Signs the run's own child session off, and nobody else's. Only its stand-in programs are in it."""
+    # One that the end of the host takes along needs no proof any more.
+    with contextlib.suppress(TimeoutError):
+        du.wait_until('the end of a session', lambda: not new_sessions(pc, record)[1], 15)
+    ours, others = new_sessions(pc, record)
+    for number in ours:
+        pc.sign_off(number)
+        try:
+            du.wait_until(f'Windows session {number}', lambda: number not in pc.sessions(), 45)
+        except TimeoutError as error:
+            raise RuntimeError(f'child session {number} does not end. Do not restart the PC; tell the lead.') from error
+    if others:
+        raise RuntimeError(not_proven(others))
 
 
 def children_back(pc, record):
-    if record.get('child') in pc.sessions() and record['child'] is not None:
-        raise RuntimeError('left on while the child session is still there')
+    if not record['before']['children'] and (left := sorted(sum(new_sessions(pc, record), []))):
+        raise RuntimeError(f'left on while Windows session {", ".join(map(str, left))} is open')
     pc.set_children(record['before']['children'])
+
+
+def games_out(pc, record):
+    if record.get('games') and GAMES.exists():
+        shutil.rmtree(GAMES)
 
 
 def clipboard_back(pc, record):
@@ -717,7 +840,8 @@ def sound_back(pc, record):
 
 # In this order. The driver goes back even if a child session is stuck: every ordinary stream of the
 # installed Rubylight depends on it.
-CLEANING = (('the isolated host is gone', host_out), ('its child session is gone', child_out),
+CLEANING = (('it is known which child session is the run\'s own', child_known),
+            ('the isolated host is gone', host_out), ('its child session is gone', child_out), ('the test game is gone', games_out),
             ('the test driver is out and the installed one back', driver_out), ('the test certificate is out', certificate_out),
             ('child sessions are as before', children_back), ('the clipboard settings are as before', clipboard_back),
             ('the default sound devices are as before', sound_back))
@@ -728,7 +852,8 @@ def clean(pc, record, check=None):
     While nobody is signed in the person's own settings can't be read: the task comes back for them."""
     say = check or (lambda name, passed, detail='': print('ok  ' if passed else 'FAIL', name, detail, flush=True))
     if restarted(record.get('boot'), boot()):
-        record['child'] = None  # Another session may have its number now.
+        # None of its sessions is left, and the numbers are other sessions' now.
+        record.update(ours=[], people=sorted(pc.sessions()))
     note(record, phase='cleaning')
     whole, here = True, pc.signed_in(record['sid'])
     for name, back in CLEANING:
@@ -743,7 +868,8 @@ def clean(pc, record, check=None):
         print('Nobody is signed in. The clipboard settings and the comparison follow after the sign-in.', flush=True)
         return False
     try:
-        wrong, others = compare(record['before'], pc.state(record['sid']))
+        left = [f'Windows session {number}' for number in sum(new_sessions(pc, record), [])]
+        wrong, others = compare({**record['before'], 'sessions': []}, {**pc.state(record['sid']), 'sessions': left})
         write(FOLDER / 'comparison.json', json.dumps(dict(must_not_be=wrong, windows_own=others), indent=1))
         say('the PC is as recorded', not wrong, json.dumps(wrong) if wrong else '')
         if others:
@@ -753,18 +879,30 @@ def clean(pc, record, check=None):
         whole = say('the PC is as recorded', False, f'{type(error).__name__}: {error}') and False
     if not whole:
         note(record, phase='stuck')
-        remove_task(CLEAN_TASK)
         print(f'NOT CLEAN. Do not restart the PC. {FOLDER} stays, with RESTORE.txt and comparison.json; `clean` can run again.', flush=True)
+        # The log first, and the task is only deleted, never ended: it may be this very task that runs.
+        keep_log()
+        delete_clean_task()
         return False
     note(record, phase='closed')
     return True
+
+
+def keep_log():
+    """What the clean-up task wrote, where a person looks: the folder goes when all is well."""
+    with contextlib.suppress(FileNotFoundError):
+        shutil.copy2(FOLDER / 'clean.log', CLEANED)
+
+
+def delete_clean_task():
+    du.run(['schtasks', '/delete', '/f', '/tn', CLEAN_TASK], ok=None)
 
 
 def forget():
     """After a clean comparison. The evidence is copied out before."""
     shutil.rmtree(FOLDER)
     # Last: it may be this very task that runs.
-    du.run(['schtasks', '/delete', '/f', '/tn', CLEAN_TASK], ok=None)
+    delete_clean_task()
 
 
 def boot():
@@ -781,11 +919,13 @@ class NotRun(Exception):
 
 
 class Run:
-    def __init__(self, pc, record, args, report, monitor=''):
+    def __init__(self, pc, record, args, report, monitor='', password=None):
         self.pc, self.record, self.args, self.report, self.monitor = pc, record, args, report, monitor
         self.package, self.tools, self.folder = FOLDER / 'host', args.tools, report.folder
         self.profile = FOLDER / 'profile'
-        self.games = pathlib.Path(os.environ['PUBLIC']) / 'RubylightWorkRunGame'
+        self.games = GAMES
+        # The host runs as SYSTEM: a password from this file would let any program on the PC start others through it.
+        self.password = password or secrets.token_urlsafe(24)
         self.console_session, self.console, self.device, self.owned = pc.console(), None, None, []
         self.guard, self.hang, self.expired, self.over = None, None, threading.Event(), threading.Event()
         self.settings, self.saved = {}, None
@@ -827,21 +967,31 @@ class Run:
                     raise TimeoutError(f'not done within {limit} s')
         finally:
             timer.cancel()
-            self.note_child()
+            with contextlib.suppress(Exception):
+                note_ours(self.pc, self.record)
             self.hang = self.hang or (self.guard and self.guard.check())
         if self.hang:
             self.report.check('no AMD video-engine hang', False, self.hang)
 
     def watch_child(self):
-        """So that the clean-up knows the child session also if this script dies while the host opens one."""
+        """So that the clean-up knows the run's own child session also if this script dies."""
         while not self.over.wait(.5):
             with contextlib.suppress(Exception):
-                self.note_child()
+                note_ours(self.pc, self.record)
 
-    def note_child(self):
-        if (child := self.pc.child()) is not None and child != self.record['child']:
-            note(self.record, child=child)
-        return child
+    def undisturbed(self):
+        """Before every step: the run must not get into the way of somebody who came meanwhile."""
+        from e2e_host import installed_idle
+        try:
+            installed_idle()
+        except Exception as busy:  # No answer is no "idle" either.
+            self.report.check('the installed Rubylight is idle', False, f'{type(busy).__name__}: {busy}')
+            raise du.Stop('somebody uses the installed Rubylight') from busy
+        with contextlib.suppress(TimeoutError):
+            du.wait_until('the end of a session', lambda: not new_sessions(self.pc, self.record)[1], 30)
+        if others := new_sessions(self.pc, self.record)[1]:
+            self.report.check('no Windows session of somebody else is open', False, not_proven(others))
+            raise du.Stop('a Windows session that is not this run\'s')
 
     # The host.
 
@@ -856,7 +1006,7 @@ class Run:
         du.wait_until('the isolated host', lambda: (FOLDER / 'host.code').is_file() or du.host_version(HTTP), 60)
         if not self.host_pid():
             raise RuntimeError('the isolated host ended right away')
-        self.console = du.Console('test', 'rust-smoke-only', create=not self.console)
+        self.console = du.Console('test', self.password)
 
     def stop_host(self, within=25):
         """Asks it to stop, as the service does, and returns how long it took."""
@@ -889,17 +1039,18 @@ class Run:
         return self.readiness()
 
     def child_comes(self, within=60):
-        return du.wait_until('the child session', self.note_child, within, .05)
+        return du.wait_until('the child session', self.pc.child, within, .05)
 
     def child_goes(self, within=45):
         du.wait_until('the end of the child session', lambda: self.pc.child() is None, within, .1)
 
     def worker_comes(self):
-        """The host's own program inside the child session."""
+        """The isolated host's own program inside the child session. Never the installed host's."""
         def found():
-            child = self.note_child()
-            return next((pid for pid, session in self.pc.processes('butterpollo.exe') if session == child), None)
-        return du.wait_until('the worker in the child session', found, 60, .05)
+            child = self.pc.child()
+            return next((pid for pid, name, path, session in self.pc.programs()
+                         if child and session == child and name.lower() == 'butterpollo.exe' and is_ours(path)), None)
+        return du.wait_until('the worker in the child session', found, 60, .1)
 
     def ready(self):
         """Work checked and ready, as the next step needs it."""
@@ -958,7 +1109,8 @@ class Run:
 
     def game(self):
         """The running game's process, None without one."""
-        return next((pid for pid, session in self.pc.processes('game_probe.exe') if session != self.console_session), None)
+        return next((pid for pid, name, path, session in self.pc.programs()
+                     if name.lower() == 'game_probe.exe' and is_ours(path) and session != self.console_session), None)
 
     def game_report(self):
         reports = [path for path in self.games.glob('seen-*.jsonl') if path.name != f'seen-{self.console_session}.jsonl']
@@ -1108,7 +1260,7 @@ class Run:
     def game_host_killed(self):
         client, _ = self.game_running(60, 'game-host-killed.log')
         time.sleep(5)
-        child = self.note_child()
+        child = self.pc.child()
         self.kill_host()
         client.wait(45)
         self.start_host()
@@ -1142,6 +1294,7 @@ class Run:
         """The isolated host's files, profile and task."""
         shutil.copytree(self.args.package, self.package)
         (self.profile / 'logs').mkdir(parents=True)
+        note(self.record, games=True)
         self.games.mkdir()
         for name in ('game_probe.exe', 'console_watch.exe'):
             shutil.copy2(self.tools / 'game_probe.exe', self.games / name)
@@ -1156,6 +1309,7 @@ class Run:
         (self.profile / 'apps.json').write_text(json.dumps({'apps': [
             {'name': 'Desktop', 'cmd': '', 'virtual-display': False},
             {'name': 'Rubylight game probe', 'cmd': f'"{self.games / "game_probe.exe"}"', 'virtual-display': False}]}))
+        (self.profile / 'sunshine_state.json').write_text(account(self.password))
         command = [str(self.package / 'butterpollo.exe'), '--config-dir', str(self.profile), '--assets', str(self.package / 'assets' / 'web'),
                    '--bind', '127.0.0.1', '--no-tray', '--rust-log', 'info']
         write(FOLDER / 'host.json', json.dumps(command))
@@ -1182,12 +1336,14 @@ class Run:
             if self.args.only and number not in self.args.only:
                 self.report.not_tested(f'{number}. {name}', 'left out with --only')
                 continue
+            if not self.hang:
+                self.undisturbed()
             self.step(f'{number}. {name}', limit, lambda: action(self), needed=number <= NEEDED)
         if self.args.hands and not self.hang:
             with contextlib.suppress(Exception):
                 self.settings = {}
                 self.ready()
-            print(f'\nThe isolated host runs. Console: https://127.0.0.1:{du.WEB} (test / rust-smoke-only), Work port {WORK_PORT}.\n'
+            print(f'\nThe isolated host runs. Console: https://127.0.0.1:{du.WEB} (user test, with your password), Work port {WORK_PORT}.\n'
                   'Go through the sheet now, then press Enter here. After 90 minutes this goes on by itself.', flush=True)
             waited = threading.Thread(target=input, daemon=True)
             waited.start()
@@ -1196,6 +1352,8 @@ class Run:
     def end(self):
         """Ends what this script started and keeps the logs."""
         self.over.set()
+        with contextlib.suppress(Exception):
+            note_ours(self.pc, self.record)  # Before the host ends: its end takes the proof along.
         for process in self.owned:
             if process.poll() is None:
                 process.kill()
@@ -1258,6 +1416,11 @@ def run(pc, args):
         installed_idle()
     except AssertionError as busy:
         raise Refused(f'Not now: {busy}.') from busy
+    password = None
+    if args.hands:
+        password = getpass.getpass('A password for the isolated host\'s console, at least 12 characters: ')
+        if len(password) < 12 or password != getpass.getpass('Again: '):
+            raise Refused('The two were different, or too short.')
     monitor = test_monitor(json.loads(du.run([str(args.package / 'butterpollo.exe'), '--diagnostics']).stdout))
     ports()
     report = du.Report(evidence())
@@ -1265,7 +1428,7 @@ def run(pc, args):
     wrong, _ = compare({**record['before'], 'children': True}, now)
     report.check('the PC is still as recorded', not wrong, json.dumps(wrong) if wrong else '')
     note(record, phase='running', boot=boot())
-    turn = Run(pc, record, args, report, monitor)
+    turn = Run(pc, record, args, report, monitor, password)
     try:
         if not wrong:
             turn.all()
@@ -1292,8 +1455,8 @@ def unattended(pc, args):
         if not load()['before']['children']:
             raise Refused('Windows needs a new sign-in with the password after child sessions were turned on.')
         return run(pc, args)
-    except Refused as why:
-        print(why, flush=True)
+    except Exception as why:
+        print(why if isinstance(why, Refused) else f'{type(why).__name__}: {why}', flush=True)
         clean_now(pc, if_due=False)
         return 1
 
@@ -1346,9 +1509,7 @@ def clean_now(pc, if_due):
             return 0
         with open(FOLDER / 'clean.log', 'a', encoding='utf-8') as log, contextlib.redirect_stdout(log):
             whole = clean(pc, record)
-        # The log goes with the folder; the last word stays where a person looks.
-        keep = FOLDER.with_name('RubylightWorkRun-cleaned.log')
-        shutil.copy2(FOLDER / 'clean.log', keep)
+        keep_log()
     elif not record:
         print('Nothing to clean up.')
         return 0
@@ -1392,8 +1553,7 @@ def on_runner(pc, args):
             with report.step(f'Clean-up after the script died, {how}', needed=True):
                 # The task's own command as SYSTEM. This process does not hold the run any more.
                 code = du.as_system([sys.executable, FOLDER / 'workstation_run.py', 'clean', '--if-due'], 300)
-                log = FOLDER.with_name('RubylightWorkRun-cleaned.log')
-                report.check('the PC is as it was', code == 0 and not FOLDER.exists(), log.read_text(encoding='utf-8')[-1200:] if log.is_file() else code)
+                report.check('the PC is as it was', code == 0 and not FOLDER.exists(), CLEANED.read_text(encoding='utf-8')[-1200:] if CLEANED.is_file() else code)
     except du.Stop as stopped:
         report.check(f'the rest of the run after "{stopped}"', False, 'not run')
     for name in ('Work in a child session', 'hung worker', 'stopping half way', 'killed host', 'background game'):
@@ -1454,6 +1614,9 @@ def main():
                         code = unattended(pc, args)
                     except Refused as why:
                         print(f'{why} Nothing was changed.')
+                        code = 1
+                    except Exception as error:
+                        print(f'{type(error).__name__}: {error}. If anything was changed, the clean-up task puts it back within minutes.')
                         code = 1
                     print(f'END {code}')
                     return code

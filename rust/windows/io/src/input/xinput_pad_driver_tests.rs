@@ -260,12 +260,12 @@ fn a_private_pad_is_read_in_its_own_session_only() -> Result<()> {
     };
     nobody("before the test")?;
     let here = current_session()?;
-    let held = [0x1000, 0, 0]; // A, and no trigger.
+    const A: u32 = 0x1000;
 
     let mut pads = Client::open(Some(here));
     pads.plug(0)?;
     started(&mut pads, 0)?;
-    pads.submit(0, held[0], held[1], held[2], &[0; 4])?;
+    pads.submit(0, A, 0, 0, &[0; 4])?;
     for (name, library) in &libraries {
         let player = library.settle(1).with_context(|| name.to_string())?[0];
         wait_until(Instant::now() + NOTICE, || {
@@ -284,7 +284,7 @@ fn a_private_pad_is_read_in_its_own_session_only() -> Result<()> {
     let until = Instant::now() + NOTICE;
     while Instant::now() < until {
         // The host's own side works all the while.
-        pads.submit(0, held[0], held[1], held[2], &[0; 4])?;
+        pads.submit(0, A, 0, 0, &[0; 4])?;
         nobody("while another session's pad is plugged in")?;
         std::thread::sleep(Duration::from_millis(100));
     }

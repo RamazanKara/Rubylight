@@ -380,7 +380,7 @@ mod probe {
     pub fn run() -> Result<()> {
         let args: Vec<String> = std::env::args().skip(1).collect();
         enable_dpi_awareness();
-        let _com = ComGuard::acquire()?;
+        let _com = ComGuard::new()?;
         match args.first().map(String::as_str) {
             None => {
                 let mut report = Report::open(None)?;

@@ -1,0 +1,192 @@
+import pathlib, re, unittest
+import yaml
+import workstation_run as wr
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+GAMEPAD = {'instance': 'ROOT\\SYSTEM\\0001', 'status': 'OK', 'inf': 'oem12.inf', 'version': '8.0.2.9000'}
+
+
+def state(**changes):
+    return {'children': False, 'gamepad': GAMEPAD, 'packages': ['oem12.inf CatalogFile=rubylight_vgamepad.cat', 'oem3.inf CatalogFile=other.cat'],
+            'certificates': ['Root CN=Somebody AA'], 'sound': ['0/0 speakers'], 'files': ['C:\\ProgramData\\Butterpollo'],
+            'clipboard': {'EnableClipboardHistory': 1}, 'remote_desktop': {'service': 'Running', 'refused': 0, 'nla': 1}, **changes}
+
+
+class CleaningUp(unittest.TestCase):
+    def test_a_run_whose_script_is_gone_is_cleaned_up_and_one_at_work_is_left_alone(self):
+        for phase in ('preparing', 'running', 'cleaning'):
+            record = {'phase': phase, 'at': 1000}
+            self.assertTrue(wr.due(record, 1001, held=False), phase)
+            self.assertFalse(wr.due(record, 10 ** 9, held=True), phase)
+        for phase in ('stuck', 'closed'):
+            self.assertFalse(wr.due({'phase': phase, 'at': 0}, 10 ** 9, held=False), phase)
+        self.assertFalse(wr.due(None, 0, held=False))
+
+    def test_a_prepared_pc_waits_for_the_new_sign_in_but_not_for_ever(self):
+        record = {'phase': 'prepared', 'at': 1000}
+        self.assertFalse(wr.due(record, 1000 + wr.FORGOTTEN, held=False))
+        self.assertTrue(wr.due(record, 1001 + wr.FORGOTTEN, held=False))
+
+    def test_every_kind_of_change_this_run_makes_has_to_be_gone(self):
+        self.assertEqual(wr.compare(state(), state()), ({}, {}))
+        changes = {'children': True, 'gamepad': None, 'packages': ['oem12.inf CatalogFile=rubylight_vgamepad.cat'],
+                   'certificates': ['Root CN=Somebody AA', f'Root {wr.SUBJECT} BB'], 'sound': ['0/0 others'],
+                   'clipboard': {'EnableClipboardHistory': 0}, 'remote_desktop': {'service': 'Stopped', 'refused': 0, 'nla': 1}}
+        for kind, value in changes.items():
+            wrong, others = wr.compare(state(), state(**{kind: value}))
+            self.assertEqual((list(wrong), others), ([kind], {}))
+        wrong, others = wr.compare(state(), state(files=[]))
+        self.assertEqual((wrong, list(others)), ({}, ['files']), 'Windows changes files by itself')
+
+    def test_only_this_runs_own_folder_and_tasks_are_expected_while_it_cleans_up(self):
+        self.assertEqual(wr.compare(state(), state(files=['C:\\ProgramData\\Butterpollo', str(wr.FOLDER)])), ({}, {}))
+
+    def test_the_same_driver_under_a_new_number_is_no_difference_and_another_one_is(self):
+        packages = ['oem40.inf CatalogFile=rubylight_vgamepad.cat', 'oem3.inf CatalogFile=other.cat']
+        self.assertEqual(wr.compare(state(), state(gamepad={**GAMEPAD, 'inf': 'oem40.inf'}, packages=packages)), ({}, {}))
+        for change in ({'version': '8.0.3.1'}, {'status': 'Error'}, {'instance': 'ROOT\\SYSTEM\\0002'}):
+            wrong, _ = wr.compare(state(), state(gamepad={**GAMEPAD, 'inf': 'oem40.inf', **change}, packages=packages))
+            self.assertIn('gamepad', wrong, change)
+        both = packages + ['oem12.inf CatalogFile=rubylight_vgamepad.cat']
+        wrong, _ = wr.compare(state(), state(gamepad={**GAMEPAD, 'inf': 'oem40.inf', 'version': '8.0.3.1'}, packages=both))
+        self.assertIn('packages', wrong, 'the test driver stayed')
+
+    def test_a_second_package_of_the_same_driver_is_noticed(self):
+        packages = ['oem40.inf CatalogFile=rubylight_vgamepad.cat', *state()['packages']]
+        for gamepad in (GAMEPAD, {**GAMEPAD, 'inf': 'oem40.inf'}):
+            wrong, _ = wr.compare(state(), state(gamepad=gamepad, packages=packages))
+            self.assertEqual(list(wrong), ['packages'])
+
+    def test_the_copy_of_the_installed_driver_is_not_taken_for_the_test_driver(self):
+        class Pc:
+            using = 'oem40.inf'
+            version = GAMEPAD['version']
+
+            def gamepad(self):
+                return {**GAMEPAD, 'inf': self.using, 'version': self.version}
+
+            def pad_packages(self):
+                return ['oem12.inf', 'oem40.inf', 'oem41.inf']
+        pc, record = Pc(), {'before': state(), 'pad_packages': ['oem12.inf']}
+        self.assertEqual(wr.test_packages(pc, record), ['oem41.inf'])
+        pc.version = '8.0.3.1'  # The installed device still has the test driver.
+        self.assertEqual(wr.test_packages(pc, record), ['oem40.inf', 'oem41.inf'])
+
+    def test_no_run_starts_where_it_would_need_another_remote_desktop_setting(self):
+        self.assertEqual(wr.obstacles(state()), [])
+        for change in ({'refused': 1}, {'nla': 0}, {'nla': None}, {'service': 'Stopped'}):
+            self.assertEqual(len(wr.obstacles(state(remote_desktop={**state()['remote_desktop'], **change}))), 1, change)
+
+    def test_every_change_has_its_way_back(self):
+        backs = [back for _, back in wr.CLEANING]
+        for back in (wr.host_out, wr.child_out, wr.driver_out, wr.certificate_out, wr.children_back, wr.clipboard_back, wr.sound_back):
+            self.assertIn(back, backs)
+        # Child sessions can't be turned off while one is open.
+        self.assertLess(backs.index(wr.child_out), backs.index(wr.children_back))
+        # Windows deletes no package that a program still has open.
+        self.assertLess(backs.index(wr.host_out), backs.index(wr.driver_out))
+
+    def test_one_way_back_that_fails_stops_no_other_and_leaves_the_record(self):
+        done, said, notes = [], {}, []
+
+        def fail(pc, record):
+            raise RuntimeError('stays')
+
+        class Pc:
+            def state(self, sid):
+                return state()
+        steps = (('first', fail), ('second', lambda pc, record: done.append('second')))
+        kept = {name: getattr(wr, name) for name in ('CLEANING', 'note', 'boot', 'write', 'remove_task')}
+        try:
+            wr.CLEANING, wr.boot = steps, lambda: 1
+            wr.note = lambda record, **changes: notes.append(changes['phase'])
+            wr.write, wr.remove_task = lambda *_: None, lambda name: done.append(name)
+            record = {'before': state(), 'sid': 'S', 'child': 4, 'boot': 1}
+            say = lambda name, passed, detail='': said.setdefault(name, passed)
+            self.assertFalse(wr.clean(Pc(), record, say))
+            self.assertEqual((done, notes), (['second', wr.CLEAN_TASK], ['cleaning', 'stuck']))
+            self.assertEqual(said, {'first': False, 'second': True, 'the PC is as recorded': True})
+            wr.CLEANING = steps[1:]
+            self.assertTrue(wr.clean(Pc(), record, say))
+            self.assertEqual((notes[-1], record['child']), ('closed', 4))
+            wr.boot = lambda: 9
+            wr.clean(Pc(), record, say)
+            self.assertIsNone(record['child'], 'after a restart the number is somebody else\'s')
+        finally:
+            for name, value in kept.items():
+                setattr(wr, name, value)
+
+    def test_the_sheet_for_the_old_driver_names_this_pcs_own_package(self):
+        text = wr.restore_text(GAMEPAD, 'D:\\copy')
+        for part in (GAMEPAD['instance'], 'oem12.inf', '8.0.2.9000', "pnputil /add-driver 'D:\\copy\\*.inf' /subdirs /install", '/uninstall /force'):
+            self.assertIn(part, text)
+        self.assertIn('none to bring back', wr.restore_text(None, 'D:\\copy'))
+
+    def test_only_rubylights_gamepad_packages_are_taken_for_one(self):
+        listing = [('oem1.inf', '[Version]\nCatalogFile = rubylight_vgamepad.cat\n'), ('oem2.inf', 'CatalogFile.NTamd64=RUBYLIGHT_VGAMEPAD.CAT'),
+                   ('oem3.inf', 'CatalogFile=rubylight_vdisplay.cat'), ('oem4.inf', '; rubylight_vgamepad.cat')]
+        self.assertEqual(wr.pad_packages(reversed(listing)), ['oem1.inf', 'oem2.inf'])
+
+
+class Judging(unittest.TestCase):
+    PADS = [{'player': 0, 'buttons': 0x1000, 'triggers': [200, 0], 'left': [16000, -9000]}]
+
+    def game(self, *more, session=4, pads=PADS):
+        return [{'event': 'start', 'session': session}, {'event': 'pads', 'players': pads}, *more]
+
+    def test_a_game_with_its_own_controller_alone_passes(self):
+        self.assertEqual(wr.judge_game(self.game(), 1), [])
+
+    def test_everything_that_should_not_reach_the_game_fails(self):
+        cases = {'session': (self.game(session=1), 1), 'more than one': (self.game(pads=self.PADS * 2), 1),
+                 'key or a click': (self.game({'event': 'input'}), 1), 'no speakers': (self.game({'event': 'no_tone'}), 1),
+                 'did not reach': (self.game(pads=[]), 1), 'no report': ([], 1)}
+        for words, (report, console) in cases.items():
+            wrong = wr.judge_game(report, console)
+            self.assertEqual(len(wrong), 1, words)
+            self.assertIn(words, wrong[0])
+
+    def test_nothing_of_the_game_may_show_at_the_pc(self):
+        quiet = [{'event': 'pads', 'players': []}, {'event': 'sound', 'loudest': 0.0}, {'event': 'end'}]
+        self.assertEqual(wr.judge_console(quiet), [])
+        self.assertIn('did not finish', wr.judge_console(quiet[:-1])[0])
+        self.assertIn('saw a controller', wr.judge_console([{'event': 'pads', 'players': self.PADS}, *quiet])[0])
+        self.assertIn('played something', wr.judge_console([{'event': 'sound', 'loudest': .2}, *quiet])[0])
+        # A level nobody could read is no silence.
+        self.assertIn('could not be read', wr.judge_console([{'event': 'sound', 'loudest': None}, *quiet])[0])
+        self.assertIn('could not be read', wr.judge_console([quiet[0], quiet[2]])[0])
+
+    def test_the_device_needs_picture_sound_and_rumble(self):
+        whole = ('RESULT frames=900 decoded_frames=890\nframes_with_luma_contrast=880\nAUDIO_SIGNAL samples=1000 peak=0.2\n'
+                 'RUMBLE controller=0 low=120 high=0\n')
+        self.assertEqual(wr.judge_client(whole), [])
+        self.assertEqual(len(wr.judge_client('')), 4)
+        for old, new in (('decoded_frames=890', 'decoded_frames=3'), ('contrast=880', 'contrast=0'), ('peak=0.2', 'peak=0.0001'), ('low=120', 'low=0')):
+            self.assertEqual(len(wr.judge_client(whole.replace(old, new))), 1, old)
+
+    def test_a_report_cut_off_by_the_end_of_the_program_is_read_up_to_there(self):
+        self.assertEqual(wr.lines_of('{"event": "start"}\n{"event": "pa'), [{'event': 'start'}])
+
+
+class Lists(unittest.TestCase):
+    def test_every_step_has_a_time_limit_and_all_fit_into_one_evening(self):
+        self.assertTrue(all(0 < limit <= 900 for _, limit, _ in wr.STEPS))
+        self.assertLess(sum(limit for _, limit, _ in wr.STEPS), 80 * 60)
+
+    def test_the_ports_are_free_ones_of_the_isolated_block(self):
+        for port in (wr.HTTP, wr.HTTP - 5, wr.HTTP + 1, wr.WORK_PORT):
+            self.assertIn(port, range(48518, 48600))
+
+    def test_github_runs_it_only_by_hand_and_only_on_a_throw_away_windows(self):
+        found = yaml.safe_load((ROOT / '.github/workflows/workstation-run.yml').read_text(encoding='utf-8'))
+        self.assertEqual(list(found[True]), ['workflow_dispatch'])
+        self.assertEqual(set(found['permissions'].values()), {'read'})
+        self.assertEqual({job['runs-on'] for job in found['jobs'].values()} - {'windows-2022', 'windows-2025', 'ubuntu-24.04'}, set())
+        script = (ROOT / 'rust/release/workstation_run.py').read_text(encoding='utf-8')
+        self.assertRegex(script, r"RUNNER_ENVIRONMENT'\) == 'github-hosted'")
+        for step in (step for job in found['jobs'].values() for step in job['steps'] if 'uses' in step and not step['uses'].startswith('./')):
+            self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')
+
+
+if __name__ == '__main__':
+    unittest.main()

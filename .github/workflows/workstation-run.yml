@@ -1,0 +1,111 @@
+# A rehearsal of rust/release/workstation_run.py on a Windows that GitHub throws away afterwards: the record,
+# the test driver and its certificate in and out, controllers of one Windows session, child sessions on and off,
+# and the clean-up after the script died. Only by hand. It holds no secrets and can write nothing.
+#
+# It opens no child session. Work refuses Windows Server, and such a session needs a new sign-in with a password.
+# That part, and background games, need a real PC.
+name: Workstation run rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the Rubylight Windows run whose package is tested
+        type: string
+        required: true
+      old:
+        description: The published release whose gamepad driver plays the installed one
+        type: string
+        default: 8.0.2
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    name: The driver's own tests
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-windows-rust
+        id: msys
+      - name: Build
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: '-Clink-arg=-fuse-ld=lld'
+          MSYS: ${{ steps.msys.outputs.msys2-location }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = Join-Path $env:MSYS 'ucrt64\bin'
+          $env:PATH = "$bin;$env:PATH"
+          $built = cargo test --locked -p butterpollo-win-io --lib --no-run --message-format json-render-diagnostics |
+            ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable }
+          if (@($built).Count -ne 1) { throw "expected one test program, got $(@($built).Count)" }
+          New-Item -ItemType Directory tools-out | Out-Null
+          Copy-Item $built.executable tools-out\driver_tests.exe
+          Copy-Item "$bin\libgcc_s_seh-1.dll", "$bin\libstdc++-6.dll", "$bin\libwinpthread-1.dll" tools-out
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: workstation-run-tools
+          path: tools-out/
+          if-no-files-found: error
+          retention-days: 3
+  run:
+    name: Record, change, clean up, compare
+    needs: build
+    # Build 26100, as Windows 11 24H2.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      # Only this step holds the read-only token, never one that runs a downloaded program.
+      - name: Get the package, the published release and the tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+          OLD: ${{ inputs.old }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUN -notmatch '^\d+$' -or $env:OLD -notmatch '^\d+\.\d+\.\d+$') { throw 'a run number and a version, please' }
+          gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" --jq '"package from run \(.id), \(.head_branch) \(.head_sha)"'
+          gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n butterpollo-rust-windows-x64 -D candidate
+          gh run download $env:GITHUB_RUN_ID -R $env:GITHUB_REPOSITORY -n workstation-run-tools -D tools-in
+          gh release download "v$env:OLD" -R $env:GITHUB_REPOSITORY -p '*x64.zip' -D old
+          foreach ($name in 'candidate', 'old') {
+            [array]$zip = Get-ChildItem "$name\*.zip"
+            if ($zip.Count -ne 1) { throw "expected one package in $name, got $($zip.Count)" }
+            Expand-Archive $zip[0] "$name-package"
+            [array]$root = Get-ChildItem "$name-package" -Recurse -Filter butterpollo.exe | ForEach-Object Directory
+            if ($root.Count -ne 1) { throw "$name has $($root.Count) hosts" }
+            "$($name.ToUpperInvariant())=$($root[0].FullName)" >> $env:GITHUB_ENV
+          }
+      - name: Python packages the script imports
+        run: python -m pip install --quiet 'requests>=2.32,<3.0' 'cryptography>=42.0,<48.0'
+      - name: Rehearse
+        run: python rust/release/workstation_run.py runner --package $env:CANDIDATE --tools tools-in --old $env:OLD
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: workstation-run-evidence
+          path: ${{ runner.temp }}/workstation-run/evidence/
+          retention-days: 14
+  kvm:
+    # Whether a Windows 11 of our own could run in a virtual machine here, for what the job above can't show.
+    name: Is there room for a virtual Windows?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          ls -l /dev/kvm || true
+          if sudo test -w /dev/kvm; then echo '::notice::/dev/kvm works here'; else echo '::notice::no /dev/kvm here'; fi
+          grep -cE 'vmx|svm' /proc/cpuinfo || true
+          free -g; df -h /mnt /

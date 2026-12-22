@@ -5,11 +5,10 @@ usage: workstation_run.py prepare --package DIR                       records th
        workstation_run.py clean                                       puts everything back, any time, again and again
        workstation_run.py status
        workstation_run.py start --package DIR --tools DIR [...]        prepare and run with nobody at the PC, as a job of the queue
-       workstation_run.py runner --package DIR --tools DIR --old DIR   on GitHub's throw-away Windows
 
 All but `start` need an administrator. `--package` is what rust/build.ps1 -Package lays out, unpacked. `--tools` holds
-game_probe.exe, nightjar-cli.exe with its DLLs, and driver_tests.exe (the test program of butterpollo-win-io);
-on GitHub only the last one.
+game_probe.exe, nightjar-cli.exe with its DLLs, and driver_tests.exe (the test program of butterpollo-win-io).
+workstation_rehearsal.py goes through all that a throw-away Windows of GitHub can show.
 
 prepare   refuses a PC that Work can't run on, Windows Home first of all. Writes RECORD before it changes
           anything, lists the exact commands that bring the installed gamepad driver back in RESTORE.txt, proves
@@ -44,14 +43,15 @@ pad, and the host asks the installed device for it, so with one of those every s
 "not run". `--switch-installed-driver` lends that device the test driver for the run. It needs the owner's
 own yes.
 
-An AMD video-engine hang ends the run with exit code 3 (gpu_hang.py): find out why, never start it again.
+An AMD video-engine hang ends the run with exit code 3 (gpu_hang.py), also when the clean-up has something to say or
+does the cleaning alone after the script died: find out why, never start it again.
 """
-import argparse, contextlib, ctypes, getpass, hashlib, json, os, pathlib, re, secrets, shutil, subprocess, sys, threading, time
+import argparse, contextlib, ctypes, getpass, hashlib, itertools, json, os, pathlib, re, secrets, shutil, subprocess, sys, threading, time
 from collections import Counter
 from datetime import datetime, timezone
 
 import driver_update as du
-from gpu_hang import EXIT_GPU_HANG, Guard
+from gpu_hang import EXIT_GPU_HANG, STALL_GRACE, Guard, exit_hang_process
 
 FOLDER = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'RubylightWorkRun'
 RECORD = FOLDER / 'record.json'
@@ -66,6 +66,8 @@ HTTP, WORK_PORT = 48523, 48590
 FORGOTTEN = 3 * 3600
 # A host whose script died may still be opening a session. It shows itself within this time, or not at all.
 PENDING = 60
+# A host that hangs in the graphics driver outlives its end by up to 34 s (gpu_hang.py).
+HOST_ENDS = 60
 # What has to be as before. Everything else in the comparison is Windows' own life and only listed.
 EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboard', 'sound', 'remote_desktop', 'screens', 'sessions')
 # Work refuses to start with one of these on.
@@ -86,8 +88,8 @@ def due(record, now, held):
         return False
     if record['phase'] == 'prepared':
         return now - record['at'] > FORGOTTEN
-    # 'stuck' waits for a person, and 'closed' is done.
-    return record['phase'] in ('preparing', 'running', 'cleaning')
+    # 'stuck' waits for a person. After 'closed' only the run's own folder and task can be left.
+    return record['phase'] in ('preparing', 'running', 'cleaning', 'closed')
 
 
 class Refused(Exception):
@@ -414,9 +416,13 @@ class Pc:
                     inf = & $of DEVPKEY_Device_DriverInfPath; version = & $of DEVPKEY_Device_DriverVersion }) }'''))
         return found or None
 
+    INF = pathlib.Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'INF'
+
     def pad_packages(self):
-        folder = pathlib.Path(os.environ['SystemRoot']) / 'INF'
-        return pad_packages((path.name, read_inf(path)) for path in folder.glob('oem*.inf'))
+        return pad_packages((path.name, read_inf(path)) for path in self.INF.glob('oem*.inf'))
+
+    def inf(self, name):
+        return read_inf(self.INF / name)
 
     def edition(self):
         import winreg
@@ -547,14 +553,14 @@ def note(record, **changes):
         write(RECORD, json.dumps(record, indent=1))
 
 
-def note_ours(pc, record):
+def note_ours(pc, record, programs=None):
     """Notes which open sessions prove to be this run's, and which have been at the screen. Returns the numbers
-    of those that prove it now."""
+    of those that prove it now. `programs` is what ran a moment ago, if that was looked at already."""
     console, open_now = pc.console(), pc.sessions()
     with NOTING:
         if console in open_now and console not in record['people']:
             note(record, people=[*record['people'], console])
-        now = {number for number in proofs(pc.programs(), record['people']) if number in open_now}
+        now = {number for number in proofs(programs or pc.programs(), record['people']) if number in open_now}
         seen = [[number, open_now[number]] for number in sorted(now)]
         if fresh := [one for one in seen if one not in record['ours']]:
             note(record, ours=[*record['ours'], *fresh])
@@ -739,11 +745,15 @@ def stage_driver(record, package, switch):
         raise RuntimeError('Windows wants a restart for the test driver; this run does not restart the PC')
 
 
+def staged_inf():
+    return read_inf(FOLDER / 'test-driver' / 'rubylight_vgamepad.inf')
+
+
 def test_packages(pc, record):
-    """This run's packages in the driver store. The installed driver has a new name after its copy came back."""
-    before, now = record['before']['gamepad'], pc.gamepad()
-    installed = now['inf'] if before and now and now['version'] == before['version'] else None
-    return [name for name in pc.pad_packages() if name not in record['pad_packages'] and name != installed]
+    """This run's packages in the driver store: new ones with the very INF that was staged. Another new one came
+    with the copy of the installed driver, or with an update of the installed Rubylight."""
+    staged = staged_inf()
+    return [name for name in pc.pad_packages() if name not in record['pad_packages'] and pc.inf(name) == staged]
 
 
 def driver_out(pc, record):
@@ -760,6 +770,9 @@ def driver_out(pc, record):
     same = lambda: before == pc.gamepad()
     if before and not same():
         now = pc.gamepad()
+        if now and now['version'] not in (before['version'], driver_version(staged_inf())):
+            raise RuntimeError(f'the installed gamepad device has driver {now["version"]}, which is neither the old one nor '
+                               'this run\'s. Was the installed Rubylight updated meanwhile? It is left alone.')
         if not now or now['inf'] != before['inf']:
             du.run(['pnputil', '/add-driver', str(FOLDER / 'installed-gamepad-driver' / '*.inf'), '/subdirs', '/install'], ok=(0, 259, 3010))
         du.run(['pnputil', '/restart-device', before['instance']], ok=None)
@@ -783,24 +796,33 @@ def certificate_out(pc, record):
         raise RuntimeError(f'{left} test certificates are still trusted')
 
 
+def hosts(pc):
+    """The process numbers of the isolated host and its helpers. By their path: the installed host has the same name."""
+    return {pid for pid, name, path, _ in pc.programs() if name.lower() == 'butterpollo.exe' and is_ours(path)}
+
+
 def host_out(pc, record):
+    ended = hosts(pc)
+    with contextlib.suppress(OSError, ValueError):
+        ended.add(int((FOLDER / 'host.pid').read_text()))
     remove_task(HOST_TASK)
-    exe = FOLDER / 'host' / 'butterpollo.exe'
-    # By its path: the installed host has the same name.
-    du.powershell(f'''Get-CimInstance Win32_Process -Filter "Name='butterpollo.exe'" | Where-Object ExecutablePath -eq '{exe}' |
+    du.powershell(f'''Get-CimInstance Win32_Process -Filter "Name='butterpollo.exe'" | Where-Object ExecutablePath -eq '{FOLDER / 'host' / 'butterpollo.exe'}' |
         ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}''')
+    # One that is ending may not tell its path any more.
+    left = lambda: any(is_ours(path) or path is None and pid in ended for pid, name, path, _ in pc.programs() if name.lower() == 'butterpollo.exe')
+    du.wait_until('the end of the isolated host', lambda: not left(), HOST_ENDS)
 
 
 def child_known(pc, record):
     """While the host still runs: which session is its own. Its end takes the proof along, and a script that died
     may have asked for a session that Windows shows only now."""
-    host = lambda: any(is_ours(path) and name.lower() == 'butterpollo.exe' for _, name, path, _ in pc.programs())
     with contextlib.suppress(TimeoutError):
-        du.wait_until('a session of the run\'s own', lambda: note_ours(pc, record) or not host(), PENDING)
+        du.wait_until('a session of the run\'s own', lambda: note_ours(pc, record) or not hosts(pc), PENDING)
 
 
 def child_out(pc, record):
-    """Signs the run's own child session off, and nobody else's. Only its stand-in programs are in it."""
+    """Signs the run's own child session off, and nobody else's. In it are the run's programs and what the account
+    starts with every sign-in."""
     # One that the end of the host takes along needs no proof any more.
     with contextlib.suppress(TimeoutError):
         du.wait_until('the end of a session', lambda: not new_sessions(pc, record)[1], 15)
@@ -852,8 +874,9 @@ def clean(pc, record, check=None):
     While nobody is signed in the person's own settings can't be read: the task comes back for them."""
     say = check or (lambda name, passed, detail='': print('ok  ' if passed else 'FAIL', name, detail, flush=True))
     if restarted(record.get('boot'), boot()):
-        # None of its sessions is left, and the numbers are other sessions' now.
-        record.update(ours=[], people=sorted(pc.sessions()))
+        # None of its sessions is left, and the numbers are other sessions' now. If only the clock was set, one of
+        # its own is still there, with its sign-in time.
+        record.update(people=sorted(number for number, at in pc.sessions().items() if not at or [number, at] not in record['ours']))
     note(record, phase='cleaning')
     whole, here = True, pc.signed_in(record['sid'])
     for name, back in CLEANING:
@@ -900,6 +923,10 @@ def delete_clean_task():
 
 def forget():
     """After a clean comparison. The evidence is copied out before."""
+    # The record and this script last: with them the clean-up task can come back for what is still in use.
+    for path in FOLDER.iterdir():
+        if path.is_dir():
+            shutil.rmtree(path)
     shutil.rmtree(FOLDER)
     # Last: it may be this very task that runs.
     delete_clean_task()
@@ -969,9 +996,16 @@ class Run:
             timer.cancel()
             with contextlib.suppress(Exception):
                 note_ours(self.pc, self.record)
-            self.hang = self.hang or (self.guard and self.guard.check())
+            self.look_for_hang()
         if self.hang:
             self.report.check('no AMD video-engine hang', False, self.hang)
+
+    def look_for_hang(self):
+        """Noted at once, so that the clean-up knows of it also if this script dies."""
+        if not self.hang and self.guard and (found := self.guard.check()):
+            self.hang = found
+            note(self.record, hang=found)
+        return self.hang
 
     def watch_child(self):
         """So that the clean-up knows the run's own child session also if this script dies."""
@@ -1047,9 +1081,11 @@ class Run:
     def worker_comes(self):
         """The isolated host's own program inside the child session. Never the installed host's."""
         def found():
-            child = self.pc.child()
-            return next((pid for pid, name, path, session in self.pc.programs()
-                         if child and session == child and name.lower() == 'butterpollo.exe' and is_ours(path)), None)
+            child, programs = self.pc.child(), self.pc.programs()
+            worker = next((pid for pid, name, path, session in programs
+                           if child and session == child and name.lower() == 'butterpollo.exe' and is_ours(path)), None)
+            # On record before anything else happens: a step may end the host next, and the worker goes with it.
+            return worker if worker and child in note_ours(self.pc, self.record, programs) else None
         return du.wait_until('the worker in the child session', found, 60, .1)
 
     def ready(self):
@@ -1365,8 +1401,10 @@ class Run:
         with contextlib.suppress(OSError):
             for path in self.games.glob('*.jsonl'):
                 shutil.copy2(path, self.folder)
-        for name in ('game_probe.exe', 'console_watch.exe'):
-            du.run(['taskkill', '/f', '/im', name], ok=None)
+        with contextlib.suppress(Exception):
+            for pid, name, path, _ in self.pc.programs():
+                if is_ours(path) and name.lower() in ('game_probe.exe', 'console_watch.exe'):
+                    self.pc.kill(pid)
         time.sleep(1)
         shutil.rmtree(self.games, ignore_errors=True)
 
@@ -1427,24 +1465,44 @@ def run(pc, args):
     now = pc.state(record['sid'])
     wrong, _ = compare({**record['before'], 'children': True}, now)
     report.check('the PC is still as recorded', not wrong, json.dumps(wrong) if wrong else '')
-    note(record, phase='running', boot=boot())
+    # Whoever is signed in now was there before the first session of this run.
+    note(record, phase='running', boot=boot(), people=sorted(pc.sessions()), ours=[])
     turn = Run(pc, record, args, report, monitor, password)
+    code = 1
     try:
-        if not wrong:
-            turn.all()
-    except BaseException as error:
-        report.check('the run', False, f'{type(error).__name__}: {error}')
-    finally:
-        turn.end()
+        try:
+            if not wrong:
+                turn.all()
+        except BaseException as error:
+            report.check('the run', False, f'{type(error).__name__}: {error}')
+        try:
+            turn.end()
+        except Exception as error:
+            report.check('the end of what the run started', False, f'{type(error).__name__}: {error}')
+        if turn.guard and turn.guard.scanner.stalls:
+            time.sleep(STALL_GRACE)
+        turn.look_for_hang()
         whole = clean(pc, record, report.check)
+        # Windows writes its report of a hang some seconds later.
+        if turn.look_for_hang():
+            report.check('no AMD video-engine hang until the end', False, turn.hang)
         for name in ('RESTORE.txt', 'comparison.json', 'record.json'):
             with contextlib.suppress(OSError):
                 shutil.copy2(FOLDER / name, report.folder)
         code = report.finish()
         if whole:
             forget()
+    except BaseException as error:
+        code = code or 1
+        with contextlib.suppress(OSError):
+            print(f'FAIL the end of the run: {type(error).__name__}: {error}. The clean-up task comes back within minutes.', flush=True)
+    # Whatever else went wrong, a hang of the video engine stays the result.
+    with contextlib.suppress(Exception):
+        turn.look_for_hang()
+    code = EXIT_GPU_HANG if turn.hang else code
+    with contextlib.suppress(OSError):
         print('PASSED' if code == 0 else 'FAILED', report.folder, flush=True)
-    return EXIT_GPU_HANG if turn.hang else code
+    return code
 
 
 def unattended(pc, args):
@@ -1457,8 +1515,7 @@ def unattended(pc, args):
         return run(pc, args)
     except Exception as why:
         print(why if isinstance(why, Refused) else f'{type(why).__name__}: {why}', flush=True)
-        clean_now(pc, if_due=False)
-        return 1
+        return clean_now(pc, if_due=False) or 1
 
 
 def asks_first(uac, prompt):
@@ -1495,89 +1552,70 @@ def start(pc, args):
     while True:
         over = pc.kernel.WaitForSingleObject(process, 1000) == 0
         text = LOG.read_text(encoding='utf-8', errors='replace') if LOG.is_file() else ''
-        print(text[told:], end='', flush=True)
+        with contextlib.suppress(OSError):  # Whoever listened may be gone.
+            print(text[told:], end='', flush=True)
         told = len(text)
         if over:
             pc.kernel.GetExitCodeProcess(process, ctypes.byref(code))
             return code.value
 
 
+def hang_left(record):
+    """What the run noted of an AMD video-engine hang or, after it died, the isolated host's own log says of one."""
+    # Two looks at the whole log, ten seconds apart by this clock: a stall that nothing resumed counts too.
+    guard = Guard(FOLDER / 'profile' / 'logs' / 'butterpollo.log', clock=itertools.count(0, 10).__next__)
+    guard.offset = 0
+    return record.get('hang') or guard.check() or guard.check()
+
+
 def clean_now(pc, if_due):
     record = load()
-    if if_due:
-        if not due(record, time.time(), held=False):
-            return 0
-        with open(FOLDER / 'clean.log', 'a', encoding='utf-8') as log, contextlib.redirect_stdout(log):
-            whole = clean(pc, record)
-        keep_log()
-    elif not record:
+    if if_due and not due(record, time.time(), held=False):
+        return 0
+    if not record:
         print('Nothing to clean up.')
         return 0
+
+    def all_of_it():
+        # First, so that no trouble with the clean-up covers it, and once more: Windows' own report comes later.
+        hang = hang_left(record)
+        try:
+            # A closed one was compared already. What the PC's owner changed since is not this run's.
+            whole = record['phase'] == 'closed' or clean(pc, record)
+        except Exception as error:
+            whole = False
+            print(f'FAIL the clean-up: {type(error).__name__}: {error}', flush=True)
+        if hang := hang or hang_left(record):
+            print(f'AMD VIDEO-ENGINE HANG in this run: {hang}\nFind out why. Never start the run again before that.', flush=True)
+        return whole, hang
+    if if_due:
+        with open(FOLDER / 'clean.log', 'a', encoding='utf-8') as log, contextlib.redirect_stdout(log):
+            whole, hang = all_of_it()
+        keep_log()
     else:
-        whole = clean(pc, record)
+        whole, hang = all_of_it()
     if whole:
-        forget()
-    return 0 if whole else 1
-
-
-def on_runner(pc, args):
-    """GitHub's Windows: the PC's own part of the run, with the published driver as the installed one, and
-    the clean-up as the task does it after the script died. It has no GPU encoder, its Windows Server has no
-    Work, and nobody can sign in again there, so no child session is opened by the host."""
-    ports()
-    report = du.Report(pathlib.Path(os.environ['RUNNER_TEMP']) / 'workstation-run' / 'evidence')
-    with report.step('What this Windows is'):
-        print(du.run(['cmd', '/c', 'ver']).stdout, du.run(['query', 'session'], ok=None).stdout, du.run(['whoami', '/all']).stdout)
-        print('edition', pc.edition(), '\nscreens', pc.screens())
-        report.check('prepare would refuse this Windows Server', bool(no_work(pc.edition())), no_work(pc.edition()) or '')
-    with report.step('The published driver, as an installed Rubylight has it', needed=True):
-        installer = args.old / 'drivers' / 'rubylight-gamepad' / 'install-local.ps1'
-        du.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(installer)], 300)
-        report.check('it is installed', (pc.gamepad() or {}).get('status') == 'OK', pc.gamepad())
-    try:
-        for switch in (False, True):
-            how = 'lent to the installed device' if switch else 'only in the driver store'
-            with report.step(f'The test driver, {how}', needed=True):
-                args.switch_installed_driver = switch
-                record = record_pc(pc, args.package, work=False)
-                pc.set_children(True)
-                report.check('child sessions can be turned on', pc.children())
-                note(record, phase='running', boot=boot())
-                turn = Run(pc, record, args, report)
-                turn.driver()
-                if switch:
-                    now, before = pc.gamepad(), record['before']['gamepad']
-                    report.check('the installed device uses it', now['version'] != before['version'] and now['status'] == 'OK', now)
-                else:
-                    turn.pads()
-            with report.step(f'Clean-up after the script died, {how}', needed=True):
-                # The task's own command as SYSTEM. This process does not hold the run any more.
-                code = du.as_system([sys.executable, FOLDER / 'workstation_run.py', 'clean', '--if-due'], 300)
-                report.check('the PC is as it was', code == 0 and not FOLDER.exists(), CLEANED.read_text(encoding='utf-8')[-1200:] if CLEANED.is_file() else code)
-    except du.Stop as stopped:
-        report.check(f'the rest of the run after "{stopped}"', False, 'not run')
-    for name in ('Work in a child session', 'hung worker', 'stopping half way', 'killed host', 'background game'):
-        report.not_tested(name, 'needs a Windows that has Work, a new sign-in with a password, and a GPU encoder for games')
-    return report.finish()
+        try:
+            forget()
+        except OSError as error:
+            whole = False
+            print(f'The PC is as recorded, but {FOLDER} is still in use: {error}. The clean-up task comes back for it.', flush=True)
+    return EXIT_GPU_HANG if hang else 0 if whole else 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('what', choices=('prepare', 'run', 'clean', 'status', 'start', 'unattended', 'runner', 'host'))
+    parser.add_argument('what', choices=('prepare', 'run', 'clean', 'status', 'start', 'unattended', 'host'))
     parser.add_argument('--package', type=pathlib.Path)
     parser.add_argument('--tools', type=pathlib.Path)
-    parser.add_argument('--old', type=pathlib.Path)
     parser.add_argument('--hands', action='store_true')
     parser.add_argument('--switch-installed-driver', action='store_true')
     parser.add_argument('--only', type=int, nargs='*', help='numbers of STEPS')
     parser.add_argument('--if-due', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
-    hosted = os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
     if os.name != 'nt' or not (args.what == 'start' or ctypes.windll.shell32.IsUserAnAdmin()):
         parser.error('it needs Windows and an administrator')
-    if (args.what == 'runner') and not hosted:
-        parser.error('runner replaces the installed gamepad driver: only a GitHub-hosted Windows runner may run it')
-    for name, needed in (('package', ('prepare', 'run', 'start', 'unattended', 'runner')), ('tools', ('run', 'start', 'unattended', 'runner')), ('old', ('runner',))):
+    for name, needed in (('package', ('prepare', 'run', 'start', 'unattended')), ('tools', ('run', 'start', 'unattended'))):
         folder = getattr(args, name)
         if args.what in needed:
             if not folder or not folder.is_dir():
@@ -1598,8 +1636,6 @@ def main():
         record = load()
         print(json.dumps({key: value for key, value in (record or {'phase': 'nothing open'}).items() if key != 'before'}, indent=1))
         return 0
-    if args.what == 'runner':
-        return on_runner(pc, args)
     with alone() as mine:
         if not mine:
             print('Another script of this run is at work.')
@@ -1618,7 +1654,8 @@ def main():
                     except Exception as error:
                         print(f'{type(error).__name__}: {error}. If anything was changed, the clean-up task puts it back within minutes.')
                         code = 1
-                    print(f'END {code}')
+                    with contextlib.suppress(OSError):
+                        print(f'END {code}')
                     return code
             return run(pc, args) if args.what == 'run' else clean_now(pc, args.if_due)
         except Refused as why:
@@ -1627,4 +1664,6 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    if (code := main()) == EXIT_GPU_HANG:
+        exit_hang_process()  # Also when nobody reads the output any more.
+    sys.exit(code)

@@ -1,11 +1,17 @@
 # A rehearsal of rust/release/workstation_run.py on a Windows that GitHub throws away afterwards: the record,
 # the test driver and its certificate in and out, controllers of one Windows session, child sessions on and off,
-# and the clean-up after the script died. Only by hand. It holds no secrets and can write nothing.
+# a stand-in for the isolated host, a second Windows session through Remote Desktop, and the clean-up through its own
+# task after the script died (rust/release/workstation_rehearsal.py). It holds no secrets and can write nothing.
 #
-# It opens no child session. Work refuses Windows Server, and such a session needs a new sign-in with a password.
+# No Work runs here: it refuses Windows Server, and a child session needs a new sign-in with a password.
 # That part, and background games, need a real PC.
+#
+# By hand, or before it is on main by pushing a branch named after the run whose package is tested:
+# wip/workstation-run-<number of the Rubylight Windows run>.
 name: Workstation run rehearsal
 on:
+  push:
+    branches: ['wip/workstation-run-[0-9]*']
   workflow_dispatch:
     inputs:
       run:
@@ -59,7 +65,7 @@ jobs:
     needs: build
     # Build 26100, as Windows 11 24H2.
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 50
     defaults:
       run:
         shell: pwsh
@@ -71,10 +77,11 @@ jobs:
       - name: Get the package, the published release and the tests
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ inputs.run }}
-          OLD: ${{ inputs.old }}
+          RUN: ${{ inputs.run || github.ref_name }}
+          OLD: ${{ inputs.old || '8.0.2' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          $env:RUN = $env:RUN -replace '^wip/workstation-run-', ''
           if ($env:RUN -notmatch '^\d+$' -or $env:OLD -notmatch '^\d+\.\d+\.\d+$') { throw 'a run number and a version, please' }
           gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" --jq '"package from run \(.id), \(.head_branch) \(.head_sha)"'
           gh run download $env:RUN -R $env:GITHUB_REPOSITORY -n butterpollo-rust-windows-x64 -D candidate
@@ -91,7 +98,7 @@ jobs:
       - name: Python packages the script imports
         run: python -m pip install --quiet 'requests>=2.32,<3.0' 'cryptography>=42.0,<48.0'
       - name: Rehearse
-        run: python rust/release/workstation_run.py runner --package $env:CANDIDATE --tools tools-in --old $env:OLD
+        run: python rust/release/workstation_rehearsal.py --package $env:CANDIDATE --tools tools-in --old $env:OLD
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

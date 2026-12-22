@@ -2,6 +2,7 @@ import contextlib, hashlib, io, json, pathlib, re, tempfile, types, unittest
 from unittest.mock import patch
 
 import yaml
+import workstation_rehearsal as rehearsal
 import workstation_run as wr
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -18,12 +19,11 @@ def state(**changes):
 
 class CleaningUp(unittest.TestCase):
     def test_a_run_whose_script_is_gone_is_cleaned_up_and_one_at_work_is_left_alone(self):
-        for phase in ('preparing', 'running', 'cleaning'):
+        for phase in ('preparing', 'running', 'cleaning', 'closed'):
             record = {'phase': phase, 'at': 1000}
             self.assertTrue(wr.due(record, 1001, held=False), phase)
             self.assertFalse(wr.due(record, 10 ** 9, held=True), phase)
-        for phase in ('stuck', 'closed'):
-            self.assertFalse(wr.due({'phase': phase, 'at': 0}, 10 ** 9, held=False), phase)
+        self.assertFalse(wr.due({'phase': 'stuck', 'at': 0}, 10 ** 9, held=False), 'that one waits for a person')
         self.assertFalse(wr.due(None, 0, held=False))
 
     def test_a_prepared_pc_waits_for_the_new_sign_in_but_not_for_ever(self):
@@ -62,20 +62,28 @@ class CleaningUp(unittest.TestCase):
             wrong, _ = wr.compare(state(), state(gamepad=gamepad, packages=packages))
             self.assertEqual(list(wrong), ['packages'])
 
-    def test_the_copy_of_the_installed_driver_is_not_taken_for_the_test_driver(self):
-        class Pc:
-            using = 'oem40.inf'
-            version = GAMEPAD['version']
+    def test_only_packages_with_the_staged_inf_are_the_test_driver(self):
+        with at_a_pc() as folder:
+            (folder / 'test-driver').mkdir()
+            (folder / 'test-driver' / 'rubylight_vgamepad.inf').write_text('DriverVer = 01/01/2026,8.0.3.9100')
+            pc, record = Pc(), new_record(driver=True, pad_packages=['oem12.inf'])
+            pc.infs = {'oem12.inf': 'DriverVer = 01/01/2026,8.0.2.9000', 'oem40.inf': 'DriverVer = 01/01/2026,8.0.2.9000',
+                       'oem41.inf': 'DriverVer = 01/01/2026,8.0.3.9100'}
+            self.assertEqual(wr.test_packages(pc, record), ['oem41.inf'], 'oem40 is the copy of the installed one, back under a new number')
 
-            def gamepad(self):
-                return {**GAMEPAD, 'inf': self.using, 'version': self.version}
+            # The installed Rubylight was updated during the run: its device and its new package are nobody's to take out.
+            pc.infs['oem42.inf'], pc.pad = 'DriverVer = 01/01/2026,8.1.0.1', {**GAMEPAD, 'inf': 'oem42.inf', 'version': '8.1.0.1'}
+            commands = []
 
-            def pad_packages(self):
-                return ['oem12.inf', 'oem40.inf', 'oem41.inf']
-        pc, record = Pc(), {'before': state(), 'pad_packages': ['oem12.inf']}
-        self.assertEqual(wr.test_packages(pc, record), ['oem41.inf'])
-        pc.version = '8.0.3.1'  # The installed device still has the test driver.
-        self.assertEqual(wr.test_packages(pc, record), ['oem40.inf', 'oem41.inf'])
+            def run(command, *_, **__):
+                commands.append(command)
+                if '/delete-driver' in command:
+                    del pc.infs[command[2]]
+                return types.SimpleNamespace(returncode=0, stdout='', stderr='')
+            with patch.object(wr.du, 'run', run), patch.object(wr.du, 'powershell', lambda *_: '[]'):
+                with self.assertRaisesRegex(RuntimeError, '8.1.0.1.* left alone'):
+                    wr.driver_out(pc, record)
+            self.assertEqual(commands, [['pnputil', '/delete-driver', 'oem41.inf', '/uninstall', '/force']])
 
     def test_windows_home_is_refused_before_anything_else_is_looked_at(self):
         class Pc:  # Anything but the edition would be an AttributeError.
@@ -93,7 +101,7 @@ class CleaningUp(unittest.TestCase):
         def refuse(pc, args):
             raise wr.Refused('Not now.')
         try:
-            wr.prepare, wr.clean_now = lambda pc, args: 0, lambda pc, if_due: calls.append('clean')
+            wr.prepare, wr.clean_now = lambda pc, args: 0, lambda pc, if_due: calls.append('clean') or 0
             wr.run = lambda pc, args: calls.append('run') or 0
             wr.load = lambda: {'before': state(children=False)}
             self.assertEqual((wr.unattended(None, None), calls), (1, ['clean']), 'a new sign-in would be needed')
@@ -179,7 +187,7 @@ class CleaningUp(unittest.TestCase):
             done.clear()
             with patch.object(wr, 'boot', lambda: 900), patch.object(wr, 'CLEANING', (*steps[1:], ('clipboard', wr.clipboard_back))):
                 self.assertFalse(wr.clean(pc, record, say))
-            self.assertEqual((record['ours'], record['people']), ([], [1, 7]), 'the number is somebody else\'s now')
+            self.assertEqual((record['people'], wr.new_sessions(pc, record)), ([1, 7], ([], [])), 'the number is somebody else\'s now')
             self.assertEqual((done, notes[-1]), (['second'], 'cleaning'))
             self.assertTrue(wr.due({'phase': notes[-1], 'at': 0}, 1, held=False))
 
@@ -231,7 +239,8 @@ class Pc:
     """A PC with somebody at the screen in session 1. `later` are changes that happen as time passes."""
     def __init__(self):
         self.open, self.running, self.here = {0: 0, 1: 100}, [(10, 'butterpollo.exe', INSTALLED, 1)], True
-        self.later, self.off, self.switched, self.at_screen = [], [], [], 1
+        self.later, self.off, self.switched, self.at_screen, self.killed = [], [], [], 1, []
+        self.infs, self.pad = {}, GAMEPAD
 
     def console(self):
         return self.at_screen
@@ -251,6 +260,18 @@ class Pc:
 
     def set_children(self, on):
         self.switched.append(on)
+
+    def kill(self, pid):
+        self.killed.append(pid)
+
+    def pad_packages(self):
+        return sorted(self.infs)
+
+    def inf(self, name):
+        return self.infs[name]
+
+    def gamepad(self):
+        return self.pad
 
     def owner(self):
         return 'S'
@@ -364,11 +385,149 @@ class WhoseSession(unittest.TestCase):
             self.clean(pc, record)
             self.assertEqual((pc.off, record['ours'], record['people']), ([], [], [0, 1, 3]))
 
+    def test_a_clock_that_was_set_hides_no_session_of_ours(self):
+        with at_a_pc():
+            pc, record = Pc(), new_record(ours=[[7, 700]])
+            pc.opens(7, GAME)
+            with patch.object(wr, 'boot', lambda: 900):
+                whole, said = self.clean(pc, record)
+            self.assertEqual((whole, pc.off), (True, [7]), said)
+
+    def test_a_worker_that_goes_with_its_host_leaves_the_proof_behind(self):
+        with at_a_pc():
+            turn, pc = wr.Run.__new__(wr.Run), Pc()
+            turn.pc, turn.record = pc, new_record()
+            pc.opens(7, HOST)
+            seen = pc.programs()
+            # Looked at once, and gone.
+            looks = iter([seen])
+            pc.programs = lambda: next(looks, [])
+            self.assertEqual(turn.worker_comes(), 70)
+            self.assertEqual(turn.record['ours'], [[7, 700]])
+
+    def test_only_the_runs_own_games_are_ended(self):
+        with at_a_pc() as folder:
+            turn, pc = wr.Run.__new__(wr.Run), Pc()
+            turn.pc, turn.record, turn.over, turn.owned, turn.console = pc, new_record(), wr.threading.Event(), [], None
+            turn.profile, turn.games, turn.folder = folder / 'profile', folder / 'games', folder / 'report'
+            pc.opens(7, GAME, r'C:\another test\game_probe.exe')
+            turn.end()
+            self.assertEqual(pc.killed, [70])
+
     def test_a_worker_of_the_installed_host_is_never_taken_for_the_one_to_hang_or_kill(self):
-        turn = wr.Run.__new__(wr.Run)
-        turn.pc = Pc()
-        turn.pc.opens(7, INSTALLED, HOST)
-        self.assertEqual(turn.worker_comes(), 71)
+        with at_a_pc():
+            turn, pc = wr.Run.__new__(wr.Run), Pc()
+            turn.pc, turn.record = pc, new_record()
+            pc.opens(7, INSTALLED)
+            self.assertRaises(TimeoutError, turn.worker_comes)
+            pc.running = [(71, 'butterpollo.exe', HOST, 7)]
+            self.assertEqual(turn.worker_comes(), 71)
+
+
+class TheHostsEnd(unittest.TestCase):
+    def test_a_host_that_hangs_is_waited_for_and_one_that_stays_is_said(self):
+        for ends, path_seen in ((34, True), (34, False), (90, True), (90, False)):
+            with at_a_pc() as folder, patch.object(wr, 'is_ours', lambda path: path == HOST):
+                pc, clock = Pc(), wr.du.time
+                pc.running.append((11, 'butterpollo.exe', HOST, 1))
+                (folder / 'host.pid').write_text('11')
+
+                def end(*_):
+                    # Asked to end. It is still there, and Windows may not tell its path any more.
+                    pc.running[-1] = (11, 'butterpollo.exe', HOST if path_seen else None, 1)
+                    real = pc.programs
+                    pc.programs = lambda: real() if clock.monotonic() < ends else real()[:1]
+                    return ''
+                with patch.object(wr.du, 'powershell', end):
+                    if ends == 34:
+                        wr.host_out(pc, new_record())
+                        self.assertGreaterEqual(clock.monotonic(), ends)
+                    else:
+                        self.assertRaises(TimeoutError, wr.host_out, pc, new_record())
+
+
+class Hang(unittest.TestCase):
+    """Exit code 3 means: stop, find out why, never again before that. No other trouble may cover it."""
+
+    def run_it(self, folder, **broken):
+        real = wr.Run
+
+        def turn(pc, record, args, report, monitor, password):
+            made = real.__new__(real)
+            made.pc, made.record, made.report, made.hang = pc, record, report, None
+            made.guard = types.SimpleNamespace(check=broken.get('hang', lambda: None), scanner=types.SimpleNamespace(stalls={}))
+            made.all, made.end = broken.get('all', lambda: report.check('a step', True)), broken.get('end', lambda: None)
+            return made
+        wr.note(new_record(people=[1, 5], ours=[[7, 700]]), phase='prepared')
+        Quiet = type('Quiet', (Pc,), {'session': lambda self: 1})
+        pc = Quiet()
+        args = types.SimpleNamespace(package=folder, tools=folder, hands=False)
+        with patch.multiple(wr, Run=turn, evidence=lambda: folder / 'report', test_monitor=lambda _: 'x', ports=lambda: None,
+                            clean=broken.get('clean', lambda *_: True), forget=broken.get('forget', lambda: None)), \
+                patch.object(wr.du, 'run', lambda *_, **__: types.SimpleNamespace(stdout='{}', returncode=0)), \
+                patch.dict('sys.modules', e2e_host=types.SimpleNamespace(installed_idle=lambda: None)), contextlib.redirect_stdout(io.StringIO()):
+            return wr.run(pc, args)
+
+    def test_it_stays_the_result_whatever_else_fails(self):
+        def fails(*_):
+            raise PermissionError('in use')
+        with patch.object(Pc, 'state', lambda self, sid: state(children=True)):
+            for ways, code in (({}, 0), ({'forget': fails}, 1), ({'clean': fails}, 1), ({'end': fails}, 1), ({'all': fails}, 1)):
+                with at_a_pc() as folder:
+                    self.assertEqual(self.run_it(folder, **ways), code, ways)
+                with at_a_pc() as folder:
+                    self.assertEqual(self.run_it(folder, hang=lambda: 'slow encoder call', **ways), wr.EXIT_GPU_HANG, ways)
+
+            # Windows' own report comes while the clean-up runs, and that breaks off.
+            late = []
+
+            def cleans_late(*_):
+                late.append('a new display driver watchdog report')
+                raise PermissionError('in use')
+            with at_a_pc() as folder:
+                self.assertEqual(self.run_it(folder, clean=cleans_late, hang=lambda: late and late[0]), wr.EXIT_GPU_HANG)
+
+            # What the run started could not be ended: the PC is put back all the same, for whoever is signed in now.
+            cleaned = []
+            with at_a_pc() as folder:
+                self.run_it(folder, end=fails, clean=lambda pc, record, check: cleaned.append((record['people'], record['ours'])))
+            self.assertEqual(cleaned, [([0, 1], [])])
+
+    def test_the_clean_up_alone_says_it_too(self):
+        slow = 'WARN slow encoder call call="SubmitInput" elapsed_ms=2950\n'
+        stalled = 'WARN stream thread stopped making progress thread="video" stream_id=1 phase="encoding"\n'
+        for noted, log, code in ((None, 'INFO all is well\n', 0), (None, slow, 3), (None, stalled, 3), ('seen before', '', 3)):
+            for whole in (True, False, None):
+                def cleans(pc, record):
+                    if whole is None:
+                        raise PermissionError('in use')
+                    return whole
+                with at_a_pc() as folder, contextlib.redirect_stdout(io.StringIO()):
+                    (folder / 'profile' / 'logs').mkdir(parents=True)
+                    (folder / 'profile' / 'logs' / 'butterpollo.log').write_text(log)
+                    wr.note(new_record(hang=noted), phase='running')
+                    with patch.object(wr, 'clean', cleans), patch.object(wr, 'forget', lambda: None):
+                        self.assertEqual(wr.clean_now(Pc(), if_due=True), code or (0 if whole else 1), (noted, log, whole))
+                    self.assertEqual('HANG' in wr.CLEANED.read_text(), code == 3)
+
+    def test_what_is_still_in_use_after_a_clean_comparison_goes_later(self):
+        with at_a_pc() as folder, contextlib.redirect_stdout(io.StringIO()):
+            (folder / 'host').mkdir()
+            (folder / 'workstation_run.py').write_text('')
+            wr.note(new_record(), phase='closed')
+            real = wr.shutil.rmtree
+
+            def in_use(path, *_, **__):
+                raise PermissionError(path)
+            with patch.object(wr, 'clean', None):  # Not compared again: the owner may have changed things since.
+                with patch.object(wr.shutil, 'rmtree', in_use):
+                    self.assertEqual(wr.clean_now(Pc(), if_due=True), 1)
+                self.assertEqual(wr.load()['phase'], 'closed')
+                self.assertTrue((folder / 'workstation_run.py').exists(), 'the task still needs it')
+                with patch.object(wr.shutil, 'rmtree', real):
+                    self.assertEqual(wr.clean_now(Pc(), if_due=True), 0)
+            self.assertFalse(folder.exists())
+            folder.mkdir()
 
 
 class Undisturbed(unittest.TestCase):
@@ -479,6 +638,26 @@ class Judging(unittest.TestCase):
         self.assertEqual(wr.lines_of('{"event": "start"}\n{"event": "pa'), [{'event': 'start'}])
 
 
+class Rehearsal(unittest.TestCase):
+    def test_a_wrong_view_of_windows_is_noticed(self):
+        def view(**changes):
+            seen = dict(console=2, games=str(wr.GAMES), hosts=[11, 12], programs=[[11, 'butterpollo.exe', HOST, 2], [12, 'butterpollo.exe', HOST, 2]],
+                        sessions={'2': int((1000 + 11_644_473_600) * 1e7)})
+            return rehearsal.wrong_look({**seen, **changes}, {'pid': 11, 'child': 12}, HOST, 2000)
+        self.assertEqual(view(), [])
+        for changes in (dict(hosts=[11]), dict(programs=[[11, 'butterpollo.exe', HOST, 2], [12, 'butterpollo.exe', None, 2]]),
+                        dict(programs=[[11, 'butterpollo.exe', HOST, 1], [12, 'butterpollo.exe', HOST, 2]]), dict(sessions={'2': 0}), dict(sessions={}), dict(sessions={'2': int((3000 + 11_644_473_600) * 1e7)}),
+                        dict(games='elsewhere')):
+            self.assertEqual(len(view(**changes)), 1, changes)
+
+    def test_waiting_times_go_back(self):
+        before = wr.HOST_ENDS
+        with self.assertRaises(KeyError), rehearsal.wr_values(HOST_ENDS=5):
+            self.assertEqual(wr.HOST_ENDS, 5)
+            raise KeyError
+        self.assertEqual(wr.HOST_ENDS, before)
+
+
 class Lists(unittest.TestCase):
     def test_every_step_has_a_time_limit_and_all_fit_into_one_evening(self):
         self.assertTrue(all(0 < limit <= 900 for _, limit, _ in wr.STEPS))
@@ -490,10 +669,11 @@ class Lists(unittest.TestCase):
 
     def test_github_runs_it_only_by_hand_and_only_on_a_throw_away_windows(self):
         found = yaml.safe_load((ROOT / '.github/workflows/workstation-run.yml').read_text(encoding='utf-8'))
-        self.assertEqual(list(found[True]), ['workflow_dispatch'])
+        self.assertEqual(set(found[True]), {'workflow_dispatch', 'push'})
+        self.assertEqual(found[True]['push'], {'branches': ['wip/workstation-run-[0-9]*']}, 'a branch made for it, never main')
         self.assertEqual(set(found['permissions'].values()), {'read'})
         self.assertEqual({job['runs-on'] for job in found['jobs'].values()} - {'windows-2022', 'windows-2025', 'ubuntu-24.04'}, set())
-        script = (ROOT / 'rust/release/workstation_run.py').read_text(encoding='utf-8')
+        script = (ROOT / 'rust/release/workstation_rehearsal.py').read_text(encoding='utf-8')
         self.assertRegex(script, r"RUNNER_ENVIRONMENT'\) == 'github-hosted'")
         for step in (step for job in found['jobs'].values() for step in job['steps'] if 'uses' in step and not step['uses'].startswith('./')):
             self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')

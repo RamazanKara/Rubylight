@@ -1,0 +1,1211 @@
+"""Work and background games in a real Windows child session, on a PC that keeps its own Rubylight.
+
+usage: workstation_run.py prepare --package DIR                       records the PC, turns child sessions on
+       workstation_run.py run --package DIR --tools DIR [--hands] [--switch-installed-driver]
+       workstation_run.py clean                                       puts everything back, any time, again and again
+       workstation_run.py status
+       workstation_run.py runner --package DIR --tools DIR --old DIR   on GitHub's throw-away Windows
+
+All of them need an administrator. `--package` is what rust/build.ps1 -Package lays out. `--tools` holds
+game_probe.exe, nightjar-cli.exe with its DLLs, and driver_tests.exe (the test program of butterpollo-win-io).
+
+prepare   writes RECORD before it changes anything, lists the exact commands that bring the installed
+          gamepad driver back in RESTORE.txt, and turns Windows child sessions on. Then the person signs out
+          and in again with the password, which Windows needs before it opens such a session.
+run       starts an isolated host (own profile, ports and RunManifest) as SYSTEM through one scheduled task,
+          goes through STEPS, each with a time limit, and cleans up, also after a failure. `--hands` keeps the
+          host running at the end for the steps that need a person.
+clean     ends the host and its child session, takes the test driver and the test certificate out, turns child
+          sessions back, and compares the PC with RECORD.
+
+A second scheduled task looks every five minutes and cleans up when this script died, Windows restarted, or
+nobody came back after `prepare` (see `due`). A child session that does not end is never answered with a
+restart: the run stops, says so, and leaves the rest of its record for a person.
+
+The installed Rubylight is not touched. Its gamepad device keeps its driver: the test driver only waits in
+Windows' driver store, where the pads of a test find it. The published drivers up to 8.0.2 have no private
+pad, and the host asks the installed device for it, so with one of those every step with a background game is
+"not run". `--switch-installed-driver` lends that device the test driver for the run. It needs the owner's
+own yes.
+
+An AMD video-engine hang ends the run with exit code 3 (gpu_hang.py): find out why, never start it again.
+"""
+import argparse, contextlib, ctypes, hashlib, json, os, pathlib, re, shutil, subprocess, sys, threading, time
+from datetime import datetime, timezone
+
+import driver_update as du
+from gpu_hang import EXIT_GPU_HANG, Guard
+
+FOLDER = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'RubylightWorkRun'
+RECORD = FOLDER / 'record.json'
+HOST_TASK, CLEAN_TASK = 'RubylightWorkRun-host', 'RubylightWorkRun-clean'
+SUBJECT = 'CN=Rubylight isolated run (throw-away test certificate)'
+# Inside the block of isolated tests, 48518 to 48599. The host's other ports follow from its HTTP port.
+HTTP, WORK_PORT = 48523, 48590
+# After this long a PC that was only prepared goes back by itself.
+FORGOTTEN = 3 * 3600
+# What has to be as before. Everything else in the comparison is Windows' own life and only listed.
+EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboard', 'sound', 'remote_desktop')
+LOUD = .001  # A default output above this plays something.
+CLIPBOARD = r'Software\Microsoft\Clipboard'
+
+
+# Decisions. No Windows needed; test_workstation_run.py covers these.
+
+def due(record, now, held):
+    """Whether the clean-up task has to act: a run whose script is gone, or one nobody came back to.
+    `held` says that a script of this run is still at work."""
+    if held or not record:
+        return False
+    if record['phase'] == 'prepared':
+        return now - record['at'] > FORGOTTEN
+    # 'stuck' waits for a person, and 'closed' is done.
+    return record['phase'] in ('preparing', 'running', 'cleaning')
+
+
+def compare(before, after):
+    """({kind: [differences]} that must not be, the same for what Windows may change by itself)."""
+    found = {}
+    for kind in sorted(before.keys() | after.keys()):
+        old, new = before.get(kind), after.get(kind)
+        if isinstance(old, list) and isinstance(new, list):
+            old, new = ([item for item in items if 'RubylightWorkRun' not in item] for items in (old, new))
+            lines = [f'gone: {item}' for item in sorted(set(old) - set(new))]
+            lines += [f'new: {item}' for item in sorted(set(new) - set(old))]
+        else:
+            lines = [] if old == new else [f'was {old}, is {new}']
+        if lines:
+            found[kind] = lines
+    return ({kind: lines for kind, lines in found.items() if kind in EXACT},
+            {kind: lines for kind, lines in found.items() if kind not in EXACT})
+
+
+def pad_packages(listing):
+    """The published names of Rubylight's gamepad packages, from `(name, INF text)` pairs."""
+    return sorted(name for name, text in listing
+                  if re.search(r'(?im)^\s*CatalogFile\S*\s*=\s*rubylight_vgamepad\.cat', text))
+
+
+def restore_text(gamepad, backup):
+    """How a person brings the installed gamepad driver back, with this PC's own names."""
+    if not gamepad:
+        return 'There was no Rubylight gamepad device before the run, so there is none to bring back.\n'
+    return (f'''The installed Rubylight's gamepad driver before the run:
+  device   {gamepad['instance']}
+  package  {gamepad['inf']}, version {gamepad['version']}
+  copy     {backup}
+
+In a PowerShell window opened as administrator:
+
+1. See what the device uses now:
+     Get-PnpDeviceProperty -InstanceId '{gamepad['instance']}' -KeyName DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverVersion
+   If it says {gamepad['inf']} and {gamepad['version']}, nothing has to be done.
+2. Otherwise take the test driver out, with the oemNN.inf that step 1 showed:
+     pnputil /delete-driver oemNN.inf /uninstall /force
+   Windows gives the device its older package back, which stayed in its driver store.
+3. If step 1 still shows no driver, or another one, install the copy:
+     pnputil /add-driver '{backup}\\*.inf' /subdirs /install
+4. Start the device again, and check step 1:
+     pnputil /restart-device '{gamepad['instance']}'
+
+Never use install-local.ps1 -Uninstall here: it removes the installed Rubylight's driver too.
+''')
+
+
+def lines_of(text):
+    """A game_probe report. A last line that was cut off when the program was ended is left out."""
+    found = []
+    for line in text.splitlines():
+        with contextlib.suppress(ValueError):
+            found.append(json.loads(line))
+    return found
+
+
+def parts_seen(report):
+    """Which parts of nightjar-cli's test controller (pad_state in its harness.rs) reached a report."""
+    seen = set()
+    for line in report:
+        for pad in line.get('players', ()):
+            if pad['buttons'] & 0x1000:
+                seen.add('button')
+            if pad['triggers'][0] >= 150:
+                seen.add('trigger')
+            if pad['left'][0] >= 12_000 and abs(pad['left'][1]) >= 6_000:
+                seen.add('stick')
+    return seen
+
+
+def judge_game(report, console):
+    """What is wrong with what the game saw. An empty list is a pass."""
+    start = next((line for line in report if line['event'] == 'start'), None)
+    if not start:
+        return ['the game wrote no report']
+    wrong = []
+    if start['session'] == console:
+        wrong.append('the game ran in the session of the PC\'s own user')
+    if missing := {'button', 'trigger', 'stick'} - parts_seen(report):
+        wrong.append(f'the device\'s controller did not reach the game: no {", ".join(sorted(missing))}')
+    if most := max((len(line['players']) for line in report if line['event'] == 'pads'), default=0) > 1:
+        wrong.append('the game saw more than one controller')
+    if any(line['event'] == 'input' for line in report):
+        wrong.append('a key or a click reached the game')
+    if any(line['event'] == 'no_tone' for line in report):
+        wrong.append('the game had no speakers')
+    return wrong
+
+
+def judge_console(report):
+    """What of a background game showed at the PC, from the listener in its session."""
+    wrong = []
+    if not any(line['event'] == 'end' for line in report):
+        wrong.append('the listener at the PC did not finish')
+    if any(line['players'] for line in report if line['event'] == 'pads'):
+        wrong.append('a program at the PC saw a controller')
+    levels = [line['loudest'] for line in report if line['event'] == 'sound']
+    if not levels or None in levels:
+        wrong.append('the level of the PC\'s speakers could not be read')
+    elif max(levels) > LOUD:
+        wrong.append(f'the PC\'s default speakers played something (level {max(levels):.4f})')
+    return wrong
+
+
+def judge_client(text):
+    """What is wrong with what nightjar-cli received."""
+    number = lambda pattern: float(found[1]) if (found := re.search(pattern, text)) else 0
+    wrong = []
+    if number(r'RESULT frames=\d+ decoded_frames=(\d+)') < 30:
+        wrong.append('hardly any picture arrived')
+    if not number(r'frames_with_luma_contrast=(\d+)'):
+        wrong.append('the pictures were blank')
+    if number(r'AUDIO_SIGNAL samples=\d+ peak=([\d.]+)') < .01:
+        wrong.append('no sound arrived')
+    if not re.search(r'RUMBLE controller=0 low=[1-9]', text):
+        wrong.append('no rumble arrived')
+    return wrong
+
+
+# This PC.
+
+class Pc:
+    """Reads and changes Windows, each change behind a line in RECORD that says it may have happened."""
+
+    def __init__(self):
+        self.wts = ctypes.WinDLL('wtsapi32', use_last_error=True)
+        self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+
+    def children(self):
+        on = ctypes.c_int()
+        if not self.wts.WTSIsChildSessionsEnabled(ctypes.byref(on)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return bool(on.value)
+
+    def set_children(self, on):
+        if not self.wts.WTSEnableChildSessions(int(on)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if self.children() != on:
+            raise RuntimeError(f'Windows did not turn child sessions {"on" if on else "off"}')
+
+    def console(self):
+        return self.kernel.WTSGetActiveConsoleSessionId()
+
+    def session(self):
+        found = ctypes.c_ulong()
+        self.kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(found))
+        return found.value
+
+    def child(self):
+        """The child session of the calling session, None without one."""
+        found = ctypes.c_ulong(0xffffffff)
+        if self.wts.WTSGetChildSessionId(ctypes.byref(found)) and found.value not in (0, 0xffffffff):
+            return found.value
+        return None
+
+    def sessions(self):
+        """Every session Windows still has, by number."""
+        class Info(ctypes.Structure):
+            _fields_ = [('id', ctypes.c_ulong), ('name', ctypes.c_wchar_p), ('state', ctypes.c_int)]
+        items, count = ctypes.POINTER(Info)(), ctypes.c_ulong()
+        if not self.wts.WTSEnumerateSessionsW(None, 0, 1, ctypes.byref(items), ctypes.byref(count)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return {items[at].id for at in range(count.value)}
+        finally:
+            self.wts.WTSFreeMemory(items)
+
+    def sign_off(self, session):
+        self.wts.WTSLogoffSession(None, session, 0)
+
+    def processes(self, name):
+        """[(pid, session)] of the running programs called `name`."""
+        class Entry(ctypes.Structure):
+            _fields_ = [('size', ctypes.c_ulong), ('usage', ctypes.c_ulong), ('pid', ctypes.c_ulong), ('heap', ctypes.c_void_p),
+                        ('module', ctypes.c_ulong), ('threads', ctypes.c_ulong), ('parent', ctypes.c_ulong), ('priority', ctypes.c_long),
+                        ('flags', ctypes.c_ulong), ('exe', ctypes.c_wchar * 260)]
+        self.kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        snapshot = ctypes.c_void_p(self.kernel.CreateToolhelp32Snapshot(2, 0))
+        entry, found = Entry(size=ctypes.sizeof(Entry)), []
+        try:
+            more = self.kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+            while more:
+                if entry.exe.lower() == name.lower():
+                    session = ctypes.c_ulong()
+                    if self.kernel.ProcessIdToSessionId(entry.pid, ctypes.byref(session)):
+                        found.append((entry.pid, session.value))
+                more = self.kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            self.kernel.CloseHandle(snapshot)
+        return found
+
+    def suspend(self, pid):
+        """A program that hangs, without ending it."""
+        self.kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(self.kernel.OpenProcess(0x0800, False, pid))
+        if not handle.value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            if status := ctypes.WinDLL('ntdll').NtSuspendProcess(handle):
+                raise RuntimeError(f'could not suspend {pid}: {status & 0xffffffff:#x}')
+        finally:
+            self.kernel.CloseHandle(handle)
+
+    def kill(self, pid):
+        du.run(['taskkill', '/f', '/pid', str(pid)], ok=None)
+
+    def gamepad(self):
+        """The installed gamepad device with its driver, None without one."""
+        found = json.loads(du.powershell(r'''
+            $device = @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains 'Root\RubylightVirtualGamepad' })[0]
+            if (-not $device) { 'null' } else {
+                $of = { param($key) [string]($device | Get-PnpDeviceProperty -KeyName $key).Data }
+                ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ instance = $device.InstanceId; status = [string]$device.Status
+                    inf = & $of DEVPKEY_Device_DriverInfPath; version = & $of DEVPKEY_Device_DriverVersion }) }'''))
+        return found or None
+
+    def pad_packages(self):
+        folder = pathlib.Path(os.environ['SystemRoot']) / 'INF'
+        read = lambda path: (data := path.read_bytes()).decode('utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig', 'replace')
+        return pad_packages((path.name, read(path)) for path in folder.glob('oem*.inf'))
+
+    def owner(self):
+        """The SID of the person at the PC, whose settings count, also when SYSTEM asks."""
+        return du.powershell(r'''
+            $name = (Get-CimInstance Win32_ComputerSystem).UserName
+            if ($name) { [Security.Principal.NTAccount]::new($name).Translate([Security.Principal.SecurityIdentifier]).Value }''').strip()
+
+    def clipboard(self, sid):
+        import winreg
+        found = {}
+        for name in ('EnableClipboardHistory', 'EnableCloudClipboard', 'CloudClipboardAutomaticUpload'):
+            try:
+                with winreg.OpenKey(winreg.HKEY_USERS, rf'{sid}\{CLIPBOARD}') as key:
+                    found[name] = winreg.QueryValueEx(key, name)[0]
+            except FileNotFoundError:
+                found[name] = None
+        return found
+
+    def set_clipboard(self, sid, values):
+        import winreg
+        with winreg.CreateKeyEx(winreg.HKEY_USERS, rf'{sid}\{CLIPBOARD}', 0, winreg.KEY_ALL_ACCESS) as key:
+            for name, value in values.items():
+                if value is None:
+                    with contextlib.suppress(FileNotFoundError):
+                        winreg.DeleteValue(key, name)
+                else:
+                    winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, value)
+
+    def sound(self):
+        """The default playback and recording devices, for each of Windows' three roles."""
+        return json.loads(du.powershell(r'''
+            Add-Type -TypeDefinition @'
+            using System; using System.Runtime.InteropServices;
+            [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+            interface IDevice { int Activate(); int OpenPropertyStore(); int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id); }
+            [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+            interface IEnumerator { int EnumAudioEndpoints(); [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IDevice device); }
+            [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator { }
+            public static class Sound { public static string Default(int flow, int role) { IDevice device; string id;
+                if (((IEnumerator)new Enumerator()).GetDefaultAudioEndpoint(flow, role, out device) != 0) return "none";
+                device.GetId(out id); return id; } }
+'@
+            ConvertTo-Json -Compress -InputObject @(foreach ($flow in 0, 1) { foreach ($role in 0, 1, 2) {
+                "$flow/$role $([Sound]::Default($flow, $role))" } })'''))
+
+    def remote_desktop(self):
+        return json.loads(du.powershell(r'''
+            $server = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+            ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ service = [string](Get-Service TermService).Status
+                start = [string](Get-Service TermService).StartType; refused = (Get-ItemProperty $server).fDenyTSConnections
+                nla = (Get-ItemProperty "$server\WinStations\RDP-Tcp").UserAuthentication })'''))
+
+    def state(self, sid):
+        """Everything `compare` looks at."""
+        return {**du.snapshot(), 'children': self.children(), 'gamepad': self.gamepad(), 'sound': self.sound(),
+                'clipboard': self.clipboard(sid), 'remote_desktop': self.remote_desktop()}
+
+
+# The run's own files and tasks.
+
+def write(path, text):
+    """Whole or not at all: a script that dies here leaves the older record."""
+    half = path.with_name(path.name + '.half')
+    with open(half, 'w', encoding='utf-8') as file:
+        file.write(text)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(half, path)
+
+
+def load():
+    return json.loads(RECORD.read_text(encoding='utf-8')) if RECORD.is_file() else None
+
+
+def note(record, **changes):
+    """Notes what is about to change, before it does."""
+    record.update(changes, at=time.time())
+    write(RECORD, json.dumps(record, indent=1))
+
+
+@contextlib.contextmanager
+def alone():
+    """One script of this run at a time. Windows lets go when its process ends, however it ends."""
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.CreateMutexW(None, False, 'Global\\RubylightWorkRun'))
+    # 0 and 0x80 (its last owner died) both mean that it is ours.
+    if not handle.value or kernel.WaitForSingleObject(handle, 0) not in (0, 0x80):
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        kernel.ReleaseMutex(handle)
+        kernel.CloseHandle(handle)
+
+
+def make_folder():
+    """A folder only administrators and SYSTEM can change: SYSTEM runs what is in it."""
+    FOLDER.mkdir()
+    du.run(['icacls', str(FOLDER), '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX'])
+    du.run(['icacls', str(FOLDER), '/setowner', '*S-1-5-32-544'])
+    here = pathlib.Path(__file__).parent
+    for name in ('workstation_run.py', 'driver_update.py', 'gpu_hang.py'):
+        shutil.copy2(here / name, FOLDER / name)
+
+
+def system_task(name, arguments, *when):
+    line = subprocess.list2cmdline([sys.executable, str(FOLDER / 'workstation_run.py'), *map(str, arguments)])
+    du.run(['schtasks', '/create', '/f', '/tn', name, '/ru', 'SYSTEM', '/rl', 'HIGHEST', '/tr', line, *when])
+
+
+def remove_task(name):
+    du.run(['schtasks', '/end', '/tn', name], ok=None)
+    du.run(['schtasks', '/delete', '/f', '/tn', name], ok=None)
+    if du.run(['schtasks', '/query', '/tn', name], ok=None).returncode == 0:
+        raise RuntimeError(f'the scheduled task {name} is still there')
+
+
+def host_as_system(command):
+    """In the task, as SYSTEM in session 0: starts the host in the session at the screen and waits for it."""
+    from ctypes import wintypes
+    advapi, kernel = ctypes.WinDLL('advapi32', use_last_error=True), ctypes.WinDLL('kernel32', use_last_error=True)
+
+    class Startup(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('reserved', wintypes.LPWSTR), ('desktop', wintypes.LPWSTR), ('title', wintypes.LPWSTR),
+                    ('numbers', wintypes.DWORD * 8), ('show', wintypes.WORD), ('more', wintypes.WORD), ('bytes', ctypes.c_void_p),
+                    ('stdin', wintypes.HANDLE), ('stdout', wintypes.HANDLE), ('stderr', wintypes.HANDLE)]
+
+    class Started(ctypes.Structure):
+        _fields_ = [('process', wintypes.HANDLE), ('thread', wintypes.HANDLE), ('pid', wintypes.DWORD), ('tid', wintypes.DWORD)]
+
+    def must(done):
+        if not done:
+            raise ctypes.WinError(ctypes.get_last_error())
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    own, token = wintypes.HANDLE(), wintypes.HANDLE()
+    must(advapi.OpenProcessToken(wintypes.HANDLE(kernel.GetCurrentProcess()), 0xf01ff, ctypes.byref(own)))
+    must(advapi.DuplicateTokenEx(own, 0x02000000, None, 2, 1, ctypes.byref(token)))
+    session = wintypes.DWORD(kernel.WTSGetActiveConsoleSessionId())
+    must(advapi.SetTokenInformation(token, 12, ctypes.byref(session), 4))
+    startup, started = Startup(cb=ctypes.sizeof(Startup), desktop='winsta0\\default'), Started()
+    must(advapi.CreateProcessAsUserW(token, None, ctypes.create_unicode_buffer(subprocess.list2cmdline(command)), None, None, False,
+                                     0x08000000, None, str(pathlib.Path(command[0]).parent), ctypes.byref(startup), ctypes.byref(started)))
+    write(FOLDER / 'host.pid', str(started.pid))
+    kernel.WaitForSingleObject(started.process, 0xffffffff)
+    code = wintypes.DWORD()
+    must(kernel.GetExitCodeProcess(wintypes.HANDLE(started.process), ctypes.byref(code)))
+    write(FOLDER / 'host.code', str(code.value))
+    return 0
+
+
+# Preparing and cleaning up.
+
+def record_pc(pc, package):
+    """Everything as it is now, before the first change."""
+    if RECORD.is_file():
+        raise SystemExit(f'{RECORD} is from an earlier run. Run `workstation_run.py clean` first.')
+    if (child := pc.child()) is not None:
+        raise SystemExit(f'Windows session {child} is a child session that is not ours. Nothing was changed.')
+    make_folder()
+    sid = pc.owner()
+    state = pc.state(sid)
+    backup = FOLDER / 'installed-gamepad-driver'
+    if gamepad := state['gamepad']:
+        backup.mkdir()
+        du.run(['pnputil', '/export-driver', gamepad['inf'], str(backup)])
+        if not list(backup.rglob('rubylight_vgamepad.dll')):
+            raise SystemExit(f'the copy of {gamepad["inf"]} has no driver in it. Nothing was changed.')
+    write(FOLDER / 'RESTORE.txt', restore_text(gamepad, backup))
+    record = dict(phase='preparing', sid=sid, before=state, pad_packages=pc.pad_packages(), child=None, package=str(package))
+    note(record)
+    system_task(CLEAN_TASK, ['clean', '--if-due'], '/sc', 'minute', '/mo', '5')
+    return record
+
+
+def prepare(pc, args):
+    record = record_pc(pc, args.package)
+    if not record['before']['children']:
+        pc.set_children(True)
+        print('Child sessions are on. Save your work, sign out of Windows and sign in again with your PASSWORD,\n'
+              'not a PIN, face or fingerprint. Then start `workstation_run.py run`.')
+    else:
+        print('Child sessions were on already. If you signed in with a PIN, face or fingerprint, sign out and in\n'
+              'again with your PASSWORD. Then start `workstation_run.py run`.')
+    note(record, phase='prepared')
+    print(f'If nobody comes back within {FORGOTTEN // 3600} hours, the PC is put back by itself.\n{FOLDER / "RESTORE.txt"}')
+    return 0
+
+
+def stage_driver(record, package, switch):
+    """The test driver into Windows' driver store, signed with a certificate of this run. With `switch` the
+    installed gamepad device takes it too."""
+    source, work = package / 'drivers' / 'rubylight-gamepad', FOLDER / 'test-driver'
+    work.mkdir()
+    for name in ('inf', 'dll', 'cat'):
+        shutil.copy2(source / f'rubylight_vgamepad.{name}', work)
+    note(record, driver=True, switched=switch)
+    status = du.powershell(rf'''
+        $catalog = '{work}\rubylight_vgamepad.cat'
+        if ((Get-AuthenticodeSignature -LiteralPath $catalog).Status -eq 'Valid') {{ return 'signed already' }}
+        $signer = New-SelfSignedCertificate -Type CodeSigningCert -Subject '{SUBJECT}' -CertStoreLocation Cert:\LocalMachine\My `
+            -KeyExportPolicy NonExportable -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(7)
+        try {{
+            Set-AuthenticodeSignature -LiteralPath $catalog -Certificate $signer -HashAlgorithm SHA256 | Out-Null
+            $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($signer.RawData)
+            foreach ($name in 'Root', 'TrustedPublisher') {{
+                $store = [Security.Cryptography.X509Certificates.X509Store]::new($name, 'LocalMachine')
+                $store.Open('ReadWrite'); $store.Add($public); $store.Close() }}
+        }} finally {{ Remove-Item "Cert:\LocalMachine\My\$($signer.Thumbprint)" -DeleteKey }}
+        [string](Get-AuthenticodeSignature -LiteralPath $catalog).Status''').strip()
+    if status not in ('Valid', 'signed already'):
+        raise RuntimeError(f'the test driver\'s catalog is {status}')
+    # 259: the package is there and no device needed it.
+    done = du.run(['pnputil', '/add-driver', str(work / 'rubylight_vgamepad.inf'), *(['/install'] if switch else [])], ok=(0, 259, 3010))
+    if done.returncode == 3010:
+        raise RuntimeError('Windows wants a restart for the test driver; this run does not restart the PC')
+
+
+def test_packages(pc, record):
+    return [name for name in pc.pad_packages() if name not in record['pad_packages']]
+
+
+def driver_out(pc, record):
+    """The test driver out again, and the installed device back on its own package."""
+    for instance in json.loads(du.powershell(r'''
+            ConvertTo-Json -Compress -InputObject @(Get-PnpDevice -ErrorAction SilentlyContinue |
+                Where-Object InstanceId -Like 'SWD\RubylightXInput\*' | ForEach-Object InstanceId)''')):
+        du.run(['pnputil', '/remove-device', instance], ok=None)
+    for name in test_packages(pc, record):
+        du.run(['pnputil', '/delete-driver', name, '/uninstall', '/force'], ok=(0, 3010))
+    before = record['before']['gamepad']
+    same = lambda: before == pc.gamepad()
+    if before and not same():
+        now = pc.gamepad()
+        if not now or now['inf'] != before['inf']:
+            du.run(['pnputil', '/add-driver', str(FOLDER / 'installed-gamepad-driver' / '*.inf'), '/subdirs', '/install'], ok=(0, 259, 3010))
+        du.run(['pnputil', '/restart-device', before['instance']], ok=None)
+        # The number of the package may be new if the copy had to come back; the driver has to be the same.
+        du.wait_until('the installed gamepad driver', lambda: (now := pc.gamepad()) and
+                      (now['version'], now['status']) == (before['version'], before['status']), 30)
+    if left := test_packages(pc, record):
+        raise RuntimeError(f'still in the driver store: {left}')
+
+
+def certificate_out(pc, record):
+    left = du.powershell(rf'''
+        foreach ($store in 'Root', 'TrustedPublisher', 'My') {{
+            Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Subject -eq '{SUBJECT}' | Remove-Item }}
+        @(foreach ($store in 'Root', 'TrustedPublisher', 'My') {{
+            Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object Subject -eq '{SUBJECT}' }}).Count''').strip()
+    if left != '0':
+        raise RuntimeError(f'{left} test certificates are still trusted')
+
+
+def host_out(pc, record):
+    remove_task(HOST_TASK)
+    exe = FOLDER / 'host' / 'butterpollo.exe'
+    # By its path: the installed host has the same name.
+    du.powershell(f'''Get-CimInstance Win32_Process -Filter "Name='butterpollo.exe'" | Where-Object ExecutablePath -eq '{exe}' |
+        ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}''')
+
+
+def child_out(pc, record):
+    """Signs the run's own child session off, and nobody else's. Only this run's stand-in programs are in it."""
+    child = record['child']
+    if child is None or child not in pc.sessions():
+        return
+    pc.sign_off(child)
+    try:
+        du.wait_until(f'Windows session {child}', lambda: child not in pc.sessions(), 45)
+    except TimeoutError as error:
+        raise RuntimeError(f'child session {child} does not end. Do not restart the PC; tell the lead.') from error
+
+
+def children_back(pc, record):
+    if record.get('child') in pc.sessions() and record['child'] is not None:
+        raise RuntimeError('left on while the child session is still there')
+    pc.set_children(record['before']['children'])
+
+
+def clipboard_back(pc, record):
+    if pc.clipboard(record['sid']) != record['before']['clipboard']:
+        pc.set_clipboard(record['sid'], record['before']['clipboard'])
+
+
+# In this order. The driver goes back even if a child session is stuck: every ordinary stream of the
+# installed Rubylight depends on it.
+CLEANING = (('the isolated host is gone', host_out), ('its child session is gone', child_out),
+            ('the test driver is out and the installed one back', driver_out), ('the test certificate is out', certificate_out),
+            ('child sessions are as before', children_back), ('the clipboard settings are as before', clipboard_back))
+
+
+def clean(pc, record, check=None):
+    """Puts everything back and compares. True if the PC is as it was. Can run again at any time."""
+    say = check or (lambda name, passed, detail='': print('ok  ' if passed else 'FAIL', name, detail, flush=True))
+    after_restart = record.get('boot') not in (None, boot())
+    if after_restart:
+        record['child'] = None  # Another session may have its number now.
+    note(record, phase='cleaning')
+    whole = True
+    for name, back in CLEANING:
+        try:
+            back(pc, record)
+            say(name, True)
+        except Exception as error:
+            whole = say(name, False, f'{type(error).__name__}: {error}') and False
+    try:
+        wrong, others = compare(record['before'], pc.state(record['sid']))
+        # Another package number after the copy came back is no difference in the driver.
+        write(FOLDER / 'comparison.json', json.dumps(dict(must_not_be=wrong, windows_own=others), indent=1))
+        say('the PC is as recorded', not wrong, json.dumps(wrong) if wrong else '')
+        if others:
+            print('also changed, not by this run as far as it knows:', json.dumps(others, indent=1), flush=True)
+        whole = whole and not wrong
+    except Exception as error:
+        whole = say('the PC is as recorded', False, f'{type(error).__name__}: {error}') and False
+    if not whole:
+        note(record, phase='stuck')
+        remove_task(CLEAN_TASK)
+        print(f'NOT CLEAN. Do not restart the PC. {FOLDER} stays, with RESTORE.txt and comparison.json; `clean` can run again.', flush=True)
+        return False
+    note(record, phase='closed')
+    return True
+
+
+def forget():
+    """After a clean comparison. The evidence is copied out before."""
+    shutil.rmtree(FOLDER)
+    # Last: it may be this very task that runs.
+    du.run(['schtasks', '/delete', '/f', '/tn', CLEAN_TASK], ok=None)
+
+
+def boot():
+    """When Windows started, to the minute."""
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.GetTickCount64.restype = ctypes.c_ulonglong
+    return round((time.time() - kernel.GetTickCount64() / 1000) / 60)
+
+
+# The steps.
+
+class NotRun(Exception):
+    """This step can say nothing here, and why."""
+
+
+class Run:
+    def __init__(self, pc, record, args, report):
+        self.pc, self.record, self.args, self.report = pc, record, args, report
+        self.package, self.tools, self.folder = FOLDER / 'host', args.tools, report.folder
+        self.profile = FOLDER / 'profile'
+        self.games = pathlib.Path(os.environ['PUBLIC']) / 'RubylightWorkRunGame'
+        self.console_session, self.console, self.device, self.owned = pc.console(), None, None, []
+        self.guard, self.hang, self.expired = None, None, threading.Event()
+
+    # Time and processes.
+
+    def spawn(self, command, name, **options):
+        with open(self.folder / name, 'w') as out:
+            process = subprocess.Popen([str(part) for part in command], stdout=out, stderr=subprocess.STDOUT,
+                                       creationflags=subprocess.CREATE_NO_WINDOW, **options)
+        self.owned.append(process)
+        return process
+
+    def expire(self):
+        """The step's time is up: end what it waits for, so that it ends too."""
+        self.expired.set()
+        for process in self.owned:
+            with contextlib.suppress(OSError):
+                process.kill()
+        with contextlib.suppress(Exception):
+            if pid := self.host_pid():
+                self.pc.kill(pid)
+
+    def step(self, name, limit, action):
+        """One step with its time limit. Returns False when nothing may follow."""
+        if self.hang:
+            self.report.not_tested(name, 'an AMD video-engine hang ended the run')
+            return
+        self.expired.clear()
+        timer = threading.Timer(limit, self.expire)
+        timer.start()
+        try:
+            with self.report.step(name):
+                try:
+                    action()
+                except NotRun as why:
+                    self.report.not_tested(name, str(why))
+                if self.expired.is_set():
+                    raise TimeoutError(f'not done within {limit} s')
+        finally:
+            timer.cancel()
+            self.note_child()
+            self.hang = self.hang or (self.guard and self.guard.check())
+        if self.hang:
+            self.report.check('no AMD video-engine hang', False, self.hang)
+
+    def note_child(self):
+        if (child := self.pc.child()) is not None and child != self.record['child']:
+            note(self.record, child=child)
+        return child
+
+    # The host.
+
+    def host_pid(self):
+        path = FOLDER / 'host.pid'
+        return int(path.read_text()) if path.is_file() and not (FOLDER / 'host.code').is_file() else None
+
+    def start_host(self):
+        for name in ('host.pid', 'host.code'):
+            (FOLDER / name).unlink(missing_ok=True)
+        du.run(['schtasks', '/run', '/tn', HOST_TASK])
+        du.wait_until('the isolated host', lambda: (FOLDER / 'host.code').is_file() or du.host_version(HTTP), 60)
+        if not self.host_pid():
+            raise RuntimeError('the isolated host ended right away')
+        self.console = du.Console('test', 'rust-smoke-only', create=not self.console)
+
+    def stop_host(self, within=25):
+        """Asks it to stop, as the service does, and returns how long it took."""
+        started = time.monotonic()
+        self.console.post('/api/quit', {})
+        du.wait_until('the host\'s own end', lambda: not self.host_pid(), within)
+        return time.monotonic() - started
+
+    def kill_host(self):
+        self.pc.kill(self.host_pid())
+        du.wait_until('the end of the killed host', lambda: not self.host_pid(), 15)
+
+    # Work's setup.
+
+    def setup(self, **changes):
+        """Saves Work's setup, which starts its check. Returns at once."""
+        revision = self.console.get('/api/workstations').get('provisioning_revision')
+        applications = [dict(id=1, name='Notepad', path=str(pathlib.Path(os.environ['SystemRoot']) / 'System32' / 'notepad.exe'))]
+        provisioning = dict(enabled=True, port=WORK_PORT, playback=False, microphone=False, applications=applications, **changes)
+        self.console.post('/api/workstations', dict(action='save_setup', expected_revision=revision, provisioning=provisioning))
+
+    def readiness(self):
+        answer = self.console.get('/api/workstations')
+        return answer.get('setup_state'), answer.get('setup_message')
+
+    def checked(self, within=150):
+        """Work's state once its check is over."""
+        du.wait_until('Work\'s own check', lambda: self.readiness()[0] != 'checking', within)
+        return self.readiness()
+
+    def child_comes(self, within=60):
+        return du.wait_until('the child session', self.note_child, within, .05)
+
+    def child_goes(self, within=45):
+        du.wait_until('the end of the child session', lambda: self.pc.child() is None, within, .1)
+
+    def worker_comes(self):
+        """The host's own program inside the child session."""
+        def found():
+            child = self.note_child()
+            return next((pid for pid, session in self.pc.processes('butterpollo.exe') if session == child), None)
+        return du.wait_until('the worker in the child session', found, 60, .05)
+
+    def ready(self):
+        """Work checked and ready, as the next step needs it."""
+        if not self.host_pid():
+            self.start_host()
+        if self.readiness()[0] != 'ready':
+            self.setup(**self.settings)
+            state, message = self.checked()
+            if state != 'ready':
+                raise RuntimeError(f'Work is {state}: {message}')
+
+    settings = {}
+
+    # Games.
+
+    def needs_games(self):
+        if not self.record.get('switched') and not self.record.get('pad_installed'):
+            raise NotRun('the installed gamepad driver has no private pad, and it was not to be switched')
+        if not self.device:
+            self.pair()
+
+    def pair(self, name='Isolated run', background=True, **settings):
+        folder = self.folder / name.replace(' ', '-')
+        folder.mkdir()
+        device = du.Device(folder)
+        device.pair(self.console, name)
+        uuid = next(key for key, client in self.console.devices().items() if client['name'] == name)
+        self.console.post('/api/clients/update', dict(uuid=uuid, perm=0x071f1f00, background_stream=background, **settings))
+        if background:
+            self.device = device
+        return device
+
+    def app(self, device, title):
+        import xml.etree.ElementTree as ET
+        listed = ET.fromstring(device.session.get(f'https://127.0.0.1:{du.HTTPS}/applist', timeout=20).text)
+        return next(app.findtext('ID') for app in listed.findall('App') if app.findtext('AppTitle').endswith(title))
+
+    def launch(self, device, title='Rubylight game probe', mode='1280x720x60'):
+        """(session URL, None) or (None, why not)."""
+        import xml.etree.ElementTree as ET
+        # An `rl` option marks Nightjar, whose format alone a background game speaks.
+        answer = ET.fromstring(device.session.get(f'https://127.0.0.1:{du.HTTPS}/launch', timeout=120, params={
+            'appid': self.app(device, title), 'mode': mode, 'rikey': bytes(range(16)).hex(), 'rikeyid': '123', 'corever': '1',
+            'rlIsolatedRun': '1'}).text)
+        if answer.attrib.get('status_code') != '200':
+            return None, answer.attrib.get('status_message')
+        return answer.findtext('sessionUrl0'), None
+
+    def play(self, url, seconds, name):
+        """Nightjar's own receiver without a window, with a controller in its hands."""
+        return self.spawn([self.tools / 'nightjar-cli.exe', url, 'h264', 1280, 720, 60, seconds, 15000, 2], name,
+                          cwd=self.folder, env={**os.environ, 'NIGHTJAR_CLI_PAD': '1', 'PATH': f'{self.tools};{os.environ["PATH"]}'})
+
+    def cancel(self, device):
+        device.session.get(f'https://127.0.0.1:{du.HTTPS}/cancel', timeout=60)
+
+    def game(self):
+        """The running game's process, None without one."""
+        return next((pid for pid, session in self.pc.processes('game_probe.exe') if session != self.console_session), None)
+
+    def game_report(self):
+        reports = [path for path in self.games.glob('seen-*.jsonl') if path.name != f'seen-{self.console_session}.jsonl']
+        newest = max(reports, key=lambda path: path.stat().st_mtime, default=None)
+        return lines_of(newest.read_text(encoding='utf-8')) if newest else []
+
+    def game_running(self, seconds, name):
+        """A running game with its stream. Returns the receiver and how long the start took."""
+        self.needs_games()
+        self.ready()
+        started = time.monotonic()
+        url, why = self.launch(self.device)
+        if why:
+            raise RuntimeError(f'the game was refused: {why}')
+        took = time.monotonic() - started
+        if not self.game():
+            raise RuntimeError('the host says the game runs, but it does not')
+        return self.play(url, seconds, name), took
+
+    def game_ends(self, within=60):
+        du.wait_until('the end of the game', lambda: not self.game(), within)
+        self.child_goes()
+
+    def check(self, name, wrong):
+        self.report.check(name, not wrong, wrong)
+
+    # One function for each step of the list below.
+
+    def installed_untouched(self):
+        now, before = self.pc.gamepad(), self.record['before']['gamepad']
+        if not self.record.get('switched'):
+            self.report.check('the installed gamepad device keeps its driver', now == before, '' if now == before else f'was {before}, is {now}')
+
+    def driver(self):
+        stage_driver(self.record, self.args.package, self.args.switch_installed_driver)
+        self.report.check('the test driver is in the driver store', bool(test_packages(self.pc, self.record)) or
+                          bool(self.record['pad_packages']), test_packages(self.pc, self.record))
+        self.installed_untouched()
+
+    def pads(self):
+        """The driver's own tests, which make their pads themselves and don't ask the installed device."""
+        for test in ('four_pads_reach_games_through_every_xinput_library', 'a_private_pad_is_read_in_its_own_session_only'):
+            done = du.run([str(self.tools / 'driver_tests.exe'), f'input::xinput_pad::driver_tests::{test}', '--exact', '--ignored', '--nocapture'],
+                          150, None, env={**os.environ, 'PATH': f'{self.tools};{os.environ["PATH"]}'})
+            (self.folder / f'{test}.log').write_text(done.stdout + done.stderr, encoding='utf-8')
+            self.report.check(test.replace('_', ' '), done.returncode == 0 and '1 passed' in done.stdout, (done.stdout + done.stderr)[-600:] if done.returncode else '')
+        self.installed_untouched()
+
+    def work_check(self):
+        self.start_host()
+        self.guard = Guard(self.profile / 'logs' / 'butterpollo.log')
+        self.setup(**self.settings)
+        child = self.child_comes()
+        self.report.check('the child session is another than the PC\'s own', child != self.console_session, f'{child}')
+        state, message = self.checked()
+        self.report.check('Work\'s own start check passes', state == 'ready', message)
+        self.child_goes()
+
+    def hung_worker(self):
+        self.setup(**self.settings)
+        self.pc.suspend(self.worker_comes())
+        state, message = self.checked()
+        self.report.check('Work gives up on a worker that hangs', state == 'blocked', f'{state}: {message}')
+        self.child_goes()
+        self.ready()
+
+    def stop_half_way(self):
+        self.setup(**self.settings)
+        self.child_comes()
+        took = self.stop_host()
+        self.report.check('the host stops within 20 s while a child session comes up', took < 20, f'{took:.1f} s')
+        self.child_goes()
+        self.start_host()
+        self.ready()
+
+    def killed_host(self):
+        self.setup(**self.settings)
+        child = self.child_comes()
+        self.worker_comes()
+        self.kill_host()
+        time.sleep(5)
+        left = child in self.pc.sessions()
+        print(f'after the host was killed, child session {child} {"is still there" if left else "ended by itself"}')
+        self.start_host()
+        state, message = self.checked()
+        if left and child in self.pc.sessions():
+            self.report.check('the next start opens nothing beside the session that was left', state != 'ready', f'{state}: {message}')
+            child_out(self.pc, self.record)
+        self.ready()
+
+    def game_start(self):
+        watch = self.spawn([self.games / 'console_watch.exe', 'watch', 45, self.folder / 'console.jsonl'], 'console-watch.log')
+        time.sleep(4)
+        quiet = not judge_console(lines_of((self.folder / 'console.jsonl').read_text()) + [{'event': 'end'}])
+        client, took = self.game_running(20, 'game-start.log')
+        self.report.check('the game starts', True, f'{took:.1f} s until the device may connect')
+        code = client.wait(60)
+        self.check('picture, sound and rumble at the device', judge_client((self.folder / 'game-start.log').read_text()) + ([f'exit code {code}'] if code else []))
+        self.check('only the device\'s controller in the game', judge_game(self.game_report(), self.console_session))
+        watch.wait(60)
+        name = 'nothing of the game at the PC'
+        if quiet:
+            self.check(name, judge_console(lines_of((self.folder / 'console.jsonl').read_text())))
+        else:
+            self.report.not_tested(name, 'the PC was not quiet, or had a controller, before the game started')
+
+    def game_return(self):
+        before = self.game()
+        if not before:
+            raise NotRun('no game is running from the step before')
+        client, took = self.game_running(8, 'game-return.log')
+        self.report.check('the device returns to the same game', self.game() == before, f'{took:.1f} s')
+        client.wait(45)
+        self.cancel(self.device)
+        self.game_ends()
+        client, _ = self.game_running(30, 'game-console-end.log')
+        time.sleep(5)
+        self.console.post('/api/workstations', dict(action='stop_background_game'))
+        client.wait(60)
+        self.game_ends()
+        self.report.check('quit from the device and End game in the console close it', True)
+
+    def game_lost(self):
+        client, _ = self.game_running(60, 'game-killed.log')
+        time.sleep(5)
+        self.pc.kill(self.game())
+        client.wait(45)
+        self.game_ends()
+        self.report.check('a game that ends takes its session along', True)
+        for name, hurt in (('killed', self.pc.kill), ('hung', self.pc.suspend)):
+            client, _ = self.game_running(90, f'game-worker-{name}.log')
+            time.sleep(5)
+            hurt(self.worker_comes())
+            client.wait(75)
+            self.game_ends(75)
+            self.report.check(f'a {name} worker ends the game', True)
+
+    def game_host_killed(self):
+        client, _ = self.game_running(60, 'game-host-killed.log')
+        time.sleep(5)
+        child = self.note_child()
+        self.kill_host()
+        client.wait(45)
+        self.start_host()
+        state, message = self.checked()
+        if child in self.pc.sessions():
+            self.report.check('the next start names the game that was left', state == 'blocked' and 'background game from before' in (message or ''), f'{state}: {message}')
+            child_out(self.pc, self.record)
+        self.ready()
+
+    def game_beside_stream(self):
+        """What happens is noted, not judged: a stream's own pad is a controller at the PC."""
+        client, _ = self.game_running(60, 'game-beside.log')
+        other = self.pair('Second device', background=False, config_overrides={'gamepad': 'xinput_x360'})
+        url, why = self.launch(other, 'Desktop')
+        if why:
+            raise RuntimeError(f'the ordinary stream was refused: {why}')
+        beside = self.play(url, 15, 'ordinary-stream.log')
+        beside.wait(60)
+        ended = client.poll() is not None or not self.game()
+        self.report.check('an ordinary stream runs beside a background game', 'RESULT frames=' in (self.folder / 'ordinary-stream.log').read_text(),
+                          f'its own controller {"ended the game" if ended else "left the game alone"}')
+        self.cancel(other)
+        if self.game():
+            self.cancel(self.device)
+        client.wait(75)
+        self.game_ends()
+
+    # All of it.
+
+    def lay_out(self):
+        """The isolated host's files, profile and task."""
+        shutil.copytree(self.args.package, self.package)
+        (self.profile / 'logs').mkdir(parents=True)
+        self.games.mkdir()
+        for name in ('game_probe.exe', 'console_watch.exe'):
+            shutil.copy2(self.tools / 'game_probe.exe', self.games / name)
+        # The game runs as the PC's user and writes its report beside itself.
+        du.run(['icacls', str(self.games), '/grant', '*S-1-5-32-545:(OI)(CI)M'])
+        (self.profile / 'sunshine.conf').write_text('\n'.join([
+            f'port = {HTTP}', 'capture = wgc', 'virtual_display_mode = disabled', 'dd_configuration_option = disabled', 'upnp = false',
+            'enable_discovery = false', 'system_tray = false', 'updates = off', 'vulkan_hdr_layer = false', 'frame_limiter_enable = false',
+            'install_steam_audio_drivers = false', 'keep_sink_default = false', 'auto_capture_sink = false', 'background_mode = workstation', '']))
+        (self.profile / 'apps.json').write_text(json.dumps({'apps': [
+            {'name': 'Desktop', 'cmd': '', 'virtual-display': False},
+            {'name': 'Rubylight game probe', 'cmd': f'"{self.games / "game_probe.exe"}"', 'virtual-display': False}]}))
+        command = [str(self.package / 'butterpollo.exe'), '--config-dir', str(self.profile), '--assets', str(self.package / 'assets' / 'web'),
+                   '--bind', '127.0.0.1', '--no-tray', '--rust-log', 'info']
+        write(FOLDER / 'host.json', json.dumps(command))
+        system_task(HOST_TASK, ['host'], '/sc', 'once', '/st', '00:00')
+        manifest = pathlib.Path(__file__).resolve().parents[2] / 'tools' / 'mcp_e2e.py'
+        du.run([sys.executable, str(manifest), 'manifest', 'create', '--out', str(self.folder / 'run-manifest.json'), '--profile-dir', str(self.profile),
+                '--host-exe', command[0], '--port', f'http={HTTP}'])
+        du.run([sys.executable, str(manifest), 'manifest', 'validate', str(self.folder / 'run-manifest.json')])
+
+    def all(self):
+        self.lay_out()
+        gamepad = self.record['before']['gamepad']
+        note(self.record, pad_installed=bool(gamepad and du.version(gamepad['version']) >= PAD_SINCE))
+        for number, (name, limit, action) in enumerate(STEPS, 1):
+            if self.args.only and number not in self.args.only:
+                self.report.not_tested(f'{number}. {name}', 'left out with --only')
+                continue
+            self.step(f'{number}. {name}', limit, lambda: action(self))
+        if self.args.hands and not self.hang:
+            with contextlib.suppress(Exception):
+                self.settings = {}
+                self.ready()
+            print(f'\nThe isolated host runs. Console: https://127.0.0.1:{du.WEB} (test / rust-smoke-only), Work port {WORK_PORT}.\n'
+                  'Go through the sheet now, then press Enter here. After 90 minutes this goes on by itself.', flush=True)
+            waited = threading.Thread(target=input, daemon=True)
+            waited.start()
+            waited.join(90 * 60)
+
+    def end(self):
+        """Ends what this script started and keeps the logs."""
+        for process in self.owned:
+            if process.poll() is None:
+                process.kill()
+        with contextlib.suppress(Exception):
+            if self.host_pid() and self.console:
+                self.stop_host()
+        with contextlib.suppress(OSError):
+            shutil.copytree(self.profile / 'logs', self.folder / 'host-logs', dirs_exist_ok=True)
+        with contextlib.suppress(OSError):
+            for path in self.games.glob('*.jsonl'):
+                shutil.copy2(path, self.folder)
+        for name in ('game_probe.exe', 'console_watch.exe'):
+            du.run(['taskkill', '/f', '/im', name], ok=None)
+        time.sleep(1)
+        shutil.rmtree(self.games, ignore_errors=True)
+
+
+# The first driver version with a pad that can belong to one Windows session.
+PAD_SINCE = (8, 0, 3)
+# (what, seconds, how). The first four games steps follow each other: the second returns to the first one's game.
+STEPS = (
+    ('The test driver', 120, Run.driver),
+    ('Controllers of the driver alone', 330, Run.pads),
+    ('Work\'s own check opens and closes a child session', 240, Run.work_check),
+    ('A worker that hangs', 420, Run.hung_worker),
+    ('Stopping the host while a child session comes up', 360, Run.stop_half_way),
+    ('A killed host', 420, Run.killed_host),
+    ('A background game starts', 420, Run.game_start),
+    ('Returning, quitting, End game', 420, Run.game_return),
+    ('The game or its worker is lost', 600, Run.game_lost),
+    ('The host is killed during a game', 420, Run.game_host_killed),
+    ('An ordinary stream beside a game', 300, Run.game_beside_stream),
+)
+
+
+def ports():
+    """driver_update.py's console and device speak to the isolated host."""
+    du.HTTP, du.HTTPS, du.WEB = HTTP, HTTP - 5, HTTP + 1
+
+
+def evidence():
+    folder = pathlib.Path.home() / 'RubylightWorkRun' / datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+    folder.mkdir(parents=True)
+    return folder
+
+
+def run(pc, args):
+    from e2e_host import installed_idle
+    record = load()
+    if not record or record['phase'] != 'prepared':
+        raise SystemExit('Run `workstation_run.py prepare` first, then sign out and in again.' if not record else
+                         f'The last run is "{record["phase"]}". Run `workstation_run.py clean` first.')
+    if pc.session() != pc.console():
+        raise SystemExit('Start this at the PC itself, not through Remote Desktop or SSH.')
+    if pc.child() is not None:
+        raise SystemExit('A child session is open already. It is not ours, so nothing was started.')
+    installed_idle()
+    ports()
+    report = du.Report(evidence())
+    now = pc.state(record['sid'])
+    wrong, _ = compare({**record['before'], 'children': True}, now)
+    report.check('the PC is still as recorded', not wrong, json.dumps(wrong) if wrong else '')
+    note(record, phase='running', boot=boot())
+    turn = Run(pc, record, args, report)
+    try:
+        if not wrong:
+            turn.all()
+    except BaseException as error:
+        report.check('the run', False, f'{type(error).__name__}: {error}')
+    finally:
+        turn.end()
+        whole = clean(pc, record, report.check)
+        for name in ('RESTORE.txt', 'comparison.json', 'record.json'):
+            with contextlib.suppress(OSError):
+                shutil.copy2(FOLDER / name, report.folder)
+        code = report.finish()
+        if whole:
+            forget()
+        print('PASSED' if code == 0 else 'FAILED', report.folder, flush=True)
+    return EXIT_GPU_HANG if turn.hang else code
+
+
+def clean_now(pc, if_due):
+    record = load()
+    if if_due:
+        if not due(record, time.time(), held=False):
+            return 0
+        with open(FOLDER / 'clean.log', 'a', encoding='utf-8') as log, contextlib.redirect_stdout(log):
+            whole = clean(pc, record)
+        # The log goes with the folder; the last word stays where a person looks.
+        keep = FOLDER.with_name('RubylightWorkRun-cleaned.log')
+        shutil.copy2(FOLDER / 'clean.log', keep)
+    elif not record:
+        print('Nothing to clean up.')
+        return 0
+    else:
+        whole = clean(pc, record)
+    if whole:
+        forget()
+    return 0 if whole else 1
+
+
+def on_runner(pc, args):
+    """GitHub's Windows: the PC's own part of the run, with the published driver as the installed one, and
+    the clean-up as the task does it after the script died. It has no GPU encoder, its Windows Server has no
+    Work, and nobody can sign in again there, so no child session is opened by the host."""
+    ports()
+    report = du.Report(pathlib.Path(os.environ['RUNNER_TEMP']) / 'workstation-run' / 'evidence')
+    with report.step('What this Windows is'):
+        print(du.run(['cmd', '/c', 'ver']).stdout, du.run(['query', 'session'], ok=None).stdout, du.run(['whoami', '/all']).stdout)
+    with report.step('The published driver, as an installed Rubylight has it', needed=True):
+        installer = args.old / 'drivers' / 'rubylight-gamepad' / 'install-local.ps1'
+        du.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(installer)], 300)
+        report.check('it is installed', (pc.gamepad() or {}).get('status') == 'OK', pc.gamepad())
+    try:
+        for switch in (False, True):
+            how = 'lent to the installed device' if switch else 'only in the driver store'
+            with report.step(f'The test driver, {how}', needed=True):
+                args.switch_installed_driver = switch
+                record = record_pc(pc, args.package)
+                pc.set_children(True)
+                report.check('child sessions can be turned on', pc.children())
+                note(record, phase='running', boot=boot())
+                turn = Run(pc, record, args, report)
+                turn.driver()
+                if switch:
+                    now, before = pc.gamepad(), record['before']['gamepad']
+                    report.check('the installed device uses it', now['version'] != before['version'] and now['status'] == 'OK', now)
+                else:
+                    turn.pads()
+            with report.step(f'Clean-up after the script died, {how}', needed=True):
+                # The task's own command as SYSTEM. This process does not hold the run any more.
+                code = du.as_system([sys.executable, FOLDER / 'workstation_run.py', 'clean', '--if-due'], 300)
+                log = FOLDER.with_name('RubylightWorkRun-cleaned.log')
+                report.check('the PC is as it was', code == 0 and not FOLDER.exists(), log.read_text(encoding='utf-8')[-1200:] if log.is_file() else code)
+        with report.step('Opening a child session'):
+            done = du.run([str(args.tools / 'workstation_probe.exe'), 'connect'], 180, None)
+            print(done.stdout, done.stderr)
+            report.not_tested('a child session opened by Windows', f'expected here; the probe ended with {done.returncode}')
+    except du.Stop as stopped:
+        report.check(f'the rest of the run after "{stopped}"', False, 'not run')
+    for name in ('hung worker', 'stopping half way', 'killed host', 'background game'):
+        report.not_tested(name, 'needs a Windows that has Work, a new sign-in with a password, and a GPU encoder for games')
+    return report.finish()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('what', choices=('prepare', 'run', 'clean', 'status', 'runner', 'host'))
+    parser.add_argument('--package', type=pathlib.Path)
+    parser.add_argument('--tools', type=pathlib.Path)
+    parser.add_argument('--old', type=pathlib.Path)
+    parser.add_argument('--hands', action='store_true')
+    parser.add_argument('--switch-installed-driver', action='store_true')
+    parser.add_argument('--only', type=int, nargs='*', help='numbers of STEPS')
+    parser.add_argument('--if-due', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    hosted = os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted'
+    if os.name != 'nt' or not ctypes.windll.shell32.IsUserAnAdmin():
+        parser.error('it needs Windows and an administrator')
+    if (args.what == 'runner') and not hosted:
+        parser.error('runner replaces the installed gamepad driver: only a GitHub-hosted Windows runner may run it')
+    for name, needed in (('package', ('prepare', 'run', 'runner')), ('tools', ('run', 'runner')), ('old', ('runner',))):
+        folder = getattr(args, name)
+        if args.what in needed:
+            if not folder or not folder.is_dir():
+                parser.error(f'{args.what} needs --{name}, a folder')
+            setattr(args, name, folder.resolve())
+    # As in driver_update.py: PowerShell 7's module path hides Windows PowerShell's own modules.
+    os.environ.pop('PSModulePath', None)
+    if args.what == 'host':
+        return host_as_system(json.loads((FOLDER / 'host.json').read_text(encoding='utf-8')))
+    pc = Pc()
+    if args.what == 'status':
+        record = load()
+        print(json.dumps({key: value for key, value in (record or {'phase': 'nothing open'}).items() if key != 'before'}, indent=1))
+        return 0
+    if args.what == 'runner':
+        return on_runner(pc, args)
+    with alone() as mine:
+        if not mine:
+            print('Another script of this run is at work.')
+            return 0 if args.if_due else 1
+        if args.what == 'prepare':
+            return prepare(pc, args)
+        return run(pc, args) if args.what == 'run' else clean_now(pc, args.if_due)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

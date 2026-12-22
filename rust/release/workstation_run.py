@@ -1106,17 +1106,36 @@ class Run:
         # A game's sound needs Steam's virtual speakers. Without them Work's own check says so.
         self.settings = dict(playback=True, background_games=True)
         if not self.device:
-            self.pair()
+            self.device = self.pair()
 
-    def pair(self, name='Isolated run', background=True, **settings):
+    def turn_on_games(self):
+        """As a person does it in the console, which locks a device's switch until the host says that games can start."""
+        if not self.host_pid():
+            self.start_host()
+        self.needs_games()
+        uuid = next(key for key, client in self.console.devices().items() if client['name'] == 'Isolated run')
+        config = self.console.get('/api/config')
+        if config['background_mode'] != 'workstation':
+            start = config['background_start']
+            # A copy that an earlier Rubylight put on this PC would run, and rightly open it.
+            self.report.check('without a co-op helper its mode keeps the switch locked', start['open'] or start['closed'] == 'no_helper', start)
+            self.console.post('/api/config', dict(background_mode='workstation'))
+        self.ready()
+        start = self.console.get('/api/config')['background_start']
+        if not start['open']:
+            raise RuntimeError(f'the console keeps Stream in the background locked: {start["reason"]}')
+        if not self.console.devices()[uuid].get('background_stream'):
+            self.console.post('/api/clients/update', dict(uuid=uuid, background_stream=True))
+            saved = self.console.devices()[uuid].get('background_stream')
+            self.report.check('the console\'s own settings turn background games on', saved is True, saved)
+
+    def pair(self, name='Isolated run', **settings):
         folder = self.folder / name.replace(' ', '-')
         folder.mkdir()
         device = du.Device(folder)
         device.pair(self.console, name)
         uuid = next(key for key, client in self.console.devices().items() if client['name'] == name)
-        self.console.post('/api/clients/update', dict(uuid=uuid, perm=0x071f1f00, background_stream=background, **settings))
-        if background:
-            self.device = device
+        self.console.post('/api/clients/update', dict(uuid=uuid, perm=0x071f1f00, **settings))
         return device
 
     def app(self, device, title):
@@ -1162,8 +1181,7 @@ class Run:
 
     def game_running(self, seconds, name):
         """A running game with its stream. Returns the receiver and how long the start took."""
-        self.needs_games()
-        self.ready()
+        self.turn_on_games()
         started = time.monotonic()
         url, why = self.launch(self.device)
         if why:
@@ -1309,7 +1327,7 @@ class Run:
     def game_beside_stream(self):
         """What happens is noted, not judged: a stream's own pad is a controller at the PC."""
         client, _ = self.game_running(60, 'game-beside.log')
-        other = self.pair('Second device', background=False, config_overrides={'gamepad': 'xinput_x360'})
+        other = self.pair('Second device', config_overrides={'gamepad': 'xinput_x360'})
         url, why = self.launch(other, 'Desktop')
         if why:
             raise RuntimeError(f'the ordinary stream was refused: {why}')
@@ -1341,7 +1359,7 @@ class Run:
             'dd_configuration_option = disabled', 'dd_resolution_option = disabled', 'dd_refresh_rate_option = disabled',
             'dd_hdr_option = disabled', 'dd_always_restore_from_golden = false', 'dd_config_revert_on_disconnect = false',
             'upnp = false', 'enable_discovery = false', 'system_tray = false', 'updates = off', 'vulkan_hdr_layer = false', 'frame_limiter_enable = false',
-            'install_steam_audio_drivers = false', 'keep_sink_default = false', 'auto_capture_sink = false', 'background_mode = workstation', '']))
+            'install_steam_audio_drivers = false', 'keep_sink_default = false', 'auto_capture_sink = false', 'background_mode = coop_helper', '']))
         (self.profile / 'apps.json').write_text(json.dumps({'apps': [
             {'name': 'Desktop', 'cmd': '', 'virtual-display': False},
             {'name': 'Rubylight game probe', 'cmd': f'"{self.games / "game_probe.exe"}"', 'virtual-display': False}]}))

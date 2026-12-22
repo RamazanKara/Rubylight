@@ -563,6 +563,51 @@ class Undisturbed(unittest.TestCase):
             self.assertIn('session 7', turn.report.rows[-1][2])
 
 
+class Console:
+    """The console of a host whose games can start once Workstation is chosen and set up."""
+    def __init__(self, locked=None, forgets=False):
+        self.locked, self.forgets, self.mode, self.games, self.client, self.sent = locked, forgets, 'coop_helper', False, {'name': 'Isolated run', 'uuid': 'a'}, []
+
+    def devices(self):
+        return {'a': dict(self.client)}
+
+    def get(self, path):
+        assert path == '/api/config', path
+        closed = 'no_helper' if self.mode == 'coop_helper' else self.locked or (None if self.games else 'games_off')
+        return {'background_mode': self.mode, 'background_start': {'open': not closed, 'closed': closed, 'reason': closed and f'because of {closed}'}}
+
+    def post(self, path, sent):
+        self.sent.append(path)
+        if path == '/api/config':
+            self.mode = sent['background_mode']
+        elif not self.forgets:
+            self.client.update(sent)
+
+
+class TurningGamesOn(unittest.TestCase):
+    def turn(self, console):
+        with at_a_pc() as folder, contextlib.redirect_stdout(io.StringIO()):
+            turn = wr.Run(Pc(), {**new_record(), 'switched': True}, types.SimpleNamespace(tools=folder), wr.du.Report(folder / 'report'))
+            turn.console, turn.device, turn.host_pid = console, object(), lambda: 5
+            turn.ready = lambda: setattr(console, 'games', turn.settings.get('background_games'))
+            turn.turn_on_games()
+            turn.turn_on_games()
+            return [name for name, passed, _ in turn.report.rows if not passed]
+
+    def test_it_goes_the_way_a_person_goes_and_only_once(self):
+        console = Console()
+        self.assertEqual(self.turn(console), [])
+        self.assertEqual(console.sent, ['/api/config', '/api/clients/update'])
+        self.assertIs(console.client['background_stream'], True)
+
+    def test_a_switch_that_stays_locked_or_is_not_saved_fails(self):
+        console = Console(locked='no_driver')
+        with self.assertRaisesRegex(RuntimeError, 'because of no_driver'):
+            self.turn(console)
+        self.assertNotIn('/api/clients/update', console.sent)
+        self.assertEqual(set(self.turn(Console(forgets=True))), {'the console\'s own settings turn background games on'})
+
+
 class Password(unittest.TestCase):
     def test_each_run_has_its_own_and_writes_it_nowhere(self):
         with at_a_pc() as folder:

@@ -195,9 +195,12 @@ impl ControlPeer {
     /// Queues the controller releases that waited for their press to last.
     pub(super) fn pass_due_taps(&mut self, now: Instant) {
         if let Some(taps) = &mut self.pad_taps {
-            // Only presses let through earlier have releases here: the queue has room for them.
-            taps.due(now, |event| {
-                queue_input(&mut self.inputs, event);
+            taps.due(now, |event| match &self.isolated {
+                Some(seat) => seat.pass(&self.id, &event),
+                // Only presses let through earlier have releases here: the queue has room for them.
+                None => {
+                    queue_input(&mut self.inputs, event);
+                }
             });
         }
     }

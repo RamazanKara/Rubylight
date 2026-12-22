@@ -1962,7 +1962,7 @@
 "Hours": "Saat",
 "How Rubylight adjusts the physical monitor when not using a virtual display.": "Sanal ekran kullanılmadığında Rubylight’ın fiziksel monitörü nasıl ayarlayacağı.",
 "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display.": "Rubylight’ın Windows’tan kareleri nasıl yakaladığı. “Otomatik”, her ekran için en hızlı yöntemi seçer.",
-"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.": "Bu bilgisayarı başkası kullanırken bir cihazda oyunun nasıl çalışacağı. Desteklediği oyunlar için “Co-op yardımcısı”nı seçin; bu sürümde “İş istasyonu” seçiliyken böyle oyunlar açılmaz.",
+"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them.": "Bu bilgisayarı başkası kullanırken bir cihazda oyunun nasıl çalışacağı. Desteklediği oyunlar için “Co-op yardımcısı”nı seçin; “İş istasyonu” seçiliyken, iş istasyonu kurulumunda arka plan oyunlarını açana kadar böyle oyunlar açılmaz.",
 "How devices reach the workstation, and what they see and hear.": "Cihazların iş istasyonuna nasıl ulaştığı ve neleri görüp duyduğu.",
 "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.": "“Fare” ve “Trackpad” modlarında iki parmakla kaydırma hızı ve “Trackpad” modunda parmağı kaydırmanın imleci hareket ettirme hızı.",
 "How installing works": "Yükleme nasıl çalışır",

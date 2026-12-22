@@ -152,6 +152,8 @@ pub trait Services: Recovery + Send + Sync {
         presentation: PresentationId,
     ) -> Result<ProviderFrame>;
     fn effects(&self, generation: u64, effects: Effects) -> Result<()>;
+    /// See [`ChildWorker::hung`].
+    fn hung(&self) -> bool;
     fn shutdown(&self, generation: u64) -> Result<()>;
     fn inventory(&self, session: &ProviderSession) -> Result<Inventory>;
     /// Include every reversible system change, including a partial start.
@@ -521,6 +523,9 @@ impl ChildWorker for Worker {
             .map_err(|_| ProviderError::Unavailable)?
             .release(generation, effects, self.resources.services.as_ref())
             .map_err(|_| ProviderError::Unavailable)
+    }
+    fn hung(&self) -> bool {
+        self.resources.services.hung()
     }
     fn shutdown(&mut self, generation: u64) -> Result<()> {
         if self

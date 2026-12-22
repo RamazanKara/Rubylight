@@ -12,6 +12,7 @@ use butterpollo_input_policy::input::KEYBOARD_PERMISSION;
 use butterpollo_session::{native::LAUNCH, session::Role, state::Client};
 use butterpollo_stream::{
     display_session::Ready,
+    pc_access,
     state::{Session, Shared},
     stream,
     tls::Connection,
@@ -27,11 +28,10 @@ use std::sync::{Arc, PoisonError, Weak, atomic::Ordering};
 /// and revocations take effect immediately.
 fn monitor_switch_allowed(s: &Session, client: &Client, config: &Config) -> bool {
     s.launch.role == Role::Stream
-        && !s.launch.runs_apart()
         && s.launch.guest().is_none()
         && s.monitor_switch_eligible.load(Ordering::Acquire)
         && client.allows(KEYBOARD_PERMISSION)
-        && !butterpollo_session::background::enabled(config)
+        && !pc_access::leaves_pc_alone(&s.launch, config)
         && !config.get("output_name", "").trim().starts_with("window:")
 }
 
@@ -102,18 +102,9 @@ fn enumerate_displays(h: &Shared) -> Result<Vec<EnumeratedDisplay>, Failure> {
         .collect())
 }
 
-fn own_stream(h: &Shared, client: &Client) -> (bool, Option<Arc<Session>>) {
+fn streaming(h: &Shared) -> bool {
     let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut any_live = false;
-    let mut own: Vec<Arc<Session>> = Vec::new();
-    for s in sessions.active.values().filter(|s| !s.stopping()) {
-        any_live = true;
-        if s.launch.client.uuid == client.uuid {
-            own.push(s.clone());
-        }
-    }
-    own.sort_by_key(|s| s.launch.role != Role::Stream);
-    (any_live, own.into_iter().next())
+    sessions.active.values().any(|s| !s.stopping())
 }
 
 fn monitor_target(h: &Shared, launch_id: &str) -> Option<Arc<Ready>> {
@@ -259,9 +250,9 @@ pub async fn list(State(h): State<Shared>, Extension(c): Extension<Connection>) 
     let client = caller(&h, &c)?;
     require_view_or_launch(&client)?;
     let response = tokio::task::spawn_blocking(move || {
-        let (_, own) = own_stream(&h, &client);
+        let own = pc_access::own_streams(&h, &client.uuid);
         let displays = enumerate_displays(&h)?;
-        Ok::<_, Failure>(build_response(&h, &client, own.as_ref(), displays))
+        Ok::<_, Failure>(build_response(&h, &client, own.first(), displays))
     })
     .await
     .map_err(|error| Failure::internal("list active displays", error))??;
@@ -295,8 +286,8 @@ pub async fn switch(
         // Re-check live caller permissions after reading the body so revocation applies immediately.
         let client = caller(&h, &c)?;
         require(&client, LAUNCH, "Launch apps")?;
-        let (any_live, own) = own_stream(&h, &client);
-        if !any_live {
+        let own = pc_access::own_streams(&h, &client.uuid).into_iter().next();
+        if own.is_none() && !streaming(&h) {
             return Err(Failure::new(
                 ErrorCode::NoSession,
                 "Nothing is streaming right now.",

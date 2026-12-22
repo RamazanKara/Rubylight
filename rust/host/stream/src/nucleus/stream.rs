@@ -332,19 +332,13 @@ pub fn warn_audio(build: Option<u32>, warnings: &Warnings) {
     }
 }
 
-/// The setting [`isolate`] marks a co-op player's stream with.
-pub const PLAYER: &str = "nucleus_player";
 /// A co-op player shares the PC with its user: the stream drives no
 /// keyboard or mouse of the desktop, captures only its game's audio, moves
-/// no window into focus and leaves the clipboard alone ([`player`]).
+/// no window into focus and leaves the clipboard alone (`crate::pc_access`).
 pub fn isolate(config: &mut Config) {
-    config.values.insert(PLAYER.into(), "true".into());
     for (key, value) in butterpollo_session::background::FORCED {
         config.values.insert(key.into(), value.into());
     }
-}
-pub fn player(config: &Config) -> bool {
-    config.boolean(PLAYER, false)
 }
 
 /// A running background stream whose game window did not come back within

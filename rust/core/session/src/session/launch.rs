@@ -226,7 +226,7 @@ impl<P, A> Launch<P, A> {
     /// A stream of the host's session: not Nucleus Co-op's or a background one, which stream a
     /// game window of their own, and not an Input-only or Remote Monitor session.
     pub fn plain_stream(&self) -> bool {
-        self.role == Role::Stream && self.nucleus.is_none() && self.background != Some(true)
+        self.role == Role::Stream && !self.runs_apart() && self.background != Some(true)
     }
     /// The guest id this launch streams as, when it joined another device's game as a guest
     /// ([`crate::multiclient`]). The host sets it; it removes the option from every request.

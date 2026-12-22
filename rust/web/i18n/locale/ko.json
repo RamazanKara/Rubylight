@@ -1914,7 +1914,7 @@
 "Hours": "시간",
 "How Rubylight adjusts the physical monitor when not using a virtual display.": "가상 디스플레이를 사용하지 않을 때 Rubylight가 물리 모니터를 조정하는 방식입니다.",
 "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display.": "Rubylight가 Windows에서 프레임을 캡처하는 방식입니다. ‘자동’은 디스플레이마다 가장 빠른 방식을 선택합니다.",
-"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.": "다른 사람이 이 PC를 사용하는 동안 기기에서 게임을 플레이하는 방식입니다. 지원되는 게임에는 ‘협동 플레이 도우미’를 선택하세요. 이 버전에서는 ‘워크스테이션’을 선택하면 이런 게임이 시작되지 않습니다.",
+"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them.": "다른 사람이 이 PC를 사용하는 동안 기기에서 게임을 플레이하는 방식입니다. 지원되는 게임에는 ‘협동 플레이 도우미’를 선택하세요. ‘워크스테이션’에서는 워크스테이션 설정에서 백그라운드 게임을 켜기 전까지 이런 게임이 시작되지 않습니다.",
 "How devices reach the workstation, and what they see and hear.": "기기가 워크스테이션에 연결하는 방법과 기기에서 보고 들을 수 있는 내용입니다.",
 "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.": "‘마우스’와 ‘트랙패드’ 모드에서 두 손가락으로 스크롤하는 속도와, ‘트랙패드’ 모드에서 밀 때 포인터가 움직이는 속도입니다.",
 "How installing works": "설치 방식",

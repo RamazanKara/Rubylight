@@ -328,6 +328,8 @@ export interface IsolatedGame {
   step: 'starting' | 'connecting' | 'playing' | 'paused' | 'closing';
   device?: string;
   app?: string;
+  /** It doesn't close by itself any more. */
+  stuck?: boolean;
 }
 
 export interface WorkstationStatus {
@@ -2758,12 +2760,13 @@ const ISOLATED_STEPS: readonly string[] = ['starting', 'connecting', 'playing', 
 
 function normalizeIsolatedGame(raw: unknown): IsolatedGame | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const { step, device, app } = raw as Record<string, unknown>;
+  const { step, device, app, stuck } = raw as Record<string, unknown>;
   if (typeof step !== 'string' || !ISOLATED_STEPS.includes(step)) return undefined;
   return {
     step: step as IsolatedGame['step'],
     ...(typeof device === 'string' && device.trim() ? { device: device.trim() } : {}),
     ...(typeof app === 'string' && app.trim() ? { app: app.trim() } : {}),
+    ...(stuck === true ? { stuck: true } : {}),
   };
 }
 

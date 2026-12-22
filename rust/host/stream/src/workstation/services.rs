@@ -165,6 +165,7 @@ pub struct WindowsServices {
     admission: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
     apps: Approved,
     observed: Mutex<Option<Observation>>,
+    silence: Mutex<butterpollo_session::workstation::child::Silence>,
     counters: Mutex<Counters>,
     epoch: Arc<AtomicU64>,
     uploads: Mutex<files::Uploads>,
@@ -704,21 +705,31 @@ impl WindowsServices {
         let Ok(session) = self.session(generation) else {
             return Ok(());
         };
-        let result = self
-            .worker
-            .call(&session, Operation::Release { input, media }, &|| true);
+        self.let_go(&session, Operation::Release { input, media }, &|| true)
+    }
+    /// Have the worker let go of input or media, and prove that it did.
+    fn let_go(
+        &self,
+        session: &ProviderSession,
+        release: Operation,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let result = self.worker.call(session, release, allowed);
         // A terminated worker has no remaining input or capture handles
         // and can never acknowledge Release. Only the original process
         // handle can prove this. The owner still verifies and ends its own
         // desktop, and recovery still checks that Windows removed the child.
-        require(
-            matches!(result, Ok(Answer::Done))
-                || matches!(self.worker.confirm_exit(&session), Ok(true)),
-        )
+        let confirmed = matches!(result, Ok(Answer::Done))
+            || matches!(self.worker.confirm_exit(session), Ok(true));
+        self.silence
+            .lock()
+            .map_err(|_| Unavailable)?
+            .note(confirmed, Instant::now());
+        require(confirmed)
     }
 }
 const OWNER: &str = "rubylight.windows.child.v1";
-fn desktop(generation: u64) -> Mutation {
+pub(super) fn desktop(generation: u64) -> Mutation {
     Mutation {
         step: Step::Desktop,
         generation,
@@ -1084,25 +1095,25 @@ impl Services for WindowsServices {
             && !effects.close_channels
         {
             let session = self.session(generation)?;
-            return require(matches!(
-                self.worker.call(
-                    &session,
-                    Operation::Release {
-                        input: true,
-                        media: false
-                    },
-                    &|| self.active()
-                ),
-                Ok(Answer::Done)
-            ));
+            let release = Operation::Release {
+                input: true,
+                media: false,
+            };
+            return self.let_go(&session, release, &|| self.active());
         }
         if effects.release_input || effects.stop_media {
             self.release(generation, effects.release_input, effects.stop_media)?;
         }
         Ok(())
     }
+    fn hung(&self) -> bool {
+        self.silence
+            .lock()
+            .is_ok_and(|silence| silence.hung(Instant::now()))
+    }
     fn shutdown(&self, generation: u64) -> Result<()> {
         self.interrupt();
+        *self.silence.lock().map_err(|_| Unavailable)? = Default::default();
         let mut slot = self.observed.lock().map_err(|_| Unavailable)?;
         require(
             slot.as_ref()

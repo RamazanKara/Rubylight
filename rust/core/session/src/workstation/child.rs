@@ -18,6 +18,7 @@ use super::{
     },
     supervisor::{Application, LaunchReply, LaunchRequest, SupervisedDesktop, VideoLauncher},
 };
+use std::time::{Duration, Instant};
 
 /// The parent console and child Windows session pair for one retained connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,9 +75,32 @@ pub trait ChildDesktop {
     fn cancel_application(&mut self, _generation: u64) -> Result<(), ProviderError> {
         Ok(())
     }
+    /// End a worker that hangs, and nothing that it started. True for the
+    /// desktop that launched it; it is gone once this returns.
+    fn end_worker(&mut self, _generation: u64) -> Result<(), ProviderError> {
+        Err(ProviderError::Unavailable)
+    }
     /// End only the owned generation. Must be idempotent after a partial start and is
     /// never called for detach or provider loss.
     fn end(&mut self, generation: u64) -> Result<(), ProviderError>;
+}
+
+/// How long a worker may leave a clean-up unconfirmed. The host has 17 s to
+/// stop, and a single call already waits for its answer.
+const HANGS: Duration = Duration::from_secs(10);
+
+/// Since when a worker has confirmed no clean-up.
+#[derive(Default)]
+pub struct Silence(Option<Instant>);
+
+impl Silence {
+    pub fn note(&mut self, confirmed: bool, now: Instant) {
+        self.0 = (!confirmed).then(|| self.0.unwrap_or(now));
+    }
+    pub fn hung(&self, now: Instant) -> bool {
+        self.0
+            .is_some_and(|since| now.saturating_duration_since(since) >= HANGS)
+    }
 }
 
 /// Worker pinned to one logon and process instance. Both cleanup methods
@@ -96,6 +120,10 @@ pub trait ChildWorker {
         presentation: PresentationId,
     ) -> Result<ProviderFrame, ProviderError>;
     fn apply_effects(&mut self, generation: u64, effects: Effects) -> Result<(), ProviderError>;
+    /// It has confirmed no clean-up for so long that it never will.
+    fn hung(&self) -> bool {
+        false
+    }
     fn shutdown(&mut self, generation: u64) -> Result<(), ProviderError>;
     /// Clear persistent ownership only after the desktop acknowledges End.
     fn desktop_ended(&mut self, _generation: u64) -> Result<(), ProviderError> {
@@ -332,7 +360,17 @@ impl<D: ChildDesktop, W: ChildWorker> WorkstationProvider for ChildProvider<D, W
                     return Ok(());
                 }
                 // Never let an unavailable launcher skip input/media cleanup.
-                let cleanup = self.worker.apply_effects(generation, effects);
+                let mut cleanup = self.worker.apply_effects(generation, effects);
+                // A worker that hangs would hold the session open until
+                // somebody signs out of Windows. Its end lets go of all it
+                // held, which the second attempt proves.
+                if cleanup.is_err() && self.worker.hung() {
+                    tracing::warn!("a Workstation helper hangs and is ended");
+                    cleanup = self
+                        .desktop
+                        .end_worker(generation)
+                        .and_then(|()| self.worker.apply_effects(generation, effects));
+                }
                 if effects.stop_media || effects.release_input || effects.close_channels {
                     let cancelled = self.desktop.cancel_application(generation);
                     cleanup.and(cancelled)
@@ -520,6 +558,8 @@ mod tests {
         bound_sessions: Option<ChildSessions>,
         next_sample: u64,
         next_sequence: u64,
+        hung: bool,
+        unkillable: bool,
     }
 
     struct TestDesktop(Rc<RefCell<TestState>>);
@@ -549,6 +589,16 @@ mod tests {
 
         fn pinned_worker(&self, _: u64) -> Result<Option<SessionEvidence>, ProviderError> {
             Ok(self.0.borrow().pinned.clone())
+        }
+
+        fn end_worker(&mut self, _: u64) -> Result<(), ProviderError> {
+            let mut state = self.0.borrow_mut();
+            state.events.push("desktop.end_worker");
+            if state.unkillable {
+                return Err(ProviderError::Unavailable);
+            }
+            state.apply_failures = 0;
+            Ok(())
         }
 
         fn end(&mut self, generation: u64) -> Result<(), ProviderError> {
@@ -635,6 +685,10 @@ mod tests {
                 return Err(ProviderError::failed("apply effects"));
             }
             Ok(())
+        }
+
+        fn hung(&self) -> bool {
+            self.0.borrow().hung
         }
 
         fn shutdown(&mut self, generation: u64) -> Result<(), ProviderError> {
@@ -884,6 +938,60 @@ mod tests {
             assert_eq!(state.end_calls, [1, 1]);
             assert_eq!(state.events.last(), Some(&"desktop.end"));
         }
+    }
+
+    #[test]
+    fn a_worker_that_hangs_is_ended_and_the_session_closes_after_all() {
+        let harness = Harness::new();
+        let mut coordinator = harness.coordinator();
+        coordinator.start(start_request()).unwrap();
+        harness.state().apply_failures = usize::MAX;
+        let generation = coordinator.owned_session().unwrap().generation;
+        assert!(coordinator.end_locally(generation).is_err());
+        assert!(coordinator.retry_cleanup().is_err());
+        assert!(
+            !harness.state().events.contains(&"desktop.end_worker"),
+            "a slow worker gets its time"
+        );
+        {
+            let mut state = harness.state();
+            state.hung = true;
+            state.unkillable = true;
+        }
+        assert!(coordinator.retry_cleanup().is_err());
+        assert!(
+            harness.state().end_calls.is_empty(),
+            "a worker that is still there may hold input"
+        );
+        harness.state().unkillable = false;
+        harness.state().events.clear();
+        coordinator.retry_cleanup().unwrap();
+        assert_eq!(coordinator.phase(), CoordinatorPhase::Ended);
+        assert_eq!(
+            harness.state().events,
+            [
+                "worker.apply_effects",
+                "desktop.end_worker",
+                "worker.apply_effects",
+                "worker.shutdown",
+                "desktop.end",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_an_unbroken_silence_counts_as_hanging() {
+        let start = Instant::now();
+        let mut silence = Silence::default();
+        assert!(!silence.hung(start + HANGS));
+        silence.note(false, start);
+        silence.note(false, start + HANGS / 2);
+        assert!(!silence.hung(start + HANGS - Duration::from_millis(1)));
+        assert!(silence.hung(start + HANGS));
+        silence.note(true, start + HANGS);
+        assert!(!silence.hung(start + HANGS * 3));
+        silence.note(false, start + HANGS * 3);
+        assert!(!silence.hung(start + HANGS * 3));
     }
 
     #[test]

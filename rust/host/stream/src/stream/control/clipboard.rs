@@ -63,7 +63,7 @@ pub(super) fn handle_clipboard_and_focus_packet(
             // A guest's clipboard needs its keyboard-and-mouse permission:
             // without it, neither direction.
             let allowed = if h.device_guests.full_access(s) {
-                clipboard_sync::allowed(&config, &s.launch.client)
+                clipboard_sync::allowed(&config, &s.launch)
             } else {
                 clipboard_sync::Allowed::default()
             };

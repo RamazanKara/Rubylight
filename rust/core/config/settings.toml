@@ -4853,7 +4853,7 @@ settings_30_default = "workstation"
 category = "library"
 group = "Play together"
 label = "Background game mode"
-description = "How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version."
+description = "How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them."
 details = "Applies to the next background launch. Co-op games always use the helper. Background gaming grants no access to the Work desktop."
 validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "workstation", label = "Workstation" }, { value = "coop_helper", label = "Co-op helper" }] }

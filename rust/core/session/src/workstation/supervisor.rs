@@ -351,8 +351,9 @@ pub trait VideoLauncher: Launcher {
 /// A job-pinned helper on a private OS-authenticated channel.
 pub trait Channel {
     fn exchange(&mut self, request: Request) -> Result<Reply>;
-    /// Wait for this exact helper. A stopped worker may be reaped by its
-    /// owned job. An unacknowledged desktop sign-out is never inferred.
+    /// Wait for this exact helper. A worker that doesn't leave is ended, but
+    /// no program that it started for the user. An unacknowledged desktop
+    /// sign-out is never inferred.
     fn reap(&mut self) -> Result<()>;
 }
 
@@ -659,6 +660,16 @@ impl<L: Launcher> ChildDesktop for SupervisedDesktop<L> {
             request: LaunchRequest::Cancel { ticket },
         })?;
         Ok(())
+    }
+
+    fn end_worker(&mut self, generation: u64) -> Result<()> {
+        require(generation != 0 && generation == self.generation)?;
+        self.evidence = None;
+        self.pending_launch = None;
+        let worker = self.worker.as_mut().ok_or(ProviderError::Unavailable)?;
+        // It answers nothing, so nothing is sent to it any more.
+        worker.acknowledged = true;
+        worker.handle.reap()
     }
 
     fn connect(&mut self, generation: u64) -> Result<ChildSessions> {

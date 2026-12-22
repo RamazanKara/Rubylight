@@ -1917,7 +1917,7 @@
 "Hours": "時間",
 "How Rubylight adjusts the physical monitor when not using a virtual display.": "仮想ディスプレイを使わないときに、Rubylight が物理モニターをどう調整するかを決めます。",
 "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display.": "Rubylight が Windows からフレームをキャプチャする方法です。「自動」は、ディスプレイごとに最も速い方式を選びます。",
-"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.": "他の人がこの PC を使っている間に、デバイスでゲームをどのように動かすかを選びます。対応するゲームには「協力プレイヘルパー」を選んでください。このバージョンでは、「ワークステーション」を選ぶとそのようなゲームは起動しません。",
+"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them.": "他の人がこの PC を使っている間に、デバイスでゲームをどのように動かすかを選びます。対応するゲームには「協力プレイヘルパー」を選んでください。「ワークステーション」では、ワークステーションの設定でバックグラウンドのゲームをオンにするまで、そのようなゲームは起動しません。",
 "How devices reach the workstation, and what they see and hear.": "デバイスがワークステーションに接続する方法と、見える内容、聞こえる内容です。",
 "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.": "「マウス」と「トラックパッド」のモードで 2 本指でスクロールする速さと、「トラックパッド」モードでスワイプがポインターを動かす速さです。",
 "How installing works": "インストールの仕組み",

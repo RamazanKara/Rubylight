@@ -1363,24 +1363,15 @@ pub fn request(h: &Shared, client: &Client, open: bool) -> Result<bool, Failure>
 /// The caller's live stream, a Stream before a monitor or input session: what the couch menu
 /// acts on.
 fn own_stream(h: &Shared, client: &Client) -> Result<Arc<Session>, Refusal> {
-    let sessions = h.sessions.lock().unwrap();
-    let mut live = sessions
-        .active
-        .values()
-        .filter(|s| !s.stopping())
-        .peekable();
-    if live.peek().is_none() {
-        return Err(Refusal::NoSession);
-    }
-    let mut own: Vec<_> = live
-        .filter(|s| s.launch.client.uuid == client.uuid)
-        .collect();
-    own.sort_by_key(|s| match s.launch.role {
-        Role::Stream => 0u8,
-        Role::RemoteMonitor => 1,
-        Role::InputOnly => 2,
-    });
-    own.first().map(|s| Arc::clone(s)).ok_or(Refusal::NotOwner)
+    let own = crate::pc_access::own_streams(h, &client.uuid);
+    own.into_iter().next().ok_or_else(|| {
+        let sessions = h.sessions.lock().unwrap();
+        if sessions.active.values().any(|s| !s.stopping()) {
+            Refusal::NotOwner
+        } else {
+            Refusal::NoSession
+        }
+    })
 }
 
 #[cfg(test)]

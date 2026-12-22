@@ -21,14 +21,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use butterpollo_config::config::Config;
 use butterpollo_session::native::{FILE_DOWNLOAD, FILE_UPLOAD};
-use butterpollo_session::state::Client;
 use rubylight_protocol::clipboard_sync::{
     BlobRef, FileOffer, Frame, KIND_FILE_CHUNK_REQ, KIND_FILES, KIND_PNG, KIND_REF, KIND_TEXT,
     MAX_BLOB_BYTES, MIME_FILE_OFFER, MIME_PNG,
 };
 
 use super::clipboard_blobs::CLIPBOARD_BLOBS;
-use crate::state::Session;
+use crate::state::{Launch, Session};
 
 mod watch;
 #[cfg(test)]
@@ -75,12 +74,10 @@ impl Allowed {
     }
 }
 
-/// What `client` may do on a stream with the effective `config`.
-pub fn allowed(config: &Config, client: &Client) -> Allowed {
-    if client.perm & VIEW == 0
-        || butterpollo_session::background::enabled(config)
-        || crate::nucleus::player(config)
-    {
+/// What the device of `launch` may do on its stream with the effective `config`.
+pub fn allowed(config: &Config, launch: &Launch) -> Allowed {
+    let client = &launch.client;
+    if client.perm & VIEW == 0 || crate::pc_access::leaves_pc_alone(launch, config) {
         return Allowed::default();
     }
     let write = client.allows(WRITE);

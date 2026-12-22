@@ -7,13 +7,12 @@ use super::peer::ControlPeer;
 /// Guardrail checking whether session `s` under effective `config` may switch monitors.
 pub(in crate::stream) fn monitor_switch_allowed(s: &Session, config: &Config) -> bool {
     s.launch.role == Role::Stream
-        && !s.launch.runs_apart()
         && s.launch.guest().is_none()
         && s.monitor_switch_eligible.load(Ordering::Acquire)
         && s.launch
             .client
             .allows(butterpollo_input_policy::input::KEYBOARD_PERMISSION)
-        && !butterpollo_session::background::enabled(config)
+        && !crate::pc_access::leaves_pc_alone(&s.launch, config)
         && !config::output_name(config).trim().starts_with("window:")
 }
 

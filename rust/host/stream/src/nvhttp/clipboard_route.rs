@@ -153,6 +153,20 @@ impl ImageTurns {
         Some(self.convert(device).await)
     }
 }
+/// The clipboard belongs to the person using the PC, not to a device playing beside them.
+fn require_clipboard(h: &Shared, device: &str) -> Result<()> {
+    use crate::pc_access::Refused;
+    let sessions = crate::pc_access::at_the_pc(h, device).map_err(|refused| {
+        anyhow::anyhow!(match refused {
+            Refused::NoStream => "clipboard access requires an active session",
+            Refused::Apart => "clipboard access is off for background streams",
+        })
+    })?;
+    if !sessions.iter().any(|s| h.device_guests.full_access(s)) {
+        bail!("clipboard access requires keyboard and mouse permission");
+    }
+    Ok(())
+}
 pub fn clipboard_client(
     h: &Shared,
     c: &Connection,
@@ -170,30 +184,7 @@ pub fn clipboard_client(
         Some(kind) => kind,
         None => bail!("only text and PNG clipboard data are supported"),
     };
-    let sessions: Vec<_> = h
-        .sessions
-        .lock()
-        .unwrap()
-        .active
-        .values()
-        .filter(|s| s.launch.client.uuid == client.uuid && !s.stopping())
-        .cloned()
-        .collect();
-    if sessions.is_empty() {
-        bail!("clipboard access requires an active session");
-    }
-    // The clipboard belongs to the person using the PC, not to a device
-    // playing in the background.
-    if sessions.iter().any(|s| {
-        crate::stream::effective_config(h, &s.launch).map_or(true, |config| {
-            butterpollo_session::background::enabled(&config) || crate::nucleus::player(&config)
-        })
-    }) {
-        bail!("clipboard access is off for background streams");
-    }
-    if !sessions.iter().any(|s| h.device_guests.full_access(s)) {
-        bail!("clipboard access requires keyboard and mouse permission");
-    }
+    require_clipboard(h, &client.uuid)?;
     Ok((kind, client.uuid))
 }
 pub(super) async fn clipboard_read(
@@ -370,28 +361,7 @@ fn active_clipboard_device(
     if require_file_transfer && !h.config.read().unwrap().file_transfer() {
         bail!("file transfer is off on this host");
     }
-    let sessions: Vec<_> = h
-        .sessions
-        .lock()
-        .unwrap()
-        .active
-        .values()
-        .filter(|s| s.launch.client.uuid == client.uuid && !s.stopping())
-        .cloned()
-        .collect();
-    if sessions.is_empty() {
-        bail!("clipboard access requires an active session");
-    }
-    if sessions.iter().any(|s| {
-        crate::stream::effective_config(h, &s.launch).map_or(true, |config| {
-            butterpollo_session::background::enabled(&config) || crate::nucleus::player(&config)
-        })
-    }) {
-        bail!("clipboard access is off for background streams");
-    }
-    if !sessions.iter().any(|s| h.device_guests.full_access(s)) {
-        bail!("clipboard access requires keyboard and mouse permission");
-    }
+    require_clipboard(h, &client.uuid)?;
     Ok(client.uuid)
 }
 
@@ -659,5 +629,59 @@ mod tests {
         f.host.sessions.lock().unwrap().active.clear();
         let _owner = f.session(client, Role::Stream);
         assert!(clipboard_client(&f.host, &conn, 1 << 17, &args).is_ok());
+    }
+
+    /// Every clipboard route, asked by a device whose own stream would be allowed everything.
+    #[tokio::test]
+    async fn a_game_apart_from_the_pc_neither_reads_nor_replaces_its_clipboard() {
+        use axum::body::Body;
+        let f = Fixture::new();
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("file_transfer".into(), "true".into());
+        let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+        launch.isolated = true;
+        let session = Session::new(launch, Default::default());
+        let id = session.launch.id.clone();
+        let mut sessions = f.host.sessions.lock().unwrap();
+        sessions.active.insert(id.clone(), session);
+        drop(sessions);
+        let h = || State(f.host.clone());
+        let c = || Extension(f.connection(true));
+        let request = || {
+            axum::extract::Request::builder()
+                .header(header::CONTENT_TYPE, "image/png")
+                .body(Body::from("copied on the device"))
+                .unwrap()
+        };
+        let path = axum::extract::Path::<String>;
+        for kind in ["text", "png"] {
+            let args = || Query(Args::from([("type".into(), kind.into())]));
+            let read = clipboard_read(h(), c(), args()).await;
+            assert_eq!(read.status(), StatusCode::FORBIDDEN, "read {kind}");
+            let write = clipboard_write(h(), c(), args(), request()).await;
+            assert_eq!(write.status(), StatusCode::FORBIDDEN, "write {kind}");
+        }
+        let files = axum::extract::Path(("id".to_owned(), 0));
+        for (what, answer) in [
+            ("blob up", clipboard_blob_upload(h(), c(), request()).await),
+            (
+                "blob down",
+                clipboard_blob_download(h(), c(), path("id".into())).await,
+            ),
+            (
+                "file down",
+                file_transfer_download(h(), c(), files, Default::default()).await,
+            ),
+            (
+                "file up",
+                file_transfer_chunk_upload(h(), c(), path("ticket".into()), request()).await,
+            ),
+        ] {
+            assert_eq!(answer.status(), StatusCode::FORBIDDEN, "{what}");
+        }
     }
 }

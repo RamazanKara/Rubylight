@@ -98,6 +98,8 @@ windows = { version = "0.62.2", features = [
 test-folder = []
 # `Route::detached`, for the host's audio route lifetime tests only.
 test-route = []
+# `WorkerDevices::with_pads`, for the host's test of a background game's start only.
+test-devices = []
 
 [dev-dependencies]
 # Already in the workspace (butterpollo-session); writes the tray badge dump.

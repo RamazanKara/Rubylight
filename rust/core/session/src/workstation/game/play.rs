@@ -24,6 +24,9 @@ pub const CONNECT: Duration = crate::session::LAUNCH_WAIT;
 pub const START: Duration = Duration::from_secs(90);
 /// How long a game runs on without its device.
 pub const PAUSE: Duration = Duration::from_secs(600);
+/// A sign-out takes seconds, and a helper that hangs is ended by then. What
+/// is still open after this time needs somebody at the PC.
+const STUCK: Duration = Duration::from_secs(60);
 
 /// One start of one game, in the Windows session opened for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +239,9 @@ enum State {
     Closing {
         play: u64,
         device: String,
+        since: Instant,
+        /// It is in the log that this takes too long.
+        told: bool,
     },
 }
 
@@ -255,6 +261,8 @@ pub struct Status {
     /// `None` once only the clean-up is left.
     pub app: Option<u32>,
     pub step: Step,
+    /// It doesn't close by itself any more.
+    pub stuck: bool,
 }
 
 /// The one background game of this PC.
@@ -324,11 +332,13 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
                     Phase::Playing { .. } => Step::Playing,
                     Phase::Paused { .. } => Step::Paused,
                 },
+                stuck: false,
             },
-            State::Closing { device, .. } => Status {
+            State::Closing { device, since, .. } => Status {
                 device: device.clone(),
                 app: None,
                 step: Step::Closing,
+                stuck: (self.clock)().saturating_duration_since(*since) >= STUCK,
             },
         })
     }
@@ -532,12 +542,16 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
     /// Look after the running game. Call regularly, also while nobody plays.
     pub fn tick(&mut self) {
         let now = (self.clock)();
-        let (at, sound, proof, shut, paused, due) = match &self.state {
+        let (at, sound, proof, shut, paused, due) = match &mut self.state {
             State::Idle => return,
-            State::Closing { play, .. } => {
-                let play = *play;
-                if self.desk.close(play) {
+            State::Closing {
+                play, since, told, ..
+            } => {
+                if self.desk.close(*play) {
                     self.state = State::Idle;
+                } else if !*told && now.saturating_duration_since(*since) >= STUCK {
+                    *told = true;
+                    tracing::warn!("a background game doesn't close, only a sign-out helps");
                 }
                 return;
             }
@@ -641,7 +655,12 @@ impl<D: Desk, S: Sound, P: Pads> Plays<D, S, P> {
         self.state = if self.desk.close(play) {
             State::Idle
         } else {
-            State::Closing { play, device }
+            State::Closing {
+                play,
+                device,
+                since: (self.clock)(),
+                told: false,
+            }
         };
     }
 }

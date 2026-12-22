@@ -116,15 +116,9 @@ fn text(token: u32, text: &str) -> Vec<u8> {
 }
 
 #[cfg(test)]
-fn client(perm: u32) -> Client {
-    Client {
-        name: "phone".into(),
-        cert: String::new(),
-        uuid: "1".into(),
-        perm,
-        enabled: true,
-        extra: Default::default(),
-    }
+fn device(perm: u32) -> Launch {
+    let f = crate::state::test_support::Fixture::new();
+    f.launch(f.client(perm), butterpollo_session::session::Role::Stream)
 }
 
 #[test]
@@ -132,7 +126,7 @@ fn the_clipboard_permissions_decide_each_way() {
     let config = Config::default();
     let view = 1 << 25;
     assert_eq!(
-        allowed(&config, &client(view | WRITE | READ)),
+        allowed(&config, &device(view | WRITE | READ)),
         Allowed {
             write: true,
             read: true,
@@ -145,24 +139,28 @@ fn the_clipboard_permissions_decide_each_way() {
     let ft_on = Config::parse("file_transfer = true\n").unwrap();
     let ft_allowed = allowed(
         &ft_on,
-        &client(view | WRITE | READ | FILE_DOWNLOAD | FILE_UPLOAD),
+        &device(view | WRITE | READ | FILE_DOWNLOAD | FILE_UPLOAD),
     );
     assert!(ft_allowed.files_read && ft_allowed.files_write);
-    assert!(!allowed(&ft_on, &client(view | WRITE | READ)).files_read);
-    let write_only = allowed(&config, &client(view | WRITE));
+    assert!(!allowed(&ft_on, &device(view | WRITE | READ)).files_read);
+    let write_only = allowed(&config, &device(view | WRITE));
     assert!(write_only.write && !write_only.read);
     // Without view access, or playing in the background, nothing.
-    assert!(!allowed(&config, &client(WRITE | READ)).any());
+    assert!(!allowed(&config, &device(WRITE | READ)).any());
     let background = Config::parse("background_stream = true\n").unwrap();
-    assert!(!allowed(&background, &client(u32::MAX)).any());
-    let mut disabled = client(u32::MAX);
-    disabled.enabled = false;
+    assert!(!allowed(&background, &device(u32::MAX)).any());
+    let mut apart = device(u32::MAX);
+    assert!(allowed(&config, &apart).any());
+    apart.isolated = true;
+    assert!(!allowed(&config, &apart).any());
+    let mut disabled = device(u32::MAX);
+    disabled.client.enabled = false;
     assert!(!allowed(&config, &disabled).any());
     // Images follow clipboard_image and its limit.
     let images = Config::parse("clipboard_image = false\n").unwrap();
-    assert_eq!(allowed(&images, &client(u32::MAX)).png, None);
+    assert_eq!(allowed(&images, &device(u32::MAX)).png, None);
     let small = Config::parse("clipboard_image_max_mb = 1\n").unwrap();
-    assert_eq!(allowed(&small, &client(u32::MAX)).png, Some(1024 * 1024));
+    assert_eq!(allowed(&small, &device(u32::MAX)).png, Some(1024 * 1024));
 }
 
 #[test]

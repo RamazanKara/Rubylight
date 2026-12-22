@@ -70,3 +70,26 @@ fn dropping_a_pending_job_discards_only_its_own_suspended_copy() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Windows local process lifetime check, creates two suspended test copies"]
+fn ending_a_hung_helper_keeps_the_programs_in_its_job() -> Result<()> {
+    let job = ApplicationJob::new()?;
+    let helper = pending_copy(&job)?;
+    let program = pending_copy(&job)?;
+    job.preserve()?;
+    let helper = Process {
+        // SAFETY: the owned handle is live, and the call has no other input.
+        pid: unsafe { windows::Win32::System::Threading::GetProcessId(raw(&helper.0)) },
+        handle: helper.0.try_clone()?,
+        job: job.0,
+    };
+    assert!(helper.exit_code()?.is_none());
+    helper.stop_alone()?;
+    assert!(helper.exit_code()?.is_some());
+    helper.stop_alone()?;
+    drop(helper);
+    // SAFETY: the test owns this handle and performs one bounded wait.
+    unsafe { assert_eq!(WaitForSingleObject(raw(&program.0), 0), WAIT_TIMEOUT) };
+    Ok(())
+}

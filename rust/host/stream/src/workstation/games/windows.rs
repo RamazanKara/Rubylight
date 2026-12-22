@@ -78,7 +78,19 @@ pub(in crate::workstation) fn left_behind(
     if !folder.exists() {
         return Ok(false);
     }
-    let mut journal = RecoveryJournalV2::open(&folder)?;
+    let mut journal = match RecoveryJournalV2::open(&folder) {
+        Ok(journal) => journal,
+        Err(error) => {
+            // It only ever notes the one Windows session, so without one a
+            // damaged journal has nothing left to say.
+            desk.restore_if_owned(&services::desktop(GENERATION))?;
+            tracing::warn!(%error, "the background game's damaged recovery journal is set aside");
+            let aside = folder.with_extension("damaged");
+            let _ = std::fs::remove_dir_all(&aside);
+            std::fs::rename(&folder, aside)?;
+            return Ok(false);
+        }
+    };
     let noted = journal.checkpoint() > 0;
     Ok(noted && journal.unwind(0, desk).is_err())
 }

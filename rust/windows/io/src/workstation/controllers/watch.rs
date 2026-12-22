@@ -2,8 +2,10 @@
 //! A HID arrival or removal invalidates the original inventory even if
 //! Windows restores the same device list before the worker polls again.
 
-use super::{Exposure, Snapshot, sample, sample_with_pads, stable};
+use super::{Exposure, Snapshot, sample_with_pads, stable};
 use crate::input::XUSB;
+#[cfg(any(test, feature = "test-devices"))]
+use butterpollo_session::workstation::game::controllers::Owner;
 use std::{
     ffi::c_void,
     sync::{
@@ -30,22 +32,24 @@ const NUMBERED_WITHIN: Duration = Duration::from_secs(3);
 pub struct ControllerWatch {
     listener: Listener,
     /// An XInput device brings no HID notification of its own.
-    _pads: Option<Listener>,
+    _pads: Listener,
     baseline: Snapshot,
-    read: fn() -> Option<Snapshot>,
+    read: Read,
 }
 
-impl ControllerWatch {
-    pub fn acquire() -> Result<Self, Exposure> {
-        Self::begin(false, sample)
-    }
+type Read = Box<dyn Fn() -> Option<Snapshot>>;
 
+impl ControllerWatch {
     /// For the session of a game with a private pad. It has to be the only
     /// controller there. XInput may still be numbering it.
     pub fn with_private_pad() -> Result<Self, Exposure> {
-        let until = Instant::now() + NUMBERED_WITHIN;
+        Self::reading(NUMBERED_WITHIN, || Box::new(sample_with_pads))
+    }
+
+    fn reading(numbered_within: Duration, read: impl Fn() -> Read) -> Result<Self, Exposure> {
+        let until = Instant::now() + numbered_within;
         loop {
-            match Self::begin(true, sample_with_pads) {
+            match Self::begin(read()) {
                 Err(Exposure::Changed | Exposure::Unknown) if Instant::now() < until => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -54,13 +58,11 @@ impl ControllerWatch {
         }
     }
 
-    fn begin(pads: bool, read: fn() -> Option<Snapshot>) -> Result<Self, Exposure> {
+    fn begin(read: Read) -> Result<Self, Exposure> {
         let changed = Arc::default();
         let listener = Listener::register(&changed, GUID_DEVINTERFACE_HID)?;
-        let pads = pads
-            .then(|| Listener::register(&changed, XUSB))
-            .transpose()?;
-        let baseline = stable(read, read)?;
+        let pads = Listener::register(&changed, XUSB)?;
+        let baseline = stable(&read, &read)?;
         let exposure = baseline.exposure();
         if exposure.blocks_launch() {
             return Err(exposure);
@@ -85,7 +87,7 @@ impl ControllerWatch {
     /// Re-enumerate only at launch, selection and capture boundaries.
     pub fn recheck(&self) -> Result<(), Exposure> {
         verify(&self.listener.changed, &self.baseline, || {
-            stable(self.read, self.read)
+            stable(&self.read, &self.read)
         })
     }
 }
@@ -106,6 +108,28 @@ impl WorkerDevices {
         watch: impl FnOnce() -> Result<ControllerWatch, Exposure>,
     ) -> Result<Self, Exposure> {
         Ok(Self(game.then(watch).transpose()?))
+    }
+
+    /// The worker of a game in `session`, whose XInput devices are what `pads` says now, each
+    /// one a player there unless it is another session's. For the host's tests of a start.
+    #[cfg(any(test, feature = "test-devices"))]
+    pub fn with_pads(
+        session: u32,
+        pads: impl Fn() -> Vec<Owner> + Clone + 'static,
+    ) -> Result<Self, Exposure> {
+        let snapshot = move || {
+            let pads = pads();
+            let players = pads.iter().filter(|owner| **owner != Owner::Hidden).count();
+            Some(Snapshot {
+                session,
+                slots: (1u8 << players) - 1,
+                collections: Default::default(),
+                pads: Some((0u16..).map(|n| vec![n]).zip(pads).collect()),
+            })
+        };
+        Self::watched(true, || {
+            ControllerWatch::reading(Duration::ZERO, || Box::new(snapshot.clone()))
+        })
     }
 
     /// See [`ControllerWatch::unchanged`].
@@ -283,9 +307,9 @@ mod tests {
         let game = WorkerDevices::watched(true, || {
             Ok(ControllerWatch {
                 listener: Listener::register(&Arc::default(), GUID_DEVINTERFACE_HID)?,
-                _pads: None,
+                _pads: Listener::register(&Arc::default(), XUSB)?,
                 baseline: sample_device(),
-                read: || Some(sample_device()),
+                read: Box::new(|| Some(sample_device())),
             })
         })
         .ok()

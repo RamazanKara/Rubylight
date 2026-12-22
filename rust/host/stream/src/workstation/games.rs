@@ -5,6 +5,8 @@
 pub mod adapter;
 #[cfg(test)]
 pub(crate) mod fake;
+#[cfg(test)]
+mod start_tests;
 pub(super) mod windows;
 
 use crate::{

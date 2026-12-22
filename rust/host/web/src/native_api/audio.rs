@@ -11,6 +11,7 @@ use axum::{
 use butterpollo_media_policy::audio_dsp::{self, Settings};
 use butterpollo_session::{audio_dsp_api, session::Role, session_state::Refusal, state::Client};
 use butterpollo_stream::{
+    pc_access,
     state::{Session, Shared},
     stream,
     tls::Connection,
@@ -116,14 +117,8 @@ fn write_settings(h: &Shared, connection: &Connection, body: &[u8]) -> Reply {
 /// The caller's live Stream session, whose audio thread reads the settings. A Remote Monitor or
 /// input-only session has no sound of its own to change, so it counts as none.
 fn own_stream(h: &Shared, client: &Client) -> Option<Arc<Session>> {
-    let sessions = h.sessions.lock().unwrap();
-    sessions
-        .active
-        .values()
-        .find(|s| {
-            !s.stopping() && s.launch.role == Role::Stream && s.launch.client.uuid == client.uuid
-        })
-        .cloned()
+    let first = pc_access::own_streams(h, &client.uuid).into_iter().next();
+    first.filter(|s| s.launch.role == Role::Stream)
 }
 
 /// The choice `s` starts with, for a setting its audio thread has not resolved yet: the launch

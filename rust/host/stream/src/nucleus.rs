@@ -384,9 +384,7 @@ pub use apps::{
     starts_exe, starts_launcher,
 };
 pub use registry::Registry;
-pub use stream::{
-    Held, PLAYER, Player, Watch, audio, end_streams, isolate, player, prepare, resize,
-};
+pub use stream::{Held, Player, Watch, audio, end_streams, isolate, prepare, resize};
 
 use apps::*;
 #[cfg(any(test, feature = "test-support"))]

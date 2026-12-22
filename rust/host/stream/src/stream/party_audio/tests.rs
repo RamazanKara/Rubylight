@@ -49,6 +49,25 @@ fn resolve_host_output_disables_mirror_when_audio_already_plays_on_host_speakers
 }
 
 #[test]
+fn a_game_apart_from_the_pc_never_owns_its_speakers() {
+    let f = Fixture::new();
+    let hub = PartyHub::new();
+    let device = f.client(u32::MAX);
+    let mut launch = f.launch(device.clone(), Role::Stream);
+    launch.isolated = true;
+    let game = Session::new(launch, Negotiated::default());
+    assert_eq!(hub.register_stream(&game).0, 0);
+    let id = game.launch.id.clone();
+    f.host.sessions.lock().unwrap().active.insert(id, game);
+    let write = PartyAudioWrite {
+        host_output_mode: Some(HostOutputMode::CouchMirror),
+        ..Default::default()
+    };
+    assert!(hub.apply_api_write(&f.host, &device, &write).is_err());
+    assert!(hub.inner.lock().unwrap().owner_launch_id.is_none());
+}
+
+#[test]
 fn remote_monitor_is_not_registered_and_cannot_push_mirror_or_break_solo_bypass() {
     let f = Fixture::new();
     let hub = PartyHub::new();

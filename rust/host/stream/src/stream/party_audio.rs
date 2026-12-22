@@ -239,9 +239,10 @@ impl PartyHub {
     }
 
     /// Registers a live `Role::Stream` session (idempotent) and returns its `(slot_id, controls)`.
-    /// Non-stream sessions such as `Role::RemoteMonitor` are ignored.
+    /// Non-stream sessions such as `Role::RemoteMonitor` are ignored, and so is a game in a Windows
+    /// session of its own: it has no voice here, and its device must not own the PC's speakers.
     pub fn register_stream(&self, s: &Session) -> (u32, Arc<PartyControls>) {
-        if s.launch.role != Role::Stream {
+        if s.launch.role != Role::Stream || s.launch.isolated {
             return (0, Arc::new(PartyControls::new()));
         }
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);

@@ -22,17 +22,20 @@
     closing: 'Closing',
   };
   const label = $derived(game ? STEPS[game.step] : mode === 'coop_helper' ? 'Co-op helper'
-    : mode === 'invalid' ? 'Choose a mode' : isolated ? 'Separate Windows session' : 'Not with Workstation yet');
+    : mode === 'invalid' ? 'Choose a mode' : isolated ? 'Separate Windows session' : 'Off');
   const device = $derived(game?.device ?? 'A device');
   const title = $derived(game?.app ?? 'a game');
 </script>
 
 {#if mode || game}
-  <WorkSection title="Background games" meta={label} attention={mode === 'invalid'}>
+  <WorkSection title="Background games" meta={label} attention={mode === 'invalid' || game?.stuck === true}>
     {#if game}
       <p>
         {#if game.step === 'starting'}
           A background game is starting or closing in its own Windows session.
+        {:else if game.stuck}
+          The last background game doesn’t close. Save your work and sign out of Windows on this PC to end it. Until
+          then, Workstation Mode, other background games and automatic updates wait.
         {:else if game.step === 'closing'}
           The last background game is still closing. Workstation Mode and other background games wait for it.
         {:else if game.step === 'paused'}
@@ -50,8 +53,8 @@
           A device can play a game in a Windows session of its own while you use this PC. Workstation Mode and a
           background game can’t run at the same time.
         {:else if mode === 'workstation'}
-          Games can’t play in the background in this mode: Rubylight can’t confirm separate game audio and controllers.
-          For supported games, choose Co-op helper and save.
+          Games stay closed in this mode until Games in the background is on in the Workstation setup and its checks
+          pass. For supported games, you can also choose Co-op helper and save.
         {:else if mode === 'coop_helper'}
           You selected Co-op helper for supported background games on this PC.
         {:else}

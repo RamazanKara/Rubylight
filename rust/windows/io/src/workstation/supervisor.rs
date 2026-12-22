@@ -584,7 +584,12 @@ impl Channel for Helper {
         match self.process.wait(Duration::from_secs(3)) {
             Ok(0) => Ok(()),
             Ok(_) if self.target.is_worker() => Ok(()),
-            Err(_) if self.target.is_worker() && !self.may_have_apps => {
+            // The user's programs share its job. They close with the sign-out,
+            // which lets them save, and never with a helper that hangs.
+            Err(_) if self.target.is_worker() && self.may_have_apps => {
+                private_stage("reap_alone_err", started, self.process.stop_alone())
+            }
+            Err(_) if self.target.is_worker() => {
                 private_stage("reap_stop_err", started, self.process.stop())
             }
             _ => {

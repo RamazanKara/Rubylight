@@ -44,7 +44,8 @@ pub(super) fn admits(s: &Session, kind: u16) -> bool {
             false
         }
         0x0109 | 0x0200 | 0x0206 | 0x0302 | 0x5502 => true,
-        clock_sync::CLOCK_SYNC_MESSAGE_TYPE
+        rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE
+        | clock_sync::CLOCK_SYNC_MESSAGE_TYPE
         | clock_sync::CAPTURE_CLOCK_REQUEST_MESSAGE_TYPE
         | host_timing::HOST_TIMING_MESSAGE_TYPE
         | statistical_fec::FEC_REPORT_MESSAGE_TYPE => true,
@@ -103,6 +104,18 @@ fn deliver(
     reliable_direct_input_notice(event)
 }
 
+/// A device that went quiet holds nothing. What it still repeats when it comes back is news.
+fn rest(p: &mut ControlPeer, s: &Session) {
+    if let Some(seat) = &p.isolated
+        && !p.input_released
+        && p.seen.elapsed() >= SILENCE
+    {
+        seat.port.quiet(&s.launch.id);
+        p.let_go();
+        p.input_released = true;
+    }
+}
+
 /// One pass of the control loop for this stream.
 pub(super) fn poll(
     h: &Shared,
@@ -114,11 +127,8 @@ pub(super) fn poll(
     if p.isolated.is_none() {
         p.isolated = Seat::of(h, s);
     }
+    rest(p, s);
     let Some(seat) = &p.isolated else { return };
-    if !p.input_released && p.seen.elapsed() >= SILENCE {
-        seat.port.quiet(&s.launch.id);
-        p.input_released = true;
-    }
     let Some((id, motors)) = seat.port.rumble(&s.launch.id) else {
         return;
     };
@@ -149,6 +159,7 @@ mod tests {
         assert!(fixture.host.background_games.set(games).is_ok());
         let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
         launch.isolated = true;
+        launch.options.insert("rlInputRepeat".into(), "1".into());
         let session = Session::new(launch.clone(), Default::default());
         let peer = ControlPeer::new(
             &fixture.host,
@@ -232,9 +243,77 @@ mod tests {
         ] {
             assert!(!admits(&session, kind), "{kind:#x}");
         }
-        for kind in [0x0109, 0x0200, 0x0206, 0x0302] {
+        for kind in [0x0109, 0x0200, 0x0206, 0x0302, 0x5554] {
             assert!(admits(&session, kind), "{kind:#x}");
         }
+    }
+
+    #[test]
+    fn a_game_apart_is_offered_no_message_that_it_drops() {
+        let fixture = crate::state::test_support::Fixture::new();
+        fixture
+            .host
+            .vdisplay_second_size
+            .store(true, Ordering::Release);
+        let mut launch = fixture.launch(fixture.client(u32::MAX), Role::Stream);
+        for option in [
+            "rlClipboardSync",
+            "rlPartyAudio",
+            "rlMotionCover",
+            "rlLaunchCurtain",
+            "rlInputRepeat",
+            "rlRateChange",
+        ] {
+            launch.options.insert(option.into(), "1".into());
+        }
+        let offered = |launch: &Launch| {
+            let config = effective_config(&fixture.host, launch).unwrap();
+            crate::extensions::stream_offered(&fixture.host, &config, 0, launch).control_ids()
+        };
+        let clipboard = rubylight_protocol::clipboard_sync::CLIPBOARD_SYNC_MESSAGE_TYPE;
+        assert!(offered(&launch).contains(&clipboard));
+        launch.isolated = true;
+        let session = Session::new(launch.clone(), Default::default());
+        let ids = offered(&launch);
+        assert!(ids.contains(&rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE));
+        for id in ids {
+            assert!(admits(&session, id), "{id:#x}");
+        }
+    }
+
+    #[test]
+    fn a_held_stick_moves_again_after_a_silence() {
+        let fixture = crate::state::test_support::Fixture::new();
+        let (session, mut peer, pad) = playing(&fixture);
+        let mut stick = [0u8; 34];
+        stick[..4].copy_from_slice(&30u32.to_be_bytes());
+        stick[4] = 12;
+        stick[12] = 1;
+        stick[20..22].copy_from_slice(&16_000i16.to_le_bytes());
+        let mut device = rubylight_protocol::input_repeat::Sender::default();
+        assert!(device.state(0x10, &stick, true));
+        let mut repeats = 0;
+        let mut repeat = |peer: &mut ControlPeer| {
+            repeats += 1;
+            let mut body = Vec::new();
+            assert!(device.write(repeats, &mut body));
+            super::super::input_repeat::take_datagram(
+                &fixture.host,
+                1,
+                peer,
+                &session,
+                repeats,
+                &body,
+            );
+            peer.input_released = false;
+        };
+        repeat(&mut peer);
+        assert_eq!(pad.sticks()[0], 16_000);
+        peer.seen = Instant::now().checked_sub(SILENCE).unwrap();
+        rest(&mut peer, &session);
+        assert_eq!(pad.sticks()[0], 0);
+        repeat(&mut peer);
+        assert_eq!(pad.sticks()[0], 16_000);
     }
 
     #[test]

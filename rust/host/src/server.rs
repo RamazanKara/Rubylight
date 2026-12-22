@@ -797,6 +797,10 @@ async fn run_logged(
     let games = h.background_games.get().and_then(|games| {
         step("background game stop at shutdown", move || {
             games.stop(butterpollo_session::workstation::game::refusal::End::HostStopping);
+            // Windows may confirm the end later, and a helper that hangs is ended first.
+            while games.busy() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
         })
     });
     game_settings::wake_shutdown();
@@ -1075,6 +1079,7 @@ mod shutdown_tests {
         let begun = at("step(\"background game stop at shutdown\"");
         assert!(at("h.stop.store(true, Ordering::Release);") < begun);
         assert!(begun < at("\"application stop at shutdown\""));
+        assert!(at("while games.busy()") < at("\"application stop at shutdown\""));
         // The host waits for it only after everything it has to put back.
         assert!(at("files.game_files.shutdown(") < at("!finished(games, left("));
     }

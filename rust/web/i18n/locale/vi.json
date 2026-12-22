@@ -1914,7 +1914,7 @@
 "Hours": "Giờ",
 "How Rubylight adjusts the physical monitor when not using a virtual display.": "Rubylight điều chỉnh màn hình vật lý thế nào khi không dùng màn hình ảo.",
 "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display.": "Cách Rubylight thu khung hình từ Windows. “Tự động” chọn cách nhanh nhất cho từng màn hình.",
-"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.": "Trò chơi chạy thế nào cho một thiết bị khi người khác đang dùng PC này. Hãy chọn “Trình hỗ trợ co-op” cho các trò chơi mà trình này hỗ trợ; với “Máy trạm”, các trò chơi đó không mở trong phiên bản này.",
+"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them.": "Trò chơi chạy thế nào cho một thiết bị khi người khác đang dùng PC này. Hãy chọn “Trình hỗ trợ co-op” cho các trò chơi mà trình này hỗ trợ; với “Máy trạm”, các trò chơi đó không mở cho đến khi bạn bật trò chơi chạy nền trong phần thiết lập máy trạm.",
 "How devices reach the workstation, and what they see and hear.": "Thiết bị kết nối với máy trạm thế nào, thấy và nghe được gì.",
 "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.": "Tốc độ cuộn bằng hai ngón ở chế độ “Chuột” và “Bàn di chuột”, và tốc độ con trỏ di chuyển khi vuốt ở chế độ “Bàn di chuột”.",
 "How installing works": "Việc cài đặt diễn ra thế nào",

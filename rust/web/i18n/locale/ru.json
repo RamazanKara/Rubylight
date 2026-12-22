@@ -1924,7 +1924,7 @@
 "Hours": "Часы",
 "How Rubylight adjusts the physical monitor when not using a virtual display.": "Что Rubylight делает с физическим монитором, если виртуальный дисплей не используется.",
 "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display.": "Как Rubylight получает кадры из Windows. «Автоматически» выбирает самый быстрый способ для каждого дисплея.",
-"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.": "Как игра работает для устройства, пока за этим ПК сидит кто-то другой. Выберите «Помощник кооператива» для игр, которые он поддерживает; с вариантом «Рабочая станция» такие игры в этой версии не запускаются.",
+"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them.": "Как игра работает для устройства, пока за этим ПК сидит кто-то другой. Выберите «Помощник кооператива» для игр, которые он поддерживает; с вариантом «Рабочая станция» такие игры не запускаются, пока вы не включите фоновые игры в настройке рабочей станции.",
 "How devices reach the workstation, and what they see and hear.": "Как устройства подключаются к рабочей станции, что они видят и слышат.",
 "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.": "Скорость прокрутки двумя пальцами в режимах «Мышь» и «Трекпад» и скорость, с которой проведение перемещает указатель в режиме «Трекпад».",
 "How installing works": "Как идёт установка",

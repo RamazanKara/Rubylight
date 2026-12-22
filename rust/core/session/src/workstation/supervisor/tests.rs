@@ -670,6 +670,31 @@ fn only_explicit_cleanup_sends_end_and_lost_acknowledgement_is_never_replayed() 
 }
 
 #[test]
+fn a_worker_ended_for_its_silence_is_sent_nothing_more_before_the_sign_out() {
+    let (mut d, s) = fixture();
+    d.connect(4).unwrap();
+    assert!(d.end_worker(5).is_err());
+    s.events.borrow_mut().clear();
+    s.fail.set("reap_worker");
+    assert!(d.end_worker(4).is_err());
+    s.fail.set("");
+    d.end_worker(4).unwrap();
+    assert!(d.recheck(4).is_err(), "nothing vouches for it now");
+    d.end(4).unwrap();
+    assert_eq!(
+        *s.events.borrow(),
+        [
+            "reap_worker",
+            "reap_worker",
+            "reap_worker",
+            "end",
+            "reap_owner",
+            "closed"
+        ]
+    );
+}
+
+#[test]
 fn launch_requests_require_a_bound_worker_and_ordinary_refusal_preserves_it() {
     let scope = ApprovalScope::new(
         crate::workstation::AttachmentId(uuid::Uuid::new_v4()),

@@ -508,7 +508,6 @@ pub fn effective_config(h: &Shared, launch: &Launch) -> Result<Config> {
     }
     // Last, so no override hands the device's keyboard and mouse back to the
     // desktop the person at the PC is using.
-    config.values.remove(crate::nucleus::PLAYER);
     if launch.runs_apart() || launch.role != Role::Stream || launch.is_guest_room() {
         // A co-op player's stream is its game window already; a stream that
         // shows no app has no window to find.

@@ -400,17 +400,16 @@ test('Background games explain a blocked launch and show the saved helper choice
     });
     return render(BackgroundGames, { props: { mode: status.background_mode } }).body;
   };
-  // Turning Workstation Mode on doesn't change it: no Work provider can run these games yet.
+  // Turning Workstation Mode on doesn't change it: background games have a switch of their own.
   for (const blocked of [panel('workstation'), panel('workstation', true)]) {
-    assert.match(blocked, /can’t play in the background in this mode/);
-    assert.match(blocked, /separate game audio and controllers/);
+    assert.match(blocked, /stay closed in this mode until Games in the background is on/);
     assert.match(blocked, /choose Co-op helper and save/);
     assert.match(blocked, /href="[^"]*background_mode"/);
     assert.doesNotMatch(blocked, /You selected Co-op helper/);
   }
   const selected = panel('coop_helper');
   assert.match(selected, /You selected Co-op helper/);
-  assert.doesNotMatch(selected, /can’t play in the background in this mode|choose Co-op helper and save/);
+  assert.doesNotMatch(selected, /stay closed in this mode|choose Co-op helper and save/);
   assert.match(panel('invalid'), /Choose a valid mode/);
   for (const mode of [undefined, 'auto', 'nucleus', 'unrecognized']) {
     assert.doesNotMatch(panel(mode), /Background game mode|You selected Co-op helper/);
@@ -449,7 +448,7 @@ test('Background games show the PC owner who plays in the separate Windows sessi
   };
   const ready = panel({ background_isolated: true });
   assert.match(ready, /in a Windows session of its own/);
-  assert.doesNotMatch(ready, /can’t play in the background|End game/);
+  assert.doesNotMatch(ready, /stay closed in this mode|End game/);
   const playing = panel({
     background_isolated: true,
     background_game: { step: 'playing', device: 'Tablet', app: 'Duck' },
@@ -459,9 +458,11 @@ test('Background games show the PC owner who plays in the separate Windows sessi
   assert.match(playing, /End game/);
   const closing = panel({ background_isolated: true, background_game: { step: 'closing', device: 'Tablet', app: null } });
   assert.match(closing, /still closing/);
-  assert.doesNotMatch(closing, /null/);
+  assert.doesNotMatch(closing, /null|sign out/);
+  const stuck = panel({ background_isolated: true, background_game: { step: 'closing', app: null, stuck: true } });
+  assert.match(stuck, /sign out of Windows/);
   // A host that offers no such session can't claim one, whatever else it sends.
-  assert.match(panel({ background_isolated: 'yes', background_game: { step: 'dancing' } }), /can’t play in the background/);
+  assert.match(panel({ background_isolated: 'yes', background_game: { step: 'dancing' } }), /stay closed in this mode/);
 });
 
 test('ReadinessPanel renders host guidance, non-pulsing pills and hides raw check ids', () => {

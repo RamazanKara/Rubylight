@@ -230,6 +230,10 @@ impl Pad {
         self.world.pc().pad.map_or(0, |state| state.buttons)
     }
 
+    pub fn sticks(&self) -> [i16; 4] {
+        self.world.pc().pad.map_or([0; 4], |state| state.sticks)
+    }
+
     pub fn streamed(&self) -> Vec<String> {
         self.streamed.lock().unwrap().clone()
     }

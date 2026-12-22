@@ -41,7 +41,7 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
     let channels = crate::stream::audio_encoder::launch_channels(&launch.options);
     // Its own statement: inside the literal the lock would last until `offer` takes it again.
     let backend = *h.probed_encoder.lock().unwrap();
-    Offered {
+    let offered = Offered {
         max_video_packet: max_video_packet(launch.peer),
         rate_change: rate_change(&launch.options),
         clipboard_sync: clipboard_sync(config, launch),
@@ -61,6 +61,37 @@ pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -
             channels,
         )),
         ..offer(h, config, dolby)
+    };
+    if launch.isolated {
+        only_the_games_own(offered)
+    } else {
+        offered
+    }
+}
+
+/// What a game in a Windows session of its own is offered: nothing about the PC's desktop,
+/// clipboard, devices or running game. Its control stream drops those messages
+/// (`stream::control::isolated::admits`), so a device that was offered them would wait, and
+/// would read its own clipboard for nothing.
+fn only_the_games_own(offered: Offered) -> Offered {
+    Offered {
+        usb: false,
+        clipboard_sync: false,
+        text_input: false,
+        rate_change: false,
+        pipeline_rates: false,
+        keyboard_layout: false,
+        pen_barrel_roll: false,
+        cursor_shape: false,
+        frame_warp: false,
+        motion_cover_stream: false,
+        transport_feedback: false,
+        launch_curtain_stream: false,
+        stream_dvr: false,
+        quick_suspend: false,
+        party_audio_stream: false,
+        screen_change_stream: false,
+        ..offered
     }
 }
 
@@ -129,7 +160,7 @@ fn max_video_packet(peer: std::net::IpAddr) -> u16 {
 fn clipboard_sync(config: &Config, launch: &Launch) -> bool {
     use rubylight_protocol::clipboard_sync::{LAUNCH_PARAMETER, requested};
     requested(launch.options.get(LAUNCH_PARAMETER).map(String::as_str))
-        && crate::stream::clipboard_sync::allowed(config, &launch.client).any()
+        && crate::stream::clipboard_sync::allowed(config, launch).any()
 }
 
 /// The launch curtain's state (0x5548): for a launch that asked with `rlLaunchCurtain=1`, while

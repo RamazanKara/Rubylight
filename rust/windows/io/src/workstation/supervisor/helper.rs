@@ -8,6 +8,7 @@ use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
 use crate::audio_route::workstation::{ChildPlaybackPin, PinRefusal, PlaybackCandidate};
 use crate::workstation::{
     clipboard::{ClipboardPrivacyWatch, ClipboardRefusal},
+    controllers::WorkerDevices,
     desktop::{SignIn, child_desktop},
     identity::{ApprovedExecutable, WorkerIdentity, WorkerPeer},
     readback_due,
@@ -51,11 +52,13 @@ pub trait WindowFactory: LaunchBackend<WorkerIdentity> {
     ) -> Result<()>;
     fn withdraw(&mut self, id: u64);
     /// Serve the background game `game` and nothing else, before anything is
-    /// approved. `private` says whether its sound still stays in here.
+    /// approved. `devices` is the worker's one look at its controllers, and `private` says
+    /// whether its sound still stays in here.
     fn enter_game(
         &mut self,
         _worker: &WorkerIdentity,
         _game: u32,
+        _devices: Rc<WorkerDevices>,
         _private: Box<dyn Fn() -> bool>,
     ) -> Result<()> {
         anyhow::bail!("not a game's worker")
@@ -176,10 +179,24 @@ type PrivateFeed<S> = Worker<WatchedPort<WorkstationMedia>, S>;
 struct WindowsVideo<F: WindowFactory> {
     /// The one game of a background game's worker, and whether it is set up.
     game: Option<(u32, bool)>,
+    /// What this worker knows about the controllers it can see. Whoever asks first looks, and
+    /// everybody after that shares the look: a second one could disagree with it.
+    devices: Option<Rc<WorkerDevices>>,
     host: u32,
     factory: F,
     pending: LaunchQueue<F::Prepared>,
     feeds: VecDeque<PrivateFeed<F::Source>>,
+}
+
+impl<F: WindowFactory> WindowsVideo<F> {
+    fn devices(&mut self) -> Result<Rc<WorkerDevices>> {
+        if let Some(devices) = &self.devices {
+            return Ok(devices.clone());
+        }
+        let devices = WorkerDevices::acquire(self.game.is_some())
+            .map_err(|_| anyhow::anyhow!("controller routes uncertain"))?;
+        Ok(self.devices.insert(Rc::new(devices)).clone())
+    }
 }
 
 impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
@@ -198,10 +215,13 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
                 return Err(ProviderError::Unavailable);
             }
             *entered = true;
+            let game = *game;
+            let devices = private(self.devices())?;
             let live = Rc::downgrade(worker);
             private(self.factory.enter_game(
                 &worker.identity,
-                *game,
+                game,
+                devices,
                 Box::new(move || live.upgrade().is_some_and(|worker| worker.unchanged())),
             ))?;
         }
@@ -337,6 +357,7 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
     );
     let mut video = WindowsVideo {
         game: game.map(|game| (game, false)),
+        devices: None,
         host: args.host,
         factory,
         pending: LaunchQueue::default(),

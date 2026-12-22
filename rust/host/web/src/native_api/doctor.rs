@@ -17,11 +17,10 @@ use butterpollo_session::{
         LAUNCH,
         doctor::{self, Facts, HdrFacts, Refusal, Trials},
     },
-    session::Role,
     state::Client,
 };
 use butterpollo_stream::{
-    nvhttp,
+    nvhttp, pc_access,
     state::{Session, Shared},
     tls::Connection,
 };
@@ -33,7 +32,7 @@ use rubylight_native_api::{
     error::ErrorCode,
 };
 use std::{
-    sync::{Arc, PoisonError, atomic::Ordering},
+    sync::{PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -42,8 +41,13 @@ pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) 
     let client = caller(&h, &c)?;
     require_view_or_launch(&client)?;
     let snapshot = tokio::task::spawn_blocking(move || {
-        let own = own_stream(&h, &client);
-        snapshot(&h, &client, client.allows(LAUNCH), own.as_deref())
+        let own = pc_access::own_streams(&h, &client.uuid);
+        snapshot(
+            &h,
+            &client,
+            client.allows(LAUNCH),
+            own.first().map(|s| &**s),
+        )
     })
     .await
     .map_err(|error| Failure::internal("read the stream doctor", error))?;
@@ -86,7 +90,10 @@ fn run(
     client: &Client,
     request: &DoctorApplyRequest,
 ) -> Result<DoctorSnapshot, Failure> {
-    let s = own_stream(h, client).ok_or_else(|| refused(Refusal::NoSession))?;
+    let s = pc_access::own_streams(h, &client.uuid)
+        .into_iter()
+        .next()
+        .ok_or_else(|| refused(Refusal::NoSession))?;
     let owner = owns(&s);
     let ceiling = ceiling_kbps(h, &s);
     let mut trials = s.doctor.lock().unwrap_or_else(PoisonError::into_inner);
@@ -219,19 +226,6 @@ fn ceiling_kbps(h: &Shared, s: &Session) -> u32 {
     )
 }
 
-/// The caller's live stream, a Stream before a monitor or input session.
-fn own_stream(h: &Shared, client: &Client) -> Option<Arc<Session>> {
-    let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut own: Vec<_> = sessions
-        .active
-        .values()
-        .filter(|s| !s.stopping() && s.launch.client.uuid == client.uuid)
-        .cloned()
-        .collect();
-    own.sort_by_key(|s| s.launch.role != Role::Stream);
-    own.into_iter().next()
-}
-
 /// A guest watches or plays along in another device's game.
 fn owns(s: &Session) -> bool {
     s.launch.guest().is_none()
@@ -240,7 +234,7 @@ fn owns(s: &Session) -> bool {
 /// What the HDR remedies need to know. Windows is asked for its displays only when one of those
 /// games is on a virtual display (`asked`), or its settings were changed for it.
 fn hdr_facts(h: &Shared, client: &Client, s: &Session, trials: &Trials, asked: bool) -> HdrFacts {
-    let display = asked
+    let display = (asked && pc_access::may_reach_pc(h, &s.launch))
         .then(|| card_hdr::running(h))
         .flatten()
         .and_then(|app| butterpollo_session::card_hdr::plan(&app, &card_hdr::screens()))

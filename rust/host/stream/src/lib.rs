@@ -34,6 +34,7 @@ pub mod nvhttp;
 pub mod nvidia_component;
 pub mod nvidia_enhance;
 pub mod pairing_approvals;
+pub mod pc_access;
 pub mod playnite;
 pub mod power_action;
 pub mod privacy_curtain;

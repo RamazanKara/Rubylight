@@ -872,13 +872,13 @@ Choose **Settings → Games → Play together → Background game mode**
 background game launch. It has no effect on regular games or the separate
 co-op library entries.
 
-- **Co-op helper** (`coop_helper`) is the one to choose: it plays the games the
+- **Co-op helper** (`coop_helper`) plays the games the
   [helper](nucleus-coop.md) supports, with controllers only. Select it, then
   **Save changes**.
-- **Workstation** (`workstation`, default) can't play games in the background in
-  this version, whether Workstation Mode is on or not: Rubylight can't keep a
-  game's sound and controllers separate from the PC's own yet. The game stays
-  closed, and a stream that is running stays as it is.
+- **Workstation** (`workstation`, default) plays the game in a Windows session of
+  its own once **Games in the background** is on in the
+  [Workstation setup](workstation-mode.md#faq). It is off by default. Without
+  it the game stays closed, and a stream that is running stays as it is.
 
 Neither choice gives the device access to the Work desktop, clipboard or files.
 
@@ -1455,7 +1455,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Game folders: Excluded folders | `library_local_exclude` | none | Subfolders inside your Game folders to skip during scanning, by name or full path. |
 | ROM folders: ROM folder profiles | `library_rom_profiles` | none | Emulator profiles that scan folders for matching ROM files and add them to your library. Playnite sync remains separate. |
 | Covers: SteamGridDB API key | `steamgriddb_api_key` | none | Automatically fetch cover art from SteamGridDB for apps without covers. Sends app names or Steam IDs to SteamGridDB. |
-| Play together: Background game mode | `background_mode` | `workstation` (Workstation) | How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version. |
+| Play together: Background game mode | `background_mode` | `workstation` (Workstation) | How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them. |
 | Play together: Co-op helper folder | `nucleus_path` | empty | Folder containing the unpacked co-op helper 2.4.2 (under C:\Program Files) required for multi-instance co-op and for background games when you select Co-op helper. |
 | Play together: Max co-op players | `nucleus_coop_players` | `4` | Maximum players in a multi-instance co-op session (1 to 4). Actual limit depends on the game handler and available controllers. |
 | Play together: When another device joins the running game | `guest_join` | `off` (Off (join normally)) | Controls whether another paired device joining an active game becomes a guest (`off`, `ask`, or `allow`). |

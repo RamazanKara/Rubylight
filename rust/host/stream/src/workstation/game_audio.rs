@@ -11,7 +11,7 @@ use butterpollo_session::{
 use butterpollo_win_io::{
     audio::{Loopback, Opus, ProcessActivation},
     audio_route::workstation::ChildPlaybackPin,
-    workstation::controllers::ControllerWatch,
+    workstation::controllers::WorkerDevices,
 };
 use std::{
     cell::Cell,
@@ -23,8 +23,9 @@ use zeroize::Zeroizing;
 
 pub(super) struct Route {
     game: u32,
-    controllers: ControllerWatch,
-    endpoint: ChildPlaybackPin,
+    /// The worker's own look at its controllers, which knows the game's private pad.
+    controllers: Rc<WorkerDevices>,
+    endpoint: Box<dyn Fn() -> Result<()>>,
     private: Box<dyn Fn() -> bool>,
     lost: Cell<bool>,
 }
@@ -36,14 +37,25 @@ impl Route {
     pub(super) fn new(
         worker: &WorkerIdentity,
         game: u32,
+        controllers: Rc<WorkerDevices>,
         private: Box<dyn Fn() -> bool>,
     ) -> Result<Self> {
         ensure!(game != 0 && private(), "private game output unavailable");
+        let pin = ChildPlaybackPin::acquire(worker)?;
+        Self::over(game, controllers, Box::new(move || pin.recheck()), private)
+    }
+
+    /// `endpoint` says whether the session's speakers are still the virtual ones.
+    pub(super) fn over(
+        game: u32,
+        controllers: Rc<WorkerDevices>,
+        endpoint: Box<dyn Fn() -> Result<()>>,
+        private: Box<dyn Fn() -> bool>,
+    ) -> Result<Self> {
         let route = Self {
             game,
-            controllers: ControllerWatch::acquire()
-                .map_err(|_| anyhow::anyhow!("controller access could not be verified"))?,
-            endpoint: ChildPlaybackPin::acquire(worker)?,
+            controllers,
+            endpoint,
             private,
             lost: Cell::new(false),
         };
@@ -66,7 +78,7 @@ impl Route {
         ensure!(id == u64::from(self.game), "different game");
         ensure!(!self.lost.replace(true), "game route retired");
         ensure!(self.controllers.unchanged(), "input devices changed");
-        self.endpoint.recheck()?;
+        (self.endpoint)()?;
         ensure!((self.private)(), "private game output lost");
         ensure!(self.controllers.unchanged(), "input devices changed");
         self.lost.set(false);

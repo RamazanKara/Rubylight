@@ -378,6 +378,9 @@ impl worker::Services for Stub {
         }
         Ok(())
     }
+    fn hung(&self) -> bool {
+        false
+    }
     fn shutdown(&self, _: u64) -> worker::Result<()> {
         Ok(())
     }

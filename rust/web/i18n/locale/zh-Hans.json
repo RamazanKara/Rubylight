@@ -1917,7 +1917,7 @@
 "Hours": "小时",
 "How Rubylight adjusts the physical monitor when not using a virtual display.": "不使用虚拟显示器时，Rubylight 如何调整物理显示器。",
 "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display.": "Rubylight 从 Windows 捕获帧的方式。“自动”为每个显示器选择最快的方法。",
-"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.": "有人在使用此电脑时，如何为设备运行游戏。对于受支持的游戏请选择“合作助手”；选择“工作站”时，此版本不会启动这类游戏。",
+"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them.": "有人在使用此电脑时，如何为设备运行游戏。对于受支持的游戏请选择“合作助手”；选择“工作站”时，需先在工作站设置中开启后台游戏，才会启动这类游戏。",
 "How devices reach the workstation, and what they see and hear.": "设备如何连接工作站，以及能看到和听到什么。",
 "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.": "“鼠标”和“触控板”模式下双指滚动的速度，以及“触控板”模式下滑动移动指针的速度。",
 "How installing works": "安装方式说明",

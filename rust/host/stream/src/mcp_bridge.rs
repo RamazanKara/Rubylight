@@ -7521,6 +7521,9 @@ mod tests {
             fn effects(&self, _: u64, _: ws::Effects) -> worker::Result<()> {
                 Ok(())
             }
+            fn hung(&self) -> bool {
+                false
+            }
             fn shutdown(&self, _: u64) -> worker::Result<()> {
                 Ok(())
             }

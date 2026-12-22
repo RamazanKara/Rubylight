@@ -405,6 +405,7 @@ fn provider(
         microphone_route: Arc::default(),
         listening: Arc::default(),
         observed: Mutex::default(),
+        silence: Mutex::default(),
         counters: Mutex::default(),
         epoch: Arc::new(AtomicU64::new(1)),
         uploads: Mutex::default(),
@@ -955,7 +956,14 @@ mod tests {
         assert_eq!(check_left_game(&dir, &Pc(true)), Ok(()));
 
         std::fs::write(games.join("workstation-recovery-v2.json"), b"{").unwrap();
-        assert_eq!(check_left_game(&dir, &Pc(false)), Err(RECOVER));
+        assert_eq!(check_left_game(&dir, &Pc(true)), Err(RECOVER));
+        // Windows says that no such session is open: a damaged note must not
+        // keep Work closed for ever. It stays beside the new one.
+        assert_eq!(check_left_game(&dir, &Pc(false)), Ok(()));
+        assert!(!games.exists() && dir.join("background-game.damaged").exists());
+        std::fs::create_dir(&games).unwrap();
+        note();
+        assert_eq!(check_left_game(&dir, &Pc(true)), Err(GAME_LEFT));
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

@@ -232,6 +232,15 @@ impl Process {
         self.wait(Duration::from_secs(10))?;
         Ok(())
     }
+    /// End only the process itself. What it started keeps running, unless
+    /// its job still ends with this value.
+    pub(crate) fn stop_alone(&self) -> Result<()> {
+        // SAFETY: `self.handle` is an owned process handle that stays open while `self` lives.
+        // One that is on its way out refuses, and the wait below decides.
+        let _ = unsafe { TerminateProcess(raw(&self.handle), 1) };
+        self.wait(Duration::from_secs(10))?;
+        Ok(())
+    }
     pub fn stop_graceful(&self, timeout: Duration) -> Result<()> {
         if timeout.is_zero() || self.active_processes()? == 0 {
             return self.stop();

@@ -694,6 +694,9 @@ mod hsc16_tests {
                 }
                 Ok(())
             }
+            fn hung(&self) -> bool {
+                false
+            }
             fn shutdown(&self, _: u64) -> worker::Result<()> {
                 Ok(())
             }

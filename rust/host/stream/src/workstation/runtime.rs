@@ -212,6 +212,9 @@ impl Services for EpochServices {
         self.bump();
         self.inner.effects(generation, effects)
     }
+    fn hung(&self) -> bool {
+        self.inner.hung()
+    }
     fn shutdown(&self, generation: u64) -> super::worker::Result<()> {
         self.bump();
         self.inner.shutdown(generation)

@@ -616,6 +616,11 @@ fn an_unconfirmed_end_blocks_every_start_until_it_is_confirmed() {
     test.plays.stop(End::Quit);
     assert_eq!(test.step(), Some(Step::Closing));
     assert_eq!(test.pc.borrow().pad, None);
+    let stuck = |test: &Test| test.plays.status().is_some_and(|now| now.stuck);
+    assert!(!stuck(&test), "a sign-out takes its time");
+    test.pass_time(STUCK);
+    test.plays.tick();
+    assert!(stuck(&test), "nobody learns that it needs help");
     for device in [TABLET, PHONE] {
         assert_eq!(test.launch(device, GAME, "two"), Err(Refusal::Closing));
     }

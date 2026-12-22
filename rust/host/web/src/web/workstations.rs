@@ -459,7 +459,8 @@ fn attach_background_game(h: &Shared, value: &mut Value) {
         let apps = h.apps.read().ok()?;
         Some(apps.iter().find(|app| app.id() == id)?.name.clone())
     });
-    value["background_game"] = json!({ "device": device, "app": app, "step": now.step });
+    value["background_game"] =
+        json!({ "device": device, "app": app, "step": now.step, "stuck": now.stuck });
 }
 
 fn repair(kind: SetupRepairKind) -> Value {
@@ -1266,11 +1267,12 @@ mod tests {
             device: "gone since".into(),
             app: None,
             step: Step::Closing,
+            stuck: true,
         });
         attach_background_game(&f.host, &mut value);
         assert_eq!(
             value["background_game"],
-            json!({ "device": null, "app": null, "step": "closing" })
+            json!({ "device": null, "app": null, "step": "closing", "stuck": true })
         );
 
         assert!(ends_background_game(

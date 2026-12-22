@@ -1913,7 +1913,7 @@
 "Hours": "Horas",
 "How Rubylight adjusts the physical monitor when not using a virtual display.": "Cómo ajusta Rubylight el monitor físico cuando no se usa una pantalla virtual.",
 "How Rubylight captures frames from Windows. Automatic picks the fastest method for each display.": "Cómo captura Rubylight los fotogramas de Windows. Automático elige el método más rápido para cada pantalla.",
-"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed in this version.": "Cómo se juega en un dispositivo mientras otra persona usa este PC. Elige Asistente cooperativo para los juegos que admite; con Estación de trabajo, esos juegos siguen cerrados en esta versión.",
+"How a game plays for a device while someone else uses this PC. Choose Co-op helper for games it supports; with Workstation such games stay closed until its setup allows them.": "Cómo se juega en un dispositivo mientras otra persona usa este PC. Elige Asistente cooperativo para los juegos que admite; con Estación de trabajo, esos juegos siguen cerrados hasta que actives los juegos en segundo plano en la configuración de la estación de trabajo.",
 "How devices reach the workstation, and what they see and hear.": "Cómo se conectan los dispositivos a la estación de trabajo y qué ven y oyen.",
 "How fast two fingers scroll in Mouse and Trackpad mode, and how fast a swipe moves the pointer in Trackpad mode.": "La velocidad de desplazamiento con dos dedos en los modos Ratón y Trackpad, y la velocidad a la que un deslizamiento mueve el puntero en el modo Trackpad.",
 "How installing works": "Cómo funciona la instalación",

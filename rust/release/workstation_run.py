@@ -4,6 +4,7 @@ usage: workstation_run.py prepare --package DIR                       records th
        workstation_run.py run --package DIR --tools DIR [--hands] [--switch-installed-driver]
        workstation_run.py clean                                       puts everything back, any time, again and again
        workstation_run.py status
+       workstation_run.py start --package DIR --tools DIR [...]        prepare and run with nobody at the PC, also by SSH
        workstation_run.py runner --package DIR --tools DIR --old DIR   on GitHub's throw-away Windows
 
 All of them need an administrator. `--package` is what rust/build.ps1 -Package lays out, unpacked. `--tools` holds
@@ -18,6 +19,9 @@ prepare   refuses a PC that Work can't run on, Windows Home first of all. Writes
 run       starts an isolated host (own profile, ports and RunManifest) as SYSTEM through one scheduled task,
           goes through STEPS, each with a time limit, and cleans up, also after a failure. `--hands` keeps the
           host running at the end for the steps that need a person.
+start     does both in the session at the screen through a scheduled task that deletes itself first, and writes to
+          RubylightWorkRun/last.log in the account's folder. Where a person would be needed, such as for a new
+          sign-in, it cleans up and ends.
 clean     ends the host and its child session, takes the test driver and the test certificate out, turns child
           sessions, clipboard settings and default sound devices back, and compares the PC with RECORD.
 
@@ -46,7 +50,7 @@ from gpu_hang import EXIT_GPU_HANG, Guard
 
 FOLDER = pathlib.Path(os.environ.get('ProgramData', r'C:\ProgramData')) / 'RubylightWorkRun'
 RECORD = FOLDER / 'record.json'
-HOST_TASK, CLEAN_TASK = 'RubylightWorkRun-host', 'RubylightWorkRun-clean'
+HOST_TASK, CLEAN_TASK, START_TASK = 'RubylightWorkRun-host', 'RubylightWorkRun-clean', 'RubylightWorkRun-start'
 SUBJECT = 'CN=Rubylight isolated run (throw-away test certificate)'
 # Inside the block of isolated tests, 48518 to 48599. The host's other ports follow from its HTTP port.
 HTTP, WORK_PORT = 48523, 48590
@@ -57,6 +61,8 @@ EXACT = ('children', 'gamepad', 'packages', 'certificates', 'devices', 'clipboar
 # Work refuses to start with one of these on.
 PRIVACY = ('EnableClipboardHistory', 'EnableCloudClipboard')
 ELSEWHERE = 'Start this at the PC itself, not through Remote Desktop or SSH.'
+# What `start` writes, for reading it by SSH.
+LOG = pathlib.Path.home() / 'RubylightWorkRun' / 'last.log'
 LOUD = .001  # A default output above this plays something.
 CLIPBOARD = r'Software\Microsoft\Clipboard'
 
@@ -802,8 +808,8 @@ class Run:
             if pid := self.host_pid():
                 self.pc.kill(pid)
 
-    def step(self, name, limit, action):
-        """One step with its time limit. Returns False when nothing may follow."""
+    def step(self, name, limit, action, needed=False):
+        """One step with its time limit. If a `needed` one fails, `du.Stop` ends the run."""
         if self.hang:
             self.report.not_tested(name, 'an AMD video-engine hang ended the run')
             return
@@ -811,7 +817,7 @@ class Run:
         timer = threading.Timer(limit, self.expire)
         timer.start()
         try:
-            with self.report.step(name):
+            with self.report.step(name, needed):
                 try:
                     action()
                 except NotRun as why:
@@ -1175,7 +1181,7 @@ class Run:
             if self.args.only and number not in self.args.only:
                 self.report.not_tested(f'{number}. {name}', 'left out with --only')
                 continue
-            self.step(f'{number}. {name}', limit, lambda: action(self))
+            self.step(f'{number}. {name}', limit, lambda: action(self), needed=number <= NEEDED)
         if self.args.hands and not self.hang:
             with contextlib.suppress(Exception):
                 self.settings = {}
@@ -1209,6 +1215,8 @@ class Run:
 # The first driver version with a pad that can belong to one Windows session.
 PAD_SINCE = (8, 0, 3)
 # (what, seconds, how). The first four games steps follow each other: the second returns to the first one's game.
+# Without these first ones nothing else can work, and trying again and again would only cost the PC.
+NEEDED = 3
 STEPS = (
     ('The test driver', 120, Run.driver),
     ('Controllers of the driver alone', 330, Run.pads),
@@ -1275,6 +1283,36 @@ def run(pc, args):
     return EXIT_GPU_HANG if turn.hang else code
 
 
+def unattended(pc, args):
+    """`prepare` and `run` with nobody there: what needs a person ends it, with the PC as it was."""
+    with contextlib.suppress(Exception):
+        du.run(['schtasks', '/delete', '/f', '/tn', START_TASK], ok=None)  # This very task; it goes on without it.
+    if code := prepare(pc, args):
+        return code
+    try:
+        if not load()['before']['children']:
+            raise Refused('Windows needs a new sign-in with the password after child sessions were turned on.')
+        return run(pc, args)
+    except Refused as why:
+        print(why, flush=True)
+        clean_now(pc, if_due=False)
+        return 1
+
+
+def start(args):
+    """Starts `unattended` in the session at the screen, with the administrator rights of whoever calls this."""
+    command = [str(pathlib.Path(__file__).resolve()), 'unattended', '--package', str(args.package), '--tools', str(args.tools)]
+    command += ['--switch-installed-driver'] if args.switch_installed_driver else []
+    words = subprocess.list2cmdline(command).replace("'", "''")
+    du.powershell(rf"""
+        $action = New-ScheduledTaskAction -Execute '{sys.executable}' -Argument '{words}'
+        $person = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
+        Register-ScheduledTask -TaskName '{START_TASK}' -Action $action -Principal $person -Force | Out-Null
+        Start-ScheduledTask -TaskName '{START_TASK}'""")
+    print(f'Started. It writes to {LOG}.')
+    return 0
+
+
 def clean_now(pc, if_due):
     record = load()
     if if_due:
@@ -1339,7 +1377,7 @@ def on_runner(pc, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('what', choices=('prepare', 'run', 'clean', 'status', 'runner', 'host'))
+    parser.add_argument('what', choices=('prepare', 'run', 'clean', 'status', 'start', 'unattended', 'runner', 'host'))
     parser.add_argument('--package', type=pathlib.Path)
     parser.add_argument('--tools', type=pathlib.Path)
     parser.add_argument('--old', type=pathlib.Path)
@@ -1353,7 +1391,7 @@ def main():
         parser.error('it needs Windows and an administrator')
     if (args.what == 'runner') and not hosted:
         parser.error('runner replaces the installed gamepad driver: only a GitHub-hosted Windows runner may run it')
-    for name, needed in (('package', ('prepare', 'run', 'runner')), ('tools', ('run', 'runner')), ('old', ('runner',))):
+    for name, needed in (('package', ('prepare', 'run', 'start', 'unattended', 'runner')), ('tools', ('run', 'start', 'unattended', 'runner')), ('old', ('runner',))):
         folder = getattr(args, name)
         if args.what in needed:
             if not folder or not folder.is_dir():
@@ -1363,6 +1401,8 @@ def main():
     os.environ.pop('PSModulePath', None)
     if args.what == 'host':
         return host_as_system(json.loads((FOLDER / 'host.json').read_text(encoding='utf-8')))
+    if args.what == 'start':
+        return start(args)
     pc = Pc()
     if args.what == 'status':
         record = load()
@@ -1377,6 +1417,16 @@ def main():
         try:
             if args.what == 'prepare':
                 return prepare(pc, args)
+            if args.what == 'unattended':
+                LOG.parent.mkdir(exist_ok=True)
+                with open(LOG, 'w', encoding='utf-8', buffering=1) as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                    try:
+                        code = unattended(pc, args)
+                    except Refused as why:
+                        print(f'{why} Nothing was changed.')
+                        code = 1
+                    print(f'END {code}')
+                    return code
             return run(pc, args) if args.what == 'run' else clean_now(pc, args.if_due)
         except Refused as why:
             print(f'{why} Nothing was changed.')

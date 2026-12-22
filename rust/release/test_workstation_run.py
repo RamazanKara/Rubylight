@@ -1,4 +1,4 @@
-import pathlib, re, unittest
+import pathlib, re, tempfile, unittest
 import yaml
 import workstation_run as wr
 
@@ -84,6 +84,37 @@ class CleaningUp(unittest.TestCase):
                 wr.prepare(Pc(edition), None)
         for edition in ('Professional', 'ProfessionalWorkstation', 'EducationN', 'EnterpriseS'):
             self.assertIsNone(wr.no_work(edition))
+
+    def test_with_nobody_at_the_pc_what_needs_a_person_cleans_up_and_ends(self):
+        kept, calls = {name: getattr(wr, name) for name in ('prepare', 'run', 'load', 'clean_now')}, []
+
+        def refuse(pc, args):
+            raise wr.Refused('Not now.')
+        try:
+            wr.prepare, wr.clean_now = lambda pc, args: 0, lambda pc, if_due: calls.append('clean')
+            wr.run = lambda pc, args: calls.append('run') or 0
+            wr.load = lambda: {'before': state(children=False)}
+            self.assertEqual((wr.unattended(None, None), calls), (1, ['clean']), 'a new sign-in would be needed')
+            wr.load = lambda: {'before': state(children=True)}
+            calls.clear()
+            self.assertEqual((wr.unattended(None, None), calls), (0, ['run']))
+            wr.run = refuse
+            calls.clear()
+            self.assertEqual((wr.unattended(None, None), calls), (1, ['clean']), 'the run refused after the PC was prepared')
+        finally:
+            for name, value in kept.items():
+                setattr(wr, name, value)
+
+    def test_a_failed_step_that_all_others_need_ends_the_run(self):
+        turn = wr.Run.__new__(wr.Run)
+        turn.hang, turn.guard, turn.owned, turn.over, turn.expired = None, None, [], None, wr.threading.Event()
+        turn.note_child = lambda: None
+        with tempfile.TemporaryDirectory() as folder:
+            turn.report = wr.du.Report(pathlib.Path(folder))
+            fail = lambda: turn.report.check('works', False)
+            turn.step('one', 5, fail)
+            self.assertRaises(wr.du.Stop, turn.step, 'two', 5, fail, needed=True)
+        self.assertEqual([action for _, _, action in wr.STEPS[:wr.NEEDED]], [wr.Run.driver, wr.Run.pads, wr.Run.work_check])
 
     def test_the_ordinary_stream_shows_the_1080p_monitor_and_never_another(self):
         def found(*sizes):

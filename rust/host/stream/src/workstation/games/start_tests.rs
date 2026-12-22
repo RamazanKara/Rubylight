@@ -74,12 +74,14 @@ impl Witness for Seen {
     }
 }
 
+type Up = (Rc<WorkerDevices>, Rc<Route>);
+
 /// The game's worker, as `supervisor::helper` puts it together: one look at the controllers,
 /// shared by its own checks and the sound's.
 #[derive(Clone, Default)]
 struct Worker {
     seen: Seen,
-    up: Rc<RefCell<Option<(Rc<WorkerDevices>, Rc<Route>)>>>,
+    up: Rc<RefCell<Option<Up>>>,
     speakers: Rc<Cell<bool>>,
     started: Rc<Cell<bool>>,
 }

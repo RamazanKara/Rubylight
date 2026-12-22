@@ -4,8 +4,10 @@ use butterpollo_config::config::Config;
 use butterpollo_input_policy::input::Input;
 use butterpollo_session::nucleus::coop::{End, Phase, Refused};
 use butterpollo_session::nucleus::handler::Missing;
-use butterpollo_session::session::{Seat, Warnings};
+use butterpollo_session::session::{Role, Seat, Warnings};
 use butterpollo_stream::nucleus::*;
+use butterpollo_stream::state::test_support::Fixture;
+use butterpollo_stream::stream::clipboard_sync;
 use butterpollo_win_io::input::PadReport;
 use std::time::Duration;
 
@@ -445,17 +447,22 @@ fn the_background_stream_a_device_stepped_away_from_is_known() {
 #[test]
 fn a_player_stream_leaves_the_desktop_input_and_clipboard_alone() {
     let mut config = Config::default();
-    assert!(!player(&config));
     isolate(&mut config);
-    assert!(player(&config));
     assert!(!config.boolean("keyboard", true));
     assert!(!config.boolean("mouse", true));
     assert_eq!(config.get("audio_capture_mode", "system"), "game");
     // Not a background stream: no isolated display is made for it.
     assert!(!butterpollo_session::background::enabled(&config));
-    let mut owner = client("A", false);
-    owner.perm = u32::MAX;
-    assert!(!butterpollo_stream::stream::clipboard_sync::allowed(&config, &owner).any());
+    // The seat closes the clipboard: the same device could use it on a stream of the PC.
+    let f = Fixture::new();
+    let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+    let clipboard = |launch: &_| clipboard_sync::allowed(&config, launch).any();
+    assert!(clipboard(&launch));
+    launch.nucleus = Some(Seat {
+        session: 1,
+        slot: 0,
+    });
+    assert!(!clipboard(&launch));
 }
 
 #[test]

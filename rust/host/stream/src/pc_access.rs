@@ -80,7 +80,8 @@ mod tests {
 
     #[test]
     fn every_kind_of_stream_beside_the_pc_is_refused() {
-        let kinds: [(&str, fn(&mut Launch)); 3] = [
+        type Mark = fn(&mut Launch);
+        let kinds: [(&str, Mark); 3] = [
             ("background", |l| l.background = Some(true)),
             ("co-op", |l| {
                 l.nucleus = Some(butterpollo_session::session::Seat {

@@ -98,11 +98,11 @@ async fn default_background_checks_the_paired_device_again_before_start() -> Res
             launch: Launch,
             game: Game,
             _: (u32, u32),
-            resume: bool,
+            _: &mut dyn FnMut(),
         ) -> Result<Launch> {
             assert_eq!(game.id(), self.game);
             assert_eq!(launch.app_id, self.game);
-            assert!(!resume && !launch.host_audio && launch.nucleus.is_none());
+            assert!(!launch.host_audio && launch.nucleus.is_none());
             self.started.store(true, Ordering::SeqCst);
             anyhow::bail!("isolated game audio unavailable")
         }
@@ -189,7 +189,9 @@ async fn background_launches_run_in_nucleus_and_only_their_owner_returns() -> Re
         generation
     );
     let config = butterpollo_stream::stream::effective_config(&h.h, &launch)?;
-    assert!(butterpollo_stream::nucleus::player(&config));
+    assert!(butterpollo_stream::pc_access::leaves_pc_alone(
+        &launch, &config
+    ));
     assert!(!butterpollo_session::background::enabled(&config));
     let refused = launch_app(&h, 1, portal).await?;
     assert!(refused.contains("status_code=\"409\""), "{refused}");
@@ -515,7 +517,9 @@ async fn a_background_launch_without_a_hub_handler_runs_with_ours() -> Result<()
     assert_eq!((listed[0].session.slots.len(), listed[0].app_id), (1, id));
     assert_eq!(h.fixture.apps_prepared.load(Ordering::Acquire), 0);
     let config = butterpollo_stream::stream::effective_config(&h.h, &launch)?;
-    assert!(butterpollo_stream::nucleus::player(&config));
+    assert!(butterpollo_stream::pc_access::leaves_pc_alone(
+        &launch, &config
+    ));
     let canceled = h.h.sessions.lock().unwrap().pending.remove(&launch.id);
     drop(canceled);
     h.h.nucleus.leave(seat, &launch.id);

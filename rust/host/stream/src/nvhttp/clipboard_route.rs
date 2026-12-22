@@ -646,9 +646,8 @@ mod tests {
         launch.isolated = true;
         let session = Session::new(launch, Default::default());
         let id = session.launch.id.clone();
-        let mut sessions = f.host.sessions.lock().unwrap();
-        sessions.active.insert(id.clone(), session);
-        drop(sessions);
+        let sessions = &f.host.sessions;
+        sessions.lock().unwrap().active.insert(id, session);
         let h = || State(f.host.clone());
         let c = || Extension(f.connection(true));
         let request = || {

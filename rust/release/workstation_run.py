@@ -1325,8 +1325,8 @@ def start(pc, args):
     # Hand the process over, show no error box, no window.
     execute = Execute(size=ctypes.sizeof(Execute), mask=0x40 | 0x400, verb='runas', file=sys.executable,
                       parameters=subprocess.list2cmdline(command), show=0)
-    if not ctypes.WinDLL('shell32', use_last_error=True).ShellExecuteExW(ctypes.byref(execute)):
-        raise ctypes.WinError(ctypes.get_last_error())
+    if not ctypes.WinDLL('shell32', use_last_error=True).ShellExecuteExW(ctypes.byref(execute)) or not execute.process:
+        raise Refused(f'Windows refused the administrator rights ({ctypes.WinError(ctypes.get_last_error())}).')
     print(f'Started. It writes to {LOG}.', flush=True)
     process, code, told = ctypes.c_void_p(execute.process), ctypes.c_ulong(), 0
     while True:

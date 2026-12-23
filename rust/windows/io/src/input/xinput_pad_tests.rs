@@ -395,13 +395,16 @@ fn the_rest_after_a_failed_start_grows_with_every_miss_and_ends_with_a_start() {
         let at = &mut client.failed.as_mut().unwrap().0;
         *at = at.checked_sub(by).expect("Windows runs for a minute");
     };
-    // The last rest repeats.
+    // The last rest repeats. Two pads that fail together, as after a sleep, are one miss.
     for rest in RETRY_AFTER.into_iter().chain([RETRY_AFTER[3]]) {
         client.plug(0).unwrap();
-        wait_until(Instant::now() + SOON, || {
-            client.submit(0, 1, 0, 0, &[0; 4]).err()
-        })
-        .expect("the start fails");
+        client.plug(1).unwrap();
+        for slot in 0..2 {
+            wait_until(Instant::now() + SOON, || {
+                client.submit(slot, 1, 0, 0, &[0; 4]).err()
+            })
+            .expect("the start fails");
+        }
         moved_on(&mut client, rest - Duration::from_secs(2));
         assert!(client.plug(0).is_err(), "tried again too early");
         moved_on(&mut client, Duration::from_secs(2));

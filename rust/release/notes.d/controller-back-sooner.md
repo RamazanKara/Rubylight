@@ -1,2 +1,2 @@
 # Controllers
-- **A controller comes back sooner after its driver was late.** When Windows didn't start a virtual Xbox controller at once, for example right after the PC woke up, Rubylight waited 30 seconds before the next try. Now it tries again after 3 seconds, then 6, 12 and 30.
+- **The controller type "Xbox 360 (works without focus)" comes back sooner** when Windows starts its driver late, for example right after the PC woke up. Rubylight now tries again after 3 seconds, then 6, 12 and 30. Before, it always waited 30.

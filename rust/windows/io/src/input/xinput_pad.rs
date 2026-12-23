@@ -539,8 +539,11 @@ impl Client {
                 Err(error) => {
                     let why = format!("{error:#}");
                     tracing::warn!(slot, error = why, "an XInput pad did not start");
+                    // Several pads that fail together, as after a sleep, are one miss.
+                    if self.resting().is_none() {
+                        self.misses += 1;
+                    }
                     self.failed = Some((Instant::now(), why));
-                    self.misses += 1;
                 }
             }
         }

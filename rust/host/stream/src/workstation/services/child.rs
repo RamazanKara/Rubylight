@@ -14,6 +14,7 @@ use butterpollo_win_io::workstation::{
     supervisor::service::{self, Answer, Operation, Process},
 };
 use std::{
+    cell::RefCell,
     rc::{Rc, Weak},
     time::{Duration, Instant},
 };
@@ -22,7 +23,7 @@ use std::{
 pub(in crate::workstation) struct Local {
     pub first: Option<u64>,
     pub main: std::collections::BTreeMap<u64, usize>,
-    pub selected: std::collections::BTreeMap<u64, Weak<CapturePin>>,
+    pub pictures: Rc<RefCell<Pictures>>,
     pub video: Option<(Negotiated, Config)>,
     pub terminal: Option<u64>,
     pub shell: Option<BoundProcess>,
@@ -31,7 +32,9 @@ pub(in crate::workstation) struct Local {
     checked: Option<Instant>,
 }
 
+mod pictures;
 mod playback;
+pub(in crate::workstation) use pictures::Pictures;
 
 fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(4);
@@ -415,12 +418,8 @@ impl WindowOffers {
                 wheel,
             } => {
                 ensure!(visit != 0);
-                let pin = self
-                    .local
-                    .selected
-                    .get(&app)
-                    .and_then(Weak::upgrade)
-                    .context("capture retired")?;
+                let pin = self.local.pictures.borrow().get(app);
+                let pin = pin.context("capture retired")?;
                 pin.check_worker(w)?;
                 let event = Event::decode(&event).map_err(|_| anyhow::anyhow!("invalid input"))?;
                 let target_pin = Rc::downgrade(&pin);
@@ -490,7 +489,7 @@ impl WindowOffers {
     }
     pub(in crate::workstation) fn stop_routes(&mut self, media: bool) -> Result<()> {
         if media {
-            self.local.selected.clear();
+            self.local.pictures.borrow_mut().clear();
         }
         if let Some((_, _, mut input)) = self.local.input.take() {
             input.release()?;

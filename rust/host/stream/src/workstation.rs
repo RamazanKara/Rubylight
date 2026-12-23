@@ -43,7 +43,13 @@ use butterpollo_win_io::workstation::{
     refusal::classify,
     supervisor::{PlaybackSource, WindowFactory},
 };
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+    sync::Arc,
+    time::Instant,
+};
 
 /// The installed helper starts empty. Only a trusted local launcher may
 /// register a pinned instance and its negotiated encoder configuration.
@@ -467,11 +473,9 @@ impl WindowFactory for WindowOffers {
                 pin.check().context(RefusalStep::FeedWindow)
             })
             .map_err(failed(RefusalStep::FeedCapture))?;
-        self.local.selected.retain(|_, p| p.strong_count() != 0);
-        self.local
-            .selected
-            .insert(target.id(), Rc::downgrade(&target));
+        self.local.pictures.borrow_mut().insert(&target);
         Ok(WindowVideo {
+            pictures: self.local.pictures.clone(),
             sound,
             displays: None,
             target,
@@ -605,6 +609,7 @@ pub struct WindowVideo {
     // Drop the hardware session before the capture's thread-local COM guard.
     encoder: Option<Encoder>,
     target: Rc<CapturePin>,
+    pictures: Rc<RefCell<services::child::Pictures>>,
     displays: Option<ChildDisplayPin>,
     negotiated: Negotiated,
     config: Config,
@@ -789,6 +794,8 @@ impl WindowSource for WindowVideo {
     }
 
     fn acquire(&mut self) -> Result<Option<(Instant, Self::Image)>, ProviderError> {
+        // The host asks for pictures only after it sent the device the list with this window.
+        self.pictures.borrow_mut().listed(&self.target);
         let Some(image) = self
             .capture
             .next_gpu(0)

@@ -25,6 +25,7 @@ type CloseFn = unsafe extern "C" fn(mfxSession) -> mfxStatus;
 type QueryImplFn = unsafe extern "C" fn(mfxSession, *mut mfxIMPL) -> mfxStatus;
 type QueryVersionFn = unsafe extern "C" fn(mfxSession, *mut mfxVersion) -> mfxStatus;
 type SetHandleFn = unsafe extern "C" fn(mfxSession, mfxHandleType, mfxHDL) -> mfxStatus;
+type SetAllocatorFn = unsafe extern "C" fn(mfxSession, *mut mfxFrameAllocator) -> mfxStatus;
 type SyncFn = unsafe extern "C" fn(mfxSession, mfxSyncPoint, mfxU32) -> mfxStatus;
 type QueryFn =
     unsafe extern "C" fn(mfxSession, *mut mfxVideoParam, *mut mfxVideoParam) -> mfxStatus;
@@ -50,6 +51,7 @@ pub(super) struct Runtime {
     pub(super) query_impl: QueryImplFn,
     pub(super) query_version: QueryVersionFn,
     pub(super) set_handle: SetHandleFn,
+    pub(super) set_allocator: Option<SetAllocatorFn>,
     pub(super) sync: SyncFn,
     pub(super) encode_query: QueryFn,
     pub(super) query_io: QueryIoFn,
@@ -175,6 +177,7 @@ impl Runtime {
             .ok_or_else(|| missing("MFXQueryVersion"))?;
         let set_handle = symbol::<SetHandleFn>(&library, b"MFXVideoCORE_SetHandle\0")
             .ok_or_else(|| missing("MFXVideoCORE_SetHandle"))?;
+        let set_allocator = symbol::<SetAllocatorFn>(&library, b"MFXVideoCORE_SetFrameAllocator\0");
         let sync = symbol::<SyncFn>(&library, b"MFXVideoCORE_SyncOperation\0")
             .ok_or_else(|| missing("MFXVideoCORE_SyncOperation"))?;
         let encode_query = symbol::<QueryFn>(&library, b"MFXVideoENCODE_Query\0")
@@ -200,6 +203,7 @@ impl Runtime {
             query_impl,
             query_version,
             set_handle,
+            set_allocator,
             sync,
             encode_query,
             query_io,
@@ -307,6 +311,21 @@ impl Runtime {
             unsafe { (self.set_handle)(session, mfxHandleType_MFX_HANDLE_D3D11_DEVICE, device) };
         ensure_hardware(status, "MFXVideoCORE_SetHandle")?;
         Ok(())
+    }
+
+    /// Lets the session read pictures from the graphics card. Only once per session, before Query,
+    /// and `allocator` must live until the session is closed.
+    pub(super) fn set_allocator(
+        &self,
+        session: mfxSession,
+        allocator: *mut mfxFrameAllocator,
+    ) -> Result<()> {
+        let set = self
+            .set_allocator
+            .context("the runtime lacks MFXVideoCORE_SetFrameAllocator")?;
+        // SAFETY: `session` is live, and `allocator` is as the caller guarantees.
+        let status = unsafe { set(session, allocator) };
+        ensure_hardware(status, "MFXVideoCORE_SetFrameAllocator")
     }
 
     pub(super) fn implementation(&self, session: mfxSession) -> Result<mfxIMPL> {

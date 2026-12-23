@@ -1,4 +1,4 @@
-//! Windows x64 layout checks for the system-memory encoder ABI.
+//! Windows x64 layout checks for the encoder ABI, with pictures in main memory and in textures.
 //!
 //! Compared with Intel Media SDK 1.13–1.35 (api/include/mfxvideo.h) and Intel VPL
 //! 2.17 (include/vpl/mfxvideo.h) using Clang's x86_64-pc-windows-msvc target.
@@ -36,6 +36,27 @@ fn shared_encoder_structures_have_the_intel_x64_layout() {
     assert_eq!(offset_of!(mfxBitstream, Data), 40);
     assert_eq!(offset_of!(mfxBitstream, DataLength), 52);
     assert_eq!(offset_of!(mfxBitstream, FrameType), 62);
+}
+
+#[test]
+fn the_frame_allocator_has_the_intel_x64_layout() {
+    assert_eq!(size_of::<mfxFrameAllocator>(), 64);
+    assert_eq!(offset_of!(mfxFrameAllocator, pthis), 16);
+    assert_eq!(offset_of!(mfxFrameAllocator, Alloc), 24);
+    assert_eq!(offset_of!(mfxFrameAllocator, Lock), 32);
+    assert_eq!(offset_of!(mfxFrameAllocator, Unlock), 40);
+    assert_eq!(offset_of!(mfxFrameAllocator, GetHDL), 48);
+    assert_eq!(offset_of!(mfxFrameAllocator, Free), 56);
+    assert_eq!(size_of::<mfxHDLPair>(), 16);
+    assert_eq!(offset_of!(mfxHDLPair, second), 8);
+    assert_eq!(size_of::<mfxFrameAllocResponse>(), 32);
+    assert_eq!(offset_of!(mfxFrameAllocResponse, mids), 16);
+    assert_eq!(offset_of!(mfxFrameAllocResponse, NumFrameActual), 24);
+    assert_eq!(offset_of!(mfxFrameAllocRequest, Info), 16);
+    assert_eq!(offset_of!(mfxFrameAllocRequest, Type), 84);
+    assert_eq!(offset_of!(mfxFrameAllocRequest, NumFrameSuggested), 88);
+    assert_eq!(offset_of!(mfxFrameData, MemType), 28);
+    assert_eq!(offset_of!(mfxFrameData, MemId), 80);
 }
 
 #[test]

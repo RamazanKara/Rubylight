@@ -2,11 +2,13 @@
 
 use super::{
     config::{
-        self, ERR_DEVICE_LOST, ERR_GPU_HANG, ERR_MORE_DATA, ERR_NOT_ENOUGH_BUFFER, ExtBuffers, OK,
-        WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION, mfx_error, status_name,
+        self, ERR_DEVICE_LOST, ERR_GPU_HANG, ERR_MORE_DATA, ERR_NOT_ENOUGH_BUFFER, ExtBuffers,
+        Memory, OK, WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION, mfx_error,
+        status_name,
     },
+    frames::Frames,
     runtime::{LEGACY_MEMTYPE_API_MINOR, Runtime, candidate_paths},
-    surface::AlignedBuffer,
+    surface::{AlignedBuffer, Shape, SurfaceSlot},
 };
 use crate::{capture::Device, encoder::NotOnThisGpu};
 use anyhow::{Context, Result, bail, ensure};
@@ -18,7 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED},
+    Win32::Graphics::{
+        Direct3D11::ID3D11Device,
+        Dxgi::{DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED},
+    },
     core::Interface,
 };
 
@@ -78,14 +83,23 @@ pub(super) struct Session {
     lost: Option<crate::device_loss::DeviceLost>,
     api_version: (u16, u16),
     runtime_path: std::path::PathBuf,
+    /// The pictures on the graphics card; `None` when they go through main memory. Dropped after
+    /// the session, which `Drop` closes.
+    frames: Option<Frames>,
+    refused: Refused,
 }
 
+/// Why pictures go through main memory, if they do.
+pub(super) type Refused = Option<String>;
+
 impl Session {
+    /// `refused`: why pictures on the graphics card are not tried.
     pub(super) fn open(
         coded: &Negotiated,
         bitrate_kbps: u32,
         device: &Device,
         stream_preset: &'static str,
+        refused: Refused,
     ) -> Result<Self> {
         let adapter = super::adapter::Adapter::resolve(device)?;
         let candidates = candidate_paths(&adapter)?;
@@ -97,14 +111,18 @@ impl Session {
         let mut errors = Vec::new();
         let mut lacking = true;
         for path in candidates {
-            match Self::open_path(
-                &path,
-                coded,
-                bitrate_kbps,
-                device,
-                adapter.index,
-                stream_preset,
-            ) {
+            let open = |refused| {
+                Self::open_path(
+                    &path,
+                    coded,
+                    bitrate_kbps,
+                    device,
+                    adapter.index,
+                    stream_preset,
+                    refused,
+                )
+            };
+            match card_then_main(refused.clone(), open) {
                 Ok(session) => return Ok(session),
                 Err(error) => {
                     tracing::debug!(
@@ -134,11 +152,12 @@ impl Session {
         device: &Device,
         index: u32,
         stream_preset: &'static str,
+        refused: Refused,
     ) -> Result<Self> {
         let mut session = Self::start(Runtime::load(path)?, path, index, coded)?;
         session.stream_preset = stream_preset;
         session.verify_runtime(device)?;
-        session.configure(coded, bitrate_kbps)?;
+        session.set_up(device, bitrate_kbps, refused)?;
         tracing::debug!(
             runtime = %session.runtime_path.display(),
             api_major = session.api_version.0,
@@ -185,7 +204,71 @@ impl Session {
             lost: None,
             api_version,
             runtime_path: path.to_path_buf(),
+            frames: None,
+            refused: None,
         })
+    }
+
+    fn set_up(&mut self, device: &Device, bitrate_kbps: u32, refused: Refused) -> Result<()> {
+        if refused.is_none() {
+            self.keep_on_card(&device.device)?;
+        }
+        self.refused = refused;
+        let coded = self.coded.clone();
+        self.configure(&coded, bitrate_kbps)
+    }
+
+    /// Why its pictures go through main memory, if they do.
+    pub(super) fn refused(&self) -> &Refused {
+        &self.refused
+    }
+
+    pub(super) fn memory(&self) -> Memory {
+        match self.frames {
+            Some(_) => Memory::Card,
+            None => Memory::Main,
+        }
+    }
+
+    /// Before anything is asked of the encoder: its pictures will be textures of `device`.
+    fn keep_on_card(&mut self, device: &ID3D11Device) -> Result<()> {
+        let mut frames = Frames::new(device);
+        let set = self.api.set_allocator(self.raw, frames.allocator());
+        // Kept even if refused: the runtime may have the address by now.
+        self.frames = Some(frames);
+        set
+    }
+
+    /// An input frame of the kind this session reads.
+    pub(super) fn new_slot(&self, shape: Shape) -> Result<SurfaceSlot> {
+        let info = self.frame_info();
+        let Some(frames) = &self.frames else {
+            return SurfaceSlot::new(info, shape, self.uses_vpl(), self.supports_mem_type());
+        };
+        let (id, texture) = frames.picture(&info)?;
+        SurfaceSlot::on_card(info, self.uses_vpl(), id, texture)
+    }
+
+    /// Says once, after its first picture, which way this encoder runs and why. An error if the
+    /// runtime made that picture without ever asking for the texture it was given.
+    pub(super) fn first_picture(&self, slot: &SurfaceSlot) -> Result<()> {
+        if let Some(frames) = &self.frames {
+            ensure!(
+                frames.asked(slot.surface.Data.MemId),
+                "Intel Quick Sync did not read the picture on the graphics card"
+            );
+        }
+        tracing::info!(
+            pictures = match self.memory() {
+                Memory::Card => "stay on the graphics card",
+                Memory::Main => "go through main memory",
+            },
+            because = self.refused.as_deref().unwrap_or("-"),
+            runtime = %self.runtime_path.display(),
+            api = %format!("{}.{}", self.api_version.0, self.api_version.1),
+            "Intel Quick Sync is encoding"
+        );
+        Ok(())
     }
 
     fn verify_runtime(&mut self, device: &Device) -> Result<()> {
@@ -244,7 +327,10 @@ impl Session {
         );
         let mut ext = Box::new(ExtBuffers::new(coded));
         let mut requested = Box::new(ExtBuffers::new(coded));
-        let mut param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+        let asked = |session: &Self| {
+            config::video_param(coded, bitrate_kbps, session.stream_preset, session.memory())
+        };
+        let mut param = asked(self)?;
         let mut coding1 = self.coding1_enabled;
         let mut coding2 = self.coding2_enabled;
         let mut coding3 = self.coding3_enabled;
@@ -273,7 +359,7 @@ impl Session {
                 self.coding3_enabled = false;
                 *ext = ExtBuffers::new(coded);
                 *requested = ExtBuffers::new(coded);
-                param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+                param = asked(self)?;
                 continue;
             }
             if !self.uses_vpl() && coded.codec != 2 && ext_buffer_refused(status) {
@@ -286,7 +372,7 @@ impl Session {
                     self.coding2_enabled = false;
                     *ext = ExtBuffers::new(coded);
                     *requested = ExtBuffers::new(coded);
-                    param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+                    param = asked(self)?;
                     continue;
                 }
                 if coding1 {
@@ -298,7 +384,7 @@ impl Session {
                     self.coding1_enabled = false;
                     *ext = ExtBuffers::new(coded);
                     *requested = ExtBuffers::new(coded);
-                    param = config::video_param(coded, bitrate_kbps, self.stream_preset)?;
+                    param = asked(self)?;
                     continue;
                 }
             }
@@ -310,7 +396,13 @@ impl Session {
         };
         query_out.ExtParam = ptrs.as_mut_ptr();
         query_out.NumExtParam = ext_count;
-        config::validate_param(&query_out, coded, bitrate_kbps, self.stream_preset)?;
+        config::validate_param(
+            &query_out,
+            coded,
+            bitrate_kbps,
+            self.stream_preset,
+            self.memory(),
+        )?;
 
         let mut request: mfxFrameAllocRequest = unsafe {
             // SAFETY: plain C struct; zeroing initializes reserved fields before QueryIOSurf
@@ -366,8 +458,13 @@ impl Session {
     }
 
     fn accept_parameters(&mut self, applied: mfxVideoParam, bitrate_kbps: u32) -> Result<()> {
-        let target =
-            config::validate_param(&applied, &self.coded, bitrate_kbps, self.stream_preset)?;
+        let target = config::validate_param(
+            &applied,
+            &self.coded,
+            bitrate_kbps,
+            self.stream_preset,
+            self.memory(),
+        )?;
         // SAFETY: GetVideoParam initialized the active `mfx` union member.
         let applied_mfx = unsafe { applied.__bindgen_anon_1.mfx };
         // SAFETY: `applied_mfx` came from GetVideoParam with its encoding union initialized.
@@ -761,6 +858,18 @@ impl Session {
     }
 }
 
+/// Opens a session that reads pictures on the graphics card, else one that gets them through main
+/// memory. A new one, because a session keeps its allocator.
+fn card_then_main<T>(refused: Refused, open: impl Fn(Refused) -> Result<T>) -> Result<T> {
+    if refused.is_some() {
+        return open(refused);
+    }
+    match open(refused.clone()) {
+        Err(error) if !error.is::<NotOnThisGpu>() => open(Some(format!("{error:#}"))),
+        result => result,
+    }
+}
+
 fn no_av1() -> NotOnThisGpu {
     NotOnThisGpu("this Intel GPU has no AV1 encoder. Select another codec on the device".into())
 }
@@ -815,4 +924,4 @@ impl Drop for Session {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

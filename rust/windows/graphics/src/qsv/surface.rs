@@ -1,4 +1,5 @@
-//! Owned system-memory frames and D3D11 staging readback for the QSV encoder.
+//! The QSV encoder's input frames: a texture on the graphics card each, or main memory filled
+//! through a D3D11 staging texture.
 
 use crate::capture::Device;
 use anyhow::{Context, Result, bail, ensure};
@@ -103,10 +104,13 @@ impl Shape {
     }
 }
 
-/// One reusable system-memory `mfxFrameSurface1`. The rectangle stays boxed
+/// One reusable `mfxFrameSurface1`. The rectangle stays boxed
 /// so oneVPL may safely retain its address while the frame is in flight.
 pub(super) struct SurfaceSlot {
     pub(super) surface: Box<mfxFrameSurface1>,
+    /// The picture, if it stays on the graphics card.
+    texture: Option<ID3D11Texture2D>,
+    /// The picture in main memory, else empty.
     _data: AlignedBuffer,
     pitch: usize,
     height: usize,
@@ -144,9 +148,34 @@ impl SurfaceSlot {
         surface.Data.__bindgen_anon_4.UV = unsafe { base.add(shape.uv_offset) };
         Ok(Self {
             surface,
+            texture: None,
             _data: data,
             pitch: shape.pitch,
             height: shape.height,
+        })
+    }
+
+    /// A picture on the graphics card: `texture`, which the runtime knows as `id`.
+    pub(super) fn on_card(
+        info: mfxFrameInfo,
+        vpl: bool,
+        id: mfxMemId,
+        texture: ID3D11Texture2D,
+    ) -> Result<Self> {
+        // SAFETY: a plain C structure; zero is right for every pointer to pixels and for `MemType`,
+        // which says "external" when unset.
+        let mut surface: Box<mfxFrameSurface1> = Box::new(unsafe { zeroed() });
+        if vpl {
+            surface.Version.Version = 257;
+        }
+        surface.Info = info;
+        surface.Data.MemId = id;
+        Ok(Self {
+            surface,
+            texture: Some(texture),
+            _data: AlignedBuffer::new_zeroed(0)?,
+            pitch: 0,
+            height: 0,
         })
     }
 
@@ -157,6 +186,39 @@ impl SurfaceSlot {
     pub(super) fn as_mut_ptr(&mut self) -> *mut mfxFrameSurface1 {
         self.surface.as_mut() as *mut mfxFrameSurface1
     }
+}
+
+/// Copies a converted picture into `slot`'s texture. Nothing waits: the card does the conversion,
+/// this copy and the encoding in the order they were asked for.
+pub(super) fn copy_on_card(
+    gpu: &Device,
+    lock: &ID3D11Multithread,
+    source: &ID3D11Texture2D,
+    slot: &SurfaceSlot,
+    shape: Shape,
+) -> Result<()> {
+    let target = slot
+        .texture
+        .as_ref()
+        .context("Quick Sync picture without a texture")?;
+    // The target has the coded size, a multiple of 16; the picture may have fewer rows.
+    let picture = D3D11_BOX {
+        left: 0,
+        top: 0,
+        front: 0,
+        right: shape.width as u32,
+        bottom: shape.height as u32,
+        back: 1,
+    };
+    let _guard = DeviceLock::enter(lock);
+    // SAFETY: both textures are live, on this device and of one format; the box is even, inside
+    // the source and no larger than the target.
+    unsafe {
+        gpu.context
+            .CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, Some(&picture));
+        gpu.context.Flush();
+    }
+    Ok(())
 }
 
 pub(super) struct StagingTexture {

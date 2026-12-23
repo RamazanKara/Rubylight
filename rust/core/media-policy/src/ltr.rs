@@ -284,7 +284,9 @@ impl References {
         Self::default().plan(0, true)
     }
     /// Repairs whatever a decoder can still order, even where a keyframe
-    /// would be smaller: for measuring what [`Self::invalidate`] weighs.
+    /// would be smaller: for an encoder that holds a repair to the size of its
+    /// other pictures (Quick Sync), and for measuring what [`Self::invalidate`]
+    /// weighs.
     pub fn repair_whatever_it_costs(&mut self) {
         self.whatever_it_costs = true;
     }

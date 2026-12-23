@@ -1,5 +1,7 @@
 //! How far one window's picture got, and when. A failed start then says in
-//! the host's log which step it was at. Times and step names only.
+//! the host's log which step it was at. While it runs, a line every ten
+//! seconds says how often each step ran and which share of the time it took.
+//! Times and step names only.
 
 use std::{
     fmt,
@@ -22,10 +24,12 @@ pub(in crate::workstation) enum Step {
     Deliver,
     /// Ask the worker for the game's sound.
     Sound,
+    /// Ask the worker for its checks once more before that sound leaves.
+    SoundCheck,
 }
 
 impl Step {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Look,
         Self::Isolation,
         Self::Refresh,
@@ -33,6 +37,7 @@ impl Step {
         Self::Poll,
         Self::Deliver,
         Self::Sound,
+        Self::SoundCheck,
     ];
 
     const fn name(self) -> &'static str {
@@ -44,7 +49,66 @@ impl Step {
             Self::Poll => "poll",
             Self::Deliver => "deliver",
             Self::Sound => "sound",
+            Self::SoundCheck => "sound check",
         }
+    }
+}
+
+/// How long one line about the running steps covers.
+const SPAN: Duration = Duration::from_secs(10);
+
+/// What the steps cost since the last line.
+struct Spent {
+    since: Instant,
+    steps: [(u32, Duration, Duration); Step::ALL.len()],
+    pictures: u32,
+    sounds: u32,
+}
+
+impl Spent {
+    fn new(since: Instant) -> Self {
+        Self {
+            since,
+            steps: Default::default(),
+            pictures: 0,
+            sounds: 0,
+        }
+    }
+
+    fn add(&mut self, step: Step, took: Duration) {
+        let (count, sum, longest) = &mut self.steps[step as usize];
+        *count += 1;
+        *sum += took;
+        *longest = took.max(*longest);
+    }
+}
+
+/// `59.8 pictures/s, 200.1 sound packets/s; look 120x 31% (2.6 ms, longest 9.0 ms)`
+impl fmt::Display for Spent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let span = self.since.elapsed().as_secs_f64().max(0.001);
+        write!(
+            f,
+            "{:.1} pictures/s, {:.1} sound packets/s",
+            f64::from(self.pictures) / span,
+            f64::from(self.sounds) / span
+        )?;
+        let mut separator = "; ";
+        for step in Step::ALL {
+            let (count, sum, longest) = self.steps[step as usize];
+            if count != 0 {
+                write!(
+                    f,
+                    "{separator}{} {count}x {:.0}% ({:.1} ms, longest {:.1} ms)",
+                    step.name(),
+                    sum.as_secs_f64() * 100.0 / span,
+                    sum.as_secs_f64() * 1000.0 / f64::from(count),
+                    longest.as_secs_f64() * 1000.0
+                )?;
+                separator = ", ";
+            }
+        }
+        Ok(())
     }
 }
 
@@ -54,6 +118,7 @@ pub(in crate::workstation) struct Opening {
     last: Option<(Step, Instant, bool)>,
     /// When each step first succeeded, and how long that took.
     first: [Option<(Duration, Duration)>; Step::ALL.len()],
+    spent: Spent,
 }
 
 impl Opening {
@@ -62,6 +127,7 @@ impl Opening {
             since,
             last: None,
             first: Default::default(),
+            spent: Spent::new(since),
         }
     }
 
@@ -75,16 +141,35 @@ impl Opening {
             return false;
         };
         *running = false;
+        let now = Instant::now();
+        self.spent.add(*step, now.saturating_duration_since(*began));
         let first = &mut self.first[*step as usize];
         if first.is_some() {
             return false;
         }
-        let now = Instant::now();
         *first = Some((
             now.saturating_duration_since(self.since),
             now.saturating_duration_since(*began),
         ));
         true
+    }
+
+    /// One picture or one packet of sound went to the device.
+    pub(in crate::workstation) fn sent(&mut self, step: Step) {
+        match step {
+            Step::Sound => self.spent.sounds += 1,
+            _ => self.spent.pictures += 1,
+        }
+    }
+
+    /// What the last ten seconds cost, once they are over.
+    pub(in crate::workstation) fn spent(&mut self, now: Instant) -> Option<String> {
+        if now.saturating_duration_since(self.spent.since) < SPAN {
+            return None;
+        }
+        let line = self.spent.to_string();
+        self.spent = Spent::new(now);
+        Some(line)
     }
 
     /// Run one step. An error leaves it as the one that was running.
@@ -147,5 +232,31 @@ mod tests {
         opening.begin(Step::Look);
         assert!(!opening.done());
         assert!(opening.to_string().contains(" after look for "));
+    }
+
+    #[test]
+    fn ten_seconds_make_one_line_with_the_rates_and_the_share_of_each_step() {
+        let start = Instant::now().checked_sub(SPAN).unwrap();
+        let mut opening = Opening::new(start);
+        assert!(opening.spent(start + SPAN / 2).is_none());
+        for _ in 0..600 {
+            opening.spent.add(Step::Look, Duration::from_millis(5));
+            opening.sent(Step::Deliver);
+        }
+        opening.spent.add(Step::Sound, Duration::from_millis(500));
+        opening.sent(Step::Sound);
+        let line = opening.spent(Instant::now()).unwrap();
+        assert!(
+            line.contains(" pictures/s, 0.1 sound packets/s; "),
+            "{line}"
+        );
+        assert!(line.contains("look 600x "), "{line}");
+        assert!(
+            line.contains("% (5.0 ms, longest 5.0 ms), sound 1x "),
+            "{line}"
+        );
+        // The next line starts from nothing.
+        assert!(opening.spent(Instant::now()).is_none());
+        assert!(!opening.spent.to_string().contains("look"));
     }
 }

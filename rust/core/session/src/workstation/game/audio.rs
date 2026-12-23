@@ -3,7 +3,7 @@
 //! no opportunity to substitute a desktop mix or restart the RTP counter.
 
 use super::{
-    AccessUnit, Coordinator, CoordinatorError, GameWindow, ProviderError, WindowSource,
+    AccessUnit, Coordinator, CoordinatorError, GameWindow, ProviderError, Step, WindowSource,
     WorkstationProvider, unavailable,
 };
 use butterpollo_crypto::aead_media::MediaSuite;
@@ -164,6 +164,7 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
         if !send(&sender.packets) {
             return Err(unavailable());
         }
+        self.feed.opening.sent(Step::Sound);
         Ok(true)
     }
 }

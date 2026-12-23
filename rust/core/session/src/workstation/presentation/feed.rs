@@ -425,10 +425,9 @@ impl<S: WindowSource> Feed<S> {
         host: &mut Coordinator<P>,
         receiver: &Receiver,
     ) -> Result<(), CoordinatorError> {
-        self.source
-            .as_mut()
-            .ok_or_else(stale)?
-            .recheck()
+        let source = self.source.as_mut().ok_or_else(stale)?;
+        self.opening
+            .run(Step::SoundCheck, || source.recheck())
             .map_err(CoordinatorError::Provider)?;
         self.check_approval(host)?;
         if !self.surface.active.load(Ordering::Acquire)

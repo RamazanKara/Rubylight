@@ -197,6 +197,9 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
         send: impl FnOnce(&[Vec<u8>]) -> bool,
     ) -> Result<bool, CoordinatorError> {
         let result = self.poll_live(host, now, send);
+        if let Some(spent) = self.feed.opening.spent(now) {
+            tracing::info!(%spent, "the background game's stream");
+        }
         self.finish_poll(result)
     }
 
@@ -285,6 +288,9 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
         })?;
         if self.feed.opening.done() {
             tracing::info!(progress = %self.feed.opening, "the background game's first picture");
+        }
+        if sent {
+            self.feed.opening.sent(Step::Deliver);
         }
         Ok(sent)
     }

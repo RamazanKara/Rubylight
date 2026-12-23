@@ -109,6 +109,8 @@ pub enum AppStop<'a> {
     TeardownWedged,
     /// The deferred app failed to start.
     LaunchFailed,
+    /// Its device came back by itself, and another Windows account signed in.
+    OtherAccount,
     /// The host shuts down; `deadline` is the end of its stop wait, less the
     /// margin main keeps for the route to go back.
     Shutdown { deadline: Instant },
@@ -129,6 +131,7 @@ impl<'a> AppStop<'a> {
             Self::Paused => "paused",
             Self::TeardownWedged => "wedged stream teardown",
             Self::LaunchFailed => "launch failed",
+            Self::OtherAccount => "another Windows account signed in",
             Self::Shutdown { .. } => "shutdown",
             #[cfg(any(test, feature = "test-support"))]
             Self::Test => "test",
@@ -788,6 +791,7 @@ impl Host {
         );
         let session = crate::session_control::Control::new(&directory);
         let encoder_starts = super::encoder_starts::EncoderStarts::new(directory.clone());
+        let session_return = crate::session_return::Returns::new(&directory);
         let session_history = crate::session_history::History::load(&directory);
         let stream_tips = crate::stream_tips::StreamTips::load(&directory, config.stream_tips());
         let steam_account = crate::steam_account::Keeper::load(&directory);
@@ -958,6 +962,7 @@ impl Host {
             probed_encoder: Mutex::new(""),
             rehearsal_note: Default::default(),
             encoder_starts,
+            session_return,
             codec_missing: Mutex::new(Vec::new()),
             radeon: crate::radeon_session::Radeon::default(),
             game_files: crate::game_files::GameFiles::default(),

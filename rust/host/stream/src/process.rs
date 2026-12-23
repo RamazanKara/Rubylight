@@ -83,6 +83,9 @@ pub struct RunningApp {
     /// An app launched before anyone signed in, started once a user does.
     pub deferred: Option<(App, HashMap<String, String>)>,
     deferred_check: std::time::Instant,
+    /// Whom the device that opened it came back for by itself after a Windows session switch: it
+    /// starts for nobody else ([`crate::session_return`]).
+    pub returned: Option<butterpollo_session::session::session_return::Returned>,
     /// A game Steam starts, followed through its install folder.
     steam: Option<butterpollo_session::steam::Tracker>,
     steam_check: std::time::Instant,
@@ -345,6 +348,7 @@ impl RunningApp {
             state_events: None,
             deferred: None,
             deferred_check: std::time::Instant::now(),
+            returned: None,
             steam: None,
             steam_check: std::time::Instant::now(),
             steam_big_picture: butterpollo_session::steam_big_picture::State::default(),

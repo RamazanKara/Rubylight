@@ -54,6 +54,7 @@ pub mod session_control;
 pub mod session_end;
 pub mod session_history;
 pub mod session_notes;
+pub mod session_return;
 pub mod settings_backup;
 #[cfg(any(debug_assertions, test))]
 mod soak_fault;

@@ -1,6 +1,7 @@
 //! Windows sessions: the console, the user's, and reattaching a disconnected console.
 
 use super::*;
+use butterpollo_session::session::session_return::Owner;
 
 /// The session attached to the physical console.
 pub fn console_session() -> u32 {
@@ -313,6 +314,49 @@ pub(crate) fn session_user_sid(session: u32) -> Result<String> {
         owned(token)
     };
     token_user_sid(&token)
+}
+
+/// Whose session `session` is. Only a host running as SYSTEM can tell.
+pub fn session_owner(session: u32) -> Owner {
+    // Between two sessions the console has none.
+    if session == u32::MAX {
+        return Owner::Unknown;
+    }
+    let mut token = HANDLE::default();
+    // SAFETY: `token` is a valid out-pointer, and the token returned is owned once.
+    let queried = unsafe { WTSQueryUserToken(session, &mut token) };
+    owner_of(
+        session,
+        queried
+            .map(|()| owned(token))
+            .map_err(classify_user_token_error),
+    )
+}
+/// [`session_owner`] of the host's own session.
+pub fn own_session_owner() -> Owner {
+    match current_session() {
+        Ok(session) => owner_of(session, own_session_user_token(session)),
+        Err(_) => Owner::Unknown,
+    }
+}
+pub(super) fn owner_of(session: u32, token: Result<OwnedHandle>) -> Owner {
+    match token.and_then(|token| token_user_sid(&token)) {
+        Ok(sid) => {
+            let name = crate::workstation::session_field(session, WTSUserName).unwrap_or_default();
+            // An account of this PC has the PC's own name for a domain. Neither name is asked of
+            // a domain controller, and neither is logged.
+            let domain = crate::workstation::session_field(session, WTSDomainName);
+            let local = domain.is_some_and(|domain| {
+                crate::net::computer_name(
+                    windows::Win32::System::SystemInformation::ComputerNameNetBIOS,
+                )
+                .is_some_and(|pc| pc.eq_ignore_ascii_case(&domain))
+            });
+            Owner::signed_in(sid, &name, local)
+        }
+        Err(error) if is_no_signed_in_user(&error) => Owner::Nobody,
+        Err(_) => Owner::Unknown,
+    }
 }
 
 pub(super) fn same_disconnected_owner(

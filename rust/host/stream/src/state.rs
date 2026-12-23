@@ -275,6 +275,8 @@ pub struct Host {
     pub rehearsal_note: rehearsal_note::RehearsalNote,
     /// Encoder starts under way, and what an earlier host died of in one.
     pub encoder_starts: Arc<encoder_starts::EncoderStarts>,
+    /// Which devices come back by themselves after a Windows session switch, and to whom.
+    pub session_return: crate::session_return::Returns,
     /// Why each codec the last probe pass did not advertise is missing.
     pub codec_missing: Mutex<Vec<butterpollo_media_policy::codec_support::Unavailable>>,
     /// Which session changed Radeon settings, and when they go back.

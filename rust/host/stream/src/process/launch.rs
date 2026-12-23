@@ -4,7 +4,10 @@ use super::RunningApp;
 use super::commands::{app_bool, exit_timeout, expand};
 use super::focus::running_settings_unwatched;
 use anyhow::{Context, Result};
-use butterpollo_session::state::{App, PrepCommand};
+use butterpollo_session::{
+    session::session_return::Owner,
+    state::{App, PrepCommand},
+};
 use std::collections::{BTreeMap, HashMap};
 
 /// Sanitizes an application display name before placing it in `SUNSHINE_APP_NAME` /
@@ -107,6 +110,12 @@ pub fn launch(
 ) -> Result<RunningApp> {
     // Reading the signed-in user's environment opens their token: a launch stage of its own.
     let environment = crate::nvhttp::launch::timed("app environment", || {
+        // "I forgot my PIN" signs in an account of Windows' own for a moment. The game waits for
+        // the player, as at the sign-in screen.
+        anyhow::ensure!(
+            butterpollo_win_io::process::own_session_owner() != Owner::Windows,
+            "an account of Windows' own is signed in for a moment"
+        );
         butterpollo_win_io::process::user_environment()
     });
     launch_with_environment(h, app, args, environment)

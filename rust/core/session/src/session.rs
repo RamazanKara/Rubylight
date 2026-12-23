@@ -20,15 +20,17 @@ mod launch;
 mod link;
 mod pacing;
 mod registry;
+pub mod session_return;
 mod stats;
 mod warnings;
 pub use frame_warp::{FrameWarpState, Outgoing as FrameWarpOutgoing, Params as FrameWarpParams};
 pub use launch::{
     AudioPreparation, CLAIM_LIMIT, GUEST_ROOM_OPTION, GUEST_ROOM_OUTPUT_OPTION, LAUNCH_WAIT,
-    Launch, Preparation, RTSP_LEASE, Seat, Transport,
+    Launch, Preparation, RETURNED_FOR_OPTION, RTSP_LEASE, Seat, Transport,
 };
 pub use link::LINK_WARNING;
 pub use registry::Sessions;
+use session_return::Switch;
 pub use stats::Stats;
 pub use warnings::{EVENT_PERIOD, Warning, Warnings};
 
@@ -871,17 +873,23 @@ impl<P, A> Session<P, A> {
     /// [`SESSION_SWITCH_TERMINATION`]: it reconnects to the next host and
     /// starts its game again.
     pub fn termination_reason(&self) -> u32 {
-        self.termination_reason_when(session_switching())
+        self.termination_reason_when(if session_switching() {
+            Switch::ComesBack
+        } else {
+            Switch::No
+        })
     }
-    /// [`Self::termination_reason`] for a caller that knows whether a session switch ends this
-    /// stream. It is a question about this end only, so nothing is noted for later ones.
-    pub fn termination_reason_when(&self, switching: bool) -> u32 {
+    /// [`Self::termination_reason`] for a caller that knows what a session switch means for this
+    /// stream. It is a question about this end only, so nothing is noted for later ones. A stream
+    /// that stays away ends quietly, also when it failed as its display went with the session.
+    pub fn termination_reason_when(&self, switch: Switch) -> u32 {
+        let asked = self.launch.asks_about_session_switch();
+        if asked && switch == Switch::StaysAway {
+            return 0x8003_0023;
+        }
         termination_reason_for(
-            switching,
-            self.launch
-                .options
-                .get(SESSION_SWITCH_LAUNCH_PARAMETER)
-                .is_some_and(|value| value == "1"),
+            switch == Switch::ComesBack,
+            asked,
             self.failed(),
             self.encoder_failed.load(Ordering::Acquire),
         )

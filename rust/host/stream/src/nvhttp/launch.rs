@@ -311,6 +311,7 @@ pub fn start(h: Shared, connection: Connection, args: Args, resume: bool) -> Res
         let mut launch =
             build_launch_session(&connection, &args, client, app_id, role, key, key_id);
         launch.timeline = timing.0.clone();
+        crate::session_return::bind(&h, &mut launch).map_err(|words| LaunchFailure(503, words))?;
         if let Some(id) = guest {
             launch.options.insert(
                 butterpollo_session::multiclient::LAUNCH_OPTION.into(),

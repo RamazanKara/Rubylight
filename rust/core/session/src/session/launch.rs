@@ -1,5 +1,5 @@
 //! Launches: a prepared stream waiting for its client's RTSP handshake.
-use super::{Role, Warnings};
+use super::{Role, Warnings, session_return::Returned};
 use crate::state::Client;
 use anyhow::{Result, bail};
 use std::{
@@ -135,7 +135,27 @@ pub const GUEST_ROOM_OPTION: &str = "rlGuestRoom";
 /// Set only by the host; stripped from client query parameters.
 pub const GUEST_ROOM_OUTPUT_OPTION: &str = "rlGuestRoomOutput";
 
+/// The account a device came back for by itself after a Windows session switch, empty when nobody
+/// was signed in ([`Launch::returned`]). Set only by the host; stripped from client query parameters.
+pub const RETURNED_FOR_OPTION: &str = "rlReturnedFor";
+
 impl<P, A> Launch<P, A> {
+    /// Whether the client wants to hear of a Windows session switch (`rlSessionSwitch=1`).
+    pub fn asks_about_session_switch(&self) -> bool {
+        self.options
+            .get(super::SESSION_SWITCH_LAUNCH_PARAMETER)
+            .is_some_and(|value| value == "1")
+    }
+    /// Whom the device came back for by itself; `None` for a launch somebody pressed.
+    pub fn returned(&self) -> Option<Returned> {
+        self.options
+            .get(RETURNED_FOR_OPTION)
+            .map(|account| Returned((!account.is_empty()).then(|| account.clone())))
+    }
+    pub fn set_returned(&mut self, returned: Returned) {
+        self.options
+            .insert(RETURNED_FOR_OPTION.into(), returned.0.unwrap_or_default());
+    }
     /// Its game runs beside the host's own app and the PC's desktop, in a
     /// co-op instance or a Windows session of its own. It neither ends the
     /// host's streams nor ends with them.

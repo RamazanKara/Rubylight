@@ -157,7 +157,7 @@ fn application_finished_with(
 /// session identity. It replaces the placeholder only if that still runs.
 fn start_deferred(h: &Shared) {
     let pending = h.current_app.lock().unwrap().as_mut().and_then(|app| {
-        app.take_ready_deferred()
+        app.take_ready_deferred(butterpollo_win_io::process::own_session_owner)
             .map(|(app_config, args)| (app_config, args, app.generation.clone(), app.owner.clone()))
     });
     let Some((app, args, generation, owner)) = pending else {
@@ -684,6 +684,9 @@ pub async fn maintain(
     // pass sharing a single OS process/window snapshot per tick.
     let mut look_at = Instant::now();
     let looking = Arc::new(AtomicBool::new(false));
+    // Who is signed in, for streams that a Windows session switch ends or brought back.
+    let mut owner_at = Instant::now();
+    let owner_asked = Arc::new(AtomicBool::new(false));
     let mut wake_at = Instant::now();
     let waking = Arc::new(AtomicBool::new(false));
     let library_ticking = Arc::new(AtomicBool::new(false));
@@ -756,6 +759,11 @@ pub async fn maintain(
             // stream's frame rate. On a resting host it would only rewrite
             // an unchanged journal.
             spawn_session_tick(&h, &ticking);
+            if Instant::now() >= owner_at && crate::session_return::watches(&h) {
+                owner_at = Instant::now() + Duration::from_secs(1);
+                let h = h.clone();
+                spawn_exclusive(&owner_asked, move || crate::session_return::watch(&h));
+            }
             start_deferred(&h);
             deferred_limiter.poll(&h, Instant::now());
         }

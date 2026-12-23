@@ -816,7 +816,7 @@ async fn run_logged(
     }
     if butterpollo_session::session::session_switching() {
         tracing::info!(
-            "the host restarts for a Windows session switch; clients that asked reconnect to the next host and start their game again"
+            "the host restarts for a Windows session switch; a device in use may come back to the next one"
         );
     }
     match media.clients_told_of_shutdown(left(session_end::CLIENTS_WAIT)) {

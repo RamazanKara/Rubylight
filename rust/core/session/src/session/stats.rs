@@ -352,6 +352,16 @@ impl<P, A> Session<P, A> {
         self.stats.last_input.ms_ago(self.started, Instant::now())
     }
 
+    /// How long ago the client last sent input of any kind; `None` if it never did.
+    pub fn last_input(&self) -> Option<Duration> {
+        let ago = self.last_input_ms_ago();
+        [ago.keyboard, ago.mouse, ago.touch, ago.controller]
+            .into_iter()
+            .flatten()
+            .min()
+            .map(Duration::from_millis)
+    }
+
     /// Notes a new picture whose last packet was just handed to the socket: for a client
     /// that asked for host timing (0x5536) and for the host-side record. `rtp_timestamp` is
     /// the picture's RTP timestamp on the wire and `epoch` the media clock's start.

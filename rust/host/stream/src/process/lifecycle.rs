@@ -4,7 +4,7 @@ use super::RunningApp;
 use super::commands::{MenuRun, directory, expand};
 use super::focus::{ExitAction, ProcessScan, SETTINGS_WATCH, exit_action, watches_program};
 use anyhow::Result;
-use butterpollo_session::state::App;
+use butterpollo_session::{session::session_return::Owner, state::App};
 use butterpollo_win_io::process::Process;
 use std::{collections::HashMap, time::Duration};
 
@@ -282,15 +282,26 @@ impl RunningApp {
         self.menu_undo.record(index, command);
         Some(run)
     }
-    /// The deferred app, once a user has signed in (checked once a second).
-    pub fn take_ready_deferred(&mut self) -> Option<(App, HashMap<String, String>)> {
+    /// The deferred app, once a user has signed in (checked once a second). An account Windows
+    /// signs in for itself is no user yet, and a device that came back by itself has its game
+    /// started only for the account it came back for; [`crate::session_return`] ends the others.
+    pub fn take_ready_deferred(
+        &mut self,
+        owner: impl FnOnce() -> Owner,
+    ) -> Option<(App, HashMap<String, String>)> {
         if self.deferred.is_none() || self.deferred_check.elapsed() < Duration::from_secs(1) {
             return None;
         }
         self.deferred_check = std::time::Instant::now();
-        butterpollo_win_io::process::user_signed_in()
-            .then(|| self.deferred.take())
-            .flatten()
+        let owner = owner();
+        let starts = matches!(owner, Owner::Account(_))
+            && !self.returned.as_ref().is_some_and(|r| r.ends_for(&owner));
+        starts.then(|| self.deferred.take()).flatten()
+    }
+    /// The next [`Self::take_ready_deferred`] looks without waiting out its second.
+    #[cfg(test)]
+    pub(crate) fn look_for_sign_in_now(&mut self) {
+        self.deferred_check -= Duration::from_secs(2);
     }
     /// Whether the next [`Self::exited`] wants the PC's process list: a Steam
     /// game is looked for in it once a second. The caller reads the list

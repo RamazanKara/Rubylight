@@ -334,7 +334,8 @@ pub fn build_launch(
             .and_then(|rate| parse_launch_mode_rate(rate).ok())
             .map_or(0, |rate| rate.0),
         audio_preparation: Default::default(),
-        // A guest's id and PC-owned guest room options are the host's to set, never the client's.
+        // A guest's id, PC-owned guest room options and whom a device came back for are the host's
+        // to set, never the client's.
         options: args
             .iter()
             .filter(|(k, _)| {
@@ -343,6 +344,7 @@ pub fn build_launch(
                     butterpollo_session::multiclient::LAUNCH_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OPTION
                         | butterpollo_session::session::GUEST_ROOM_OUTPUT_OPTION
+                        | butterpollo_session::session::RETURNED_FOR_OPTION
                 )
             })
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -787,6 +789,8 @@ pub(super) fn prepare_launch_app(
                 rate.rounded().to_string(),
             );
         }
+        // Preparing the display took a while: somebody else may have signed in since.
+        crate::session_return::allowed(h, launch).map_err(|words| LaunchFailure(503, words))?;
         if let Some(app) = app {
             crate::game_updates::note_at_start(h, app);
         }
@@ -815,7 +819,8 @@ pub(super) fn retain_launch_app(
     if launch.is_guest_room() {
         return;
     }
-    if let Some(running) = prepared_app {
+    if let Some(mut running) = prepared_app {
+        running.returned = launch.returned();
         let mut current = h.current_app.lock().unwrap();
         if current.is_none() {
             let started = running.started_event();
@@ -827,6 +832,12 @@ pub(super) fn retain_launch_app(
             tracing::warn!("another application started meanwhile; this launch's app is stopped");
             drop(running);
         }
+    } else if launch.role == Role::Stream
+        && let Some(running) = &mut *h.current_app.lock().unwrap()
+        && same_device(&running.owner, &launch.client.uuid)
+    {
+        // Its device's newest launch says for whom it still waits.
+        running.returned = launch.returned();
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = h.reconnect_fixture() {

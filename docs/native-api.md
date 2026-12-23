@@ -894,6 +894,7 @@ Listed for devices with View or Launch while the PC has Lossless Scaling (`lossl
 - `enabled` and `base_fps`: the choice saved for the game, in the fields the console edits. `base_fps` is the frame rate the PC holds the game at; `null` is half of `target_fps`.
 - `target_fps`: the frame rate frames are generated up to. One set for the game in the console always counts. Else it is the stream's rate or the device's screen rate, whichever is lower. A client says its screen's rate in the stream's `ANNOUNCE` as `a=x-rl-video[0].screenRateX100:9000` (hundredths of a hertz, 1000 to 100000) and only when the device reported one; without it the stream's rate counts.
 - `holds_base`: this PC has a frame limiter that can hold the game at `base_fps`. `can_change`: the caller has Launch and host control. `app`: the game's name.
+- `replaces_game_frames`: the console says the game generates its own frames (**Provided by the game**). Switching on replaces that, so a client says so beforehand; switching off, or a start that fails, brings it back. Left out when false.
 
 A request says on or off and a base rate, nothing else: which program runs, its profile and the target stay the PC's. While the game runs, the PC starts or closes Lossless Scaling for it, behind the game's window; where it can't, because it doesn't know the game's process, the answer is `next_start`. A start that fails turns the saved choice off again. What Rubylight wrote into Lossless Scaling's settings is taken out again when it ends, as after every game.
 

@@ -98,6 +98,16 @@ test('display switches say when another choice takes their place', () => {
   assert.match(set, /Not used: turn on Keep one display identity for this app first/);
 });
 
+test('a frame generation chosen here is newer than what the menu in the stream would bring back', () => {
+  const saved = { 'frame-generation-mode': 'lossless-scaling', 'frame-generation-mode-replaced': 'game-provided' };
+  const untouched = new AppDraft(app(saved)).record();
+  assert.equal(untouched['frame-generation-mode-replaced'], 'game-provided');
+  const draft = new AppDraft(app(saved));
+  draft.setText('frame-generation-mode', '');
+  draft.setText('frame-generation-mode', 'lossless-scaling');
+  assert.ok(!('frame-generation-mode-replaced' in draft.record()));
+});
+
 test('the legacy frame generation switch is inactive while Frame generation is set, and the inert fix is gone', () => {
   const plain = video(new AppDraft(app({})));
   assert.doesNotMatch(plain, /Frame generation limiter fix/);
@@ -106,6 +116,8 @@ test('the legacy frame generation switch is inactive while Frame generation is s
   // Even None is a value: display_session.rs then ignores the legacy switch.
   const set = video(new AppDraft(app({ 'frame-generation-mode': 'none', 'gen1-framegen-fix': true })));
   assert.match(set, /Not used: Frame generation above is set and takes its place\./);
+  // And it reads as None, not as a choice of its own.
+  assert.doesNotMatch(set, /Saved custom choice/);
   // The editor no longer writes the removed switch; the host strips a saved one.
   assert.ok(!('frame-gen-limiter-fix' in new AppDraft(app({})).record()));
 });

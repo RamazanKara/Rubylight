@@ -126,6 +126,35 @@ fn the_choice_is_kept_for_the_game_and_runs_from_its_next_start_on() {
 }
 
 #[test]
+fn a_game_that_generates_its_own_frames_gets_that_back_when_switched_off() {
+    let f = host(json!({"frame-generation-mode": "game-provided"}));
+    let (device, stream) = play(&f, GAME);
+    let mode = |app: &App| app.extra.get("frame-generation-mode").cloned();
+    let before = status(&f.host, &device.uuid).unwrap();
+    assert!(before.state == State::Off && before.replaces_game_frames);
+
+    let on = set(&f.host, &device.uuid, ON).unwrap();
+    assert_eq!((on.state, on.choice), (State::NextStart, ON));
+    assert!(!on.replaces_game_frames);
+    assert_eq!(mode(&app(&f, GAME)), Some("lossless-scaling".into()));
+    // The game that runs still generates its own.
+    let running = crate::stream::launch_app(&f.host, &stream.launch).unwrap();
+    assert_eq!(mode(&running), Some("game-provided".into()));
+
+    let off = set(&f.host, &device.uuid, OFF).unwrap();
+    assert!(off.state == State::Off && off.replaces_game_frames);
+    assert_eq!(mode(&app(&f, GAME)), Some("game-provided".into()));
+
+    // The same after a start that failed.
+    set(&f.host, &device.uuid, ON).unwrap();
+    worker(&f, Worker::Failed("it closed again".into()));
+    give_up(&f.host, &app(&f, GAME), "it closed again".into(), true);
+    assert_eq!(mode(&app(&f, GAME)), Some("game-provided".into()));
+    let failed = status(&f.host, &device.uuid).unwrap();
+    assert!(matches!(failed.state, State::Failed(_)) && failed.replaces_game_frames);
+}
+
+#[test]
 fn only_a_game_the_device_streams_itself_can_be_switched() {
     let f = host(json!({}));
     let device = device(&f);

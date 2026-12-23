@@ -28,6 +28,13 @@ impl Probe {
             query: query.context("D3D11 returned no event query")?,
         })
     }
+    /// Whether Windows goes on counting this GPU's 3D part as busy after an
+    /// NVENC picture until other work, such as this query, reaches it: seen
+    /// on NVIDIA with hardware-accelerated GPU scheduling (#315).
+    pub fn ends_a_count(&self) -> bool {
+        butterpollo_media_policy::encoder_gpu::is_nvidia(self.gpu.vendor)
+            && crate::gpu_priority::hardware_scheduled(&self.gpu)
+    }
     /// Submits the query to the GPU.
     pub fn issue(&self) {
         // SAFETY: the query belongs to this device; only this probe uses its context.

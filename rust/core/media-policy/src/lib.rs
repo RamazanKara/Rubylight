@@ -126,6 +126,7 @@ pub(crate) type TestWarnings = RecordedWarnings;
 mod abr_sim;
 pub mod adaptive_bitrate;
 pub mod adaptive_pacing;
+pub mod after_picture;
 pub mod app_window;
 pub mod arrival_gaps;
 pub mod audio;

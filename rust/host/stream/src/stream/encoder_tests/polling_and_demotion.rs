@@ -5,6 +5,29 @@ use super::{MockEncoder, frame};
 use crate::stream::video::{CountedFailures, count_rebuild_failure};
 
 #[test]
+fn only_an_encoder_s_output_wakes_the_query_after_a_picture() -> Result<()> {
+    let (_probe, pictures) = crate::stall_watch::Pictures::followed_by_this_thread();
+    let mut recovery = EncoderRecovery {
+        pictures,
+        ..Default::default()
+    };
+    // One picture, and then a screen that stands still for a second.
+    recovery.pictures.submitted(true, true);
+    std::thread::sleep(Duration::from_millis(1010));
+    recovery.pictures.submitted(false, true);
+    let parked = || {
+        let begin = Instant::now();
+        std::thread::park_timeout(Duration::from_millis(200));
+        begin.elapsed() >= Duration::from_millis(150)
+    };
+    recovery.output(vec![], Instant::now)?;
+    assert!(parked(), "nothing came out");
+    recovery.output(vec![frame(true)], Instant::now)?;
+    assert!(!parked(), "a picture came out");
+    Ok(())
+}
+
+#[test]
 fn a_traced_poll_records_its_span_and_a_claim_names_the_one_it_held() -> Result<()> {
     let mut recovery = EncoderRecovery {
         queries: Some(Vec::new()),

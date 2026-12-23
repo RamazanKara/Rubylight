@@ -966,6 +966,54 @@ test('Stream with the WebRTC server off turns it on in one click and restarts Ru
   assert.deepEqual(writes.filter(write => write.path === '/api/config').map(write => write.body), [{ webrtc_server: true }]);
 });
 
+test('a touched Search opens its field in the button’s place, a click and Ctrl+K open it in the middle', async t => {
+  const { page } = await fixture(t);
+  // Longer words than English has, in the button and in the field.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'languages', { value: ['de'] }));
+  await page.goto(base + '/help');
+  const field = page.locator('dialog[open] input[role=combobox]');
+  const middle = async () => {
+    const box = await page.locator('dialog[open]').boundingBox();
+    const { width } = page.viewportSize();
+    assert.ok(Math.abs(box.x + box.width / 2 - width / 2) < 1, `${width} px wide: ${JSON.stringify(box)}`);
+  };
+  const close = async () => { await page.keyboard.press('Escape'); await field.waitFor({ state: 'detached' }); };
+  const session = await page.context().newCDPSession(page);
+  // The rail's button on a wide window, the top bar's on narrow ones down to a small phone, and a low window.
+  for (const [width, height] of [[1440, 900], [1000, 420], [860, 700], [600, 900], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    const button = page.locator('button.find');
+    await page.locator(width > 860 ? 'aside button.find' : '.topbar button.find').waitFor();
+    const at = await button.boundingBox();
+    const scrolled = await page.evaluate(() => scrollY);
+    for (const [x, y] of [[0.1, 0.1], [0.5, 0.5], [0.9, 0.9]]) {
+      const point = { x: at.x + at.width * x, y: at.y + at.height * y };
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await field.waitFor();
+      // From the first frame on: the phone hears of the field while the dialog still fades in.
+      const box = await field.boundingBox();
+      const under = point.x >= box.x && point.x <= box.x + box.width && point.y >= box.y && point.y <= box.y + box.height;
+      assert.ok(under, `${width} px wide: the finger at ${JSON.stringify(point)}, the field at ${JSON.stringify(box)}`);
+      assert.equal(await field.evaluate(element => element === document.activeElement), true);
+      const dialog = await page.locator('dialog[open]').boundingBox();
+      assert.ok(dialog.x >= 0 && dialog.y >= 0 && dialog.x + dialog.width <= width && dialog.y + dialog.height <= height, JSON.stringify(dialog));
+      assert.equal(await page.evaluate(() => scrollY), scrolled, 'the page stays where it was');
+      await close();
+    }
+    await button.click();
+    await middle();
+    await close();
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await middle();
+    await close();
+    await page.keyboard.press('Control+k');
+    await middle();
+    await close();
+  }
+});
+
 test('Ctrl+K finds a game, a device and an action from any page, and the old Help address still opens Help', async t => {
   const { page, writes } = await fixture(t);
   // The old address lands on Help, and the address bar says so.

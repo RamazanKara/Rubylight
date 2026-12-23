@@ -36,6 +36,15 @@ test('a dialog is named by its title and described by its description', async ()
   assert.match(out, new RegExp(`id="${description}"[^>]*>It needs a new PIN.`));
 });
 
+test('a dialog over a control starts with its field: the title is only spoken', async () => {
+  const over = { left: 20, top: 80, width: 200, height: 40 };
+  const out = await body('Dialog', { open: true, title: 'Search', over });
+  assert.match(out, /<dialog class="md [^"]*\bover\b[^"]*" style="--over-left: 20px; --over-middle: 100px;"/);
+  assert.match(out, /<header class="[^"]*visually-hidden/);
+  const middle = await body('Dialog', { open: true, title: 'Search' });
+  assert.doesNotMatch(middle, /\bover\b|--over|visually-hidden/);
+});
+
 test('a wide table scrolls in a named region that the keyboard can reach', async () => {
   const out = await body('Table', { caption: 'Connected devices', children: html('rows') });
   assert.match(out, /role="region" aria-label="Connected devices" tabindex="0"/);

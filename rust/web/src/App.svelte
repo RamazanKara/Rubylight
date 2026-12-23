@@ -59,6 +59,7 @@
   let lastPath = route.path + route.search;
   /** The quick switcher (Ctrl+K or ⌘K). */
   let switcherOpen = $state(false);
+  let switcherOver = $state.raw<DOMRect>();
   /** Bumped to draw the page again after the switcher synced the games the Games page lists. */
   let pageKey = $state(0);
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
@@ -188,11 +189,16 @@
     if (!switcherOpen && document.querySelector('dialog[open]')) return;
     event.preventDefault();
     if (!switcherOpen) menuOpen = pcOpen = false;
+    switcherOver = undefined;
     switcherOpen = !switcherOpen;
   }
 
-  function openSwitcher() {
+  function openSwitcher(event: MouseEvent & { currentTarget: HTMLElement }) {
     menuOpen = pcOpen = false;
+    // Touched, the field opens in the button's place: a phone that streams this PC opens its keyboard
+    // only for a field under the finger (Rubylight#338).
+    const touched = event instanceof PointerEvent && event.pointerType === 'touch';
+    switcherOver = touched ? event.currentTarget.getBoundingClientRect() : undefined;
     switcherOpen = true;
   }
 
@@ -413,7 +419,7 @@
       </nav>
     {/if}
   </div>
-  <QuickSwitcher bind:open={switcherOpen} {theme} ontheme={setTheme} onlibrarychanged={() => route.path === '/library' && pageKey++} />
+  <QuickSwitcher bind:open={switcherOpen} {theme} ontheme={setTheme} over={switcherOver} onlibrarychanged={() => route.path === '/library' && pageKey++} />
 {/if}
 
 <ConfirmHost />

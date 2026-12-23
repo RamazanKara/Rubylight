@@ -165,6 +165,9 @@ pub struct Gamepads {
     wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     /// Controller slot currently holding Guide/Home (`0x0400`) via `guide_button_hotkey`.
     guide_override: Option<u16>,
+    /// Whether the sign-in screen was asked for since a controller last came to these pads
+    /// without another one there ([`crate::input::lock_curtain`]).
+    sign_in_asked: bool,
     /// Controllers whose async USB/IP attach completed with motion sensors and need a motion request.
     pending_motion_requests: Vec<(u8, u16)>,
     /// Test hook overriding USB/IP background plug without calling `usbip.exe`.
@@ -384,6 +387,7 @@ impl Gamepads {
             next_attach_gen: 0,
             wake: None,
             guide_override: None,
+            sign_in_asked: false,
             pending_motion_requests: Vec::new(),
             #[cfg(test)]
             test_attach_hook: None,
@@ -412,6 +416,7 @@ impl Gamepads {
         retain_usb_pads(&mut self.decks, active, &mut self.detaching);
         retain_usb_pads(&mut self.dualsenses, active, &mut self.detaching);
         retain_usb_pads(&mut self.switch2s, active, &mut self.detaching);
+        self.sign_in_asked &= active != 0;
         self.identities.retain(|i, _| left_mask & (1 << *i) == 0);
         self.switch2_failed.retain(|i| active & (1 << *i) != 0);
         self.usb_lost_at.retain(|i, _| active & (1 << *i) != 0);

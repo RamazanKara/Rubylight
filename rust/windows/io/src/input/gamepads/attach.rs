@@ -794,8 +794,10 @@ impl Gamepads {
             bail!("controller ID out of range");
         }
         self.wait_detach_before_plug(id);
-        if self.active.is_empty() {
-            // The sign-in screen's touch keyboard starts with the first controller.
+        // The sign-in screen's touch keyboard starts with the first controller. Once, not while
+        // there is no pad in `active`: one attached over USB/IP never is, nor one that failed,
+        // and every input comes through here.
+        if !std::mem::replace(&mut self.sign_in_asked, true) {
             crate::input::lock_curtain::raise_sign_in_before_plug();
         }
         if self.ensure_dualsense(id)? {

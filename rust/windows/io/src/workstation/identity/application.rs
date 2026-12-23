@@ -8,6 +8,9 @@
 //! titles or paths, sends no window messages, logs no identifiers, never
 //! changes focus or desktop state, and has no fallback window. Two observations
 //! are bracketed by fresh desktop and process guards.
+//!
+//! [`WorkerIdentity::application_windows`] lists several windows instead. There a
+//! window that can't be shown or proven is left out and never hides the others.
 
 use super::{
     BoundEvidence, BoundProcess, BoundWindow, WorkerEvidence, WorkerIdentity,
@@ -18,6 +21,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
+    time::Duration,
 };
 use windows::{
     Win32::{
@@ -29,7 +33,8 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::IsWindowEnabled,
             WindowsAndMessaging::{
-                GA_ROOTOWNER, GetAncestor, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+                GA_ROOTOWNER, GW_OWNER, GetAncestor, GetWindow, GetWindowThreadProcessId, IsIconic,
+                IsWindowVisible,
             },
         },
     },
@@ -54,6 +59,10 @@ struct WindowProbe {
     root_owner: usize,
     enabled: bool,
     minimized: bool,
+    /// It belongs to a window that takes no input meanwhile, as a modal dialog does.
+    blocks_owner: bool,
+    /// Windows shows it and allows its capture.
+    presentable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,11 +71,35 @@ enum WindowDecision {
     Candidate,
 }
 
+/// The windows of a program that can be shown, each group in the order of the handles.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Shown {
+    main: Vec<usize>,
+    dialogs: Vec<usize>,
+}
+
+/// The windows of one approved process.
+#[derive(Default)]
+pub struct ApplicationWindows {
+    /// The independent ones. One that a dialog blocks is among them.
+    pub main: Vec<BoundWindow>,
+    /// The dialogs that block another window of the process.
+    pub dialogs: Vec<BoundWindow>,
+    /// Handles that were there but changed or closed during each look. Nothing of them may
+    /// be shown.
+    pub unproven: Vec<usize>,
+}
+
+/// A window that moves or closes just now needs another look a moment later. A dialog that is
+/// left out for good would block its program without anything to see.
+const LOOKS: usize = 3;
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
 struct ApplicationScan {
     expected_pid: u32,
     seen: usize,
     candidate: Option<usize>,
-    collect: Option<Vec<usize>>,
+    collect: Option<Shown>,
     ambiguous: bool,
     failure: Option<&'static str>,
 }
@@ -98,17 +131,13 @@ impl ApplicationScan {
             return false;
         }
         self.seen += 1;
+        if let Some(shown) = &mut self.collect {
+            collect_window(&window, self.expected_pid, shown);
+            return true;
+        }
         match classify_window(&window, self.expected_pid) {
             Ok(WindowDecision::Skip) => true,
             Ok(WindowDecision::Candidate) => {
-                if let Some(handles) = &mut self.collect {
-                    // There is nothing to show of a minimized window until it is restored,
-                    // and it must not hide the other ones.
-                    if !window.minimized {
-                        handles.push(window.handle);
-                    }
-                    return true;
-                }
                 if self.candidate.is_some() {
                     self.ambiguous = true;
                     false
@@ -137,28 +166,37 @@ impl ApplicationScan {
 }
 
 impl WorkerIdentity {
-    /// Pin each independently visible root of the exact approved process that isn't minimized.
-    /// Two complete enumerations must agree, even if Z-order changed.
-    pub fn application_windows(&self, process: &BoundProcess) -> Result<Vec<BoundWindow>> {
+    /// Pin each window of the exact approved process that can be shown on its own, and the
+    /// dialogs that block one of them.
+    pub fn application_windows(&self, process: &BoundProcess) -> Result<ApplicationWindows> {
         self.require_supervised_child()?;
         validate_application_identity(&self.evidence, &process.evidence)?;
         self.recheck_process(process)?;
         let name = application_desktop(&self.evidence)?;
         let before = observe_thread_desktop(name)?;
-        let first = application_handles(&before, name, process.pid())?;
-        let mut result = Vec::with_capacity(first.len());
-        for &handle in &first {
-            let pin = self.bind_window(process, handle)?;
-            pin.require_main_window()?;
-            result.push(pin);
+        let mut result = ApplicationWindows::default();
+        for look in 0..LOOKS {
+            if look > 0 {
+                std::thread::sleep(LOOK_AGAIN);
+            }
+            let shown = application_handles(&before, name, process.pid())?;
+            result = pin_each(shown, |handle, dialog| {
+                let pin = self.bind_window(process, handle)?;
+                if dialog {
+                    ensure!(pin.is_dialog(), "workstation dialog lost its owner");
+                } else {
+                    pin.require_independent()?;
+                }
+                pin.recheck_worker(self)?;
+                Ok(pin)
+            });
+            if result.unproven.is_empty() {
+                break;
+            }
         }
         let after = observe_thread_desktop(name)?;
         validate_thread_desktop_steady(&before, &after, name)?;
-        ensure!(first == application_handles(&after, name, process.pid())?);
         self.recheck_process(process)?;
-        for pin in &result {
-            pin.recheck_worker(self)?;
-        }
         Ok(result)
     }
 
@@ -265,24 +303,60 @@ fn validate_application_observation(first: usize, second: usize) -> Result<()> {
     Ok(())
 }
 
-fn classify_window(
-    window: &WindowProbe,
-    expected_pid: u32,
-) -> std::result::Result<WindowDecision, &'static str> {
+/// Prove each window. The others don't wait for one that can't be.
+fn pin_each(shown: Shown, pin: impl Fn(usize, bool) -> Result<BoundWindow>) -> ApplicationWindows {
+    let mut result = ApplicationWindows::default();
+    let main = shown.main.into_iter().map(|handle| (handle, false));
+    for (handle, dialog) in main.chain(shown.dialogs.into_iter().map(|handle| (handle, true))) {
+        match pin(handle, dialog) {
+            Ok(pin) if dialog => result.dialogs.push(pin),
+            Ok(pin) => result.main.push(pin),
+            Err(error) => {
+                tracing::debug!("a window of Work is left out: {error:#}");
+                result.unproven.push(handle);
+            }
+        }
+    }
+    result
+}
+
+/// Whether the window belongs to the process. Unclear is an error.
+fn belongs(window: &WindowProbe, expected_pid: u32) -> std::result::Result<bool, &'static str> {
     if !valid_process_pid(expected_pid) {
         return Err("workstation application process identity is invalid");
     }
     if !valid_handle(window.handle) || window.thread_id == 0 || !valid_process_pid(window.pid) {
         return Err("workstation desktop window identity is unavailable");
     }
-    if window.pid != expected_pid {
-        return Ok(WindowDecision::Skip);
-    }
-    if !window.visible {
-        return Ok(WindowDecision::Skip);
+    if window.pid != expected_pid || !window.visible {
+        return Ok(false);
     }
     if !valid_handle(window.root_owner) {
         return Err("workstation visible window root owner is unavailable");
+    }
+    Ok(true)
+}
+
+/// Menus, tooltips and palettes belong to a window without blocking it. They have no picture
+/// of their own, and like a minimized window they must not hide the others. Neither must one
+/// that Windows says nothing about: on a desktop in use some window always closes just then.
+fn collect_window(window: &WindowProbe, expected_pid: u32, shown: &mut Shown) {
+    if belongs(window, expected_pid) != Ok(true) || window.minimized || !window.presentable {
+        return;
+    }
+    if window.root_owner == window.handle {
+        shown.main.push(window.handle);
+    } else if window.blocks_owner {
+        shown.dialogs.push(window.handle);
+    }
+}
+
+fn classify_window(
+    window: &WindowProbe,
+    expected_pid: u32,
+) -> std::result::Result<WindowDecision, &'static str> {
+    if !belongs(window, expected_pid)? {
+        return Ok(WindowDecision::Skip);
     }
     if window.root_owner != window.handle {
         return Err("workstation visible window is not the application root owner");
@@ -325,13 +399,15 @@ fn enumerate_application_window(
     let scan = scan_application(desktop, expected_desktop, expected_pid, false)?;
     scan.finish().map_err(anyhow::Error::msg)
 }
-fn application_handles(desktop: &ThreadDesktopGuard, name: &str, pid: u32) -> Result<Vec<usize>> {
-    let mut handles = scan_application(desktop, name, pid, true)?
+fn application_handles(desktop: &ThreadDesktopGuard, name: &str, pid: u32) -> Result<Shown> {
+    let mut shown = scan_application(desktop, name, pid, true)?
         .collect
         .context("missing windows")?;
-    handles.sort_unstable();
-    ensure!(!handles.windows(2).any(|p| p[0] == p[1]));
-    Ok(handles)
+    for handles in [&mut shown.main, &mut shown.dialogs] {
+        handles.sort_unstable();
+        ensure!(!handles.windows(2).any(|p| p[0] == p[1]));
+    }
+    Ok(shown)
 }
 fn scan_application(
     desktop: &ThreadDesktopGuard,
@@ -344,12 +420,15 @@ fn scan_application(
         valid_process_pid(expected_pid),
         "workstation application process identity is invalid"
     );
-    let hdesk = HDESK(desktop.handle as *mut c_void);
+    scan_desktop(HDESK(desktop.handle as *mut c_void), expected_pid, multi)
+}
+
+fn scan_desktop(hdesk: HDESK, expected_pid: u32, multi: bool) -> Result<ApplicationScan> {
     let mut scan = ApplicationScan::new(expected_pid);
     if multi {
-        scan.collect = Some(vec![]);
+        scan.collect = Some(Shown::default());
     }
-    // SAFETY: `hdesk` is the validated borrowed thread-desktop handle, the
+    // SAFETY: `hdesk` is the borrowed desktop handle of this thread, the
     // enumeration is synchronous, and `scan` outlives the callback call. The
     // callback catches panics and only reads window metadata.
     let result = unsafe {
@@ -376,7 +455,7 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
         // callback, and no other reference to it exists during enumeration.
         let scan = unsafe { &mut *(lparam.0 as *mut ApplicationScan) };
         let handle = window.0 as usize;
-        if !valid_handle(handle) {
+        if !valid_handle(handle) && scan.collect.is_none() {
             scan.fail("workstation desktop window handle is invalid");
             return false;
         }
@@ -384,13 +463,14 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
         // SAFETY: `window` is supplied by EnumDesktopWindows, `pid` is a live
         // local out-pointer, and the call only reads owner metadata.
         let thread_id = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-        if thread_id == 0 || !valid_process_pid(pid) {
+        if (thread_id == 0 || !valid_process_pid(pid)) && scan.collect.is_none() {
             scan.fail("workstation desktop window identity is unavailable");
             return false;
         }
         // Only query visibility and owner metadata for the chosen process.
         // SAFETY: IsWindowVisible takes a window handle by value.
         let visible = pid == scan.expected_pid && unsafe { IsWindowVisible(window) }.as_bool();
+        let (mut blocks_owner, mut presentable) = (false, false);
         let (root, enabled, minimized) = if visible {
             // An owned dialog may be the only visible window. GA_ROOT alone
             // would treat it as a main window if its owner were hidden.
@@ -406,6 +486,10 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
             } else {
                 root.0 as usize
             };
+            if scan.collect.is_some() {
+                blocks_owner = blocks_its_owner(window, pid);
+                presentable = super::window::presentable(window, root != handle);
+            }
             (root, enabled, minimized)
         } else {
             (handle, true, false)
@@ -418,6 +502,8 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
             root_owner: root,
             enabled,
             minimized,
+            blocks_owner,
+            presentable,
         })
     }));
     match outcome {
@@ -429,6 +515,21 @@ unsafe extern "system" fn visit_application_window(window: HWND, lparam: LPARAM)
             scan.fail("workstation desktop window enumeration panicked");
             false.into()
         }
+    }
+}
+
+/// Whether another window of the same process owns this one and takes no input.
+fn blocks_its_owner(window: HWND, pid: u32) -> bool {
+    // SAFETY: these queries take window handles by value and read their state only. `owner_pid`
+    // is a live local out-pointer.
+    unsafe {
+        let Ok(owner) = GetWindow(window, GW_OWNER) else {
+            return false;
+        };
+        let mut owner_pid = 0;
+        GetWindowThreadProcessId(owner, Some(&mut owner_pid)) != 0
+            && owner_pid == pid
+            && !IsWindowEnabled(owner).as_bool()
     }
 }
 
@@ -504,7 +605,20 @@ mod tests {
             root_owner: handle,
             enabled: true,
             minimized: false,
+            blocks_owner: false,
+            presentable: true,
         }
+    }
+
+    fn list(probes: &[WindowProbe]) -> std::result::Result<Shown, &'static str> {
+        let mut scan = ApplicationScan::new(PID);
+        scan.collect = Some(Shown::default());
+        for probe in probes {
+            if !scan.visit(*probe) {
+                break;
+            }
+        }
+        scan.failure.map_or(Ok(scan.collect.unwrap()), Err)
     }
 
     fn select(
@@ -676,13 +790,177 @@ mod tests {
             minimized: true,
             ..valid_probe(0x1000)
         };
-        let mut scan = ApplicationScan::new(PID);
-        scan.collect = Some(vec![]);
-        assert!(scan.visit(minimized));
-        assert!(scan.visit(valid_probe(0x1100)));
-        assert_eq!(scan.collect, Some(vec![0x1100]));
+        let shown = list(&[minimized, valid_probe(0x1100)]).unwrap();
+        assert_eq!(shown.main, [0x1100]);
         // Where exactly one window is asked for, it still counts as one.
         assert!(select(&[minimized, valid_probe(0x1100)], PID).is_err());
+    }
+
+    #[test]
+    fn a_dialog_joins_the_list_and_nothing_else_of_a_program_refuses_it() {
+        let blocked = WindowProbe {
+            enabled: false,
+            ..valid_probe(0x1000)
+        };
+        let owned = |handle| WindowProbe {
+            root_owner: 0x1000,
+            ..valid_probe(handle)
+        };
+        let dialog = WindowProbe {
+            blocks_owner: true,
+            ..owned(0x1200)
+        };
+        // A dialog of the dialog blocks that one as well.
+        let question = WindowProbe {
+            blocks_owner: true,
+            ..owned(0x1300)
+        };
+        let dialog_behind = WindowProbe {
+            enabled: false,
+            ..dialog
+        };
+        let menu = owned(0x1400);
+        let empty = WindowProbe {
+            presentable: false,
+            ..valid_probe(0x1500)
+        };
+        let other = valid_probe(0x1100);
+        assert_eq!(
+            list(&[question, dialog_behind, menu, empty, blocked, other]).unwrap(),
+            Shown {
+                main: vec![0x1000, 0x1100],
+                dialogs: vec![0x1300, 0x1200],
+            }
+        );
+        // What isn't proven to be the program's is never listed, and hides nothing.
+        for unproven in [
+            WindowProbe {
+                root_owner: 0,
+                ..valid_probe(0x1600)
+            },
+            WindowProbe {
+                thread_id: 0,
+                ..valid_probe(0x1600)
+            },
+            WindowProbe {
+                pid: 0,
+                ..valid_probe(0x1600)
+            },
+        ] {
+            assert_eq!(list(&[unproven, other]).unwrap().main, [0x1100]);
+            assert!(select(&[unproven, other], PID).is_err());
+        }
+        // A game's only window is still looked for as strictly as before.
+        for one in [blocked, dialog, menu] {
+            assert!(select(&[one], PID).is_err());
+        }
+    }
+
+    /// Real windows, as a program with a modal dialog and an open menu has them.
+    #[test]
+    fn windows_own_answers_tell_a_dialog_from_a_menu() {
+        use windows::{
+            Win32::UI::{
+                Input::KeyboardAndMouse::EnableWindow,
+                WindowsAndMessaging::{
+                    CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+                    WS_VISIBLE,
+                },
+            },
+            core::w,
+        };
+        let open = |owner: Option<HWND>, tool: bool, size: i32| {
+            let ex = if tool {
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            } else {
+                Default::default()
+            };
+            // SAFETY: a plain window of a class of Windows. The test's thread owns it.
+            unsafe {
+                CreateWindowExW(
+                    ex,
+                    w!("Static"),
+                    w!(""),
+                    WS_POPUP | WS_VISIBLE,
+                    0,
+                    0,
+                    size,
+                    size,
+                    owner,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .unwrap()
+        };
+        let shown = || {
+            // SAFETY: the borrowed desktop of this live thread.
+            let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) }.unwrap();
+            let scan = scan_desktop(desktop, std::process::id(), true).unwrap();
+            let mut shown = scan.collect.unwrap();
+            shown.main.sort_unstable();
+            shown
+        };
+        let handle = |window: HWND| window.0 as usize;
+        let main = open(None, false, 40);
+        let second = open(None, false, 40);
+        let empty = open(None, false, 0);
+        let palette = open(Some(main), true, 40);
+        let owned = open(Some(main), false, 40);
+        let mut both = vec![handle(main), handle(second)];
+        both.sort_unstable();
+        let before = Shown {
+            main: both,
+            dialogs: vec![],
+        };
+        assert_eq!(shown(), before);
+        let dialog_over =
+            |window| super::super::window::blocking_dialog(window, std::process::id());
+        // SAFETY: both windows belong to this thread.
+        unsafe {
+            let _ = EnableWindow(main, false);
+        }
+        assert_eq!(
+            shown(),
+            Shown {
+                dialogs: vec![handle(owned)],
+                main: before.main.clone(),
+            }
+        );
+        assert_eq!(dialog_over(main), Some(handle(owned)));
+        assert_eq!(dialog_over(second), None);
+
+        // The dialog opens one of its own, such as "Replace the file?". Both are shown, and
+        // each closes on its own.
+        let question = open(Some(owned), false, 40);
+        // SAFETY: the window belongs to this thread.
+        unsafe {
+            let _ = EnableWindow(owned, false);
+        }
+        let mut both_dialogs = vec![handle(owned), handle(question)];
+        both_dialogs.sort_unstable();
+        let dialogs = || {
+            let mut dialogs = shown().dialogs;
+            dialogs.sort_unstable();
+            dialogs
+        };
+        assert_eq!(dialogs(), both_dialogs);
+        // SAFETY: both windows belong to this thread.
+        unsafe {
+            let _ = EnableWindow(owned, true);
+            DestroyWindow(question).unwrap();
+        }
+        assert_eq!(dialogs(), [handle(owned)]);
+        // SAFETY: the window belongs to this thread.
+        unsafe {
+            let _ = EnableWindow(main, true);
+        }
+        assert_eq!(shown(), before, "it stays open and blocks nothing");
+        for window in [owned, palette, empty, second, main] {
+            // SAFETY: this thread made them, the owned ones go first.
+            unsafe { DestroyWindow(window) }.unwrap();
+        }
     }
 
     #[test]

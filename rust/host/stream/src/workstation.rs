@@ -411,6 +411,7 @@ impl WindowFactory for WindowOffers {
                         .application_windows(&target.process)
                         .and_then(|windows| {
                             windows
+                                .main
                                 .into_iter()
                                 .find(|w| w.handle() == handle)
                                 .ok_or_else(|| anyhow::anyhow!("window retired"))

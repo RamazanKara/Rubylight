@@ -78,7 +78,7 @@ impl WindowOffers {
                 self.local.shell.as_ref().context("missing shell")?,
             )
         } else {
-            let mut windows = w.application_windows(&running.process)?;
+            let mut windows = w.application_windows(&running.process)?.main;
             let index = windows
                 .iter()
                 .position(|p| self.local.main.get(&id) == Some(&p.handle()))
@@ -174,12 +174,26 @@ impl WindowOffers {
                 let process = &running.process;
                 w.recheck_process(process)?;
                 approval.executable.verify_instance(process)?;
-                let mut windows = if self.local.terminal == Some(app) {
-                    w.terminal_window(process, self.local.shell.as_ref().context("missing shell")?)
-                        .into_iter()
-                        .collect::<Vec<_>>()
+                let (mut windows, dialogs) = if self.local.terminal == Some(app) {
+                    let shell = self.local.shell.as_ref().context("missing shell")?;
+                    let window = w.terminal_window(process, shell);
+                    (window.into_iter().collect::<Vec<_>>(), vec![])
                 } else {
-                    w.application_windows(process)?
+                    let windows = w.application_windows(process)?;
+                    // Left out, a window that is shown already would come back with another ID,
+                    // and one of the others would take over the app's own. So the whole list
+                    // waits for it: it is asked for again at once, and all pictures go on.
+                    let known = |handle: &usize| {
+                        self.local.main.get(&app) == Some(handle)
+                            || prior
+                                .values()
+                                .any(|slot| slot.app == app && slot.window.handle() == *handle)
+                    };
+                    ensure!(
+                        !windows.unproven.iter().any(known),
+                        "a window of Work is changing"
+                    );
+                    (windows.main, windows.dialogs)
                 };
                 let index = windows
                     .iter()
@@ -192,7 +206,7 @@ impl WindowOffers {
                 } else {
                     let main = windows.remove(index);
                     self.local.main.insert(app, main.handle());
-                    for pin in windows {
+                    for pin in windows.into_iter().chain(dialogs) {
                         let found = prior.iter().find_map(|(&id, slot)| {
                             (slot.app == app
                                 && slot.window.handle() == pin.handle()

@@ -42,11 +42,12 @@ use windows::Win32::{
     },
     UI::{
         HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+        Input::KeyboardAndMouse::IsWindowEnabled,
         WindowsAndMessaging::{
-            GA_ROOT, GW_OWNER, GetAncestor, GetClassNameW, GetClientRect, GetWindow,
-            GetWindowDisplayAffinity, GetWindowInfo, GetWindowThreadProcessId, IsIconic, IsWindow,
-            IsWindowVisible, MONITORINFOF_PRIMARY, WDA_NONE, WINDOWINFO, WS_CHILD, WS_DISABLED,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_VISIBLE,
+            GA_ROOT, GW_ENABLEDPOPUP, GW_OWNER, GetAncestor, GetClassNameW, GetClientRect,
+            GetWindow, GetWindowDisplayAffinity, GetWindowInfo, GetWindowThreadProcessId, IsIconic,
+            IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY, WDA_NONE, WINDOWINFO, WS_CHILD,
+            WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_VISIBLE,
         },
     },
 };
@@ -110,6 +111,8 @@ struct WindowEvidence {
     client: ClientGeometry,
     dpi: u32,
     display: DisplayEvidence,
+    /// The dialog that is shown and keeps input from this window. Not part of its identity.
+    blocked_by: Option<usize>,
 }
 
 /// Opaque read-only identity binding of one exact top-level application
@@ -123,6 +126,8 @@ pub struct BoundWindow {
     worker: WorkerIdentity,
     process: BoundProcess,
     evidence: WindowEvidence,
+    /// The dialog that whoever uses this binding knows of.
+    known_dialog: std::cell::Cell<Option<usize>>,
     retired: std::cell::Cell<bool>,
 }
 
@@ -223,6 +228,7 @@ impl WorkerIdentity {
         Ok(BoundWindow {
             worker: self.clone(),
             process: process.clone(),
+            known_dialog: std::cell::Cell::new(evidence.blocked_by),
             evidence,
             retired: std::cell::Cell::new(false),
         })
@@ -299,6 +305,23 @@ impl BoundWindow {
         validate_main_window(&self.evidence)
     }
 
+    /// As a main window, but a dialog of the application may block it.
+    pub(super) fn require_independent(&self) -> Result<()> {
+        validate_independent(&self.evidence)
+    }
+
+    /// Whether another window of the same process owns this one.
+    pub(super) fn is_dialog(&self) -> bool {
+        self.evidence.owner.is_some()
+    }
+
+    /// Whether it takes no input now, as behind a modal dialog. That can change while the
+    /// binding lives.
+    fn is_blocked(&self) -> bool {
+        // SAFETY: a read-only query of a window handle.
+        !unsafe { IsWindowEnabled(hwnd_of(self.evidence.handle)) }.as_bool()
+    }
+
     /// Selection and capture open are separate requests. An intervening
     /// second window, dialog or process change cancels the offer.
     pub fn recheck_application(&self, worker: &WorkerIdentity) -> Result<()> {
@@ -325,6 +348,9 @@ impl BoundWindow {
     /// inconsistent identity, geometry, DPI, desktop or display evidence is
     /// refused. A failed check permanently retires this binding, even if a
     /// window with the same observations appears again.
+    ///
+    /// A dialog that comes up over the window is refused as well, once: only then does
+    /// Nightjar ask for the windows again and gets the dialog. Its end changes nothing here.
     pub fn recheck(&self) -> Result<()> {
         ensure!(
             !self.retired.replace(true),
@@ -335,6 +361,10 @@ impl BoundWindow {
             .worker
             .observe_bound_window(&self.process, self.evidence.handle)?;
         validate_window_recheck(&self.evidence, &fresh, self.process.pid(), expected_desktop)?;
+        if new_dialog(self.known_dialog.get(), fresh.blocked_by) {
+            return Err(anyhow::anyhow!("a dialog opened over the window").context(Number(1 << 12)));
+        }
+        self.known_dialog.set(fresh.blocked_by);
         self.retired.set(false);
         Ok(())
     }
@@ -430,25 +460,32 @@ fn validate_window_recheck(
     same_window(expected, fresh)
 }
 
-/// The number names the changed facts, one bit each in this order.
+fn new_dialog(known: Option<usize>, now: Option<usize>) -> bool {
+    now.is_some() && now != known
+}
+
+/// The number names the changed facts, one bit each in this order. A window that a dialog
+/// blocks or frees again is the same one. Input asks for that itself, with every event.
 fn same_window(expected: &WindowEvidence, fresh: &WindowEvidence) -> Result<()> {
-    if expected == fresh {
-        return Ok(());
-    }
     let (a, b) = (expected, fresh);
     let changed = [
         a.handle != b.handle || a.root != b.root,
         a.process != b.process || a.thread_id != b.thread_id,
         a.owner != b.owner,
         a.class_name != b.class_name,
-        a.style != b.style,
+        (a.style ^ b.style) & !WS_DISABLED.0 != 0,
         a.ex_style != b.ex_style,
         a.desktop != b.desktop,
         (a.client.origin_x, a.client.origin_y) != (b.client.origin_x, b.client.origin_y),
         (a.client.width, a.client.height) != (b.client.width, b.client.height),
         a.dpi != b.dpi,
         a.display != b.display,
+        (a.visible, a.cloaked, a.iconic, a.display_affinity)
+            != (b.visible, b.cloaked, b.iconic, b.display_affinity),
     ];
+    if !changed.contains(&true) {
+        return Ok(());
+    }
     let bits = changed
         .iter()
         .enumerate()
@@ -504,8 +541,15 @@ fn validate_window_state(evidence: &WindowEvidence) -> Result<()> {
 // place of the application's main window in a saved workspace.
 fn validate_main_window(evidence: &WindowEvidence) -> Result<()> {
     ensure!(
+        evidence.style & WS_DISABLED.0 == 0,
+        "application's main window is blocked"
+    );
+    validate_independent(evidence)
+}
+
+fn validate_independent(evidence: &WindowEvidence) -> Result<()> {
+    ensure!(
         evidence.owner.is_none()
-            && evidence.style & WS_DISABLED.0 == 0
             && evidence.ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0
             && evidence.class_name != "#32770",
         "application requires an unambiguous main window"
@@ -607,6 +651,36 @@ fn validate_display(display: &DisplayEvidence) -> Result<()> {
     Ok(())
 }
 
+/// Whether a visible window has something that can be shown, by what [`validate_window_evidence`]
+/// and [`validate_main_window`] ask for. Those prove it again.
+pub(super) fn presentable(window: HWND, owned: bool) -> bool {
+    let mut info = WINDOWINFO {
+        cbSize: size_of::<WINDOWINFO>() as u32,
+        ..Default::default()
+    };
+    let (mut cloaked, mut affinity, mut client) = (0u32, WDA_NONE.0, RECT::default());
+    // SAFETY: read-only queries of a window handle. Each one fills a live local of the size it
+    // is told.
+    let read = unsafe {
+        GetWindowInfo(window, &mut info).is_ok()
+            && GetClientRect(window, &mut client).is_ok()
+            && GetWindowDisplayAffinity(window, &mut affinity).is_ok()
+            && DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                size_of::<u32>() as u32,
+            )
+            .is_ok()
+    };
+    read && cloaked == 0
+        && affinity == WDA_NONE.0
+        && client.right > 0
+        && client.bottom > 0
+        && info.dwExStyle.0 & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0
+        && (owned || window_class_name(window).is_ok_and(|class| class != "#32770"))
+}
+
 fn observe_window(process: &BoundProcess, hwnd: usize) -> Result<WindowEvidence> {
     ensure!(
         valid_window_handle(hwnd),
@@ -675,8 +749,12 @@ fn observe_window(process: &BoundProcess, hwnd: usize) -> Result<WindowEvidence>
     let dpi = unsafe { GetDpiForWindow(handle) };
     ensure!(dpi != 0, "workstation window dpi is unavailable");
     let display = window_display(handle)?;
+    let blocked_by = (info.dwStyle.0 & WS_DISABLED.0 != 0)
+        .then(|| blocking_dialog(handle, pid))
+        .flatten();
 
     Ok(WindowEvidence {
+        blocked_by,
         handle: hwnd,
         process: process_evidence,
         thread_id,
@@ -694,6 +772,20 @@ fn observe_window(process: &BoundProcess, hwnd: usize) -> Result<WindowEvidence>
         dpi,
         display,
     })
+}
+
+/// The dialog over a window that takes no input, once there is something to see of it.
+pub(super) fn blocking_dialog(window: HWND, expected_pid: u32) -> Option<usize> {
+    let mut pid = 0;
+    // SAFETY: these queries take window handles by value and `pid` is a live local out-pointer.
+    let dialog = unsafe {
+        let dialog = GetWindow(window, GW_ENABLEDPOPUP).ok()?;
+        GetWindowThreadProcessId(dialog, Some(&mut pid));
+        IsWindowVisible(dialog).as_bool().then_some(dialog)?
+    };
+    // Windows names the window itself if it owns no such dialog.
+    (dialog != window && pid == expected_pid && presentable(dialog, true))
+        .then(|| handle_usize(dialog))
 }
 
 fn observe_process_evidence(process: &BoundProcess, pid: u32) -> Result<WindowProcessEvidence> {
@@ -1025,6 +1117,7 @@ mod tests {
                 protection_level: PROTECTION_LEVEL_NONE.0,
             },
             thread_id: 0x22,
+            blocked_by: None,
             owner: None,
             class_name: "RubylightTestWindow".into(),
             style: WS_VISIBLE.0,
@@ -1180,6 +1273,25 @@ mod tests {
                 evidence.display.dpi_y = 120,
             ]
         );
+    }
+
+    #[test]
+    fn a_dialog_ends_the_binding_once_and_its_end_does_not() {
+        let window = valid_evidence(PID);
+        let mut blocked = window.clone();
+        blocked.style |= WS_DISABLED.0;
+        validate_window_recheck(&window, &blocked, PID, "Default").unwrap();
+        validate_window_recheck(&blocked, &window, PID, "Default").unwrap();
+        blocked.style |= 0x0001_0000;
+        assert!(validate_window_recheck(&window, &blocked, PID, "Default").is_err());
+
+        // Windows blocks a window before its dialog can be seen.
+        let (none, dialog, question) = (None, Some(0x1100), Some(0x1200));
+        assert!(!new_dialog(none, none));
+        assert!(new_dialog(none, dialog));
+        assert!(!new_dialog(dialog, dialog));
+        assert!(new_dialog(dialog, question));
+        assert!(!new_dialog(dialog, none));
     }
 
     #[test]

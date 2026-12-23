@@ -97,8 +97,8 @@ pub(super) struct Exception {
     pub(super) address: u64,
     /// Where `address` is. `None` if it is in no module, as after a call through a bad pointer.
     pub(super) place: Option<Place>,
-    /// Who had called it, nearest first: one place in each module, the last in the program
-    /// itself. Nobody for a fault in the program's own code.
+    /// Who had called it, nearest first and as sure as in [`Fault::Modules`]: one place in each
+    /// module, the last in the program itself. Nobody for a fault in the program's own code.
     pub(super) callers: Vec<Place>,
 }
 impl Exception {

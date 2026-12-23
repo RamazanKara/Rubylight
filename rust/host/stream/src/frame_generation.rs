@@ -165,7 +165,7 @@ fn describe(h: &Shared, played: &Played) -> Result<Status, Refused> {
         if !choice.enabled {
             return Some((State::Off, None));
         }
-        let Some(worker) = running.lossless() else {
+        let Some(worker) = generating(running) else {
             return Some((State::NextStart, None));
         };
         Some(match worker.state() {
@@ -246,7 +246,7 @@ fn turn_on(h: &Shared, played: &Played, switched: bool) {
         // started again, and says that the hotkey is missing.
         let worker = running
             .lossless()
-            .filter(|worker| !(switched && worker.by_hand()))?;
+            .filter(|worker| !(switched && worker.only_scales()))?;
         let state = worker.state();
         // Only the base rate changed, or it scaled without generated frames until now.
         let options = options.filter(|_| !matches!(state, Worker::Failed(_)));
@@ -427,12 +427,16 @@ fn follow(h: &Shared, stream: &Arc<Session>, shown: &Negotiated, midway: Option<
         follow_cap(h, &app);
     }
 }
+/// The game's Lossless Scaling, unless it only scales and cannot take up generated frames.
+fn generating(running: &RunningApp) -> Option<&crate::lossless::Session> {
+    running.lossless().filter(|worker| !worker.only_scales())
+}
 /// Nobody else looks after a game that an earlier run of the host started or that got its choice
 /// in the console while it ran, nor after one whose Lossless Scaling failed before the game
 /// counted as the running one. The first two wait for the next start, the last is over.
 fn settle(h: &Shared, app: &App) {
     let choice = Choice::of(&values(app));
-    let found = with_running(h, app, |running| match running.lossless() {
+    let found = with_running(h, app, |running| match generating(running) {
         Some(worker) => match worker.state() {
             Worker::Failed(cause) => Some(Some(cause)),
             _ => None,

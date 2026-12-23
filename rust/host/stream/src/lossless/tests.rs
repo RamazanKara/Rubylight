@@ -1096,6 +1096,11 @@ fn nobody_waits_for_ever_after_the_switch_was_pressed() {
     monitor.overdue().unwrap();
     (monitor.running, monitor.started) = (true, Instant::now());
     monitor.overdue().unwrap();
+    // After the switch to Off it only scales the game again, which nobody asked for just now.
+    monitor.started = started;
+    assert_eq!(cause(&monitor), Cause::NotInFront);
+    shared.wanted.lock().unwrap().now.frame_generation = false;
+    monitor.overdue().unwrap();
 }
 
 mod hsc10_tests {

@@ -657,9 +657,11 @@ impl Session {
     pub fn follow_later(&self, options: Options, slower: Slower) {
         locked(&self.shared.wanted).follow(options, slower, Some(Instant::now()));
     }
-    /// Whether it stays as it is because Rubylight cannot press its hotkey.
-    pub fn by_hand(&self) -> bool {
-        locked(&self.shared.wanted).by_hand
+    /// Whether it scales the game without generated frames and cannot take them up: Rubylight
+    /// cannot press its hotkey.
+    pub fn only_scales(&self) -> bool {
+        let wanted = locked(&self.shared.wanted);
+        wanted.by_hand && !wanted.now.frame_generation
     }
     /// The frame rate it generates up to now; `None` for scaling alone.
     pub fn target_fps(&self) -> Option<f64> {
@@ -845,7 +847,7 @@ impl MonitorOps for WinMonitor<'_> {
             options: &options,
             program: self.program,
             settings: self.settings,
-            asked: self.running,
+            asked: self.running && options.frame_generation,
             played,
         };
         match apply_game(
@@ -866,6 +868,10 @@ impl MonitorOps for WinMonitor<'_> {
     }
     fn overdue(&self) -> Result<()> {
         if !self.running || self.ran || self.started.elapsed() < PATIENCE {
+            return Ok(());
+        }
+        // Scaling alone goes on after the switch: nobody waits for that.
+        if !locked(&self.shared.wanted).now.frame_generation {
             return Ok(());
         }
         Err(match self.pending {

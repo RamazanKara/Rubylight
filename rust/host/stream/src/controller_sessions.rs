@@ -567,16 +567,22 @@ fn prepare_with_timeout(
     if events.is_empty() {
         return Ok(None);
     }
+    // Nightjar announces whatever is connected or built in. With **Controller input** off that
+    // is no fault of the launch: the stream starts, and its input policy drops the events.
+    let config = crate::stream::effective_config(h, launch)?;
+    if !Policy::resolve(&config)?.controller {
+        tracing::info!(
+            client = %launch.client.name,
+            "the device announced a controller; Controller input is off, so the stream starts without one"
+        );
+        return Ok(None);
+    }
     if events.iter().any(|e| {
         !launch
             .client
             .allows(butterpollo_input_policy::input::required_permission(e))
     }) {
         bail!("controller permission is required");
-    }
-    let config = crate::stream::effective_config(h, launch)?;
-    if !Policy::resolve(&config)?.controller {
-        bail!("controllers are disabled on the host");
     }
     let (pads, created) = acquire_for_checked(h, launch, &config)?;
     let mut prepared = PreparedControllers::new(h, launch, created);
@@ -887,6 +893,18 @@ mod tests {
             "Controller setup has not finished: input failed"
         );
     }
+    /// A handheld announces its built-in controller at every launch. With **Controller input**
+    /// off on the PC the launch goes on without it, and no virtual controller is made.
+    #[test]
+    fn a_launch_goes_on_without_controllers_when_they_are_off_on_the_pc() {
+        let f = crate::state::test_support::Fixture::new();
+        *f.host.config.write().unwrap() = Config::parse("controller = false").unwrap();
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
+        assert!(prepare(&f.host, &launch, "0:1:4096:0").unwrap().is_none());
+        // What the device sends is still checked.
+        assert!(prepare(&f.host, &launch, "16:1:4096:0").is_err());
+    }
+
     #[test]
     fn preparation_accepts_only_bounded_unique_neutral_arrivals() {
         assert_eq!(arrivals("0:2:33023:65535,1:4:256:1").unwrap().len(), 2);

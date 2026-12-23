@@ -1,0 +1,1 @@
+- **Handhelds can stream with "Controller input" turned off:** With **Controller input** off on the PC, Rubylight refused the whole stream to every Nightjar device with a controller. Now the stream starts, just without the controller.

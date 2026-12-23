@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "Gerçek zamanlı GPU önceliği",
     "amd_realtime_gpu_priority_desc": "AMD GPU'larda gerçek zamanlı WDDM işlem önceliği ve genel gerçek zamanlı D3D12/Vulkan kuyrukları ister. Varsayılan olarak kapalıdır (yüksek öncelik).",
     "virtual_display_d3d12": "Sanal ekranlar için D3D12 kopyalama kuyruğu",
-    "virtual_display_d3d12_desc": "Bir oyun ekran kartının tamamını kullanırken yayını daha akıcı tutabilir. Varsayılan olarak kapalıdır (D3D11).",
+    "virtual_display_d3d12_desc": "Bir oyun ekran kartının tamamını kullanırken yayını daha akıcı tutabilir. Daha hafif oyunlarda ve masaüstünde her görüntü yarım milisaniyeye kadar, 4K HDR’de yaklaşık bir milisaniye daha uzun sürer.",
     "back_button_timeout": "Ana/Ev Tuşu Emülasyon Zaman Aşımı",
     "back_button_timeout_desc": "Geri/Seçim düğmesi belirtilen milisaniye sayısı kadar basılı tutulursa, Ana Sayfa/Güdüm düğmesine basılması taklit edilir. <0 (varsayılan) değerine ayarlanırsa, Geri/Seç düğmesinin basılı tutulması Ana Sayfa/Güdüm düğmesini taklit etmeyecektir.",
     "background_mode": "Arka planda oyun modu",

@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "Prioridade de GPU em tempo real",
     "amd_realtime_gpu_priority_desc": "Solicita prioridade de processo WDDM em tempo real e filas D3D12/Vulkan em tempo real global em GPUs AMD. Desativado por padrão (prioridade alta).",
     "virtual_display_d3d12": "Fila de cópia D3D12 para telas virtuais",
-    "virtual_display_d3d12_desc": "Pode manter a transmissão mais fluida enquanto um jogo usa toda a placa de vídeo. Desativado por padrão (D3D11).",
+    "virtual_display_d3d12_desc": "Pode manter a transmissão mais fluida enquanto um jogo usa toda a placa de vídeo. Em jogos mais leves e na área de trabalho, cada imagem leva até meio milissegundo a mais, e em 4K HDR cerca de um.",
     "back_button_timeout": "Tempo limite de emulação do botão Início/Guia",
     "back_button_timeout_desc": "Se o botão Voltar/Selecionar for mantido pressionado pelo número especificado de milissegundos, um pressionamento do botão Início/Guia será emulado. Se definido com um valor < 0 (padrão), manter pressionado o botão Voltar/Selecionar não emulará o botão Início/Guia.",
     "background_mode": "Modo de jogo em segundo plano",

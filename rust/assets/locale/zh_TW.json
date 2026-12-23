@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "即時 GPU 優先順序",
     "amd_realtime_gpu_priority_desc": "在 AMD GPU 上要求即時 WDDM 處理程序優先順序與全域即時 D3D12/Vulkan 佇列。預設為關閉（高優先順序）。",
     "virtual_display_d3d12": "虛擬顯示器的 D3D12 複製佇列",
-    "virtual_display_d3d12_desc": "遊戲占滿顯示卡時，可以讓串流更流暢。預設關閉（D3D11）。",
+    "virtual_display_d3d12_desc": "遊戲占滿顯示卡時，可以讓串流更流暢。在負載較輕的遊戲和桌面上，每個畫面最多多花半毫秒，4K HDR 下約一毫秒。",
     "back_button_timeout": "主畫面/導覽按鈕模擬超時",
     "back_button_timeout_desc": "如果按住 Back/Select 按鈕達到指定的毫秒數，系統會模擬 Home/Guide 按鈕的按下動作。若設定為小於 0（預設值），則按住 Back/Select 按鈕不會模擬 Home/Guide 按鈕。",
     "background_mode": "背景遊戲模式",

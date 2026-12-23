@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "Priorytet GPU czasu rzeczywistego",
     "amd_realtime_gpu_priority_desc": "Żąda priorytetu procesu WDDM czasu rzeczywistego oraz globalnych kolejek D3D12/Vulkan czasu rzeczywistego na GPU AMD. Domyślnie wyłączone (wysoki priorytet).",
     "virtual_display_d3d12": "Kolejka kopiowania D3D12 dla ekranów wirtualnych",
-    "virtual_display_d3d12_desc": "Może utrzymać płynniejszy stream, gdy gra zajmuje całą kartę graficzną. Domyślnie wyłączone (D3D11).",
+    "virtual_display_d3d12_desc": "Może utrzymać płynniejszy stream, gdy gra zajmuje całą kartę graficzną. W lżejszych grach i na pulpicie każdy obraz trwa dłużej o maksymalnie pół milisekundy, a w 4K HDR o około jedną.",
     "back_button_timeout": "Limit czasu emulacji przycisku Home/Guide",
     "back_button_timeout_desc": "Jeśli przycisk Wstecz/Wybierz zostanie przytrzymany przez określoną liczbę milisekund, nastąpi emulacja naciśnięcia przycisku Home/Guide. Jeśli ustawiono wartość < 0 (domyślnie), przytrzymanie przycisku Wstecz/Wybierz nie będzie emulować przycisku Home/Guide.",
     "background_mode": "Tryb gry w tle",

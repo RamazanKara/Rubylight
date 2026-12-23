@@ -705,7 +705,7 @@
     "amd_realtime_gpu_priority": "Valós idejű GPU-prioritás",
     "amd_realtime_gpu_priority_desc": "Valós idejű WDDM-folyamatprioritást és globális valós idejű D3D12/Vulkan-sorokat kér AMD GPU-kon. Alapértelmezés szerint kikapcsolva (magas prioritás).",
     "virtual_display_d3d12": "D3D12 másolási sor virtuális kijelzőkhöz",
-    "virtual_display_d3d12_desc": "Simábban tarthatja a streamet, amíg egy játék a teljes videokártyát használja. Alapértelmezés szerint ki van kapcsolva (D3D11).",
+    "virtual_display_d3d12_desc": "Simábban tarthatja a streamet, amíg egy játék a teljes videokártyát használja. Könnyebb játékokban és az asztalon minden kép legfeljebb fél ezredmásodperccel tovább tart, 4K HDR-ben körülbelül eggyel.",
     "back_button_timeout": "Home/Guide gomb emuláció időkorlát",
     "back_button_timeout_desc": "Ha a Back/Select gombot a megadott ezredmásodpercig nyomva tartod, egy Home/Guide gomb lenyomás kerül emulálásra. Ha < 0 értékre állítod (alapértelmezett), a Back/Select gomb nyomva tartása nem emulálja a Home/Guide gombot.",
     "background_mode": "Háttérben futó játék módja",

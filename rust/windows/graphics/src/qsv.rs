@@ -375,7 +375,7 @@ impl Encoder {
             tracing::warn!(error = %reason.why, "{message}");
         }
         let hdr_metadata = device.hdr_metadata();
-        let repairs = Repairs::new(coded.codec, asked.map_or(1, |_| session.references()));
+        let repairs = Repairs::new(asked.map_or(1, |_| session.references()));
         tracing::info!(
             by = if repairs.on() {
                 "older pictures that are kept"

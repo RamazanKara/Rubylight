@@ -134,6 +134,8 @@
     --over-width: min(var(--dialog-width), 100%);
     --over-top: max(0px, var(--over-middle) - var(--control-height) / 2 - var(--rim));
     width: var(--over-width);
+    /* The browser's own limit leaves a strip free at the right, where a phone's Search button is. */
+    max-width: none;
     max-height: calc(100% - var(--over-top));
     margin: 0;
     left: clamp(0px, var(--over-left) - var(--rim), 100% - var(--over-width));

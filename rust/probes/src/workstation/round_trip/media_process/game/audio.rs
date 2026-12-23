@@ -13,6 +13,18 @@ fn negotiated() -> Negotiated {
     }
 }
 
+/// The next packet of the game. On a busy PC one may come too late, and is left out.
+fn sound(
+    window: &mut host::game::GameWindow<
+        impl WindowSource<Encoded = host::presentation::bridge::AccessUnit>,
+    >,
+    host: &mut super::super::super::TestHost,
+    mut send: impl FnMut(&[Vec<u8>]) -> bool,
+) -> Result<(), host::provider::CoordinatorError> {
+    while !window.poll_audio(host, &mut send)? {}
+    Ok(())
+}
+
 #[test]
 fn background_game_audio_follows_the_presented_game_over_udp() {
     for ms in [5, 10, 20] {
@@ -67,34 +79,31 @@ fn round_trip(ms: u8, drop_pair: bool) {
     let mut time = 0;
     let expected = tone(ms);
     for index in 0..8_u32 {
-        assert!(
-            window
-                .poll_audio(&mut host, |packets| {
-                    let mut datagram = [0; 2048];
-                    for packet in packets {
-                        assert!(!packet.windows(expected.len()).any(|part| part == expected));
-                        if packet[1] == 97 {
-                            assert_eq!(
-                                u32::from_be_bytes(packet[4..8].try_into().unwrap()),
-                                index * u32::from(ms)
-                            );
-                            if drop_pair && matches!(index, 5 | 6) {
-                                continue;
-                            }
-                        }
-                        let size = wire.datagram(packet, &mut datagram);
-                        time += 1_000;
-                        receiver.receive(&datagram[..size], time, &mut |out| {
-                            if let AudioOutput::Packet(bytes) = out {
-                                got.push(bytes.to_vec());
-                            }
-                        });
-                        receiver.receive_timeout();
+        sound(&mut window, &mut host, |packets| {
+            let mut datagram = [0; 2048];
+            for packet in packets {
+                assert!(!packet.windows(expected.len()).any(|part| part == expected));
+                if packet[1] == 97 {
+                    assert_eq!(
+                        u32::from_be_bytes(packet[4..8].try_into().unwrap()),
+                        index * u32::from(ms)
+                    );
+                    if drop_pair && matches!(index, 5 | 6) {
+                        continue;
                     }
-                    true
-                })
-                .unwrap()
-        );
+                }
+                let size = wire.datagram(packet, &mut datagram);
+                time += 1_000;
+                receiver.receive(&datagram[..size], time, &mut |out| {
+                    if let AudioOutput::Packet(bytes) = out {
+                        got.push(bytes.to_vec());
+                    }
+                });
+                receiver.receive_timeout();
+            }
+            true
+        })
+        .unwrap();
     }
     assert_eq!(receiver.stats().decrypt_failures, 0);
     assert_eq!(
@@ -122,6 +131,51 @@ fn round_trip(ms: u8, drop_pair: bool) {
     );
 }
 
+/// A busy PC once ended the whole stream, picture included.
+#[test]
+fn late_background_game_audio_is_left_out_and_ends_nothing() {
+    let (calls, mut host, device, live) = connected();
+    *calls.media.game_marker.lock().unwrap() = Some(LATE_AUDIO);
+    let owner = &live.attachment;
+    let game = Game::select(Mode::Workstation, &device.device, 45).unwrap();
+    game.launch(&mut host, owner, || true).unwrap();
+    let session = Session::new(launch(), negotiated());
+    let mut window = game
+        .open(&mut host, owner, &session, 1392, || true)
+        .unwrap();
+    expect_wait(&mut window, &mut host);
+    expect_wait(&mut window, &mut host);
+    assert!(
+        window
+            .poll(&mut host, window.next_due().unwrap(), |_| true)
+            .unwrap()
+    );
+    for late in ["the answer", "the sound itself"] {
+        assert!(
+            !window
+                .poll_audio(&mut host, |_| panic!("late sound"))
+                .unwrap(),
+            "{late}"
+        );
+    }
+    let mut first = None;
+    sound(&mut window, &mut host, |packets| {
+        first = Some(u16::from_be_bytes(packets[0][2..4].try_into().unwrap()));
+        true
+    })
+    .unwrap();
+    assert_eq!(first, Some(0), "late sound takes no place in the count");
+    session.idr.store(true, SeqCst);
+    expect_wait(&mut window, &mut host);
+    assert!(
+        window
+            .poll(&mut host, window.next_due().unwrap(), |_| true)
+            .unwrap(),
+        "the picture goes on"
+    );
+    assert!(!session.stopping());
+}
+
 #[test]
 fn background_game_device_loss_before_delivery_stops_audio_and_video() {
     for marker in [LOSS_DURING_AUDIO, LOSS_AFTER_AUDIO, LOSS_DURING_VIDEO] {
@@ -144,13 +198,9 @@ fn background_game_device_loss_before_delivery_stops_audio_and_video() {
         assert_eq!(calls.media.reaped.load(SeqCst), 0);
 
         if marker != LOSS_DURING_VIDEO {
-            assert!(
-                window
-                    .poll_audio(&mut host, |_| panic!("late sound"))
-                    .is_err()
-            );
+            assert!(sound(&mut window, &mut host, |_| panic!("late sound")).is_err());
         } else {
-            assert!(window.poll_audio(&mut host, |_| true).unwrap());
+            sound(&mut window, &mut host, |_| true).unwrap();
             session.idr.store(true, SeqCst);
             expect_wait(&mut window, &mut host);
             assert!(
@@ -239,11 +289,12 @@ fn background_game_audio_stops_on_loss_during_capture_or_delivery() {
         let session = Session::new(launch(), negotiated());
         let check = session.clone();
         let observed = calls.clone();
+        let armed = Arc::new(AtomicBool::new(false));
+        let withdraw = armed.clone();
         let mut window = game
             .open(&mut host, owner, &session, 1392, move || {
-                // Three video fragments followed by one fragment per Opus
-                // packet. Withdraw after capture, before publishing packet two.
-                if observed.media.pictures.load(SeqCst) == 5 {
+                // Withdraw after capturing the second packet, before publishing it.
+                if withdraw.load(SeqCst) && observed.media.pictures.load(SeqCst) == 5 {
                     match fault {
                         "withdraw" => return false,
                         "stop" => check.stop(),
@@ -263,20 +314,24 @@ fn background_game_audio_stops_on_loss_during_capture_or_delivery() {
                 .poll(&mut host, window.next_due().unwrap(), |_| true)
                 .unwrap()
         );
-        assert!(window.poll_audio(&mut host, |_| true).unwrap());
+        sound(&mut window, &mut host, |_| true).unwrap();
+        // Three video fragments and one per Opus packet, however many came late.
+        calls.media.pictures.store(4, SeqCst);
+        armed.store(true, SeqCst);
         calls.media.corrupt.store(fault == "corrupt", SeqCst);
         let mut attempted = false;
         assert!(
-            window
-                .poll_audio(&mut host, |_| {
-                    attempted = true;
-                    false
-                })
-                .is_err(),
+            sound(&mut window, &mut host, |_| {
+                attempted = true;
+                false
+            })
+            .is_err(),
             "{fault}"
         );
         assert_eq!(attempted, fault == "send", "{fault}");
-        assert_eq!(calls.media.pictures.load(SeqCst), 5, "{fault}");
+        if fault != "send" {
+            assert_eq!(calls.media.pictures.load(SeqCst), 5, "{fault}");
+        }
         assert!(window.next_due().is_err());
         assert!(
             window

@@ -1,6 +1,7 @@
 //! Background game sound follows its one approved window. Only the worker
 //! can provide an encoded packet. A failed route ends the feed, so there is
 //! no opportunity to substitute a desktop mix or restart the RTP counter.
+//! Sound that a busy PC delivers late is left out and ends nothing.
 
 use super::{
     AccessUnit, Coordinator, CoordinatorError, GameWindow, ProviderError, Step, WindowSource,
@@ -15,6 +16,7 @@ use std::{
 use zeroize::Zeroizing;
 
 pub(in crate::workstation) const MAX_BYTES: usize = 1276;
+/// Older sound is left out.
 pub(in crate::workstation) const EXPIRY: Duration = Duration::from_millis(50);
 
 /// The worker receives only these two negotiated stereo Opus settings.
@@ -66,7 +68,8 @@ impl Format {
         Ok(layout)
     }
 
-    pub fn packet(self, captured: Instant, opus: Vec<u8>) -> Result<Packet, ProviderError> {
+    /// `None` for sound that is too old to play.
+    pub fn packet(self, captured: Instant, opus: Vec<u8>) -> Result<Option<Packet>, ProviderError> {
         let bytes = Zeroizing::new(opus);
         // RFC 6716 §3.1. Require one CELT frame of the negotiated duration.
         // Bandwidth and stereo coding may change with the source material.
@@ -76,19 +79,23 @@ impl Format {
             20 => 0x98,
             _ => return Err(ProviderError::Unavailable),
         };
-        if !(2..=MAX_BYTES).contains(&bytes.len())
-            || bytes[0] & 0x9b != toc
-            || Instant::now()
-                .checked_duration_since(captured)
-                .is_none_or(|age| age >= EXPIRY)
-        {
+        if !(2..=MAX_BYTES).contains(&bytes.len()) || bytes[0] & 0x9b != toc {
             return Err(ProviderError::Unavailable);
         }
-        Ok(Packet {
+        let age = Instant::now()
+            .checked_duration_since(captured)
+            .ok_or(ProviderError::Unavailable)?;
+        Ok((age < EXPIRY).then_some(Packet {
             format: self,
             captured,
             bytes,
-        })
+        }))
+    }
+}
+
+impl Packet {
+    pub(in crate::workstation) fn late(&self) -> bool {
+        self.captured.elapsed() >= EXPIRY
     }
 }
 
@@ -98,8 +105,8 @@ pub(super) struct Sender {
 }
 
 impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
-    /// Poll the same authenticated worker as video. An idle source or a
-    /// missing first picture emits nothing. No microphone or Work audio
+    /// Poll the same authenticated worker as video. An idle source, late sound
+    /// or a missing first picture emits nothing. No microphone or Work audio
     /// permission is implied. The caller must enqueue the whole batch.
     pub fn poll_audio<H: WorkstationProvider>(
         &mut self,
@@ -131,6 +138,10 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
         if packet.format != format {
             return Err(unavailable());
         }
+        // Before it takes a place in the RTP count.
+        if packet.late() {
+            return Ok(false);
+        }
         let sender = self.audio.get_or_insert_with(|| {
             let suite = if n.uses_chacha20() {
                 MediaSuite::ChaCha20Poly1305
@@ -158,7 +169,7 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
             .encode_into(&packet.bytes, &mut sender.packets)
             .map_err(|_| unavailable())?;
         self.feed.recheck_game_audio(host, &self.receiver)?;
-        if session.stopping() || session.roams() != 0 || packet.captured.elapsed() >= EXPIRY {
+        if session.stopping() || session.roams() != 0 {
             return Err(unavailable());
         }
         if !send(&sender.packets) {
@@ -189,9 +200,19 @@ mod tests {
         ] {
             assert!(format.packet(now, bytes).is_err());
         }
-        for stamp in [now - EXPIRY, now + Duration::from_secs(5)] {
-            assert!(format.packet(stamp, vec![0xec, 1]).is_err());
-        }
+        assert!(
+            format
+                .packet(now + Duration::from_secs(5), vec![0xec, 1])
+                .is_err()
+        );
+        assert!(
+            format
+                .packet(now - EXPIRY, vec![0xec, 1])
+                .unwrap()
+                .is_none(),
+            "late sound is left out and is no fault"
+        );
+        assert!(format.packet(now - EXPIRY, vec![0xf4, 1]).is_err());
         for toc in [0x88, 0x8c, 0xa8, 0xcc, 0xe8, 0xec] {
             assert!(format.packet(Instant::now(), vec![toc; MAX_BYTES]).is_ok());
         }

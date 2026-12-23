@@ -381,6 +381,7 @@ fn run_child() {
             input: Arc::default(),
             captured: [0; 5],
             acquired: 0,
+            sounds: 0,
             lose_after_check: false,
             topology_reads: 0,
         },
@@ -394,6 +395,7 @@ struct LargeWindow {
     input: Arc<input::Synthetic>,
     captured: [u8; 5],
     acquired: usize,
+    sounds: u32,
     lose_after_check: bool,
     topology_reads: usize,
 }
@@ -406,18 +408,30 @@ impl WindowSource for LargeWindow {
     ) -> Result<Option<host::game::audio::Packet>, ProviderError> {
         if !matches!(
             self.video.marker,
-            66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO
+            66 | game::LOSS_DURING_AUDIO
+                | game::LOSS_DURING_VIDEO
+                | game::LOSS_AFTER_AUDIO
+                | game::LATE_AUDIO
         ) || format.high_quality()
         {
             return Err(ProviderError::Unavailable);
         }
+        self.sounds += 1;
+        let late = self.video.marker == game::LATE_AUDIO;
+        if late && self.sounds == 1 {
+            // A busy worker: the answer takes longer than sound may be old.
+            std::thread::sleep(Duration::from_millis(60));
+        }
         let packet = format.packet(Instant::now(), game::tone(format.packet_ms()))?;
+        if late && self.sounds == 2 {
+            std::thread::sleep(Duration::from_millis(60));
+        }
         if self.video.marker == game::LOSS_DURING_AUDIO {
             // Same observable loss as a device event while encoding Opus.
             self.video.alive.store(false, SeqCst);
         }
         self.lose_after_check = self.video.marker == game::LOSS_AFTER_AUDIO;
-        Ok(Some(packet))
+        Ok(packet)
     }
     fn workspace_displays(
         &mut self,
@@ -458,7 +472,7 @@ impl WindowSource for LargeWindow {
             60_000
         };
         use host::presentation::feed::{StreamFormat, video::WindowFormat};
-        if matches!(self.video.marker, 66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO | 109..=111 | 114..=121 | 127)
+        if matches!(self.video.marker, 66 | game::LOSS_DURING_AUDIO | game::LOSS_DURING_VIDEO | game::LOSS_AFTER_AUDIO | game::LATE_AUDIO | 109..=111 | 114..=121 | 127)
         {
             let video = butterpollo_media_policy::rtsp::Negotiated {
                 width: 1280,

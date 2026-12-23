@@ -173,8 +173,13 @@ impl Stream {
         let before = Instant::now();
         let ready = capture.read_into(self.format.frames(), &mut self.samples)?;
         if capture.take_trimmed() != 0 {
-            self.samples.fill(0.);
-            anyhow::bail!("game audio overrun");
+            // Nobody read for a while, and the oldest sound is gone. Go on with what is left.
+            let read = if ready {
+                self.format.frames() as u64
+            } else {
+                0
+            };
+            *oldest = since(before, read + capture.queued_frames_48k());
         }
         // The oldest sample may be left over from an earlier read. Never
         // refresh its timestamp just because encoding has started now.
@@ -200,7 +205,25 @@ impl Stream {
         self.samples.fill(0.);
         self.format
             .packet(captured, encoded?)
-            .map(Some)
-            .map_err(|_| anyhow::anyhow!("invalid or late game audio"))
+            .map_err(|_| anyhow::anyhow!("invalid game audio"))
+    }
+}
+
+/// When the first of these 48 kHz frames was recorded, if the last one is from `now`.
+fn since(now: Instant, frames: u64) -> Instant {
+    now.checked_sub(Duration::from_micros(frames * 1000 / 48))
+        .unwrap_or(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sound_left_after_a_gap_keeps_its_own_age() {
+        let now = Instant::now() + Duration::from_secs(1);
+        assert_eq!(since(now, 0), now);
+        // A packet of 5 ms just read and 15 ms still waiting behind it.
+        assert_eq!(since(now, 240 + 720), now - Duration::from_millis(20));
     }
 }

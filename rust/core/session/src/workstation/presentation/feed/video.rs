@@ -1815,17 +1815,25 @@ mod tests {
         }
 
         #[test]
-        fn a_window_that_is_no_longer_allowed_is_not_open_any_more() {
-            let MultiRecipientHarness { host, mut feed, .. } = setup_multi_recipient();
-            let allowed = Arc::new(AtomicBool::new(true));
-            feed.source.as_mut().unwrap().application = Some(1);
-            let current = allowed.clone();
-            feed.bind_provisioned_window(1, move || current.load(Ordering::Acquire))
-                .unwrap();
-            assert!(feed.still_open(&*host));
-            allowed.store(false, Ordering::Release);
-            assert!(!feed.still_open(&*host));
-            assert!(feed.source.is_none(), "no picture can leave it any more");
+        fn a_window_that_closed_or_is_no_longer_allowed_is_not_open_any_more() {
+            for closes in [true, false] {
+                let MultiRecipientHarness {
+                    host,
+                    mut feed,
+                    fail_recheck: closed,
+                    ..
+                } = setup_multi_recipient();
+                let allowed = Arc::new(AtomicBool::new(true));
+                feed.source.as_mut().unwrap().application = Some(1);
+                let current = allowed.clone();
+                feed.bind_provisioned_window(1, move || current.load(Ordering::Acquire))
+                    .unwrap();
+                assert!(feed.still_open(&*host));
+                closed.store(closes, Ordering::Release);
+                allowed.store(closes, Ordering::Release);
+                assert!(!feed.still_open(&*host));
+                assert!(feed.source.is_none(), "no picture can leave it any more");
+            }
         }
 
         #[test]

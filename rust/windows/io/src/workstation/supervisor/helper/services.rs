@@ -544,13 +544,28 @@ impl Server {
                     generation: requested,
                     ..
                 } if requested != generation => Answer::Denied,
-                op @ (Operation::First | Operation::Desktop { .. }) => {
+                Operation::First => {
                     routes.check(worker)?;
-                    if matches!(op, Operation::First) {
-                        video
-                            .factory
-                            .first(&worker.identity, generation, &allowed)?;
-                    } else if !matches!(
+                    let shown = video.factory.first(&worker.identity, generation, &allowed);
+                    let frame = routes.frames;
+                    let answer = service::first_answer(
+                        shown,
+                        || {
+                            routes.check(worker)?;
+                            // Fails if a running program isn't the approved one any more.
+                            let sources = video.factory.playback_sources(&worker.identity);
+                            service::during(Step::Sound, sources).map(drop)
+                        },
+                        || frame.checked_add(1).context("frame counter exhausted"),
+                    )?;
+                    if let Answer::Frame(frame) = answer {
+                        routes.frames = frame;
+                    }
+                    answer
+                }
+                op @ Operation::Desktop { .. } => {
+                    routes.check(worker)?;
+                    if !matches!(
                         video.factory.dispatch(&worker.identity, op, &allowed),
                         Ok(Answer::Done)
                     ) {

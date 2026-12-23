@@ -160,6 +160,8 @@ pub enum Answer {
     Pad(Option<butterpollo_session::workstation::game::pad::State>),
     Done,
     Denied,
+    /// The first program shows no picture, but the session goes on.
+    NoPicture(LastWords),
     Authorize,
 }
 
@@ -360,6 +362,22 @@ pub(super) fn inventory_answer(
             processes,
         }),
         Err(_) => prove().map(|()| Answer::Denied),
+    }
+}
+
+/// The worker's answer to [`Operation::First`].
+///
+/// A first window that can't be shown refuses this start. As with the list, the worker ends only
+/// if `prove` finds that the session itself is no longer what it was.
+pub(super) fn first_answer(
+    shown: Result<()>,
+    prove: impl FnOnce() -> Result<()>,
+    frame: impl FnOnce() -> Result<u64>,
+) -> Result<Answer> {
+    prove()?;
+    match shown {
+        Ok(()) => frame().map(Answer::Frame),
+        Err(error) => Ok(Answer::NoPicture(LastWords::of(&error))),
     }
 }
 
@@ -1303,6 +1321,59 @@ mod tests {
         assert!(ask(Operation::Inventory).is_err());
         let ended = worker.join().unwrap().unwrap_err();
         assert_eq!(ended.to_string(), "worker route changed");
+    }
+
+    #[test]
+    fn a_first_window_that_shows_no_picture_refuses_the_start_and_keeps_the_worker() {
+        let generation = 6u64;
+        let (mut supervisor, worker_chan) = ipc_pair();
+        // Whether the first window could be shown, and whether the session still holds.
+        let looks = [(false, true), (true, true), (true, false)];
+        let worker = std::thread::spawn(move || -> Result<()> {
+            for (n, (shown, holds)) in (1..).zip(looks) {
+                let raw = worker_chan.rx.recv_timeout(Duration::from_secs(2))?;
+                let request: Envelope<Operation> = serde_json::from_slice(&raw)?;
+                ensure!(matches!(request.body, Operation::First));
+                let shown = shown.then_some(()).context(Number(1 << 10));
+                let shown = shown.context("private text about a window");
+                let body = first_answer(
+                    during(Step::FirstPicture, shown),
+                    || during(Step::Worker, holds.then_some(()).context("changed")),
+                    || Ok(n),
+                )?;
+                worker_chan.tx.send(serde_json::to_vec(&Envelope {
+                    generation,
+                    sequence: request.sequence,
+                    body,
+                })?)?;
+            }
+            Ok(())
+        });
+        let lost = AtomicBool::new(false);
+        let mut sequence = 0;
+        let mut first = || {
+            sequence += 1;
+            let op = Operation::First;
+            let allow = || Ok(true);
+            drive_call_exchange(
+                &mut supervisor,
+                generation,
+                sequence,
+                &op,
+                &lost,
+                allow,
+                || Ok(()),
+            )
+        };
+        let why = LastWords {
+            step: Step::FirstPicture,
+            status: Some(1 << 10),
+        };
+        assert!(matches!(first(), Ok(Answer::NoPicture(said)) if said == why));
+        assert!(matches!(first(), Ok(Answer::Frame(2))));
+        assert!(first().is_err());
+        let ended = worker.join().unwrap().unwrap_err();
+        assert_eq!(LastWords::of(&ended).step, Step::Worker);
     }
 
     #[test]

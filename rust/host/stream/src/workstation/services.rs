@@ -1061,13 +1061,22 @@ impl Services for WindowsServices {
         } else {
             Operation::First
         };
-        let Answer::Frame(sequence) = self.rpc(s, first, &|| {
+        let answer = self.rpc(s, first, &|| {
             self.for_game
                 || self.started.load(Ordering::Acquire)
                 || grant.as_ref().is_some_and(|check| check())
-        })?
-        else {
-            return Err(Unavailable);
+        })?;
+        let sequence = match answer {
+            Answer::Frame(sequence) => sequence,
+            Answer::NoPicture(why) => {
+                tracing::warn!(
+                    step = ?why.step,
+                    status = why.status,
+                    "the first program of Work shows no picture"
+                );
+                return Err(Unavailable);
+            }
+            _ => return Err(Unavailable),
         };
         require(sequence != 0)?;
         self.started.store(true, Ordering::Release);

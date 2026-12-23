@@ -71,6 +71,39 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
     }
 }
 
+/// How long a program that has just started may take to show its first window.
+const FIRST_WINDOW: Duration = Duration::from_secs(5);
+
+/// Look at the first window until it could be shown.
+///
+/// A new program's window moves, grows or gives way to the next one, and in a new session the
+/// taskbar still settles. Whatever changes during a look fails it and nothing else, so the next
+/// look starts with the window as it is then. `alive` ends that when the worker is no longer what
+/// it was, and an encoder that refuses a picture won't take the next one either.
+fn until_shown(
+    until: Instant,
+    mut look: impl FnMut() -> Result<()>,
+    mut alive: impl FnMut() -> Result<()>,
+    mut wait: impl FnMut(Duration),
+) -> Result<()> {
+    let mut pause = Duration::from_millis(10);
+    loop {
+        let Err(error) = look() else {
+            return Ok(());
+        };
+        during(Step::Worker, alive())?;
+        let step = error.downcast_ref::<Step>().copied();
+        if step == Some(Step::FirstEncoder) || service::fenced() || Instant::now() >= until {
+            return Err(error);
+        }
+        wait(pause);
+        if step != Some(Step::FirstWindow) {
+            // Each of these looks opened a capture.
+            pause = (pause * 2).min(Duration::from_millis(320));
+        }
+    }
+}
+
 impl WindowOffers {
     pub(super) fn initial_target(&self, w: &WorkerIdentity, id: u64) -> Result<BoundWindow> {
         let app = self
@@ -134,15 +167,12 @@ impl WindowOffers {
             during(Step::FirstProgram, started)?;
             self.local.started = true;
         }
-        let until = Instant::now() + Duration::from_secs(5);
-        while let Err(error) = self.initial_target(w, id) {
-            during(Step::Worker, w.recheck())?;
-            if Instant::now() >= until {
-                return during(Step::FirstWindow, Err(error));
-            }
-            butterpollo_win_graphics::timing::wait(Duration::from_millis(10));
-        }
-        self.look_at(w, id)
+        until_shown(
+            Instant::now() + FIRST_WINDOW,
+            || self.look_at(w, id),
+            || w.recheck(),
+            butterpollo_win_graphics::timing::wait,
+        )
     }
     fn start_first(
         &mut self,
@@ -556,6 +586,92 @@ fn should_rebind_browser_input<T>(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// The program's window as Windows would show it, changed by the script during a look.
+    struct Desk {
+        window: Cell<Option<(usize, (u32, u32))>>,
+        looks: Cell<usize>,
+        waited: RefCell<Vec<Duration>>,
+    }
+
+    impl Desk {
+        fn new(window: Option<(usize, (u32, u32))>) -> Self {
+            Self {
+                window: Cell::new(window),
+                looks: Cell::new(0),
+                waited: RefCell::default(),
+            }
+        }
+
+        /// Pins the window, lets `meanwhile` happen and proves the pin, as a real look does.
+        fn look(&self, meanwhile: impl Fn(usize)) -> Result<()> {
+            let look = self.looks.get();
+            self.looks.set(look + 1);
+            let pin = during(
+                Step::FirstWindow,
+                self.window.get().context("no window yet"),
+            );
+            let pin = pin.inspect_err(|_| meanwhile(look))?;
+            meanwhile(look);
+            let same = (self.window.get() == Some(pin)).then_some(());
+            during(Step::FirstPicture, same.context("the window changed"))
+        }
+
+        fn show(&self, meanwhile: impl Fn(usize), alive: impl Fn() -> Result<()>) -> Result<()> {
+            let until = Instant::now() + Duration::from_secs(5);
+            let wait = |pause| self.waited.borrow_mut().push(pause);
+            until_shown(until, || self.look(&meanwhile), alive, wait)
+        }
+    }
+
+    #[test]
+    fn a_window_that_opens_or_changes_during_the_look_gets_another_look() {
+        let desk = Desk::new(None);
+        let program = |look| match look {
+            // The window comes up, grows, and gives way to the program's real one.
+            0 => desk.window.set(Some((1, (320, 200)))),
+            1 => desk.window.set(Some((1, (1280, 720)))),
+            2 => desk.window.set(Some((2, (1280, 720)))),
+            _ => {}
+        };
+        desk.show(program, || Ok(())).unwrap();
+        assert_eq!(desk.looks.get(), 4);
+        let ms: Vec<_> = desk
+            .waited
+            .borrow()
+            .iter()
+            .map(Duration::as_millis)
+            .collect();
+        assert_eq!(ms, [10, 10, 20]);
+    }
+
+    #[test]
+    fn only_a_lost_worker_an_encoder_or_the_time_ends_the_looks() {
+        let step = |error: &anyhow::Error| error.downcast_ref::<Step>().copied();
+        let grows = |desk: &Desk, look: usize| desk.window.set(Some((1, (look as u32 + 1, 9))));
+
+        let desk = Desk::new(Some((1, (9, 9))));
+        let gone = || anyhow::bail!("another sign-in");
+        let error = desk.show(|look| grows(&desk, look), gone).unwrap_err();
+        assert_eq!((step(&error), desk.looks.get()), (Some(Step::Worker), 1));
+
+        let looks = Cell::new(0);
+        let refused = || {
+            looks.set(looks.get() + 1);
+            during(Step::FirstEncoder, Err(anyhow::anyhow!("refused")))
+        };
+        let until = Instant::now() + Duration::from_secs(5);
+        let error = until_shown(until, refused, || Ok(()), |_| {}).unwrap_err();
+        assert_eq!((step(&error), looks.get()), (Some(Step::FirstEncoder), 1));
+
+        let desk = Desk::new(Some((1, (9, 9))));
+        let look = || desk.look(|look| grows(&desk, look));
+        let error = until_shown(Instant::now(), look, || Ok(()), |_| {}).unwrap_err();
+        assert_eq!(
+            (step(&error), desk.looks.get()),
+            (Some(Step::FirstPicture), 1)
+        );
+    }
 
     #[test]
     fn browser_input_rebinds_only_same_visit_on_target_switch_or_stale_pin() {

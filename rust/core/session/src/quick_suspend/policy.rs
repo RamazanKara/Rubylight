@@ -3,8 +3,8 @@
 //! The candidates are the app's verified game processes (pid and creation
 //! time, as the host tracks them) and every process they started; nothing
 //! outside that tree. A tree with an anti-cheat in it, or an anti-cheat that
-//! started with the game anywhere on the PC, is refused whole, as is one with a
-//! system process or the host. Launchers and console hosts in the tree are
+//! runs anywhere on the PC and does more than wait for its own games, is
+//! refused whole, as is one with a system process or the host. Launchers and console hosts in the tree are
 //! left running. The rest is suspended children first, so that a parent
 //! watching its child never sees it hang while the parent still runs.
 use crate::steam::Process;
@@ -134,6 +134,22 @@ pub fn anti_cheat(name: &str) -> Option<&'static str> {
     })
 }
 
+/// An anti-cheat's service that only waits. PunkBuster's PnkBstrA runs from the PC's start and
+/// keeps the other parts up to date. It starts PnkBstrB and PnkBstrK, which look for cheats, when
+/// a game starts with PunkBuster (Even Balance's FAQ on the services). Alone it watches no game.
+fn only_waits(name: &str) -> bool {
+    name.eq_ignore_ascii_case("PnkBstrA.exe")
+}
+
+/// An anti-cheat anywhere on the PC, whenever it started: a service runs in another session and
+/// descends from no game, and a launcher or the PC's start may have started it long before the
+/// game it watches.
+fn anti_cheat_on_pc(all: &[Process]) -> Option<&'static str> {
+    all.iter()
+        .filter(|p| !only_waits(&p.name))
+        .find_map(|p| anti_cheat(&p.name))
+}
+
 fn listed(list: &[&str], name: &str) -> bool {
     list.iter().any(|entry| entry.eq_ignore_ascii_case(name))
 }
@@ -226,7 +242,7 @@ pub fn plan(owned: &BTreeMap<u32, u64>, all: &[Process], host_pid: u32) -> Resul
                 return Err(Refused::new(Reason::DenylistedProcess, Some(&process.name)));
             }
         }
-        if let Some(name) = all.iter().find_map(|p| anti_cheat(&p.name)) {
+        if let Some(name) = anti_cheat_on_pc(all) {
             return Err(Refused::new(Reason::AntiCheatDetected, Some(name)));
         }
         return Err(Refused::new(Reason::ProtectedProcess, Some(&root.name)));
@@ -242,10 +258,7 @@ pub fn plan(owned: &BTreeMap<u32, u64>, all: &[Process], host_pid: u32) -> Resul
             return Err(Refused::new(Reason::DenylistedProcess, Some(&process.name)));
         }
     }
-    // An anti-cheat anywhere on the PC, whenever it started: a service runs in
-    // another session and descends from no game, and a launcher or the PC's
-    // start may have started it long before the game it watches.
-    if let Some(name) = all.iter().find_map(|p| anti_cheat(&p.name)) {
+    if let Some(name) = anti_cheat_on_pc(all) {
         return Err(Refused::new(Reason::AntiCheatDetected, Some(name)));
     }
     let mut children = vec![Vec::new(); nodes.len()];

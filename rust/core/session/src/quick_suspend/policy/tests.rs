@@ -106,6 +106,30 @@ fn an_anti_cheat_in_the_tree_or_anywhere_on_the_pc_refuses_everything() {
 }
 
 #[test]
+fn punkbusters_waiting_service_alone_lets_another_game_be_suspended() {
+    let game = owned(&[(3000, 30 * MINUTE)]);
+    let mut all = table();
+    all.push(process(7000, 650, 2, "PnkBstrA.exe"));
+    let plan_of = |all: &[Process]| plan(&game, all, HOST);
+    assert_eq!(plan_of(&all).unwrap(), plan_of(&table()).unwrap());
+    // A game with PunkBuster has these two beside it, and it may itself have started the service.
+    for (pid, parent, name) in [
+        (7001, 650, "PnkBstrB.exe"),
+        (7001, 650, "PnkBstrK.sys"),
+        (7001, 3000, "pnkbstra.exe"),
+    ] {
+        let mut watched = all.clone();
+        watched.push(process(pid, parent, 31 * MINUTE, name));
+        let refused = plan_of(&watched).unwrap_err();
+        assert_eq!(
+            (refused.reason, refused.program.as_deref()),
+            (Reason::AntiCheatDetected, Some("PunkBuster")),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn system_processes_and_the_host_are_never_suspended() {
     for (pid, name) in [
         (3600, "dwm.exe"),

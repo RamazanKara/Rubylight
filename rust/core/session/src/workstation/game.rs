@@ -30,7 +30,7 @@ use crate::{
 use butterpollo_media_policy::{clock_sync, packet::VideoPacketizer, pyrowave};
 use std::{
     sync::{Arc, atomic::Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use zeroize::Zeroize;
 
@@ -155,6 +155,7 @@ impl Game {
             feed,
             receiver,
             audio: None,
+            late_sound: None,
             owner: owner.clone(),
             session: session.clone(),
             packetizer: VideoPacketizer {
@@ -180,6 +181,7 @@ pub struct GameWindow<S: WindowSource, P = (), A = ()> {
     feed: Feed<S>,
     receiver: Receiver,
     audio: Option<audio::Sender>,
+    late_sound: Option<Duration>,
     owner: Attachment,
     session: Arc<Session<P, A>>,
     packetizer: VideoPacketizer,

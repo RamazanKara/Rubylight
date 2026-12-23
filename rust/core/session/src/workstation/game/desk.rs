@@ -46,6 +46,7 @@ pub enum Seen {
 
 /// What the desk needs from the platform. Everything here names the one
 /// approved game by its library ID, never by a path or a process.
+/// Only the log hears the name of its program.
 pub trait Stand: 'static {
     type Launcher: VideoLauncher<Handle: Send> + Send + 'static;
     type Worker: ChildWorker + Send + 'static;
@@ -59,6 +60,8 @@ pub trait Stand: 'static {
     /// The session is verified and still empty. Size its display.
     fn ready(&mut self, session: &ProviderSession) -> Result<(), ProviderError>;
     fn look(&mut self, session: &ProviderSession, app: u32) -> Result<Seen, ProviderError>;
+    /// The file name of the game's program, for the log alone.
+    fn program(&self) -> String;
     /// Set what the worker encodes from its next stream on.
     fn format(
         &mut self,
@@ -327,6 +330,7 @@ impl<S: Stand> SessionDesk<S> {
         Ok(Box::new(Film::<S, _, P, A> {
             host: open.host.clone(),
             window,
+            program: Some(self.stand.program()),
             listen: Instant::now(),
         }))
     }
@@ -526,6 +530,8 @@ impl<S: Stand> Desk for SessionDesk<S> {
 struct Film<S: Stand, W: WindowSource, P, A> {
     host: Arc<Mutex<Host<S>>>,
     window: GameWindow<W, P, A>,
+    /// The game's program, until the log has heard of its late sound.
+    program: Option<String>,
     /// Asking the worker for sound costs a round trip.
     listen: Instant,
 }
@@ -557,6 +563,15 @@ impl<S: Stand, W: WindowSource<Encoded = AccessUnit>, P, A> Reel for Film<S, W, 
                 true
             })
             .map_err(|_| Refusal::Sound)?;
+        if let Some(late) = self.window.late_sound()
+            && let Some(program) = self.program.take()
+        {
+            tracing::info!(
+                program,
+                late_ms = late.as_millis() as u64,
+                "late sound of the background game was left out, told once per stream"
+            );
+        }
         // A packet lasts at least 5 ms. Behind it may be the next one.
         self.listen = now + Duration::from_millis(if sent { 1 } else { 2 });
         Ok(())

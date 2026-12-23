@@ -291,20 +291,24 @@ where
                 let format = super::audio::Format::new(packet_ms, high_quality)?;
                 let packet = self.source.game_audio(format)?;
                 self.source.recheck()?;
-                let packet = packet.filter(|frame| !frame.late());
-                let (length, age_ns) = match packet.as_ref() {
+                let (length, age_ns, skipped_ns) = match packet.as_ref() {
                     Some(frame) => {
                         require(frame.format == format)?;
                         let age = frame.captured.elapsed();
-                        (frame.bytes.len() as u16, age.as_nanos() as u64)
+                        (
+                            frame.bytes.len() as u16,
+                            age.as_nanos() as u64,
+                            frame.skipped.as_nanos() as u64,
+                        )
                     }
-                    None => (0, 0),
+                    None => (0, 0, 0),
                 };
                 let deadline = self.activity + WAIT;
                 let reply = Reply::GameAudio {
                     image,
                     length,
                     age_ns,
+                    skipped_ns,
                 };
                 self.unanswered = false;
                 send(

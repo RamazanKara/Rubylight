@@ -31,6 +31,8 @@ pub struct Format {
 pub struct Packet {
     pub(in crate::workstation) format: Format,
     pub(in crate::workstation) captured: Instant,
+    /// How old the oldest sound was that the capture dropped before this packet, or zero.
+    pub(in crate::workstation) skipped: Duration,
     pub(in crate::workstation) bytes: Zeroizing<Vec<u8>>,
 }
 
@@ -68,8 +70,8 @@ impl Format {
         Ok(layout)
     }
 
-    /// `None` for sound that is too old to play.
-    pub fn packet(self, captured: Instant, opus: Vec<u8>) -> Result<Option<Packet>, ProviderError> {
+    /// Sound that is too old to play passes as well. The host leaves it out and logs it.
+    pub fn packet(self, captured: Instant, opus: Vec<u8>) -> Result<Packet, ProviderError> {
         let bytes = Zeroizing::new(opus);
         // RFC 6716 §3.1. Require one CELT frame of the negotiated duration.
         // Bandwidth and stereo coding may change with the source material.
@@ -82,20 +84,22 @@ impl Format {
         if !(2..=MAX_BYTES).contains(&bytes.len()) || bytes[0] & 0x9b != toc {
             return Err(ProviderError::Unavailable);
         }
-        let age = Instant::now()
-            .checked_duration_since(captured)
-            .ok_or(ProviderError::Unavailable)?;
-        Ok((age < EXPIRY).then_some(Packet {
+        if captured > Instant::now() {
+            return Err(ProviderError::Unavailable);
+        }
+        Ok(Packet {
             format: self,
             captured,
+            skipped: Duration::ZERO,
             bytes,
-        }))
+        })
     }
 }
 
 impl Packet {
-    pub(in crate::workstation) fn late(&self) -> bool {
-        self.captured.elapsed() >= EXPIRY
+    /// The capture had to drop older sound before this packet, the first of it `skipped` old.
+    pub fn after(self, skipped: Duration) -> Self {
+        Self { skipped, ..self }
     }
 }
 
@@ -105,6 +109,11 @@ pub(super) struct Sender {
 }
 
 impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
+    /// How old the first sound was that this stream left out, if it left any out.
+    pub fn late_sound(&self) -> Option<Duration> {
+        self.late_sound
+    }
+
     /// Poll the same authenticated worker as video. An idle source, late sound
     /// or a missing first picture emits nothing. No microphone or Work audio
     /// permission is implied. The caller must enqueue the whole batch.
@@ -139,8 +148,13 @@ impl<S: WindowSource<Encoded = AccessUnit>, P, A> GameWindow<S, P, A> {
             return Err(unavailable());
         }
         // Before it takes a place in the RTP count.
-        if packet.late() {
+        let age = packet.captured.elapsed();
+        if age >= EXPIRY {
+            self.late_sound.get_or_insert(age.max(packet.skipped));
             return Ok(false);
+        }
+        if !packet.skipped.is_zero() {
+            self.late_sound.get_or_insert(packet.skipped);
         }
         let sender = self.audio.get_or_insert_with(|| {
             let suite = if n.uses_chacha20() {
@@ -206,11 +220,8 @@ mod tests {
                 .is_err()
         );
         assert!(
-            format
-                .packet(now - EXPIRY, vec![0xec, 1])
-                .unwrap()
-                .is_none(),
-            "late sound is left out and is no fault"
+            format.packet(now - EXPIRY, vec![0xec, 1]).is_ok(),
+            "late sound is no fault"
         );
         assert!(format.packet(now - EXPIRY, vec![0xf4, 1]).is_err());
         for toc in [0x88, 0x8c, 0xa8, 0xcc, 0xe8, 0xec] {

@@ -328,6 +328,7 @@ enum Reply {
         image: u64,
         length: u16,
         age_ns: u64,
+        skipped_ns: u64,
     },
     Format {
         rate_millihz: u32,
@@ -463,6 +464,7 @@ impl<P: Port> Exchange<P> {
             image: observed,
             length,
             age_ns,
+            skipped_ns,
         } = self.call(
             Request::GameAudio {
                 image,
@@ -476,7 +478,7 @@ impl<P: Port> Exchange<P> {
         };
         require(image == observed && Instant::now() < deadline)?;
         if length == 0 {
-            require(age_ns == 0)?;
+            require(age_ns == 0 && skipped_ns == 0)?;
             return Ok(None);
         }
         let length = usize::from(length);
@@ -489,7 +491,8 @@ impl<P: Port> Exchange<P> {
         let bytes = fragments::receive(self.key, self.sequence, length, || {
             receive(&mut self.port, deadline)
         })?;
-        format.packet(captured, bytes)
+        let packet = format.packet(captured, bytes)?;
+        Ok(Some(packet.after(Duration::from_nanos(skipped_ns))))
     }
 
     fn call(&mut self, request: Request, deadline: Instant) -> Result<Reply> {

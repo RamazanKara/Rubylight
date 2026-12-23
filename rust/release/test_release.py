@@ -2381,6 +2381,27 @@ try { throw 'synthetic check failure' } finally { Lock-Release $CheckRunLock $wr
 
 
 class ValidationEvidence(unittest.TestCase):
+    def test_a_record_that_cannot_be_written_says_why(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = pathlib.Path(td)
+            for case, passed in (('h264', True), ('pyrowave-hdr-444', False)):
+                (work / f'e2e-{case}').mkdir()
+                (work / f'e2e-{case}' / 'result.json').write_text(json.dumps({'case': case, 'passed': passed}))
+
+            def refusal(*extra):
+                run = subprocess.run([sys.executable, str(ROOT / 'rust/release/validation.py'), '--version', '8.1.0',
+                                      '--package', td, '--work', td, '--out', str(work / 'out.json'), *extra],
+                                     capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertFalse((work / 'out.json').exists())
+                return run.stderr
+
+            # Every stream left out on purpose, as for a run of the protocol checks alone.
+            none = refusal('--skipped', 'h264', '--skipped', 'pyrowave-hdr-444')
+            self.assertIn('no end-to-end stream ran', none)
+            self.assertNotIn('failed', none)
+            self.assertIn('stream failed: pyrowave-hdr-444', refusal())
+
     def test_only_selected_cases_and_current_retries_count_and_144_needs_evidence(self):
         from e2e_result import LAUNCH_CHECKS, PAIRING_CHECKS
         with tempfile.TemporaryDirectory() as td:

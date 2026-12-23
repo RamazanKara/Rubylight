@@ -464,6 +464,12 @@ fn new_dialog(known: Option<usize>, now: Option<usize>) -> bool {
     now.is_some() && now != known
 }
 
+/// Whether two styles are the same, apart from whether the window takes input. That changes
+/// with every dialog and is checked by itself wherever it matters.
+fn same_style(a: u32, b: u32) -> bool {
+    (a ^ b) & !WS_DISABLED.0 == 0
+}
+
 /// The number names the changed facts, one bit each in this order. A window that a dialog
 /// blocks or frees again is the same one. Input asks for that itself, with every event.
 fn same_window(expected: &WindowEvidence, fresh: &WindowEvidence) -> Result<()> {
@@ -473,7 +479,7 @@ fn same_window(expected: &WindowEvidence, fresh: &WindowEvidence) -> Result<()> 
         a.process != b.process || a.thread_id != b.thread_id,
         a.owner != b.owner,
         a.class_name != b.class_name,
-        (a.style ^ b.style) & !WS_DISABLED.0 != 0,
+        !same_style(a.style, b.style),
         a.ex_style != b.ex_style,
         a.desktop != b.desktop,
         (a.client.origin_x, a.client.origin_y) != (b.client.origin_x, b.client.origin_y),

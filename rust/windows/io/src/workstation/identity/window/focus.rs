@@ -20,8 +20,8 @@ mod input;
 pub use input::WindowInput;
 
 use super::{
-    BoundWindow, ClientGeometry, WindowEvidence, handle_usize, hwnd_of, valid_process_pid,
-    valid_window_handle, validate_client_geometry, validate_window_evidence,
+    BoundWindow, ClientGeometry, WindowEvidence, handle_usize, hwnd_of, same_style,
+    valid_process_pid, valid_window_handle, validate_client_geometry, validate_window_evidence,
     window_client_geometry,
 };
 use anyhow::{Context, Result, ensure};
@@ -666,7 +666,7 @@ fn validate_root_target(observed: &ObservedWindow, expected: &WindowEvidence) ->
         "workstation target belongs to another thread"
     );
     ensure!(
-        observed.style == expected.style && observed.ex_style == expected.ex_style,
+        same_style(observed.style, expected.style) && observed.ex_style == expected.ex_style,
         "workstation target style changed"
     );
     ensure!(
@@ -723,7 +723,7 @@ fn validate_eligible_window(
             "workstation {role} is not a top-level root"
         );
         ensure!(
-            observed.style == expected.style && observed.ex_style == expected.ex_style,
+            same_style(observed.style, expected.style) && observed.ex_style == expected.ex_style,
             "workstation {role} style changed"
         );
     } else {
@@ -1017,6 +1017,21 @@ mod tests {
             screen_y,
             hit: Some(valid_observed(HANDLE)),
         }
+    }
+
+    #[test]
+    fn a_window_first_seen_behind_its_dialog_takes_input_once_that_is_closed() {
+        let mut behind_dialog = valid_evidence();
+        behind_dialog.style |= WS_DISABLED.0;
+        validate_focus_observation(&behind_dialog, &valid_focus()).unwrap();
+        validate_pointer_observation(&behind_dialog, 10, 20, &valid_pointer()).unwrap();
+
+        let mut still_open = valid_focus();
+        still_open.target.style |= WS_DISABLED.0;
+        assert!(validate_focus_observation(&behind_dialog, &still_open).is_err());
+        let mut another_style = valid_focus();
+        another_style.target.style |= 0x0001_0000;
+        assert!(validate_focus_observation(&behind_dialog, &another_style).is_err());
     }
 
     #[test]

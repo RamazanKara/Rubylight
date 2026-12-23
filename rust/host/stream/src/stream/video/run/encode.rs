@@ -621,6 +621,9 @@ pub(super) fn encode_frame(
     // drained output with the stamp unchanged: refused, retried next
     // period. See `encode_outcome`.
     let submitted_before = active.last_submitted();
+    recovery
+        .pictures
+        .submitted(picture == Picture::New, active.backend() == "nvenc");
     let encode_trace_started = trace_send.then(Instant::now);
     let encoded = (|| -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
         #[cfg(debug_assertions)]

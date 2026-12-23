@@ -2,8 +2,13 @@
 //! (`butterpollo_media_policy::stall_watch`), with how long a trivial query on the
 //! stream's GPU has been outstanding. A stalled GPU holds both; a thread stuck
 //! on the host's own work (a lock, a fence, the network) only the thread.
-//! Observation only: nothing in the stream changes.
-use butterpollo_media_policy::stall_watch::{Event, Watch};
+//! Observation only: nothing in the stream changes. On an NVIDIA GPU the same
+//! query also follows a picture of a still screen
+//! (`butterpollo_media_policy::after_picture`).
+use butterpollo_media_policy::{
+    after_picture::{Next, Pace, Queries},
+    stall_watch::{Event, Watch},
+};
 use std::{
     sync::{
         Arc, Condvar, Mutex, OnceLock, Weak,
@@ -189,17 +194,74 @@ fn watch(watched: &Watched) {
 
 /// Times an event query on the stream's GPU every 100 ms, on a thread and
 /// device of its own, until the last handle is dropped.
+#[derive(Default)]
 pub struct GpuProbe {
     /// When the outstanding query was issued (`now()`); 0 when none is.
     issued: AtomicU64,
     last_us: AtomicU64,
+    /// The probe's thread, where its query also ends what Windows counts after
+    /// a picture (`Probe::ends_a_count`).
+    follows: OnceLock<thread::Thread>,
+    /// When a picture last went into the encoder, and last came out while the
+    /// screen was quiet; both only where `follows` is set.
+    submitted: AtomicU64,
+    collected: AtomicU64,
+}
+
+/// The stream thread's side of the query after a picture. It stores a time
+/// and wakes the probe's thread: no lock, no wait, and no wake at a game's pace.
+#[derive(Default)]
+pub struct Pictures {
+    gpu: Option<Arc<GpuProbe>>,
+    pace: Pace,
+    nvenc: bool,
+}
+impl Pictures {
+    pub fn new(gpu: Arc<GpuProbe>) -> Self {
+        Self {
+            gpu: Some(gpu),
+            ..Self::default()
+        }
+    }
+    /// A picture goes into the encoder; `new` unless it repeats the last one.
+    pub fn submitted(&mut self, new: bool, nvenc: bool) {
+        self.submitted_at(now(), new, nvenc);
+    }
+    fn submitted_at(&mut self, now: u64, new: bool, nvenc: bool) {
+        let Some(gpu) = self.gpu.as_ref().filter(|gpu| gpu.follows.get().is_some()) else {
+            return;
+        };
+        self.nvenc = nvenc;
+        if new {
+            self.pace.new_picture(now);
+        }
+        gpu.submitted.store(now, Ordering::Relaxed);
+    }
+    /// The encoder has given a picture back.
+    pub fn collected(&self) {
+        self.collected_at(now());
+    }
+    fn collected_at(&self, now: u64) {
+        let Some(gpu) = &self.gpu else { return };
+        let Some(thread) = gpu.follows.get() else {
+            return;
+        };
+        if self.nvenc && self.pace.quiet(now) {
+            gpu.collected.store(now, Ordering::Release);
+            thread.unpark();
+        }
+    }
+    /// For tests: a probe whose query thread is the caller's.
+    #[cfg(test)]
+    pub fn followed_by_this_thread() -> (Arc<GpuProbe>, Self) {
+        let probe = Arc::new(GpuProbe::default());
+        probe.follows.set(thread::current()).unwrap();
+        (probe.clone(), Self::new(probe))
+    }
 }
 impl GpuProbe {
     pub fn start(display: &str, stream: &str) -> Arc<Self> {
-        let probe = Arc::new(Self {
-            issued: AtomicU64::new(0),
-            last_us: AtomicU64::new(0),
-        });
+        let probe = Arc::new(Self::default());
         let weak = Arc::downgrade(&probe);
         let (display, stream) = (display.to_owned(), stream.to_owned());
         let started = thread::Builder::new().name("gpu probe".into()).spawn(move || {
@@ -212,11 +274,26 @@ impl GpuProbe {
                 }
             };
             let output = &display;
-            tracing::info!(display = %output, stream_id = %stream, "GPU stall probe opened");
+            let follows = query.ends_a_count();
+            tracing::info!(display = %output, stream_id = %stream, follows_pictures = follows, "GPU stall probe opened");
+            if follows && let Some(probe) = weak.upgrade() {
+                let _ = probe.follows.set(thread::current());
+            }
+            let mut told = false;
+            let mut sent = 0;
+            let mut finished = now();
             loop {
-                thread::sleep(PROBE_EVERY);
+                if follows {
+                    let Some(after_picture) = Self::wait(&weak, sent, finished) else { return };
+                    if after_picture && !std::mem::replace(&mut told, true) {
+                        tracing::info!(stream_id = %stream, "the screen is quiet: an empty GPU query now follows each picture, so that Windows stops counting the graphics card's 3D part as busy");
+                    }
+                } else {
+                    thread::sleep(PROBE_EVERY);
+                }
                 let Some(probe) = weak.upgrade() else { return };
                 let issued = now();
+                sent = issued;
                 probe.issued.store(issued, Ordering::Release);
                 // The probe holds no handle while it waits: the stream can end.
                 drop(probe);
@@ -241,7 +318,8 @@ impl GpuProbe {
                     }
                     thread::sleep(Duration::from_millis(1));
                 };
-                let took = Duration::from_nanos(now() - issued);
+                finished = now();
+                let took = Duration::from_nanos(finished - issued);
                 let Some(probe) = weak.upgrade() else { return };
                 probe.issued.store(0, Ordering::Release);
                 probe.last_us.store(took.as_micros() as u64, Ordering::Relaxed);
@@ -258,6 +336,27 @@ impl GpuProbe {
         }
         probe
     }
+    /// Waits until the next query is due: true for one after a picture, `None`
+    /// once the stream has ended.
+    fn wait(probe: &Weak<Self>, sent: u64, finished: u64) -> Option<bool> {
+        loop {
+            // Held for the look only: the stream can end during the wait.
+            let queries = {
+                let probe = probe.upgrade()?;
+                Queries {
+                    sent,
+                    finished,
+                    collected: probe.collected.load(Ordering::Acquire),
+                    submitted: probe.submitted.load(Ordering::Relaxed),
+                }
+            };
+            match queries.next(now(), PROBE_EVERY) {
+                Next::Query { after_picture } => return Some(after_picture),
+                Next::Park(wait) => thread::park_timeout(wait),
+                Next::Sleep(wait) => thread::sleep(wait),
+            }
+        }
+    }
     /// Milliseconds the outstanding query has waited, and the last one took.
     fn state(&self) -> (Option<u64>, Option<u64>) {
         let issued = self.issued.load(Ordering::Acquire);
@@ -272,6 +371,75 @@ impl GpuProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_of_a_quiet_screen_wakes_the_probe_and_a_game_s_never_does() {
+        let ms = |ms: u64| ms * 1_000_000;
+        let woken = |gap: u64, nvenc: bool| {
+            let (probe, mut pictures) = Pictures::followed_by_this_thread();
+            let mut woken = 0;
+            for picture in 1..=60 {
+                pictures.submitted_at(ms(picture * gap), true, nvenc);
+                pictures.collected_at(ms(picture * gap + 5));
+                assert_eq!(probe.submitted.load(Ordering::Relaxed), ms(picture * gap));
+                woken +=
+                    u32::from(probe.collected.load(Ordering::Relaxed) == ms(picture * gap + 5));
+            }
+            woken
+        };
+        // All but the first second of a desktop that changes nine times a second.
+        assert_eq!(woken(109, true), 50);
+        assert_eq!(woken(16, true), 0, "a game at 60 fps");
+        assert_eq!(woken(33, true), 0, "a game at 30 fps");
+        assert_eq!(woken(109, false), 0, "another encoder");
+    }
+
+    #[test]
+    fn repeats_between_the_changes_are_no_game() {
+        let ms = |ms: u64| ms * 1_000_000;
+        let (probe, mut pictures) = Pictures::followed_by_this_thread();
+        for picture in 0..200 {
+            let at = ms(1 + picture * 16);
+            pictures.submitted_at(at, picture % 7 == 0, true);
+            pictures.collected_at(at + ms(5));
+        }
+        assert_eq!(
+            probe.collected.load(Ordering::Relaxed),
+            ms(1 + 199 * 16 + 5)
+        );
+    }
+
+    #[test]
+    fn a_probe_that_does_not_follow_pictures_is_left_alone() {
+        let probe = Arc::new(GpuProbe::default());
+        let mut pictures = Pictures::new(probe.clone());
+        pictures.submitted(true, true);
+        pictures.collected();
+        assert_eq!(probe.submitted.load(Ordering::Relaxed), 0);
+        assert_eq!(probe.collected.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn the_query_after_a_picture_does_not_wait_for_the_next_check() {
+        let (probe, _pictures) = Pictures::followed_by_this_thread();
+        let weak = Arc::downgrade(&probe);
+        let begin = now();
+        let waker = {
+            let (probe, waiting) = (probe.clone(), thread::current());
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(20));
+                probe.collected.store(now(), Ordering::Release);
+                waiting.unpark();
+            })
+        };
+        assert_eq!(GpuProbe::wait(&weak, begin, begin), Some(true));
+        let waited = Duration::from_nanos(now() - begin);
+        assert!(waited < PROBE_EVERY, "{waited:?}");
+        waker.join().unwrap();
+        // The stream has ended: so does the wait.
+        drop((probe, _pictures));
+        assert_eq!(GpuProbe::wait(&weak, now(), now()), None);
+    }
 
     #[test]
     fn a_stall_before_the_claim_is_reported_sooner_than_one_in_the_encoder_or_capture() {

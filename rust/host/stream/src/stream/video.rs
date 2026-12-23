@@ -369,6 +369,8 @@ pub(super) struct EncoderRecovery {
     /// from NVENC's D3D12 compute path before `*encoder = None` dropped it.
     pub(super) compute_fell_back: bool,
     pub(super) progress: Option<Arc<crate::stall_watch::Progress>>,
+    /// Told of every picture that goes into the encoder and comes out.
+    pub(super) pictures: crate::stall_watch::Pictures,
     /// TRACE only: when each output poll since the last claim began and
     /// ended ([`QueryTrace`]).
     pub(super) queries: Option<Vec<(Instant, Instant)>>,
@@ -458,6 +460,7 @@ impl EncoderRecovery {
         // poll_full runs again. Any output ends the previous stall.
         if !output.is_empty() {
             self.full_backlog = None;
+            self.pictures.collected();
         }
         encoder_progress(&mut self.failing, !output.is_empty(), now())?;
         Ok(output)

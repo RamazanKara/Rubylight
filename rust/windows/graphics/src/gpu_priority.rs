@@ -213,6 +213,19 @@ impl Gdi {
             hags(luid, *open, *query, *close)
         }
     }
+    /// [`Self::hags`] for the adapter of `gpu`.
+    fn device_hags(&self, gpu: &crate::capture::Device) -> Option<bool> {
+        // SAFETY: the D3D11 device is live; its adapter and the description are owned.
+        let desc = unsafe {
+            let adapter = gpu.device.cast::<IDXGIDevice>().ok()?.GetAdapter().ok()?;
+            adapter.GetDesc().ok()?
+        };
+        self.hags(gpu.vendor, desc.AdapterLuid)
+    }
+}
+/// Whether hardware-accelerated GPU scheduling is known to be on for the adapter of `gpu`.
+pub(crate) fn hardware_scheduled(gpu: &crate::capture::Device) -> bool {
+    Gdi::open().is_ok_and(|kernel| kernel.device_hags(gpu) == Some(true))
 }
 impl Kernel for Gdi {
     fn class(&self) -> Option<i32> {
@@ -414,14 +427,7 @@ pub fn configure(
         tracing::debug!(%error, "capture GPU frame latency remains at its default");
     }
     let kernel = Gdi::open()?;
-    // SAFETY: the D3D11 device is live; its adapter and the description are owned.
-    let hags = unsafe { gpu.device.cast::<IDXGIDevice>()?.GetAdapter() }
-        .and_then(|adapter| {
-            // SAFETY: as above.
-            unsafe { adapter.GetDesc() }
-        })
-        .ok()
-        .and_then(|desc| kernel.hags(gpu.vendor, desc.AdapterLuid));
+    let hags = kernel.device_hags(gpu);
     let wanted = wanted(gpu.vendor, hags, config);
     let priority = state().raise(&kernel, wanted)?;
     tracing::info!(

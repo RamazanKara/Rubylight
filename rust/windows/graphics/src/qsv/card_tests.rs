@@ -15,7 +15,7 @@ const SIZE: (u32, u32) = (326, 180);
 const CAPTURE: (u32, u32) = (400, 220);
 
 /// `gpu` as an Intel one of the name `name`: what a driver refused is remembered by name.
-fn intel(gpu: &Device, name: &str) -> Device {
+pub(super) fn intel(gpu: &Device, name: &str) -> Device {
     let mut gpu = gpu.clone();
     gpu.vendor = butterpollo_media_policy::encoder_gpu::INTEL_VENDOR;
     let mut display = (*gpu.display).clone();
@@ -33,6 +33,8 @@ fn stream(codec: u8, hdr: bool) -> Negotiated {
         hdr,
         // What `encode` asks for, so that the first picture changes no rate.
         bitrate_kbps: 10_000,
+        // A client that asks for keyframes. `repairs/tests.rs` has the others.
+        references: 1,
         ..Default::default()
     }
 }
@@ -42,7 +44,7 @@ fn encoder(gpu: &Device, stream: &Negotiated) -> Result<Encoder> {
 }
 
 /// A captured picture, different for every `phase`.
-fn picture(gpu: &Device, phase: u32) -> Result<GpuImage> {
+pub(super) fn picture(gpu: &Device, phase: u32) -> Result<GpuImage> {
     picture_of(gpu, phase, CAPTURE)
 }
 
@@ -261,7 +263,7 @@ fn pictures_stay_on_the_card_when_a_new_rate_opens_the_encoder_again() -> Result
 }
 
 /// What `run` writes to the log about Quick Sync, a line for each event.
-fn logged(run: impl FnOnce() -> Result<()>) -> Result<Vec<String>> {
+pub(super) fn logged(run: impl FnOnce() -> Result<()>) -> Result<Vec<String>> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("quick-sync.log");
     let file = std::fs::File::create(&path)?;

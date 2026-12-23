@@ -222,6 +222,8 @@ pub(super) struct SpsHeader {
     pub profile: u32,
     pub log2_max_frame_num: u32,
     pub separate_colour_plane: bool,
+    pub poc_type: u32,
+    pub references: u32,
     pub gaps_bit: usize,
     pub frame_mbs_only: Result<bool>,
 }
@@ -282,7 +284,7 @@ pub(super) fn parse_sps(rbsp: &[u8], stop_on_poc0: bool) -> Result<SpsHeader> {
         2 => {}
         _ => return Err(Unsupported("H.264 POC type")),
     }
-    reader.ue()?;
+    let references = reader.ue()?;
     let gaps_bit = reader.at;
     reader.skip(1)?;
     let frame_mbs_only = (|| {
@@ -295,6 +297,8 @@ pub(super) fn parse_sps(rbsp: &[u8], stop_on_poc0: bool) -> Result<SpsHeader> {
         profile,
         log2_max_frame_num,
         separate_colour_plane,
+        poc_type,
+        references,
         gaps_bit,
         frame_mbs_only,
     })
@@ -309,6 +313,7 @@ fn sequence_parameter_set(rbsp: &[u8]) -> Result<(usize, (u32, bool))> {
     Ok((sps.id, (sps.log2_max_frame_num, sps.separate_colour_plane)))
 }
 
+pub(super) mod memory;
 #[cfg(test)]
 mod scratch_tests;
 #[cfg(test)]

@@ -211,6 +211,8 @@ pub struct References {
     acked: Vec<bool>,
     /// Repairs anchor on a confirmed slot when one is old enough ([`Self::acknowledge_all`]).
     prefer_acked: bool,
+    /// [`Self::filling_first`].
+    fill_first: bool,
     /// Adaptive mark interval while `prefer_acked` is active so rotating slots outlive RTT ACKs.
     mark_every: u64,
 }
@@ -224,8 +226,33 @@ impl References {
             ..Default::default()
         }
     }
+    /// Marks a frame for every slot right after a keyframe, before any other, and repairs nothing
+    /// that was lost until then. For an encoder that would otherwise make room for a new slot with
+    /// commands that a client which lost a frame cannot follow (Quick Sync's H.264).
+    pub fn filling_first(mut self) -> Self {
+        self.fill_first = true;
+        self
+    }
     pub fn enabled(&self) -> bool {
         !self.slots.is_empty()
+    }
+    /// The first frame the client has not decoded, while a repair is planned.
+    pub fn repairing_from(&self) -> Option<u64> {
+        self.pending.map(|(_, first, _)| first)
+    }
+    /// Forgets the frames the encoder says it no longer has. Returns whether there were any.
+    pub fn keep(&mut self, held: impl Fn(u64) -> bool) -> bool {
+        let mut gone = false;
+        for slot in 0..self.slots.len() {
+            if self.slots[slot].is_some_and(|frame| !held(frame)) {
+                self.set_slot(slot, None);
+                gone = true;
+            }
+        }
+        gone
+    }
+    fn filling(&self, frame: u64) -> bool {
+        self.fill_first && frame.saturating_sub(self.last_idr) < self.slots.len() as u64
     }
     pub fn invalidation_pending(&self) -> bool {
         self.pending.is_some()
@@ -407,7 +434,7 @@ impl References {
             if self.slots.len() > 1 && plan.next == reference {
                 plan.next = self.next_slot(reference);
             }
-        } else if frame.is_multiple_of(self.mark_every()) {
+        } else if frame.is_multiple_of(self.mark_every()) || self.filling(frame) {
             let mut mark = self.next;
             if self.protected_slot(frame.saturating_add(1)) == Some(mark) {
                 mark = self.next_slot(mark);
@@ -484,6 +511,15 @@ impl References {
         }
         if let Some((_, pending, _)) = self.pending {
             first = first.min(pending);
+        }
+        if self.filling(first) {
+            tracing::info!(
+                first,
+                last,
+                "reference invalidation answered with a keyframe: a frame right after the last keyframe was lost"
+            );
+            self.pending = None;
+            return false;
         }
         let recovery = self.submitted.saturating_add(1);
         if !self.counter.follows(first - 1, recovery) {
@@ -569,6 +605,8 @@ impl References {
         true
     }
 }
+#[cfg(test)]
+mod fill_first_tests;
 #[cfg(test)]
 mod tests;
 

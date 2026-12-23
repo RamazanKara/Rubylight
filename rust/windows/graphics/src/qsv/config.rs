@@ -380,6 +380,47 @@ pub(super) fn reset_option() -> mfxExtEncoderResetOption {
     }
 }
 
+/// The references an encoder is asked to use and to keep with one picture, each by the encoder's
+/// own count of pictures since it opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Wishes {
+    /// The one to predict this picture from.
+    pub(super) from: Option<u32>,
+    pub(super) forget: Option<u32>,
+    /// This picture itself, to be kept as this long-term reference.
+    pub(super) keep: Option<(u32, u16)>,
+}
+
+pub(super) fn reference_list(wishes: &Wishes) -> mfxExtAVCRefListCtrl {
+    // SAFETY: a C structure of integers and arrays of them; zero is every field's "not set".
+    let mut list: mfxExtAVCRefListCtrl = unsafe { zeroed() };
+    list.Header = mfxExtBuffer {
+        BufferId: vpl_id(MFX_EXTBUFF_AVC_REFLIST_CTRL),
+        BufferSz: size_of::<mfxExtAVCRefListCtrl>() as u32,
+    };
+    // As every stream had before: predicted from one picture, whatever else is kept.
+    list.NumRefIdxL0Active = 1;
+    for entry in (list.PreferredRefList.iter_mut())
+        .chain(&mut list.RejectedRefList)
+        .chain(&mut list.LongTermRefList)
+    {
+        entry.FrameOrder = MFX_FRAMEORDER_UNKNOWN as u32;
+        entry.PicStruct = MFX_PICSTRUCT_PROGRESSIVE as u16;
+    }
+    if let Some(order) = wishes.from {
+        list.PreferredRefList[0].FrameOrder = order;
+    }
+    if let Some(order) = wishes.forget {
+        list.RejectedRefList[0].FrameOrder = order;
+    }
+    if let Some((order, slot)) = wishes.keep {
+        list.ApplyLongTermIdx = 1;
+        list.LongTermRefList[0].FrameOrder = order;
+        list.LongTermRefList[0].LongTermIdx = slot;
+    }
+    list
+}
+
 /// Where the encoder finds a picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Memory {

@@ -931,11 +931,19 @@ where
         .try_fill_bytes(&mut id)
         .map_err(|_| Error::Unavailable)?;
     let (streams, invitation) = issue(id, &tracks, &apps, topology.as_ref())?;
+    let mut closed = None;
     for feed in feeds.iter_mut() {
         if let Err(error) = feed.source.as_mut().ok_or(Error::Stale)?.recheck() {
             feed.retire_locked(lock);
-            return Err(refused(Error::Unavailable, "checking the window")(error));
+            closed = Some(error);
         }
+    }
+    // One that closed just now ends right after the answer, and the others go on. Saved places
+    // describe a single arrangement, so there it is all of them or none.
+    if let Some(error) = closed
+        && (workspace || feeds.iter().all(|feed| feed.source.is_none()))
+    {
+        return Err(refused(Error::Unavailable, "checking the window")(error));
     }
 
     {
@@ -1434,6 +1442,21 @@ mod tests {
             asynchronous: bool,
             submitted: Option<AccessUnit>,
             keyframe_requests: Vec<bool>,
+            application: Option<u64>,
+        }
+
+        impl ScriptedSource {
+            fn new(format: StreamFormat, fail_recheck: &Arc<AtomicBool>) -> Self {
+                Self {
+                    format,
+                    frames: VecDeque::new(),
+                    fail_recheck: fail_recheck.clone(),
+                    asynchronous: false,
+                    submitted: None,
+                    keyframe_requests: Vec::new(),
+                    application: None,
+                }
+            }
         }
 
         impl WindowSource for ScriptedSource {
@@ -1442,6 +1465,15 @@ mod tests {
 
             fn stream_format(&self) -> Result<StreamFormat, ProviderError> {
                 Ok(self.format)
+            }
+
+            fn application_id(&self) -> Option<u64> {
+                self.application
+            }
+
+            fn workspace_displays(&mut self) -> Result<Topology, ProviderError> {
+                use rubylight_native_api::workspace::Layout;
+                Ok(Topology::new(&Layout::single_display(1920, 1080).displays).unwrap())
             }
 
             fn recheck(&mut self) -> Result<(), ProviderError> {
@@ -1560,18 +1592,7 @@ mod tests {
             let format = video_format();
             let fail_recheck = Arc::new(AtomicBool::new(false));
             let surface = Surface::open(&mut host, &owner, pres).unwrap();
-            let mut feed = Feed::paced(
-                surface,
-                ScriptedSource {
-                    format,
-                    frames: VecDeque::new(),
-                    fail_recheck: fail_recheck.clone(),
-                    asynchronous: false,
-                    submitted: None,
-                    keyframe_requests: Vec::new(),
-                },
-                format,
-            );
+            let mut feed = Feed::paced(surface, ScriptedSource::new(format, &fail_recheck), format);
             let (mut owner_senders, _) = subscribe(
                 &mut host,
                 &owner,
@@ -1659,18 +1680,8 @@ mod tests {
                     None => window,
                 });
                 let surface = Surface::open(host, &owner, presentation).unwrap();
-                Feed::paced(
-                    surface,
-                    ScriptedSource {
-                        format,
-                        frames: VecDeque::new(),
-                        fail_recheck: Arc::default(),
-                        asynchronous: false,
-                        submitted: None,
-                        keyframe_requests: Vec::new(),
-                    },
-                    format,
-                )
+                let source = ScriptedSource::new(format, &Arc::default());
+                Feed::paced(surface, source, format)
             };
             let mut revision = 10;
             let mut list = |host: &mut Coordinator<FakeProvider>,
@@ -1734,6 +1745,81 @@ mod tests {
             let mut unknown = window(&mut host, None);
             let [a, b] = [(); 2].map(|()| list(&mut host, &owner, &mut [&mut unknown])[0]);
             assert!(a.0 != b.0 && a.1 != b.1);
+        }
+
+        #[test]
+        fn a_window_that_closes_during_the_answer_takes_no_other_along() {
+            for saved_places in [false, true] {
+                let MultiRecipientHarness {
+                    host,
+                    feed: mut stays,
+                    fail_recheck: last_closed,
+                    owner,
+                    ..
+                } = setup_multi_recipient();
+                let closed = Arc::new(AtomicBool::new(false));
+                let presentation = stays.surface.presentation;
+                let surface = Surface::open(&mut host.lock().unwrap(), &owner, presentation);
+                let source = ScriptedSource::new(video_format(), &closed);
+                let mut closes = Feed::paced(surface.unwrap(), source, video_format());
+                for (id, feed) in [(1, &mut closes), (2, &mut stays)] {
+                    feed.source.as_mut().unwrap().application = Some(id);
+                    feed.bind_provisioned_window(id, || true).unwrap();
+                }
+                let ask = |revision, feeds: &mut [&mut Feed<ScriptedSource>]| {
+                    let request = Request {
+                        challenge: [revision as u8; 16],
+                        selection: 1,
+                        presentation: 2,
+                        revision,
+                        viewer: false,
+                    };
+                    let mut host = host.lock().unwrap();
+                    subscribe_local(&mut host, &owner, request, feeds, saved_places)
+                };
+
+                // The answer is sealed before the windows are checked for the last time.
+                closed.store(true, Ordering::Release);
+                let answer = ask(2, &mut [&mut closes, &mut stays]);
+                assert!(!closes.still_open(&*host) && stays.still_open(&*host));
+                let mut stays_with = if saved_places {
+                    // The places describe a single arrangement: all of them or none.
+                    assert_eq!(answer.err(), Some(Error::Unavailable));
+                    ask(3, &mut [&mut stays]).unwrap().0.remove(0)
+                } else {
+                    let (mut senders, _) = answer.unwrap();
+                    // As if it had closed a moment later: its receiver hears that it ended.
+                    assert!(closes.advance_unlocked(&*host, 6000).is_err());
+                    senders[0].window_end = true;
+                    let end = senders[0].end_record(&mut host.lock().unwrap());
+                    assert!(end.is_some());
+                    senders.remove(1)
+                };
+                push_and_advance(&mut stays, &host, vec![1; 2000], true);
+                assert_eq!(
+                    stays.deliver_video_unlocked(&*host, &mut stays_with, 1, |_, _, _| true),
+                    Ok(true)
+                );
+
+                // Without any window left the answer is no.
+                last_closed.store(true, Ordering::Release);
+                let answer = ask(4, &mut [&mut stays]);
+                assert_eq!(answer.err(), Some(Error::Unavailable));
+            }
+        }
+
+        #[test]
+        fn a_window_that_is_no_longer_allowed_is_not_open_any_more() {
+            let MultiRecipientHarness { host, mut feed, .. } = setup_multi_recipient();
+            let allowed = Arc::new(AtomicBool::new(true));
+            feed.source.as_mut().unwrap().application = Some(1);
+            let current = allowed.clone();
+            feed.bind_provisioned_window(1, move || current.load(Ordering::Acquire))
+                .unwrap();
+            assert!(feed.still_open(&*host));
+            allowed.store(false, Ordering::Release);
+            assert!(!feed.still_open(&*host));
+            assert!(feed.source.is_none(), "no picture can leave it any more");
         }
 
         #[test]

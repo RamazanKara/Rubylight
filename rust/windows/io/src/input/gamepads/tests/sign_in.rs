@@ -105,6 +105,8 @@ fn at_the_sign_in_screen_a_keyboard_of_another_scale_is_ended_before_the_first_c
     pads.apply(&state(0, 1)).unwrap();
     assert!(pads.active.contains_key(&0));
     assert_eq!(pc(|pc| pc.keyboards.len()), Some(0));
+    // Its slot would count as another device's controller.
+    drop(pads);
     // With a lock picture in front that does not lift, it stays, and is replaced later.
     pc(|pc| *pc = Pc::with_a_stale_keyboard(true, false));
     let mut pads = scripted_pads();

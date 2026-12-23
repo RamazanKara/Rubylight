@@ -789,3 +789,36 @@ mod image_mime_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[tokio::test]
+async fn covers_come_only_from_the_two_services_and_no_key_asks_nobody() {
+    use axum::{body::to_bytes, http::StatusCode};
+    let f = Fixture::new();
+    let uri = "/api/covers/steamgriddb?name=Portal%202&steam=620"
+        .parse()
+        .unwrap();
+    let found = super::steamgriddb_covers(&f.host, &uri).await;
+    assert_eq!(found.status(), StatusCode::OK);
+    let found: serde_json::Value =
+        serde_json::from_slice(&to_bytes(found.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(
+        found,
+        json!({"status": true, "key": false, "games": [], "game": null, "covers": [], "more": false})
+    );
+    for foreign in [
+        "https://evil.example/grid/a.png",
+        "https://cdn2.steamgriddb.com@evil.example/grid/a.png",
+        "http://cdn2.steamgriddb.com/grid/a.png",
+        "https://images.igdb.com.evil.example/a.png",
+    ] {
+        let refused =
+            super::upload_cover(&f.host, &json!({"key": "steamgriddb_1", "url": foreign})).await;
+        assert_ne!(refused.status(), StatusCode::OK, "{foreign}");
+        let said = to_bytes(refused.into_body(), 4096).await.unwrap();
+        assert!(
+            String::from_utf8_lossy(&said).contains("IGDB or SteamGridDB image service"),
+            "{foreign}"
+        );
+    }
+    assert!(!f.host.directory.join("covers").exists());
+}

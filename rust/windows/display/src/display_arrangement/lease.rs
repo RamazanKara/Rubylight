@@ -445,31 +445,32 @@ impl Lease {
     /// apart by where they are connected (`switched_back_on_at`), read only while one is
     /// on. The ids returned are the ones the displays are on under now.
     pub fn switched_back_on(&self) -> Result<(Vec<String>, bool)> {
-        use butterpollo_media_policy::display_policy::{switched_back_on, switched_back_on_at};
         // Four times a second for each stream: the lean read, not `monitors`.
         let active = crate::display::active_device_ids()?;
+        let as_laid_out = {
+            let state = crate::lock_unpoisoned(state());
+            active
+                .iter()
+                .all(|id| state.applied.iter().any(|n| n.active && n.device_id == *id))
+        };
+        // Read outside the lock: Windows can take a while in the middle of a change.
+        let on_now = if as_laid_out {
+            Vec::new()
+        } else {
+            crate::display::active_displays_on_now()?
+        };
         let state = crate::lock_unpoisoned(state());
         let Some(before) = &state.before else {
             return Ok((Vec::new(), false));
         };
-        let known = |id: &String| state.applied.iter().any(|n| n.device_id == *id);
-        if active.iter().all(known) {
-            return Ok((
-                switched_back_on(&before.nodes, &state.applied, &active),
-                state.save_device_failed,
-            ));
-        }
-        let on_now = crate::display::active_displays_on_now()?;
-        Ok((
-            switched_back_on_at(
-                state.arrangement.unwrap_or(self.arrangement),
-                &before.nodes,
-                &state.applied,
-                &on_now,
-                &state.ports,
-            ),
-            state.save_device_failed,
-        ))
+        let displays = butterpollo_media_policy::display_policy::switched_back_on_at(
+            state.arrangement.unwrap_or(self.arrangement),
+            &before.nodes,
+            &state.applied,
+            &on_now,
+            &state.ports,
+        );
+        Ok((displays, state.save_device_failed))
     }
     /// Reapply the stream layout after an owned VDD is recreated, retaining the
     /// original restoration snapshot and recovery journal.

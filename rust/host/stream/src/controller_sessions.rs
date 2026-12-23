@@ -1028,7 +1028,8 @@ mod tests {
     #[test]
     fn a_launch_raises_the_sign_in_screen_before_it_asks_for_new_controllers() {
         let f = crate::state::test_support::Fixture::new();
-        let launch = f.launch(f.client(0), Role::Stream);
+        // A device that may use controllers: without the permission no pad is asked for at all.
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
         let raised = std::cell::Cell::new(0);
         let prepare = || {
             prepare_with_timeout(&f.host, &launch, "0:1:0:0", Duration::from_secs(5), || {
@@ -1040,7 +1041,8 @@ mod tests {
         assert!(prepare().is_err(), "stopped pads are never ready");
         assert_eq!(raised.get(), 1);
         // The ones a reconnect finds are plugged in already.
-        let parked = acquire_for(&f.host, &launch, &Config::default()).unwrap();
+        let config = crate::stream::effective_config(&f.host, &launch).unwrap();
+        let parked = acquire_for(&f.host, &launch, &config).unwrap();
         parked.request_stop();
         drop(parked);
         assert!(prepare().is_err());

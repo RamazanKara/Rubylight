@@ -1,4 +1,4 @@
-use super::{ensure_live_dwm, repair_target, warn_once, windows_impl};
+use super::{ensure_live_dwm, repair_target, target_in, warn_once, windows_impl};
 use std::{
     cell::Cell,
     sync::atomic::AtomicBool,
@@ -25,6 +25,15 @@ fn the_console_dwm_already_named_is_left_alone() {
 fn a_state_nobody_wrote_stays_as_it_is() {
     // xinputhid then delivers to everyone; an id would shut the others out.
     assert_eq!(repair_target(None, &[(2720, 1)], 1), None);
+}
+
+#[test]
+fn only_a_state_of_one_number_is_read_and_so_written() {
+    assert_eq!(target_in(&2720_u32.to_le_bytes()), Some(2720));
+    assert_eq!(target_in(&[]), None);
+    // A later Windows might keep more there. Four bytes over it would drop the rest.
+    assert_eq!(target_in(&[0xa0, 0x0a, 0, 0, 1, 0, 0, 0]), None);
+    assert_eq!(target_in(&[0xa0, 0x0a]), None);
 }
 
 #[test]

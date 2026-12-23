@@ -362,14 +362,15 @@ impl Backend {
         if let Self::Fake(driver) = self {
             return driver.plug(slot);
         }
-        if let Self::Vigem(client) = self {
-            return client.plug(slot, profile);
-        }
         if let Self::Xinput(client) = self {
             return client.plug(slot);
         }
-        // xinputhid loads with the first pad and delivers only to the dwm its state names.
+        // Windows' own drivers for the pads below load with the first pad and deliver only to the
+        // dwm their state names.
         super::xinputhid_target::ensure_live_dwm();
+        if let Self::Vigem(client) = self {
+            return client.plug(slot, profile);
+        }
         let b = plug_packet(slot, profile);
         self.ioctl_into(0x801, &b, &mut []).map_err(plug_error)?;
         Ok(())

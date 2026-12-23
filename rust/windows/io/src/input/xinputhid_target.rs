@@ -1,45 +1,63 @@
-//! Keeps Windows' gamepad filter (xinputhid.sys) delivering to a live desktop window manager.
+//! Keeps Windows' own drivers for Xbox-style pads delivering to a live desktop window manager.
 //!
-//! xinputhid sits on every Xbox-style pad, the host's VHF pads included, and hands each report
-//! only to the process id it read last from its "system info" WNF state. That state is written
-//! by the session's dwm when it starts, never cleared when that dwm exits. A dwm of a session
-//! that has since closed ("I forgot my PIN" opens one, so does a second user) leaves its id
-//! behind, and every pad xinputhid loads for afterwards delivers nothing: no gamepad at the lock
-//! screen, nor in anything that reads the pad through it. The host deletes its pads on sleep
-//! (the VHF power contract), so xinputhid loads again on each wake and reads the stale id each
-//! time; a physical pad, never removed, keeps whatever its filter held.
+//! xinputhid sits on every Xbox-style HID pad, the host's VHF pads included, and hands each report
+//! only to the process id it read last from its "system info" WNF state. xusb22 (Xbox 360,
+//! ViGEmBus's pad too) and xboxgip (cabled Xbox One and Series) read the same state. Windows' input
+//! manager (ism.dll) writes it when a session's dwm starts, and clears it only when it is shut down
+//! in order. A dwm that ends with its session ("I forgot my PIN" opens one, so does a second user,
+//! and so does every Workstation child session) leaves its id behind, and every pad xinputhid loads
+//! for afterwards delivers nothing: no gamepad at the lock screen, nor in anything that reads the
+//! pad through Raw Input. XInput goes on. The host deletes its pads on sleep (the VHF power
+//! contract), so xinputhid loads again on each wake and reads the stale id each time; a physical
+//! pad, never removed, keeps whatever its filter held, and one plugged in later is as silent.
 //!
-//! Before a VHF pad is created the host puts the console session's dwm back in that state, as
-//! that dwm did itself. Only Window Manager accounts may write it, so the write runs on that
-//! dwm's token. Nothing happens when the state already names it, the host isn't SYSTEM, or no
-//! console dwm is found; a failure is logged and never stops the pad.
+//! So the host puts the console session's dwm back in that state, as that dwm did itself: at its
+//! start, before it creates such a pad, and once a child session of its own is open or gone. The
+//! console's is the right one meanwhile too: the pads belong to the console, and a background
+//! game's own pad (`private_pad`) passes none of these drivers. A dwm writes only when it starts,
+//! so one that is still closing writes nothing over it. Only Window Manager accounts may write the
+//! state, so the write runs on that dwm's token. Nothing happens when the state already names it
+//! or was never written, the host isn't SYSTEM, or no console dwm is found; a failure is logged
+//! once and never stops the caller.
 
-/// xinputhid's "system info" state: the dwm process id it delivers reports to.
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// xinputhid's "system info" state, WNF_SHEL_GAMECONTROLLER_LISTENER_INFO in Windows' symbols: the
+/// dwm process id it delivers reports to.
 const SYSTEM_INFO: u64 = 0x0d83_063e_a3bc_8075;
 
-/// The id to publish, if any: the console session's dwm when the state names anything else.
-/// `current`: the id the state holds (None when it holds none); `dwms`: each running dwm.exe
-/// as (pid, session).
+/// The id to publish, if any: the console session's dwm when the state names anything else, 0
+/// included, which an input manager leaves that is shut down in order.
+/// `current`: the id the state holds, None when it was never written. That stays: such a Windows
+/// delivers to everyone, and an id would shut the others out. `dwms`: each running dwm.exe as
+/// (pid, session).
 pub(super) fn repair_target(
     current: Option<u32>,
     dwms: &[(u32, u32)],
     console: u32,
 ) -> Option<u32> {
+    let current = current?;
     let (pid, _) = dwms.iter().find(|(_, session)| *session == console)?;
-    (current != Some(*pid)).then_some(*pid)
+    (current != *pid).then_some(*pid)
 }
 
-/// Point xinputhid at the console session's dwm when it names another process. Called before
-/// a VHF pad is created; never fails the caller.
-pub(super) fn ensure_live_dwm() {
-    #[cfg(windows)]
-    if let Err(error) = windows_impl::ensure_live_dwm() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static WARNED: AtomicBool = AtomicBool::new(false);
-        if !WARNED.swap(true, Ordering::Relaxed) {
-            tracing::warn!(error = %format!("{error:#}"), "could not check which process Windows' gamepad filter delivers to; a pad may stay silent at the lock screen");
-        }
+/// Point Windows' Xbox pad drivers at the console session's dwm when they name another process.
+/// Takes a few milliseconds and never fails the caller.
+pub fn ensure_live_dwm() {
+    #[cfg(test)]
+    tests::ASKED.with(|asked| asked.set(asked.get() + 1));
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    warn_once(windows_impl::ensure_live_dwm(), &WARNED);
+}
+
+/// Whether this failure was the first and so was logged.
+fn warn_once(result: anyhow::Result<()>, warned: &AtomicBool) -> bool {
+    let Err(error) = result else { return false };
+    let first = !warned.swap(true, Ordering::Relaxed);
+    if first {
+        tracing::warn!(error = %format!("{error:#}"), "could not check which process Windows' Xbox controller drivers deliver to; a pad may stay silent at the lock screen and in some programs");
     }
+    first
 }
 
 #[cfg(windows)]
@@ -80,18 +98,25 @@ mod windows_impl {
         check_stamp: u32,
     ) -> i32;
 
+    /// STATUS_OBJECT_NAME_NOT_FOUND.
+    const NO_SUCH_STATE: i32 = 0xC000_0034_u32 as i32;
+
+    /// Every running dwm.exe as (pid, session).
+    pub(super) fn dwms() -> Result<Vec<(u32, u32)>> {
+        Ok(crate::process::processes()?
+            .into_iter()
+            .filter(|p| p.name.eq_ignore_ascii_case("dwm.exe"))
+            .filter_map(|p| Some((p.pid, crate::process::process_session(p.pid).ok()?)))
+            .collect())
+    }
+
     pub(super) fn ensure_live_dwm() -> Result<()> {
         if !crate::process::is_system() {
             return Ok(());
         }
         let current = read_target()?;
         let console = crate::process::console_session();
-        let dwms: Vec<(u32, u32)> = crate::process::processes()?
-            .into_iter()
-            .filter(|p| p.name.eq_ignore_ascii_case("dwm.exe"))
-            .filter_map(|p| Some((p.pid, crate::process::process_session(p.pid).ok()?)))
-            .collect();
-        let Some(pid) = repair_target(current, &dwms, console) else {
+        let Some(pid) = repair_target(current, &dwms()?, console) else {
             return Ok(());
         };
         publish_as(pid)?;
@@ -99,7 +124,7 @@ mod windows_impl {
             previous = ?current,
             dwm = pid,
             session = console,
-            "Windows' gamepad filter delivered to a process that is not the console's window manager; pointed it back"
+            "Windows' Xbox controller drivers delivered to a process that is not the console's window manager; pointed them back"
         );
         Ok(())
     }
@@ -117,8 +142,9 @@ mod windows_impl {
         }
     }
 
-    /// The process id the state names; None when it holds fewer than four bytes.
-    fn read_target() -> Result<Option<u32>> {
+    /// The process id the state names; None when it holds fewer than four bytes or this Windows
+    /// has no such state.
+    pub(super) fn read_target() -> Result<Option<u32>> {
         let query: QueryState = ntdll(s!("NtQueryWnfStateData"))?;
         let mut stamp = 0u32;
         let mut buffer = [0u8; 16];
@@ -134,6 +160,9 @@ mod windows_impl {
                 &mut size,
             )
         };
+        if status == NO_SUCH_STATE {
+            return Ok(None);
+        }
         if status < 0 {
             bail!(
                 "reading the gamepad filter's state failed (0x{:08x})",
@@ -200,4 +229,4 @@ mod windows_impl {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -58,6 +58,7 @@
       label="Frame generation"
       hint="Tells the host this app generates frames so the frame limiter paces the stream correctly."
       empty="None"
+      same="none"
       options={GENERATION}
     />
     <ChoiceField

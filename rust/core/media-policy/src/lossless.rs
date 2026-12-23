@@ -206,6 +206,8 @@ pub fn options_with_hdr(
 }
 /// The app field that says who generates frames.
 const MODE: &str = "frame-generation-mode";
+/// What the menu's switch replaced in [`MODE`], for it to bring back; empty for no value.
+const REPLACED: &str = "frame-generation-mode-replaced";
 /// The app field with the frame rate the game itself is held at.
 const BASE: &str = "lossless-scaling-rtss-limit";
 /// The app field naming the profile: `recommended`, or the user's own defaults.
@@ -231,7 +233,8 @@ impl Choice {
     }
     /// Writes the choice into the app's fields. A game that never used Lossless Scaling gets the
     /// recommended profile, the one that generates up to a target from any base rate; one set up
-    /// in the console keeps its own.
+    /// in the console keeps its own. Off brings back what stood there before the menu's On, such
+    /// as the game's own frames ([`game_generates`]).
     pub fn write(self, fields: &mut std::collections::BTreeMap<String, Value>) {
         let app = Value::Object(fields.clone().into_iter().collect());
         let used = generates(&app)
@@ -246,17 +249,46 @@ impl Choice {
             let profile = if used { "custom" } else { "recommended" };
             fields.insert(PROFILE.into(), profile.into());
         }
-        let mode = if self.enabled {
-            "lossless-scaling"
+        let generated = generates(&app);
+        if self.enabled {
+            if !generated {
+                let before = app[MODE].as_str().unwrap_or("");
+                fields.insert(REPLACED.into(), before.into());
+            }
+            fields.insert(MODE.into(), "lossless-scaling".into());
         } else {
-            "off"
-        };
-        fields.insert(MODE.into(), mode.into());
+            // Counts only while Lossless Scaling still stands in its place: what somebody chose
+            // in the console since then is newer.
+            let before = fields.remove(REPLACED).filter(|_| generated);
+            match before.as_ref().map(|mode| mode.as_str().unwrap_or("")) {
+                Some("") => _ = fields.remove(MODE),
+                Some(before) => _ = fields.insert(MODE.into(), before.into()),
+                // Chosen in the console, or by an older flag that no value would leave on.
+                None if generated => _ = fields.insert(MODE.into(), "none".into()),
+                None => {}
+            }
+        }
         match self.base_fps {
             Some(fps) => fields.insert(BASE.into(), fps.into()),
             None => fields.remove(BASE),
         };
     }
+}
+fn by_the_game(mode: &str) -> bool {
+    crate::framegen::generation_provider(mode) == "game-provided"
+}
+/// Whether the app's fields say that the game generates its own frames, which switching Lossless
+/// Scaling on replaces.
+pub fn game_generates(app: &Value) -> bool {
+    let set = |key: &str| {
+        app[key]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .map(by_the_game)
+    };
+    set(MODE)
+        .or_else(|| set("frame-generation-provider"))
+        .unwrap_or(false)
 }
 /// Lossless Scaling's hotkey (`Settings.Hotkey` and
 /// `Settings.HotkeyModifierKeys`) as virtual-key codes: modifiers in press
@@ -430,6 +462,55 @@ mod tests {
         .unwrap();
         assert_eq!(opts.profile.target_fps, Some(60.));
         assert_eq!(opts.frame_limit, Some(30));
+    }
+    #[test]
+    fn a_game_that_generates_its_own_frames_does_so_again_after_the_switch() {
+        let switch = |game: &mut std::collections::BTreeMap<String, Value>, enabled| {
+            let base_fps = None;
+            Choice { enabled, base_fps }.write(game);
+            json!(game)
+        };
+        let config = Config::default();
+        for (own, itself) in [
+            (json!({"frame-generation-mode": "game-provided"}), true),
+            (
+                json!({"frame-generation-provider": "game-provided", "gen1-framegen-fix": true}),
+                true,
+            ),
+            // None is a value: it keeps the older switch beside it quiet.
+            (
+                json!({"frame-generation-mode": "none", "gen1-framegen-fix": true}),
+                false,
+            ),
+            (json!({}), false),
+        ] {
+            let mut game: std::collections::BTreeMap<String, Value> =
+                serde_json::from_value(own.clone()).unwrap();
+            assert_eq!(game_generates(&json!(game)), itself, "{own}");
+            assert!(!Choice::of(&json!(game)).enabled);
+            // On twice: the second time must not take the first one's mode for the game's.
+            for _ in 0..2 {
+                let on = switch(&mut game, true);
+                assert!(Choice::of(&on).enabled && !game_generates(&on), "{on}");
+                assert!(options(&on, &config, 120.).unwrap().frame_generation);
+            }
+            let off = switch(&mut game, false);
+            assert_eq!(game_generates(&off), itself, "{own}");
+            assert!(!Choice::of(&off).enabled, "{off}");
+            let mut left = off.as_object().unwrap().clone();
+            left.remove(PROFILE);
+            assert_eq!(json!(left), own, "all but the profile's name is as before");
+            // Off once more, as after a start that failed.
+            assert_eq!(switch(&mut game, false), off);
+        }
+
+        // Chosen in the console since: that stands, not what the switch once replaced.
+        let mut game: std::collections::BTreeMap<String, Value> =
+            serde_json::from_value(json!({(REPLACED): "game-provided"})).unwrap();
+        for _ in 0..2 {
+            assert!(!game_generates(&switch(&mut game, false)));
+            switch(&mut game, true);
+        }
     }
     #[test]
     fn the_menus_choice_is_kept_in_the_consoles_fields() {

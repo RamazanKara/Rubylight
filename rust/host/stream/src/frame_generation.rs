@@ -6,7 +6,8 @@
 //! Scaling is started or closed ([`crate::lossless`]), and the game's frame cap follows. Only a
 //! game whose process the host does not know has to start again first. While a saved choice does
 //! not run in the current game, that game's cap does not count on it either ([`as_running`]).
-//! When Lossless Scaling does not come up, the switch goes back to Off and says why.
+//! When Lossless Scaling does not come up, the switch goes back to Off and says why. A game that
+//! the console lets generate its own frames does so again once the switch is off.
 //!
 //! A device says on or off and a base frame rate, nothing else: which program runs and what its
 //! profile holds are the PC's own settings.
@@ -20,7 +21,7 @@ use anyhow::{Context, Result};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
     framegen::{LimiterMode, limiter_mode},
-    lossless::{Choice, Options, options_with_hdr},
+    lossless::{Choice, Options, game_generates, options_with_hdr},
     rtsp::Negotiated,
 };
 use butterpollo_session::{session::Role, state::App};
@@ -68,6 +69,9 @@ pub struct Status {
     pub target_fps: u32,
     /// Whether this PC can hold the game at a base frame rate.
     pub holds_base: bool,
+    /// The game is set to generate its own frames, which switching on replaces until it is
+    /// switched off again.
+    pub replaces_game_frames: bool,
     pub app: String,
 }
 /// Why there is nothing to switch.
@@ -182,6 +186,7 @@ fn describe(h: &Shared, played: &Played) -> Result<Status, Refused> {
         target_fps,
         holds_base: limiter_mode(&played.config) != LimiterMode::Off
             && butterpollo_win_io::limiter::provider_usable(&played.config),
+        replaces_game_frames: game_generates(&values(&played.app)),
         app: played.app.name.clone(),
     })
 }

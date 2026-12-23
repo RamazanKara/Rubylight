@@ -59,8 +59,10 @@ for name in matrix:
 # A case faster than the captured display refreshes (hevc-120 on a 60 Hz monitor).
 display_skips = [s for s in streams if s.get('skipped')]
 streams = [s for s in streams if not s.get('skipped')]
-if not streams or not all(s.get('passed') is True for s in streams + display_skips):
-    raise SystemExit('an end-to-end stream failed')
+if not streams:
+    raise SystemExit('no end-to-end stream ran, so there is nothing to record')
+if bad := [s['case'] for s in streams + display_skips if s.get('passed') is not True]:
+    raise SystemExit(f'an end-to-end stream failed: {", ".join(bad)}')
 # (codec, VRR, keyframe requests while the picture moves)
 key = lambda s: (s['codec'], s.get('vrr', False), bool(s.get('recovery_requests')))
 required = {('h264', False, False), ('hevc', False, False), ('av1', False, False), ('hevc', True, False),

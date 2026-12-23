@@ -96,17 +96,26 @@ mod cg {
     }
 }
 
-/// The modes CoreGraphics lists for the display holding the global point `(x, y)`, in points as
-/// SDL's display bounds give them on macOS (`CGDisplayBounds`). Empty when no display is there.
+/// CoreGraphics' display holding the global point `(x, y)`, in points as SDL's display bounds give
+/// them on macOS (`CGDisplayBounds`). None when no display is there.
+#[cfg(target_os = "macos")]
+pub fn display_at(x: f64, y: f64) -> Option<u32> {
+    let (mut display, mut count) = (0u32, 0u32);
+    // SAFETY: a CoreGraphics query with valid out-pointers.
+    let error = unsafe { cg::CGGetDisplaysWithPoint(cg::CGPoint { x, y }, 1, &mut display, &mut count) };
+    (error == 0 && count > 0).then_some(display)
+}
+
+/// The modes CoreGraphics lists for the display at `(x, y)` ([`display_at`]). Empty when no display
+/// is there.
 #[cfg(target_os = "macos")]
 pub fn modes_at(x: f64, y: f64) -> Vec<Mode> {
-    let (mut display, mut count) = (0u32, 0u32);
-    // SAFETY: CoreGraphics queries with valid out-pointers; the mode list is copied for this call,
-    // its modes are read while it lives, and it is released once.
+    let Some(display) = display_at(x, y) else {
+        return Vec::new();
+    };
+    // SAFETY: CoreGraphics queries; the mode list is copied for this call, its modes are read while
+    // it lives, and it is released once.
     unsafe {
-        if cg::CGGetDisplaysWithPoint(cg::CGPoint { x, y }, 1, &mut display, &mut count) != 0 || count == 0 {
-            return Vec::new();
-        }
         let list = cg::CGDisplayCopyAllDisplayModes(display, std::ptr::null());
         if list.is_null() {
             return Vec::new();

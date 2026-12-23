@@ -2092,7 +2092,9 @@ impl App {
     pub(super) fn dispatch_stream_event(&mut self, event: &SDL_Event) {
         // The stream ends on it (`render_device_ended`); the launcher then makes the renderer again.
         // SAFETY: reading the event type.
-        self.note_render_device(SDL_EventType(unsafe { event.r#type }));
+        let kind = SDL_EventType(unsafe { event.r#type });
+        self.note_render_device(kind);
+        self.note_display_colors(kind);
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         if self.take_pairing_url(event) {
             return;

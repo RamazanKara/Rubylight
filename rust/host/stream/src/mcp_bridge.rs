@@ -1240,12 +1240,17 @@ pub struct StreamMcpBackend {
     dev_faults: Mutex<DevFaultState>,
     physical_input_monitor: Arc<PhysicalInputMonitorTracker>,
     assist: butterpollo_session::assist::Service,
+    /// The PC's real mouse and keyboard don't count: somebody may use the PC a test runs on.
+    #[cfg(test)]
+    nobody_at_the_pc: AtomicBool,
 }
 
 impl StreamMcpBackend {
     /// Creates a new backend bound to `host`.
     pub fn new(host: Arc<Host>) -> Self {
         Self {
+            #[cfg(test)]
+            nobody_at_the_pc: AtomicBool::new(false),
             assist: crate::assist::service(&host),
             host,
             endpoint: RwLock::new(default_host_endpoint()),
@@ -3103,9 +3108,15 @@ impl StreamMcpBridge {
             let human_dispatcher = Arc::clone(&self.dispatcher);
             let unhealthy_dispatcher = Arc::clone(&self.dispatcher);
             let raw_active_flag = Arc::clone(&self.raw_input_watcher_active);
+            #[cfg(test)]
+            let backend = Arc::clone(&self.backend);
             match butterpollo_win_io::local_input::subscribe_raw_input_monitored(
                 move |packet| {
                     use butterpollo_win_io::local_input::RawInputPacket;
+                    #[cfg(test)]
+                    if backend.nobody_at_the_pc.load(Ordering::Acquire) {
+                        return;
+                    }
                     let event = match packet {
                         RawInputPacket::Mouse {
                             has_device,
@@ -6035,6 +6046,10 @@ mod tests {
             Some(std::path::PathBuf::from(&pipe_path)),
         )
         .expect("start windows named pipe bridge");
+        bridge
+            .backend
+            .nobody_at_the_pc
+            .store(true, Ordering::Release);
 
         let send = |file: &mut std::fs::File, id: u64, op: McpOp| -> serde_json::Value {
             let req = McpIpcRequest {
@@ -6130,6 +6145,10 @@ mod tests {
             Some(std::path::PathBuf::from(&pipe_path)),
         )
         .expect("start windows named pipe bridge");
+        bridge
+            .backend
+            .nobody_at_the_pc
+            .store(true, Ordering::Release);
 
         let open_pipe = || {
             for _ in 0..40 {

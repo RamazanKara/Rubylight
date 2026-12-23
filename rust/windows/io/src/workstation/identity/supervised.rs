@@ -7,15 +7,20 @@ use super::{
     validate_process_basics, validate_worker_recheck, validate_worker_token,
 };
 use crate::ipc::Pipe;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use butterpollo_session::workstation::{
     child::ChildSessions,
     presentation::bridge::Port,
     provider::ProviderError,
-    supervisor::{WorkerStamp, confirmation::Identity, handshake::Link},
+    supervisor::{
+        WorkerStamp,
+        confirmation::Identity,
+        handshake::Link,
+        standing::{Broken, RENEWED, Standing},
+    },
 };
 use std::{
-    sync::Mutex,
+    sync::Weak,
     time::{Duration, Instant},
 };
 
@@ -48,36 +53,55 @@ pub(super) enum Relationship {
     Direct,
     // Every bound app and device watch shares the same sequence and
     // invalidation. Losing the console can never select Direct.
-    Supervised(Arc<Mutex<Option<Confirmation>>>),
+    Supervised(Arc<Standing<ConsolePipe>>),
 }
 
-pub(super) struct Confirmation {
-    link: Link<ConsolePipe>,
-    verified: Option<Instant>,
-}
-
-// Each capture, focus pin and input action nests a number of process
-// checks. The SYSTEM peer monitors both logons independently throughout
-// the interval. Never extend it on the strength of a local check.
-const CONFIRM_INTERVAL: Duration = Duration::from_millis(100);
-
+/// The part that every single check repeats, many times for one picture. Both sign-ins
+/// belong to the full check: Windows takes half a millisecond for each question about them,
+/// and the SYSTEM peer closes the channel as soon as one changes. The worker's own token
+/// names its session and sign-in here.
 fn check_local(expected: &WorkerEvidence) -> Result<()> {
     super::ensure_no_thread_impersonation("worker")?;
     let pid = std::process::id();
     let current = observe_handle_process(pid, &open_process(pid)?)?;
-    let active = |id, time| {
-        super::super::logon_snapshot(id) == Some((time, super::super::ConnectionStatus::Active))
-    };
     ensure!(
         current.process == expected.process
             && current.token == expected.token
             && crate::process::console_session() == expected.parent
-            && active(expected.parent, expected.parent_logon.time)
-            && active(expected.child, expected.logon.time)
             && super::observe_desktop() == expected.desktop,
         "workstation worker context changed"
     );
     Ok(())
+}
+
+/// The worker's part of the full check.
+fn sample(expected: &WorkerEvidence) -> Result<Identity> {
+    let fresh = observe_worker(expected.parent, expected.child, Observer::LocalView)?;
+    validate_worker_recheck(expected, &fresh)?;
+    local_stamp(&fresh).map_err(|_| anyhow::anyhow!("unknown worker"))
+}
+
+const REST: Duration = Duration::from_millis(10);
+
+/// Take the full check beside the pictures for as long as the worker lives and is asked.
+fn keep_confirmed(standing: &Weak<Standing<ConsolePipe>>, expected: &WorkerEvidence) {
+    let mut due = Instant::now();
+    loop {
+        // Slow answers leave the others a moment between two checks.
+        std::thread::sleep(due.saturating_duration_since(Instant::now()).max(REST));
+        due = Instant::now() + RENEWED;
+        let Some(standing) = standing.upgrade() else {
+            return;
+        };
+        let renewed = match standing.wanted() {
+            Ok(true) => standing.renew(|| sample(expected)).is_ok(),
+            Ok(false) => true,
+            Err(_) => false,
+        };
+        if !renewed {
+            return;
+        }
+    }
 }
 
 pub(super) fn local_stamp(e: &WorkerEvidence) -> PrivateResult<Identity> {
@@ -133,14 +157,16 @@ impl WorkerIdentity {
                 Ok((local_stamp(&evidence)?, ready.then_some(evidence)))
             })
             .map_err(|_| anyhow::anyhow!("workstation sign-in could not be verified"))?;
+        let standing = Arc::new(Standing::new(link));
+        let (watched, expected) = (Arc::downgrade(&standing), evidence.clone());
         let identity = Self {
             evidence,
-            relationship: Relationship::Supervised(Arc::new(Mutex::new(Some(Confirmation {
-                link,
-                verified: None,
-            })))),
+            relationship: Relationship::Supervised(standing),
         };
         identity.recheck()?;
+        std::thread::Builder::new()
+            .name("work-confirmed".into())
+            .spawn(move || keep_confirmed(&watched, &expected))?;
         Ok(identity)
     }
 }
@@ -151,42 +177,12 @@ impl Relationship {
             let fresh = observe_worker(expected.parent, expected.child, Observer::Worker)?;
             return validate_worker_recheck(expected, &fresh);
         };
-        let mut guard = shared
-            .lock()
-            .map_err(|_| anyhow::anyhow!("workstation check interrupted"))?;
-        // Taking the link makes any failure permanent across all clones.
-        let mut confirmation = guard.take().context("workstation confirmation lost")?;
-        if confirmation
-            .verified
-            .is_some_and(|at| at.elapsed() < CONFIRM_INTERVAL)
-        {
-            check_local(expected)?;
-            confirmation
-                .link
-                .check_open()
-                .map_err(|_| anyhow::anyhow!("workstation supervisor lost"))?;
-            if confirmation
-                .verified
-                .is_some_and(|at| at.elapsed() < CONFIRM_INTERVAL)
-            {
-                *guard = Some(confirmation);
-                return Ok(());
-            }
-        }
-        let sample = || -> Result<WorkerEvidence> {
-            let fresh = observe_worker(expected.parent, expected.child, Observer::LocalView)?;
-            validate_worker_recheck(expected, &fresh)?;
-            Ok(fresh)
-        };
-        let started = Instant::now();
-        let local = sample()?;
-        local_stamp(&local)
-            .and_then(|stamp| confirmation.link.confirm(stamp))
-            .map_err(|_| anyhow::anyhow!("workstation console confirmation failed"))?;
-        sample()?;
-        confirmation.verified = Some(started);
-        *guard = Some(confirmation);
-        Ok(())
+        shared
+            .recheck(|| check_local(expected), || sample(expected))
+            .map_err(|broken| match broken {
+                Broken::Check(error) => error,
+                Broken::Lost => anyhow::anyhow!("workstation console confirmation lost"),
+            })
     }
 }
 
@@ -264,6 +260,13 @@ mod tests {
         desktop.input_desktop = None;
         desktop.window_station_visible = false;
         assert!(startup_ready(&desktop).is_err());
+    }
+
+    #[test]
+    fn a_thread_of_the_worker_sees_the_same_desktop() {
+        let here = super::super::observe_desktop();
+        let beside = std::thread::spawn(super::super::observe_desktop);
+        assert!(beside.join().unwrap() == here);
     }
 
     #[test]

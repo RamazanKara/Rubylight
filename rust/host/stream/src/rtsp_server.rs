@@ -350,7 +350,8 @@ async fn connection(
                     .into_bytes();
                     // AMF and Quick Sync's HEVC recover lost references unless
                     // long-term references are turned off; NVENC invalidates them
-                    // natively. The probe found that the driver can (flag 0x40000000).
+                    // natively. Flag 0x40000000: the driver took the settings for it when the
+                    // probe opened the encoder. No loss was tried.
                     let backend = *h.probed_encoder.lock().unwrap();
                     if flags & 0x40000000 != 0
                         && (backend == "nvenc"

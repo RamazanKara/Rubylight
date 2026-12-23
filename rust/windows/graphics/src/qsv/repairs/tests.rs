@@ -264,6 +264,43 @@ fn a_driver_that_does_not_do_as_asked_costs_a_keyframe_each_time() -> Result<()>
     Ok(())
 }
 
+/// An encoder that fails over older pictures is not asked for them again by the next stream, whose
+/// start would stumble in the same way. One that used the wrong picture may do better next time.
+#[test]
+fn the_next_stream_does_not_stumble_over_the_same_failure() -> Result<()> {
+    let warp = Device::warp_for_test()?;
+    let run = |mode, name| {
+        Case {
+            mode,
+            frames: 20,
+            losses: &[(10, 12)],
+            halved: None,
+        }
+        .run(&warp, name)
+    };
+    let keyframes = |warnings, opened| Run {
+        keyframes: vec![1, 12],
+        warnings,
+        opened,
+        ..Default::default()
+    };
+    assert_eq!(run(Mode::RepairFails, "remembered")?, keyframes(1, 2));
+    assert_eq!(run(Mode::RepairFails, "remembered")?, keyframes(0, 1));
+    assert_eq!(
+        run(Mode::RepairFails, "another card")?,
+        keyframes(1, 2),
+        "only there"
+    );
+    for _ in 0..2 {
+        let expected = Run {
+            twice: vec![12],
+            ..keyframes(1, 1)
+        };
+        assert_eq!(run(Mode::IgnoresReference, "remembered")?, expected);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_driver_that_keeps_no_picture_gets_no_repair_to_make() -> Result<()> {
     let warp = Device::warp_for_test()?;

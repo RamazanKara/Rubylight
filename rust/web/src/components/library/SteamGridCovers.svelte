@@ -1,0 +1,147 @@
+<script lang="ts">
+  /**
+   * What SteamGridDB has for a name: the games it finds and one game's covers, more on request.
+   * The PC asks with the saved key; without one a line says where to put it.
+   */
+  import Button from '../Button.svelte';
+  import CoverChoices from './CoverChoices.svelte';
+  import { api, type CoverGame } from '../../lib/api';
+  import { errorMessage as reason } from '../../lib/errors';
+  import { settingLink } from '../../lib/quick-switch';
+  import { link } from '../../lib/router.svelte';
+  import { steamGridCovers, type CoverCandidate } from './covers';
+
+  let {
+    query,
+    steam,
+    storing,
+    onchoose,
+  }: {
+    /** The name to look for. */
+    query: string;
+    /** The app's Steam game, while the name is still the app's own. */
+    steam?: number;
+    storing: string;
+    onchoose: (cover: CoverCandidate) => void;
+  } = $props();
+
+  /** Null until the first answer. */
+  let key = $state<boolean | null>(null);
+  let games = $state<CoverGame[]>([]);
+  let game = $state<number | null>(null);
+  let covers = $state<CoverCandidate[]>([]);
+  let more = $state(false);
+  let page = 0;
+  let searchedFor = $state('');
+  let busy = $state<'' | 'search' | 'more'>('');
+  let error = $state('');
+  /** Only the newest question's answer is shown. */
+  let latest = 0;
+
+  $effect(() => {
+    void search(query, steam);
+    return () => void latest++;
+  });
+
+  async function search(name: string, appid?: number) {
+    if (!name) {
+      latest++;
+      [games, covers, game, more, busy, error] = [[], [], null, false, '', ''];
+      return;
+    }
+    await ask('search', () => api.apps.steamGridCovers({ name, steam: appid }), (found) => {
+      key = found.key;
+      games = found.games;
+      searchedFor = name;
+    });
+  }
+  const choose = (id: number) => ask('search', () => api.apps.steamGridCovers({ game: id }));
+  const showMore = () => ask('more', () => api.apps.steamGridCovers({ game: game ?? 0, page: page + 1 }));
+
+  async function ask(
+    kind: 'search' | 'more',
+    request: () => ReturnType<typeof api.apps.steamGridCovers>,
+    first?: (found: Awaited<ReturnType<typeof api.apps.steamGridCovers>>) => void,
+  ) {
+    const ticket = ++latest;
+    busy = kind;
+    error = '';
+    try {
+      const found = await request();
+      if (ticket !== latest) return;
+      first?.(found);
+      const next = steamGridCovers(found.covers);
+      page = kind === 'more' ? page + 1 : 0;
+      // The service may have moved a cover to the next page meanwhile.
+      covers = kind === 'more' ? [...covers, ...next.filter((cover) => !covers.some((old) => old.key === cover.key))] : next;
+      game = found.game;
+      more = found.more;
+    } catch (failure) {
+      if (ticket !== latest) return;
+      if (kind === 'search') covers = [];
+      error = reason(failure);
+    } finally {
+      if (ticket === latest) busy = '';
+    }
+  }
+</script>
+
+{#if key === false}
+  <p class="muted note">
+    With your own SteamGridDB key you choose from many covers per game. <a href={settingLink('steamgriddb_api_key')} use:link>Add the key</a>
+  </p>
+{:else}
+  <section class="service" aria-label="SteamGridDB">
+    <p class="muted note">Covers from SteamGridDB, made by its community.</p>
+    {#if games.length > 1}
+      <div class="games" role="group" aria-label="Game">
+        {#each games as found (found.id)}
+          <Button size="sm" pressed={found.id === game} disabled={storing !== ''} onclick={() => void choose(found.id)}>
+            {found.year ? `${found.name} (${found.year})` : found.name}
+          </Button>
+        {/each}
+      </div>
+    {/if}
+    <div aria-live="polite">
+      {#if busy === 'search'}
+        <p class="muted state">Searching…</p>
+      {:else if error}
+        <p class="notice danger">{error}</p>
+      {:else if searchedFor && games.length === 0 && covers.length === 0}
+        <p class="muted state">No game found for “{searchedFor}”.</p>
+      {:else if searchedFor && covers.length === 0}
+        <p class="muted state">No covers for this game.</p>
+      {/if}
+    </div>
+    {#if covers.length > 0 && busy !== 'search'}
+      <CoverChoices {covers} label="Covers from SteamGridDB" {storing} {onchoose} />
+      {#if more}
+        <Button size="sm" busy={busy === 'more'} disabled={storing !== ''} onclick={() => void showMore()}>Show more covers</Button>
+      {/if}
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .service {
+    display: grid;
+    gap: var(--space-3);
+    justify-items: start;
+    min-width: 0;
+  }
+  .service > :global(ul) {
+    width: 100%;
+  }
+  .note {
+    font-size: var(--text-xs);
+    line-height: 1.45;
+  }
+  .state {
+    font-size: var(--text-sm);
+  }
+  .games {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+</style>

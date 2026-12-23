@@ -1,5 +1,8 @@
 // Cover art: IGDB covers found through LizardByte's GameDB, searched from the
-// browser, and images from this computer converted to PNG.
+// browser, SteamGridDB's, which the host searches, and images from this computer
+// converted to PNG.
+
+import type { SteamGridCover } from '../../lib/api';
 
 const GAMEDB = 'https://raw.githubusercontent.com/LizardByte/GameDB/gh-pages';
 const IGDB = 'https://images.igdb.com/igdb/image/upload';
@@ -9,11 +12,12 @@ const LIMIT = 40;
 const MAX_BASE64 = 1_000_000;
 
 export interface CoverCandidate {
+  /** Shown under the cover: the game, or who made it. */
   name: string;
   /** Cover file name on the host. */
   key: string;
   thumb: string;
-  /** The PNG the host downloads. */
+  /** The image the host downloads. */
   saveUrl: string;
 }
 
@@ -118,6 +122,16 @@ export async function searchCovers(query: string, signal: AbortSignal): Promise<
     });
   }
   return candidates;
+}
+
+/** SteamGridDB's covers for the list, each under the name of its author. */
+export function steamGridCovers(covers: SteamGridCover[]): CoverCandidate[] {
+  return covers.map(({ id, url, thumb, author }) => ({
+    name: author ?? '',
+    key: `steamgriddb_${id}`,
+    thumb,
+    saveUrl: url,
+  }));
 }
 
 function readFile(file: File): Promise<string> {

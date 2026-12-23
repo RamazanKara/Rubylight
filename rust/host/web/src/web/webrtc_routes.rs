@@ -363,9 +363,9 @@ pub(super) async fn guest_headers(request: Request, next: Next) -> Response {
     response
 }
 
-/// Allowed sources for the web app: covers come from IGDB and the cover
+/// Allowed sources for the web app: covers come from IGDB and SteamGridDB, and the cover
 /// search reads LizardByte's game database.
-pub(super) const APP_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.igdb.com; connect-src 'self' https://raw.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+pub(super) const APP_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.igdb.com https://*.steamgriddb.com; connect-src 'self' https://raw.githubusercontent.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 /// The guest page loads nothing but its own files and talks to nothing but this host.
 pub const GUEST_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 

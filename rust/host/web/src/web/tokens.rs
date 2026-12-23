@@ -94,6 +94,7 @@ pub(super) fn catalog() -> Vec<auth::Scope> {
         ("/api/updates/install_now", &["POST"][..]),
         ("/api/updates/cancel", &["POST"][..]),
         ("/api/covers/upload", &["POST"][..]),
+        ("/api/covers/steamgriddb", &["GET"][..]),
         ("/api/covers/[0-9]+", &["GET"][..]),
         ("/api/logs", &["GET"][..]),
         ("/api/logs/export", &["GET"][..]),

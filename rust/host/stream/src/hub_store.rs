@@ -147,10 +147,9 @@ impl HubStore {
 
         for app in apps {
             let app_id = app.id();
-            let path = catalog::artwork(app, assets);
-            if path == assets.join("box.png") {
+            let Some(path) = catalog::own_artwork(app, assets) else {
                 continue;
-            }
+            };
             let Ok(meta) = std::fs::metadata(&path) else {
                 continue;
             };
@@ -285,10 +284,7 @@ impl HubStore {
         assets: &Path,
         if_none_match: Option<&str>,
     ) -> Option<CoverRead> {
-        let path = catalog::artwork(app, assets);
-        if path == assets.join("box.png") {
-            return None;
-        }
+        let path = catalog::own_artwork(app, assets)?;
         let meta = std::fs::metadata(&path).ok()?;
         if !meta.is_file() {
             return None;

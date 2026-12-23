@@ -5,13 +5,14 @@ import { createTestServer } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
-let server, render, appMod, gen, AppCover, covers;
+let server, render, appMod, gen, AppCover, covers, coverSearchPath;
 before(async () => {
   server = await createTestServer();
   ({ render } = await server.ssrLoadModule('svelte/server'));
   appMod = await server.ssrLoadModule('/src/components/library/app.ts');
   gen = await server.ssrLoadModule('/src/components/library/cover-generator.ts');
   covers = await server.ssrLoadModule('/src/components/library/covers.ts');
+  ({ coverSearchPath } = await server.ssrLoadModule('/src/lib/api.ts'));
   ({ default: AppCover } = await server.ssrLoadModule('/src/components/library/AppCover.svelte'));
 });
 after(() => server?.close());
@@ -160,5 +161,36 @@ test('a cover search leaves out the trademark marks of a launcher\'s name', asyn
     assert.equal(fetchedUrls.length, callsBefore, 'mark-only query must not call fetch');
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+test('the pictures Rubylight brings are no cover of an app\'s own', () => {
+  const { coverPath } = appMod;
+  for (const brought of ['desktop.png', 'desktop-alt.png', 'steam.png', 'box.png', './assets/steam.png']) {
+    assert.equal(coverPath({ 'image-path': brought }), '', brought);
+  }
+  assert.equal(coverPath({}), '');
+  for (const own of ['covers/desktop.png', 'C:/Pictures/steam.png', 'my-desktop.png']) {
+    assert.equal(coverPath({ 'image-path': own }), own);
+  }
+});
+
+test('SteamGridDB covers carry their author and a file name the host takes', () => {
+  const found = covers.steamGridCovers([
+    { id: 496581, url: 'https://cdn2.steamgriddb.com/grid/a.jpg', thumb: 'https://cdn2.steamgriddb.com/thumb/a.jpg', author: 'excalibur' },
+    { id: 7, url: 'https://cdn2.steamgriddb.com/grid/b.png', thumb: 'https://cdn2.steamgriddb.com/thumb/b.jpg', author: null },
+  ]);
+  assert.deepEqual(found.map(({ key, name }) => [key, name]), [['steamgriddb_496581', 'excalibur'], ['steamgriddb_7', '']]);
+  assert.equal(found[0].saveUrl, 'https://cdn2.steamgriddb.com/grid/a.jpg', 'the host turns a JPEG into a PNG');
+  for (const { key } of found) assert.match(key, /^[A-Za-z0-9_-]{1,128}$/);
+});
+
+test('a cover search names the game, its Steam number or a page of one game', () => {
+  for (const [search, path] of [
+    [{ name: 'Half-Life 2: Episode One & Two', steam: undefined }, 'name=Half-Life+2%3A+Episode+One+%26+Two'],
+    [{ name: 'Prey', steam: 480490 }, 'name=Prey&steam=480490'],
+    [{ game: 12133, page: 2 }, 'game=12133&page=2'],
+  ]) {
+    assert.equal(coverSearchPath(search), `/api/covers/steamgriddb?${path}`);
   }
 });

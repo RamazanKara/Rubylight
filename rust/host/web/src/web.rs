@@ -497,6 +497,9 @@ pub(crate) async fn api(
     if method == Method::POST && path == "/api/covers/upload" {
         return apps::upload_cover(&h, &data).await;
     }
+    if method == Method::GET && path == "/api/covers/steamgriddb" {
+        return apps::steamgriddb_covers(&h, &uri).await;
+    }
     if path == "/api/power" || path.starts_with("/api/power/") {
         return power::handle(&h, &method, &uri, connection.local.ip(), &data).await;
     }

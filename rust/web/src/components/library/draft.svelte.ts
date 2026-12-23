@@ -1,6 +1,7 @@
 // The editable copy of an app. The host replaces the whole record on save, so
 // every key it sent is kept, including the ones this editor never shows.
 import type { App, PrepCommand } from '../../lib/api';
+import { coverPath } from './app';
 import { GAME_FILES_KEY, gameFileEntries, gameFileRows, gameFilesError, type GameFileRow } from './gamefiles';
 import { PROFILE_KEY, SETTINGS_KEY, profileError, profileOf, rowsOf, settingsOf, type SettingRow } from './radeon';
 import { MENU_KEY, menuEntries, menuError, menuRows, type MenuRow } from './menucommands';
@@ -448,8 +449,7 @@ export class AppDraft {
 
   /** The cover file's path on the host; '' for none. */
   cover(): string {
-    const value = this.app['image-path'];
-    return typeof value === 'string' ? value : '';
+    return coverPath(this.app);
   }
   setCover(path: string) {
     if (path) this.app['image-path'] = path;

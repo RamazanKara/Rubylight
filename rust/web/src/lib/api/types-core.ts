@@ -206,6 +206,31 @@ export interface App {
   'last-played'?: number;
   [extra: string]: unknown;
 }
+/** A game SteamGridDB finds for a name. */
+export interface CoverGame {
+  id: number;
+  name: string;
+  /** The year it came out. */
+  year: number | null;
+}
+export interface SteamGridCover {
+  id: number;
+  url: string;
+  /** A small copy, on SteamGridDB's servers like `url`. */
+  thumb: string;
+  /** Who made it, by their name on SteamGridDB. */
+  author: string | null;
+}
+export interface SteamGridCovers {
+  status: true;
+  /** Whether the host has a SteamGridDB key; without one it asks nothing. */
+  key: boolean;
+  games: CoverGame[];
+  /** The game whose covers these are. */
+  game: number | null;
+  covers: SteamGridCover[];
+  more: boolean;
+}
 export interface AppsDocument {
   status: true;
   apps: App[];

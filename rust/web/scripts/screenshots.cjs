@@ -23,6 +23,8 @@
 // For matched live sessions, SHOT_COVER=/path/to/local.png overrides the fixture's cover.
 // SHOT_GAME, SHOT_DEVICE and SHOT_HOST set the game, streaming device and PC names.
 // SHOT_ART=1 gives most games their own demo cover (client/app/src/debug/assets/demo/art); the rest keep a generated one.
+// SHOT_COVERS=found or nokey answers a cover search (SHOT_PAGES=/library/steam-620 with SHOT_CLICK="Find cover"): SteamGridDB's
+// games and covers from the demo art, or a PC without a key.
 // SHOT_STREAM shows the play and guest pages (SHOT_PAGES=/play/ or /guest/#<32 hex digits>) against a fake
 // host (scripts/fake-stream.cjs lists the states); SHOT_PAD=xbox, playstation or nintendo holds that pad,
 // and SHOT_HOLD=Escape holds a key for the second that opens the play dock, after the clicks.
@@ -57,6 +59,18 @@ const art = process.env.SHOT_ART
   ? { desktop: 1, 'steam-620': 10, frostline: 16, tidebreaker: 30, hollow: 18, courier: 24, jade: 20 }
   : {};
 const artFile = uuid => path.join(__dirname, '..', '..', '..', 'client', 'app', 'src', 'debug', 'assets', 'demo', 'art', `${art[uuid]}.jpg`);
+const demoArt = name => path.join(__dirname, '..', '..', '..', 'client', 'app', 'src', 'debug', 'assets', 'demo', 'art', path.basename(name));
+/** What the PC answers a cover search with. */
+function foundCovers(search) {
+  if (process.env.SHOT_COVERS === 'nokey') return { status: true, key: false, games: [], game: null, covers: [], more: false };
+  const page = Number(search.get('page') || 0);
+  const makers = ['Ada', 'northlight', 'Mirko', 'pixelwald', 'June K.', 'Tobi', 'oakleaf', 'Sora'];
+  return { status: true, key: true,
+    games: search.has('game') ? [] : [{ id: 41, name: 'Skybound', year: 2006 }, { id: 42, name: 'Skybound', year: 2024 }, { id: 43, name: 'Skybound: First Flight', year: null }],
+    game: Number(search.get('game')) || 41, more: page < 2,
+    covers: Array.from({ length: 12 }, (_, index) => page * 12 + index + 1).map(id => ({ id,
+      url: `https://cdn2.steamgriddb.com/grid/${id}.jpg`, thumb: `https://cdn2.steamgriddb.com/thumb/${id}.jpg`, author: makers[id % makers.length] })) };
+}
 const auth = process.env.SHOT_AUTH || '';
 if (auth && !['signed-out', 'setup'].includes(auth)) throw new Error(`SHOT_AUTH is signed-out or setup, not ${auth}`);
 const pages = process.env.SHOT_DESKTOP ? process.env.SHOT_DESKTOP.split(',').map(fakeWork.address) : (process.env.SHOT_PAGES || { 'signed-out': '/login', setup: '/setup' }[auth] || '/,/devices,/settings,/help').split(',');
@@ -637,7 +651,9 @@ function pageTexts() {
         page.setDefaultTimeout(Number(process.env.SHOT_TIMEOUT || 8000));
         await page.route('**/*', async route => {
           const url = new URL(route.request().url());
+          if (process.env.SHOT_COVERS && url.hostname === 'cdn2.steamgriddb.com') return route.fulfill({ path: demoArt(url.pathname) });
           if (url.origin !== base) return route.abort();
+          if (process.env.SHOT_COVERS && url.pathname === '/api/covers/steamgriddb') return route.fulfill({ json: foundCovers(url.searchParams) });
           if (!url.pathname.startsWith('/api/')) return route.continue();
           if (down) return route.abort();
           if (listed('SHOT_HANG', url.pathname)) return undefined;

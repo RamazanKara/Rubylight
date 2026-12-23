@@ -22,6 +22,9 @@
 //! stream was ending (its controllers created again after a sleep start it there), would
 //! otherwise serve this stream at the wrong size. The host ends it, and Windows starts a fresh one
 //! at the stream's scale with the next first controller.
+//!
+//! All of it only while somebody has to sign in at the PC
+//! ([`sign_in_matters`](super::lock_curtain::sign_in_matters)): the callers ask first.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -173,8 +176,8 @@ pub(super) fn replace_stale_keyboard() -> Option<Keyboard> {
     let target = primary_of(&settled).and_then(|(_, dpi)| dpi)?;
     let stale = stale(&keyboards, target)?;
     if !super::lock_curtain::sign_in_in_front() {
-        // A keyboard started now, with something else in front (the "I forgot my PIN" window,
-        // the desktop), would never offer the gamepad PIN numpad: a wrong size beats none.
+        // A keyboard started now, with something else in front (a lock picture that did not
+        // lift), would never offer the gamepad PIN numpad: a wrong size beats none.
         replace_when_sign_in_in_front(
             "the sign-in screen's touch keyboard runs at another scale than the stream's, but the sign-in screen is not in front; replacing it once it is",
         );
@@ -192,14 +195,12 @@ pub(super) fn replace_stale_keyboard() -> Option<Keyboard> {
     ended.then_some(stale)
 }
 
-/// A sign-in keyboard to replace once the sign-in screen comes to the front: one started while
-/// something else was in front (it serves the sign-in screen only in part, without the gamepad
-/// PIN numpad, for its whole life), or one at another scale that could not be replaced then.
-static PENDING: AtomicBool = AtomicBool::new(false);
-/// The sign-in screen came to the front with [`PENDING`] set: the controllers' thread replaces the
-/// keyboard ([`take_due`]).
+/// The sign-in screen came to the front with a keyboard to replace: one started while something
+/// else was in front (it serves the sign-in screen only in part, without the gamepad PIN numpad,
+/// for its whole life), or one at another scale that could not be replaced then. The controllers'
+/// thread replaces it ([`take_due`]).
 static DUE: AtomicBool = AtomicBool::new(false);
-/// A thread watches for the sign-in screen while [`PENDING`] is set.
+/// A thread watches for the sign-in screen to come to the front.
 static WATCHING: AtomicBool = AtomicBool::new(false);
 /// How often that thread looks.
 const WATCH_EVERY: Duration = Duration::from_millis(300);
@@ -207,8 +208,8 @@ const WATCH_EVERY: Duration = Duration::from_millis(300);
 const WATCH_KEYBOARD_EVERY: u32 = 20;
 
 /// Before the PC's first controller plugs in: when no sign-in keyboard runs, this plug starts one,
-/// and when the sign-in screen is not in front it starts without the gamepad PIN numpad; it is
-/// replaced once the sign-in screen comes to the front.
+/// and when the sign-in screen is not in front (a lock picture that did not lift) it starts without
+/// the gamepad PIN numpad; it is replaced once the sign-in screen comes to the front.
 #[cfg(windows)]
 pub(super) fn note_first_plug() {
     if keyboard_running() || super::lock_curtain::sign_in_in_front() {
@@ -219,30 +220,27 @@ pub(super) fn note_first_plug() {
     );
 }
 
-/// Marks the sign-in keyboard for replacing once the sign-in screen is in front, and watches for it.
+/// Has the sign-in keyboard replaced once the sign-in screen is in front.
 #[cfg(windows)]
 fn replace_when_sign_in_in_front(why: &'static str) {
-    if !PENDING.swap(true, Ordering::AcqRel) {
-        tracing::info!("{why}");
-    }
     if WATCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    tracing::info!("{why}");
+    #[cfg(test)]
+    if tests::pc(|pc| pc.watches += 1).is_some() {
+        WATCHING.store(false, Ordering::Release);
         return;
     }
     let spawned = std::thread::Builder::new()
         .name("sign-in-keyboard-watch".into())
         .spawn(|| {
             let mut looks = 0u32;
-            while PENDING.load(Ordering::Acquire) {
+            loop {
                 std::thread::sleep(WATCH_EVERY);
                 looks = looks.wrapping_add(1);
-                if super::lock_curtain::sign_in_in_front() {
-                    PENDING.store(false, Ordering::Release);
-                    DUE.store(true, Ordering::Release);
+                if !keep_watching(looks) {
                     break;
-                }
-                if looks.is_multiple_of(WATCH_KEYBOARD_EVERY) && sign_in_keyboards().is_empty() {
-                    // Gone (a sign-in ended it): the next first controller starts a fresh one.
-                    PENDING.store(false, Ordering::Release);
                 }
             }
             WATCHING.store(false, Ordering::Release);
@@ -250,6 +248,21 @@ fn replace_when_sign_in_in_front(why: &'static str) {
     if spawned.is_err() {
         WATCHING.store(false, Ordering::Release);
     }
+}
+
+/// One look of the thread that waits for the sign-in screen; whether it goes on waiting.
+#[cfg(windows)]
+fn keep_watching(looks: u32) -> bool {
+    if !super::lock_curtain::sign_in_matters() {
+        // Somebody signed in: nothing is unplugged in a game.
+        return false;
+    }
+    if super::lock_curtain::sign_in_in_front() {
+        DUE.store(true, Ordering::Release);
+        return false;
+    }
+    // Once it is gone, the next first controller starts a fresh one.
+    !looks.is_multiple_of(WATCH_KEYBOARD_EVERY) || !sign_in_keyboards().is_empty()
 }
 
 /// Whether the sign-in screen came to the front with a keyboard to replace; taking it clears it.
@@ -287,6 +300,9 @@ pub(super) fn end_keyboards_for_sign_in() -> Option<Keyboard> {
 /// the scale it started at, or that none started.
 #[cfg(windows)]
 pub(super) fn report_fresh_keyboard(replaced: Keyboard) {
+    if cfg!(test) {
+        return;
+    }
     let _ = std::thread::Builder::new()
         .name("keyboard-refresh-check".into())
         .spawn(move || {
@@ -356,6 +372,10 @@ pub(super) fn wait_before_plug() {
 /// Whether the sign-in screen's touch keyboard (TabTip as SYSTEM) already runs.
 #[cfg(windows)]
 fn keyboard_running() -> bool {
+    #[cfg(test)]
+    if let Some(keyboards) = tests::pc(tests::Pc::processes) {
+        return !keyboards.is_empty();
+    }
     let Ok(processes) = crate::process::processes() else {
         return false;
     };
@@ -369,6 +389,10 @@ fn keyboard_running() -> bool {
 /// Another session's (a disconnected user's, or "I forgot my PIN"'s) serves no stream here.
 #[cfg(windows)]
 fn sign_in_keyboards() -> Vec<Keyboard> {
+    #[cfg(test)]
+    if let Some(keyboards) = tests::pc(tests::Pc::processes) {
+        return keyboards;
+    }
     let Ok(processes) = crate::process::processes() else {
         return Vec::new();
     };
@@ -403,6 +427,10 @@ fn started_dpi(pid: u32) -> Option<u32> {
 /// Ends process `pid` and waits up to a second for it to go; whether it went.
 #[cfg(windows)]
 fn end_process(pid: u32) -> bool {
+    #[cfg(test)]
+    if tests::pc(|pc| pc.keyboards.retain(|k| k.pid != pid)).is_some() {
+        return true;
+    }
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::Win32::{
         Foundation::{HANDLE, WAIT_OBJECT_0},
@@ -470,6 +498,10 @@ fn runs_as_system(pid: u32) -> bool {
 /// The active displays, their primary flag and effective DPI, read per-monitor aware.
 #[cfg(windows)]
 fn displays() -> Vec<Display> {
+    #[cfg(test)]
+    if let Some(displays) = tests::pc(tests::Pc::displays) {
+        return displays;
+    }
     use windows::Win32::{
         Foundation::{LPARAM, RECT},
         Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
@@ -576,8 +608,72 @@ fn display(handle: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<Display> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// The PC as a test scripts it, one per thread. The real one may be locked, and its touch
+    /// keyboard is its user's: no test of this crate looks at it from here.
+    #[derive(Default)]
+    pub(in crate::input) struct Pc {
+        /// What [`sign_in_matters`](super::super::lock_curtain::sign_in_matters) says.
+        pub(in crate::input) matters: bool,
+        /// The sign-in screen is in front.
+        pub(in crate::input) in_front: bool,
+        pub(in crate::input) displays: Vec<Display>,
+        pub(in crate::input) keyboards: Vec<Keyboard>,
+        /// How often its displays or processes were read.
+        pub(in crate::input) looks: u32,
+        /// How often a thread would have started to watch for the sign-in screen.
+        pub(in crate::input) watches: u32,
+    }
+    impl Pc {
+        pub(super) fn processes(&mut self) -> Vec<Keyboard> {
+            self.looks += 1;
+            self.keyboards.clone()
+        }
+        pub(super) fn displays(&mut self) -> Vec<Display> {
+            self.looks += 1;
+            self.displays.clone()
+        }
+        /// The stream's display is the main one at 300%, and a touch keyboard runs at 100%.
+        pub(in crate::input) fn with_a_stale_keyboard(matters: bool, in_front: bool) -> Self {
+            Self {
+                matters,
+                in_front,
+                displays: vec![
+                    display(r"\\.\DISPLAY1", false, false, 96),
+                    display(r"\\.\DISPLAY5", true, true, 288),
+                ],
+                keyboards: vec![Keyboard { pid: 7, dpi: 96 }],
+                ..Default::default()
+            }
+        }
+    }
+    thread_local! {
+        static PC: std::cell::RefCell<Pc> = Default::default();
+    }
+    /// Reads or changes this test's PC; never `None`, so what follows is for the real one.
+    pub(in crate::input) fn pc<T>(f: impl FnOnce(&mut Pc) -> T) -> Option<T> {
+        Some(PC.with(|pc| f(&mut pc.borrow_mut())))
+    }
+
+    /// What the watching thread notes when the sign-in screen shows.
+    pub(in crate::input) fn sign_in_came_to_the_front() {
+        DUE.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn the_watch_ends_once_nobody_has_to_sign_in() {
+        pc(|pc| *pc = Pc::with_a_stale_keyboard(true, false));
+        assert!(keep_watching(1));
+        assert!(keep_watching(WATCH_KEYBOARD_EVERY), "one runs");
+        pc(|pc| pc.keyboards.clear());
+        assert!(!keep_watching(WATCH_KEYBOARD_EVERY), "none runs");
+        // Signed in: also with Windows' own screen in front, as for Ctrl+Alt+Del in a game.
+        pc(|pc| *pc = Pc::with_a_stale_keyboard(false, true));
+        assert!(!keep_watching(1));
+        assert_eq!(pc(|pc| pc.looks), Some(0));
+    }
 
     fn display(name: &str, virtual_display: bool, primary: bool, dpi: u32) -> Display {
         Display {

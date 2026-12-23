@@ -1091,8 +1091,8 @@ impl Gamepads {
     /// so Windows starts a fresh one at the stream's scale. Windows starts that keyboard only
     /// with the PC's first controller, so every pad goes before any comes back.
     pub(super) fn refresh_sign_in_keyboard(&mut self) {
-        if self.active.is_empty() {
-            // The first controller's `ensure` replaces a stale keyboard itself.
+        // The first controller's `ensure` replaces a stale keyboard itself.
+        if self.active.is_empty() || !crate::input::lock_curtain::sign_in_matters() {
             return;
         }
         let Some(replaced) = crate::input::keyboard_scale::replace_stale_keyboard() else {
@@ -1108,7 +1108,10 @@ impl Gamepads {
     /// Windows starts a fresh one that offers the gamepad PIN numpad. Without pads the next
     /// first controller starts it.
     pub(super) fn refresh_due_keyboard(&mut self) {
-        if !crate::input::keyboard_scale::take_due() {
+        // Dropped once somebody has signed in: no controller goes away in a game.
+        if !crate::input::keyboard_scale::take_due()
+            || !crate::input::lock_curtain::sign_in_matters()
+        {
             return;
         }
         let Some(replaced) = crate::input::keyboard_scale::end_keyboards_for_sign_in() else {

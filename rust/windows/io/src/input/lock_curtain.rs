@@ -120,10 +120,29 @@ pub fn raise_sign_in_before_plug() {
     );
 }
 
+/// Whether the sign-in screen's touch keyboard is of any use now: its numpad exists on this
+/// Windows, this host may touch the sign-in screen, and somebody has to sign in. On an unlocked
+/// PC no controller waits for that keyboard, and none is unplugged for it.
+#[cfg(windows)]
+pub(super) fn sign_in_matters() -> bool {
+    #[cfg(test)]
+    if let Some(matters) = super::keyboard_scale::tests::pc(|pc| pc.matters) {
+        return matters;
+    }
+    can_help(
+        crate::process::is_system(),
+        crate::os_helpers::windows_build(),
+    ) && (!crate::process::user_signed_in() || crate::process::session_locked().unwrap_or(false))
+}
+
 /// Whether the sign-in screen is in front where input goes now: a touch keyboard started now
 /// serves it in full (the gamepad PIN numpad among it).
 #[cfg(windows)]
 pub(super) fn sign_in_in_front() -> bool {
+    #[cfg(test)]
+    if let Some(in_front) = super::keyboard_scale::tests::pc(|pc| pc.in_front) {
+        return in_front;
+    }
     look() == Front::SignIn
 }
 

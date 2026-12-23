@@ -200,5 +200,16 @@ test('Enter asks both services again for the same name, as after a failed search
   assert.match(picker, /event\.key === 'Enter'[^}]*wanted = query\.trim\(\);\s*asked \+= 1;/);
   assert.match(picker, /\$effect\(\(\) => \{\s*void asked;\s*if \(open\) void search\(wanted\);/);
   assert.match(picker, /<SteamGridCovers [^>]*\{asked\}/);
-  assert.match(steamGrid, /\$effect\(\(\) => \{\s*void asked;\s*void search\(query, steam\);/);
+  assert.match(steamGrid, /\$effect\(\(\) => \{\s*void asked;[^}]*void search\(query, untrack\(\(\) => steam\)\);/);
+});
+
+test('without its cover Desktop goes back to the picture other clients show, a game to none', () => {
+  const { broughtPicture, coverPath } = appMod;
+  assert.equal(broughtPicture('Desktop'), 'desktop.png');
+  assert.equal(broughtPicture('Steam Big Picture'), 'steam.png');
+  assert.equal(broughtPicture('Skybound'), '');
+  for (const name of ['Desktop', 'Steam Big Picture']) {
+    assert.equal(coverPath({ 'image-path': broughtPicture(name) }), '', 'and counts as no cover of its own');
+  }
+  assert.match(picker, /setCover\(savedPath \? broughtPicture\(draft\.app\.name\)/);
 });

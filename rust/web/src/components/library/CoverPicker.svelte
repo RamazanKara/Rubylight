@@ -8,7 +8,7 @@
   import { api } from '../../lib/api';
   import { errorMessage as reason } from '../../lib/errors';
   import { failed } from '../../lib/feedback.svelte';
-  import { coverPath } from './app';
+  import { broughtPicture, coverPath } from './app';
   import { coverFromFile, searchCovers, type CoverCandidate } from './covers';
   import { COVER_STYLE_OPTIONS, isCoverStyle, resolveCoverStyle, type CoverStyle } from './cover-generator';
   import type { AppDraft } from './draft.svelte';
@@ -140,8 +140,8 @@
 
   function remove() {
     chosen = null;
-    // Not saved yet: back to the picture Rubylight brings, which other clients still show for Desktop.
-    draft.setCover(savedPath ? '' : (draft.saved['image-path'] ?? ''));
+    // Desktop goes back to the picture Rubylight brings, which other clients show.
+    draft.setCover(savedPath ? broughtPicture(draft.app.name) : (draft.saved['image-path'] ?? ''));
   }
 </script>
 

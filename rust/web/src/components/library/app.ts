@@ -35,6 +35,12 @@ export function coverVersion(path: string): string {
 /** The pictures Rubylight brings for Desktop, Steam Big Picture and apps without a cover. */
 const BROUGHT = /^(\.\/assets\/)?(box|desktop|desktop-alt|steam)\.png$/i;
 
+/** What Desktop and Steam Big Picture go back to without a cover, for the clients that show it; '' for a game. */
+export function broughtPicture(name: string): string {
+  const { icon } = placeholder(name);
+  return icon === 'monitor' ? 'desktop.png' : icon === 'gamepad' ? 'steam.png' : '';
+}
+
 /** The app's own cover on the host; '' when it has none and gets a drawn one, as in Nightjar. */
 export function coverPath(app: Pick<App, 'image-path'>): string {
   const path = app['image-path'];

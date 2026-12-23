@@ -141,6 +141,8 @@ struct Pace {
     resume: bool,
     /// The last 429's wait, doubled by the next one without `Retry-After`.
     backoff: Duration,
+    /// Until when SteamGridDB itself asked to wait. A pause after an outage is not in here.
+    slowed_until: Option<Instant>,
     /// The fingerprint of the key SteamGridDB refused: nothing is asked until the key changes.
     refused: Option<u64>,
     last_pass: Option<Instant>,
@@ -667,7 +669,10 @@ fn lookup(h: &Shared, http: &dyn Http, key: &str, app: &Wanted) -> Lookup {
 
 /// SteamGridDB took a request: its waits and a refused key are over.
 fn answered(h: &Shared) {
-    with_pace(h, |pace| pace.backoff = Duration::ZERO);
+    with_pace(h, |pace| {
+        pace.backoff = Duration::ZERO;
+        pace.slowed_until = None;
+    });
     if h.warnings
         .snapshot()
         .iter()
@@ -690,6 +695,7 @@ fn slow_down(h: &Shared, reply: &Reply) -> Duration {
     with_pace(h, |pace| {
         pace.backoff = sgdb::backoff(reply.retry_after.as_deref(), pace.backoff);
         pace.paused_until = Some(Instant::now() + pace.backoff);
+        pace.slowed_until = pace.paused_until;
         pace.resume = true;
         pace.backoff
     })

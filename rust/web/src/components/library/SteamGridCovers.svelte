@@ -3,6 +3,7 @@
    * What SteamGridDB has for a name: the games it finds and one game's covers, more on request.
    * The PC asks with the saved key; without one a line says where to put it.
    */
+  import { tick, untrack } from 'svelte';
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
   import CoverChoices from './CoverChoices.svelte';
@@ -40,12 +41,14 @@
   let searchedFor = $state('');
   let busy = $state<'' | 'search' | 'more'>('');
   let error = $state('');
+  let section = $state<HTMLElement>();
   /** Only the newest question's answer is shown. */
   let latest = 0;
 
   $effect(() => {
     void asked;
-    void search(query, steam);
+    // Renaming the app meanwhile takes its Steam number away and must not search again.
+    void search(query, untrack(() => steam));
     return () => void latest++;
   });
 
@@ -65,7 +68,13 @@
     game = id;
     return ask('search', () => api.apps.steamGridCovers({ game: id }));
   }
-  const showMore = () => ask('more', () => api.apps.steamGridCovers({ game: game ?? 0, page: page + 1 }));
+  async function showMore() {
+    const before = covers.length;
+    await ask('more', () => api.apps.steamGridCovers({ game: game ?? 0, page: page + 1 }));
+    // The button was off while it loaded and lost the keyboard's place: go on at the first new cover.
+    await tick();
+    if (document.activeElement === document.body) section?.querySelectorAll('button')[before]?.focus();
+  }
 
   async function ask(
     kind: 'search' | 'more',
@@ -87,7 +96,9 @@
       more = found.more;
     } catch (failure) {
       if (ticket !== latest) return;
-      if (kind === 'search') covers = [];
+      if (kind === 'search') [covers, more] = [[], false];
+      // Another name's games have nothing to do with this one.
+      if (first) [games, game] = [[], null];
       error = reason(failure);
     } finally {
       if (ticket === latest) busy = '';
@@ -100,7 +111,7 @@
     With your own SteamGridDB key you choose from many covers per game. <a href={settingLink('steamgriddb_api_key')} use:link>Add the key</a>
   </p>
 {:else}
-  <section class="service" aria-label="SteamGridDB">
+  <section class="service" aria-label="SteamGridDB" bind:this={section}>
     <p class="muted note">Covers from SteamGridDB, made by its community.</p>
     {#if games.length > 1}
       <Field label="Game" id="{uid}-game">
@@ -126,6 +137,9 @@
         <p class="muted state">No game found for “{searchedFor}”.</p>
       {:else if searchedFor && covers.length === 0}
         <p class="muted state">No covers for this game.</p>
+      {:else if covers.length > 0}
+        <!-- Says to a screen reader that they are there. -->
+        <p class="visually-hidden">Covers from SteamGridDB</p>
       {/if}
     </div>
     {#if covers.length > 0 && busy !== 'search'}

@@ -189,7 +189,7 @@ impl Repairs {
             self.next_frame += 1;
             return Ok(Role::default());
         };
-        let mut plan = ask.plan;
+        let mut plan = ask.plan.clone();
         if raw.idr && !ask.keyframe {
             // The encoder's own idea. It keeps no picture unasked.
             plan = way.references.plan(self.next_frame, true);

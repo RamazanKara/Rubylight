@@ -1098,11 +1098,13 @@ impl Gamepads {
         {
             return;
         }
-        let Some(replaced) = crate::input::keyboard_scale::replace_stale_keyboard() else {
+        let limit = crate::input::keyboard_scale::limit();
+        let Some(replaced) = crate::input::keyboard_scale::replace_stale_keyboard(limit) else {
             return;
         };
         self.replug_for_fresh_keyboard(
             replaced,
+            limit,
             "plugged the controllers in again so Windows starts the sign-in screen's touch keyboard afresh at the stream's scale",
         );
     }
@@ -1118,6 +1120,7 @@ impl Gamepads {
         {
             return;
         }
+        let limit = crate::input::keyboard_scale::limit();
         let Some(replaced) = crate::input::keyboard_scale::end_keyboards_for_sign_in() else {
             return;
         };
@@ -1126,6 +1129,7 @@ impl Gamepads {
         }
         self.replug_for_fresh_keyboard(
             replaced,
+            limit,
             "plugged the controllers in again with the sign-in screen in front, so Windows starts its touch keyboard afresh with the gamepad PIN numpad",
         );
     }
@@ -1144,6 +1148,7 @@ impl Gamepads {
     fn replug_for_fresh_keyboard(
         &mut self,
         replaced: crate::input::keyboard_scale::Keyboard,
+        limit: std::time::Instant,
         done: &'static str,
     ) {
         let mut pads: Vec<(u16, u16)> = self.active.iter().map(|(&id, &slot)| (id, slot)).collect();
@@ -1158,8 +1163,8 @@ impl Gamepads {
         });
         // Windows removes the pads' devices before the next arrival counts as a first one.
         std::thread::sleep(KEYBOARD_REFRESH_GAP);
-        crate::input::lock_curtain::raise_sign_in_before_plug();
-        crate::input::keyboard_scale::wait_before_plug();
+        // The sign-in screen was in front a moment ago, or the keyboard had not been ended.
+        crate::input::keyboard_scale::wait_before_plug(limit);
         crate::input::keyboard_scale::note_first_plug();
         let mut plugged = 0;
         for &(id, global) in &pads {

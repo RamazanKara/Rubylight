@@ -29,8 +29,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// The longest the host holds a controller back.
+/// The longest the host waits for the displays at a time.
 const WAIT_LIMIT: Duration = Duration::from_secs(2);
+/// The longest it holds a controller back with all steps together, lifting the lock picture
+/// included: a launch gives its controllers twelve seconds and is refused after that.
+const ALL_STEPS: Duration = Duration::from_secs(5);
 /// How often the host looks while it waits.
 const LOOK_EVERY: Duration = Duration::from_millis(10);
 /// A primary display that stays the same this long is where the layout leaves it.
@@ -127,18 +130,25 @@ enum Settled {
     Moving,
 }
 
-/// Waits, at most [`WAIT_LIMIT`], until a keyboard started now would take a stream display's
-/// scale, or the primary display stays put; returns how, after how long, and the displays then.
+/// When the steps that begin now must be over ([`ALL_STEPS`]).
+pub(super) fn limit() -> Instant {
+    Instant::now() + ALL_STEPS
+}
+
+/// Waits, at most [`WAIT_LIMIT`] and not past `limit`, until a keyboard started now would take a
+/// stream display's scale, or the primary display stays put; returns how, after how long, and the
+/// displays then.
 #[cfg(windows)]
-fn settle(first: Vec<Display>) -> (Settled, Duration, Vec<Display>) {
+fn settle(first: Vec<Display>, limit: Instant) -> (Settled, Duration, Vec<Display>) {
     let started = Instant::now();
+    let limit = limit.min(started + WAIT_LIMIT);
     if scale(&first) == Scale::Right {
         return (Settled::Right, Duration::ZERO, first);
     }
     let mut last = primary_of(&first).map(|(name, dpi)| (name.to_owned(), dpi));
     let mut steady_since = started;
     let mut now = first;
-    while started.elapsed() < WAIT_LIMIT {
+    while Instant::now() < limit {
         std::thread::sleep(LOOK_EVERY);
         now = displays();
         let current = primary_of(&now).map(|(name, dpi)| (name.to_owned(), dpi));
@@ -163,9 +173,10 @@ fn settle(first: Vec<Display>) -> (Settled, Duration, Vec<Display>) {
 /// Before a controller plugs in that would be served by the sign-in screen's touch keyboard
 /// already running: when that keyboard started at another scale than a keyboard started now
 /// takes, end it, so Windows starts a fresh one with the next first controller. Acts only while a
-/// stream display exists, and only on the console session's keyboard. Returns the keyboard ended.
+/// stream display exists and has settled, and only on the console session's keyboard. Returns the
+/// keyboard ended.
 #[cfg(windows)]
-pub(super) fn replace_stale_keyboard() -> Option<Keyboard> {
+pub(super) fn replace_stale_keyboard(limit: Instant) -> Option<Keyboard> {
     let keyboards = sign_in_keyboards();
     if keyboards.is_empty() {
         return None;
@@ -174,7 +185,11 @@ pub(super) fn replace_stale_keyboard() -> Option<Keyboard> {
     if !first.iter().any(|d| d.virtual_display) || surely_right(&keyboards, &first) {
         return None;
     }
-    let (_, waited, settled) = settle(first);
+    let (how, waited, settled) = settle(first, limit);
+    if how == Settled::Moving {
+        // A fresh one could take the wrong scale just as well.
+        return None;
+    }
     let target = primary_of(&settled).and_then(|(_, dpi)| dpi)?;
     let stale = stale(&keyboards, target)?;
     if !super::lock_curtain::sign_in_in_front() {
@@ -338,9 +353,10 @@ pub(super) fn is_rubylight_monitor(path: &str) -> bool {
 }
 
 /// Before the controller plugs in: when it would start the sign-in screen's touch keyboard at
-/// a scale that is not the stream display's, wait until it would not. Returns at once otherwise.
+/// a scale that is not the stream display's, wait until it would not, `limit` at the latest.
+/// Returns at once otherwise.
 #[cfg(windows)]
-pub(super) fn wait_before_plug() {
+pub(super) fn wait_before_plug(limit: Instant) {
     let first = displays();
     let Scale::Wrong { primary, stream } = scale(&first) else {
         return;
@@ -348,7 +364,7 @@ pub(super) fn wait_before_plug() {
     if !sign_in_keyboards().is_empty() {
         return;
     }
-    let (settled, waited, now) = settle(first);
+    let (settled, waited, now) = settle(first, limit);
     let waited_ms = waited.as_millis() as u64;
     match settled {
         Settled::Right => tracing::info!(
@@ -655,6 +671,29 @@ pub(super) mod tests {
     /// What the watching thread notes when the sign-in screen shows.
     pub(in crate::input) fn sign_in_came_to_the_front() {
         DUE.store(true, Ordering::Release);
+    }
+
+    #[test]
+    fn all_steps_together_keep_to_one_limit() {
+        let moving = || Pc {
+            displays: vec![
+                display(r"\\.\DISPLAY1", false, true, 96),
+                display(r"\\.\DISPLAY5", true, false, 288),
+            ],
+            ..Pc::with_a_stale_keyboard(true, true)
+        };
+        pc(|pc| *pc = moving());
+        // Lifting the lock picture has used it up: nothing is waited for or ended any more.
+        let over = Instant::now();
+        assert_eq!(replace_stale_keyboard(over), None);
+        assert_eq!(pc(|pc| pc.keyboards.len()), Some(1));
+        pc(|pc| pc.keyboards.clear());
+        wait_before_plug(over);
+        assert!(over.elapsed() < STEADY_FOR, "{:?}", over.elapsed());
+        // In time, the layout that keeps the monitor primary is found steady.
+        let (how, waited, _) = settle(moving().displays, limit());
+        assert_eq!(how, Settled::Steady);
+        assert!(waited >= STEADY_FOR && waited < WAIT_LIMIT, "{waited:?}");
     }
 
     #[test]

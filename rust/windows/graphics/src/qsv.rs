@@ -36,7 +36,7 @@ use repairs::{NeedsKeyframe, Repairs, Role};
 use session::{RawFrame, Reason, Refused, Session};
 use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use surface::{Shape, SurfaceSlot};
 use windows::{
@@ -51,7 +51,7 @@ use windows::{
 /// normally uses one slot. Drivers can lock extra reference surfaces.
 const MAX_SURFACES: usize = 8;
 /// A first conversion that takes longer is named in the log with the call that waited.
-const SLOW_CONVERSION: std::time::Duration = std::time::Duration::from_millis(500);
+const SLOW_CONVERSION: Duration = Duration::from_millis(500);
 /// Headroom for static HDR10 SEI/OBU insertion on a keyframe.
 const STATIC_HDR_HEADROOM: usize = 64;
 
@@ -139,6 +139,28 @@ fn forget_failed_keeping(kind: &Kind) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     kinds.retain(|known| known != kind);
+}
+
+/// A higher rate waits this long after the last change, and one that hardly shows even longer: each
+/// costs a new encoder and a keyframe.
+const RAISE_AFTER: Duration = Duration::from_secs(1);
+const SMALL_RAISE_AFTER: Duration = Duration::from_secs(5);
+
+/// Whether the encoder opens again for the rate asked for now. While one waits, only the newest
+/// counts. A lower rate may be the answer to a loss and waits only if it is little lower.
+fn new_rate_due(applied: u32, requested: u32, since: Duration) -> bool {
+    if requested <= applied {
+        return butterpollo_media_policy::encoder_backlog::bitrate_decrease_due(
+            applied, requested, since, true,
+        );
+    }
+    let shows = u64::from(requested - applied) * 20 >= u64::from(applied);
+    since
+        >= if shows {
+            RAISE_AFTER
+        } else {
+            SMALL_RAISE_AFTER
+        }
 }
 
 /// The conversion of a picture failed, which every way needs alike and Intel's runtime has no part
@@ -521,8 +543,8 @@ impl Encoder {
         Ok(self.surfaces.len() - 1)
     }
 
-    /// See [`crate::encoder::Encoder::raise_limit`]. None: every new bitrate starts over with a
-    /// keyframe here, also where the driver takes it without opening the encoder again.
+    /// See [`crate::encoder::Encoder::raise_limit`]. None: every new bitrate opens the encoder
+    /// again, which starts over with a keyframe.
     pub fn raise_limit(&self) -> Option<u32> {
         None
     }
@@ -536,14 +558,8 @@ impl Encoder {
         let since = self.session.bitrate_changed_at().elapsed();
         let due = if self.session.frame_index() == 0 {
             true
-        } else if requested > applied {
-            butterpollo_media_policy::encoder_backlog::bitrate_increase_due(
-                applied, requested, since,
-            )
         } else {
-            butterpollo_media_policy::encoder_backlog::bitrate_decrease_due(
-                applied, requested, since, true,
-            )
+            new_rate_due(applied, requested, since)
         };
         if !due {
             return Ok(());
@@ -852,7 +868,6 @@ fn ensure_static_hdr_frame(stream: &Negotiated, metadata: &Metadata, frame: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn sample_key(now: Instant) -> RepeatKey {
         RepeatKey {
@@ -1100,5 +1115,30 @@ mod tests {
         assert!(consume_idr_request(true, &mut pending));
         assert!(!pending);
         assert!(!consume_idr_request(false, &mut pending));
+    }
+
+    /// A dragged slider and the automatic bitrate ask with every picture. Each change costs an
+    /// encoder and a keyframe.
+    #[test]
+    fn a_higher_rate_waits_and_a_clearly_lower_one_never_does() {
+        let ms = Duration::from_millis;
+        for (applied, requested, since, due) in [
+            // The answer to a loss.
+            (40_000, 30_000, ms(0), true),
+            (40_000, 38_000, ms(0), false),
+            (40_000, 38_000, ms(250), true),
+            // Three times as much, but the next picture may ask for something else.
+            (10_000, 30_000, ms(0), false),
+            (10_000, 30_000, ms(999), false),
+            (10_000, 30_000, ms(1_000), true),
+            (40_000, 41_000, ms(1_000), false),
+            (40_000, 41_000, ms(5_000), true),
+        ] {
+            assert_eq!(
+                new_rate_due(applied, requested, since),
+                due,
+                "{applied} to {requested} after {since:?}"
+            );
+        }
     }
 }

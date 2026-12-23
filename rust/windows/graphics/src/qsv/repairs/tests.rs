@@ -362,19 +362,17 @@ fn a_loss_right_after_a_keyframe_gets_another() -> Result<()> {
 #[test]
 fn repairs_go_on_after_a_new_rate() -> Result<()> {
     let warp = Device::warp_for_test()?;
-    // Once in place and once with an encoder that opens again.
-    for mode in [Mode::Plain, Mode::NoResetOption] {
-        let run = Case {
-            mode,
-            frames: 40,
-            // The last one spans the change, whose keyframe is its repair.
-            losses: &[(10, 12), (30, 32), (17, 20)],
-            halved: Some(20),
-        }
-        .run(&warp, "rate")?;
-        assert_eq!(run.keyframes, [1, 20], "{mode:?}");
-        assert_eq!(run.repairs, [12, 32], "{mode:?}");
+    // A new encoder has none of the pictures the old one kept.
+    let run = Case {
+        mode: Mode::Plain,
+        frames: 40,
+        // The last one spans the change, whose keyframe is its repair.
+        losses: &[(10, 12), (30, 32), (17, 20)],
+        halved: Some(20),
     }
+    .run(&warp, "rate")?;
+    assert_eq!(run.keyframes, [1, 20]);
+    assert_eq!(run.repairs, [12, 32]);
     Ok(())
 }
 

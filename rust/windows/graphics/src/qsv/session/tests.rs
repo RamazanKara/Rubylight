@@ -1,4 +1,4 @@
-//! Exercise the real submission, wait, bounds checks, bitrate reset and teardown
+//! Exercise the real submission, wait, bounds checks, a new bitrate and teardown
 //! with a deterministic oneVPL implementation, without opening a graphics driver.
 
 use super::*;
@@ -24,12 +24,12 @@ pub(in crate::qsv) enum Mode {
     ChangedDelay,
     ChangedRateControl,
     ChangedMultiplier,
-    NoResetOption,
-    ResetNeedsAllocation,
-    ResetChangedFormat,
-    ResetIgnoredRate,
-    ResetLost,
+    /// The device is lost when the encoder closes.
+    CloseLost,
+    /// Names another rate than it was given once it opens again.
     ReopenChangedRate,
+    /// Does not open at 5,000 Kbps.
+    RefusesRate,
     RejectCodingOptionBuffers,
     /// A VPL runtime of a GPU without an AV1 encoder, such as Tiger Lake's.
     NoAv1,
@@ -49,7 +49,7 @@ pub(in crate::qsv) enum Mode {
     CardLater,
     /// Keeps each input until the picture after the next.
     HoldsInput,
-    /// A new rate fails, except in the oldest way.
+    /// Does not open again on the graphics card.
     RateFails,
     /// No picture ever comes out, whichever way.
     Nothing,
@@ -75,9 +75,9 @@ struct Driver {
     mode: Mode,
     params: mfxVideoParam,
     inits: usize,
-    reset_queries: usize,
-    resets: usize,
     stops: usize,
+    /// The rate this encoder encodes at, whatever it says: the one it was opened with.
+    runs_at: u32,
     /// Init was refused, and Close has not cleared that away: Intel's H.264 encoder refuses Query
     /// until then, as seen on a chip.
     refused: bool,
@@ -104,9 +104,8 @@ unsafe extern "C" fn init(_: mfxInitializationParam, out: *mut mfxSession) -> mf
             mode: Mode::DelayedWrite,
             params: zeroed(),
             inits: 0,
-            reset_queries: 0,
-            resets: 0,
             stops: 0,
+            runs_at: 0,
             refused: false,
             submissions: 0,
             syncs: 0,
@@ -207,22 +206,7 @@ unsafe extern "C" fn query(
             };
         }
         if input.is_null() {
-            driver.reset_queries += 1;
-            if (*output).NumExtParam != 1
-                || (*output).ExtParam.is_null()
-                || (*(*output).ExtParam).is_null()
-                || (**(*output).ExtParam).BufferId.to_le_bytes()
-                    != MFX_EXTBUFF_ENCODER_RESET_OPTION.to_le_bytes()
-                || (*output).__bindgen_anon_1.mfx.CodecId
-                    != driver.params.__bindgen_anon_1.mfx.CodecId
-            {
-                return mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM;
-            }
-            return if driver.mode == Mode::NoResetOption {
-                mfxStatus_MFX_ERR_UNSUPPORTED
-            } else {
-                OK
-            };
+            return mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM;
         }
         if driver.refused {
             return mfxStatus_MFX_ERR_UNDEFINED_BEHAVIOR;
@@ -249,8 +233,8 @@ unsafe extern "C" fn query(
     }
 }
 
-/// H.264 has a lowest bitrate, and Query, Init and Reset raise a lower one with a warning, as seen
-/// on a chip.
+/// H.264 has a lowest bitrate, and Query and Init raise a lower one with a warning, as seen on a
+/// chip.
 fn raise_to_lowest(param: &mut mfxVideoParam) -> mfxStatus {
     // SAFETY: the parameters of an encoder with bitrates.
     unsafe {
@@ -274,6 +258,15 @@ fn raise_to_lowest(param: &mut mfxVideoParam) -> mfxStatus {
     mfxStatus_MFX_WRN_INCOMPATIBLE_VIDEO_PARAM
 }
 
+fn asked_rate(param: &mfxVideoParam) -> u32 {
+    // SAFETY: the parameters of an encoder with bitrates.
+    unsafe {
+        let mfx = param.__bindgen_anon_1.mfx;
+        let target = mfx.__bindgen_anon_1.__bindgen_anon_1.__bindgen_anon_2;
+        u32::from(target.TargetKbps) * u32::from(mfx.BRCParamMultiplier.max(1))
+    }
+}
+
 unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -> mfxStatus {
     // SAFETY: the caller keeps the session and its input parameters alive.
     let driver = unsafe { &mut *session.cast::<Driver>() };
@@ -286,6 +279,13 @@ unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -
     driver.params = unsafe { *param };
     driver.params.ExtParam = ptr::null_mut();
     driver.params.NumExtParam = 0;
+    let rate = asked_rate(&driver.params);
+    if driver.mode == Mode::RefusesRate && rate == 5_000
+        || driver.mode == Mode::RateFails && driver.inits > 1 && on_card(&driver.params)
+    {
+        driver.refused = true;
+        return mfxStatus_MFX_ERR_DEVICE_FAILED;
+    }
     if on_card(&driver.params) {
         if driver.mode == Mode::CardAtInit {
             driver.refused = true;
@@ -302,48 +302,12 @@ unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -
         }
     }
     let status = raise_to_lowest(&mut driver.params);
+    driver.runs_at = asked_rate(&driver.params);
     if driver.mode == Mode::Software {
         WRN_PARTIAL_ACCELERATION
     } else {
         status
     }
-}
-
-unsafe extern "C" fn reset(session: mfxSession, param: *mut mfxVideoParam) -> mfxStatus {
-    // SAFETY: Reset receives a live driver and input C parameter, which
-    // holds no persistent references after detaching its extensions.
-    let driver = unsafe { &mut *session.cast::<Driver>() };
-    driver.resets += 1;
-    if driver.mode == Mode::RejectCodingOptionBuffers {
-        // SAFETY: `param` and its `ExtParam` slice stay live for the duration of Reset.
-        let rejected = unsafe {
-            has_ext_buffer(param, MFX_EXTBUFF_CODING_OPTION2)
-                || has_ext_buffer(param, MFX_EXTBUFF_CODING_OPTION)
-        };
-        if rejected {
-            return mfxStatus_MFX_ERR_UNSUPPORTED;
-        }
-    }
-    match driver.mode {
-        Mode::RateFails if on_card(&driver.params) => {
-            return mfxStatus_MFX_ERR_DEVICE_FAILED;
-        }
-        Mode::ResetLost => return ERR_DEVICE_LOST,
-        Mode::ResetNeedsAllocation | Mode::ReopenChangedRate => {
-            return mfxStatus_MFX_ERR_INCOMPATIBLE_VIDEO_PARAM;
-        }
-        Mode::ResetIgnoredRate => return mfxStatus_MFX_WRN_INCOMPATIBLE_VIDEO_PARAM,
-        _ => {}
-    }
-    driver.stream.begin();
-    // SAFETY: the caller keeps the input alive for the call.
-    driver.params = unsafe { *param };
-    driver.params.ExtParam = ptr::null_mut();
-    driver.params.NumExtParam = 0;
-    if driver.mode == Mode::ResetChangedFormat {
-        driver.params.__bindgen_anon_1.mfx.FrameInfo.Shift = 1;
-    }
-    raise_to_lowest(&mut driver.params)
 }
 
 unsafe extern "C" fn applied(session: mfxSession, param: *mut mfxVideoParam) -> mfxStatus {
@@ -521,6 +485,9 @@ unsafe extern "C" fn stop(session: mfxSession) -> mfxStatus {
         if driver.inits == driver.stops {
             return mfxStatus_MFX_ERR_NOT_INITIALIZED;
         }
+        if driver.mode == Mode::CloseLost {
+            return ERR_DEVICE_LOST;
+        }
         driver.stops += 1;
         driver.refused = false;
         for surface in driver.held.drain(..) {
@@ -545,7 +512,6 @@ fn runtime() -> Result<Runtime> {
         encode_query: query,
         query_io,
         encode_init: configure,
-        encode_reset: reset,
         encode_close: stop,
         encode_frame: encode,
         get_video_param: applied,
@@ -681,11 +647,11 @@ fn legacy_media_sdk_gates_p010_and_retries_without_unsupported_coding_buffers() 
     let now = Instant::now();
     assert!(session.submit(&mut slot, true, now, now, 0)?.idr);
     assert_eq!(driver(&session).last_mem_type, 0);
-    // Bitrate Reset must keep the narrowed extension list rather than reattaching rejected buffers.
+    // A new bitrate must keep the narrowed extension list rather than reattaching rejected buffers.
     session.change_bitrate(15_000)?;
     assert_eq!(session.applied_bitrate(), 15_000);
-    assert_eq!(driver(&session).inits, 1);
-    assert_eq!(driver(&session).resets, 1);
+    assert_eq!(driver(&session).inits, 2);
+    assert!(!session.coding2_enabled && !session.coding1_enabled);
 
     // Media SDK 1.19+ sets `MemType` and accepts 10-bit P010 HEVC.
     let legacy_19 = Runtime {
@@ -713,7 +679,7 @@ fn legacy_media_sdk_gates_p010_and_retries_without_unsupported_coding_buffers() 
 }
 
 #[test]
-fn submission_retries_busy_grows_waits_and_resets() -> Result<()> {
+fn submission_retries_busy_grows_waits_and_takes_a_new_rate() -> Result<()> {
     let (mut slot, mut session) = start(Mode::DelayedWrite)?;
     let now = Instant::now();
     for (index, keyframe) in [true, false, true].into_iter().enumerate() {
@@ -740,27 +706,49 @@ fn rejects_partial_acceleration_or_driver_format_substitution() {
     assert!(start(Mode::ChangedMultiplier).is_err());
 }
 
+/// Intel's driver for the UHD 620 took a Reset, named the new rate from then on, and encoded at the
+/// old one. So what counts is the rate an encoder was opened with, not what it says.
 #[test]
-fn rejected_or_incorrect_resets_reinitialize_once_at_the_current_rate() -> Result<()> {
-    for mode in [
-        Mode::NoResetOption,
-        Mode::ResetNeedsAllocation,
-        Mode::ResetChangedFormat,
-        Mode::ResetIgnoredRate,
-    ] {
-        let (mut slot, mut session) = start(mode)?;
-        let now = Instant::now();
-        session.submit(&mut slot, true, now, now, 0)?;
-        session.change_bitrate(7_500)?;
-        assert_eq!(session.applied_bitrate(), 7_500);
-        assert_eq!(session.frame_info().Shift, 0);
+fn a_new_rate_opens_the_encoder_again_because_only_that_changes_it() -> Result<()> {
+    let (mut slot, mut session) = start(Mode::Plain)?;
+    let now = Instant::now();
+    session.submit(&mut slot, true, now, now, 0)?;
+    for (times, rate) in [(1, 7_500), (2, 80_000), (3, 2_000)] {
+        session.change_bitrate(rate)?;
+        assert_eq!(session.applied_bitrate(), rate);
+        assert_eq!(driver(&session).runs_at, rate);
         assert!(session.submit(&mut slot, false, now, now, 0)?.idr);
         assert!(!session.submit(&mut slot, false, now, now, 0)?.idr);
-        session.change_bitrate(7_500)?;
+        session.change_bitrate(rate)?;
         let d = driver(&session);
-        assert_eq!((d.inits, d.stops, d.reset_queries), (2, 1, 1));
-        assert_eq!(d.resets, usize::from(mode != Mode::NoResetOption));
+        assert_eq!((d.inits, d.stops), (times + 1, times), "one at a time");
     }
+    Ok(())
+}
+
+#[test]
+fn a_rate_the_driver_does_not_open_at_leaves_the_stream_at_the_one_before() -> Result<()> {
+    let (mut slot, mut session) = start(Mode::RefusesRate)?;
+    let now = Instant::now();
+    session.submit(&mut slot, true, now, now, 0)?;
+    // Every picture asks for it again. It is tried once.
+    for _ in 0..3 {
+        session.change_bitrate(5_000)?;
+        assert_eq!(session.applied_bitrate(), 10_000);
+        assert_eq!(
+            (driver(&session).inits, driver(&session).runs_at),
+            (3, 10_000)
+        );
+    }
+    assert!(session.submit(&mut slot, false, now, now, 0)?.idr);
+    session.change_bitrate(6_000)?;
+    assert_eq!(driver(&session).runs_at, 6_000);
+    // Another try after a rate that worked.
+    session.change_bitrate(5_000)?;
+    assert_eq!(
+        (driver(&session).inits, driver(&session).runs_at),
+        (6, 6_000)
+    );
     Ok(())
 }
 
@@ -770,23 +758,23 @@ fn a_rate_below_the_lowest_one_of_h264_keeps_the_stream_going() -> Result<()> {
     let (mut slot, mut session) = start(Mode::Plain)?;
     let now = Instant::now();
     session.submit(&mut slot, true, now, now, 0)?;
-    // The second and third end where the first did, and reset nothing.
-    for (asked, applied, resets) in [
-        (50, 63, 1),
-        (40, 63, 1),
-        (62, 63, 1),
-        (63, 63, 1),
-        (5_000, 5_000, 2),
-        (40, 63, 3),
-        (64, 64, 4),
+    // The second and third end where the first did, and open nothing.
+    for (asked, applied, inits) in [
+        (50, 63, 2),
+        (40, 63, 2),
+        (62, 63, 2),
+        (63, 63, 2),
+        (5_000, 5_000, 3),
+        (40, 63, 4),
+        (64, 64, 5),
     ] {
         session.change_bitrate(asked)?;
         assert_eq!(session.applied_bitrate(), applied, "{asked}");
         assert!(session.at_bitrate(asked), "{asked}");
-        assert_eq!(driver(&session).resets, resets, "{asked}");
+        assert_eq!(driver(&session).inits, inits, "{asked}");
+        assert_eq!(driver(&session).runs_at, applied, "{asked}");
         session.submit(&mut slot, false, now, now, 0)?;
     }
-    assert_eq!(driver(&session).inits, 1);
 
     // A stream that starts there.
     let coded = session.coded.clone();
@@ -798,22 +786,23 @@ fn a_rate_below_the_lowest_one_of_h264_keeps_the_stream_going() -> Result<()> {
 
 #[test]
 fn a_failed_reopen_or_lost_device_blocks_submission_without_retrying() -> Result<()> {
-    for mode in [Mode::ResetLost, Mode::ReopenChangedRate] {
+    for mode in [Mode::CloseLost, Mode::ReopenChangedRate] {
         let (mut slot, mut session) = start(mode)?;
         assert!(session.change_bitrate(7_500).is_err());
-        assert_eq!(session.lost().is_some(), mode == Mode::ResetLost);
+        assert_eq!(session.lost().is_some(), mode == Mode::CloseLost);
         assert!(session.change_bitrate(7_500).is_err());
         let now = Instant::now();
         assert!(session.submit(&mut slot, false, now, now, 0).is_err());
         let d = driver(&session);
-        assert_eq!(d.inits, if mode == Mode::ResetLost { 1 } else { 2 });
-        assert_eq!((d.resets, d.submissions), (1, 0));
+        // The new rate, and then the one before.
+        assert_eq!(d.inits, if mode == Mode::CloseLost { 1 } else { 3 });
+        assert_eq!(d.submissions, 0);
     }
     Ok(())
 }
 
 #[test]
-fn high_rates_are_scaled_once_and_the_reset_capability_is_cached() -> Result<()> {
+fn high_rates_are_scaled_once() -> Result<()> {
     let (_slot, mut session) = start(Mode::DelayedWrite)?;
     session.change_bitrate(120_001)?;
     assert_eq!(session.applied_bitrate(), 120_000);
@@ -821,7 +810,7 @@ fn high_rates_are_scaled_once_and_the_reset_capability_is_cached() -> Result<()>
     session.change_bitrate(120_001)?;
     session.change_bitrate(10_000)?;
     let d = driver(&session);
-    assert_eq!((d.inits, d.reset_queries, d.resets), (1, 1, 2));
+    assert_eq!((d.inits, d.runs_at), (3, 10_000));
     Ok(())
 }
 

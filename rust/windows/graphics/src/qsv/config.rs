@@ -262,13 +262,12 @@ pub(super) fn frame_info(coded: &Negotiated) -> mfxFrameInfo {
     info
 }
 
-/// Extended buffers attached to the encoder's initial and reset parameters.
+/// Extended buffers attached to the parameters an encoder opens with.
 pub(super) struct ExtBuffers {
     coding: mfxExtCodingOption,
     coding2: mfxExtCodingOption2,
     coding3: mfxExtCodingOption3,
     signal: mfxExtVideoSignalInfo,
-    reset: mfxExtEncoderResetOption,
 }
 
 impl ExtBuffers {
@@ -337,9 +336,6 @@ impl ExtBuffers {
             2 => 9,
             _ => 1,
         };
-
-        ext.reset = reset_option();
-        ext.reset.StartNewSequence = MFX_CODINGOPTION_ON as u16;
         ext
     }
 
@@ -351,9 +347,8 @@ impl ExtBuffers {
         coding1: bool,
         coding2: bool,
         coding3: bool,
-        reset: bool,
-    ) -> ([*mut mfxExtBuffer; 5], u16) {
-        let mut ptrs = [std::ptr::null_mut(); 5];
+    ) -> ([*mut mfxExtBuffer; 4], u16) {
+        let mut ptrs = [std::ptr::null_mut(); 4];
         let mut count = 0;
         // AV1 has neither NAL units nor PPS headers.
         if codec != 2 {
@@ -372,23 +367,7 @@ impl ExtBuffers {
         }
         ptrs[count] = &raw mut self.signal.Header;
         count += 1;
-        if reset {
-            ptrs[count] = &raw mut self.reset.Header;
-            count += 1;
-        }
         (ptrs, count as u16)
-    }
-}
-
-/// Query mode 1 expects the option header with all other fields zero.
-pub(super) fn reset_option() -> mfxExtEncoderResetOption {
-    mfxExtEncoderResetOption {
-        Header: mfxExtBuffer {
-            BufferId: vpl_id(MFX_EXTBUFF_ENCODER_RESET_OPTION),
-            BufferSz: size_of::<mfxExtEncoderResetOption>() as u32,
-        },
-        StartNewSequence: 0,
-        reserved: [0; 11],
     }
 }
 
@@ -506,7 +485,7 @@ pub(super) fn video_param(
 }
 
 /// Check both the corrected Query result and the encoder's working parameters
-/// after Init or Reset. Return the actual CBR target in Kbps, including scaling.
+/// after Init. Return the actual CBR target in Kbps, including scaling.
 pub(super) fn validate_param(
     param: &mfxVideoParam,
     coded: &Negotiated,
@@ -602,34 +581,7 @@ pub(super) fn validate_param(
     Ok(target)
 }
 
-/// Reuses the encoder's initialized parameter set for a rate change, updating
-/// only the scaled CBR fields so Reset does not lose profile/level choices the
-/// runtime accepted during Query/Init.
-pub(super) fn reset_param(
-    base: &mfxVideoParam,
-    coded: &Negotiated,
-    bitrate_kbps: u32,
-    stream_preset: &str,
-) -> Result<mfxVideoParam> {
-    let rate = rate_fields(bitrate_kbps, coded.fps_millihz(), stream_preset);
-    let mut param = *base;
-    param.ExtParam = std::ptr::null_mut();
-    param.NumExtParam = 0;
-    // SAFETY: `base` was produced by Query/Init for this codec, so its active `mfx` encoding
-    // union is initialized; writing the same active fields keeps the union valid.
-    unsafe {
-        let mfx = &mut param.__bindgen_anon_1.mfx;
-        mfx.BRCParamMultiplier = rate.multiplier;
-        let enc = &mut mfx.__bindgen_anon_1.__bindgen_anon_1;
-        enc.__bindgen_anon_1.InitialDelayInKB = rate.initial_delay_kb;
-        enc.BufferSizeInKB = rate.buffer_size_kb;
-        enc.__bindgen_anon_2.TargetKbps = rate.target_kbps;
-        enc.__bindgen_anon_3.MaxKbps = rate.max_kbps;
-    }
-    Ok(param)
-}
-
-/// Whether Init/Query/Reset reported that the driver would not stay on the
+/// Whether Init or Query reported that the driver would not stay on the
 /// hardware path. Software and partial acceleration are refused rather than
 /// silently accepted.
 pub(super) fn ensure_hardware(status: mfxStatus, operation: &'static str) -> Result<()> {
@@ -823,21 +775,20 @@ mod tests {
     fn extended_buffers_carry_color_and_low_latency_hints() {
         let coded = coded_config(&stream(2, true, false, 0)).unwrap();
         let mut ext = ExtBuffers::new(&coded);
-        let (ptrs, count) = ext.pointers(coded.codec, true, true, true, false);
+        let (ptrs, count) = ext.pointers(coded.codec, true, true, true);
         assert_eq!(count, 2);
         assert!(ptrs[..count as usize].iter().all(|p| !p.is_null()));
-        assert_eq!(ext.pointers(coded.codec, true, true, false, false).1, 1);
+        assert_eq!(ext.pointers(coded.codec, true, true, false).1, 1);
         assert_eq!(ext.signal.ColourDescriptionPresent, 1);
         assert_eq!(ext.signal.ColourPrimaries, 9);
         assert_eq!(ext.signal.TransferCharacteristics, 16);
         assert_eq!(ext.signal.MatrixCoefficients, 9);
         assert_eq!(frame_info(&coded).Shift, 1);
         let mut avc = ExtBuffers::new(&stream(0, false, false, 0));
-        let (_, reset_count) = avc.pointers(0, true, true, true, true);
-        assert_eq!(reset_count, 5);
+        assert_eq!(avc.pointers(0, true, true, true).1, 4);
         assert_eq!(avc.coding2.RepeatPPS, MFX_CODINGOPTION_ON as u16);
-        assert_eq!(avc.pointers(0, true, true, false, false).1, 3);
-        assert_eq!(avc.pointers(0, true, false, false, false).1, 2);
-        assert_eq!(avc.pointers(0, false, false, false, false).1, 1);
+        assert_eq!(avc.pointers(0, true, true, false).1, 3);
+        assert_eq!(avc.pointers(0, true, false, false).1, 2);
+        assert_eq!(avc.pointers(0, false, false, false).1, 1);
     }
 }

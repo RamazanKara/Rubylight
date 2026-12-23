@@ -67,7 +67,8 @@ pub(super) struct Session {
     coding1_enabled: bool,
     coding2_enabled: bool,
     coding3_enabled: bool,
-    reset_supported: Option<bool>,
+    /// The driver did not open with it. The stream stays at the rate before until another is asked for.
+    refused_bitrate_kbps: Option<u32>,
     bitstream: AlignedBuffer,
     bitstream_limit: usize,
     base_param: mfxVideoParam,
@@ -205,7 +206,7 @@ impl Session {
             coding1_enabled: true,
             coding2_enabled: true,
             coding3_enabled: api_version.0 == 2,
-            reset_supported: None,
+            refused_bitrate_kbps: None,
             bitstream,
             bitstream_limit: MAX_BITSTREAM_BYTES,
             base_param: unsafe {
@@ -433,15 +434,14 @@ impl Session {
         let mut coding2 = self.coding2_enabled;
         let mut coding3 = self.coding3_enabled;
         let (mut ptrs, ext_count, mut query_out) = loop {
-            let (mut ptrs, ext_count) = ext.pointers(coded.codec, coding1, coding2, coding3, false);
+            let (mut ptrs, ext_count) = ext.pointers(coded.codec, coding1, coding2, coding3);
             param.ExtParam = ptrs.as_mut_ptr();
             param.NumExtParam = ext_count;
 
             let mut query_in = param;
             // Query may both read and update codec-specific options. Keep distinct
             // buffer lists so a write cannot change a subsequent input read.
-            let (mut input_ptrs, _) =
-                requested.pointers(coded.codec, coding1, coding2, coding3, false);
+            let (mut input_ptrs, _) = requested.pointers(coded.codec, coding1, coding2, coding3);
             query_in.ExtParam = input_ptrs.as_mut_ptr();
             let mut query_out = param;
             // SAFETY: `query_in` and `query_out` are live, initialized mfxVideoParam structures
@@ -541,7 +541,7 @@ impl Session {
         status == mfxStatus_MFX_ERR_UNSUPPORTED
     }
 
-    /// Init and Reset take input parameters. Only GetVideoParam describes
+    /// Init takes input parameters. Only GetVideoParam describes
     /// what the driver actually applied, including corrections on warnings.
     fn working_parameters(&mut self) -> Result<mfxVideoParam> {
         // SAFETY: zeroed C output descriptor. We only need the base encoding
@@ -832,84 +832,54 @@ impl Session {
         ticks.min(u128::from(u64::MAX)) as u64
     }
 
-    /// Intel's reset option is optional even when the Reset entry point
-    /// exists. Query mode 1 checks support once, on the first rate change.
-    fn supports_reset(&mut self) -> Result<bool> {
-        if let Some(supported) = self.reset_supported {
-            return Ok(supported);
-        }
-        let mut option = config::reset_option();
-        let mut header = &raw mut option.Header;
-        // SAFETY: mode 1 requires zeroed fields except CodecId and the
-        // extension to be queried.
-        let mut out: mfxVideoParam = unsafe { zeroed() };
-        out.__bindgen_anon_1.mfx.CodecId = config::codec_id(self.coded.codec)?;
-        out.NumExtParam = 1;
-        out.ExtParam = &mut header;
-        // SAFETY: a null input selects mode 1. The output and its single
-        // extension are live for the duration of the synchronous call.
-        let status = unsafe { (self.api.encode_query)(self.raw, ptr::null_mut(), &mut out) };
-        if !reset_refused(status) {
-            self.check_status(status, "MFXVideoENCODE_Query (reset support)")?;
-        }
-        let supported = status == OK;
-        self.reset_supported = Some(supported);
-        Ok(supported)
-    }
-
-    /// A refused reset can require reallocation. Reopen just the encoder on
-    /// the same bound session at the current rate. A host-level rebuild would
-    /// start at the launch rate and immediately retry the same failed reset.
-    fn reopen_encoder(&mut self, bitrate_kbps: u32) -> Result<()> {
-        // SAFETY: change_bitrate verified the initialized encoder has no
-        // in-flight work. The caller retains all input slots through Close.
-        let status = unsafe { (self.api.encode_close)(self.raw) };
-        self.check_status(status, "MFXVideoENCODE_Close (bitrate change)")?;
-        self.initialized = false;
-        self.configure(&self.coded.clone(), bitrate_kbps)
-    }
-
+    /// Closes the encoder and opens it at the new rate in the same session. Never by Reset: Intel's
+    /// driver 26.20.100.7872 for the UHD 620 accepts that, names the new rate from then on, and
+    /// encodes at the old one. Either way a new rate begins with a keyframe.
+    ///
+    /// Where the driver does not open at the new rate, the stream goes on at the one before.
     pub(super) fn change_bitrate(&mut self, bitrate_kbps: u32) -> Result<()> {
         self.ready()?;
         if self.at_bitrate(bitrate_kbps) {
             return Ok(());
         }
-        let supported = self.supports_reset()?;
-        // Never submit with an unverified setup if a reset or reopen fails.
-        self.applied_bitrate_kbps = 0;
-        if !supported {
-            return self.reopen_encoder(bitrate_kbps);
+        let before = self.applied_bitrate_kbps;
+        let began = Instant::now();
+        let Err(error) = self.open_again_at(bitrate_kbps) else {
+            self.refused_bitrate_kbps = None;
+            tracing::info!(
+                asked = bitrate_kbps,
+                applied = self.applied_bitrate_kbps,
+                before,
+                took_ms = began.elapsed().as_millis() as u64,
+                "Intel Quick Sync opened the encoder again for a new bitrate"
+            );
+            return Ok(());
+        };
+        if self.lost.is_some() || self.open_again_at(before).is_err() {
+            return Err(error);
         }
-        let mut ext = Box::new(ExtBuffers::new(&self.coded));
-        let mut param = config::reset_param(
-            &self.base_param,
-            &self.coded,
-            bitrate_kbps,
-            self.stream_preset,
-        )?;
-        let (mut ptrs, count) = ext.pointers(
-            self.coded.codec,
-            self.coding1_enabled,
-            self.coding2_enabled,
-            self.coding3_enabled,
-            true,
+        self.refused_bitrate_kbps = Some(bitrate_kbps);
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            asked = bitrate_kbps,
+            stays = before,
+            "Intel Quick Sync does not take the new bitrate; the stream goes on at the one before"
         );
-        param.ExtParam = ptrs.as_mut_ptr();
-        param.NumExtParam = count;
-        // SAFETY: the initialized component has no in-flight work and all
-        // extension buffers remain live across this synchronous call.
-        let status = unsafe { (self.api.encode_reset)(self.raw, &mut param) };
-        if reset_refused(status) {
-            tracing::debug!(status = %status_name(status), "Quick Sync rate change requires reinitialization");
-            return self.reopen_encoder(bitrate_kbps);
-        }
-        self.check_status(status, "MFXVideoENCODE_Reset")?;
-        let applied = self.working_parameters()?;
-        if let Err(error) = self.accept_parameters(applied, bitrate_kbps) {
-            tracing::warn!(%error, "Quick Sync reset changed stream parameters; reinitializing the encoder");
-            return self.reopen_encoder(bitrate_kbps);
-        }
         Ok(())
+    }
+
+    fn open_again_at(&mut self, bitrate_kbps: u32) -> Result<()> {
+        // Never submit with an unverified setup if this fails.
+        self.applied_bitrate_kbps = 0;
+        // SAFETY: change_bitrate verified the encoder has no in-flight work. The caller retains all
+        // input slots through Close.
+        let status = unsafe { (self.api.encode_close)(self.raw) };
+        // Init may just have been refused. Close clears that away as well.
+        if status != mfxStatus_MFX_ERR_NOT_INITIALIZED {
+            self.check_status(status, "MFXVideoENCODE_Close (bitrate change)")?;
+        }
+        self.initialized = false;
+        self.configure(&self.coded.clone(), bitrate_kbps)
     }
 
     pub(super) fn frame_info(&self) -> mfxFrameInfo {
@@ -918,9 +888,10 @@ impl Session {
     }
 
     /// Multiple requests may have the same representable CBR target. Avoid
-    /// issuing a new reset every frame for rates above the 16-bit range.
+    /// opening the encoder again every frame for rates above the 16-bit range.
     pub(super) fn at_bitrate(&self, bitrate_kbps: u32) -> bool {
         if bitrate_kbps == self.applied_bitrate_kbps
+            || self.refused_bitrate_kbps == Some(bitrate_kbps)
             // Every lower rate ends there again.
             || (self.raised && bitrate_kbps < self.applied_bitrate_kbps)
         {
@@ -984,18 +955,6 @@ fn ext_buffer_refused(status: mfxStatus) -> bool {
         mfxStatus_MFX_ERR_NOT_IMPLEMENTED,
         mfxStatus_MFX_ERR_INCOMPATIBLE_VIDEO_PARAM,
         mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM,
-    ]
-    .contains(&status)
-}
-
-fn reset_refused(status: mfxStatus) -> bool {
-    [
-        mfxStatus_MFX_ERR_UNSUPPORTED,
-        mfxStatus_MFX_ERR_NOT_IMPLEMENTED,
-        mfxStatus_MFX_ERR_INCOMPATIBLE_VIDEO_PARAM,
-        mfxStatus_MFX_ERR_INVALID_VIDEO_PARAM,
-        mfxStatus_MFX_WRN_VALUE_NOT_CHANGED,
-        mfxStatus_MFX_WRN_OUT_OF_RANGE,
     ]
     .contains(&status)
 }

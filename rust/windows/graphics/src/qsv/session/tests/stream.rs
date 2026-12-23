@@ -98,7 +98,7 @@ fn parameter_sets() -> &'static [u8] {
 }
 
 impl Stream {
-    /// Init and Reset count from zero again.
+    /// Init counts from zero again.
     pub(super) fn begin(&mut self) {
         self.order = 0;
         self.number = 0;

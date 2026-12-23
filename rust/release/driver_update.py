@@ -1154,8 +1154,9 @@ def fresh(test):
 
 RAW_INPUT_DEAD = (
     "Windows' gamepad filter may be the reason, not the driver: it gives a controller's reports only to the process "
-    'whose number it keeps, and with Workstation on that can be one of a session that has closed. Then no virtual '
-    'controller reaches Raw Input on this PC, with older drivers neither, while XInput still works. The check stays failed.')
+    'whose number it keeps, and that can be one of a session that has closed. Then no virtual controller reaches Raw '
+    'Input on this PC, with older drivers neither, while XInput still works. Rubylight repairs that at its start and '
+    'before each controller, so its log says whether it could. The check stays failed.')
 
 
 def input_only(test):

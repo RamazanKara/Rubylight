@@ -422,6 +422,7 @@ async fn run_logged(
             "crash reporting unavailable; the host runs without crash reports"
         );
     }
+    butterpollo_win_io::crash::log_earlier(&h.directory);
     if let Some(error) = display_recovery {
         tracing::warn!(
             error = format!("{error:#}"),
@@ -1102,6 +1103,15 @@ mod shutdown_tests {
         assert!(at("while games.busy()") < at("\"application stop at shutdown\""));
         // The host waits for it only after everything it has to put back.
         assert!(at("files.game_files.shutdown(") < at("!finished(games, left("));
+    }
+
+    /// A crash has its line only once: written before the log file is open, it could be lost.
+    #[test]
+    fn earlier_crashes_are_logged_once_the_log_file_is_open() {
+        let server = include_str!("server.rs").replace("\r\n", "\n");
+        let (start, _) = server.split_once("\n#[cfg(test)]\n").unwrap();
+        let at = |text: &str| start.find(text).unwrap_or_else(|| panic!("{text}"));
+        assert!(at("startup_writer.attach(") < at("crash::log_earlier(&h.directory);"));
     }
 
     #[test]

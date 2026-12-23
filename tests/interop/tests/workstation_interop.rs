@@ -148,6 +148,8 @@ struct Child {
     resume_on_bind: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
     only_second_window: AtomicBool,
     fail_first_window: Arc<AtomicBool>,
+    /// Window 45 is a dialog of the program with window 42.
+    dialog_closes: Arc<AtomicBool>,
     refuse_second_window: AtomicBool,
     refuse_opens: AtomicU64,
     /// How many windows were opened for streaming so far.
@@ -696,7 +698,11 @@ impl worker::Services for Child {
             } else {
                 Duration::ZERO
             },
-            fail: (app_id == 42).then(|| self.fail_first_window.clone()),
+            fail: match app_id {
+                42 => Some(self.fail_first_window.clone()),
+                45 => Some(self.dialog_closes.clone()),
+                _ => None,
+            },
             held: self.held_keys.clone(),
             delivered: self.delivered_input.clone(),
             input_target: self.input_target.clone(),
@@ -2341,6 +2347,117 @@ async fn nightjar_hears_that_a_window_ended_and_can_get_it_back() -> Result<()> 
     work.child.fail_first_window.store(false, Ordering::SeqCst);
     let (_, keys) = subscribe(&mut windows.live, 3);
     assert_eq!(keys.len(), 2);
+    Ok(())
+}
+
+impl<const N: usize> Windows<N> {
+    /// Wait until the host says that `gone` ended, while `goes_on` keeps getting pictures.
+    async fn only_ends(&mut self, gone: &[usize], goes_on: usize) {
+        let mut gone = gone.iter().map(|&at| self.keys[at]).collect::<Vec<_>>();
+        gone.sort();
+        until("the end of the windows", Duration::from_secs(5), || {
+            self.event();
+            self.ended.sort();
+            self.ended == gone
+        })
+        .await;
+        let before = self.frames[goes_on];
+        until("the other program goes on", Duration::from_secs(5), || {
+            self.event();
+            self.frames[goes_on] >= before + 5
+        })
+        .await;
+    }
+
+    /// As Nightjar does then: ask for the windows, of which there are `M` now.
+    async fn asked_again<const M: usize>(mut self, revision: u64) -> Windows<M> {
+        let (video, keys) = subscribe(&mut self.live, revision);
+        let mut windows = Windows {
+            live: self.live,
+            video,
+            keys: keys.try_into().expect("every window is listed"),
+            frames: [0; M],
+            ended: vec![],
+            now_us: self.now_us,
+        };
+        windows.show_pictures().await;
+        windows
+    }
+
+    /// Type a letter into one window and see in which one it arrives.
+    async fn type_into(&mut self, work: &Work, at: usize) -> Vec<(u64, u16)> {
+        self.live.windows.focus_surface(self.keys[at]).unwrap();
+        self.live
+            .channels
+            .begin_input(&mut self.live.windows, self.keys[at])
+            .unwrap();
+        let mut input = None;
+        until("input bound", Duration::from_secs(10), || {
+            if let Some(Event::Bound(route)) = self.event() {
+                input = Some(route);
+            }
+            input.is_some()
+        })
+        .await;
+        let key = self.live.windows.queue_key(0x04, true).unwrap();
+        self.live
+            .channels
+            .dispatch(&mut self.live.windows, &input.unwrap(), key)
+            .unwrap();
+        let held = &work.child.held_keys;
+        until("the key arrives", Duration::from_secs(5), || {
+            self.event();
+            !held.lock().unwrap().is_empty()
+        })
+        .await;
+        held.lock().unwrap().clone()
+    }
+}
+
+/// "Save as" beside another program. The host lists the dialog as a window of its own, and the
+/// picture of the window behind it ends once, so that the device asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dialog_comes_and_goes_and_another_program_never_stops() -> Result<()> {
+    // The dialog closes, or the whole program ends with it open.
+    for program_ends in [false, true] {
+        let work = Work::new().await?;
+        let child = &work.child;
+        let mut windows = TwoWindows::subscribed(&work).await?;
+        let opened = |count: u64, why: &str| {
+            assert_eq!(child.opened.load(Ordering::SeqCst), count, "{why}");
+        };
+        opened(2, "both programs");
+
+        child.show_only(&[42, 45, 44]);
+        child.fail_first_window.store(true, Ordering::SeqCst);
+        windows.only_ends(&[0], 1).await;
+        child.fail_first_window.store(false, Ordering::SeqCst);
+        let mut three = windows.asked_again::<3>(3).await;
+        opened(
+            4,
+            "the window behind the dialog and the dialog, not the other program",
+        );
+        assert_eq!(three.type_into(&work, 1).await, [(45, 0x04)]);
+
+        child.dialog_closes.store(true, Ordering::SeqCst);
+        if program_ends {
+            child.show_only(&[44]);
+            child.fail_first_window.store(true, Ordering::SeqCst);
+            three.only_ends(&[0, 1], 2).await;
+            assert!(child.held_keys.lock().unwrap().is_empty());
+            let mut one = three.asked_again::<1>(4).await;
+            opened(4, "nothing new");
+            assert_eq!(one.type_into(&work, 0).await, [(44, 0x04)]);
+        } else {
+            child.show_only(&[42, 44]);
+            three.only_ends(&[1], 2).await;
+            assert!(child.held_keys.lock().unwrap().is_empty());
+            let mut two = three.asked_again::<2>(4).await;
+            opened(4, "nothing new");
+            // The keyboard is back in the window that was behind the dialog.
+            assert_eq!(two.type_into(&work, 0).await, [(42, 0x04)]);
+        }
+    }
     Ok(())
 }
 

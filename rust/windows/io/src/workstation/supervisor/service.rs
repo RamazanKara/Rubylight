@@ -1178,6 +1178,7 @@ mod tests {
                     Operation::Observe => Answer::Sample {
                         leases: [1; 5],
                         n: request.sequence,
+                        first_sound: None,
                     },
                     Operation::Inventory => {
                         let (listed, holds) = looks.next().context("one look too many")?;

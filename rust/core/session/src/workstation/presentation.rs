@@ -9,8 +9,9 @@ use super::{
     Attachment, AttachmentId, PresentationFrame, PresentationId, Refusal, Role,
     provider::{Coordinator, CoordinatorError, CoordinatorPhase, WorkstationProvider},
 };
+use sha2::{Digest as _, Sha256};
 use std::sync::{
-    Arc, Weak,
+    Arc, LazyLock, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -52,6 +53,26 @@ pub struct Receiver {
     attachment: Attachment,
     floor: u64,
     needs_keyframe: bool,
+}
+
+/// What a member's device calls one window of the PC. The number stays the same as long as that
+/// window exists and the member is attached, so that the device can keep the window open while
+/// others come and go. It alone gives access to nothing. Every member gets other numbers, and
+/// without the host's secret nobody can tell from one which window it is.
+fn window_number(member: AttachmentId, instance: [u64; 3]) -> u64 {
+    static SECRET: LazyLock<uuid::Uuid> = LazyLock::new(uuid::Uuid::new_v4);
+    let mut hash = Sha256::new()
+        .chain_update(b"Rubylight.Workstation.WindowNumber.v1\0")
+        .chain_update(SECRET.as_bytes())
+        .chain_update(member.0.as_bytes());
+    for part in instance {
+        hash.update(part.to_le_bytes());
+    }
+    let hash = hash.finalize();
+    let mut number = [0; 8];
+    number.copy_from_slice(&hash[..8]);
+    // Zero means no window.
+    u64::from_le_bytes(number).max(1)
 }
 
 fn stale() -> CoordinatorError {
@@ -147,8 +168,9 @@ impl Surface {
                 .map_err(CoordinatorError::Policy)?;
         }
         Ok(Receiver {
-            // The version and variant bits make both halves nonzero. A new
-            // subscription can never inherit the old input route.
+            // The version and variant bits make both halves nonzero. The second half is
+            // the incarnation. It is new each time, so that a new subscription can never
+            // inherit the old input route. The first may become [`window_number`].
             window_key: uuid::Uuid::new_v4().as_u64_pair(),
             input: None,
             continuous_from: 0,

@@ -39,6 +39,10 @@ pub struct WindowFormat {
     pub hdr: bool,
     pub packing: u8,
     pub full_range: bool,
+    /// The same for as long as the window on the PC exists. It never leaves the host: a device
+    /// gets a number made from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<[u64; 3]>,
 }
 
 impl WindowFormat {
@@ -84,10 +88,19 @@ impl WindowFormat {
             hdr: n.hdr,
             packing: n.chroma_packing,
             full_range: n.full_range(),
+            instance: None,
         };
         desc.validate()?;
         Ok(desc)
     }
+
+    pub fn of(self, instance: [u64; 3]) -> Self {
+        Self {
+            instance: Some(instance),
+            ..self
+        }
+    }
+
     fn track(self, (window, incarnation): (u64, u64), base: u64) -> Track {
         Track {
             window,
@@ -851,9 +864,16 @@ where
         let mut tracks = Vec::with_capacity(feeds.len());
         let mut senders = Vec::with_capacity(feeds.len());
         for (index, (feed, format)) in feeds.iter_mut().zip(&formats).enumerate() {
-            let receiver = feed
+            let mut receiver = feed
                 .subscribe_inner(&mut host, member, renewing_viewer)
                 .map_err(refused(Error::Denied, "joining the window"))?;
+            if let Some(instance) = format.instance {
+                let window = super::super::window_number(member.id, instance);
+                // A list that offers one window twice still needs two numbers.
+                if !tracks.iter().any(|track: &Track| track.window == window) {
+                    receiver.window_key.0 = window;
+                }
+            }
             tracks.push(format.track(receiver.window_key(), receiver.floor));
             senders.push(Sender {
                 receiver,
@@ -1006,6 +1026,7 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
             96,
         )?;
         expected.scale_pct = window.scale_pct;
+        expected.instance = window.instance;
         if window != expected
             || format.rate_millihz() != n.fps_millihz()
             || format.bitrate_kbps() != n.bitrate_kbps
@@ -1616,6 +1637,103 @@ mod tests {
                 .push_back((captured, AccessUnit { bytes, idr }));
             let mut lock = host;
             feed.drive_unlocked(&mut lock, 6000).unwrap()
+        }
+
+        #[test]
+        fn a_window_keeps_its_number_from_list_to_list_but_never_its_incarnation() {
+            const HOUR: u64 = 36_000_000_000;
+            let MultiRecipientHarness {
+                host,
+                feed,
+                owner,
+                viewers,
+                ..
+            } = setup_multi_recipient();
+            let presentation = feed.surface.presentation;
+            let mut host = host.lock().unwrap();
+            let viewer = &viewers[0].0;
+            let window = |host: &mut Coordinator<FakeProvider>, instance: Option<[u64; 3]>| {
+                let mut format = video_format();
+                format.window = format.window.map(|window| match instance {
+                    Some(instance) => window.of(instance),
+                    None => window,
+                });
+                let surface = Surface::open(host, &owner, presentation).unwrap();
+                Feed::paced(
+                    surface,
+                    ScriptedSource {
+                        format,
+                        frames: VecDeque::new(),
+                        fail_recheck: Arc::default(),
+                        asynchronous: false,
+                        submitted: None,
+                        keyframe_requests: Vec::new(),
+                    },
+                    format,
+                )
+            };
+            let mut revision = 10;
+            let mut list = |host: &mut Coordinator<FakeProvider>,
+                            member: &Attachment,
+                            feeds: &mut [&mut Feed<ScriptedSource>]| {
+                revision += 1;
+                let request = Request {
+                    challenge: [revision as u8; 16],
+                    selection: 1,
+                    presentation: 2,
+                    revision,
+                    viewer: member.role == Role::Viewer,
+                };
+                let (senders, _) = subscribe(host, member, request, feeds).unwrap();
+                let keys: Vec<_> = senders.iter().map(Sender::window_key).collect();
+                assert!(keys.iter().all(|key| key.0 != 0 && key.1 != 0));
+                keys
+            };
+
+            let editor = [0x2_0b34, 4242, 900 * HOUR];
+            let mut first = window(&mut host, Some(editor));
+            // Two windows of one program, and another program.
+            let mut second = window(&mut host, Some([0x3_0b34, 4242, 900 * HOUR]));
+            let mut browser = window(&mut host, Some([0x7_10f2, 5150, 901 * HOUR]));
+            let two = list(&mut host, &owner, &mut [&mut first, &mut second]);
+            let three = list(
+                &mut host,
+                &owner,
+                &mut [&mut first, &mut second, &mut browser],
+            );
+            let last = list(&mut host, &owner, &mut [&mut first, &mut browser]);
+            assert_eq!([two[0].0, two[1].0], [three[0].0, three[1].0]);
+            assert_eq!([three[0].0, three[2].0], [last[0].0, last[1].0]);
+            let mut numbers = [three[0].0, three[1].0, three[2].0];
+            numbers.sort_unstable();
+            assert!(numbers[0] < numbers[1] && numbers[1] < numbers[2]);
+            // Nightjar 8.1.0 and every route of input go by the whole pair.
+            let mut incarnations: Vec<_> = [&two, &three, &last]
+                .into_iter()
+                .flatten()
+                .map(|key| key.1)
+                .collect();
+            incarnations.sort_unstable();
+            incarnations.dedup();
+            assert_eq!(incarnations.len(), 7);
+
+            // It changed its size, so its capture started afresh.
+            let mut resized = window(&mut host, Some(editor));
+            assert_eq!(list(&mut host, &owner, &mut [&mut resized])[0].0, last[0].0);
+            // Closed and started again, with a handle and a process number that were free again.
+            let mut again = window(&mut host, Some([editor[0], editor[1], 902 * HOUR]));
+            assert_ne!(list(&mut host, &owner, &mut [&mut again])[0].0, last[0].0);
+            // Offered twice it is still shown twice.
+            let twice = list(&mut host, &owner, &mut [&mut first, &mut resized]);
+            assert_eq!(twice[0].0, last[0].0);
+            assert_ne!(twice[1].0, twice[0].0);
+            // Another member gets another number for it.
+            let theirs = list(&mut host, viewer, &mut [&mut first]);
+            assert_ne!(theirs[0].0, last[0].0);
+            // A source that can't tell gets a new number each time.
+            let mut unknown = window(&mut host, None);
+            let [a, b] = [(); 2].map(|()| list(&mut host, &owner, &mut [&mut unknown])[0]);
+            assert!(a.0 != b.0 && a.1 != b.1);
         }
 
         #[test]

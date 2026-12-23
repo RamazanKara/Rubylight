@@ -1557,11 +1557,14 @@ mod tests {
             hdr: false,
             packing: 0,
             full_range: false,
+            instance: None,
         };
-        let stream_fmt = StreamFormat::new(60_000, 6000, false)
-            .unwrap()
-            .with_window(win_fmt)
-            .unwrap();
+        let [stream_a, stream_b] = [1, 2].map(|handle| {
+            StreamFormat::new(60_000, 6000, false)
+                .unwrap()
+                .with_window(win_fmt.of([handle, 42, 99]))
+                .unwrap()
+        });
 
         let state_a = Arc::new(Mutex::new(WindowInputState {
             support_pen_release: true,
@@ -1579,7 +1582,7 @@ mod tests {
                 state: state_a.clone(),
                 frames: AtomicUsize::new(0),
             },
-            stream_fmt,
+            stream_a,
         );
         let surface_b = Surface::open(&mut host, &owner, pres).unwrap();
         let mut feed_b = Feed::paced(
@@ -1588,7 +1591,7 @@ mod tests {
                 state: state_b.clone(),
                 frames: AtomicUsize::new(0),
             },
-            stream_fmt,
+            stream_b,
         );
 
         let video_req = video::Request {
@@ -2087,6 +2090,90 @@ mod tests {
             .expect("bound b");
         assert!(matches!(bound_b, ChannelEvent::Bound(_)));
         assert_eq!(rig.member.input_window, Some(rig.sender_b.window_key()));
+    }
+
+    /// A window keeps its number from list to list. What was meant for it under the last list
+    /// must still not reach it.
+    #[test]
+    fn input_of_the_last_list_never_reaches_the_same_window_in_the_next() {
+        let mut rig = setup_two_windows(false);
+        let old = rig.sender_a.window_key();
+        let old_request = bind_req(&rig.sender_a, 0x51);
+        let (_, mut client) = bind_window(&mut rig, old_request);
+        let mut key = |down| {
+            let key = InputEvent::Key { code: 0x04, down };
+            client.seal(1, key).unwrap()
+        };
+        let serve = |rig: &mut TwoWindowRig| {
+            rig.host
+                .serve_channels_windows_inner(
+                    &mut rig.member,
+                    &mut [
+                        (&mut rig.sender_a, &mut rig.feed_a),
+                        (&mut rig.sender_b, &mut rig.feed_b),
+                    ],
+                    None,
+                    false,
+                )
+                .unwrap()
+        };
+        rig.member.socket.push_input_packet(key(true));
+        assert!(matches!(serve(&mut rig), Some(ChannelEvent::Received(_))));
+        assert_eq!(rig.state_a.lock().unwrap().held_keys.len(), 1);
+
+        let next = video::Request {
+            challenge: [0x12; 16],
+            selection: 1,
+            presentation: 2,
+            revision: 2,
+            viewer: false,
+        };
+        let (mut senders, _) = video::subscribe(
+            &mut rig.host,
+            &rig.owner,
+            next,
+            &mut [&mut rig.feed_a, &mut rig.feed_b],
+        )
+        .unwrap();
+        rig.sender_b = senders.pop().unwrap();
+        rig.sender_a = senders.pop().unwrap();
+        let new = rig.sender_a.window_key();
+        assert_eq!(new.0, old.0);
+        assert_ne!(new.1, old.1);
+        {
+            let window = rig.state_a.lock().unwrap();
+            assert!(window.held_keys.is_empty(), "released with the last list");
+            assert_eq!((window.closes, window.delivered.len()), (1, 1));
+        }
+
+        // A key that was on its way, then a request that still names the last list.
+        rig.member.socket.push_input_packet(key(false));
+        let _ = serve(&mut rig);
+        assert_eq!(rig.member.input_window, None);
+        assert_eq!(rig.state_a.lock().unwrap().delivered.len(), 1);
+        rig.member.socket.inbound.clear();
+        rig.member.socket.push_bind_input(old_request);
+        assert!(matches!(
+            serve(&mut rig),
+            Some(ChannelEvent::Refused(Service::Input))
+        ));
+
+        // The next picture waits for its turn.
+        let shown = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            rig.feed_a.advance(&mut rig.host, 5000).unwrap();
+            rig.feed_a
+                .deliver_video(&mut rig.host, &mut rig.sender_a, 1, |_, _, _| true)
+                .unwrap()
+        });
+        assert!(shown);
+        // The window's pictures count on, so this one is its second.
+        let request = InputRequest {
+            first_picture: 2,
+            ..bind_req(&rig.sender_a, 0x52)
+        };
+        bind_window(&mut rig, request);
+        assert_eq!(rig.member.input_window, Some(new));
     }
 
     #[test]

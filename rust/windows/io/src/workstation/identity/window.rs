@@ -416,6 +416,16 @@ impl BoundWindow {
         self.evidence.process.pid
     }
 
+    /// The same for as long as this window exists: its handle, its process and when that
+    /// process started. For the host only, which makes the number for a device from it.
+    pub fn instance(&self) -> [u64; 3] {
+        [
+            self.evidence.handle as u64,
+            u64::from(self.evidence.process.pid),
+            self.process.creation_stamp(),
+        ]
+    }
+
     /// Open a process-only audio handle for the game that owns the pinned
     /// window. A caller cannot supply a different PID or creation time.
     /// The caller must independently verify a private output route.

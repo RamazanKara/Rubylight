@@ -29,6 +29,7 @@ use windows::Win32::{
 };
 
 mod element;
+mod page;
 mod watcher;
 
 use watcher::{Report, Watcher, window_in_front};
@@ -39,6 +40,8 @@ const WAKE_FOCUS: u32 = WM_APP + 1;
 const WAKE_TEXT: u32 = WM_APP + 2;
 /// The client asked for another watch ([`FocusWatch::set`]).
 const WAKE_SET: u32 = WM_APP + 3;
+/// A device tapped the screen, at the message's point ([`tapped`]).
+const WAKE_TAP: u32 = WM_APP + 4;
 /// How long a new watcher waits for a stopped one still stuck in UI Automation.
 const LINGER_WAIT: Duration = if cfg!(test) {
     Duration::from_millis(300)
@@ -50,6 +53,8 @@ const LINGER_WAIT: Duration = if cfg!(test) {
 /// thread: the next watcher waits for it, then fails.
 static LINGERING: Mutex<usize> = Mutex::new(0);
 static ENDED: Condvar = Condvar::new();
+/// The threads of the watchers that follow the focus now, for [`tapped`].
+static LISTENING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 #[cfg(test)]
 static SPAWNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -229,9 +234,41 @@ fn wait_for_lingering(control: &Control) -> Result<()> {
 }
 
 fn post(thread: u32, message: u32) {
+    post_point(thread, message, [0, 0]);
+}
+
+fn post_point(thread: u32, message: u32, [x, y]: [i32; 2]) {
     // SAFETY: PostThreadMessageW only takes a thread id and plain values; a stale id fails.
     unsafe {
-        let _ = PostThreadMessageW(thread, message, WPARAM(0), LPARAM(0));
+        let _ = PostThreadMessageW(thread, message, WPARAM(x as usize), LPARAM(y as isize));
+    }
+}
+
+fn listening() -> MutexGuard<'static, Vec<u32>> {
+    LISTENING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A device tapped the desktop at `point`. The watchers look where the focused field is, on
+/// their own threads: input never waits for an app's answer.
+pub fn tapped(point: [i32; 2]) {
+    for &thread in listening().iter() {
+        post_point(thread, WAKE_TAP, point);
+    }
+}
+
+/// Has [`tapped`] tell this thread, as long as it lives.
+struct Listening(u32);
+
+impl Listening {
+    fn new(thread: u32) -> Self {
+        listening().push(thread);
+        Self(thread)
+    }
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        listening().retain(|&thread| thread != self.0);
     }
 }
 
@@ -242,6 +279,8 @@ struct Wakes {
     set: bool,
     /// Time to look where the field is ([`Watcher::look`]).
     look: bool,
+    /// Where a device tapped last.
+    tap: Option<[i32; 2]>,
 }
 
 /// Wait for one message and coalesce the queued wakes. None ends the watch.
@@ -267,13 +306,16 @@ fn next_wakes(control: &Control) -> Option<Wakes> {
                 WAKE_FOCUS => wakes.focus = true,
                 WAKE_TEXT => wakes.text = true,
                 WAKE_SET => wakes.set = true,
+                WAKE_TAP => {
+                    wakes.tap = Some([message.wParam.0 as i32, message.lParam.0 as i32]);
+                }
                 // The watcher's own timer; COM's belong to its window.
                 WM_TIMER if message.hwnd.is_invalid() => wakes.look = true,
                 _ => {
                     DispatchMessageW(&message);
                 }
             }
-            if !PeekMessageW(&mut message, None, WAKE_FOCUS, WAKE_SET, PM_REMOVE).as_bool() {
+            if !PeekMessageW(&mut message, None, WAKE_FOCUS, WAKE_TAP, PM_REMOVE).as_bool() {
                 return Some(wakes);
             }
         }
@@ -329,6 +371,7 @@ unsafe fn run(
             if let Err(error) = watcher.apply(watch, report) {
                 failed(error);
             }
+            watcher.ask_pages(window_in_front());
             while let Some(wakes) = next_wakes(control) {
                 if wakes.set {
                     let watch = control.state().watch;
@@ -341,6 +384,15 @@ unsafe fn run(
                     watcher.text_changed(report);
                 } else if wakes.look {
                     watcher.look(window_in_front(), report);
+                }
+                if let Some(point) = wakes.tap
+                    && !wakes.set
+                {
+                    watcher.tapped(point, window_in_front(), report);
+                }
+                // Last: what the device waits for goes out first.
+                if wakes.set || wakes.focus || wakes.tap.is_some() {
+                    watcher.ask_pages(window_in_front());
                 }
             }
             watcher.stop();

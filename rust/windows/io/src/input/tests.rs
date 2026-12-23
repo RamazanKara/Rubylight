@@ -526,6 +526,62 @@ fn touch_moves_wait_for_the_end_of_the_pass_or_the_next_other_event() {
     injector.touches.clear();
 }
 
+/// The text field watcher hears where a tap was (Rubylight#338), from the desktop's own corner
+/// and not from the leftmost monitor's, and nothing of a scroll or of two fingers.
+#[test]
+fn a_tap_is_told_with_its_place_on_the_desktop() {
+    thread_local!(static TAPS: std::cell::RefCell<Vec<[i32; 2]>> = const { std::cell::RefCell::new(Vec::new()) });
+    let _button1 = BUTTON1_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut injector = recording();
+    injector.tapped = |at| TAPS.with_borrow_mut(|taps| taps.push(at));
+    injector.lookup = None;
+    injector.rect = Some(RECT {
+        left: -1000,
+        top: 0,
+        right: 0,
+        bottom: 1001,
+    });
+    injector.virtual_screen = Some(RECT {
+        left: -1000,
+        top: -200,
+        right: 1920,
+        bottom: 1080,
+    });
+    injector.inject_touch = record_touch;
+    injector.touch_device = Some(HSYNTHETICPOINTERDEVICE::default());
+    let mut pass = |events: &[Event]| {
+        assert!(injector.apply_all(events).is_empty());
+        TAPS.take()
+    };
+    let tap = pass(&[finger(1, 1, 0.5), finger(2, 1, 0.5)]);
+    assert!(matches!(tap[..], [[-501..=-500, 500]]), "{tap:?}");
+    assert_eq!(
+        pass(&[finger(1, 1, 0.2), finger(3, 1, 0.6), finger(2, 1, 0.6)]),
+        Vec::<[i32; 2]>::new(),
+        "a scroll"
+    );
+    assert_eq!(
+        pass(&[
+            finger(1, 1, 0.2),
+            finger(1, 2, 0.3),
+            finger(2, 2, 0.3),
+            finger(2, 1, 0.2)
+        ]),
+        Vec::<[i32; 2]>::new(),
+        "two fingers"
+    );
+    assert_eq!(pass(&[click(1, true)]).len(), 0);
+    assert_eq!(pass(&[click(1, false)]).len(), 1, "a click");
+    assert_eq!(pass(&[click(3, true), click(3, false)]).len(), 0);
+    frames();
+    calls();
+    // The fake device is never destroyed.
+    injector.touch_device = None;
+    injector.touches.clear();
+}
+
 #[test]
 fn release_mouse_keeps_held_keys_while_release_keyboard_mouse_releases_both() {
     let _button1 = BUTTON1_LOCK

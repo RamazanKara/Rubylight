@@ -37,6 +37,7 @@ mod lock_curtain;
 mod private_pad;
 mod steam_deck_pad;
 mod switch2_pad;
+mod tap;
 mod touch_pen;
 mod usbip_pad;
 mod vhf_input;
@@ -170,6 +171,9 @@ pub struct Injector {
     touch_device: Option<HSYNTHETICPOINTERDEVICE>,
     pen_device: Option<HSYNTHETICPOINTERDEVICE>,
     pen: POINTER_PEN_INFO,
+    /// The press that may become a tap, and who hears of one.
+    tap: butterpollo_input_policy::text_input::Tap,
+    tapped: fn([i32; 2]),
     /// When touch contacts and the pen were last injected.
     touch_refreshed: std::time::Instant,
     pen_refreshed: std::time::Instant,
@@ -278,6 +282,8 @@ struct Pending {
     events: Vec<(usize, Option<Press>)>,
     /// Why events of the pass failed.
     errors: Vec<anyhow::Error>,
+    /// The pass's left button: down or up ([`Injector::tell_clicks`]).
+    clicks: Vec<bool>,
     /// Reusable scratch buffer for gamepad/motion/arrival events batched in one pass.
     pad_batch: Vec<Event>,
 }
@@ -354,6 +360,8 @@ impl Injector {
             touches: BTreeMap::new(),
             touch_moves: BTreeMap::new(),
             touch_profile: Default::default(),
+            tap: Default::default(),
+            tapped: crate::text_focus::tapped,
             touch_device: None,
             pen_device: None,
             pen: Default::default(),

@@ -279,6 +279,41 @@ pub fn normalize_field_rect(field: [i32; 4], monitor: [i32; 4]) -> Option<FieldR
     rect.is_valid().then_some(rect)
 }
 
+/// Tells a device's tap from a drag, a scroll or a long press: the watcher looks where the field
+/// is only for a tap, as a finger that scrolls a page lifts over the field it started on too.
+#[derive(Debug, Default)]
+pub struct Tap(Option<([i32; 2], Instant)>);
+
+impl Tap {
+    /// Longer is a long press, on the devices too.
+    const LONGEST: Duration = Duration::from_millis(500);
+    /// How far a finger may slip, in the PC's pixels.
+    const SLIP: i32 = 32;
+
+    /// The only finger, the pen or the left button went down here.
+    pub fn down(&mut self, at: [i32; 2], now: Instant) {
+        self.0 = Some((at, now));
+    }
+
+    /// A second finger came, or the first was taken back.
+    pub fn cancel(&mut self) {
+        self.0 = None;
+    }
+
+    /// It was lifted here: whether that was a tap.
+    pub fn up(&mut self, at: [i32; 2], now: Instant) -> bool {
+        self.0.take().is_some_and(|(from, since)| {
+            now.saturating_duration_since(since) <= Self::LONGEST
+                && (0..2).all(|axis| from[axis].abs_diff(at[axis]) <= Self::SLIP.unsigned_abs())
+        })
+    }
+}
+
+/// Whether the point is in the rectangle (`[left, top, right, bottom]`).
+pub fn holds(rect: [i32; 4], [x, y]: [i32; 2]) -> bool {
+    (rect[0]..rect[2]).contains(&x) && (rect[1]..rect[3]).contains(&y)
+}
+
 /// The [`Focused::element`] of an element with this UI Automation runtime id, never 0: the
 /// runtime id stays the same while the element lives and differs between live elements, so
 /// its FNV-1a hash does too, but for a 1 in 2^32 collision.

@@ -132,13 +132,13 @@ fn losses_are_repaired(gpu: &Device, name: &str) -> Result<()> {
         mode: Mode::Plain,
         frames: 60,
         // One frame, several, two losses close together, and a repair that is lost as well.
-        losses: &[(10, 12), (20, 26), (30, 31), (33, 35), (41, 43), (41, 48)],
+        losses: &[(10, 12), (20, 22), (30, 31), (33, 35), (41, 43), (41, 48)],
         halved: None,
     }
     .run(gpu, name)?;
     let expected = Run {
         keyframes: vec![1],
-        repairs: vec![12, 26, 31, 35, 43, 48],
+        repairs: vec![12, 22, 31, 35, 43, 48],
         opened: 1,
         ..Default::default()
     };
@@ -156,6 +156,34 @@ fn a_loss_is_repaired_without_a_keyframe() -> Result<()> {
 fn gpu_a_loss_is_repaired_without_a_keyframe() -> Result<()> {
     let _com = ComGuard::new()?;
     losses_are_repaired(&Device::new("")?, "gpu repaired")
+}
+
+/// The keyframe stays kept until another picture has repaired a loss. From then on two later ones
+/// take turns, so a loss that is reported late can outlast both. A keyframe answers it, as it
+/// answers every loss without repairs.
+#[test]
+fn a_loss_that_outlasts_the_kept_pictures_gets_a_keyframe() -> Result<()> {
+    let warp = Device::warp_for_test()?;
+    for (losses, keyframes, repairs) in [
+        ([(10, 30), (40, 46)], vec![1], vec![30, 46]),
+        ([(10, 12), (20, 26)], vec![1, 26], vec![12]),
+    ] {
+        let run = Case {
+            mode: Mode::Plain,
+            frames: 60,
+            losses: &losses,
+            halved: None,
+        }
+        .run(&warp, "late")?;
+        let expected = Run {
+            keyframes,
+            repairs,
+            opened: 1,
+            ..Default::default()
+        };
+        assert_eq!(run, expected, "{losses:?}");
+    }
+    Ok(())
 }
 
 /// Whatever the driver does wrong, a keyframe comes at once and the stream goes on. After the
@@ -218,18 +246,17 @@ fn a_driver_that_does_not_do_as_asked_costs_a_keyframe_each_time() -> Result<()>
         };
         assert_eq!(run, expected, "{mode:?}");
     }
-    // It forgets the others with a repair: that one is right, and the next loss finds nothing left.
+    // It forgets the others with a repair, as the host does: nothing is wrong with that.
     let run = Case {
         mode: Mode::OtherCommand,
         frames: 50,
-        losses: &losses,
+        losses: &[(10, 12), (20, 22), (40, 42)],
         halved: None,
     }
     .run(&warp, "wrong")?;
     let expected = Run {
-        keyframes: vec![1, 26],
-        repairs: vec![12, 42],
-        warnings: 1,
+        keyframes: vec![1],
+        repairs: vec![12, 22, 42],
         opened: 1,
         ..Default::default()
     };

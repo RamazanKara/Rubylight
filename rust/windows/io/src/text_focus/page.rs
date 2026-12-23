@@ -18,9 +18,10 @@ use windows::{
 const CLASS: &str = "Chrome_RenderWidgetHostHWND";
 /// How long a page may take for an answer, in milliseconds: the next focus waits behind it.
 const LIMIT: u32 = 1_500;
-/// A page that failed only after this long hangs, and is left alone for [`PAUSE`]. One without
-/// a document yet fails at once, and is asked again at the next focus or tap.
-const HANGS: Duration = Duration::from_millis(500);
+/// A page that used up the limit hangs, and is left alone for [`PAUSE`]. One without a document
+/// yet fails sooner, even in a browser that is just starting on a busy PC, and is asked again at
+/// the next focus or tap.
+const HANGS: Duration = Duration::from_millis(LIMIT as u64 - 100);
 const PAUSE: Duration = Duration::from_secs(10);
 
 /// The pages in front, asked through UI Automation of their own, which waits only so long.

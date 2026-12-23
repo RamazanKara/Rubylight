@@ -7,16 +7,19 @@
 //! for an idle PC (#315). A query that does nothing, sent as soon as the
 //! picture is out, ends that at once.
 //!
-//! A game never gets such a query: its own work follows every picture anyway.
+//! A game or film in play gets no such query, since its next picture follows
+//! soon anyway; only its first picture after a pause does.
 //! All times are nanoseconds on one clock that never reads 0.
 use std::time::Duration;
 
 /// This many new pictures within [`WINDOW`] are a game's pace, or a film's.
 const GAME_PICTURES: usize = 20;
 const WINDOW: Duration = Duration::from_secs(1);
-/// Two new pictures this close are one too: a game that comes back from a
-/// pause is known by its second picture, not by its twentieth.
-const GAME_GAP: Duration = Duration::from_millis(50);
+/// Two new pictures that went in closer together than this are one too: a game
+/// or film that comes back from a pause is known by its second picture, not by
+/// its twentieth. A film of 24 pictures a second reaches a 60 Hz display 33 and
+/// 50 ms apart in turn.
+const GAME_GAP: Duration = Duration::from_millis(60);
 /// How long nothing may follow a picture before its query is sent.
 const SETTLE: Duration = Duration::from_millis(2);
 /// Windows can end a park this much late. `thread::sleep` has a timer of high
@@ -42,11 +45,15 @@ impl Pace {
         self.new[self.oldest] = at;
         self.oldest = (self.oldest + 1) % GAME_PICTURES;
     }
-    /// Whether new pictures come slower than any game's.
+    /// Whether new pictures come slower than any game's. How long the last one
+    /// took to encode does not count.
     pub fn quiet(&self, now: u64) -> bool {
         let first = self.new[self.oldest];
-        let previous = self.new[(self.oldest + GAME_PICTURES - 2) % GAME_PICTURES];
-        first != 0 && now >= after(first, WINDOW) && now >= after(previous, GAME_GAP)
+        let [last, previous] =
+            [1, 2].map(|back| self.new[(self.oldest + GAME_PICTURES - back) % GAME_PICTURES]);
+        first != 0
+            && now >= after(first, WINDOW)
+            && (last >= after(previous, GAME_GAP) || now >= after(last, GAME_GAP))
     }
 }
 
@@ -146,6 +153,47 @@ mod tests {
         quiet_after(&mut pace, MS, 109, 40);
         let quiet = quiet_after(&mut pace, 60_000 * MS, 16, 60);
         assert!(!quiet[1..].contains(&true));
+    }
+
+    /// Pictures `gaps` ms apart in turn, each out `encode` ms after it went in,
+    /// for three seconds after a pause of `pause` ms: how many find the screen quiet.
+    fn quiet_after_a_pause(before: &[u64], pause: u64, gaps: &[u64], encode: u64) -> usize {
+        let mut pace = Pace::default();
+        let mut at = MS;
+        for gap in before.iter().cycle().take(120) {
+            pace.new_picture(at);
+            at += gap * MS;
+        }
+        at += pause * MS;
+        let end = at + 3000 * MS;
+        let mut quiet = 0;
+        for gap in gaps.iter().cycle() {
+            if at >= end {
+                return quiet;
+            }
+            pace.new_picture(at);
+            quiet += usize::from(pace.quiet(at + encode * MS));
+            at += gap * MS;
+        }
+        quiet
+    }
+
+    #[test]
+    fn a_film_of_24_on_60_hz_is_known_by_its_second_picture() {
+        // After a still desktop, and after a stop in play.
+        for encode in [3, 9, 18] {
+            assert_eq!(quiet_after_a_pause(&[109], 5000, &[33, 50], encode), 1);
+            assert_eq!(quiet_after_a_pause(&[109], 5000, &[50, 33], encode), 1);
+            assert_eq!(quiet_after_a_pause(&[33, 50], 300, &[33, 50], encode), 1);
+        }
+    }
+
+    #[test]
+    fn a_long_encode_time_does_not_make_a_game_or_film_quiet() {
+        for (gap, encode) in [(33, 18), (33, 30), (41, 9), (41, 18), (16, 15)] {
+            assert_eq!(quiet_after_a_pause(&[109], 5000, &[gap], encode), 1);
+            assert_eq!(quiet_after_a_pause(&[gap], 900, &[gap], encode), 1);
+        }
     }
 
     #[test]

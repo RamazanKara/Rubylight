@@ -274,6 +274,26 @@ fn drive_call_exchange(
     }
 }
 
+/// The worker's answer to [`Operation::Inventory`].
+///
+/// A window that opens, closes or shows a message while the worker looks fails the whole list.
+/// That alone says nothing about the session. `prove` checks everything else again: if it still
+/// holds, only this request is refused and the next one looks again. If it doesn't, the worker
+/// ends, as after every other failed check.
+pub(super) fn inventory_answer(
+    displays: Vec<u8>,
+    listed: Result<Vec<Process>>,
+    prove: impl FnOnce() -> Result<()>,
+) -> Result<Answer> {
+    match listed {
+        Ok(processes) => Ok(Answer::Inventory {
+            displays,
+            processes,
+        }),
+        Err(_) => prove().map(|()| Answer::Denied),
+    }
+}
+
 pub(in crate::workstation) fn write<T: Serialize>(
     pipe: &WorkstationMedia,
     message: &T,
@@ -1133,6 +1153,80 @@ mod tests {
 
         worker.join().unwrap()?;
         Ok(())
+    }
+
+    #[test]
+    fn a_window_list_that_fails_ends_the_worker_only_if_the_session_failed_too() {
+        let generation = 5u64;
+        let (mut supervisor, worker_chan) = ipc_pair();
+        let running = || Process {
+            app: 7,
+            pid: 42,
+            created: 99,
+            size: Some((800, 600)),
+            additional: vec![],
+        };
+        // Each request finds the next one of these: whether the windows could be listed, and
+        // whether everything else still holds.
+        let looks = [(false, true), (true, true), (false, true), (false, false)];
+        let worker = std::thread::spawn(move || -> Result<()> {
+            let mut looks = looks.into_iter();
+            // Like the worker's own loop: the first error ends it.
+            while let Ok(raw) = worker_chan.rx.recv_timeout(Duration::from_secs(2)) {
+                let request: Envelope<Operation> = serde_json::from_slice(&raw)?;
+                let body = match request.body {
+                    Operation::Observe => Answer::Sample {
+                        leases: [1; 5],
+                        n: request.sequence,
+                    },
+                    Operation::Inventory => {
+                        let (listed, holds) = looks.next().context("one look too many")?;
+                        let listed = listed
+                            .then(|| vec![running()])
+                            .context("a window changed during the look");
+                        inventory_answer(vec![1], listed, || {
+                            ensure!(holds, "worker route changed");
+                            Ok(())
+                        })?
+                    }
+                    _ => bail!("unexpected operation"),
+                };
+                worker_chan.tx.send(serde_json::to_vec(&Envelope {
+                    generation,
+                    sequence: request.sequence,
+                    body,
+                })?)?;
+            }
+            Ok(())
+        });
+
+        let lost = AtomicBool::new(false);
+        let mut sequence = 0;
+        let mut ask = |op: Operation| {
+            sequence += 1;
+            drive_call_exchange(
+                &mut supervisor,
+                generation,
+                sequence,
+                &op,
+                &lost,
+                || Ok(true),
+                || Ok(()),
+            )
+        };
+        assert!(matches!(ask(Operation::Inventory), Ok(Answer::Denied)));
+        // Pictures go out only as long as the worker answers these.
+        assert!(matches!(ask(Operation::Observe), Ok(Answer::Sample { .. })));
+        assert!(matches!(
+            ask(Operation::Inventory),
+            Ok(Answer::Inventory { displays, processes })
+                if displays == [1] && matches!(&processes[..], [p] if p.app == 7)
+        ));
+        assert!(matches!(ask(Operation::Inventory), Ok(Answer::Denied)));
+        assert!(matches!(ask(Operation::Observe), Ok(Answer::Sample { .. })));
+        assert!(ask(Operation::Inventory).is_err());
+        let ended = worker.join().unwrap().unwrap_err();
+        assert_eq!(ended.to_string(), "worker route changed");
     }
 
     #[test]

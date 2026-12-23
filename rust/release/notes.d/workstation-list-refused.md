@@ -1,0 +1,1 @@
+- **Work no longer ends when a window changes at the wrong moment:** If a program opened a message or closed a window just as the PC listed the open programs, all of Work could end. Now only that one look fails, and the next one works.

@@ -441,10 +441,14 @@ impl Server {
                 }
                 Operation::Inventory => {
                     routes.check(worker)?;
-                    Answer::Inventory {
-                        displays: routes.display.topology().encode(),
-                        processes: video.factory.inventory(&worker.identity)?,
-                    }
+                    let displays = routes.display.topology().encode();
+                    let listed = video.factory.inventory(&worker.identity);
+                    service::inventory_answer(displays, listed, || {
+                        routes.check(worker)?;
+                        // Fails if a running program isn't the approved one any more.
+                        video.factory.playback_sources(&worker.identity)?;
+                        Ok(())
+                    })?
                 }
                 Operation::Resize { previous, desired } => {
                     routes.check(worker)?;

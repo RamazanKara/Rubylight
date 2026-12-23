@@ -262,6 +262,34 @@ fn pictures_stay_on_the_card_when_a_new_rate_opens_the_encoder_again() -> Result
     Ok(())
 }
 
+/// Each new rate is a keyframe, also where the driver takes it as it runs. So a game slower than the
+/// stream gets no higher rate for its pictures, and small decreases wait for each other.
+#[test]
+fn no_bitrate_is_raised_for_a_slow_game_because_each_new_one_is_a_keyframe() -> Result<()> {
+    use butterpollo_media_policy::encoder_backlog::BITRATE_INCREASE_MIN_INTERVAL;
+    let warp = Device::warp_for_test()?;
+    for (codec, mode) in [(0, Mode::Plain), (1, Mode::Plain), (1, Mode::NoResetOption)] {
+        let case = format!("{codec} {mode:?}");
+        let gpu = intel(&warp, &format!("raise {case}"));
+        behave(mode, Api::Vpl);
+        let mut encoder = encoder(&gpu, &stream(codec, false))?;
+        encode(&mut encoder, &picture(&gpu, 0)?)?;
+        assert_eq!(encoder.raise_limit(), None, "{case}");
+        assert!(encode_at(&mut encoder, &picture(&gpu, 1)?, 5_000)?.idr);
+        assert_eq!(encoder.raise_limit(), None, "{case}");
+        // A tenth less, right after that.
+        let changed = encoder.session.bitrate_changed_at();
+        let small = encode_at(&mut encoder, &picture(&gpu, 2)?, 4_500)?;
+        if changed.elapsed() < BITRATE_INCREASE_MIN_INTERVAL {
+            assert!(!small.idr, "{case}");
+        }
+        std::thread::sleep(BITRATE_INCREASE_MIN_INTERVAL);
+        encode_at(&mut encoder, &picture(&gpu, 3)?, 4_500)?;
+        assert_eq!(encoder.session.applied_bitrate(), 4_500, "{case}");
+    }
+    Ok(())
+}
+
 /// What `run` writes to the log about Quick Sync, a line for each event.
 pub(super) fn logged(run: impl FnOnce() -> Result<()>) -> Result<Vec<String>> {
     let directory = tempfile::tempdir()?;

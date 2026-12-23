@@ -301,6 +301,30 @@ fn the_next_stream_does_not_stumble_over_the_same_failure() -> Result<()> {
     Ok(())
 }
 
+/// The encoder failed with older pictures and without, and works through main memory: later streams
+/// there get their repairs.
+#[test]
+fn a_failure_of_the_card_is_not_blamed_on_the_repairs() -> Result<()> {
+    let gpu = intel(&Device::warp_for_test()?, "the card");
+    let (card, main) = (Memory::Card, Memory::Main);
+    for (ways, repairs) in [
+        (&[card, card, main][..], false),
+        (&[card, card, main], false),
+        (&[main], true),
+    ] {
+        behave(Mode::CardAtPicture, Api::Vpl);
+        let config = Config::default();
+        let mut encoder = Encoder::with_runtime(&stream(HEVC, 0), gpu.clone(), &config, open)?;
+        assert!(encoder.supports_invalidation());
+        encoder.set_next_frame(1);
+        let encoded = encoder.encode_gpu(&picture(&gpu, 1)?, true, 10_000)?;
+        assert!(encoded[0].idr);
+        assert_eq!(opened(), ways);
+        assert_eq!(encoder.supports_invalidation(), repairs);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_driver_that_keeps_no_picture_gets_no_repair_to_make() -> Result<()> {
     let warp = Device::warp_for_test()?;

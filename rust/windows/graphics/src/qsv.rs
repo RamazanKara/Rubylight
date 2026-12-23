@@ -134,6 +134,13 @@ fn remember_failed_keeping(kind: Kind) {
     }
 }
 
+fn forget_failed_keeping(kind: &Kind) {
+    let mut kinds = FAILED_KEEPING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    kinds.retain(|known| known != kind);
+}
+
 /// The conversion of a picture failed, which every way needs alike and Intel's runtime has no part
 /// in.
 #[derive(Debug)]
@@ -653,6 +660,7 @@ impl Encoder {
         let rated = self.apply_bitrate(bitrate);
         let asked = rated.is_ok() && self.repairs.on();
         let mut tried = rated.and_then(|()| self.submit(image, force_idr, started));
+        let mut blamed = None;
         // It may be what the encoder was asked to keep that it failed at: once more without, the
         // same picture as a keyframe.
         if asked
@@ -661,7 +669,9 @@ impl Encoder {
         {
             self.repairs.stop(&format!("{error:#}"));
             // Before the encoder closes, which may hang as well.
-            remember_failed_keeping(kind(&self.gpu, &self.coded));
+            let kind = kind(&self.gpu, &self.coded);
+            remember_failed_keeping(kind.clone());
+            blamed = Some(kind);
             self.coded.references = 1;
             let refused = self.session.refused().clone();
             tried = self
@@ -677,7 +687,12 @@ impl Encoder {
                 if self.repairs.on() {
                     self.repairs.begin(self.session.references());
                 }
-                self.submit(image, true, started)?
+                let made = self.submit(image, true, started)?;
+                // It failed without older pictures as well, and works like this: it was the card.
+                if let Some(kind) = blamed {
+                    forget_failed_keeping(&kind);
+                }
+                made
             }
             result => result?,
         };

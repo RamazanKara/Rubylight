@@ -575,6 +575,11 @@ fn a_tap_is_told_with_its_place_on_the_desktop() {
     assert_eq!(pass(&[click(1, true)]).len(), 0);
     assert_eq!(pass(&[click(1, false)]).len(), 1, "a click");
     assert_eq!(pass(&[click(3, true), click(3, false)]).len(), 0);
+    assert_eq!(pass(&[finger(1, 3, 0.5), finger(7, 3, 0.5)]).len(), 0);
+    assert!(
+        !injector.tap.up([-500, 500], std::time::Instant::now(), 0),
+        "every contact was taken back"
+    );
     frames();
     calls();
     // The fake device is never destroyed.

@@ -670,30 +670,50 @@ fn field_rect_goes_only_to_a_client_that_asked() {
     );
 }
 
+/// Only a phone or a tablet asks for the field's place: a desktop's and a TV's Nightjar must not
+/// have the host question browsers or follow taps (Rubylight#338).
+#[test]
+fn a_request_for_the_fields_place_is_a_touch_devices() {
+    let inputs = TextInputs::default();
+    let watch = |payload: &[u8], offered| inputs.on_request(payload, offered, false);
+    let on = |touch| Some(Watch::On { max_text: 0, touch });
+    assert_eq!(watch(&request_rect(true), true), on(true));
+    assert_eq!(watch(&request_ids(), true), on(false));
+    assert_eq!(watch(&request(false, 0), true), on(false));
+    assert_eq!(watch(&request_rect(true), false), Some(Watch::Off));
+}
+
 /// The watcher looks for a moved field at a tap only (Rubylight#338): a finger that scrolls lifts
 /// over the field it started on, and one that drags the window ends where the field is not.
 #[test]
 fn a_tap_is_short_and_stays_in_place() {
     let start = Instant::now();
     let after = |ms| start + Duration::from_millis(ms);
-    let lifted = |at, ms| {
+    let lifted_on = |height, at, ms| {
         let mut tap = Tap::default();
         tap.down([-500, 300], start);
-        tap.up(at, after(ms))
+        tap.up(at, after(ms), height)
     };
+    let lifted = |at, ms| lifted_on(1080, at, ms);
     assert!(lifted([-500, 300], 60));
     assert!(lifted([-520, 325], 500), "a finger slips");
     assert!(!lifted([-500, 300], 501), "a long press");
     assert!(!lifted([-500, 360], 60), "a scroll");
     assert!(!lifted([-440, 300], 60), "a drag");
+    assert!(
+        lifted_on(2160, [-440, 360], 60),
+        "the same slip of a finger on the glass is twice as far on a 4K screen"
+    );
+    assert!(!lifted_on(2160, [-400, 300], 60), "a drag there");
+    assert!(lifted_on(0, [-470, 300], 60), "a screen nobody measured");
     let mut tap = Tap::default();
-    assert!(!tap.up([0, 0], start), "no press");
+    assert!(!tap.up([0, 0], start, 0), "no press");
     tap.down([0, 0], start);
     tap.cancel();
-    assert!(!tap.up([0, 0], after(10)), "a second finger");
+    assert!(!tap.up([0, 0], after(10), 0), "a second finger");
     tap.down([0, 0], start);
-    assert!(tap.up([0, 0], after(10)));
-    assert!(!tap.up([0, 0], after(20)), "one press is one tap");
+    assert!(tap.up([0, 0], after(10), 0));
+    assert!(!tap.up([0, 0], after(20), 0), "one press is one tap");
 }
 
 #[test]

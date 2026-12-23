@@ -287,8 +287,10 @@ pub struct Tap(Option<([i32; 2], Instant)>);
 impl Tap {
     /// Longer is a long press, on the devices too.
     const LONGEST: Duration = Duration::from_millis(500);
-    /// How far a finger may slip, in the PC's pixels.
-    const SLIP: i32 = 32;
+    /// How far a finger may slip at least, in the PC's pixels, and which part of the streamed
+    /// screen's height: a phone's own measure is fixed on its glass, where a 4K screen is small.
+    /// Too far does no harm, as the device decides itself what a tap is.
+    const SLIP: (i32, i32) = (32, 25);
 
     /// The only finger, the pen or the left button went down here.
     pub fn down(&mut self, at: [i32; 2], now: Instant) {
@@ -300,11 +302,12 @@ impl Tap {
         self.0 = None;
     }
 
-    /// It was lifted here: whether that was a tap.
-    pub fn up(&mut self, at: [i32; 2], now: Instant) -> bool {
+    /// It was lifted here, on a screen of this height: whether that was a tap.
+    pub fn up(&mut self, at: [i32; 2], now: Instant, height: i32) -> bool {
+        let slip = Self::SLIP.0.max(height / Self::SLIP.1).unsigned_abs();
         self.0.take().is_some_and(|(from, since)| {
             now.saturating_duration_since(since) <= Self::LONGEST
-                && (0..2).all(|axis| from[axis].abs_diff(at[axis]) <= Self::SLIP.unsigned_abs())
+                && (0..2).all(|axis| from[axis].abs_diff(at[axis]) <= slip)
         })
     }
 }

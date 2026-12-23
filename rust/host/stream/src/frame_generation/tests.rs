@@ -278,6 +278,29 @@ fn frames_are_generated_up_to_what_the_only_stream_of_the_game_shows() {
 }
 
 #[test]
+fn the_recommended_profile_follows_the_streams_hdr() {
+    let f = host(json!({
+        "frame-generation-mode": "lossless-scaling",
+        "lossless-scaling-profile": "recommended",
+    }));
+    let (_device, stream) = play(&f, GAME);
+    worker(&f, Worker::On);
+    // Moonlight says as much: whether its stream is HDR.
+    for hdr in [true, false] {
+        let shown = Negotiated {
+            fps: 120,
+            hdr,
+            ..Default::default()
+        };
+        follow_stream(&f.host, &stream, &shown);
+        let profile = with_running(&f.host, &app(&f, GAME), |running| {
+            running.lossless().unwrap().options().profile
+        });
+        assert_eq!(profile.unwrap().hdr, Some(hdr));
+    }
+}
+
+#[test]
 fn a_target_set_in_the_console_always_wins() {
     let f = host(json!({
         "frame-generation-mode": "lossless-scaling",

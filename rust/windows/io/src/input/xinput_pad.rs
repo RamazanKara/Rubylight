@@ -43,8 +43,15 @@ const HOST_INTERFACE: GUID = GUID::from_u128(HOST_INTERFACE_GUID);
 /// How long Windows may take to start a pad's device. The first one on a PC waits for the
 /// driver to be installed on it; the others take a fraction of a second.
 const START_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a pad that would not start isn't tried again. Every input asks for a missing pad.
-const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// How long a pad that would not start isn't tried again, after its first miss in a row, its
+/// second and so on. Every input asks for a missing pad. The first rests are short: after a sleep
+/// or an update the driver may only be a moment late, and somebody holds the controller.
+const RETRY_AFTER: [Duration; 4] = [
+    Duration::from_secs(3),
+    Duration::from_secs(6),
+    Duration::from_secs(12),
+    Duration::from_secs(30),
+];
 /// Names a player's device may have. A game that still holds a pad that is gone keeps its name
 /// taken, so the next pad moves on to another.
 const NAMES: u8 = 4;
@@ -496,6 +503,8 @@ pub(super) struct Client {
     session: Option<u32>,
     /// When a pad last would not start, and why.
     failed: Option<(Instant, String)>,
+    /// How many starts in a row have failed.
+    misses: usize,
     /// [`DriverPad::plug`]; tests need no driver.
     plug: Arc<Plug>,
 }
@@ -506,6 +515,7 @@ impl Client {
             leaving: Vec::new(),
             session,
             failed: None,
+            misses: 0,
             plug: Arc::new(DriverPad::plug),
         }
     }
@@ -521,6 +531,7 @@ impl Client {
             match ended.unwrap_or_else(|| Err(anyhow!("starting the controller panicked"))) {
                 Ok(mut pad) => {
                     self.failed = None;
+                    self.misses = 0;
                     let sent = pad.submit(starting.wanted);
                     self.pads.insert(slot, Place::Ready(pad));
                     sent?;
@@ -529,6 +540,7 @@ impl Client {
                     let why = format!("{error:#}");
                     tracing::warn!(slot, error = why, "an XInput pad did not start");
                     self.failed = Some((Instant::now(), why));
+                    self.misses += 1;
                 }
             }
         }
@@ -548,7 +560,8 @@ impl Client {
     /// The last failed start and its reason, until pads may start again.
     pub(super) fn failure(&self) -> Option<(Instant, &str)> {
         let (when, why) = self.failed.as_ref()?;
-        (when.elapsed() < RETRY_AFTER).then_some((*when, why.as_str()))
+        let rest = RETRY_AFTER[self.misses.clamp(1, RETRY_AFTER.len()) - 1];
+        (when.elapsed() < rest).then_some((*when, why.as_str()))
     }
     /// Whether games can see the slot's pad.
     pub(super) fn started(&self, slot: u32) -> bool {

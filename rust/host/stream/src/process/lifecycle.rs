@@ -294,9 +294,14 @@ impl RunningApp {
         }
         self.deferred_check = std::time::Instant::now();
         let owner = owner();
-        let starts = matches!(owner, Owner::Account(_))
-            && !self.returned.as_ref().is_some_and(|r| r.ends_for(&owner));
+        let starts = matches!(owner, Owner::Account(_)) && !self.waits_for_another(&owner);
         starts.then(|| self.deferred.take()).flatten()
+    }
+    /// Whether its device came back for somebody else than `owner`.
+    pub fn waits_for_another(&self, owner: &Owner) -> bool {
+        self.returned
+            .as_ref()
+            .is_some_and(|(_, returned)| returned.ends_for(owner))
     }
     /// The next [`Self::take_ready_deferred`] looks without waiting out its second.
     #[cfg(test)]

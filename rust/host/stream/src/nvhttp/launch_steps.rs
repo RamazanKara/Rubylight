@@ -820,7 +820,7 @@ pub(super) fn retain_launch_app(
         return;
     }
     if let Some(mut running) = prepared_app {
-        running.returned = launch.returned();
+        running.returned = crate::session_return::of_game(launch);
         let mut current = h.current_app.lock().unwrap();
         if current.is_none() {
             let started = running.started_event();
@@ -832,12 +832,8 @@ pub(super) fn retain_launch_app(
             tracing::warn!("another application started meanwhile; this launch's app is stopped");
             drop(running);
         }
-    } else if launch.role == Role::Stream
-        && let Some(running) = &mut *h.current_app.lock().unwrap()
-        && same_device(&running.owner, &launch.client.uuid)
-    {
-        // Its device's newest launch says for whom it still waits.
-        running.returned = launch.returned();
+    } else {
+        crate::session_return::hold_game(h, launch);
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = h.reconnect_fixture() {

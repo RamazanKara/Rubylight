@@ -6,9 +6,12 @@
 //! That one refuses the device's launch, or ends its stream and its game, once somebody else is
 //! signed in there.
 use crate::state::{AppStop, Host, Launch, Session, Shared, app_identity};
-use butterpollo_session::session::{
-    Role,
-    session_return::{Note, Owner, Returned, Switch, comes_back},
+use butterpollo_session::{
+    session::{
+        Role,
+        session_return::{Note, Owner, Returned, Switch, comes_back},
+    },
+    state::device_uuid,
 };
 use butterpollo_win_io::process::{console_session, own_session_owner, session_owner};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -85,12 +88,46 @@ fn goodbye_to(h: &Host, s: &Session, next: &Owner) -> Switch {
 
 /// Holds the launch of a device that comes back by itself to the account it streamed before.
 pub fn bind(h: &Host, launch: &mut Launch) -> Result<(), &'static str> {
-    if launch.role == Role::Stream
-        && let Some(returned) = h.session_return.note.returned(&launch.client.uuid)
-    {
+    hold(h, launch);
+    allowed(h, launch)
+}
+
+fn hold(h: &Host, launch: &mut Launch) {
+    if launch.role != Role::Stream {
+        return;
+    }
+    // A device's second screen comes back with the first.
+    let note = &h.session_return.note;
+    let returned = note.returned(device_uuid(&launch.client.uuid));
+    // Its game keeps the account, however late the device takes it up again.
+    if let Some(returned) = returned.or_else(|| game_held(h, launch)) {
         launch.set_returned(returned);
     }
-    allowed(h, launch)
+}
+
+/// Whom the game this launch takes up again is held to, if the same device brought it back.
+fn game_held(h: &Host, launch: &Launch) -> Option<Returned> {
+    let current = h.current_app.lock().unwrap();
+    let game = current.as_ref().filter(|game| game.id == launch.app_id)?;
+    let (device, returned) = game.returned.as_ref()?;
+    (device == device_uuid(&launch.client.uuid)).then(|| returned.clone())
+}
+
+/// What a game keeps of the launch that opens it: the device that came back by itself, and for
+/// whom.
+pub fn of_game(launch: &Launch) -> Option<(String, Returned)> {
+    let device = device_uuid(&launch.client.uuid);
+    Some((device.to_owned(), launch.returned()?))
+}
+
+/// The newest launch of its device says for whom the running game still waits.
+pub fn hold_game(h: &Host, launch: &Launch) {
+    if launch.role == Role::Stream
+        && let Some(game) = &mut *h.current_app.lock().unwrap()
+        && crate::nvhttp::same_device(&game.owner, &launch.client.uuid)
+    {
+        game.returned = of_game(launch);
+    }
 }
 
 /// Whether the launch may still show who is signed in now.
@@ -106,6 +143,7 @@ fn allowed_for(h: &Host, launch: &Launch, owner: &Owner) -> Result<(), &'static 
         return Ok(());
     }
     tracing::info!(client = %launch.client.name, "somebody else is signed in; the device does not come back by itself");
+    // Not for its second screen: the first one's own try may still be under way.
     h.session_return.note.clear(&launch.client.uuid);
     Err(OTHER_ACCOUNT)
 }
@@ -149,19 +187,15 @@ fn watch_for(h: &Host, owner: &Owner) {
             .map(|s| &s.launch)
             .chain(sessions.pending.values())
             .filter(|launch| ends(launch))
-            .map(|launch| (launch.id.clone(), launch.client.uuid.clone()))
+            .map(|launch| launch.id.clone())
             .collect();
-        let stopped = ended
-            .iter()
-            .flat_map(|(id, _)| sessions.request_stop(Some(id)));
+        let stopped = ended.iter().flat_map(|id| sessions.request_stop(Some(id)));
         let canceled: Vec<_> = stopped.collect();
         (ended, canceled)
     };
     drop(canceled);
-    for (_, device) in &ended {
-        // Its next launch is one somebody pressed.
-        h.session_return.note.clear(device);
-    }
+    // The note stays: a device whose launch ends before its first picture tries again by itself,
+    // and only a refusal ends that.
     if !ended.is_empty() {
         tracing::info!(
             streams = ended.len(),
@@ -171,7 +205,7 @@ fn watch_for(h: &Host, owner: &Owner) {
     let game = |h: &Host| {
         let app = h.current_app.lock().unwrap();
         app.as_ref()
-            .filter(|app| app.returned.as_ref().is_some_and(|r| r.ends_for(owner)))
+            .filter(|app| app.waits_for_another(owner))
             .map(app_identity)
     };
     if game(h).is_some() {
@@ -241,16 +275,17 @@ mod tests {
         let app: App = serde_json::from_value(serde_json::json!({"name":"Game"})).unwrap();
         let mut running = RunningApp::with_environment(&app, Default::default()).unwrap();
         running.owner = session.launch.client.uuid.clone();
-        running.returned = session.launch.returned();
+        running.returned = of_game(&session.launch);
         running.deferred = Some((app, Default::default()));
-        running.look_for_sign_in_now();
         *f.host.current_app.lock().unwrap() = Some(running);
     }
 
     fn starts_for(f: &Fixture, owner: Owner) -> bool {
         let mut app = f.host.current_app.lock().unwrap();
-        app.as_mut()
-            .is_some_and(|app| app.take_ready_deferred(|| owner).is_some())
+        app.as_mut().is_some_and(|app| {
+            app.look_for_sign_in_now();
+            app.take_ready_deferred(|| owner).is_some()
+        })
     }
 
     #[test]
@@ -259,8 +294,6 @@ mod tests {
             let f = Fixture::new();
             let session = stream(&f, Some(returned));
             waiting_game(&f, &session);
-            let device = &session.launch.client.uuid;
-            f.host.session_return.note.leave(device, returned).unwrap();
             for nobody in [Owner::Nobody, Owner::Windows, Owner::Unknown] {
                 watch_for(&f.host, &nobody);
                 assert!(!session.stopping(), "{nobody:?}");
@@ -272,8 +305,63 @@ mod tests {
             assert!(session.stopping());
             assert_eq!(session.termination_reason(), QUIET);
             assert!(f.host.current_app.lock().unwrap().is_none());
-            assert_eq!(f.host.session_return.note.returned(device), None);
         }
+    }
+
+    /// `client`'s next launch of the running game, held to whom it came back for.
+    fn next_launch(f: &Fixture, client: Client) -> Launch {
+        let mut launch = f.launch(client, Role::Stream);
+        if let Some(game) = &*f.host.current_app.lock().unwrap() {
+            launch.app_id = game.id;
+        }
+        hold(&f.host, &mut launch);
+        launch
+    }
+
+    fn ann() -> Option<Returned> {
+        Some(Returned(Some(ANN.into())))
+    }
+
+    #[test]
+    fn a_waiting_game_stays_with_its_account_however_its_device_takes_it_up() {
+        let f = Fixture::new();
+        waiting_game(&f, &stream(&f, Some(Some(ANN))));
+        // Long after the note: a dropped connection, and the same device's second screen.
+        for client in [tv(), tv().second_screen()] {
+            let launch = next_launch(&f, client);
+            assert_eq!(launch.returned(), ann(), "{}", launch.client.uuid);
+            hold_game(&f.host, &launch);
+            assert!(!starts_for(&f, account(BOB)));
+        }
+        // Somebody who takes the game over on another device pressed something.
+        let mut phone = tv();
+        phone.uuid = "phone".into();
+        f.host.current_app.lock().unwrap().as_mut().unwrap().owner = phone.uuid.clone();
+        let launch = next_launch(&f, phone);
+        assert_eq!(launch.returned(), None);
+        hold_game(&f.host, &launch);
+        assert!(starts_for(&f, account(BOB)));
+    }
+
+    #[test]
+    fn a_launch_ended_before_its_picture_is_refused_when_the_device_tries_again() {
+        let f = Fixture::new();
+        f.host.session_return.note.leave("tv", Some(ANN)).unwrap();
+        let launch = next_launch(&f, tv());
+        let sessions = &f.host.sessions;
+        let id = launch.id.clone();
+        sessions.lock().unwrap().pending.insert(id, launch);
+        watch_for(&f.host, &account(BOB));
+        assert!(sessions.lock().unwrap().pending.is_empty());
+
+        let refused = |client| {
+            let launch = next_launch(&f, client);
+            allowed_for(&f.host, &launch, &account(BOB)).is_err()
+        };
+        // The second screen's refusal leaves the first one's try bound.
+        assert!(refused(tv().second_screen()));
+        assert!(refused(tv()));
+        assert!(!refused(tv()), "somebody pressed");
     }
 
     #[test]

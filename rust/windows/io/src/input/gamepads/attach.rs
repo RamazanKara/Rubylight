@@ -802,7 +802,10 @@ impl Gamepads {
             if crate::input::lock_curtain::sign_in_matters() {
                 // One already running at another scale would serve this stream instead; once it is
                 // gone, Windows starts a fresh one with this controller.
-                let replaced = crate::input::keyboard_scale::replace_stale_keyboard();
+                let replaced = self
+                    .only_ours()
+                    .then(crate::input::keyboard_scale::replace_stale_keyboard)
+                    .flatten();
                 // It takes its scale from the primary display, which may still be moving to the
                 // stream.
                 crate::input::keyboard_scale::wait_before_plug();

@@ -134,3 +134,44 @@ fn kept_controllers_are_plugged_in_again_for_a_fresh_keyboard() {
         ]
     );
 }
+
+/// Windows starts the keyboard only with the PC's first controller: while another one stays, none
+/// would come in place of the one that was ended.
+#[test]
+fn a_keyboard_stays_while_another_controller_stays_plugged_in() {
+    let _stranded = stranded_slots();
+    let stale = || pc(|pc| *pc = Pc::with_a_stale_keyboard(true, true));
+    let ended = || pc(|pc| pc.keyboards.is_empty()).unwrap();
+    // Another device's pad, before this one's first.
+    let other = Slot::reserve().unwrap();
+    stale();
+    let mut pads = scripted_pads();
+    pads.apply(&state(0, 1)).unwrap();
+    assert!(!ended());
+    script(&mut pads).calls.clear();
+    let look = |pads: &mut Gamepads| {
+        pads.refresh_sign_in_keyboard();
+        keyboard_scale::tests::sign_in_came_to_the_front();
+        pads.refresh_due_keyboard();
+    };
+    look(&mut pads);
+    assert!(!ended());
+    drop(other);
+    // This device's own DualSense over USB/IP.
+    let pad = dualsense_pad::DualSensePad::unlinked(Slot::reserve().unwrap());
+    pads.dualsenses.insert(1, pad);
+    look(&mut pads);
+    assert!(!ended());
+    pads.dualsenses.clear();
+    // One that is being attached, and one the driver would not let go.
+    pads.attaching.insert((attach::AttachKind::DualSense, 1), 1);
+    look(&mut pads);
+    pads.attaching.clear();
+    pads.dropped.insert(0);
+    look(&mut pads);
+    pads.dropped.clear();
+    assert!(!ended());
+    assert!(script(&mut pads).calls.is_empty(), "nothing is unplugged");
+    look(&mut pads);
+    assert!(ended());
+}

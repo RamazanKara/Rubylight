@@ -150,7 +150,10 @@ async fn text_input_notices_reach_only_a_client_that_asks() -> Result<()> {
     // Plain control: no text, though the client asked and the host allows it.
     assert_eq!(
         *h.fixture.text_watches.lock().unwrap(),
-        [Watch::On { max_text: 0 }]
+        [Watch::On {
+            max_text: 0,
+            touch: false,
+        }]
     );
     session
         .text_input
@@ -225,7 +228,10 @@ async fn text_input_sends_surrounding_text_only_over_encrypted_control() -> Resu
     .await;
     assert_eq!(
         *h.fixture.text_watches.lock().unwrap(),
-        [Watch::On { max_text: 64 }]
+        [Watch::On {
+            max_text: 64,
+            touch: false,
+        }]
     );
     session
         .text_input

@@ -93,6 +93,7 @@ export function scopeLabel(path: string): string {
     '/api/updates/install_now': 'Install an update now',
     '/api/updates/cancel': 'Cancel an update',
     '/api/covers/upload': 'Upload a cover',
+    '/api/covers/steamgriddb': 'Covers from SteamGridDB',
     '/api/covers/{number}': 'A cover',
     '/api/logs': 'Logs',
     '/api/logs/export': 'Export logs',

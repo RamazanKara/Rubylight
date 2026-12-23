@@ -10,6 +10,8 @@
 use serde_json::Value;
 use std::time::Duration;
 
+pub mod choices;
+
 /// The API's base address.
 pub const API: &str = "https://www.steamgriddb.com/api/v2";
 /// The setting that holds the user's API key.

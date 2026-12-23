@@ -3,6 +3,8 @@
   import Button from '../Button.svelte';
   import Field from '../Field.svelte';
   import AppCover from './AppCover.svelte';
+  import CoverChoices from './CoverChoices.svelte';
+  import SteamGridCovers from './SteamGridCovers.svelte';
   import { api } from '../../lib/api';
   import { errorMessage as reason } from '../../lib/errors';
   import { failed } from '../../lib/feedback.svelte';
@@ -23,6 +25,8 @@
   const uid = $props.id();
   let open = $state(false);
   let query = $state('');
+  /** What both services are asked for: the name once nobody types any more. */
+  let wanted = $state('');
   let results = $state<CoverCandidate[] | null>(null);
   let searchedFor = $state('');
   let searching = $state(false);
@@ -40,20 +44,24 @@
   const rawStyle = $derived(draft.text('cover-style'));
   const selectedStyle = $derived<CoverStyle | ''>(isCoverStyle(rawStyle) ? rawStyle : '');
   const autoStyle = $derived(resolveCoverStyle(draft.app.name));
+  /** Steam's number finds the right one of two games with the same name. */
+  const steam = $derived(wanted === name ? Number(draft.app['steam-id']) || undefined : undefined);
   const playnite = $derived(typeof draft.app['playnite-id'] === 'string' && draft.app['playnite-id'] !== '');
 
   $effect(() => {
     preview = chosen && chosen.path === path ? chosen.src : undefined;
   });
-  // Search 300 ms after the last keystroke.
+  // Search 400 ms after the last keystroke.
   $effect(() => {
     if (!open) return;
     const text = query.trim();
-    const timer = setTimeout(() => void search(text), 300);
+    const timer = setTimeout(() => (wanted = text), 400);
     return () => clearTimeout(timer);
   });
+  $effect(() => {
+    if (open) void search(wanted);
+  });
   $effect(() => () => controller?.abort());
-
 
   async function search(text: string) {
     controller?.abort();
@@ -83,7 +91,7 @@
 
   function toggleFinder() {
     open = !open;
-    if (open && !query) query = name;
+    if (open && !query) query = wanted = name;
     if (open) {
       // The search field appears with the panel: bring it into view and focus it.
       void tick().then(() => {
@@ -129,7 +137,8 @@
 
   function remove() {
     chosen = null;
-    draft.setCover('');
+    // Desktop goes back to the picture Rubylight brings, which other clients still show.
+    draft.setCover(savedPath ? '' : (draft.saved['image-path'] ?? ''));
   }
 </script>
 
@@ -199,7 +208,7 @@
 
   {#if open}
     <div class="finder">
-      <Field label="Game name" id="{uid}-query" hint="Covers from IGDB, found through LizardByte’s GameDB.">
+      <Field label="Game name" id="{uid}-query">
         <input
           id="{uid}-query"
           class="input"
@@ -211,43 +220,27 @@
             // Enter searches now instead of saving the app.
             if (event.key === 'Enter') {
               event.preventDefault();
-              void search(query.trim());
+              wanted = query.trim();
             }
           }}
         />
       </Field>
-      <div aria-live="polite">
-        {#if searching}
-          <p class="muted state">Searching…</p>
-        {:else if searchError}
-          <p class="notice danger">Searching GameDB failed: {searchError}</p>
-        {:else if results && results.length === 0}
-          <p class="muted state">No covers found for “{searchedFor}”.</p>
+      <SteamGridCovers query={wanted} {steam} {storing} onchoose={choose} />
+      <section class="service" aria-label="IGDB">
+        <p class="muted change">Covers from IGDB, found through LizardByte’s GameDB.</p>
+        <div aria-live="polite">
+          {#if searching}
+            <p class="muted state">Searching…</p>
+          {:else if searchError}
+            <p class="notice danger">Searching GameDB failed: {searchError}</p>
+          {:else if results && results.length === 0}
+            <p class="muted state">No covers found for “{searchedFor}”.</p>
+          {/if}
+        </div>
+        {#if results && results.length > 0}
+          <CoverChoices covers={results} label="Covers from IGDB" {storing} onchoose={choose} />
         {/if}
-      </div>
-      {#if results && results.length > 0}
-        <ul class="results" aria-label="Covers found">
-          {#each results as candidate (candidate.key)}
-            <li>
-              <button
-                type="button"
-                class="candidate"
-                disabled={storing !== ''}
-                aria-busy={storing === candidate.key}
-                title={candidate.name}
-                onclick={() => choose(candidate)}
-              >
-                <span class="thumb">
-                  <img src={candidate.thumb} alt="" loading="lazy" />
-                  {#if storing === candidate.key}<span class="spinner" aria-hidden="true"></span>{/if}
-                </span>
-                <span class="candidate-name">{candidate.name}</span>
-                <span class="visually-hidden">Use this cover</span>
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
+      </section>
     </div>
   {/if}
 </div>
@@ -295,80 +288,16 @@
   }
   .finder {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-4);
     padding-top: var(--space-3);
     border-top: 1px solid var(--line);
   }
+  .service {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+  }
   .state {
     font-size: var(--text-sm);
-  }
-  .results {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-    gap: var(--space-3) var(--space-2);
-    max-height: 420px;
-    overflow-y: auto;
-    margin: 0;
-    padding: 2px;
-    list-style: none;
-  }
-  .candidate {
-    display: grid;
-    gap: var(--space-1);
-    width: 100%;
-    padding: 0;
-    border: 0;
-    background: none;
-    text-align: start;
-    cursor: pointer;
-  }
-  .candidate:disabled {
-    cursor: default;
-  }
-  .thumb {
-    position: relative;
-    display: block;
-    aspect-ratio: 2 / 3;
-    overflow: hidden;
-    border-radius: var(--radius);
-    background: var(--sunken);
-  }
-  .candidate:hover:not(:disabled) .thumb {
-    box-shadow: var(--ring-selected);
-  }
-  .thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-  .candidate:disabled:not([aria-busy='true']) .thumb img {
-    opacity: 0.6;
-  }
-  .spinner {
-    position: absolute;
-    inset: 0;
-    margin: auto;
-    width: 20px;
-    height: 20px;
-    border: 2px solid var(--panel);
-    border-right-color: transparent;
-    border-radius: 50%;
-    animation: spin var(--spin-duration) linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  .candidate-name {
-    font-size: var(--text-xs);
-    line-height: 1.3;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
   }
 </style>

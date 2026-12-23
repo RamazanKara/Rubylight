@@ -211,6 +211,34 @@ static COVER_CLIENT: std::sync::LazyLock<Result<reqwest::Client, String>> =
             .map_err(|e| e.to_string())
     });
 
+/// What SteamGridDB has for the console's cover picker: `name` (with the app's `steam` ID when it
+/// has one) finds games and the first one's covers, `game` with `page` one game's covers.
+pub(super) async fn steamgriddb_covers(h: &Shared, uri: &axum::http::Uri) -> Response {
+    use butterpollo_stream::steamgriddb::choices::{Search, find};
+    /// Longer than any game's name, and still a short address.
+    const LONGEST_NAME: usize = 200;
+    let mut search = Search::default();
+    for (key, value) in url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes()) {
+        match key.as_ref() {
+            "name" => search.name = value.trim().chars().take(LONGEST_NAME).collect(),
+            "steam" => search.steam = value.parse().ok(),
+            "game" => search.game = value.parse().ok(),
+            "page" => search.page = value.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    let h = h.clone();
+    match tokio::task::spawn_blocking(move || find(&h, &search)).await {
+        Ok(Ok(found)) => {
+            let mut answer = json!(found);
+            answer["status"] = json!(true);
+            Json(answer).into_response()
+        }
+        Ok(Err(err)) => error(StatusCode::BAD_GATEWAY, &format!("{err:#}")),
+        Err(err) => error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
 pub(super) async fn upload_cover(h: &Shared, data: &Value) -> Response {
     let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     let result = async {
@@ -239,6 +267,15 @@ pub(super) async fn upload_cover(h: &Shared, data: &Value) -> Response {
             .map_err(anyhow::Error::from)??;
             return Ok(json!({"status":true,"path":path}));
         }
+        if butterpollo_session::steamgriddb::steamgriddb_image(text("url")) {
+            let (h, key, url) = (h.clone(), key.to_owned(), text("url").to_owned());
+            let path = tokio::task::spawn_blocking(move || {
+                butterpollo_stream::steamgriddb::choices::save(&h, &key, &url)
+            })
+            .await
+            .map_err(anyhow::Error::from)??;
+            return Ok(json!({"status":true,"path":path}));
+        }
         let url = url::Url::parse(text("url"))?;
         if url.scheme() != "https"
             || url.host_str() != Some("images.igdb.com")
@@ -247,7 +284,7 @@ pub(super) async fn upload_cover(h: &Shared, data: &Value) -> Response {
             || url.password().is_some()
             || url.port().is_some()
         {
-            anyhow::bail!("cover URL must use the IGDB image service");
+            anyhow::bail!("cover URL must use the IGDB or SteamGridDB image service");
         }
         let client = COVER_CLIENT.as_ref().map_err(anyhow::Error::msg)?;
         let mut response = client.get(url).send().await?.error_for_status()?;

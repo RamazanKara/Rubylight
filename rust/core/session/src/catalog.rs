@@ -249,6 +249,26 @@ pub fn artwork(app: &App, assets: &Path) -> PathBuf {
         fallback
     }
 }
+/// The pictures Rubylight brings: `box.png` for an app without a cover and the ones its own
+/// entries, Desktop and Steam Big Picture, start with.
+const BUILT_IN: [&str; 4] = ["box.png", "desktop.png", "desktop-alt.png", "steam.png"];
+
+/// The cover somebody chose or a launcher brought, for Nightjar's library. `None` for an app that
+/// has only a picture Rubylight brings: Nightjar draws such an app itself, while other clients
+/// still get [`artwork`].
+pub fn own_artwork(app: &App, assets: &Path) -> Option<PathBuf> {
+    let path = artwork(app, assets);
+    let brought = BUILT_IN.iter().any(|name| {
+        let ours = assets.join(name);
+        // An older profile may hold a copy among its covers.
+        path == ours
+            || path.file_name() == ours.file_name()
+                && std::fs::read(&path)
+                    .is_ok_and(|copy| std::fs::read(&ours).is_ok_and(|ours| copy == ours))
+    });
+    (!brought).then_some(path)
+}
+
 pub fn assign(apps: &mut [App], document: &mut Value, assets: &Path) -> Result<()> {
     if !document.is_object() {
         bail!("app alias state must be an object");
@@ -600,6 +620,48 @@ mod tests {
         assert!(apps[0].aliases.contains(&previous));
         std::fs::write(&path, b"not an image").unwrap();
         assert_eq!(artwork(&apps[0], d.path()), d.path().join("box.png"));
+    }
+
+    #[test]
+    fn a_picture_rubylight_brings_is_no_cover_of_the_apps_own() {
+        let d = tempfile::tempdir().unwrap();
+        for name in BUILT_IN.into_iter().chain(["mine.png"]) {
+            std::fs::write(d.path().join(name), b"\x89PNG\r\n\x1a\npicture").unwrap();
+        }
+        std::fs::create_dir(d.path().join("covers")).unwrap();
+        std::fs::write(d.path().join("covers/desktop.png"), b"\x89PNG\r\n\x1a\nown").unwrap();
+        let own = |image: &str| {
+            let mut app = App::desktop();
+            app.extra.insert("image-path".into(), json!(image));
+            // Moonlight goes on getting the picture either way.
+            assert!(artwork(&app, d.path()).is_file(), "{image}");
+            own_artwork(&app, d.path())
+        };
+        for brought in [
+            "",
+            "missing.png",
+            "box.png",
+            "desktop.png",
+            "desktop-alt.png",
+            "steam.png",
+            "./assets/steam.png",
+        ] {
+            assert_eq!(own(brought), None, "{brought:?}");
+        }
+        let absolute = d.path().join("desktop.png").display().to_string();
+        assert_eq!(own(&absolute), None, "named by its whole path");
+        assert_eq!(own("mine.png"), Some(d.path().join("mine.png")));
+        assert_eq!(
+            own("covers/desktop.png"),
+            Some(d.path().join("covers/desktop.png")),
+            "somebody's own picture, though it has the name"
+        );
+        std::fs::copy(
+            d.path().join("desktop.png"),
+            d.path().join("covers/desktop.png"),
+        )
+        .unwrap();
+        assert_eq!(own("covers/desktop.png"), None, "an older profile's copy");
     }
 
     #[test]

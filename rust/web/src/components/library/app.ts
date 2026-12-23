@@ -32,9 +32,13 @@ export function coverVersion(path: string): string {
   return hash.toString(36);
 }
 
-export function coverPath(app: App): string {
+/** The pictures Rubylight brings for Desktop, Steam Big Picture and apps without a cover. */
+const BROUGHT = /^(\.\/assets\/)?(box|desktop|desktop-alt|steam)\.png$/i;
+
+/** The app's own cover on the host; '' when it has none and gets a drawn one, as in Nightjar. */
+export function coverPath(app: Pick<App, 'image-path'>): string {
   const path = app['image-path'];
-  return typeof path === 'string' ? path : '';
+  return typeof path === 'string' && !BROUGHT.test(path) ? path : '';
 }
 
 /** Optional user-selected auto-generated cover template; '' means automatic from title hash. */

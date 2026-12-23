@@ -665,6 +665,36 @@ fn lookup(h: &Shared, http: &dyn Http, key: &str, app: &Wanted) -> Lookup {
     }
 }
 
+/// SteamGridDB took a request: its waits and a refused key are over.
+fn answered(h: &Shared) {
+    with_pace(h, |pace| pace.backoff = Duration::ZERO);
+    if h.warnings
+        .snapshot()
+        .iter()
+        .any(|warning| warning.code == REFUSED_WARNING)
+    {
+        withdraw_refusal(h);
+    }
+}
+/// A 401: nothing is asked by itself until the key changes, and the console says so.
+fn key_refused(h: &Shared, key: &str) {
+    with_pace(h, |pace| pace.refused = Some(fingerprint(key)));
+    h.warnings.set(
+        REFUSED_WARNING,
+        "SteamGridDB refused the API key, so apps get no new covers. Paste a current key under Settings › Games › Covers.",
+    );
+    h.metadata.lock().unwrap().take();
+}
+/// A 429: how long every request waits now.
+fn slow_down(h: &Shared, reply: &Reply) -> Duration {
+    with_pace(h, |pace| {
+        pace.backoff = sgdb::backoff(reply.retry_after.as_deref(), pace.backoff);
+        pace.paused_until = Some(Instant::now() + pace.backoff);
+        pace.resume = true;
+        pace.backoff
+    })
+}
+
 /// One API request for the app `name`, after the gap, with the pace set by its answer.
 fn ask(h: &Shared, http: &dyn Http, key: &str, name: &str, url: &str) -> Answer {
     if !GAP.is_zero() {
@@ -686,14 +716,7 @@ fn ask(h: &Shared, http: &dyn Http, key: &str, name: &str, url: &str) -> Answer 
     };
     match reply.status {
         200..=299 => {
-            with_pace(h, |pace| pace.backoff = Duration::ZERO);
-            if h.warnings
-                .snapshot()
-                .iter()
-                .any(|warning| warning.code == REFUSED_WARNING)
-            {
-                withdraw_refusal(h);
-            }
+            answered(h);
             Answer::Body(reply.body)
         }
         404 => Answer::NotFound,
@@ -702,21 +725,11 @@ fn ask(h: &Shared, http: &dyn Http, key: &str, name: &str, url: &str) -> Answer 
                 app = %name,
                 "SteamGridDB refused the API key; covers wait until it is changed in Settings"
             );
-            with_pace(h, |pace| pace.refused = Some(fingerprint(key)));
-            h.warnings.set(
-                REFUSED_WARNING,
-                "SteamGridDB refused the API key, so apps get no new covers. Paste a current key under Settings › Games › Covers.",
-            );
-            h.metadata.lock().unwrap().take();
+            key_refused(h, key);
             Answer::Stop { app_failed: false }
         }
         429 => {
-            let wait = with_pace(h, |pace| {
-                pace.backoff = sgdb::backoff(reply.retry_after.as_deref(), pace.backoff);
-                pace.paused_until = Some(Instant::now() + pace.backoff);
-                pace.resume = true;
-                pace.backoff
-            });
+            let wait = slow_down(h, &reply);
             tracing::info!(
                 app = %name,
                 wait_seconds = wait.as_secs(),
@@ -745,9 +758,17 @@ fn ask(h: &Shared, http: &dyn Http, key: &str, name: &str, url: &str) -> Answer 
     }
 }
 
-/// The grid at `url` (never sent the key) as `sgdb_<uuid>.png` in `folder`, when it is a PNG or
-/// JPEG image by both its type and its bytes.
+/// The grid at `url` as `sgdb_<uuid>.png` in `folder`, and the app's failures are forgotten.
 fn save(http: &dyn Http, folder: &Path, uuid: &str, url: &str) -> Result<()> {
+    download(http, folder, &format!("sgdb_{uuid}"), url)?;
+    let _ = std::fs::remove_file(folder.join(format!("sgdb_{uuid}.failed")));
+    let _ = std::fs::remove_file(folder.join(format!("sgdb_{uuid}.failed.fp")));
+    Ok(())
+}
+
+/// The grid at `url` (never sent the key) as `<name>.png` in `folder`, when it is a PNG or
+/// JPEG image by both its type and its bytes.
+fn download(http: &dyn Http, folder: &Path, name: &str, url: &str) -> Result<PathBuf> {
     if !sgdb::steamgriddb_image(url) {
         bail!("the image URL is not on SteamGridDB");
     }
@@ -759,17 +780,13 @@ fn save(http: &dyn Http, folder: &Path, uuid: &str, url: &str) -> Result<()> {
         bail!("the image is not a PNG or JPEG");
     }
     std::fs::create_dir_all(folder)?;
-    let download = folder.join(format!("sgdb_{uuid}.download"));
+    let png = folder.join(format!("{name}.png"));
+    let download = folder.join(format!("{name}.download"));
     butterpollo_session::state::atomic_write(&download, &reply.body)?;
-    let converted = butterpollo_win_graphics::image::to_png(
-        &download,
-        &folder.join(format!("sgdb_{uuid}.png")),
-    );
+    let converted = butterpollo_win_graphics::image::to_png(&download, &png);
     let _ = std::fs::remove_file(&download);
     converted?;
-    let _ = std::fs::remove_file(folder.join(format!("sgdb_{uuid}.failed")));
-    let _ = std::fs::remove_file(folder.join(format!("sgdb_{uuid}.failed.fp")));
-    Ok(())
+    Ok(png)
 }
 
 /// Whether the app's last lookups failed recently enough to leave it alone, with the waits of
@@ -844,5 +861,6 @@ fn assign(h: &Shared, covers: &[Wanted], png: impl Fn(&Wanted) -> PathBuf) -> bo
     })
 }
 
+pub mod choices;
 #[cfg(test)]
 mod tests;

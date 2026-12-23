@@ -85,13 +85,10 @@ fn file_fingerprint(path: &Path) -> String {
 }
 
 /// What identifies a cover image file: its path, size and modification time.
-/// `None` when the app has none of its own and `/appasset` would send the
-/// placeholder.
+/// `None` when the app has none of its own and `/appasset` would send a picture
+/// Rubylight brings.
 fn cover_fingerprint(app: &App, assets: &Path) -> Option<String> {
-    let path = butterpollo_session::catalog::artwork(app, assets);
-    if path == assets.join("box.png") {
-        return None;
-    }
+    let path = butterpollo_session::catalog::own_artwork(app, assets)?;
     Some(file_fingerprint(&path))
 }
 

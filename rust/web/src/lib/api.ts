@@ -21,6 +21,7 @@ import type {
   PlayniteStatus,
   RadeonPanel,
   SteamAccounts,
+  SteamGridCovers,
   SteamStatus,
   TokenScope,
   UsbAttachment,
@@ -352,6 +353,12 @@ async function workstationsJson<T>(
   return parsed as T;
 }
 
+export type CoverSearch = { name: string; steam?: number } | { game: number; page?: number };
+export function coverSearchPath(search: CoverSearch): string {
+  const given = Object.entries(search).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]]));
+  return `/api/covers/steamgriddb?${new URLSearchParams(given)}`;
+}
+
 const get = <T>(path: string, timeout = REQUEST_TIMEOUT_MS) => json<T>('GET', path, undefined, timeout);
 const post = <T>(path: string, body: unknown = {}, timeout = REQUEST_TIMEOUT_MS) => json<T>('POST', path, body, timeout);
 
@@ -433,7 +440,12 @@ export const api = {
     launch: (uuid: string) => post<Ok>('/api/apps/launch', { uuid }, SLOW_TIMEOUT_MS),
     close: () => post<Ok>('/api/apps/close', {}, SLOW_TIMEOUT_MS),
     coverUrl: (uuid: string, version = '') => `/api/apps/${encodeURIComponent(uuid)}/cover${version ? `?v=${version}` : ''}`,
-    /** Store a cover from an https PNG URL (IGDB) or a PNG as base64. */
+    /**
+     * What SteamGridDB has: the games of a `name` (`steam`: the app's Steam number) with the first
+     * one's covers, or a page of one `game`'s covers.
+     */
+    steamGridCovers: (search: CoverSearch) => get<SteamGridCovers>(coverSearchPath(search), ACTION_TIMEOUT_MS),
+    /** Store a cover from an https URL (IGDB, SteamGridDB) or a PNG as base64. */
     uploadCover: (key: string, source: { url: string } | { data: string }) =>
       post<{ status: true; path: string }>('/api/covers/upload', { key, ...source }, ACTION_TIMEOUT_MS),
   },

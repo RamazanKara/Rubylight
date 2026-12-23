@@ -935,3 +935,154 @@ fn a_big_library_gets_its_covers_in_one_save_a_pass() {
         assert_eq!(pace.last_version, before + saves);
     });
 }
+
+/// SteamGridDB for the console's picker: two games called Prey, one of them Steam's 480490.
+fn picker() -> Fake {
+    Fake::new(|url| {
+        let page = |url: &str| -> u32 { url.rsplit("page=").next().unwrap().parse().unwrap() };
+        if url.ends_with("/games/steam/480490") {
+            return reply(
+                200,
+                r#"{"success":true,"data":{"id":12133,"name":"Prey","release_date":1493992800}}"#,
+            );
+        }
+        if url.contains("/search/autocomplete/Prey") {
+            return reply(
+                200,
+                r#"{"success":true,"data":[
+                    {"id":8887,"name":"Prey","release_date":1152514800},
+                    {"id":12133,"name":"Prey","release_date":1493992800},
+                    {"id":23010,"name":"Prey: Typhon Hunter"}]}"#,
+            );
+        }
+        if url.contains("/search/autocomplete/Desktop") {
+            return reply(
+                200,
+                r#"{"success":true,"data":[{"id":1,"name":"Desktop Dungeons"},{"id":2,"name":"Desktop Tree"}]}"#,
+            );
+        }
+        if let Some(game) = url.split("/grids/game/").nth(1) {
+            let game = game.split('?').next().unwrap();
+            return reply(
+                200,
+                &json!({"success": true, "page": page(url), "total": 60, "limit": 50, "data": [
+                    {"id": page(url) + 1, "url": format!("{CDN}grid/{game}.png"), "thumb": format!("{CDN}thumb/{game}.jpg"), "author": {"name": "Ada"}},
+                ]})
+                .to_string(),
+            );
+        }
+        reply(404, NOT_FOUND)
+    })
+}
+fn search(name: &str) -> choices::Search {
+    choices::Search {
+        name: name.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_picker_shows_the_games_of_a_name_and_the_covers_of_the_one_meant() {
+    let f = Fixture::new();
+    let http = picker();
+    let found = choices::find_with(&f.host, &http, &search("Prey")).unwrap();
+    assert_eq!(found, choices::Choices::default(), "without a key");
+    assert!(http.paths().is_empty(), "and nothing is asked");
+
+    with_key(&f);
+    let ids = |found: &choices::Choices| found.games.iter().map(|game| game.id).collect::<Vec<_>>();
+    let found = choices::find_with(&f.host, &http, &search("Prey")).unwrap();
+    assert_eq!(
+        (ids(&found), found.game),
+        (vec![8887, 12133, 23010], Some(8887))
+    );
+    assert_eq!(found.covers[0].thumb, format!("{CDN}thumb/8887.jpg"));
+    assert!(found.key && found.more);
+
+    // Steam's number tells which Prey the app is. It comes first, and only once.
+    let steam = choices::Search {
+        steam: Some(480490),
+        ..search("Prey")
+    };
+    let found = choices::find_with(&f.host, &http, &steam).unwrap();
+    assert_eq!(
+        (ids(&found), found.game),
+        (vec![12133, 8887, 23010], Some(12133))
+    );
+
+    // A name no game has shows the nearest one's covers: the person sees what it is.
+    let found = choices::find_with(&f.host, &http, &search("Desktop")).unwrap();
+    assert_eq!((ids(&found), found.game), (vec![1, 2], Some(1)));
+
+    // The next page of one game asks for nothing else.
+    let before = http.paths().len();
+    let next = choices::Search {
+        game: Some(12133),
+        page: 1,
+        ..Default::default()
+    };
+    let found = choices::find_with(&f.host, &http, &next).unwrap();
+    assert_eq!(http.paths()[before..], ["/grids/game/12133"]);
+    assert_eq!((found.covers[0].id, found.more), (2, false));
+
+    let nothing = choices::find_with(&f.host, &http, &search("Nobody's game")).unwrap();
+    assert_eq!((nothing.games.len(), nothing.game), (0, None));
+    let empty = choices::find_with(&f.host, &http, &search(" ?! ")).unwrap();
+    assert!(empty.key && empty.covers.is_empty());
+    let asked = http.asked.lock().unwrap();
+    assert!(asked.iter().all(|(_, key)| key.as_deref() == Some(KEY)));
+}
+
+#[test]
+fn the_picker_waits_only_when_steamgriddb_asks_for_it() {
+    let f = Fixture::new();
+    with_key(&f);
+    // The passes pause after an answer that never came. A person may try again at once.
+    let down = Fake::new(|_| bail!("no route"));
+    assert!(choices::find_with(&f.host, &down, &search("Prey")).is_err());
+    with_pace(&f.host, |pace| {
+        pace.paused_until = Some(Instant::now() + UNREACHABLE_WAIT);
+    });
+    assert!(choices::find_with(&f.host, &picker(), &search("Prey")).is_ok());
+
+    let busy = Fake::new(|_| {
+        Ok(Reply {
+            retry_after: Some("90".into()),
+            ..reply(429, "{}")?
+        })
+    });
+    let told = choices::find_with(&f.host, &busy, &search("Prey")).unwrap_err();
+    assert!(told.to_string().contains("in 2 min"), "{told}");
+    let http = picker();
+    assert!(choices::find_with(&f.host, &http, &search("Prey")).is_err());
+    assert!(http.paths().is_empty(), "nothing is asked during the wait");
+    pause_over(&f);
+    assert!(choices::find_with(&f.host, &http, &search("Prey")).is_ok());
+}
+
+#[test]
+fn a_key_refused_in_the_picker_warns_and_one_that_works_there_ends_the_warning() {
+    let f = Fixture::new();
+    with_key(&f);
+    let refused = Fake::new(|_| reply(401, "{}"));
+    let told = choices::find_with(&f.host, &refused, &search("Prey")).unwrap_err();
+    assert!(!told.to_string().contains(KEY));
+    assert!(warned(&f) && super::refused(&f.host));
+    assert!(choices::find_with(&f.host, &picker(), &search("Prey")).is_ok());
+    assert!(!warned(&f) && !super::refused(&f.host));
+}
+
+#[test]
+fn a_chosen_cover_is_saved_under_its_name_and_an_image_from_elsewhere_is_refused() {
+    let f = Fixture::new();
+    let folder = f.host.directory.join("covers");
+    let http = steamgriddb(true);
+    let path = download(&http, &folder, "steamgriddb_7", &format!("{CDN}grid/x.png")).unwrap();
+    assert_eq!(path, folder.join("steamgriddb_7.png"));
+    assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG"));
+    assert!(!folder.join("steamgriddb_7.download").exists());
+    assert!(download(&http, &folder, "other", "https://evil.example/x.png").is_err());
+    let asked = http.asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].1, None, "the image server never gets the key");
+}

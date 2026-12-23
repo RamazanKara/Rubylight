@@ -1,6 +1,7 @@
 // The quick switcher's results (Ctrl+K, QuickSwitcher.svelte): pages, actions, games, devices and
 // settings for one query. Pure, so QuickSwitch.test.mjs checks the ranking without a browser.
 import type { IconName } from '../components/Icon.svelte';
+import { coverPath } from '../components/library/app';
 import { LAUNCHER_NAMES, launcherOf } from '../components/library/selection.svelte';
 import { matchesWords, searchSettings, searchWords } from '../components/settings/search';
 import type { App, Client } from './api';
@@ -100,7 +101,7 @@ export function gameEntry(app: App & { uuid: string }): Entry {
     keywords: launcher ? LAUNCHER_NAMES[launcher] : undefined,
     icon: 'library',
     href: `/library/${encodeURIComponent(app.uuid)}`,
-    cover: { uuid: app.uuid, path: typeof app['image-path'] === 'string' ? app['image-path'] : '' },
+    cover: { uuid: app.uuid, path: coverPath(app) },
   };
 }
 

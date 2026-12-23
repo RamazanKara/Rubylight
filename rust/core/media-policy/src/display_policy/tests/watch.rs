@@ -484,6 +484,7 @@ fn the_exclusive_layout_switches_off_a_monitor_that_arrived_during_the_stream() 
         .compose(&[node("vdd", 0), tv], "vdd", &[])
         .unwrap();
     let active = [on_now("vdd", None, false), on_now("tv", None, true)];
+    let ports = [ports, vec![("tv".into(), "5&39e0f021&0&uid3".into())]].concat();
     assert!(
         switched_back_on_at(Arrangement::Exclusive, &before, &applied, &active, &ports).is_empty()
     );
@@ -985,5 +986,30 @@ fn a_monitor_that_arrived_during_the_stream_is_seen_each_time_it_comes_back() {
         seen(&laid_out_again(&first, &back, vdd)),
         ["late"],
         "second return"
+    );
+}
+
+#[test]
+fn a_display_connected_but_off_before_the_stream_stays_the_users_to_switch_on() {
+    // A snapshot lists only the displays that are on, so `before` does not know the TV.
+    let vdd = "rby-vdd";
+    let vdd_port = "1&28a6823a&0&uid269";
+    let before = vec![node("desk", 0)];
+    let applied = Arrangement::Exclusive
+        .compose(&[node("desk", 0), node(vdd, 3440)], vdd, &[])
+        .unwrap();
+    // Every display connected when the stream laid out, also the ones that were off.
+    let ports = vec![
+        ("desk".to_string(), "5&39e0f021&0&uid1".to_string()),
+        ("tv".to_string(), "5&39e0f021&0&uid3".to_string()),
+        (vdd.to_string(), vdd_port.to_string()),
+    ];
+    let active = [
+        on_now(vdd, Some(vdd_port), false),
+        on_now("tv", Some("5&39e0f021&0&uid3"), true),
+    ];
+    assert!(
+        super::switched_back_on_at(Arrangement::Exclusive, &before, &applied, &active, &ports)
+            .is_empty()
     );
 }

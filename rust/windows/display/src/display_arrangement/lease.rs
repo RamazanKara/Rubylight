@@ -2,10 +2,10 @@
 
 use super::{
     FollowStep, LeftWatch, Released, State, WakeEnd, active_ids, add_owner, applied_primary_for,
-    apply, beside_the_streams, connected, disabled_original_displays, display_left,
-    displays_to_watch, ensure_desktop_origin, first_baseline, first_layout, forget_saved_layout,
-    joins_a_cut_watch, lay_out_after_wake, layout_matches_current, left_as_applied, note_device,
-    note_ports, owner_target_slot, persist, physical_displays, recall_to_undo,
+    apply, beside_the_streams, connected, connected_ports, disabled_original_displays,
+    display_left, displays_to_watch, ensure_desktop_origin, first_baseline, first_layout,
+    forget_saved_layout, joins_a_cut_watch, lay_out_after_wake, layout_matches_current,
+    left_as_applied, note_device, owner_target_slot, persist, physical_displays, recall_to_undo,
     reconcile_committed_positions, release_owner, remembered, remove_added_owner, repair_saves,
     settle_layout, settled, start_left_watch, start_post_unplug_watch, start_wake_watch, state,
     switch_off_strays, unchanged, undo_recall_after_departure, wake_follow,
@@ -92,7 +92,6 @@ impl Lease {
         let mut state = crate::lock_unpoisoned(state());
         let target_id = target.device_id.clone();
         note_device(&mut state, &target_id, device);
-        note_ports(&mut state, &monitors);
         let retained: Vec<_> = monitors
             .iter()
             .filter(|m| retained.contains(&m.display_name) || retained.contains(&m.device_id))
@@ -208,6 +207,8 @@ impl Lease {
                 after_cut,
             });
         }
+        // Before the layout switches a monitor off: its signal gone, it can leave or re-read.
+        let ports = connected_ports();
         let mut current = Snapshot::capture()?;
         let pending = crate::display_recovery::pending_arrangement()?;
         let was_pending = pending.is_some();
@@ -349,6 +350,7 @@ impl Lease {
         }
         state.arrangement = Some(arrangement);
         state.retained = retained;
+        state.ports = ports;
         settle_layout(
             &mut state,
             desired,
@@ -495,7 +497,6 @@ impl Lease {
             }
             *owned = target.device_id.clone();
         }
-        note_ports(&mut state, &monitors);
         for id in monitors
             .iter()
             .filter(|m| retained.contains(&m.display_name) || retained.contains(&m.device_id))

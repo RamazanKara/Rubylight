@@ -86,23 +86,20 @@ struct State {
     /// The paired device each stream's display streams to, by display: a device's two
     /// screens (Dual screen mode) have the same one. Only the owners' entries count.
     devices: std::collections::BTreeMap<String, String>,
-    /// The connector of each display seen while laying out, by device id: a monitor can
-    /// come back on it under another device id ([`Lease::switched_back_on`]).
+    /// The connector of each display that was connected when the first stream laid them
+    /// out, by device id: a monitor can come back on it under another device id, and one on
+    /// none of them arrived later ([`Lease::switched_back_on`]).
     ports: Vec<(String, String)>,
 }
-/// Record the connector of each of `monitors` ([`State::ports`]).
-fn note_ports(state: &mut State, monitors: &[crate::display::Monitor]) {
-    for monitor in monitors {
-        let Some(port) = monitor.port() else { continue };
-        match state
-            .ports
-            .iter_mut()
-            .find(|(id, _)| *id == monitor.device_id)
-        {
-            Some(entry) => entry.1 = port,
-            None => state.ports.push((monitor.device_id.clone(), port)),
-        }
-    }
+/// Every connected display with its connector, also those that are off ([`State::ports`]).
+/// Empty when Windows doesn't say: then no display counts as one that arrived later.
+fn connected_ports() -> Vec<(String, String)> {
+    Topology::query_all()
+        .map(|all| all.available_basic_monitors())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|m| Some((m.device_id.clone(), m.port()?)))
+        .collect()
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();

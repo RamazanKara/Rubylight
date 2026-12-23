@@ -1011,6 +1011,19 @@ fn what_the_person_does_counts_at_once() {
 }
 
 #[test]
+fn one_whose_hotkey_somebody_presses_by_hand_keeps_what_it_runs_with() {
+    let now = Instant::now();
+    let mut wanted = running_up_to_120();
+    wanted.follow(generating(240.), Slower::Stays, Some(now));
+    wanted.leave_to_the_person();
+    assert_eq!(target(&mut wanted, now + HELD), Some(120.));
+    // A faster device: told anything else, the cap would count on frames nobody generates.
+    assert!(!wanted.follow(generating(144.), Slower::StaysWhenEven, None));
+    wanted.follow(generating(90.), Slower::StaysWhenEven, Some(now));
+    assert_eq!(target(&mut wanted, now + HELD), Some(120.));
+}
+
+#[test]
 fn a_device_learns_the_cause_and_never_the_users_name() {
     let folder = Path::new("C:/Users/Somebody/AppData/Local/Lossless Scaling");
     let settings = folder.join("settings.xml");
@@ -1068,7 +1081,6 @@ fn nobody_waits_for_ever_after_the_switch_was_pressed() {
         ran: false,
         last: None,
         pending: None,
-        by_hand: false,
         gone: None,
     };
     let cause = |monitor: &WinMonitor<'_>| Cause::of(&monitor.overdue().unwrap_err());

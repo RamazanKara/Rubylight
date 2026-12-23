@@ -68,6 +68,7 @@ Friends on their own devices or in a browser, split-screen co-op, and playing wh
 | Choose the co-op helper for a supported background game | [Background streams](nucleus-coop.md#background-streams) · [Background streaming](configuration.md#background-streaming) |
 | Stream to a browser or a Samsung TV, or play from a TV browser | [WebRTC server](webrtc.md) · [Play in a TV browser](webrtc.md#play-in-a-tv-browser) |
 | Mix game and party voice volume, duck game sound or mirror sound to PC speakers | [Couch Party Audio](play-together.md#couch-party-audio) · [Couch Party Audio API](native-api.md#couch-party-audio-audioparty) |
+| Play two games from two PCs on one screen | [Split screen with two PCs](play-together.md#split-screen-with-two-pcs) |
 | Move my game to another of my devices, or stream a second screen | [Your own devices](play-together.md#your-own-devices) · [Displays](features.md#displays) |
 
 ## Picture and smoothness

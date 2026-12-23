@@ -245,8 +245,33 @@ unsafe extern "C" fn query(
         if driver.mode == Mode::ChangedFormat {
             (*output).__bindgen_anon_1.mfx.FrameInfo.Shift = 1;
         }
+        raise_to_lowest(&mut *output)
     }
-    OK
+}
+
+/// H.264 has a lowest bitrate, and Query, Init and Reset raise a lower one with a warning, as seen
+/// on a chip.
+fn raise_to_lowest(param: &mut mfxVideoParam) -> mfxStatus {
+    // SAFETY: the parameters of an encoder with bitrates.
+    unsafe {
+        let mfx = &mut param.__bindgen_anon_1.mfx;
+        let size = mfx.FrameInfo.__bindgen_anon_1.__bindgen_anon_1;
+        let pictures = u64::from(size.Width) * u64::from(size.Height) * 12;
+        let second = pictures * u64::from(mfx.FrameInfo.FrameRateExtN)
+            / u64::from(mfx.FrameInfo.FrameRateExtD);
+        let lowest = (second / 700_000) as u16;
+        let encoder = &mut mfx.__bindgen_anon_1.__bindgen_anon_1;
+        if mfx.CodecId.to_le_bytes() != MFX_CODEC_AVC.to_le_bytes()
+            || mfx.BRCParamMultiplier > 1
+            || encoder.__bindgen_anon_2.TargetKbps >= lowest
+        {
+            return OK;
+        }
+        encoder.__bindgen_anon_2.TargetKbps = lowest;
+        let maximum = encoder.__bindgen_anon_3.MaxKbps;
+        encoder.__bindgen_anon_3.MaxKbps = maximum.max(lowest);
+    }
+    mfxStatus_MFX_WRN_INCOMPATIBLE_VIDEO_PARAM
 }
 
 unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -> mfxStatus {
@@ -276,10 +301,11 @@ unsafe extern "C" fn configure(session: mfxSession, param: *mut mfxVideoParam) -
             return status;
         }
     }
+    let status = raise_to_lowest(&mut driver.params);
     if driver.mode == Mode::Software {
         WRN_PARTIAL_ACCELERATION
     } else {
-        OK
+        status
     }
 }
 
@@ -317,7 +343,7 @@ unsafe extern "C" fn reset(session: mfxSession, param: *mut mfxVideoParam) -> mf
     if driver.mode == Mode::ResetChangedFormat {
         driver.params.__bindgen_anon_1.mfx.FrameInfo.Shift = 1;
     }
-    OK
+    raise_to_lowest(&mut driver.params)
 }
 
 unsafe extern "C" fn applied(session: mfxSession, param: *mut mfxVideoParam) -> mfxStatus {
@@ -735,6 +761,38 @@ fn rejected_or_incorrect_resets_reinitialize_once_at_the_current_rate() -> Resul
         assert_eq!((d.inits, d.stops, d.reset_queries), (2, 1, 1));
         assert_eq!(d.resets, usize::from(mode != Mode::NoResetOption));
     }
+    Ok(())
+}
+
+#[test]
+fn a_rate_below_the_lowest_one_of_h264_keeps_the_stream_going() -> Result<()> {
+    // 320x192 at 60 fps has no H.264 below 63 Kbps.
+    let (mut slot, mut session) = start(Mode::Plain)?;
+    let now = Instant::now();
+    session.submit(&mut slot, true, now, now, 0)?;
+    // The second and third end where the first did, and reset nothing.
+    for (asked, applied, resets) in [
+        (50, 63, 1),
+        (40, 63, 1),
+        (62, 63, 1),
+        (63, 63, 1),
+        (5_000, 5_000, 2),
+        (40, 63, 3),
+        (64, 64, 4),
+    ] {
+        session.change_bitrate(asked)?;
+        assert_eq!(session.applied_bitrate(), applied, "{asked}");
+        assert!(session.at_bitrate(asked), "{asked}");
+        assert_eq!(driver(&session).resets, resets, "{asked}");
+        session.submit(&mut slot, false, now, now, 0)?;
+    }
+    assert_eq!(driver(&session).inits, 1);
+
+    // A stream that starts there.
+    let coded = session.coded.clone();
+    let mut session = Session::start(runtime()?, Path::new("mock"), 0, &coded)?;
+    session.configure(&coded, 40)?;
+    assert_eq!(session.applied_bitrate(), 63);
     Ok(())
 }
 

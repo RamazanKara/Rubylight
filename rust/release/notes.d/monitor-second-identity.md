@@ -1,2 +1,2 @@
-# Black screen after a wake with the exclusive layout
-- **The stream no longer goes black when Windows lights the PC's monitor during a stream.** When the exclusive layout switches a monitor off, some monitors re-read as a different display once their signal is off (another EDID on the same port, such as an 8-bit one over DisplayPort), or drop off the bus and arrive only after the stream has laid out the displays. When Windows lit such a monitor again and made it the main display, the stream showed an empty desktop. The exclusive layout now recognises the monitor by its port and switches it off again within a second.
+# Exclusive layout
+- **Monitors stay off during a stream:** With the **Exclusive** layout, a monitor that Windows switches on again during a stream goes off again, also if it reports itself as a different monitor by then. Until now the stream could show an empty desktop instead of your game. Thanks to **sparky3387** (@sparky3387, #352).

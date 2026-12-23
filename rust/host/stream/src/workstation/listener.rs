@@ -2,6 +2,7 @@
 //! fallback. Frame limits, partial reads, channel sequence and key derivation
 //! belong to the shared Work transport.
 mod layout;
+mod picture_log;
 mod webauthn;
 use super::{
     runtime::{Engine, Live, access_path},
@@ -381,6 +382,9 @@ fn browser_track(ids: &[u64], target: Option<u64>) -> Option<usize> {
     ids.iter().position(|id| *id == target)
 }
 
+/// Why a window did not open. Only this PC's log says it. A device gets a plain refusal.
+type Cause = String;
+
 // Native and WebRTC drivers must pin the same approved app and revalidate
 // the worker's application ID and its live grant at each boundary.
 fn open_approved_feed<L>(
@@ -389,29 +393,30 @@ fn open_approved_feed<L>(
     owner: &Attachment,
     app: butterpollo_session::workstation::supervisor::Application,
     choices: Option<butterpollo_media_policy::workstation::UserChoices>,
-) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L>>, Error>
+) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L>>, Cause>
 where
     L: VideoLauncher<Media = butterpollo_win_io::ipc::WorkstationMedia> + Send + 'static,
     L::Handle: Send,
 {
     if app.reopen.is_some() {
-        return Err(Error::Denied);
+        return Err("only its saved place is known".to_owned());
     }
     let selection = live
         .select_running_window(owner, app)
-        .map_err(|_| Error::Denied)?;
+        .map_err(|error| format!("choosing it: {error:?}"))?;
     // Pictures and sound go on beside the full checks from here on.
     live.keep_isolation_watched()
-        .map_err(|_| Error::Unavailable)?;
+        .map_err(|error| format!("watching its session: {error:?}"))?;
     let mut feed = live
         .open_window(owner, selection)
-        .map_err(|_| Error::Unavailable)?;
+        .map_err(|error| format!("opening its video: {error:?}"))?;
     let approved = services.clone();
     let owner = owner.clone();
     feed.bind_provisioned_window(app.id, move || approved.can_stream(&owner, app.id))
-        .map_err(|_| Error::Denied)?;
+        .map_err(|error| format!("checking its approval: {error:?}"))?;
     if let Some(choices) = choices {
-        feed.set_choices(choices).map_err(|_| Error::Unavailable)?;
+        feed.set_choices(choices)
+            .map_err(|error| format!("applying the picture settings: {error:?}"))?;
     }
     Ok(feed)
 }
@@ -422,7 +427,7 @@ type OpenBrowserFeed<D, S> = fn(
     &Attachment,
     butterpollo_session::workstation::supervisor::Application,
     Option<butterpollo_media_policy::workstation::UserChoices>,
-) -> Result<Feed<S>, Error>;
+) -> Result<Feed<S>, Cause>;
 
 /// Without a native publisher socket, drive the same approved feed for
 /// browser recipients until their last grant or the surface goes away.
@@ -1197,7 +1202,7 @@ fn serve<
     open: impl Fn(
         &mut Live<D>,
         butterpollo_session::workstation::supervisor::Application,
-    ) -> Result<Feed<S>, Error>,
+    ) -> Result<Feed<S>, Cause>,
     restart_browser: F,
 ) -> Result<(), Error> {
     let services = engine.resources.services.clone();
@@ -1698,7 +1703,7 @@ fn serve_loop<
     open: impl Fn(
         &mut Live<D>,
         butterpollo_session::workstation::supervisor::Application,
-    ) -> Result<Feed<S>, Error>,
+    ) -> Result<Feed<S>, Cause>,
     incoming: mpsc::Receiver<Viewer>,
     viewers: &mut Audience,
     feeds: &mut Vec<Feed<S>>,
@@ -1750,7 +1755,7 @@ fn serve_loop_inner<
     open: impl Fn(
         &mut Live<D>,
         butterpollo_session::workstation::supervisor::Application,
-    ) -> Result<Feed<S>, Error>,
+    ) -> Result<Feed<S>, Cause>,
     incoming: mpsc::Receiver<Viewer>,
     viewers: &mut Audience,
     workers: &mut Vec<FeedWorker<S>>,
@@ -1785,6 +1790,7 @@ fn serve_loop_inner<
     let mut deferred_input: VecDeque<DeferredInput> = VecDeque::new();
     let mut pending_input_bind = false;
     let mut layout = layout::LayoutRequest::default();
+    let mut picture_log = picture_log::PictureLog::default();
     let mut transfer = None;
     let mut clip_state: ClipboardLoopState = ClipboardLoopState::default();
     let mut first = true;
@@ -2303,7 +2309,9 @@ fn serve_loop_inner<
                 viewer.as_mut().ok_or(Error::Stale)?
             };
             // The list can fail as a whole while a window closes or changes.
-            let apps = engine.windows(&m).map(|(_, apps)| apps).unwrap_or_default();
+            let listed = engine.windows(&m).map(|(_, apps)| apps);
+            let unlisted = listed.is_none();
+            let apps = listed.unwrap_or_default();
             let mut streams = layout::Streams {
                 workers: &mut *workers,
                 ids: &mut *ids,
@@ -2322,9 +2330,10 @@ fn serve_loop_inner<
                     Ok(subscribed) => {
                         *streams.senders = subscribed;
                         layout.answered();
+                        picture_log.agreed(streams.ids);
                     }
-                    Err(error) => {
-                        tracing::debug!(?error, "workstation layout refused");
+                    Err(refused) => {
+                        picture_log.refused(refused.cause);
                         layout.refused();
                         streams.retire_all();
                         arranged.changed = true;
@@ -2336,7 +2345,15 @@ fn serve_loop_inner<
                 }
                 next_feed = 0;
             } else if layout.found_nothing(Instant::now()) {
-                tracing::debug!("no workstation window is open, layout refused");
+                if unlisted {
+                    let cause = "its windows can't be listed or aren't approved".to_owned();
+                    arranged.unopened.get_or_insert(cause);
+                }
+                if let Some(cause) = arranged.unopened.take() {
+                    picture_log.refused(cause);
+                } else {
+                    tracing::debug!("no workstation window is open, layout refused");
+                }
                 layout::refuse(socket, &m);
                 if !layout::survived(engine, socket, &m) {
                     return Err(Error::Denied);
@@ -2378,22 +2395,11 @@ fn serve_loop_inner<
                     tracing::debug!(feed = i, ?elapsed, "slow workstation video advance");
                 }
             },
-            |i, error| {
-                let reason = match error {
-                    CoordinatorError::Provider(_) => "provider",
-                    CoordinatorError::CleanupFailed(_) => "cleanup",
-                    CoordinatorError::Isolation(_) => "isolation",
-                    CoordinatorError::Policy(_) => "policy",
-                    _ => "session",
-                };
-                tracing::debug!(
-                    feed = i,
-                    app_id = ids[i],
-                    reason,
-                    "workstation feed advance failed"
-                );
-            },
+            |i, error| picture_log.stopped(ids[i], &error),
         );
+        for &i in &tick.completed {
+            picture_log.picture(ids[i]);
+        }
         if tick.completed.is_empty()
             && tick.failed.is_empty()
             && !workers.iter().any(FeedWorker::is_advancing)

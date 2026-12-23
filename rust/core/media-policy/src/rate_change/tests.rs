@@ -778,6 +778,37 @@ fn an_answer_names_the_whole_streams_bitrate_and_not_the_encoders_part() {
     assert_eq!(session.changes.take().unwrap().bitrate_kbps, 2_500);
 }
 
+/// An encoder says for every new bitrate what became of it, without a client asking: the host's own
+/// controllers need its lowest one too.
+#[test]
+fn the_encoders_lowest_bitrate_is_known_once_it_was_asked_for_less() {
+    let changes = RateChanges::default();
+    let settled = |stream, encoder, settled| changes.settled(stream, encoder, settled, stock());
+    assert!(changes.unsettled(20_000));
+    settled(20_000, 20_000, Settled::AsAsked);
+    assert!(!changes.unsettled(20_000));
+    assert_eq!(changes.lowest_kbps(), 0);
+    assert!(changes.unsettled(1_600));
+    // As the whole stream's: the encoder gets 80 % of it here.
+    settled(2_000, 1_600, Settled::Raised(4_000));
+    assert!(!changes.unsettled(1_600));
+    assert_eq!(changes.lowest_kbps(), 5_000);
+    // Neither a higher one nor one the encoder doesn't take says anything about the lowest.
+    settled(5_000, 5_000, Settled::AsAsked);
+    settled(90_000, 90_000, Settled::Lowered(60_000));
+    settled(3_000, 3_000, Settled::Refused(60_000));
+    assert_eq!(changes.lowest_kbps(), 5_000);
+    // It runs below it after all.
+    settled(3_000, 3_000, Settled::AsAsked);
+    assert_eq!(changes.lowest_kbps(), 0);
+    settled(2_000, 2_000, Settled::Raised(8_594));
+    assert_eq!(changes.lowest_kbps(), 8_594);
+    // Another mode has another one.
+    changes.forget_lowest();
+    assert_eq!(changes.lowest_kbps(), 0);
+    assert!(changes.unsettled(2_000));
+}
+
 /// A client may hold its next change until it has the answer, and that may be the step down after
 /// a loss.
 #[test]

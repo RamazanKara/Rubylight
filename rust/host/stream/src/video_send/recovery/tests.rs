@@ -319,6 +319,56 @@ fn a_client_link_hint_below_the_bitrate_floors_the_pace_at_one_point_one_times_i
     );
 }
 
+/// Quick Sync writes 8,594 Kbps of H.264 at 4K60 when it is asked for 2,000. Paced for the 2,000,
+/// its pictures would take longer to send than they last.
+#[test]
+fn pictures_are_paced_for_the_encoders_lowest_bitrate_when_the_stream_asks_for_less() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let packetizer = VideoPacketizer {
+        sequence: 0,
+        iv_counter: 0,
+        frame: 1,
+        packet_size: 1392,
+        fec_percent: 20,
+        min_fec: 2,
+        key: Some([0; 16]),
+    };
+    let period = Duration::from_secs_f64(1. / 60.);
+    let peer = "192.0.2.9:12345".parse().unwrap();
+    let route = Link {
+        bps: 1_000_000_000,
+        ..Default::default()
+    };
+    let paces = |settings, kbps, lowest| {
+        let (session, config, _) = wireless_hint_stream(&fixture, settings, 0, true);
+        session
+            .bitrate
+            .store(kbps, std::sync::atomic::Ordering::Release);
+        if let Some(lowest) = lowest {
+            let raised = butterpollo_media_policy::rate_change::Settled::Raised(lowest);
+            session
+                .rate_changes
+                .settled(kbps, kbps, raised, &session.config);
+        }
+        [
+            pace(&session, &config, &packetizer, period, peer, route),
+            preview_pace(&session, &config, &packetizer, period, peer, route),
+        ]
+        .map(|pace| (pace.bps, pace.needed, pace.safe))
+    };
+    let wifi = "wireless_adaptive_pacing=false";
+    assert_eq!(paces(wifi, 8_594, None)[0].0, 25_782_000);
+    // The adaptive controller, too.
+    for settings in [wifi, ""] {
+        let real = paces(settings, 8_594, None);
+        assert_eq!(paces(settings, 2_000, Some(8_594)), real, "{settings}");
+        assert!(paces(settings, 2_000, None)[0].0 < real[0].0, "{settings}");
+        // Above it nothing changes.
+        let above = paces(settings, 20_000, None);
+        assert_eq!(paces(settings, 20_000, Some(8_594)), above, "{settings}");
+    }
+}
+
 /// A 40 Mbps stream on a wired 1 GbE host route, as a client that does or
 /// does not report a wireless route. `configure` is what the stream start
 /// calls; it decides whether the adaptive controller owns the stream.

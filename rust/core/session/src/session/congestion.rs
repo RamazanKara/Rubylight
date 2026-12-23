@@ -248,6 +248,11 @@ impl<P, A> Session<P, A> {
         let previous = self.bitrate.swap(capped, Ordering::AcqRel);
         (previous != capped).then_some((previous, capped))
     }
+    /// The bitrate pictures are paced for: the stream's, or the encoder's lowest where that is more.
+    pub fn paced_bitrate(&self) -> u32 {
+        let bitrate = self.bitrate.load(Ordering::Acquire);
+        bitrate.max(self.rate_changes.lowest_kbps())
+    }
     pub fn adaptive_pacing_bps(&self, configured_bps: u64) -> u64 {
         // The bottleneck's rate, when congestion control found one.
         match self.congestion_pacing_bps.load(Ordering::Acquire) {
@@ -347,6 +352,7 @@ impl<P, A> Session<P, A> {
         let now_us = self.transport_sent.micros(now);
         let fec = self.fec_percent();
         let period = self.stream_mode().period();
+        congestion.set_encoder_lowest(self.rate_changes.lowest_kbps());
         let pace = congestion.tick(now_us, rtt, fec, period);
         self.congestion_pacing_bps
             .store(pace.unwrap_or(0), Ordering::Release);

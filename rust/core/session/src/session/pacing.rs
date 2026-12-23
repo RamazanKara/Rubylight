@@ -249,7 +249,7 @@ impl<P, A> Session<P, A> {
         let mut pacing = self.automatic_pacing.lock().unwrap();
         pacing.set_fec_percent(self.fec_percent());
         pacing.set_wireless_unknown_link(self.wireless_unknown_link());
-        let paced = pacing.rate(base, needed, self.bitrate.load(Ordering::Acquire));
+        let paced = pacing.rate(base, needed, self.paced_bitrate());
         if pacing.enabled() {
             self.automatic_pacing_seeded.store(true, Ordering::Release);
         }
@@ -265,7 +265,7 @@ impl<P, A> Session<P, A> {
         let paced = self.automatic_pacing.lock().unwrap().preview_rate_for(
             base,
             needed,
-            self.bitrate.load(Ordering::Acquire),
+            self.paced_bitrate(),
             self.wireless_unknown_link(),
         );
         self.adaptive_pacing_bps(paced)
@@ -592,7 +592,7 @@ impl<P, A> Session<P, A> {
                 .checked_sub(1)
                 .map(|v| v as u32),
             period,
-            self.bitrate.load(Ordering::Acquire),
+            self.paced_bitrate(),
             rtt,
         )
     }

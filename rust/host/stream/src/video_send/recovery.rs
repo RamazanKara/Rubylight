@@ -381,7 +381,7 @@ fn select_with_outer(
     outer_ipv6: bool,
     adapt: impl FnOnce(u64, u64) -> u64,
 ) -> Pace {
-    let bitrate = session.bitrate.load(std::sync::atomic::Ordering::Acquire);
+    let bitrate = session.paced_bitrate();
     let scope = RouteScope::of(peer.ip());
     let extra_overhead = if scope.tunnelled() {
         super::TUNNEL_OVERHEAD
@@ -509,7 +509,7 @@ pub(crate) fn report_selected_pacing(
         } else {
             network_pacing::recv_buf_pace_cap_bps(
                 session.config.client_recv_buf_kib,
-                session.bitrate.load(std::sync::atomic::Ordering::Acquire),
+                session.paced_bitrate(),
                 needed,
             )
         };

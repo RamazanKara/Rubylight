@@ -713,6 +713,47 @@ fn cut_for_recovery() -> (Arc<Session>, Instant, u32) {
     (s, now, cut)
 }
 
+/// Quick Sync's H.264 encoder has 8.6 Mbps at 4K60 at the least and writes them whatever it is asked
+/// for: a lower limit would only slow the sending of them.
+#[test]
+fn the_hosts_own_control_stops_at_the_encoders_lowest_bitrate() {
+    use butterpollo_media_policy::rate_change::Settled;
+    let rtt = Duration::from_millis(3);
+    let lowest = 95_000;
+    let (s, now, cut) = cut_for_recovery();
+    assert!(cut < lowest, "{cut}");
+    assert_eq!(s.paced_bitrate(), cut);
+    // A new controller, and an encoder that stays at 95 Mbps.
+    s.configure_link_rate(true, 0);
+    s.configure_congestion(true, 0, false);
+    s.rate_changes
+        .settled(2_000, 2_000, Settled::Raised(lowest), &s.config);
+    for _ in 0..3 {
+        s.link_request();
+    }
+    // Headers and error correction round the controllers' numbers up a little.
+    let there = |kbps: u32| (lowest..lowest + lowest / 200).contains(&kbps);
+    let (_, cut) = s.tick_link_rate(now, rtt).unwrap();
+    assert!(there(cut), "{cut}");
+    // Nor does congestion control go below, whose first report has 63 % of the packets lost.
+    let mut report = congestion_reports(&s, now);
+    for tick in 1..=20 {
+        let at = now + Duration::from_millis(100 * tick);
+        report(at);
+        s.tick_congestion(at, rtt);
+        let kbps = s.bitrate.load(Ordering::Acquire);
+        assert!(there(kbps), "{kbps}");
+    }
+    let wanted = s.congestion_snapshot()["wanted_kbps"].as_u64().unwrap() as u32;
+    assert!(there(wanted), "{wanted}");
+    // A client may still set less. The pictures are paced for what is written.
+    s.set_client_bitrate(2_000);
+    assert_eq!(s.paced_bitrate(), lowest);
+    // Another mode has another lowest bitrate.
+    s.configure_link_rate(true, 0);
+    assert_eq!(s.paced_bitrate(), 2_000);
+}
+
 fn congestion_reports(s: &Session, now: Instant) -> impl FnMut(Instant) + '_ {
     use butterpollo_media_policy::congestion::TransportFeedback;
     use rubylight_protocol::transport_feedback::NOT_RECEIVED;

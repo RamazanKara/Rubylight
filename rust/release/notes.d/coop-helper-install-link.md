@@ -1,0 +1,1 @@
+- **Co-op helper on a portable Rubylight.** Where the console says that the co-op helper can’t run on this PC, the link now opens the guide to installing Rubylight, which the helper needs. It used to open a setting that changes nothing about it.

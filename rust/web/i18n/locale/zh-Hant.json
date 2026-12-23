@@ -2063,6 +2063,7 @@
 "How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "作用強度，0 到 100；0 不會改變畫面。",
 "How the game starts, keeps running and closes.": "遊戲的啟動、持續執行和關閉方式。",
 "How to fix it": "解決方法",
+"How to install Rubylight": "如何安裝 Rubylight",
 "ICE restart renegotiation failed: {detail}": "ICE 重新啟動的重新協商失敗：{detail}",
 "IP protocol": "IP 通訊協定",
 "IPv4 and IPv6": "IPv4 與 IPv6",

@@ -24,10 +24,15 @@ export function readBackgroundStart(answer: unknown): BackgroundStart | undefine
   return { open, reason, ...(known ? { closed: known } : {}) };
 }
 
-/** Where a person changes what keeps the background closed. */
-export function backgroundPlace(closed: BackgroundStart['closed']): { href: string; label: string } {
+/** The guide's part about the installer, for a Rubylight that runs without its Windows service. */
+const INSTALL_GUIDE = 'https://github.com/RamazanKara/Rubylight/blob/main/docs/getting-started.md#install-or-run-portable';
+
+/** Where a person puts right what keeps the background closed. A `guide` is a page outside the console. */
+export function backgroundPlace(closed: BackgroundStart['closed']): { href: string; label: string; guide?: true } {
+  // No setting repairs this: the helper needs an installed Rubylight, and Workstation, the other mode, needs it too.
+  if (closed === 'helper_cant_run') return { href: INSTALL_GUIDE, label: 'How to install Rubylight', guide: true };
   if (closed === 'no_helper') return { href: settingLink('nucleus_path'), label: 'Co-op helper folder' };
-  if (closed === 'invalid_mode' || closed === 'helper_cant_run' || closed === 'windows_home' || closed === 'no_workstation' || closed === 'games_off') return { href: settingLink('background_mode'), label: 'Background game mode' };
+  if (closed === 'invalid_mode' || closed === 'windows_home' || closed === 'no_workstation' || closed === 'games_off') return { href: settingLink('background_mode'), label: 'Background game mode' };
   return { href: '/workstations', label: 'Workstations' };
 }
 

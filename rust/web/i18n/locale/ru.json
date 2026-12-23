@@ -2069,6 +2069,7 @@
 "How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "Сила действия от 0 до 100; 0 не меняет изображение.",
 "How the game starts, keeps running and closes.": "Как игра запускается, продолжает работать и закрывается.",
 "How to fix it": "Как исправить",
+"How to install Rubylight": "Как установить Rubylight",
 "Hz": "Гц",
 "ICE restart renegotiation failed: {detail}": "сбой повторного согласования при перезапуске ICE: {detail}",
 "IP protocol": "Протокол IP",

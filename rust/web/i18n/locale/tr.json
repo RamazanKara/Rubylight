@@ -2107,6 +2107,7 @@
 "How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "Ne kadar güçlü çalışacağı, 0 ile 100 arası; 0 görüntüyü değiştirmez.",
 "How the game starts, keeps running and closes.": "Oyunun nasıl başladığı, çalışmayı sürdürdüğü ve kapandığı.",
 "How to fix it": "Nasıl düzeltilir",
+"How to install Rubylight": "Rubylight nasıl yüklenir",
 "Hz": "Hz",
 "ICE restart renegotiation failed: {detail}": "ICE yeniden başlatma görüşmesi başarısız: {detail}",
 "IP protocol": "IP protokolü",

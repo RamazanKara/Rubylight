@@ -2053,6 +2053,7 @@
 "How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "Intensité de l’effet, de 0 à 100 ; 0 laisse l’image inchangée.",
 "How the game starts, keeps running and closes.": "Comment le jeu démarre, continue de tourner et se ferme.",
 "How to fix it": "Comment résoudre",
+"How to install Rubylight": "Comment installer Rubylight",
 "ICE restart renegotiation failed: {detail}": "Échec de la renégociation après redémarrage ICE : {detail}",
 "IP protocol": "Protocole IP",
 "IPv4 and IPv6": "IPv4 et IPv6",

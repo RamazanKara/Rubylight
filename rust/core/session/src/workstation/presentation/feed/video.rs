@@ -1103,6 +1103,8 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
             (route_revision, stream_base, stream_key, lease)
         };
         let mut lease = Some(lease);
+        let owners = sender.receiver.attachment == self.surface.publisher;
+        let began = std::time::Instant::now();
         let result = self
             .deliver_unlocked_with(
                 &mut lock,
@@ -1144,6 +1146,12 @@ impl<S: WindowSource<Encoded = AccessUnit>> Feed<S> {
                 },
             )
             .map_err(|_| Error::Denied);
+        if owners && let Ok(sent) = result {
+            self.opening.took(super::Step::Deliver, began.elapsed());
+            if sent {
+                self.opening.sent(super::Step::Deliver);
+            }
+        }
         // Any undelivered lease (non-IDR skip or failed validation) drops here,
         // strictly after `deliver_unlocked_with` has released `CoordinatorLock`.
         drop(lease);

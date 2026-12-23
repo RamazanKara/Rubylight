@@ -121,6 +121,11 @@ impl Pacing {
         }
     }
 
+    /// What this window may reach at the moment, by its limits and its load.
+    pub(super) fn target_fps(&self) -> u32 {
+        self.decision.target_fps
+    }
+
     pub(super) fn completed(&mut self, time: Duration) {
         self.service = Some(time);
     }

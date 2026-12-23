@@ -191,7 +191,7 @@ The following touched files are grandfathered above 800 LOC and **MUST NOT grow*
 | `client/protocol/desktop-ui/src/ui/hub_conflict.rs` (new) | Desktop UI | ~220 | Plain-English conflict resolution dialog (*Keep this device's changes* / *Use PC's version* / *Save as copy*) |
 | `client/protocol/desktop-config/src/strings_70/<code>.rs` (14 locale files) | Desktop i18n | ~30/locale | 7.0.0 Desktop translations for Hub Sync & conflict UI across all 14 non-English locales (`de`, `es`, `fr`, `it`, `ja`, `ko`, `pl`, `pt_br`, `ru`, `tr`, `uk`, `vi`, `zh_hans`, `zh_hant`), keeping grandfathered `strings/*.rs` <= 1,750 LOC |
 | `client/app/src/main/java/com/limelight/nativeapi/HubSyncController.java` (new) | Android client | ~360 | Background sync executor, disk cache (`hub_<uniqueId>.json`), outbox replay, ETag cover fetcher integrating with existing `ArtCache` |
-| `client/app/src/main/java/com/limelight/ui/HubProfileSheet.java` (new) | Android UI | ~260 | Synced profile picker, host-override badges, conflict chooser (zero blur, Material surface matching Nightjar) |
+| `client/app/src/main/java/com/limelight/ui/HubProfileSheet.java` (new) | Android UI | ~130 | What the PC has set for this device and its games (zero blur, Material surface matching Nightjar); no Nightjar sends a profile, so there is no picker and no conflict chooser |
 | `client/protocol/android/src/hub_sync.rs` (new) | Android JNI | ~200 | JNI bridge exposing `nightjar_policy::hub_sync` 3-way merge & `nightjar_core::http::hub` calls to Java |
 
 ### Platform & Backend Preservation

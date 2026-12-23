@@ -56,6 +56,12 @@ threads-required = "num-test-threads"
 filter = 'test(=process::tests::wait_handle_with_progress_reports_heartbeats_until_timeout) | test(=supervisor::tests::stop_tracker_and_bounded_join_advance_checkpoints_while_waiting)'
 threads-required = "num-test-threads"
 
+# The encoder's own limit of 100 ms for a drain and 50 ms for a stop are what they check: on a full
+# PC the output thread and the test wait their turn longer than that.
+[[profile.default.overrides]]
+filter = 'test(=nvenc::tests::opt_tests::dedicated_nvenc_output_thread_drain_and_close_return_immediately_after_fatal_exit) | test(=nvenc::tests::opt_tests::dedicated_nvenc_output_thread_harvests_async_frames_and_stops_cleanly)'
+threads-required = "num-test-threads"
+
 # Stack-overflow crash-dump test: spawns a child that overflows and writes a minidump;
 # can exceed the default 60s when the gate stages run in parallel on a loaded machine.
 [[profile.default.overrides]]

@@ -699,7 +699,8 @@ fn validate_display(display: &DisplayEvidence) -> Result<()> {
 }
 
 /// Whether a visible window has something that can be shown, by what [`validate_window_evidence`]
-/// and [`validate_main_window`] ask for. Those prove it again.
+/// and [`validate_main_window`] ask for. Those prove it again. Some programs keep a window outside
+/// every screen; like a minimized one, it is left out and must not refuse the whole list.
 pub(super) fn presentable(window: HWND, owned: bool) -> bool {
     let mut info = WINDOWINFO {
         cbSize: size_of::<WINDOWINFO>() as u32,
@@ -709,7 +710,8 @@ pub(super) fn presentable(window: HWND, owned: bool) -> bool {
     // SAFETY: read-only queries of a window handle. Each one fills a live local of the size it
     // is told.
     let read = unsafe {
-        GetWindowInfo(window, &mut info).is_ok()
+        !MonitorFromWindow(window, MONITOR_DEFAULTTONULL).is_invalid()
+            && GetWindowInfo(window, &mut info).is_ok()
             && GetClientRect(window, &mut client).is_ok()
             && GetWindowDisplayAffinity(window, &mut affinity).is_ok()
             && DwmGetWindowAttribute(

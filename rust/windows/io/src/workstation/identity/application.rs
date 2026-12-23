@@ -863,8 +863,8 @@ mod tests {
             Win32::UI::{
                 Input::KeyboardAndMouse::EnableWindow,
                 WindowsAndMessaging::{
-                    CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
-                    WS_VISIBLE,
+                    CreateWindowExW, DestroyWindow, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                    SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
                 },
             },
             core::w,
@@ -930,6 +930,28 @@ mod tests {
         );
         assert_eq!(dialog_over(main), Some(handle(owned)));
         assert_eq!(dialog_over(second), None);
+
+        // Outside every screen neither a dialog nor another window has anything to see.
+        let to = |window, x| {
+            let flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER;
+            // SAFETY: the windows belong to this thread.
+            unsafe { SetWindowPos(window, None, x, 0, 0, 0, flags) }.unwrap();
+        };
+        for window in [owned, second] {
+            to(window, -30_000);
+        }
+        assert_eq!(
+            shown(),
+            Shown {
+                dialogs: vec![],
+                main: vec![handle(main)],
+            }
+        );
+        assert_eq!(dialog_over(main), None);
+        for window in [owned, second] {
+            to(window, 0);
+        }
+        assert_eq!(dialog_over(main), Some(handle(owned)));
 
         // The dialog opens one of its own, such as "Replace the file?". Both are shown, and
         // each closes on its own.

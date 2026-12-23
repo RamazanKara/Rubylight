@@ -345,10 +345,11 @@ pub struct OnNow {
 /// the layout switched off can re-read with another EDID on the same connector once its
 /// signal is off, and so come back as another device id: one on the connector (`ports`:
 /// device id and connector, as recorded when the stream laid the displays out) of a
-/// display the layout switched off counts as that display. Under the exclusive layout,
-/// which has only the streams' displays on, a physical monitor that was not connected
-/// before the stream counts too: Windows can recall a layout with it on, and primary,
-/// once it arrives. Another client's virtual display on its way in still does not.
+/// display the layout switched off counts as that display, each time it comes back. Under
+/// the exclusive layout, which has only the streams' displays on, a physical monitor that
+/// was not connected before the stream counts too: Windows can recall a layout with it on,
+/// and primary, once it arrives. Another client's virtual display on its way in still does
+/// not.
 /// Returns the device ids the displays are on under now.
 pub fn switched_back_on_at(
     arrangement: Arrangement,
@@ -357,27 +358,33 @@ pub fn switched_back_on_at(
     active: &[OnNow],
     ports: &[(String, String)],
 ) -> Vec<String> {
-    let port_of = |id: &str| ports.iter().find(|(d, _)| d == id).map(|(_, p)| p.as_str());
     let back_on =
         |id: &String| !switched_back_on(before, applied, std::slice::from_ref(id)).is_empty();
+    let on_port = |on: &OnNow, id: &str| {
+        on.port.is_some()
+            && ports
+                .iter()
+                .any(|(d, p)| d == id && on.port.as_ref() == Some(p))
+    };
     active
         .iter()
         .filter(|on| {
-            if applied.iter().any(|n| n.device_id == on.device_id) {
-                return back_on(&on.device_id);
+            // Part of the stream's layout: its own display, or one it leaves on.
+            if applied
+                .iter()
+                .any(|n| n.active && n.device_id == on.device_id)
+            {
+                return false;
             }
-            let stands_for = on
-                .port
-                .as_deref()
-                .and_then(|port| applied.iter().find(|n| port_of(&n.device_id) == Some(port)));
-            match stands_for {
-                Some(node) => back_on(&node.device_id),
-                None => {
-                    arrangement == Arrangement::Exclusive
-                        && on.physical
-                        && !before.iter().any(|b| b.device_id == on.device_id)
-                }
-            }
+            // Once put back off, a display is in `applied` under the identity it had then.
+            // So ask about the display from before the stream, never about that entry.
+            back_on(&on.device_id)
+                || applied
+                    .iter()
+                    .any(|n| on_port(on, &n.device_id) && back_on(&n.device_id))
+                || arrangement == Arrangement::Exclusive
+                    && on.physical
+                    && !before.iter().any(|b| b.device_id == on.device_id)
         })
         .map(|on| on.device_id.clone())
         .collect()

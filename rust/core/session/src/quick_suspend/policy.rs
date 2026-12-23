@@ -3,10 +3,11 @@
 //! The candidates are the app's verified game processes (pid and creation
 //! time, as the host tracks them) and every process they started; nothing
 //! outside that tree. A tree with an anti-cheat in it, or an anti-cheat that
-//! runs anywhere on the PC and does more than wait for its own games, is
-//! refused whole, as is one with a system process or the host. Launchers and console hosts in the tree are
-//! left running. The rest is suspended children first, so that a parent
-//! watching its child never sees it hang while the parent still runs.
+//! runs anywhere on the PC (only PunkBuster's waiting service doesn't count by
+//! itself), is refused whole, as is one with a system process or the host.
+//! Launchers and console hosts in the tree are left running. The rest is
+//! suspended children first, so that a parent watching its child never sees it
+//! hang while the parent still runs.
 use crate::steam::Process;
 use rubylight_protocol::quick_suspend::Reason;
 use std::collections::{BTreeMap, HashMap, VecDeque};

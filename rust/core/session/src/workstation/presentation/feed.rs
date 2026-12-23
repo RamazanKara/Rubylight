@@ -212,6 +212,7 @@ pub struct Feed<S: WindowSource> {
     approved: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     pending: Option<(Capture, Instant)>,
     ready: Option<Picture<S::Encoded>>,
+    ready_since: Option<Instant>,
     last_completed: u64,
     after: Instant,
     last_isolation_check: Instant,
@@ -232,6 +233,7 @@ impl<S: WindowSource> Feed<S> {
             approved: None,
             pending: None,
             ready: None,
+            ready_since: None,
             last_completed: 0,
             after: now,
             last_isolation_check: now,
@@ -509,6 +511,14 @@ impl<S: WindowSource> Feed<S> {
         mut lock: L,
         bitrate_kbps: u32,
     ) -> Result<bool, CoordinatorError> {
+        if let Some(spent) = self.opening.spent(Instant::now()) {
+            tracing::debug!(
+                window = self.source.as_ref().and_then(WindowSource::application_id),
+                target_fps = self.pacing.as_ref().map(pacing::Pacing::target_fps),
+                %spent,
+                "a Work window's stream"
+            );
+        }
         if self.pacing.is_some() {
             return self.advance_paced_unlocked(&mut lock, bitrate_kbps);
         }
@@ -559,6 +569,7 @@ impl<S: WindowSource> Feed<S> {
         &mut self,
         lock: &mut L,
     ) -> Result<bool, CoordinatorError> {
+        self.opening.nothing_new();
         let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
         self.validate_live(&mut host)?;
         self.recheck_isolation_periodic(&mut host)?;
@@ -668,6 +679,7 @@ impl<S: WindowSource> Feed<S> {
                 }
                 self.last_completed = ticket.sequence;
                 self.ready = Some(ticket.finish(data, independent));
+                self.ready_since = Some(Instant::now());
                 Ok(true)
             }
         }
@@ -703,6 +715,9 @@ impl<S: WindowSource> Feed<S> {
     ) -> Result<bool, CoordinatorError> {
         let source = self.source.as_mut().ok_or_else(stale)?;
         let picture = self.ready.as_ref().ok_or_else(stale)?;
+        if let Some(since) = self.ready_since.take() {
+            self.opening.took(Step::Handover, since.elapsed());
+        }
         // Check the window after the coordinator finishes observing the
         // worker, without holding the coordinator lock across source.recheck().
         let mut retire = false;
@@ -713,7 +728,9 @@ impl<S: WindowSource> Feed<S> {
                 // Only a failed source check retires everyone's feed. Losing
                 // a single recipient's grant or transport retires that visit.
                 retire = true;
+                let asked = Instant::now();
                 source.recheck().map_err(CoordinatorError::Provider)?;
+                self.opening.took(Step::WindowCheck, asked.elapsed());
                 if self.approved.as_ref().is_some_and(|check| !check()) {
                     return Err(stale());
                 }

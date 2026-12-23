@@ -20,8 +20,12 @@ pub(in crate::workstation) enum Step {
     Encode,
     /// Ask the encoder for that picture.
     Poll,
-    /// Send the finished picture.
+    /// A finished picture lies there until its connection takes it.
+    Handover,
+    /// Send the finished picture, with every check that needs.
     Deliver,
+    /// Of that, asking the worker for its own checks of the window.
+    WindowCheck,
     /// Ask the worker for the game's sound.
     Sound,
     /// Ask the worker for its checks once more before that sound leaves.
@@ -29,13 +33,15 @@ pub(in crate::workstation) enum Step {
 }
 
 impl Step {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Look,
         Self::Isolation,
         Self::Refresh,
         Self::Encode,
         Self::Poll,
+        Self::Handover,
         Self::Deliver,
+        Self::WindowCheck,
         Self::Sound,
         Self::SoundCheck,
     ];
@@ -47,7 +53,9 @@ impl Step {
             Self::Refresh => "refresh",
             Self::Encode => "encode",
             Self::Poll => "poll",
+            Self::Handover => "handover",
             Self::Deliver => "deliver",
+            Self::WindowCheck => "window check",
             Self::Sound => "sound",
             Self::SoundCheck => "sound check",
         }
@@ -63,6 +71,8 @@ struct Spent {
     steps: [(u32, Duration, Duration); Step::ALL.len()],
     pictures: u32,
     sounds: u32,
+    /// Looks that found no new picture.
+    empty: u32,
 }
 
 impl Spent {
@@ -72,6 +82,7 @@ impl Spent {
             steps: Default::default(),
             pictures: 0,
             sounds: 0,
+            empty: 0,
         }
     }
 
@@ -107,6 +118,9 @@ impl fmt::Display for Spent {
                 )?;
                 separator = ", ";
             }
+        }
+        if self.empty != 0 {
+            write!(f, "; {} looks found nothing new", self.empty)?;
         }
         Ok(())
     }
@@ -152,6 +166,15 @@ impl Opening {
             now.saturating_duration_since(*began),
         ));
         true
+    }
+
+    /// A step that somebody else timed, or that is a part of another one.
+    pub(super) fn took(&mut self, step: Step, time: Duration) {
+        self.spent.add(step, time);
+    }
+
+    pub(super) fn nothing_new(&mut self) {
+        self.spent.empty += 1;
     }
 
     /// One picture or one packet of sound went to the device.
@@ -245,6 +268,9 @@ mod tests {
         }
         opening.spent.add(Step::Sound, Duration::from_millis(500));
         opening.sent(Step::Sound);
+        opening.nothing_new();
+        opening.took(Step::Deliver, Duration::from_millis(9));
+        opening.took(Step::WindowCheck, Duration::from_millis(3));
         let line = opening.spent(Instant::now()).unwrap();
         assert!(
             line.contains(" pictures/s, 0.1 sound packets/s; "),
@@ -252,9 +278,11 @@ mod tests {
         );
         assert!(line.contains("look 600x "), "{line}");
         assert!(
-            line.contains("% (5.0 ms, longest 5.0 ms), sound 1x "),
+            line.contains("% (3.0 ms, longest 3.0 ms), sound 1x "),
             "{line}"
         );
+        assert!(line.contains(" ms), deliver 1x "), "{line}");
+        assert!(line.ends_with("; 1 looks found nothing new"), "{line}");
         // The next line starts from nothing.
         assert!(opening.spent(Instant::now()).is_none());
         assert!(!opening.spent.to_string().contains("look"));

@@ -676,14 +676,16 @@ pub enum Phase {
     Ended,
 }
 
-/// What happens when the physical PC locks while a workstation is active.
+/// What a lock of the physical PC does to the devices that are connected at that moment.
+/// It never keeps anybody out: a permitted device may start or resume Work afterwards,
+/// also while the PC is still locked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LockPolicy {
-    /// Disconnect on a local lock; work stays running and can resume later.
+    /// Disconnect them all. Work stays running and can be resumed right away.
     #[default]
     DisconnectOnLock,
-    /// Continue only while the verified isolation boundary survives the lock.
-    ContinueIfVerified,
+    /// Nothing changes for them. The regular checks of the isolation go on as before.
+    Continue,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -779,7 +781,6 @@ pub struct Workstation {
     input_generation: u64,
     attachments: BTreeMap<AttachmentId, Attachment>,
     queued: BTreeMap<ActionId, ActionKind>,
-    locked: bool,
     next_action: u64,
     lock_policy: LockPolicy,
 }
@@ -800,7 +801,6 @@ impl Workstation {
             input_generation: 1,
             attachments: BTreeMap::new(),
             queued: BTreeMap::new(),
-            locked: false,
             next_action: 1,
             lock_policy,
         }
@@ -1424,9 +1424,6 @@ impl Workstation {
         if self.phase != Phase::Detached {
             return Err(Refusal::NotDetached);
         }
-        if self.locked && self.lock_policy == LockPolicy::DisconnectOnLock {
-            return Err(Refusal::NotPermitted);
-        }
         if self.check_sample(evidence).is_err() {
             let mut effects = Effects::default();
             self.block(&mut effects);
@@ -1453,9 +1450,6 @@ impl Workstation {
         if self.phase != Phase::Blocked {
             return Err(Refusal::NotBlocked);
         }
-        if self.locked && self.lock_policy == LockPolicy::DisconnectOnLock {
-            return Err(Refusal::NotPermitted);
-        }
         // A different account, session, logon, worker or desktop must not inherit grants.
         if self.check_sample(evidence).is_err() {
             return Err(Refusal::IsolationLost);
@@ -1465,59 +1459,27 @@ impl Workstation {
         Ok(())
     }
 
-    /// Record an observed console unlock. This never changes the Windows lock state.
-    pub fn on_local_unlock(&mut self) {
-        self.locked = false;
+    /// The setting for the next lock.
+    pub fn set_lock_policy(&mut self, policy: LockPolicy) {
+        self.lock_policy = policy;
     }
 
-    /// Apply the local lock policy with fresh sampling evidence. The PC is never unlocked;
-    /// stale, changed or unverified boundaries block both directions immediately.
-    pub fn on_local_lock(&mut self, evidence: &IsolationEvidence) -> LockResult {
-        if self.phase == Phase::Ended {
-            return LockResult {
-                outcome: LockOutcome::Ended,
-                effects: Effects::default(),
-            };
-        }
-        self.locked = true;
-        if self.check_sample(evidence).is_err() {
-            let effects = if matches!(self.phase, Phase::Active | Phase::Detached) {
-                let mut effects = Effects::default();
-                self.block(&mut effects);
-                effects
-            } else {
-                Effects::default()
-            };
-            return LockResult {
-                outcome: LockOutcome::Blocked,
-                effects,
-            };
-        }
-        match self.phase {
-            Phase::Active => match self.lock_policy {
-                LockPolicy::DisconnectOnLock => {
-                    let mut effects = Effects::default();
-                    self.detach_phase(&mut effects);
-                    LockResult {
-                        outcome: LockOutcome::Detached,
-                        effects,
-                    }
-                }
-                LockPolicy::ContinueIfVerified => LockResult {
-                    outcome: LockOutcome::Continued,
-                    effects: Effects::default(),
-                },
-            },
-            Phase::Detached => LockResult {
-                outcome: LockOutcome::Detached,
-                effects: Effects::default(),
-            },
-            Phase::Blocked => LockResult {
-                outcome: LockOutcome::Blocked,
-                effects: Effects::default(),
-            },
-            Phase::Ended => unreachable!(),
-        }
+    /// Somebody locked the physical PC. Disconnecting takes rights away and never gives any,
+    /// so it needs no fresh proof of the isolation: whoever resumes brings that.
+    pub fn on_local_lock(&mut self) -> LockResult {
+        let disconnect = self.lock_policy == LockPolicy::DisconnectOnLock;
+        let effects = if disconnect {
+            self.detach()
+        } else {
+            Effects::default()
+        };
+        let outcome = match self.phase {
+            Phase::Active => LockOutcome::Continued,
+            Phase::Detached => LockOutcome::Detached,
+            Phase::Blocked => LockOutcome::Blocked,
+            Phase::Ended => LockOutcome::Ended,
+        };
+        LockResult { outcome, effects }
     }
 
     /// End the workstation generation and invalidate everything attached to it.
@@ -1811,7 +1773,7 @@ mod tests {
             cases.push(Some(observed));
         }
         for sample in cases {
-            let mut ws = started(LockPolicy::ContinueIfVerified);
+            let mut ws = started(LockPolicy::Continue);
             ws.grant("owner", control_grant());
             ws.grant("guest", viewer_grant());
             let owner = ws
@@ -1871,7 +1833,7 @@ mod tests {
                 evidence().verify().unwrap().revalidate(&changed),
                 Err(IsolationLoss::RouteChanged)
             );
-            let mut ws = started(LockPolicy::ContinueIfVerified);
+            let mut ws = started(LockPolicy::Continue);
             ws.grant("device", control_grant());
             ws.detach();
             assert_eq!(ws.resume(&changed), Err(Refusal::IsolationLost));
@@ -1897,7 +1859,7 @@ mod tests {
             invalid.verify(),
             Err(IsolationLoss::InputBoundaryUnverified)
         );
-        let mut ws = started(LockPolicy::ContinueIfVerified);
+        let mut ws = started(LockPolicy::Continue);
         ws.detach();
         let mut swapped = evidence_at(2);
         swapped.media.audio_lease += 1;
@@ -2499,7 +2461,7 @@ mod tests {
 
     #[test]
     fn isolation_loss_blocks_viewers_too_until_fresh_evidence() {
-        let mut workstation = started(LockPolicy::ContinueIfVerified);
+        let mut workstation = started(LockPolicy::Continue);
         grant(&mut workstation, "laptop", control_grant());
         grant(&mut workstation, "phone", viewer_grant());
         let laptop = workstation
@@ -2563,85 +2525,37 @@ mod tests {
     }
 
     #[test]
-    fn local_lock_disconnects_or_continues_only_when_boundary_survives() {
-        let mut disconnect_policy = started(LockPolicy::DisconnectOnLock);
-        grant(&mut disconnect_policy, "laptop", control_grant());
-        let attached = disconnect_policy
-            .admit("laptop", Role::Control, AccessPath::Lan, presentation())
-            .unwrap();
-        let lock = disconnect_policy.on_local_lock(&evidence_at(2));
-        assert_eq!(lock.outcome, LockOutcome::Detached);
-        assert!(lock.effects.stop_media);
-        assert!(lock.effects.clear_frames);
-        assert_eq!(disconnect_policy.phase(), Phase::Detached);
-        assert!(disconnect_policy.validate_attachment(&attached).is_err());
-
-        let mut continue_policy = started(LockPolicy::ContinueIfVerified);
-        grant(&mut continue_policy, "laptop", control_grant());
-        let attached = continue_policy
-            .admit("laptop", Role::Control, AccessPath::Lan, presentation())
-            .unwrap();
-        let lock = continue_policy.on_local_lock(&evidence_at(2));
-        assert_eq!(lock.outcome, LockOutcome::Continued);
-        assert!(lock.effects.is_empty());
-        assert_eq!(continue_policy.phase(), Phase::Active);
-        assert!(continue_policy.validate_attachment(&attached).is_ok());
-        assert_eq!(continue_policy.owner(), Some("laptop"));
-
-        // Uncertain boundary blocks under either policy, including viewers.
-        grant(&mut continue_policy, "phone", viewer_grant());
-        let viewer = continue_policy
-            .admit("phone", Role::Viewer, AccessPath::Lan, presentation())
-            .unwrap();
-        let mut uncertain = evidence_at(3);
-        uncertain.media.display_bound = false;
-        let lock = continue_policy.on_local_lock(&uncertain);
-        assert_eq!(lock.outcome, LockOutcome::Blocked);
-        assert_eq!(lock.effects, Effects::all());
-        assert_eq!(continue_policy.phase(), Phase::Blocked);
-        assert!(continue_policy.validate_attachment(&attached).is_err());
-        assert!(continue_policy.validate_attachment(&viewer).is_err());
+    fn a_lock_disconnects_everybody_or_changes_nothing() {
+        for (policy, outcome) in [
+            (LockPolicy::DisconnectOnLock, LockOutcome::Detached),
+            (LockPolicy::Continue, LockOutcome::Continued),
+        ] {
+            let mut ws = started(policy);
+            grant(&mut ws, "laptop", control_grant());
+            grant(&mut ws, "phone", viewer_grant());
+            let all = [("laptop", Role::Control), ("phone", Role::Viewer)].map(|(name, role)| {
+                ws.admit(name, role, AccessPath::Lan, presentation())
+                    .unwrap()
+            });
+            let lock = ws.on_local_lock();
+            assert_eq!(lock.outcome, outcome);
+            let stays = policy == LockPolicy::Continue;
+            assert_eq!(lock.effects.is_empty(), stays);
+            assert!(stays || lock.effects.stop_media && lock.effects.clear_frames);
+            for one in &all {
+                assert_eq!(ws.validate_attachment(one).is_ok(), stays);
+            }
+            assert_eq!(ws.owner(), stays.then_some("laptop"));
+        }
     }
 
     #[test]
-    fn lock_requires_fresh_evidence_and_monotonic_samples() {
-        let mut ws = started(LockPolicy::ContinueIfVerified);
-        grant(&mut ws, "laptop", control_grant());
-        let attached = ws
-            .admit("laptop", Role::Control, AccessPath::Lan, presentation())
-            .unwrap();
-        let lock = ws.on_local_lock(&evidence());
-        assert_eq!(lock.outcome, LockOutcome::Blocked);
-        assert_eq!(lock.effects, Effects::all());
-        assert_eq!(ws.phase(), Phase::Blocked);
-        assert!(ws.validate_attachment(&attached).is_err());
-
-        let mut changed = started(LockPolicy::ContinueIfVerified);
-        grant(&mut changed, "laptop", control_grant());
-        let attached = changed
-            .admit("laptop", Role::Control, AccessPath::Lan, presentation())
-            .unwrap();
-        let mut identity_changed = evidence_at(2);
-        identity_changed.session.target.logon_id += 1;
-        let lock = changed.on_local_lock(&identity_changed);
-        assert_eq!(lock.outcome, LockOutcome::Blocked);
-        assert_eq!(changed.phase(), Phase::Blocked);
-        assert!(changed.validate_attachment(&attached).is_err());
-
-        let mut continued = started(LockPolicy::ContinueIfVerified);
-        grant(&mut continued, "laptop", control_grant());
-        let attached = continued
-            .admit("laptop", Role::Control, AccessPath::Lan, presentation())
-            .unwrap();
-        assert_eq!(
-            continued.on_local_lock(&evidence_at(2)).outcome,
-            LockOutcome::Continued
-        );
-        assert!(continued.validate_attachment(&attached).is_ok());
-        let replay = continued.on_local_lock(&evidence_at(2));
-        assert_eq!(replay.outcome, LockOutcome::Blocked);
-        assert_eq!(continued.phase(), Phase::Blocked);
-        assert!(continued.validate_attachment(&attached).is_err());
+    fn the_setting_counts_at_the_time_of_the_lock() {
+        let mut ws = started(LockPolicy::DisconnectOnLock);
+        ws.set_lock_policy(LockPolicy::Continue);
+        assert_eq!(ws.on_local_lock().outcome, LockOutcome::Continued);
+        ws.set_lock_policy(LockPolicy::DisconnectOnLock);
+        assert_eq!(ws.on_local_lock().outcome, LockOutcome::Detached);
     }
 
     #[test]
@@ -2922,16 +2836,12 @@ mod tests {
     }
 
     #[test]
-    fn lock_prevents_resume_and_recovery_until_an_observed_unlock() {
+    fn a_lock_keeps_nobody_from_resuming_or_recovering() {
         let mut ws = started(LockPolicy::DisconnectOnLock);
-        assert_eq!(
-            ws.on_local_lock(&evidence_at(2)).outcome,
-            LockOutcome::Detached
-        );
-        assert_eq!(ws.resume(&evidence_at(3)), Err(Refusal::NotPermitted));
+        assert_eq!(ws.on_local_lock().outcome, LockOutcome::Detached);
+        assert_eq!(ws.resume(&evidence_at(2)), Ok(()));
         ws.isolation_lost();
-        assert_eq!(ws.recover(&evidence_at(3)), Err(Refusal::NotPermitted));
-        ws.on_local_unlock();
+        assert_eq!(ws.on_local_lock().outcome, LockOutcome::Blocked);
         assert_eq!(ws.recover(&evidence_at(3)), Ok(()));
     }
 

@@ -88,7 +88,7 @@ impl Preferences {
         if self.idle_policy.disconnect_on_lock {
             LockPolicy::DisconnectOnLock
         } else {
-            LockPolicy::ContinueIfVerified
+            LockPolicy::Continue
         }
     }
     fn access(&self, snapshot: &Snapshot) -> Value {
@@ -638,6 +638,7 @@ impl<D: ChildDesktop> Engine<D> {
             if book.preferences.idle_policy != prefs.idle_policy {
                 book.idle_timer = IdleTimer::default();
             }
+            live.set_lock_policy(prefs.lock_policy());
             book.preferences = prefs;
             return Ok(book.preferences.access(&next));
         }

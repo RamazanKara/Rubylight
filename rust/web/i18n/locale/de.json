@@ -1374,7 +1374,7 @@
 "Disconnecting from <device/>": "Wird von <device/> getrennt",
 "Disconnecting leaves workstation apps running in the background.": "Beim Trennen laufen die Apps der Arbeitsstation im Hintergrund weiter.",
 "Disconnecting {name} failed": "{name} konnte nicht getrennt werden",
-"Disconnects devices from the workstation when someone locks this PC.": "Trennt Geräte von der Arbeitsstation, wenn jemand diesen PC sperrt.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Trennt Geräte von der Arbeitsstation, wenn jemand diesen PC sperrt. Sperrt sich der PC nach einer Weile ohne Eingaben selbst, trennt das niemanden.",
 "Discovery and internet": "Erkennung und Internet",
 "Discovery, encryption and sharing": "Erkennung, Verschlüsselung und Freigaben",
 "Discovery, encryption and sharing with devices": "Erkennung, Verschlüsselung und Freigaben für Geräte",

@@ -1364,7 +1364,7 @@
 "Disconnecting from <device/>": "Disconnessione da <device/>",
 "Disconnecting leaves workstation apps running in the background.": "Se ti disconnetti, le app della postazione restano in esecuzione in background.",
 "Disconnecting {name} failed": "Disconnessione di {name} non riuscita",
-"Disconnects devices from the workstation when someone locks this PC.": "Disconnette i dispositivi dalla postazione quando qualcuno blocca questo PC.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Disconnette i dispositivi dalla postazione quando qualcuno blocca questo PC. Un blocco automatico per inattività non disconnette nessuno.",
 "Discovery and internet": "Rilevamento e internet",
 "Discovery, encryption and sharing": "Rilevamento, crittografia e condivisione",
 "Discovery, encryption and sharing with devices": "Rilevamento, crittografia e condivisione con i dispositivi",

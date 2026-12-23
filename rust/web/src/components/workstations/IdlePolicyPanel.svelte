@@ -99,7 +99,8 @@
       <div class="lock-copy">
         <label for={lockId}>Disconnect on PC lock</label>
         <p id="{lockId}-hint" class="lock-hint">
-          Disconnects devices from the workstation when someone locks this PC.
+          Disconnects devices from the workstation when someone locks this PC. An automatic lock after
+          idle time disconnects nobody.
         </p>
       </div>
       <Switch

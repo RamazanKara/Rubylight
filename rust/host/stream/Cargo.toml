@@ -52,7 +52,7 @@ xmltree = "=0.10.3"
 xml-rs = "0.8"
 
 [features]
-test-support = ["butterpollo-win-io/test-folder", "butterpollo-win-io/test-route"]
+test-support = ["butterpollo-win-io/test-folder", "butterpollo-win-io/test-route", "butterpollo-win-io/test-session-lock"]
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
@@ -67,7 +67,7 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [dev-dependencies]
-butterpollo-win-io = { path = "../../windows/io", features = ["test-devices", "test-folder", "test-route"] }
+butterpollo-win-io = { path = "../../windows/io", features = ["test-devices", "test-folder", "test-route", "test-session-lock"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
 

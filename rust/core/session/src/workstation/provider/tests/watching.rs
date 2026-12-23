@@ -104,7 +104,7 @@ fn watched() -> Pc {
         seen: seen.clone(),
     });
     let owner = host
-        .start(start_request(LockPolicy::ContinueIfVerified))
+        .start(start_request(LockPolicy::Continue))
         .unwrap()
         .attachment;
     host.watch_isolation().unwrap();
@@ -374,7 +374,7 @@ fn a_second_window_shares_the_watch_and_a_recovered_session_gets_a_new_one() {
     pc.seen.fails.store(false, Ordering::SeqCst);
     pc.host
         .recover(AttachRequest {
-            device: start_request(LockPolicy::ContinueIfVerified).device,
+            device: start_request(LockPolicy::Continue).device,
             role: Role::Control,
             path: AccessPath::Lan,
             presentation: pc.owner.presentation,

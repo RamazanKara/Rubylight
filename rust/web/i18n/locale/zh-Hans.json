@@ -1373,7 +1373,7 @@
 "Disconnecting from <device/>": "正在断开 <device/>",
 "Disconnecting leaves workstation apps running in the background.": "断开连接后，工作站应用会继续在后台运行。",
 "Disconnecting {name} failed": "断开 {name} 失败",
-"Disconnects devices from the workstation when someone locks this PC.": "有人锁定此电脑时，断开设备与工作站的连接。",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "有人锁定此电脑时，断开设备与工作站的连接。因闲置而自动锁定时，不会断开任何设备。",
 "Discovery and internet": "发现与互联网",
 "Discovery, encryption and sharing": "发现、加密和共享",
 "Discovery, encryption and sharing with devices": "发现、加密以及与设备共享",

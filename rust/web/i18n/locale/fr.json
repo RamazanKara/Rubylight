@@ -1363,7 +1363,7 @@
 "Disconnecting from <device/>": "Déconnexion de <device/>",
 "Disconnecting leaves workstation apps running in the background.": "Les applications du poste de travail continuent de tourner en arrière-plan après la déconnexion.",
 "Disconnecting {name} failed": "Échec de la déconnexion de {name}",
-"Disconnects devices from the workstation when someone locks this PC.": "Déconnecte les appareils du poste de travail quand quelqu’un verrouille ce PC.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Déconnecte les appareils du poste de travail quand quelqu’un verrouille ce PC. Un verrouillage automatique après une période d’inactivité ne déconnecte personne.",
 "Discovery and internet": "Découverte et internet",
 "Discovery, encryption and sharing": "Découverte, chiffrement et partage",
 "Discovery, encryption and sharing with devices": "Découverte, chiffrement et partage avec les appareils",

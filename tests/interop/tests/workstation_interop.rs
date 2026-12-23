@@ -868,12 +868,12 @@ impl Work {
     }
 
     fn grant(&self, terminal: bool) {
+        self.grant_to("Nightjar", terminal);
+    }
+
+    fn grant_to(&self, name: &str, terminal: bool) {
         let access = self.access();
-        let device = access
-            .devices
-            .iter()
-            .find(|d| d.name == "Nightjar")
-            .unwrap();
+        let device = access.devices.iter().find(|d| d.name == name).unwrap();
         self.manage(Management::Grant {
             expected_revision: access.revision,
             id: device.id.clone(),
@@ -2589,6 +2589,122 @@ async fn a_main_window_that_follows_its_splash_window_is_shown_at_once() -> Resu
     );
     session.windows.show_pictures().await;
     session.everything_else_goes_on().await;
+    Ok(())
+}
+
+impl Work {
+    /// What Windows tells the host when the PC is locked or unlocked `idle` after the last input.
+    fn lock(&self, locked: bool, idle: Option<u64>) {
+        let host = &self.h.h;
+        let idle = idle.map(Duration::from_secs);
+        host.work_runtime
+            .get()
+            .unwrap()
+            .pretend_lock(locked, false, idle);
+    }
+
+    fn disconnect_on_lock(&self, on: bool) {
+        let op = json!({
+            "op": "idle_policy",
+            "expected_revision": self.access().revision,
+            "idle_policy": {
+                "mode": "preserve", "timeout_minutes": null, "disconnect_on_lock": on
+            },
+        });
+        self.manage(serde_json::from_value(op).unwrap());
+    }
+
+    /// Who is connected, and what the status says about the end of the last visit.
+    fn visit(&self) -> (WorkPhase, Option<api::Disconnected>) {
+        let status = self.client.workstation_status().unwrap();
+        (status.phase, status.disconnected)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_who_locks_the_pc_disconnects_work_and_can_open_it_from_elsewhere() -> Result<()> {
+    let work = Work::new().await?;
+    work.child.multi_video.store(true, Ordering::SeqCst);
+    // The build machine itself may be locked.
+    work.lock(false, None);
+    let mut ticket = work.attach(1, SessionAction::Start {});
+    // A second after the last input, and when Windows doesn't say when that was.
+    for (round, idle) in [(2, Some(1)), (3, None)] {
+        let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+        let (_, keys) = subscribe(&mut live, round);
+        assert_eq!(work.visit(), (WorkPhase::Active, None));
+
+        work.lock(true, idle);
+        let locked = (WorkPhase::Detached, Some(api::Disconnected::PcLocked));
+        assert_eq!(work.visit(), locked);
+        until("the end of the connection", Duration::from_secs(5), || {
+            live.channels
+                .receive(&mut live.windows, None, |r, _| Ok(r), false)
+                .is_err()
+        })
+        .await;
+        assert!(!keys.is_empty());
+
+        // The PC is still locked. Work itself never stopped, or there would be nothing to resume.
+        ticket = work.attach(round, SessionAction::Resume {});
+        assert_eq!(work.visit(), (WorkPhase::Active, None));
+        work.lock(false, idle);
+        assert_eq!(work.visit(), (WorkPhase::Active, None));
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_that_came_back_after_somebody_locks_the_pc_is_told_of_it_no_more() -> Result<()> {
+    let mut work = Work::new().await?;
+    let other = common::second_device(&work.h, "Second", VIEW)?;
+    work.grant_to("Second", false);
+    work.lock(false, None);
+    work.attach(1, SessionAction::Start {});
+    work.lock(true, Some(1));
+    work.attach(2, SessionAction::Resume {});
+    // Another device takes over, so Work goes on without a break.
+    let first = std::mem::replace(&mut work.client, other);
+    work.attach(3, SessionAction::Handoff {});
+    assert_eq!(work.visit(), (WorkPhase::Active, None));
+    work.client = first;
+    assert_eq!(work.visit(), (WorkPhase::Active, None));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pc_that_locks_itself_disconnects_nobody_and_neither_does_the_switch_turned_off()
+-> Result<()> {
+    let work = Work::new().await?;
+    work.child.multi_video.store(true, Ordering::SeqCst);
+    let ticket = work.attach(1, SessionAction::Start {});
+    let mut live = Connection::dial(&ticket, &config(&work.client, &ticket))?;
+    let _ = subscribe(&mut live, 2);
+    let connected = (WorkPhase::Active, None);
+    // The build machine itself may be locked.
+    work.lock(false, None);
+    work.lock(true, Some(15 * 60));
+    assert_eq!(work.visit(), connected, "nobody was at the PC");
+    work.lock(false, Some(0));
+
+    let host = &work.h.h;
+    let runtime = host.work_runtime.get().unwrap();
+    runtime.pretend_lock(true, true, Some(Duration::ZERO));
+    assert_eq!(
+        work.visit(),
+        connected,
+        "the lock of somebody else's session"
+    );
+
+    work.disconnect_on_lock(false);
+    work.lock(true, Some(0));
+    assert_eq!(work.visit(), connected, "the switch is off");
+    // Turning it on is no lock.
+    work.disconnect_on_lock(true);
+    assert_eq!(work.visit(), connected, "nobody locked the PC since");
+    work.lock(false, Some(0));
+    work.lock(true, Some(0));
+    assert_eq!(work.visit().0, WorkPhase::Detached);
     Ok(())
 }
 

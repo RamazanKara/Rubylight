@@ -28,7 +28,8 @@ thread_local! {
 
 fn lost(child: u32, kind: u32, session: u32) -> bool {
     match kind {
-        // The physical console's lock policy is evaluated separately.
+        // Locking the PC changes nothing about the two sessions. The host hears of it from
+        // `session_lock` and disconnects devices if the console's setting says so.
         WTS_SESSION_LOCK | WTS_SESSION_UNLOCK => session == child,
         WTS_CONSOLE_CONNECT
         | WTS_CONSOLE_DISCONNECT

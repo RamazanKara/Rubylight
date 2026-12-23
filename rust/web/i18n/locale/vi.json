@@ -1372,7 +1372,7 @@
 "Disconnecting from <device/>": "Đang ngắt kết nối <device/>",
 "Disconnecting leaves workstation apps running in the background.": "Khi ngắt kết nối, ứng dụng của máy trạm vẫn chạy nền.",
 "Disconnecting {name} failed": "Không ngắt kết nối được {name}",
-"Disconnects devices from the workstation when someone locks this PC.": "Ngắt kết nối các thiết bị khỏi máy trạm khi có người khóa PC này.",
+"Disconnects devices from the workstation when someone locks this PC. An automatic lock after idle time disconnects nobody.": "Ngắt kết nối các thiết bị khỏi máy trạm khi có người khóa PC này. Khi PC tự khóa do không hoạt động, không ai bị ngắt kết nối.",
 "Discovery and internet": "Khám phá và internet",
 "Discovery, encryption and sharing": "Khám phá, mã hóa và chia sẻ",
 "Discovery, encryption and sharing with devices": "Khám phá, mã hóa và chia sẻ với thiết bị",

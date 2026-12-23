@@ -4,8 +4,9 @@
 //! `1..=MAX_FPS`), carrying the fractional remainder so cumulative deadlines
 //! do not drift and never exceed the requested frame rate. Idle polling uses
 //! `capture_interval`, bounded by the same frame-rate floor, and can wake early
-//! without exceeding `target_fps`. Late polls commit at most one attempt and
-//! rebase instead of catching up missed frames.
+//! without exceeding `target_fps`. Late polls commit at most one attempt. A poll
+//! that is a little late keeps the rhythm, as every loop wakes a moment after its
+//! deadline. A later one starts the rhythm anew instead of catching up missed frames.
 
 use std::time::Duration;
 
@@ -50,11 +51,15 @@ impl Cadence {
             return Ok(false);
         }
 
-        let exact = scheduled == Some(now);
-        self.last = Some(now);
+        // Counting from the late wake-up instead would lose some 2 fps of 60.
+        let kept = scheduled.filter(|at| {
+            decision.action == CaptureAction::Encode
+                && now.saturating_sub(*at) <= decision.active_period() / 4
+        });
+        self.last = Some(kept.unwrap_or(now));
         let fps = decision.target_fps.clamp(1, MAX_FPS);
         match decision.action {
-            CaptureAction::Encode if exact => {
+            CaptureAction::Encode if kept.is_some() => {
                 let carry = if self.carry_fps == fps { self.carry } else { 0 };
                 let (_, next_carry) = rational_step(carry, fps);
                 self.carry = next_carry;
@@ -66,6 +71,11 @@ impl Cadence {
             }
         }
         Ok(true)
+    }
+
+    /// The start of the current turn, which may be a little before its attempt.
+    pub fn last(&self) -> Option<Duration> {
+        self.last
     }
 
     /// Clears all state for a new stream; never use to skip a late poll.
@@ -264,6 +274,28 @@ mod tests {
                     .unwrap(),
                 Duration::from_millis(2)
             );
+        }
+    }
+
+    #[test]
+    fn a_loop_that_wakes_a_little_late_every_time_still_reaches_the_full_rate() {
+        for fps in [30, 60, 120] {
+            let mut cadence = Cadence::default();
+            let d = active(fps);
+            assert!(cadence.started(Duration::ZERO, d, false).unwrap());
+            let mut now = Duration::ZERO;
+            let mut turns = 0;
+            for late in [100, 1_900, 700, 1_300].into_iter().cycle() {
+                let due = cadence.next_due(now, d, false).unwrap();
+                now = due + Duration::from_micros(late);
+                if now >= Duration::from_secs(10) {
+                    break;
+                }
+                assert!(cadence.started(now, d, false).unwrap());
+                assert!(!cadence.started(now, d, false).unwrap(), "one per turn");
+                turns += 1;
+            }
+            assert!((fps * 10 - 1..=fps * 10).contains(&turns), "{turns}");
         }
     }
 

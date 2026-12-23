@@ -9,6 +9,7 @@ use super::{
     frames::Frames,
     runtime::{LEGACY_MEMTYPE_API_MINOR, Runtime, candidate_paths},
     surface::{AlignedBuffer, Shape, SurfaceSlot},
+    usage::Usage,
 };
 use crate::{capture::Device, encoder::NotOnThisGpu};
 use anyhow::{Context, Result, bail, ensure};
@@ -76,6 +77,7 @@ pub(super) struct Session {
     /// That is the lowest rate the driver has, and more than it was asked for.
     raised: bool,
     bitrate_changed_at: Instant,
+    usage: Usage,
     frame_index: u64,
     /// `frame_index` of the first picture since the encoder opened or began a new sequence, where
     /// it starts to count again.
@@ -217,6 +219,7 @@ impl Session {
             applied_bitrate_kbps: 0,
             raised: false,
             bitrate_changed_at: Instant::now(),
+            usage: Usage::default(),
             frame_index: 0,
             first_order: 0,
             wishes: None,
@@ -599,6 +602,7 @@ impl Session {
             );
         }
         self.bitrate_changed_at = Instant::now();
+        self.usage.begin();
         self.force_idr = true;
         self.first_order = self.frame_index;
         Ok(())
@@ -818,6 +822,15 @@ impl Session {
             let slice = std::slice::from_raw_parts(data, length);
             crate::frame_pool::copy_with_headroom(slice, headroom)
         };
+        let bitrate = self.applied_bitrate_kbps;
+        if let Some(far) = self.usage.picture(&bytes, &self.coded, bitrate) {
+            tracing::info!(
+                bitrate_kbps = bitrate,
+                written_kbps = far.written_kbps,
+                without_padding_kbps = far.picture_kbps,
+                "Intel Quick Sync is far from its bitrate"
+            );
+        }
         self.in_flight = false;
         self.force_idr = false;
         if idr {

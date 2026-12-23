@@ -75,12 +75,29 @@ fn status_hint(status: mfxStatus) -> &'static str {
     }
 }
 
+/// What Intel's runtime answered instead of doing `operation`.
+#[derive(Debug)]
+pub(super) struct MfxError {
+    pub(super) status: mfxStatus,
+    operation: &'static str,
+}
+
+impl std::fmt::Display for MfxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { status, operation } = *self;
+        write!(
+            f,
+            "Intel Quick Sync {operation} failed: {}{} ({status})",
+            status_name(status),
+            status_hint(status)
+        )
+    }
+}
+
+impl std::error::Error for MfxError {}
+
 pub(super) fn mfx_error(status: mfxStatus, operation: &'static str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "Intel Quick Sync {operation} failed: {}{} ({status})",
-        status_name(status),
-        status_hint(status)
-    )
+    MfxError { status, operation }.into()
 }
 
 // bindgen emits signed C enums for MSVC and unsigned ones for MinGW.

@@ -3,8 +3,8 @@
 use super::{
     config::{
         self, ERR_DEVICE_LOST, ERR_GPU_HANG, ERR_MORE_DATA, ERR_NOT_ENOUGH_BUFFER, ExtBuffers,
-        Memory, OK, WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION, mfx_error,
-        status_name,
+        Memory, MfxError, OK, WRN_DEVICE_BUSY, WRN_IN_EXECUTION, WRN_PARTIAL_ACCELERATION,
+        mfx_error, status_name,
     },
     frames::Frames,
     runtime::{LEGACY_MEMTYPE_API_MINOR, Runtime, candidate_paths},
@@ -90,7 +90,24 @@ pub(super) struct Session {
 }
 
 /// Why pictures go through main memory, if they do.
-pub(super) type Refused = Option<String>;
+pub(super) type Refused = Option<Reason>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Reason {
+    pub(super) why: String,
+    /// Too little memory while the encoder opened, as when a game is loading: no refusal.
+    pub(super) short_of_memory: bool,
+}
+
+impl From<&anyhow::Error> for Reason {
+    fn from(error: &anyhow::Error) -> Self {
+        let status = error.downcast_ref::<MfxError>().map(|error| error.status);
+        Self {
+            why: format!("{error:#}"),
+            short_of_memory: status == Some(mfxStatus_MFX_ERR_MEMORY_ALLOC),
+        }
+    }
+}
 
 impl Session {
     /// `refused`: why pictures on the graphics card are not tried.
@@ -263,7 +280,7 @@ impl Session {
                 Memory::Card => "stay on the graphics card",
                 Memory::Main => "go through main memory",
             },
-            because = self.refused.as_deref().unwrap_or("-"),
+            because = self.refused.as_ref().map_or("-", |reason| &reason.why),
             runtime = %self.runtime_path.display(),
             api = %format!("{}.{}", self.api_version.0, self.api_version.1),
             "Intel Quick Sync is encoding"
@@ -865,7 +882,7 @@ fn card_then_main<T>(refused: Refused, open: impl Fn(Refused) -> Result<T>) -> R
         return open(refused);
     }
     match open(refused.clone()) {
-        Err(error) if !error.is::<NotOnThisGpu>() => open(Some(format!("{error:#}"))),
+        Err(error) if !error.is::<NotOnThisGpu>() => open(Some(Reason::from(&error))),
         result => result,
     }
 }

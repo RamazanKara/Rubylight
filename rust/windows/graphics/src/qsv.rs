@@ -31,7 +31,7 @@ use butterpollo_media_policy::{
     rtsp::{MAX_BITRATE_KBPS, Negotiated},
 };
 use config::Memory;
-use session::{RawFrame, Refused, Session};
+use session::{RawFrame, Reason, Refused, Session};
 use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
     time::Instant,
@@ -69,8 +69,8 @@ fn kind(device: &Device, coded: &Negotiated) -> Kind {
 
 struct Trouble {
     why: String,
-    /// Encoders that failed with a picture. One may be a passing fault, such as a chip that a game
-    /// kept busy for too long.
+    /// Encoders that failed with a picture, or found too little memory when they opened. One may be
+    /// a passing fault, such as a chip that a game kept busy for too long.
     failures: u32,
     /// Refused when an encoder opened: it would be again.
     refused: bool,
@@ -87,7 +87,10 @@ impl Trouble {
 fn refused(kind: &Kind) -> Refused {
     let troubles = TROUBLES.lock().unwrap_or_else(PoisonError::into_inner);
     let found = troubles.iter().find(|(known, _)| known == kind)?;
-    found.1.lasts().then(|| found.1.why.clone())
+    found.1.lasts().then(|| Reason {
+        why: found.1.why.clone(),
+        short_of_memory: false,
+    })
 }
 
 /// Remembers what a driver refused or failed at. Whether that lasts until the process ends.
@@ -349,12 +352,20 @@ impl Encoder {
         let kind = kind(&device, &coded);
         let known = refused(&kind);
         let session = open(&coded, bitrate, &device, stream_preset, known.clone())?;
-        if let (None, Some(why)) = (known, session.refused()) {
-            remember(kind, why, true);
-            tracing::warn!(
-                error = %why,
-                "Intel Quick Sync does not take pictures on the graphics card; they go through main memory until the host restarts"
-            );
+        if let (None, Some(reason)) = (known, session.refused()) {
+            let lasts = remember(kind, &reason.why, !reason.short_of_memory);
+            let message = match (reason.short_of_memory, lasts) {
+                (false, _) => {
+                    "Intel Quick Sync does not take pictures on the graphics card; they go through main memory until the host restarts"
+                }
+                (true, false) => {
+                    "Intel Quick Sync had too little memory for pictures on the graphics card; this encoder gets them through main memory, the next one tries again"
+                }
+                (true, true) => {
+                    "Intel Quick Sync had too little memory for pictures on the graphics card again; they go through main memory until the host restarts"
+                }
+            };
+            tracing::warn!(error = %reason.why, "{message}");
         }
         let hdr_metadata = device.hdr_metadata();
         Ok(Self {
@@ -624,8 +635,9 @@ impl Encoder {
 
     /// Why this encoder goes on through main memory.
     fn leave_the_card(&self, error: &anyhow::Error) -> Refused {
-        let why = format!("{error:#}");
-        if remember(kind(&self.gpu, &self.coded), &why, false) {
+        let reason = Reason::from(error);
+        let why = &reason.why;
+        if remember(kind(&self.gpu, &self.coded), why, false) {
             tracing::warn!(
                 error = %why,
                 "Intel Quick Sync failed with a picture on the graphics card again; pictures go through main memory until the host restarts"
@@ -636,7 +648,7 @@ impl Encoder {
                 "Intel Quick Sync failed with a picture on the graphics card; this encoder goes on through main memory, the next one tries again"
             );
         }
-        Some(why)
+        Some(reason)
     }
 
     /// A CPU image, such as the codec probe's, goes through the same GPU

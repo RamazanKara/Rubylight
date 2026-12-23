@@ -122,8 +122,11 @@ pub enum Who<'a> {
 pub struct Status {
     pub state: State,
     pub reason: Reason,
-    /// Plain English for `reason`, None with [`Reason::None`].
+    /// Plain English for `reason`, None with [`Reason::None`]. It may name any program of the PC:
+    /// for the console only.
     pub message: Option<String>,
+    /// The same for a device, without any program's name but an anti-cheat's.
+    pub device_message: Option<String>,
     /// The anti-cheat's name, only with [`Reason::AntiCheatDetected`].
     pub anti_cheat: Option<String>,
     pub app_title: Option<String>,
@@ -134,16 +137,15 @@ pub struct Status {
 
 impl Status {
     fn new(state: State, reason: Reason, app_title: Option<String>) -> Self {
-        let message = (reason != Reason::None).then(|| {
-            policy::message(&Refused {
-                reason,
-                program: None,
-            })
+        let refused = (reason != Reason::None).then_some(Refused {
+            reason,
+            program: None,
         });
         Self {
             state,
             reason,
-            message,
+            message: refused.as_ref().map(policy::message),
+            device_message: refused.as_ref().map(policy::message_for_device),
             anti_cheat: None,
             app_title,
             suspended_count: 0,
@@ -154,6 +156,7 @@ impl Status {
     fn refused(refused: &Refused, app_title: Option<String>) -> Self {
         Self {
             message: Some(policy::message(refused)),
+            device_message: Some(policy::message_for_device(refused)),
             anti_cheat: (refused.reason == Reason::AntiCheatDetected)
                 .then(|| refused.program.clone())
                 .flatten(),
@@ -172,8 +175,15 @@ impl Status {
             anti_cheat: Name::new(self.anti_cheat.as_deref().unwrap_or_default()),
         }
     }
-    /// The native API's answer.
-    pub fn native(&self) -> QuickSuspendStatus {
+    /// The native API's answer to a device.
+    pub fn for_device(&self) -> QuickSuspendStatus {
+        QuickSuspendStatus {
+            message: self.device_message.clone(),
+            ..self.for_console()
+        }
+    }
+    /// The console's answer, in the native API's form.
+    pub fn for_console(&self) -> QuickSuspendStatus {
         QuickSuspendStatus {
             state: match self.state {
                 State::Unavailable => SuspendState::Unavailable,

@@ -844,7 +844,7 @@ Restart, Shut down and Hibernate work as Sleep PC does on `/power-actions/v1` (V
 Listed while the host's `quick_suspend` is `manual` (off by default). `GET /session/suspend` reads the running game's state for a device with View or Launch; `POST /session/suspend` pauses its processes and `POST /session/resume` resumes them, for the device that owns the session and may launch apps, or one with Host control. The bodies are `{}` (or empty; an unknown field is `invalid_request`). Each answer is the state after the request:
 
 - `state`: `unavailable` (off, no game, or a game without a process the host launched; `reason` says which), `ready`, `suspended`, `resuming`, or, only in a POST's answer, `refused`, with the state unchanged.
-- `reason`: `none`, `disabled_for_app`, `no_owned_process`, `anti_cheat_detected`, `protected_process`, `denylisted_process`, `guests_active`, `coop_session`, `not_owner`, `session_busy`, `no_session` or `io_or_os_error`, the names of the control message `0x554B`'s reasons; `message` says it in plain English, null with `none`.
+- `reason`: `none`, `disabled_for_app`, `no_owned_process`, `anti_cheat_detected`, `protected_process`, `denylisted_process`, `guests_active`, `coop_session`, `not_owner`, `session_busy`, `no_session` or `io_or_os_error`, the names of the control message `0x554B`'s reasons; `message` says it in plain English, null with `none`. It names an anti-cheat, but no other program of the PC.
 - `anti_cheat`: with `anti_cheat_detected`, the anti-cheat's name, such as `BattlEye`; left out otherwise. An older host names it only in `message`.
 - `app_title`, `suspended_count`, `suspended_since_unix_ms` and `suspended_by` (the device or "the console").
 

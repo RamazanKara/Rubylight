@@ -329,7 +329,24 @@ pub fn plan(owned: &BTreeMap<u32, u64>, all: &[Process], host_pid: u32) -> Resul
     })
 }
 
-/// The plain-English refusal a client can show as it is.
+/// The plain-English refusal for a device, which can show it as it is: it names an anti-cheat and
+/// no other program. What else the PC's owner runs is not the device's business.
+pub fn message_for_device(refused: &Refused) -> String {
+    match refused.reason {
+        Reason::AntiCheatDetected => message(refused),
+        Reason::NoOwnedProcess if refused.program.is_some() => {
+            "Only a launcher runs for this app, and Quick Suspend never pauses a launcher.".into()
+        }
+        Reason::DenylistedProcess => {
+            "The game's processes include one that Quick Suspend never pauses.".into()
+        }
+        reason => message(&Refused {
+            reason,
+            program: None,
+        }),
+    }
+}
+/// The plain-English refusal for the person at the console, with the program it is about.
 pub fn message(refused: &Refused) -> String {
     let program = refused.program.as_deref().unwrap_or("a process");
     match refused.reason {

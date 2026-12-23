@@ -28,7 +28,7 @@ pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) 
     let status = tokio::task::spawn_blocking(move || quick_suspend::status(&h))
         .await
         .map_err(|error| Failure::internal("run Quick Suspend", error))?;
-    Ok(json(StatusCode::OK, &status.native()))
+    Ok(json(StatusCode::OK, &status.for_device()))
 }
 
 /// `POST /session/suspend` with `{}`.
@@ -91,5 +91,5 @@ async fn answer(
     })
     .await
     .map_err(|error| Failure::internal("run Quick Suspend", error))??;
-    Ok(json(StatusCode::OK, &status.native()))
+    Ok(json(StatusCode::OK, &status.for_device()))
 }

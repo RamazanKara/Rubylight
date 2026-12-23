@@ -449,6 +449,8 @@ fn expected(feature: Feature) -> Availability {
         Feature::HostUpdate => Unsupported(None),
         // Quick Suspend is off by default.
         Feature::QuickSuspend => Unsupported(None),
+        // Listed only where Lossless Scaling is found, which a test host never looks for.
+        Feature::FrameGeneration => Unsupported(None),
         // Away wake relay is off by default.
         Feature::AwayWakeRelay => Unsupported(None),
         // Always offered; whether a stream's replay buffer runs travels in its DVR state.

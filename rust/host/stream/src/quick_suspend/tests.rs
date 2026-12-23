@@ -54,7 +54,7 @@ fn a_refusal_names_the_anti_cheat_to_the_device_and_no_other_program() {
         let status = Status::refused(&refused, Some("Arena Shooter".into()));
         (
             status.wire(7).anti_cheat.as_str().to_owned(),
-            status.native().anti_cheat,
+            status.for_device().anti_cheat,
         )
     };
     assert_eq!(
@@ -66,6 +66,32 @@ fn a_refusal_names_the_anti_cheat_to_the_device_and_no_other_program() {
         named(Reason::ProtectedProcess, "private.exe"),
         (String::new(), None)
     );
+}
+
+#[test]
+fn only_anti_cheat_names_leave_the_pc() {
+    for reason in 1..=11 {
+        let reason = Reason::from_u8(reason);
+        let refused = Refused {
+            reason,
+            program: Some("private.exe".into()),
+        };
+        let status = Status::refused(&refused, Some("Arena Shooter".into()));
+        let answer = serde_json::to_string(&status.for_device()).unwrap();
+        let anti_cheat = reason == Reason::AntiCheatDetected;
+        assert_eq!(answer.contains("private.exe"), anti_cheat, "{answer}");
+        assert!(!status.for_device().message.unwrap().is_empty());
+        // The person at the console reads which program it was.
+        if reason == Reason::ProtectedProcess {
+            assert!(
+                status
+                    .for_console()
+                    .message
+                    .unwrap()
+                    .contains("private.exe")
+            );
+        }
+    }
 }
 
 #[test]
@@ -112,7 +138,7 @@ fn devices_read_the_same_state_on_the_wire_and_from_the_native_api() {
         (wire.request_id, wire.state, wire.reason),
         (7, State::Refused, Reason::AntiCheatDetected)
     );
-    let native = refused.native();
+    let native = refused.for_device();
     assert_eq!(native.state, SuspendState::Refused);
     assert_eq!(native.reason, "anti_cheat_detected");
     assert!(native.message.unwrap().contains("Easy Anti-Cheat"));
@@ -129,7 +155,7 @@ fn devices_read_the_same_state_on_the_wire_and_from_the_native_api() {
         by: "Phone".into(),
         generation: String::new(),
     });
-    let native = suspended.native();
+    let native = suspended.for_device();
     assert_eq!(native.state, SuspendState::Suspended);
     assert_eq!(native.reason, "none");
     assert_eq!(native.message, None);

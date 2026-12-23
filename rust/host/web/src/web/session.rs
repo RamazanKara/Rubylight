@@ -47,7 +47,7 @@ pub(super) fn quick_suspend(h: &Shared, method: &str, path: &str) -> Value {
         ("POST", "/api/session/resume") => resume(h, Who::Console),
         _ => status(h),
     };
-    let mut answer = serde_json::to_value(status.native()).unwrap_or_default();
+    let mut answer = serde_json::to_value(status.for_console()).unwrap_or_default();
     answer["status"] = Value::Bool(true);
     answer
 }

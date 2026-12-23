@@ -24,6 +24,7 @@ pub mod handshake;
 mod launch;
 mod provision;
 mod refusal;
+pub mod standing;
 pub use endpoint::{Endpoint, HelperPlatform, WorkerHandler};
 pub use launch::{LaunchBackend, LaunchQueue, LaunchReply, LaunchRequest, LaunchTicket};
 use provision::Approvals;

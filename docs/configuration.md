@@ -190,7 +190,7 @@ A GPU fence transport carries the frames for direct driver push with compute con
 
 **D3D12 copy queue for virtual displays** (`virtual_display_d3d12`, default `auto`; **Settings → Display → Streamed display**, also per app and device) chooses how the display driver takes the pictures of a virtual display from Windows. With D3D11 the copy waits its turn behind the game's work on the graphics card. The D3D12 copy queue runs on the card's copy engine beside the game, so a stream stays smoother while a game uses the whole card. In lighter games and on the desktop the copy itself is slower: each picture takes up to half a millisecond longer, in 4K HDR about one. It needs Windows 11 24H2 or later.
 
-- **Automatic** turns it on when the card that draws the virtual display is a Radeon of the RX 7000 series (RDNA 3), recognised by its PCI IDs. It stays on D3D11 for every other card, for a card it does not know, and on a PC with several cards when it is not certain which one draws the display. Choose one under **Graphics card** then.
+- **Automatic** turns it on when the card that draws the virtual display is a Radeon of the RX 7000 series or a PRO W7000 card (RDNA 3), recognised by its PCI IDs. It stays on D3D11 for every other card, for a card it does not know, and on a PC with several cards when it is not certain which one draws the display. Choose one under **Graphics card** then.
 - **On** uses it on any card that offers it. It can slow 4K HDR capture and encoding on some cards, such as the RX 9070 XT, so compare both before you keep it there.
 - **Off** always uses D3D11. A saved `true` or `false` from before Automatic existed still means On or Off.
 

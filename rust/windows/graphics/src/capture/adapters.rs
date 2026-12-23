@@ -353,21 +353,46 @@ pub(super) fn pinned_choice(
     pnp_id: &str,
 ) -> (String, String) {
     let automatic = adapter_name.is_empty() && pnp_id.is_empty();
-    let pinned = automatic
-        .then(|| {
-            let adapters: Vec<encoder_gpu::Ranked> = gpus.iter().map(Gpu::ranked).collect();
-            encoder_gpu::pinned(&adapters, display_vendor)
-        })
-        .flatten();
+    let pinned = automatic_pin(gpus, display_vendor, adapter_name, pnp_id);
     {
         let mut switch = AUTOMATIC_SWITCH.lock().unwrap_or_else(|e| e.into_inner());
         *switch = next_switch(switch.take(), gpus, automatic, pinned);
     }
-    if let Some(gpu) = pinned.map(|index| &gpus[index]) {
-        log_automatic_choice(gpu, gpus.len());
-        return (gpu.name.clone(), gpu.pnp_id.clone().unwrap_or_default());
+    if let Some(index) = pinned {
+        log_automatic_choice(&gpus[index], gpus.len());
     }
-    (adapter_name.to_string(), pnp_id.to_string())
+    named_choice(gpus, pinned, adapter_name, pnp_id)
+}
+/// [`pinned_choice`] for a question of the console, with no stream or display behind it: nothing
+/// is noted for [`automatic_switch`] and nothing logged.
+pub(super) fn asked_choice(gpus: &[Gpu], adapter_name: &str, pnp_id: &str) -> (String, String) {
+    let pinned = automatic_pin(gpus, None, adapter_name, pnp_id);
+    named_choice(gpus, pinned, adapter_name, pnp_id)
+}
+/// The GPU Automatic pins, by its place in `gpus`; None with a GPU chosen under Graphics card and
+/// where Automatic leaves the choice to Windows.
+fn automatic_pin(
+    gpus: &[Gpu],
+    display_vendor: Option<u32>,
+    adapter_name: &str,
+    pnp_id: &str,
+) -> Option<usize> {
+    if !adapter_name.is_empty() || !pnp_id.is_empty() {
+        return None;
+    }
+    let adapters: Vec<encoder_gpu::Ranked> = gpus.iter().map(Gpu::ranked).collect();
+    encoder_gpu::pinned(&adapters, display_vendor)
+}
+fn named_choice(
+    gpus: &[Gpu],
+    pinned: Option<usize>,
+    adapter_name: &str,
+    pnp_id: &str,
+) -> (String, String) {
+    match pinned.map(|index| &gpus[index]) {
+        Some(gpu) => (gpu.name.clone(), gpu.pnp_id.clone().unwrap_or_default()),
+        None => (adapter_name.to_string(), pnp_id.to_string()),
+    }
 }
 /// The GPU Graphics card on Automatic pins streams to while that is not the
 /// one Windows lists first, which renders and encodes with no GPU chosen.

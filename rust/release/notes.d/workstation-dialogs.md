@@ -1,0 +1,1 @@
+- **Dialogs work in Workstation's app windows:** As soon as a program opened a dialog such as **Save as**, its window lost its picture and the dialog never came. Now the dialog opens as a window of its own, and the program's window returns to normal when you close it.

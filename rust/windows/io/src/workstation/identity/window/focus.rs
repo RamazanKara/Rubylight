@@ -320,6 +320,7 @@ impl BoundWindow {
             worker: self.worker.clone(),
             process: self.process.clone(),
             evidence: self.evidence.clone(),
+            known_dialog: self.known_dialog.clone(),
             retired: Cell::new(false),
         })
     }
@@ -928,6 +929,7 @@ mod tests {
                 protection_level: PROTECTION_LEVEL_NONE.0,
             },
             thread_id: 0x22,
+            blocked_by: None,
             owner: None,
             class_name: "RubylightTestWindow".into(),
             style: WS_VISIBLE.0,

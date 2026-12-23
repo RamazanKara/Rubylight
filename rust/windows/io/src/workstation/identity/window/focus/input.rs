@@ -394,7 +394,14 @@ impl BoundWindow {
     pub fn activate_for_control(&self) -> Result<()> {
         self.worker.require_supervised_child()?;
         self.recheck_worker(&self.worker)?;
-        self.require_main_window()?;
+        if self.is_blocked() {
+            // Its dialog keeps the focus. Every key and click asks for the focus again and
+            // is refused while the dialog is open.
+            return Ok(());
+        }
+        if !self.is_dialog() {
+            self.require_independent()?;
+        }
         let root = hwnd_of(self.handle());
         // SAFETY: this exact root belongs to the pinned child process
         // and input desktop. Windows can deny foreground transfer.
@@ -427,7 +434,8 @@ impl BoundWindow {
     pub fn request_close(&self) -> Result<()> {
         self.worker.require_supervised_child()?;
         self.recheck_worker(&self.worker)?;
-        self.require_main_window()?;
+        self.require_independent()?;
+        ensure!(!self.is_blocked(), "a dialog is open");
         // SAFETY: the freshly validated root is the only recipient. WM_CLOSE
         // allows the application to refuse or ask about unsaved changes.
         unsafe { PostMessageW(Some(hwnd_of(self.handle())), WM_CLOSE, WPARAM(0), LPARAM(0))? };

@@ -31,6 +31,8 @@ pub mod latency_bench;
 pub mod linux_diagnosis;
 #[cfg(any(target_os = "linux", test, feature = "test-support"))]
 pub mod linux_video;
+#[cfg(target_os = "macos")]
+pub mod mac_color_space;
 #[cfg(any(
     target_os = "macos",
     target_os = "ios",

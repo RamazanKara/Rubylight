@@ -180,6 +180,43 @@ pub fn sdr_layer(renderer: *mut SDL_Renderer) -> Option<std::ptr::NonNull<std::f
     (!renderer_linear(renderer)).then_some(layer)
 }
 
+/// The middle of a display in SDL's global points, by which CoreGraphics finds it too.
+#[cfg(target_os = "macos")]
+pub fn display_middle(display: SDL_DisplayID) -> Option<(f64, f64)> {
+    let mut bounds = SDL_Rect::default();
+    // SAFETY: a display query with a valid out-pointer.
+    unsafe { SDL_GetDisplayBounds(display, &mut bounds) }.then(|| {
+        (
+            f64::from(bounds.x) + f64::from(bounds.w) / 2.0,
+            f64::from(bounds.y) + f64::from(bounds.h) / 2.0,
+        )
+    })
+}
+
+/// Has an SDR picture's Metal layer name the color space of the display its window is on, where that
+/// is done (`mac_color_space::NAMED`), with a line in the log for every change. A display that tells
+/// none leaves the layer without a name: the last display's would change the colors.
+#[cfg(target_os = "macos")]
+pub fn follow_display_colors(renderer: *mut SDL_Renderer) {
+    use crate::mac_color_space::{ColorSpace, NAMED};
+    if !NAMED {
+        return;
+    }
+    let Some(layer) = sdr_layer(renderer) else {
+        return;
+    };
+    // SAFETY: a live renderer on the main thread, which draws into its layer.
+    unsafe {
+        let display = SDL_GetDisplayForWindow(SDL_GetRenderWindow(renderer));
+        let wanted = display_middle(display).and_then(|(x, y)| ColorSpace::of_display_at(x, y));
+        if ColorSpace::of_layer(layer) != wanted {
+            ColorSpace::set(wanted.as_ref(), layer);
+            let name = wanted.map_or_else(|| "none".to_owned(), |space| space.name());
+            eprintln!("nightjar: the picture has its display's color space: {name}");
+        }
+    }
+}
+
 /// Reclaims any deferred timed-out native Vulkan decode sessions attached to `renderer`'s shared
 /// GPU device. Returns `true` when the device has no unresolved deferred decode resources and is
 /// safe to destroy.
@@ -504,6 +541,10 @@ pub fn create_renderer_with(window: *mut SDL_Window, shaders: bool, _: bool) -> 
             && crate::mac_layer::leave_hdr(layer)
         {
             eprintln!("nightjar: the window's picture is back from HDR");
+        }
+        #[cfg(target_os = "macos")]
+        if !renderer.is_null() {
+            follow_display_colors(renderer);
         }
         renderer
     }

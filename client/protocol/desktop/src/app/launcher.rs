@@ -801,6 +801,7 @@ impl App {
         let kind = SDL_EventType(unsafe { event.r#type });
         self.note_gamepad_activity(event);
         self.note_render_device(kind);
+        self.note_display_colors(kind);
         if kind == SDL_EVENT_SYSTEM_THEME_CHANGED {
             // The System theme follows at once: the next frame has the other look.
             self.launcher.system_light = sdl::system_light();

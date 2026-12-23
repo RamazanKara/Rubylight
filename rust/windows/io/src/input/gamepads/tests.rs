@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 mod feedback_touch;
 mod past_xinput;
+mod sign_in;
 mod steam_profiles;
 
 fn touch(id: u8, touchpad: u8, event: u8, pointer: u32) -> Event {

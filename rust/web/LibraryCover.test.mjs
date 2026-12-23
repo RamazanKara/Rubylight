@@ -20,6 +20,7 @@ after(() => server?.close());
 const grid = readFileSync(new URL('./src/components/library/LibraryGrid.svelte', import.meta.url), 'utf8');
 const sources = readFileSync(new URL('./src/components/library/LauncherSources.svelte', import.meta.url), 'utf8');
 const picker = readFileSync(new URL('./src/components/library/CoverPicker.svelte', import.meta.url), 'utf8');
+const steamGrid = readFileSync(new URL('./src/components/library/SteamGridCovers.svelte', import.meta.url), 'utf8');
 
 test('a cover without art keeps its tint per game and draws the Desktop and Big Picture as pictures', () => {
   const { placeholder } = appMod;
@@ -193,4 +194,11 @@ test('a cover search names the game, its Steam number or a page of one game', ()
   ]) {
     assert.equal(coverSearchPath(search), `/api/covers/steamgriddb?${path}`);
   }
+});
+
+test('Enter asks both services again for the same name, as after a failed search', () => {
+  assert.match(picker, /event\.key === 'Enter'[^}]*wanted = query\.trim\(\);\s*asked \+= 1;/);
+  assert.match(picker, /\$effect\(\(\) => \{\s*void asked;\s*if \(open\) void search\(wanted\);/);
+  assert.match(picker, /<SteamGridCovers [^>]*\{asked\}/);
+  assert.match(steamGrid, /\$effect\(\(\) => \{\s*void asked;\s*void search\(query, steam\);/);
 });

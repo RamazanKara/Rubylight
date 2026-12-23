@@ -608,13 +608,18 @@ fn app_list(h: &Host) -> Vec<AppEntry> {
         .read()
         .unwrap()
         .iter()
-        .map(|app| (app.id(), app.name.clone(), catalog::artwork(app, &assets)))
+        .map(|app| {
+            let cover = catalog::own_artwork(app, &assets);
+            (app.id(), app.name.clone(), cover)
+        })
         .collect();
     apps.into_iter()
-        .map(|(id, title, path)| AppEntry {
+        .map(|(id, title, cover)| AppEntry {
             id: id.to_string(),
             title,
-            artwork_available: std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_ARTWORK),
+            artwork_available: cover
+                .and_then(|path| std::fs::metadata(path).ok())
+                .is_some_and(|m| m.len() <= MAX_ARTWORK),
             running: running == Some(id),
         })
         .collect()
@@ -632,7 +637,7 @@ fn artwork(h: &Host, app_id: &str) -> Option<(&'static str, String)> {
         .find(|a| a.id() == id || a.aliases.contains(&id))
         .cloned()?;
     let assets = h.assets.parent().unwrap_or(&h.assets);
-    let path = catalog::artwork(&app, assets);
+    let path = catalog::own_artwork(&app, assets)?;
     if std::fs::metadata(&path).ok()?.len() > MAX_ARTWORK {
         return None;
     }

@@ -200,7 +200,7 @@ class Report(unittest.TestCase):
 class Pc:
     """A PC whose setup, service and drivers only move files and notes about. The whole of update() and fresh() runs
     against it, so that a wrong name, path or return value shows here and not after the build on GitHub."""
-    NEW = '8.1.0'
+    NEW = '99.0.0'  # newer than every version in OLD, for good
     INFS = {'gamepad': 'drivers/gamepad.inf', 'display': 'drivers/display.inf'}
     INSTANCES = {'gamepad': r'ROOT\SYSTEM\0001', 'display': r'ROOT\DISPLAY\0000'}
 
@@ -444,7 +444,7 @@ class DryRun(unittest.TestCase):
 
     def test_the_whole_update_and_the_way_back_go_through(self):
         # 7.9.7's setup refuses a PC without an AMD or NVIDIA card, whenever it runs.
-        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.0', '8.0.1', '8.0.2'})
+        self.assertEqual(set(du.OLD), {'7.9.7', '8.0.0', '8.0.1', '8.0.2', '8.1.0'})
         for old in du.OLD:
             with self.subTest(old=old):
                 self.assertEqual(self.failed('update', old=old), {})

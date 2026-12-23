@@ -1146,34 +1146,29 @@ impl Gamepads {
         replaced: crate::input::keyboard_scale::Keyboard,
         done: &'static str,
     ) {
-        let pads: Vec<(u16, u16, u16)> = self
-            .active
-            .iter()
-            .filter_map(|(&id, &global)| self.profiles.get(&id).map(|&p| (id, global, p)))
-            .collect();
-        for &(id, global, _) in &pads {
-            if let Err(error) = self.backend.unplug(u32::from(global)) {
-                tracing::warn!(controller = id, slot = global, error = %error, "could not unplug a controller to start a fresh sign-in keyboard");
-            }
-        }
+        let mut pads: Vec<(u16, u16)> = self.active.iter().map(|(&id, &slot)| (id, slot)).collect();
+        // One that would not go is still plugged in.
+        pads.retain(|&(id, global)| {
+            let Err(error) = self.backend.unplug(u32::from(global)) else {
+                return true;
+            };
+            self.lost |= gamepad_backend::driver_lost(&error);
+            tracing::warn!(controller = id, slot = global, error = %error, "could not unplug a controller to start a fresh sign-in keyboard");
+            false
+        });
         // Windows removes the pads' devices before the next arrival counts as a first one.
         std::thread::sleep(KEYBOARD_REFRESH_GAP);
         crate::input::lock_curtain::raise_sign_in_before_plug();
         crate::input::keyboard_scale::wait_before_plug();
         crate::input::keyboard_scale::note_first_plug();
         let mut plugged = 0;
-        for &(id, global, profile) in &pads {
-            match self.backend.plug(u32::from(global), profile) {
-                Ok(()) => {
-                    plugged += 1;
-                    self.last_feedback.remove(&id);
-                    self.feedback_failures.remove(&id);
-                    if profile == VHF_STEAM_CONTROLLER {
-                        self.send_steam_attributes(id);
-                    }
-                }
+        for &(id, global) in &pads {
+            match self.recreate(id) {
+                Ok(()) => plugged += 1,
                 Err(error) => {
-                    tracing::warn!(controller = id, slot = global, error = %error, "could not plug a controller back in after ending the sign-in keyboard");
+                    self.lost |= gamepad_backend::driver_lost(&error);
+                    self.unlist_pad(id, global);
+                    tracing::warn!(controller = id, slot = global, error = %error, "could not plug a controller back in after ending the sign-in keyboard; its next input tries again");
                 }
             }
         }

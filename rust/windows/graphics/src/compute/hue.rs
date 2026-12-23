@@ -16,6 +16,8 @@ fn next_tick(due: Instant, now: Instant) -> Instant {
 }
 type Colors = [u32; 7];
 pub(super) struct Zones {
+    // Drop first so a queued sample cannot outlive the shutdown signal.
+    _lifetime: SyncSender<()>,
     root: ID3D12RootSignature,
     pass: ID3D12PipelineState,
     words: ID3D12Resource,
@@ -40,11 +42,40 @@ fn message(colors: Colors) -> String {
     )
 }
 
-fn send_frames(rx: Receiver<Colors>) {
+// Dropping the converter disconnects this separate channel even when the
+// sample queue still holds a colour. Never replay that colour after backoff.
+fn active(stop: &Receiver<()>, delay: Duration) -> bool {
+    matches!(
+        stop.recv_timeout(delay),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    )
+}
+
+fn read_reply(reader: &mut impl BufRead, deadline: Instant) -> Result<()> {
+    let mut line = Vec::new();
+    loop {
+        anyhow::ensure!(Instant::now() < deadline, "Hyperion reply timed out");
+        let bytes = reader.fill_buf()?;
+        anyhow::ensure!(!bytes.is_empty(), "Hyperion closed the connection");
+        let end = bytes.iter().position(|&b| b == b'\n');
+        let n = end.unwrap_or(bytes.len());
+        anyhow::ensure!(line.len() + n <= 4096, "Hyperion reply too large");
+        line.extend_from_slice(&bytes[..n]);
+        reader.consume(n + usize::from(end.is_some()));
+        if end.is_some() {
+            anyhow::ensure!(Instant::now() <= deadline, "Hyperion reply timed out");
+            let reply: serde_json::Value = serde_json::from_slice(&line)?;
+            anyhow::ensure!(reply["success"] == true, "Hyperion rejected zone colours");
+            return Ok(());
+        }
+    }
+}
+
+fn send_frames(rx: Receiver<Colors>, stop: Receiver<()>) {
     let timeout = Duration::from_millis(180);
     let mut conn = None;
     let Ok(mut colors) = rx.recv() else { return };
-    loop {
+    while active(&stop, Duration::ZERO) {
         let result = (|| -> Result<()> {
             if conn.is_none() {
                 let sock =
@@ -55,17 +86,18 @@ fn send_frames(rx: Receiver<Colors>) {
                 conn = Some(BufReader::new(sock));
             }
             let reader = conn.as_mut().unwrap();
+            if !active(&stop, Duration::ZERO) {
+                return Ok(());
+            }
             reader.get_mut().write_all(message(colors).as_bytes())?;
-            let mut line = String::new();
-            reader.read_line(&mut line)?;
-            let reply: serde_json::Value = serde_json::from_str(&line)?;
-            anyhow::ensure!(reply["success"] == true, "Hyperion rejected zone colours");
-            Ok(())
+            read_reply(reader, Instant::now() + timeout)
         })();
         if let Err(e) = result {
             tracing::warn!(error=%e,"Rubylight Hue offline");
             conn = None;
-            std::thread::sleep(Duration::from_secs(2));
+            if !active(&stop, Duration::from_secs(2)) {
+                return;
+            }
         }
         // A static desktop may not trigger a new conversion. Refresh only
         // while the converter owns the sender, never after session teardown.
@@ -99,9 +131,10 @@ impl Zones {
             D3D12_RESOURCE_STATE_COPY_DEST,
         )?;
         let (tx, rx) = sync_channel(1);
+        let (lifetime, stop) = sync_channel(0);
         std::thread::Builder::new()
             .name("Hue".into())
-            .spawn(move || send_frames(rx))?;
+            .spawn(move || send_frames(rx, stop))?;
         tracing::info!(
             "Rubylight Hue enabled: 50 Hz, 32x32 samples per zone, seven zones via loopback"
         );
@@ -113,6 +146,7 @@ impl Zones {
             fence: None,
             due: Instant::now(),
             tx,
+            _lifetime: lifetime,
         })
     }
     pub(super) fn retain(&self, work: &mut RetainedWork) {
@@ -123,7 +157,7 @@ impl Zones {
     }
     pub(super) fn poll(&mut self, compute: &Compute) {
         let Some(f) = self.fence else { return };
-        if f == 0 || !compute.completed(f) {
+        if !compute.completed(f) {
             return;
         }
         self.fence = None;
@@ -139,22 +173,19 @@ impl Zones {
         }
     }
     pub(super) fn submitted(&mut self, f: u64) {
-        if self.fence == Some(0) {
-            self.fence = Some(f)
-        }
+        self.fence = Some(f);
     }
     pub(super) fn record(
         &mut self,
         list: &ID3D12GraphicsCommandList,
         config: u64,
         views: D3D12_GPU_DESCRIPTOR_HANDLE,
-    ) {
+    ) -> bool {
         let now = Instant::now();
         if self.fence.is_some() || now < self.due {
-            return;
+            return false;
         }
         self.due = next_tick(self.due, now);
-        self.fence = Some(0);
         // SAFETY: the conversion list still has the source heap bound. Retain all
         // resources through its existing completion fence, including on teardown.
         unsafe {
@@ -183,11 +214,35 @@ impl Zones {
                 D3D12_RESOURCE_STATE_COMMON,
             );
         }
+        true
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hue_shutdown_discards_queued_sample() {
+        let (tx, rx) = sync_channel(1);
+        let (life, stop) = sync_channel(0);
+        tx.send([0; 7]).unwrap();
+        assert!(active(&stop, Duration::ZERO));
+        drop(life);
+        assert!(!active(&stop, Duration::from_secs(2)));
+        drop(tx);
+        send_frames(rx, stop);
+    }
+
+    #[test]
+    fn hue_reply_limits() {
+        let until = Instant::now() + Duration::from_secs(1);
+        let mut ok = &b"{\"success\":true}\nnext"[..];
+        assert!(read_reply(&mut ok, until).is_ok());
+        assert_eq!(ok, b"next");
+        assert!(read_reply(&mut &[b'a'; 4097][..], until).is_err());
+        assert!(read_reply(&mut &b"{}"[..], until).is_err());
+        assert!(read_reply(&mut &b"{\"success\":true}\n"[..], Instant::now()).is_err());
+    }
+
     #[test]
     fn hue_cadence() {
         let start = Instant::now();

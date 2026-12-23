@@ -385,6 +385,7 @@ impl Converter {
             let convert = pipeline(&self.compute.device, &root, self.layout.shader_entry())?;
             self.yuv = Some((root, convert));
         }
+        let mut sampled = false;
         // SAFETY: The slot's last conversion has finished (waited above), so its constants and
         // views may be rewritten, and every view and barrier names a live resource on this device.
         unsafe {
@@ -465,7 +466,7 @@ impl Converter {
             list.ResourceBarrier(&barriers);
             drop_barriers(&mut barriers);
             if let Some(zones) = &mut self.hue {
-                zones.record(
+                sampled = zones.record(
                     list,
                     self.constants.GetGPUVirtualAddress() + (slot * 256) as u64,
                     table(0),
@@ -517,7 +518,7 @@ impl Converter {
             },
             || compute.execute(list).inspect_err(|_| compute.retire()),
         )?;
-        if let Some(zones) = &mut self.hue {
+        if sampled && let Some(zones) = &mut self.hue {
             zones.submitted(fence);
         }
         if let Some(upload_index) = pointer_upload_index {

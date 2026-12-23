@@ -12,6 +12,7 @@ Rubylight has several ways for more than one person to use the PC. They differ i
 | A friend far away plays along with Nightjar, with no PIN and no port forwarding | [Invite a friend over the internet](#invite-a-friend-over-the-internet) | The same picture | Nightjar and your link |
 | A friend watches or plays along without installing anything | [Guests in the browser](#guests-in-the-browser) | The same picture | A browser and your link |
 | Each player has their own picture in a split-screen game | [Co-op with Nucleus Co-op](#split-screen-co-op) | Their own instance of the game | A paired device each, and a Nucleus Co-op handler for the game |
+| Two people play two games from two PCs on one screen | [Split screen with two PCs](#split-screen-with-two-pcs) | Both games, half the screen each | Two paired PCs, one device with Nightjar and a controller each |
 | You play a supported game while someone else uses the PC | [Background streaming](#background-streaming) | You see the game and they see the desktop | A controller, a paired device, and the co-op helper chosen as the background game mode |
 | You move your game to another of your devices, or add a second screen | [Your own devices](#your-own-devices) | Your game | Your paired devices |
 
@@ -40,6 +41,20 @@ It needs the WebRTC server on. For friends on the internet, pick **Guests are â†
 For games that [Nucleus Co-op](https://github.com/SplitScreen-Me/splitscreenme-nucleus) supports, Rubylight runs one instance of the game for each player and streams each instance's picture, sound and controller to its own device, up to four players. You download Nucleus Co-op yourself; Rubylight shows the game with a **(Co-op)** entry once it has a handler, and **Home** shows who plays in which slot. A player who steps away keeps their slot for two minutes.
 
 Every instance runs the whole game, so co-op needs a PC that can run the game several times at once. [Co-op and background streaming](nucleus-coop.md) has the setup and the limits.
+
+## Split screen with two PCs
+
+One TV, two people, two PCs: Nightjar shows a stream from each PC on the same screen, side by side or one above the other. Each half is a stream of its own with its own game, controllers and sound output. This is not split-screen co-op: there one PC runs a game several times and each player has a screen of their own.
+
+1. Pair both PCs with the device at the screen. **Split screen** then stands beside the PC selector on Nightjar's Home.
+2. Pick a PC and a game for each side, and the layout. The sides share one bitrate, half each unless you move the slider.
+3. When both play, every controller presses left or right to choose its side. The keyboard and mouse stay together on one side.
+
+You can also add the second PC during a stream, in the Control Center's **Split screen** section. That section moves controllers, shares the bitrate and ends a side; the other side then takes the whole screen.
+
+Both sides use the device's own microphone until you give one of them another, so a voice chat on both PCs hears the same room. Something copied on one PC stays off the other: clipboard sync only sends on what you copied on the device itself.
+
+Split screen is part of Nightjar for Windows, Linux and macOS, and for Android phones and tablets that can show two windows side by side (most with Android 12L or later). [How split screen works](../client/docs/split-screen.md) has the details.
 
 ## Background streaming
 

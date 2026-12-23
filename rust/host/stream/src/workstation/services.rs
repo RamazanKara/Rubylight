@@ -748,15 +748,27 @@ impl Recovery for WindowsServices {
             m.generation != 0 && *m == desktop(m.generation),
             "unknown Work ownership"
         );
-        // Only SupervisedDesktop::end owns sign-out. After a crash an
-        // existing session can never be adopted or ended via a file.
-        let now = workstation::inventory()?;
-        ensure!(
-            now.child_session_id_known && now.child_session_id.is_none(),
-            "Work child cleanup needs local confirmation"
-        );
-        Ok(Outcome::AlreadyReleased)
+        child_gone(
+            &workstation::inventory()?,
+            butterpollo_win_io::input::ensure_live_dwm,
+        )
     }
+}
+
+/// Only SupervisedDesktop::end owns sign-out. After a crash an existing session can never be
+/// adopted or ended via a file.
+///
+/// Every child session passes here before its note goes: the startup check's, also one that closes
+/// late, Work's, a background game's and one that an earlier run left. Its window manager leaves
+/// its number with Windows' Xbox controller drivers, so `controllers` gives them the console's
+/// again, before anyone plugs one in at the PC.
+fn child_gone(now: &workstation::Inventory, controllers: impl FnOnce()) -> anyhow::Result<Outcome> {
+    ensure!(
+        now.child_session_id_known && now.child_session_id.is_none(),
+        "Work child cleanup needs local confirmation"
+    );
+    controllers();
+    Ok(Outcome::AlreadyReleased)
 }
 fn windows_capabilities(
     desktop_presentation: bool,
@@ -2311,6 +2323,26 @@ mod tests {
             &[1234; audio::Direction::Playback.samples()]
         );
         assert!(blocks[0].captured.elapsed() >= Duration::from_micros(20_000));
+    }
+
+    #[test]
+    fn a_closed_child_session_gives_controllers_back_once_windows_confirms_it() {
+        let session = |child: Option<u32>, known| workstation::Inventory {
+            console_session_id: Some(1),
+            current_session_id: 1,
+            child_sessions_enabled: Some(true),
+            child_session_id: child,
+            child_session_id_known: known,
+            sessions: vec![],
+        };
+        let given_back = std::cell::Cell::new(0);
+        let ask = |now| child_gone(&now, || given_back.set(given_back.get() + 1));
+        // Still there, or Windows can't say: its programs may still use what it has.
+        assert!(ask(session(Some(3), true)).is_err());
+        assert!(ask(session(None, false)).is_err());
+        assert_eq!(given_back.get(), 0);
+        assert_eq!(ask(session(None, true)).unwrap(), Outcome::AlreadyReleased);
+        assert_eq!(given_back.get(), 1);
     }
 
     #[test]

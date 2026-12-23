@@ -1,0 +1,1 @@
+- **Work's windows stay open on your computer** when another one opens or closes on the PC. They used to close and come back, and lost their place and size. This needs the new Nightjar, too.

@@ -518,11 +518,14 @@ impl CapturePin {
         match self {
             Self::Window(_, w) => {
                 WindowFormat::from_negotiated(n, w.client_origin(), w.size(), w.dpi())
+                    .map(|format| format.of(w.instance()))
             }
             Self::Monitor(_, d) => {
                 let (_, _, dpi) = d.1.monitor(&d.0).map_err(|_| ProviderError::Unavailable)?;
                 let m = d.1.topology().displays()[0];
+                // There is one desktop, and no window has handle 0.
                 WindowFormat::from_negotiated(n, (m.x, m.y), (m.width, m.height), dpi)
+                    .map(|format| format.of([0; 3]))
             }
         }
     }

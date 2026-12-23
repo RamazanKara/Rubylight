@@ -601,9 +601,9 @@ pub(super) fn counting_stream(window: bool) -> super::super::feed::StreamFormat 
         codec: 0,
         ..Default::default()
     };
-    format
-        .with_window(WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96).unwrap())
-        .unwrap()
+    let window = WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96).unwrap();
+    // The longest there is, for the size limit of the private messages.
+    format.with_window(window.of([u64::MAX; 3])).unwrap()
 }
 
 impl WindowSource for CountingSource {

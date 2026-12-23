@@ -693,6 +693,7 @@ impl worker::Services for Child {
                 hdr: false,
                 packing: 0,
                 full_range: false,
+                instance: None,
             })
             .ok()?;
         Some(Box::new(SyntheticWindow {

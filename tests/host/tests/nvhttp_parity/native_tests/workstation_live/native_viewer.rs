@@ -98,6 +98,7 @@ impl SyntheticVideo {
                     hdr: false,
                     packing: 0,
                     full_range: false,
+                    instance: None,
                 })
             })
             .expect("valid synthetic window format");

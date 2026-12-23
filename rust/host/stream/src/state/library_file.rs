@@ -2,7 +2,43 @@
 use anyhow::{Context, Result};
 use butterpollo_session::state::App;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{PoisonError, atomic::Ordering},
+};
+
+impl super::Host {
+    /// Changes the library's app `uuid` with `change` and saves the library, as one save in the
+    /// console does. The app stays its sync's: a sync writes only its own fields.
+    pub fn change_app<T>(
+        &self,
+        uuid: &str,
+        change: impl FnOnce(&mut App) -> Result<T>,
+    ) -> Result<T> {
+        let mut apps = self.apps.write().unwrap_or_else(PoisonError::into_inner);
+        let mut next = apps.clone();
+        let app = next
+            .iter_mut()
+            .find(|app| app.extra.get("uuid").and_then(Value::as_str) == Some(uuid))
+            .context("the game is no longer in the library")?;
+        let result = change(app)?;
+        self.assign_apps(&mut next)?;
+        let mut document = self
+            .app_document
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        document["apps"] = serde_json::to_value(&next)?;
+        self.save_apps(&document)?;
+        *apps = next;
+        *self
+            .app_document
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = document;
+        self.config_version.fetch_add(1, Ordering::Release);
+        Ok(result)
+    }
+}
 
 /// Give each app a uuid and bring its settings to what the host reads now
 /// (`migrate_app`); true when anything changed.

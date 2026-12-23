@@ -4641,7 +4641,7 @@
 "The folder chosen holds another version of the co-op helper": "選択したフォルダーにあるのは、別のバージョンの協力プレイヘルパーです",
 "The folder wasn’t forgotten": "フォルダーの登録を解除できませんでした",
 "The following applications inside the workstation will stop:": "ワークステーション内の次のアプリが停止します:",
-"The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate.": "Lossless Scaling がフレームを生成するフレームレートの上限です。空欄にすると、ストリームのフレームレートを使います。",
+"The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower.": "Lossless Scaling がフレームを生成するフレームレートの上限です。空欄にすると、ストリームのフレームレートを使います。デバイスの画面のリフレッシュレートのほうが低い場合は、そちらを使います。",
 "The game": "ゲーム",
 "The game cannot be suspended while guests are watching or playing.": "ゲストが視聴またはプレイしている間は、ゲームを一時停止できません。",
 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC.": "ゲームが起動直後に終了しました。ランチャーが必要か、この PC で 1 つしか起動できないゲームかもしれません。",

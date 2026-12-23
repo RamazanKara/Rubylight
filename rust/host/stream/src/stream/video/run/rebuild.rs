@@ -113,26 +113,25 @@ pub(super) fn rollback_mode_switch(
     );
 }
 
-/// Re-resolves frame-limiter policy, retargets the active RTSS lease, and retimes an owned
-/// virtual display off the encode thread when a live reconfigure changes the stream FPS.
-fn follow_rate_change(
+/// Works out the game's frame cap again, as a stream's start does, and moves the RTSS lease to it
+/// while the stream runs. Returns what the stream's display follows, or `None` when this stream
+/// has no display of its own to follow it.
+pub(super) fn retarget_frame_cap(
     thread: &SessionThread<'_>,
     runtime_config: &Config,
     prepared: &Arc<crate::display_session::Ready>,
     stream: &butterpollo_media_policy::rtsp::Negotiated,
-) {
-    use butterpollo_media_policy::framegen::{Policy, Rate};
-
+) -> Option<Retargeted> {
     let s = thread.s;
     if s.launch.nucleus.is_some() || prepared.is_game_window() {
-        return;
+        return None;
     }
     let app = crate::stream::launch_app(thread.h, &s.launch);
     if let Err(error) = prepared.follow_settings(app.as_ref(), &s.launch, stream, runtime_config) {
         tracing::warn!(
             client = %s.launch.client.name,
             error = %format!("{error:#}"),
-            "could not refresh display session settings after live FPS change"
+            "could not refresh display session settings after a live frame rate change"
         );
     }
 
@@ -142,92 +141,57 @@ fn follow_rate_change(
             .ok()
             .and_then(|monitors| monitors.into_iter().find(|m| m.matches(&output)))
             .is_some_and(|m| m.is_rubylight());
-
-    let option = |key: &str| {
-        app.as_ref()
-            .and_then(|a| a.extra.get(key))
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-    };
-    let generation = option("frame-generation-mode")
-        .or_else(|| option("frame-generation-provider"))
-        .unwrap_or("none");
-    let generation_enabled = if option("frame-generation-mode").is_some() {
-        butterpollo_media_policy::framegen::generation_provider(generation) != "none"
-    } else {
-        app.as_ref().is_some_and(|a| {
-            [
-                "frame-generation-enabled",
-                "gen1-framegen-fix",
-                "gen2-framegen-fix",
-                "frame-generation-capture-fix",
-            ]
-            .iter()
-            .any(|key| crate::process::app_bool(a, key, false))
-        })
-    };
-    let device_mode = s
-        .launch
-        .client
-        .extra
-        .get("display_mode")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .and_then(butterpollo_media_policy::display_policy::parse_display_mode);
-    let Ok(mut framegen) = Policy::resolve(
-        runtime_config,
-        Rate(stream.fps_millihz()),
-        is_virtual,
-        generation,
-        generation_enabled,
-    ) else {
-        return;
-    };
-    if let Some((_, _, rate)) = device_mode {
-        framegen.display_rate = butterpollo_media_policy::framegen::display_rate(
-            rate,
-            is_virtual,
-            butterpollo_media_policy::framegen::virtual_refresh(runtime_config),
-        );
-    }
-    framegen = framegen.with_vrr(
+    let (framegen, device_mode) = crate::display_session::frame_policy(
+        app.as_ref(),
+        &s.launch,
+        stream,
         runtime_config,
         is_virtual,
-        stream.vrr_low_latency || s.launch.vrr_requested,
-    );
-    if let Some(limit) = app
-        .as_ref()
-        .and_then(|a| serde_json::to_value(a).ok())
-        .and_then(|a| {
-            butterpollo_media_policy::lossless::options(
-                &a,
-                runtime_config,
-                f64::from(stream.fps_millihz()) / 1000.,
-            )
-        })
-        .and_then(|options| options.frame_limit)
-    {
-        framegen.rate = Rate(limit.saturating_mul(1000).min(1_000_000));
-        framegen.enabled = true;
-        framegen.follows_display = false;
-    }
-    let provider = butterpollo_win_io::limiter::provider_usable(runtime_config);
-    framegen = framegen.with_provider_available(provider);
-    if framegen.enabled {
-        #[cfg(not(any(test, feature = "test-support")))]
-        let nvidia = butterpollo_win_graphics::capture::stream_gpu_vendor(runtime_config)
-            .is_some_and(butterpollo_media_policy::encoder_gpu::is_nvidia);
-        #[cfg(any(test, feature = "test-support"))]
-        let nvidia = false;
-        framegen = framegen.for_gpu(nvidia);
-    }
+    )
+    .ok()?;
 
     *s.launch.limiter_policy.lock().unwrap() = Some(framegen.clone());
     let h = thread.h.clone();
     butterpollo_win_io::limiter::retarget_rate(runtime_config, &framegen, move || {
         crate::runtime::refresh_limiter_warnings(&h);
     });
+    Some(Retargeted {
+        output,
+        is_virtual,
+        display_rate: framegen.display_rate,
+        fixed_mode: device_mode.is_some(),
+    })
+}
+/// What [`retarget_frame_cap`] found out about the stream's display.
+pub(super) struct Retargeted {
+    output: String,
+    is_virtual: bool,
+    display_rate: butterpollo_media_policy::framegen::Rate,
+    /// The device chose its display's mode itself.
+    fixed_mode: bool,
+}
+
+/// Moves the game's frame cap to the stream's new rate, and retimes an owned virtual display off
+/// the encode thread.
+fn follow_rate_change(
+    thread: &SessionThread<'_>,
+    runtime_config: &Config,
+    prepared: &Arc<crate::display_session::Ready>,
+    stream: &butterpollo_media_policy::rtsp::Negotiated,
+) {
+    use butterpollo_media_policy::framegen::Rate;
+
+    let s = thread.s;
+    let Some(Retargeted {
+        output,
+        is_virtual,
+        display_rate,
+        fixed_mode,
+    }) = retarget_frame_cap(thread, runtime_config, prepared, stream)
+    else {
+        return;
+    };
+    crate::frame_generation::follow_stream(thread.h, s, stream);
 
     if is_virtual && !prepared.has_monitor_override() && prepared.active_streams() <= 1 {
         let (width, height) = stream.display_size();
@@ -235,18 +199,18 @@ fn follow_rate_change(
             runtime_config,
             width,
             height,
-            framegen.display_rate,
+            display_rate,
             stream.hdr,
             true,
         )
         .ok();
-        let target_rate = if device_mode.is_some() {
-            framegen.display_rate
+        let target_rate = if fixed_mode {
+            display_rate
         } else {
             request
                 .as_ref()
                 .and_then(|request| request.refresh)
-                .map_or(framegen.display_rate, Rate)
+                .map_or(display_rate, Rate)
         };
         let requested_hdr = request.and_then(|request| request.hdr);
         let gen_token = prepared.next_live_retime_gen();

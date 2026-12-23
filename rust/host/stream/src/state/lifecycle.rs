@@ -922,6 +922,7 @@ impl Host {
             usb: Default::default(),
             quick_suspend: Default::default(),
             curtain: Default::default(),
+            frame_generation: Default::default(),
             privacy_curtain: Default::default(),
             dvr: Default::default(),
             session: Mutex::new(session),

@@ -88,6 +88,10 @@ pub struct Negotiated {
     /// (`x-rl-video[0].recvBufKiB`); 0 when absent or unknown.
     #[serde(default)]
     pub client_recv_buf_kib: u32,
+    /// The refresh rate of the screen that shows the stream, in millihertz
+    /// (`x-rl-video[0].screenRateX100`); 0 when the client did not say.
+    #[serde(default)]
+    pub screen_rate_millihz: u32,
     /// The pace the client's calibration found loss-free, in Mbps
     /// (`x-ss-video[0].pyrowavePaceMbps`), 0 when it has none.
     #[serde(default)]
@@ -210,6 +214,7 @@ impl Default for Negotiated {
             pyrowave_client_link_mbps: 0,
             client_wireless: false,
             client_recv_buf_kib: 0,
+            screen_rate_millihz: 0,
             pyrowave_client_pace_mbps: 0,
             pyrowave_row_order: false,
             packet_size: 1024,
@@ -399,6 +404,17 @@ impl Negotiated {
             self.fps.saturating_mul(1000)
         }
     }
+    /// The rate generated frames go up to: the stream's, or the screen's when the client said
+    /// that its screen is slower. A rate no screen has is not believed.
+    pub fn generated_fps_millihz(&self) -> u32 {
+        const SLOWEST_SCREEN: u32 = 20_000;
+        let stream = self.fps_millihz();
+        if self.screen_rate_millihz >= SLOWEST_SCREEN {
+            stream.min(self.screen_rate_millihz)
+        } else {
+            stream
+        }
+    }
     /// Negotiated video FEC scheme (`Gf16` when the client opted in, else Moonlight `Gf8`).
     pub fn fec_scheme(&self) -> crate::fec_gf16::FecScheme {
         if self.fec_gf16 {
@@ -486,6 +502,11 @@ impl Negotiated {
         n.pyrowave_client_link_mbps = get("x-ss-video[0].pyrowaveLinkMbps", 0)?;
         n.client_wireless = get("x-rl-video[0].clientWireless", 0)? == 1;
         n.client_recv_buf_kib = get(rubylight_protocol::video_packet::RECV_BUF_KIB_ATTRIBUTE, 0)?;
+        n.screen_rate_millihz = get(
+            rubylight_protocol::video_packet::SCREEN_RATE_X100_ATTRIBUTE,
+            0,
+        )?
+        .saturating_mul(10);
         n.wifi_keepawake_ms = rubylight_protocol::wifi_keepawake::clamp_interval_ms(get(
             rubylight_protocol::wifi_keepawake::ANNOUNCE_ATTRIBUTE,
             0,

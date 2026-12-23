@@ -223,6 +223,8 @@ pub struct Host {
     pub quick_suspend: crate::quick_suspend::Tracker,
     /// The launch with a curtain, if any (`launch_curtain`).
     pub curtain: crate::launch_curtain::Tracker,
+    /// The stream menu's switch for generated frames (`frame_generation`).
+    pub frame_generation: crate::frame_generation::Switch,
     /// Physical monitor privacy curtain (`privacy_curtain_mode`).
     pub privacy_curtain: crate::privacy_curtain::PrivacyCurtain,
     /// Ended streams for the console's Sessions page, saved in the profile directory.

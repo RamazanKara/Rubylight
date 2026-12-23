@@ -17,6 +17,7 @@
     hint,
     options,
     empty = 'Use the host setting',
+    same,
   }: {
     draft: AppDraft;
     key: TextKey;
@@ -26,15 +27,17 @@
     options: Choice[];
     /** Label of the empty choice, which removes the key. */
     empty?: string;
+    /** A saved value that means the same as the empty choice. */
+    same?: string;
   } = $props();
 
   const id = $props.id();
-  const value = $derived(draft.text(key));
+  const value = $derived(draft.text(key) === same ? '' : draft.text(key));
   const known = $derived(options.find((option) => option.value === value));
 </script>
 
 <Field {label} {id} hint={known?.hint ?? hint}>
-  <select {id} class="select" bind:value={() => draft.text(key), (next) => draft.setText(key, next)}>
+  <select {id} class="select" bind:value={() => value, (next) => draft.setText(key, next)}>
     <option value="">{empty}</option>
     {#if value && !known}
       <option {value}>Saved custom choice</option>

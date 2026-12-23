@@ -184,7 +184,7 @@ fn run(
                 let trial = trials
                     .check_undo_display(owner, request.trial_id.as_deref(), &hdr)
                     .map_err(refused)?;
-                card_hdr::change_app(h, &trial.app, |app| {
+                h.change_app(&trial.app, |app| {
                     // Without a memory the click changed nothing: it was set so before.
                     butterpollo_session::card_hdr::undo(app);
                     Ok(())
@@ -196,7 +196,7 @@ fn run(
                 let uuid = card_hdr::running(h)
                     .and_then(|app| app.extra.get("uuid")?.as_str().map(str::to_owned))
                     .ok_or_else(|| refused(Refusal::NoDisplay))?;
-                card_hdr::change_app(h, &uuid, |app| {
+                h.change_app(&uuid, |app| {
                     butterpollo_session::card_hdr::play_on(app, &screen);
                     Ok(())
                 })

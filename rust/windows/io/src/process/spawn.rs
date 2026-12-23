@@ -227,11 +227,22 @@ enum WindowMode {
     NoConsole,
     /// Suppress both console creation and the process's initial `ShowWindow` (`SW_HIDE`).
     Hidden,
+    /// Ask for a first window that is minimised and leaves the window in front where it is
+    /// (`SW_SHOWMINNOACTIVE`).
+    Minimized,
 }
 
 impl WindowMode {
     fn from_hidden(hidden: bool) -> Self {
         if hidden { Self::Hidden } else { Self::Visible }
+    }
+    /// What `STARTUPINFO::wShowWindow` says, for a mode that says anything.
+    fn first_show(self) -> Option<u16> {
+        match self {
+            Self::Visible | Self::NoConsole => None,
+            Self::Hidden => Some(0),
+            Self::Minimized => Some(7),
+        }
     }
 }
 
@@ -307,6 +318,19 @@ impl Process {
         Self::spawn_command(program, &command, directory, target, extras, hidden, false)
     }
     pub fn spawn_detached(program: &Path, args: &[OsString], target: Target) -> Result<()> {
+        Self::spawn_detached_as(program, args, target, WindowMode::NoConsole)
+    }
+    /// [`Self::spawn_detached`] for a program that opens a window of its own while a game is
+    /// played: it is asked to open minimised, without taking the front.
+    pub fn spawn_detached_behind(program: &Path, args: &[OsString], target: Target) -> Result<()> {
+        Self::spawn_detached_as(program, args, target, WindowMode::Minimized)
+    }
+    fn spawn_detached_as(
+        program: &Path,
+        args: &[OsString],
+        target: Target,
+        window: WindowMode,
+    ) -> Result<()> {
         let command = command_line(program, args)?;
         Self::spawn_command_with(
             program,
@@ -314,7 +338,7 @@ impl Process {
             None,
             target,
             &BTreeMap::new(),
-            WindowMode::NoConsole,
+            window,
             true,
             true,
             None,
@@ -486,12 +510,12 @@ impl Process {
                         size_of::<STARTUPINFOW>()
                     } as u32,
                     lpDesktop: PWSTR(desktop.as_mut_ptr()),
-                    dwFlags: if window == WindowMode::Hidden {
+                    dwFlags: if window.first_show().is_some() {
                         STARTF_USESHOWWINDOW
                     } else {
                         STARTUPINFOW_FLAGS(0)
                     },
-                    wShowWindow: if window == WindowMode::Hidden { 0 } else { 1 },
+                    wShowWindow: window.first_show().unwrap_or(1),
                     ..Default::default()
                 },
                 lpAttributeList: LPPROC_THREAD_ATTRIBUTE_LIST(std::ptr::null_mut()),
@@ -525,7 +549,7 @@ impl Process {
                 } else {
                     PROCESS_CREATION_FLAGS(0)
                 }
-                | if matches!(window, WindowMode::NoConsole | WindowMode::Hidden) {
+                | if window != WindowMode::Visible {
                     CREATE_NO_WINDOW
                 } else {
                     PROCESS_CREATION_FLAGS(0)

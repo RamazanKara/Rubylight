@@ -5,40 +5,10 @@ use butterpollo_media_policy::hdr_picture::{Plan, Screen};
 use butterpollo_session::{card_hdr, state::App};
 use butterpollo_stream::state::Shared;
 use serde_json::{Value, json};
-use std::sync::{PoisonError, atomic::Ordering};
+use std::sync::PoisonError;
 
 fn is(app: &App, uuid: &str) -> bool {
     app.extra.get("uuid").and_then(Value::as_str) == Some(uuid)
-}
-
-/// Changes the library's app `uuid` with `change` and saves the library, as one save in the
-/// console does. The app stays its sync's: a sync writes only its own fields.
-pub(crate) fn change_app<T>(
-    h: &Shared,
-    uuid: &str,
-    change: impl FnOnce(&mut App) -> Result<T>,
-) -> Result<T> {
-    let mut apps = h.apps.write().unwrap_or_else(PoisonError::into_inner);
-    let mut next = apps.clone();
-    let app = next
-        .iter_mut()
-        .find(|app| is(app, uuid))
-        .context("the game is no longer in the library")?;
-    let result = change(app)?;
-    h.assign_apps(&mut next)?;
-    let mut document = h
-        .app_document
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    document["apps"] = serde_json::to_value(&next)?;
-    h.save_apps(&document)?;
-    *apps = next;
-    *h.app_document
-        .write()
-        .unwrap_or_else(PoisonError::into_inner) = document;
-    h.config_version.fetch_add(1, Ordering::Release);
-    Ok(result)
 }
 
 /// The PC's displays; none when Windows does not list them, which reads as "connect one".
@@ -73,7 +43,7 @@ pub(crate) fn console(h: &Shared, data: &Value) -> Result<Value> {
         "action must be play, undo, hdr10 or windows"
     );
     let screens = screens();
-    let view = change_app(h, uuid, |app| {
+    let view = h.change_app(uuid, |app| {
         let plan = card_hdr::plan(app, &screens).context("this game asks Windows for HDR")?;
         match (action, plan) {
             ("undo", _) => anyhow::ensure!(

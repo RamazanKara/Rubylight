@@ -4609,7 +4609,7 @@
 "The folder chosen holds another version of the co-op helper": "Der gewählte Ordner enthält eine andere Version des Koop-Helfers",
 "The folder wasn’t forgotten": "Der Ordner wurde nicht vergessen",
 "The following applications inside the workstation will stop:": "Diese Anwendungen der Arbeitsstation werden beendet:",
-"The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate.": "Bildrate, bis zu der Lossless Scaling Bilder erzeugt. Leer lassen, um die Stream-Bildrate zu verwenden.",
+"The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower.": "Bildrate, bis zu der Lossless Scaling Bilder erzeugt. Leer lassen, um die Stream-Bildrate zu verwenden, oder die Bildwiederholrate des Geräts, wenn sie niedriger ist.",
 "The game": "Das Spiel",
 "The game cannot be suspended while guests are watching or playing.": "Das Spiel kann nicht pausiert werden, solange Gäste zuschauen oder mitspielen.",
 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC.": "Das Spiel schloss sich gleich nach dem Start. Vielleicht braucht es seinen Launcher oder darf auf diesem PC nur einmal laufen.",

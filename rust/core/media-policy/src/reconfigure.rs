@@ -54,6 +54,11 @@ impl Mode {
     /// else stays as negotiated.
     pub fn apply_to(&self, stream: &mut Negotiated, cap: Option<(u32, u32)>) {
         stream.set_display_size((self.width, self.height), cap);
+        if stream.fps_millihz() != self.fps_millihz {
+            // A device asks for another rate as its screen changes: what it said of its screen
+            // at the start does not hold for this one.
+            stream.screen_rate_millihz = 0;
+        }
         stream.rate_millihz = self.fps_millihz;
         stream.fps = self.fps_millihz.saturating_add(500) / 1000;
     }

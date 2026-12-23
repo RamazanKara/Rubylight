@@ -308,6 +308,8 @@ pub struct Session<P = (), A = ()> {
     /// keyframe from the video loop, and answers from the display's worker. Shared with the
     /// display while the stream shows it; takes nothing unless the stream negotiated it.
     pub screen_changes: Arc<butterpollo_media_policy::screen_change::ScreenChanges>,
+    /// The game's frame cap is to be worked out again: the video loop does it, once.
+    pub frame_cap_due: AtomicBool,
     pub stats: Stats,
     /// The stream doctor's session-only remedies (`native::doctor`), which end with the stream.
     pub doctor: std::sync::Mutex<crate::native::doctor::Trials>,
@@ -511,6 +513,7 @@ impl<P, A> Session<P, A> {
             chacha20_key,
             rate_changes: Default::default(),
             screen_changes: Default::default(),
+            frame_cap_due: AtomicBool::new(false),
             stats: Stats::default(),
             doctor: Default::default(),
             started,

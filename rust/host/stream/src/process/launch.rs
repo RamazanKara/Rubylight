@@ -526,27 +526,13 @@ pub(super) fn launch_with_environment(
     }
     running.playnite_fullscreen = fullscreen;
     if let (Some(options), Some(baseline)) = (lossless, baseline) {
-        let folder: Box<dyn Fn() -> Option<String> + Send> = match &running.playnite {
-            Some(launch) => Box::new(launch.folder()),
-            None => {
-                let steam = app
-                    .extra
-                    .get("steam-install-dir")
-                    .or_else(|| app.extra.get("launcher-install-dir"))
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|folder| !folder.trim().is_empty())
-                    .map(str::to_owned)
-                    .or_else(|| (!running.working.is_empty()).then(|| running.working.clone()));
-                Box::new(move || steam.clone())
-            }
-        };
-        running.lossless = Some(crate::lossless::Session::start(
+        running.launch_lossless(
+            &app,
             options,
             config.get("lossless_scaling_path", "").to_owned(),
             baseline,
-            running.child.as_ref().map_or(0, |child| child.pid),
-            folder,
-        ));
+            crate::frame_generation::told(h, &app, false),
+        );
     }
     Ok(running)
 }

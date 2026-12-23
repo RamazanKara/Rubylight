@@ -4641,7 +4641,7 @@
 "The folder chosen holds another version of the co-op helper": "所选文件夹中是其他版本的合作助手",
 "The folder wasn’t forgotten": "未能忘记该文件夹",
 "The following applications inside the workstation will stop:": "工作站中的以下应用程序将会停止：",
-"The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate.": "Lossless Scaling 最高生成到的帧率。留空则使用串流帧率。",
+"The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower.": "Lossless Scaling 最高生成到的帧率。留空则使用串流帧率；如果设备屏幕的刷新率更低，则使用屏幕刷新率。",
 "The game": "游戏",
 "The game cannot be suspended while guests are watching or playing.": "有访客在观看或游玩时，无法暂停游戏。",
 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC.": "游戏启动后立即关闭了。它可能需要自己的启动器，或只允许在此电脑上运行一个副本。",

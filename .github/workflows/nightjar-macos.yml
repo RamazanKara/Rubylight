@@ -1,19 +1,23 @@
 # Test-only branch, never merged: what macOS does with a Metal layer's color space (#315).
-# Started by hand, on an Intel Mac: gh workflow run nightjar-macos.yml --ref probe/mac-layer-space
+# Started by hand, on an Intel Mac: gh workflow run nightjar-macos.yml --ref probe/mac-layer-space -f what=layer
+# `time` is the layer probe, whose last run is 51311294824. `layer` is whether an SDR picture after an HDR one
+# gets its layer back, with the SDL Nightjar ships and once more without the repair.
 name: Nightjar macOS
 
 on:
   workflow_dispatch:
     inputs:
-      include_intel:
-        type: boolean
-        default: true
+      what:
+        type: choice
+        options: [layer, time]
+        default: layer
 
 permissions:
   contents: read
 
 jobs:
   probe:
+    if: inputs.what == 'time'
     name: Layer color space on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -35,3 +39,43 @@ jobs:
       - name: With a wide profile (Display P3)
         if: always()
         run: '"$RUNNER_TEMP/layer_space" "/System/Library/ColorSync/Profiles/Display P3.icc"'
+
+  after-hdr:
+    if: inputs.what == 'layer'
+    name: SDR after HDR on macos-15-intel
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      RUSTUP_TOOLCHAIN: '1.98.1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_PANIC: unwind
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Install build tools
+        run: |
+          bash client/scripts/install-apple-build-tools.sh nasm
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+      # The SDL and FFmpeg main's Mac job built. Nothing is saved from here.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: client/protocol/target/macos-native/x86_64-*/prefix
+          key: macos-media-x86_64-regular-${{ hashFiles('client/protocol/desktop-media/macos-deps.sh', 'client/protocol/desktop-media/ffmpeg-patches/macos/*.patch', 'client/protocol/vendor/sdl3-src/patches/metal-command-queue.patch', 'client/protocol/vendor/sdl3-src/patches/event-wakeup-race.patch', 'client/protocol/vendor/sdl3-src/patches/display-hdr-state.patch', 'client/protocol/vendor/sdl3-src/patches/texture-headroom.patch') }}
+      - name: As it is for the release, without the Intel commit
+        run: bash probe/layer_after_hdr.sh 3e96923fc4
+      - name: Without the repair, must fail
+        if: always()
+        run: bash probe/layer_after_hdr.sh 3e96923fc4 broken
+      - name: With the Intel commit
+        if: always()
+        run: bash probe/layer_after_hdr.sh b6009b358d
+      - name: The whole --check-metal, for information only
+        if: always()
+        continue-on-error: true
+        working-directory: client/protocol
+        run: target/debug/examples/layer_after_hdr all

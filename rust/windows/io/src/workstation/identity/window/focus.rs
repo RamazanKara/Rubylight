@@ -17,6 +17,7 @@
 //! nor prove that content or child controls inside the exact target are safe.
 
 mod input;
+mod menu;
 pub use input::WindowInput;
 
 use super::{
@@ -921,7 +922,7 @@ mod tests {
         assert_eq!(verify_no_enabled_popup(root.0, thread).unwrap(), root.0);
     }
 
-    fn valid_evidence() -> WindowEvidence {
+    pub(super) fn valid_evidence() -> WindowEvidence {
         WindowEvidence {
             handle: HANDLE,
             process: WindowProcessEvidence {
@@ -962,7 +963,7 @@ mod tests {
         }
     }
 
-    fn valid_observed(handle: usize) -> ObservedWindow {
+    pub(super) fn valid_observed(handle: usize) -> ObservedWindow {
         ObservedWindow {
             handle,
             root: HANDLE,

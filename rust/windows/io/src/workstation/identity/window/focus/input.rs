@@ -414,6 +414,14 @@ impl BoundWindow {
             }
         }
         self.recheck_worker(&self.worker)?;
+        self.check_input_target()
+    }
+
+    /// The program takes input, or its own open menu does. The first press then closes the menu.
+    pub(in super::super) fn check_input_target(&self) -> Result<()> {
+        if self.own_menu()?.is_some() {
+            return Ok(());
+        }
         self.check_keyboard_target()
     }
 
@@ -505,7 +513,7 @@ impl WindowInput {
             ensure!(!self.retired && self.thread == std::thread::current().id());
             // SAFETY: read-only query of the current foreground HWND.
             if unsafe { GetForegroundWindow() } == hwnd_of(self.window.handle())
-                && self.window.check_keyboard_target().is_ok()
+                && self.window.check_input_target().is_ok()
             {
                 return Ok(());
             }
@@ -809,6 +817,12 @@ impl WindowInput {
     /// Release everything at the exact windows that got it. `Ok` means that nothing is held
     /// any more, also if such a window was closed or resized in the meantime.
     pub fn release(&mut self) -> Result<()> {
+        let released = self.release_held();
+        self.retired = true;
+        released
+    }
+
+    fn release_held(&mut self) -> Result<()> {
         let pen_result = if self.pen_device.is_some() || self.pen_state.is_active() {
             self.release_pen_device()
         } else {
@@ -833,7 +847,6 @@ impl WindowInput {
             self.window.worker.require_supervised_child()?;
             release_at_changed_window(target, up)
         });
-        self.retired = true;
         pen_result?;
         held_result?;
         if window_changed {
@@ -935,8 +948,31 @@ impl Endpoint for WindowInput {
         if self.send(event).is_ok() {
             return Ok(true);
         }
+        if self.menu_open()? {
+            // It opened just now. The caller asks for it again.
+            return Ok(false);
+        }
         self.release().map_err(|_| ProviderError::Unavailable)?;
         Ok(false)
+    }
+    fn menu_open(&mut self) -> Result<bool, ProviderError> {
+        if menu::foreground_menu().is_none() {
+            return Ok(false);
+        }
+        // On the full desktop another window may be in front by now. Without one that takes
+        // input the caller's own checks refuse.
+        let _ = self.refresh_desktop();
+        if self.check().is_err() || !self.window.own_menu().is_ok_and(|menu| menu.is_some()) {
+            return Ok(false);
+        }
+        self.release_held()
+            .map_err(|_| ProviderError::Unavailable)?;
+        Ok(true)
+    }
+    fn close_menu(&mut self) -> Result<(), ProviderError> {
+        // A menu that is still open after this swallows the next press as well.
+        let _ = self.check().and_then(|()| self.window.close_own_menu());
+        Ok(())
     }
     fn release_pen(&mut self) -> Result<bool, ProviderError> {
         match self.release_pen_device() {

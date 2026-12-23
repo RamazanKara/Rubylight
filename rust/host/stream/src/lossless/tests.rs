@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::bail;
 fn sample(pid: u32, path: &str, cpu_time: u64, memory_mb: u64) -> Sample {
     Sample {
         process: butterpollo_session::steam::Process {

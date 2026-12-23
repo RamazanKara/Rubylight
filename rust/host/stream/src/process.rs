@@ -100,7 +100,9 @@ pub struct RunningApp {
     /// The saved choice of generated frames does not run in this game.
     frame_generation_waits: Option<Waits>,
     /// Why Lossless Scaling does not run for this game, though it was asked to.
-    frame_generation_failed: Option<String>,
+    frame_generation_failed: Option<crate::lossless::Cause>,
+    /// Generated frames were switched on in the stream's menu and have not run since.
+    frame_generation_asked: bool,
     /// Whether the app starts a program, and when its own command started, after the
     /// preparation commands (100 ns since 1601, as process creation times).
     launches: bool,
@@ -352,6 +354,7 @@ impl RunningApp {
             lossless: None,
             frame_generation_waits: None,
             frame_generation_failed: None,
+            frame_generation_asked: false,
             launches: !app.cmd.trim().is_empty()
                 || (!app.name.eq_ignore_ascii_case("Desktop")
                     && app

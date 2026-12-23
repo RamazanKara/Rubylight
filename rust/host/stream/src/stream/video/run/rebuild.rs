@@ -19,12 +19,11 @@ pub(super) fn apply_pending_reconfigure(
     let requested = {
         let mut reconfigure = s.reconfigure.lock().unwrap();
         let requested = reconfigure.take_due(Instant::now());
-        if let Some(to) = requested {
-            s.rate_changes.taken(to);
-        }
-        requested
+        requested.map(|to| (to, s.rate_changes.taken(to)))
     };
-    let Some(to) = requested else { return };
+    let Some((to, picked)) = requested else {
+        return;
+    };
     let from = butterpollo_media_policy::reconfigure::Mode::of(stream);
     let enabled = true;
     match butterpollo_media_policy::reconfigure::refusal(stream, enabled) {
@@ -51,12 +50,13 @@ pub(super) fn apply_pending_reconfigure(
                 "reconfigure requested"
             );
             to.apply_to(stream, resolution_cap);
+            stream.screen_rate_millihz = to.screen_rate_millihz(&s.effective_config());
             report_stream_resolution_cap(stream, resolution_cap, &s.launch.warnings);
             if (to.width, to.height) != (from.width, from.height) {
                 thread.follow_size(prepared, stream.display_size());
             }
             if to.fps_millihz != from.fps_millihz {
-                follow_rate_change(thread, runtime_config, prepared, stream);
+                follow_rate_change(thread, runtime_config, prepared, stream, picked);
             }
             s.rebuild_link_rate(
                 stream,
@@ -87,6 +87,7 @@ pub(super) fn rollback_mode_switch(
     let s = thread.s;
     let to = butterpollo_media_policy::reconfigure::Mode::of(stream);
     from.apply_to(stream, resolution_cap);
+    stream.screen_rate_millihz = from.screen_rate_millihz(&s.effective_config());
     report_stream_resolution_cap(stream, resolution_cap, &s.launch.warnings);
     // The link rate, and the display or co-op window, were
     // already set for the refused mode.
@@ -96,7 +97,7 @@ pub(super) fn rollback_mode_switch(
         thread.follow_size(prepared, stream.display_size());
     }
     if to.fps_millihz != from.fps_millihz {
-        follow_rate_change(thread, c, prepared, stream);
+        follow_rate_change(thread, c, prepared, stream, false);
     }
     refuse_switch(
         s,
@@ -126,6 +127,11 @@ pub(super) fn retarget_frame_cap(
     if s.launch.nucleus.is_some() || prepared.is_game_window() {
         return None;
     }
+    // Half of what Lossless Scaling generates up to now, not of a rate the stream came down to.
+    let stream = &butterpollo_media_policy::rtsp::Negotiated {
+        generated_rate_millihz: crate::frame_generation::running_rate_millihz(thread.h, s),
+        ..stream.clone()
+    };
     let app = crate::stream::launch_app(thread.h, &s.launch);
     if let Err(error) = prepared.follow_settings(app.as_ref(), &s.launch, stream, runtime_config) {
         tracing::warn!(
@@ -172,12 +178,13 @@ pub(super) struct Retargeted {
 }
 
 /// Moves the game's frame cap to the stream's new rate, and retimes an owned virtual display off
-/// the encode thread.
+/// the encode thread. `picked`: the rate was chosen in the stream's menu.
 fn follow_rate_change(
     thread: &SessionThread<'_>,
     runtime_config: &Config,
     prepared: &Arc<crate::display_session::Ready>,
     stream: &butterpollo_media_policy::rtsp::Negotiated,
+    picked: bool,
 ) {
     use butterpollo_media_policy::framegen::Rate;
 
@@ -191,7 +198,7 @@ fn follow_rate_change(
     else {
         return;
     };
-    crate::frame_generation::follow_stream(thread.h, s, stream);
+    crate::frame_generation::follow_rate(thread.h, s, stream, picked);
 
     if is_virtual && !prepared.has_monitor_override() && prepared.active_streams() <= 1 {
         let (width, height) = stream.display_size();

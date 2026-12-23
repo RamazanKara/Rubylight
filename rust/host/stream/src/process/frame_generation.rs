@@ -1,6 +1,6 @@
 //! Lossless Scaling for the running app: started with its game, or turned on while the game runs.
 use super::{RunningApp, focus::game_trees};
-use crate::lossless::{Game, Session, Told};
+use crate::lossless::{Cause, Game, Session, Told};
 use butterpollo_media_policy::lossless::Options;
 use butterpollo_session::{state::App, steam::Process};
 use std::sync::{
@@ -118,10 +118,20 @@ impl RunningApp {
         self.frame_generation_waits = None;
         self.frame_generation_waits = waits;
     }
-    pub(crate) fn frame_generation_failed(&self) -> Option<&str> {
-        self.frame_generation_failed.as_deref()
+    pub(crate) fn frame_generation_waits(&self) -> bool {
+        self.frame_generation_waits.is_some()
     }
-    pub(crate) fn set_frame_generation_failed(&mut self, reason: Option<String>) {
-        self.frame_generation_failed = reason;
+    pub(crate) fn frame_generation_failed(&self) -> Option<Cause> {
+        self.frame_generation_failed
+    }
+    pub(crate) fn set_frame_generation_failed(&mut self, cause: Option<Cause>) {
+        self.frame_generation_failed = cause;
+    }
+    /// Whether the switch in the stream's menu still has to show that it worked.
+    pub(crate) fn frame_generation_asked(&self) -> bool {
+        self.frame_generation_asked
+    }
+    pub(crate) fn set_frame_generation_asked(&mut self, asked: bool) {
+        self.frame_generation_asked = asked;
     }
 }

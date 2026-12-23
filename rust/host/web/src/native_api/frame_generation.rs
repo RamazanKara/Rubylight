@@ -14,6 +14,7 @@ use butterpollo_session::{
 };
 use butterpollo_stream::{
     frame_generation::{self, Refused, State as Generated, Status},
+    lossless::Cause,
     pc_access,
     state::Shared,
     tls::Connection,
@@ -21,7 +22,8 @@ use butterpollo_stream::{
 use rubylight_native_api::{
     error::ErrorCode,
     frame_generation::{
-        BASE_FPS, FrameGenerationRequest, FrameGenerationState, FrameGenerationStatus,
+        BASE_FPS, FrameGenerationReason, FrameGenerationRequest, FrameGenerationState,
+        FrameGenerationStatus,
     },
 };
 
@@ -33,12 +35,12 @@ fn require_change(client: &Client) -> Result<(), Failure> {
 }
 
 fn to_wire(status: Status, can_change: bool) -> FrameGenerationStatus {
-    let (state, message) = match status.state {
+    let (state, reason) = match status.state {
         Generated::Off => (FrameGenerationState::Off, None),
         Generated::Starting => (FrameGenerationState::Starting, None),
         Generated::On => (FrameGenerationState::On, None),
         Generated::NextStart => (FrameGenerationState::NextStart, None),
-        Generated::Failed(reason) => (FrameGenerationState::Failed, Some(reason)),
+        Generated::Failed(cause) => (FrameGenerationState::Failed, Some(reason_of(cause))),
     };
     FrameGenerationStatus {
         state,
@@ -48,8 +50,18 @@ fn to_wire(status: Status, can_change: bool) -> FrameGenerationStatus {
         holds_base: status.holds_base,
         replaces_game_frames: status.replaces_game_frames,
         can_change,
-        message,
+        reason,
         app: status.app,
+    }
+}
+
+fn reason_of(cause: Cause) -> FrameGenerationReason {
+    match cause {
+        Cause::NeverOpened => FrameGenerationReason::NeverOpened,
+        Cause::NoHotkey => FrameGenerationReason::NoHotkey,
+        Cause::Closed => FrameGenerationReason::Closed,
+        Cause::NotInFront => FrameGenerationReason::NotInFront,
+        Cause::NotStarted => FrameGenerationReason::NotStarted,
     }
 }
 
@@ -72,7 +84,7 @@ pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) 
             holds_base: false,
             replaces_game_frames: false,
             can_change: false,
-            message: None,
+            reason: None,
             app: String::new(),
         },
     };

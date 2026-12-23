@@ -378,6 +378,21 @@ fn an_answer_recorded_after_the_loops_look_is_taken_on_the_next_one() {
     assert!(!changes.queued());
 }
 
+/// A rate from the menu comes as 0x553C, one of Automatic quality's as 0x5532.
+#[test]
+fn a_rate_picked_in_the_menu_is_told_from_automatic_qualitys() {
+    let changes = RateChanges::default();
+    let mut reconfigure = Reconfiguration::new(mode(1920, 1080, 60));
+    let picked = decide(&request(1, 0, 120), &stream(), &config(0));
+    changes.record(&picked, &mut reconfigure, Instant::now());
+    assert!(changes.taken(mode(1920, 1080, 120)));
+    changes.switched(mode(1920, 1080, 120), None);
+    assert!(!changes.taken(mode(1920, 1080, 90)));
+    // A later 0x5532 request took the picked rate's place.
+    changes.record(&picked, &mut reconfigure, Instant::now());
+    assert!(!changes.taken(mode(1536, 864, 60)));
+}
+
 #[test]
 fn rates_switch_up_to_the_ceiling_and_keep_the_size() {
     let up = decide(&request(1, 0, 120), &stream(), &config(0));

@@ -78,6 +78,18 @@ fn worker(f: &Fixture, state: Worker) {
     let standing = crate::lossless::Session::standing(options, state);
     with_running(&f.host, &app, |running| running.set_lossless(standing)).unwrap();
 }
+/// The switch in the menu was pressed for the game and has not shown that it works.
+fn asked(f: &Fixture) {
+    with_running(&f.host, &app(f, GAME), |running| {
+        running.set_frame_generation_asked(true);
+    })
+    .unwrap();
+}
+/// Whether the game's cap counts on generated frames.
+fn caps(f: &Fixture, stream: &Session) -> bool {
+    let running = crate::stream::launch_app(&f.host, &stream.launch).unwrap();
+    Choice::of(&values(&running)).enabled
+}
 fn target(f: &Fixture) -> Option<f64> {
     with_running(&f.host, &app(f, GAME), |running| {
         running.lossless().unwrap().options().profile.target_fps
@@ -147,8 +159,9 @@ fn a_game_that_generates_its_own_frames_gets_that_back_when_switched_off() {
 
     // The same after a start that failed.
     set(&f.host, &device.uuid, ON).unwrap();
-    worker(&f, Worker::Failed("it closed again".into()));
-    give_up(&f.host, &app(&f, GAME), "it closed again".into(), true);
+    asked(&f);
+    worker(&f, Worker::Failed(Cause::Closed));
+    give_up(&f.host, &app(&f, GAME), Cause::Closed);
     assert_eq!(mode(&app(&f, GAME)), Some("game-provided".into()));
     let failed = status(&f.host, &device.uuid).unwrap();
     assert!(matches!(failed.state, State::Failed(_)) && failed.replaces_game_frames);
@@ -191,10 +204,11 @@ fn a_switch_that_never_took_goes_back_to_off_and_says_why() {
     let (device, stream) = play(&f, GAME);
     let game = app(&f, GAME);
     save(&f.host, &game, ON).unwrap();
-    worker(&f, Worker::Failed("it closed again".into()));
-    give_up(&f.host, &app(&f, GAME), "it closed again".into(), true);
+    asked(&f);
+    worker(&f, Worker::Failed(Cause::Closed));
+    give_up(&f.host, &app(&f, GAME), Cause::Closed);
     let after = status(&f.host, &device.uuid).unwrap();
-    assert_eq!(after.state, State::Failed("it closed again".into()));
+    assert_eq!(after.state, State::Failed(Cause::Closed));
     // The base rate stays for the next try.
     assert_eq!(saved(&f), OFF);
     assert!(stream.frame_cap_due.load(Ordering::Acquire));
@@ -210,18 +224,21 @@ fn one_that_ran_and_was_closed_is_tried_again_at_the_next_start() {
     let f = host(json!({}));
     let (device, stream) = play(&f, GAME);
     save(&f.host, &app(&f, GAME), ON).unwrap();
-    worker(&f, Worker::Failed("closed on the PC".into()));
-    give_up(&f.host, &app(&f, GAME), "closed on the PC".into(), false);
+    asked(&f);
+    worker(&f, Worker::On);
+    told(&f.host, &app(&f, GAME))(&Worker::On);
+    worker(&f, Worker::Failed(Cause::Closed));
+    give_up(&f.host, &app(&f, GAME), Cause::Closed);
     let after = status(&f.host, &device.uuid).unwrap();
-    assert_eq!(after.state, State::Failed("closed on the PC".into()));
+    assert_eq!(after.state, State::Failed(Cause::Closed));
     assert_eq!(saved(&f), ON);
     // Until then the game runs without its cap.
-    let running = crate::stream::launch_app(&f.host, &stream.launch).unwrap();
-    assert!(!Choice::of(&values(&running)).enabled);
+    assert!(!caps(&f, &stream));
 
     // News of a worker that is not there any more changes nothing.
     worker(&f, Worker::On);
-    give_up(&f.host, &app(&f, GAME), "late".into(), true);
+    asked(&f);
+    give_up(&f.host, &app(&f, GAME), Cause::NotStarted);
     assert_eq!(saved(&f), ON);
     assert!(
         with_running(&f.host, &app(&f, GAME), |running| running
@@ -232,25 +249,133 @@ fn one_that_ran_and_was_closed_is_tried_again_at_the_next_start() {
 }
 
 #[test]
-fn the_cap_follows_once_lossless_scaling_runs() {
+fn a_switch_pressed_beside_a_running_lossless_scaling_goes_back_to_off_as_well() {
+    // It scaled the game without generated frames, or the console's start left it there.
+    let f = host(json!({"lossless-scaling-enabled": true}));
+    let (device, _stream) = play(&f, GAME);
+    worker(&f, Worker::On);
+    set(&f.host, &device.uuid, ON).unwrap();
+    worker(&f, Worker::Failed(Cause::NoHotkey));
+    give_up(&f.host, &app(&f, GAME), Cause::NoHotkey);
+    assert_eq!(saved(&f), OFF);
+
+    // Pressed again after a failure whose choice stayed on.
+    save(&f.host, &app(&f, GAME), ON).unwrap();
+    worker(&f, Worker::Failed(Cause::Closed));
+    give_up(&f.host, &app(&f, GAME), Cause::Closed);
+    assert_eq!(saved(&f), ON);
+    set(&f.host, &device.uuid, ON).unwrap();
+    worker(&f, Worker::Failed(Cause::NotStarted));
+    give_up(&f.host, &app(&f, GAME), Cause::NotStarted);
+    assert_eq!(saved(&f), OFF);
+}
+
+#[test]
+fn the_cap_follows_lossless_scaling_as_it_comes_and_goes() {
     let f = host(json!({}));
     let (_device, stream) = play(&f, GAME);
     let game = app(&f, GAME);
     save(&f.host, &game, ON).unwrap();
-    with_running(&f.host, &game, |running| {
-        let waits = Waits::new(&f.host.frame_generation.waits, game.id());
-        running.set_frame_generation_waits(Some(waits));
-    });
-    let caps = || {
-        let running = crate::stream::launch_app(&f.host, &stream.launch).unwrap();
-        Choice::of(&values(&running)).enabled
-    };
-    assert!(!caps());
-    let told = told(&f.host, &game, true);
+    worker(&f, Worker::On);
+    let due = || stream.frame_cap_due.swap(false, Ordering::AcqRel);
+    assert!(caps(&f, &stream) && !due());
+    let told = told(&f.host, &game);
+    // Started again for another stream: nothing is generated meanwhile, so the cap opens.
     told(&Worker::Starting);
-    assert!(!caps() && !stream.frame_cap_due.load(Ordering::Acquire));
+    assert!(!caps(&f, &stream) && due());
     told(&Worker::On);
-    assert!(caps() && stream.frame_cap_due.load(Ordering::Acquire));
+    assert!(caps(&f, &stream) && due());
+}
+
+#[test]
+fn a_game_nobody_generates_frames_for_is_not_held_at_half() {
+    // Taken over after the host crashed, or chosen in the console while the game ran.
+    let f = host(json!({"frame-generation-mode": "lossless-scaling"}));
+    let (device, stream) = play(&f, GAME);
+    let shown = Negotiated {
+        fps: 120,
+        ..Default::default()
+    };
+    assert!(caps(&f, &stream));
+    follow_stream(&f.host, &stream, &shown);
+    assert!(!caps(&f, &stream));
+    assert!(stream.frame_cap_due.swap(false, Ordering::AcqRel));
+    assert_eq!(
+        status(&f.host, &device.uuid).unwrap().state,
+        State::NextStart
+    );
+    // Once is enough.
+    follow_rate(&f.host, &stream, &shown, false);
+    assert!(!stream.frame_cap_due.load(Ordering::Acquire));
+
+    // Lossless Scaling failed before the game counted as the running one: nobody heard it.
+    let (_device, stream) = play(&f, GAME);
+    worker(&f, Worker::Failed(Cause::NotStarted));
+    follow_stream(&f.host, &stream, &shown);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !stream.frame_cap_due.load(Ordering::Acquire) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!caps(&f, &stream));
+    let after = status(&f.host, &device.uuid).unwrap();
+    assert_eq!(after.state, State::Failed(Cause::NotStarted));
+}
+
+#[test]
+fn the_cap_is_half_of_what_runs_and_not_of_a_rate_the_stream_came_down_to() {
+    let f = host(json!({"frame-generation-mode": "lossless-scaling"}));
+    let (device, stream) = play(&f, GAME);
+    worker(&f, Worker::On);
+    let shown = |fps| Negotiated {
+        fps,
+        ..Default::default()
+    };
+    assert_eq!(running_rate_millihz(&f.host, &stream), 120_000);
+    // Automatic quality on a weak network, then a slower device: Lossless Scaling runs on.
+    follow_rate(&f.host, &stream, &shown(90), false);
+    follow_stream(&f.host, &stream, &shown(60));
+    assert_eq!(running_rate_millihz(&f.host, &stream), 120_000);
+    let now = status(&f.host, &device.uuid).unwrap();
+    assert_eq!((now.state, now.target_fps), (State::On, 120));
+    // That stream began with half of its own rate as the cap.
+    assert!(stream.frame_cap_due.swap(false, Ordering::AcqRel));
+    let cap = |up_to| {
+        let config = f.host.config.read().unwrap().clone();
+        let mut stream_now = shown(60);
+        stream_now.generated_rate_millihz = up_to;
+        let app = app(&f, GAME);
+        let policy = crate::display_session::frame_policy(
+            Some(&app),
+            &stream.launch,
+            &stream_now,
+            &config,
+            true,
+        );
+        policy.unwrap().0.rate.0
+    };
+    assert_eq!((cap(0), cap(120_000)), (30_000, 60_000));
+
+    // The same rate again changes nothing at all.
+    follow_stream(&f.host, &stream, &shown(120));
+    assert!(!stream.frame_cap_due.load(Ordering::Acquire));
+    // A faster device starts it again, and the cap opens until it runs.
+    follow_stream(&f.host, &stream, &shown(240));
+    let now = status(&f.host, &device.uuid).unwrap();
+    assert_eq!((now.state, now.target_fps), (State::Starting, 240));
+    assert!(!caps(&f, &stream) && stream.frame_cap_due.load(Ordering::Acquire));
+}
+
+#[test]
+fn a_game_that_was_started_again_meanwhile_keeps_its_new_lossless_scaling() {
+    let f = host(json!({"frame-generation-mode": "lossless-scaling"}));
+    let (device, _stream) = play(&f, GAME);
+    worker(&f, Worker::On);
+    let played = played(&f.host, &device.uuid).unwrap();
+    start(&f.host, &played);
+    let state = with_running(&f.host, &app(&f, GAME), |running| {
+        running.lossless().unwrap().state()
+    });
+    assert_eq!(state, Some(Worker::On));
 }
 
 #[test]
@@ -266,6 +391,7 @@ fn frames_are_generated_up_to_what_the_only_stream_of_the_game_shows() {
     follow_stream(&f.host, &stream, &shown(120, 90_000));
     assert_eq!(target(&f), Some(90.));
     // Moonlight does not say what its screen shows.
+    worker(&f, Worker::On);
     follow_stream(&f.host, &stream, &shown(120, 0));
     assert_eq!(target(&f), Some(120.));
 
@@ -273,7 +399,7 @@ fn frames_are_generated_up_to_what_the_only_stream_of_the_game_shows() {
     let mut second = device(&f);
     second.uuid = "second".into();
     let other = watch(&f, &second, &app(&f, GAME));
-    follow_stream(&f.host, &other, &shown(60, 0));
+    follow_stream(&f.host, &other, &shown(90, 0));
     assert_eq!(target(&f), Some(120.));
 }
 

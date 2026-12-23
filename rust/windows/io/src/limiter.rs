@@ -905,6 +905,18 @@ struct RetargetOps<Avail, StandDown, RetargetCap, ApplyFromNone> {
     apply_from_none: ApplyFromNone,
 }
 
+/// Whether one stream alone holds the cap, and RTSS or nothing yet applies it.
+fn movable(state: &State) -> bool {
+    state.users == 1
+        && !state.shared
+        && !state.follow.as_ref().is_some_and(|follow| follow.shared)
+        && (state.active == "rtss" || state.active == "none")
+}
+/// Whether [`retarget_rate`] can change the cap of the game that runs.
+pub fn can_retarget() -> bool {
+    movable(&state().lock().unwrap())
+}
+
 fn begin_retarget(
     state: &mut State,
     root: &Path,
@@ -912,11 +924,7 @@ fn begin_retarget(
     clamp_on: bool,
     explicit: bool,
 ) -> Option<u64> {
-    if state.users != 1
-        || state.shared
-        || state.follow.as_ref().is_some_and(|follow| follow.shared)
-        || (state.active != "rtss" && state.active != "none")
-    {
+    if !movable(state) {
         return None;
     }
     if retarget_pending(state, root.to_path_buf(), policy, clamp_on, explicit, None) {

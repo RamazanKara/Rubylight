@@ -282,7 +282,7 @@ impl<'a> ExactWindow<'a> {
             feed.recheck()?;
             Ok(feed)
         })()
-        .map_err(|_| anyhow::anyhow!("could not open the selected window"))
+        .context("could not open the selected window")
     }
 
     /// The caller must attest the limited child and its exact active monitor

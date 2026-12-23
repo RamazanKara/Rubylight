@@ -3,7 +3,7 @@
 
 mod playback;
 mod services;
-use super::service::{Answer, Operation, Process, Setup};
+use super::service::{self, Answer, LastWords, Operation, Process, Setup, Step};
 use super::{POLL, Pipe, ProviderResult, WorkstationMedia, private, process};
 use crate::audio_route::workstation::{
     ChildPlaybackPin, FirstSound, Opening, PinRefusal, PlaybackCandidate,
@@ -289,12 +289,21 @@ impl<F: WindowFactory> WorkerHandler<Rc<PrivateWorker>> for WindowsVideo<F> {
     }
 }
 
-fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
+fn serve<F: WindowFactory>(args: HelperArgs, factory: F) -> Result<()> {
     ensure!(
         args.host != std::process::id() && !process::is_system() && !process::elevated()?,
         "workstation helper needs a limited user"
     );
     let pipe = Pipe::workstation_client(&args.pipe, args.host)?;
+    let served = attend(&pipe, args, factory);
+    if let Err(error) = &served {
+        // The host reads this once it misses an answer.
+        let _ = pipe.send(&LastWords::of(error));
+    }
+    served
+}
+
+fn attend<F: WindowFactory>(pipe: &Pipe, args: HelperArgs, mut factory: F) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(12);
     let Setup {
         video,
@@ -446,8 +455,10 @@ fn serve<F: WindowFactory>(args: HelperArgs, mut factory: F) -> Result<()> {
         }
         match (services.as_mut(), endpoint.bound_worker()) {
             (Some(server), Some((worker, generation))) => {
-                server.verify_playback(worker, generation, &mut video)?;
-                busy |= server.pump(worker, generation, &mut video)?;
+                let heard = server.verify_playback(worker, generation, &mut video);
+                service::during(Step::Sound, heard)?;
+                let served = server.pump(worker, generation, &mut video);
+                busy |= service::during(Step::Request, served)?;
             }
             (Some(server), None) => {
                 server.invalidate_playback();

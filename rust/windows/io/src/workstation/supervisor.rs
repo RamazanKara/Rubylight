@@ -30,7 +30,7 @@ pub mod service;
 pub mod setup;
 pub mod share;
 pub use helper::{PlaybackSource, WindowFactory, run_helper};
-use service::{Setup, WorkerLink};
+use service::{LastWords, Setup, WorkerLink};
 
 pub(crate) use butterpollo_session::workstation::supervisor::valid_pipe_id;
 
@@ -310,6 +310,7 @@ struct Helper {
     created: u64,
     opened: Option<u64>,
     may_have_apps: bool,
+    last_words: Option<LastWords>,
     link: WorkerLink,
     channels: Option<(WorkstationMedia, WorkstationMedia, WorkstationMedia)>,
     display: Option<(WorkstationMedia, WorkstationMedia)>,
@@ -353,6 +354,7 @@ impl Helper {
             created,
             opened: None,
             may_have_apps: false,
+            last_words: None,
             link,
             channels: None,
             display: None,
@@ -408,6 +410,19 @@ impl Helper {
             game: helper.link.3,
         })?;
         Ok(helper)
+    }
+
+    /// Why the helper ended, if it still said so.
+    fn last_words(&mut self) -> Option<LastWords> {
+        self.last_words.take().or_else(|| {
+            // An answer that nobody waited for can be in front of it.
+            while let Ok(Some(bytes)) = self.pipe.receive_bytes() {
+                if let Ok(last) = serde_json::from_slice(&bytes) {
+                    return Some(last);
+                }
+            }
+            None
+        })
     }
 
     fn alive(&self) -> Result<()> {
@@ -477,7 +492,10 @@ impl Helper {
         self.pipe.send(&request)?;
         while start.elapsed() < timeout {
             // The very last response can be buffered after a clean exit.
-            if let Some(reply) = self.pipe.receive::<Reply>()? {
+            if let Some(bytes) = self.pipe.receive_bytes()? {
+                let reply: Reply = serde_json::from_slice(&bytes).inspect_err(|_| {
+                    self.last_words = serde_json::from_slice(&bytes).ok();
+                })?;
                 if reply.is_refused() {
                     self.display = None;
                     self.microphone = None;
@@ -555,8 +573,11 @@ impl Channel for Helper {
         let reply = self.request(request).map_err(|error| {
             // Only numbers. The text can hold paths or identities. A helper
             // that crashed breaks its pipe a moment before it exits.
+            let last = self.last_words();
             tracing::warn!(
                 stage,
+                helper_step = last.map(|last| tracing::field::debug(last.step)),
+                helper_status = last.and_then(|last| last.status),
                 status = super::refusal::status(&error),
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 exit_code = self.process.wait(Duration::from_millis(20)).ok(),

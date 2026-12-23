@@ -1,6 +1,6 @@
 //! Limited-thread service dispatcher. Every route is minted once after a
 //! real child observation and retired permanently on an uncertain sample.
-use super::super::service::{self, Answer, Envelope, Operation};
+use super::super::service::Envelope;
 use super::playback::PlaybackServer;
 use super::*;
 use crate::workstation::{
@@ -132,10 +132,10 @@ impl Routes {
         Ok(routes)
     }
     fn check(&mut self, w: &PrivateWorker) -> Result<()> {
-        w.recheck()?;
-        self.read_devices()?;
-        self.check_routes(w)?;
-        w.recheck()
+        service::during(Step::Worker, w.recheck())?;
+        service::during(Step::Routes, self.read_devices())?;
+        service::during(Step::Routes, self.check_routes(w))?;
+        service::during(Step::Worker, w.recheck())
     }
 
     fn read_devices(&mut self) -> Result<()> {

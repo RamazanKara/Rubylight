@@ -93,6 +93,22 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// For the log. What a request carries stays out of it.
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Observe => "observe",
+            Self::Inventory => "inventory",
+            Self::Resize { .. } => "resize",
+            Self::First => "first",
+            Self::Desktop { .. } => "desktop",
+            Self::Terminal { .. } => "terminal",
+            Self::Restart { .. } => "restart",
+            Self::Close { .. } => "close",
+            Self::Release { .. } => "release",
+            Self::GameProbe { .. } | Self::GameVideo { .. } | Self::GamePad => "game",
+            _ => "other",
+        }
+    }
     /// A game's worker does nothing for Work, and the other way round. Both
     /// only observe, list what runs, size their own display and let go.
     pub(super) fn serves(&self, game: bool) -> bool {
@@ -145,6 +161,59 @@ pub enum Answer {
     Done,
     Denied,
     Authorize,
+}
+
+/// Where a helper's work failed. Only these names and a number reach the host's log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// Setup and requests on the control pipe.
+    Control,
+    /// The regular check of the programs that may be heard.
+    Sound,
+    /// A request, before or after what it asks for.
+    Request,
+    /// The worker's identity, sound output or clipboard.
+    Worker,
+    /// The session's display or controllers.
+    Routes,
+    FirstProgram,
+    FirstWindow,
+    FirstCapture,
+    FirstPicture,
+    FirstEncoder,
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+/// Name the step of an error that has no name yet. The innermost one counts.
+pub fn during<T>(step: Step, result: Result<T>) -> Result<T> {
+    result.map_err(|error| match error.downcast_ref::<Step>() {
+        Some(_) => error,
+        None => error.context(step),
+    })
+}
+
+/// What a helper still says about an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LastWords {
+    pub step: Step,
+    /// See [`crate::workstation::refusal::status`].
+    pub status: Option<i32>,
+}
+
+impl LastWords {
+    pub(super) fn of(error: &anyhow::Error) -> Self {
+        Self {
+            step: error.downcast_ref().copied().unwrap_or(Step::Control),
+            status: crate::workstation::refusal::status(error),
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub(in crate::workstation) struct Envelope<T> {
@@ -812,7 +881,12 @@ impl WorkerLink {
                 || c.pin.recheck(),
             )
         };
-        if result.is_err() {
+        if let Err(error) = &result {
+            tracing::warn!(
+                operation = op.name(),
+                status = crate::workstation::refusal::status(error),
+                "Workstation worker lost during a request"
+            );
             c.lost.store(true, Ordering::Release);
             let _ = c.fence.try_send(&[1]);
         }
@@ -947,6 +1021,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workstation::refusal::Number;
     use std::sync::mpsc;
 
     struct MemoryChannel {
@@ -1228,6 +1303,18 @@ mod tests {
         assert!(ask(Operation::Inventory).is_err());
         let ended = worker.join().unwrap().unwrap_err();
         assert_eq!(ended.to_string(), "worker route changed");
+    }
+
+    #[test]
+    fn last_words_name_the_innermost_step_and_nothing_private() {
+        let error = Err::<(), _>(anyhow::anyhow!("C:\\private").context(Number(5)));
+        let error = during(Step::Request, during(Step::Routes, error)).unwrap_err();
+        let said = serde_json::to_string(&LastWords::of(&error)).unwrap();
+        assert_eq!(said, r#"{"step":"routes","status":5}"#);
+        let unnamed = LastWords::of(&anyhow::anyhow!("no step"));
+        assert_eq!((unnamed.step, unnamed.status), (Step::Control, None));
+        // An answer that is still in the pipe is never taken for them.
+        assert!(serde_json::from_str::<LastWords>(r#"{"step":"routes","body":1}"#).is_err());
     }
 
     #[test]

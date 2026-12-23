@@ -11,7 +11,7 @@ use butterpollo_session::workstation::{
 use butterpollo_win_graphics::{capture::ExactWindow, encoder::Encoder};
 use butterpollo_win_io::workstation::{
     identity::{BoundProcess, BoundWindow, WindowInput, WorkerIdentity},
-    supervisor::service::{self, Answer, Operation, Process},
+    supervisor::service::{self, Answer, Operation, Process, Step, during},
 };
 use std::{
     cell::RefCell,
@@ -47,19 +47,25 @@ fn picture(mut capture: ExactWindow<'_>, n: &Negotiated, config: &Config) -> Res
         butterpollo_win_graphics::timing::wait(Duration::from_millis(1));
     };
     ensure!(frame.wgc_stamp.is_some());
-    let mut encoder = Encoder::new_gpu_options(n, &frame, config)?;
-    let mut units = encoder.encode_gpu(&frame, true, n.bitrate_kbps)?;
+    let encoder = Encoder::new_gpu_options(n, &frame, config);
+    let mut encoder = during(Step::FirstEncoder, encoder)?;
+    let units = encoder.encode_gpu(&frame, true, n.bitrate_kbps);
+    let mut units = during(Step::FirstEncoder, units)?;
     loop {
         capture.recheck()?;
-        match completion(&mut encoder, units).map_err(|_| anyhow::anyhow!("Work encode refused"))? {
+        let done = completion(&mut encoder, units);
+        let done = done.map_err(|_| anyhow::anyhow!("Work encode refused"));
+        match during(Step::FirstEncoder, done)? {
             Output::Whole { independent, data } => {
-                ensure!(independent && !data.is_empty());
+                let whole = independent && !data.is_empty();
+                let whole = whole.then_some(()).context("unusable Work picture");
+                during(Step::FirstEncoder, whole)?;
                 return capture.recheck();
             }
             Output::Pending => {
                 ensure!(Instant::now() < until);
                 butterpollo_win_graphics::timing::wait(Duration::from_millis(1));
-                units = encoder.poll()?;
+                units = during(Step::FirstEncoder, encoder.poll())?;
             }
         }
     }
@@ -124,23 +130,37 @@ impl WindowOffers {
             id
         };
         if !self.local.started {
-            let pending = self
-                .prepare(w, generation, Application { id, reopen: None })
-                .map_err(|_| anyhow::anyhow!("cannot prepare initial application"))?;
-            ensure!(allowed());
-            self.start(w, pending, Instant::now() + Duration::from_secs(3))
-                .map_err(|_| anyhow::anyhow!("cannot start initial application"))?;
+            let started = self.start_first(w, generation, id, allowed);
+            during(Step::FirstProgram, started)?;
             self.local.started = true;
         }
         let until = Instant::now() + Duration::from_secs(5);
-        let pin = loop {
-            if let Ok(pin) = self.initial_target(w, id) {
-                break pin;
+        while let Err(error) = self.initial_target(w, id) {
+            during(Step::Worker, w.recheck())?;
+            if Instant::now() >= until {
+                return during(Step::FirstWindow, Err(error));
             }
-            w.recheck()?;
-            ensure!(Instant::now() < until);
             butterpollo_win_graphics::timing::wait(Duration::from_millis(10));
-        };
+        }
+        self.look_at(w, id)
+    }
+    fn start_first(
+        &mut self,
+        w: &WorkerIdentity,
+        generation: u64,
+        id: u64,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let pending = self
+            .prepare(w, generation, Application { id, reopen: None })
+            .map_err(|_| anyhow::anyhow!("cannot prepare initial application"))?;
+        ensure!(allowed());
+        self.start(w, pending, Instant::now() + Duration::from_secs(3))
+            .map_err(|_| anyhow::anyhow!("cannot start initial application"))
+    }
+    /// One capture and one encoded picture of the program's window.
+    fn look_at(&self, w: &WorkerIdentity, id: u64) -> Result<()> {
+        let pin = during(Step::FirstWindow, self.initial_target(w, id))?;
         let app = self.approved.get(&id).context("withdrawn")?;
         let capture = ExactWindow::open(
             pin.handle(),
@@ -149,9 +169,11 @@ impl WindowOffers {
             false,
             &app.config,
             || pin.recheck(),
-        )?;
-        picture(capture, &app.negotiated, &app.config)?;
-        pin.recheck_worker(w)
+        );
+        let capture = during(Step::FirstCapture, capture)?;
+        let shown = picture(capture, &app.negotiated, &app.config);
+        during(Step::FirstPicture, shown)?;
+        during(Step::FirstPicture, pin.recheck_worker(w))
     }
     pub(in crate::workstation) fn processes(&mut self, w: &WorkerIdentity) -> Result<Vec<Process>> {
         self.prune_exited();
@@ -533,6 +555,7 @@ fn should_rebind_browser_input<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
 
     #[test]
     fn browser_input_rebinds_only_same_visit_on_target_switch_or_stale_pin() {
@@ -578,7 +601,6 @@ mod tests {
     #[test]
     fn restart_exit_wait_survives_multi_second_shutdown_without_auth_exchanges_and_cancels_on_fence()
      {
-        use std::cell::Cell;
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
         // 1) Multi-second wait across two slow-closing apps (600 ticks = 3.0 s,

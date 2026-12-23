@@ -185,31 +185,66 @@ pub(super) struct RateFields {
     pub(super) max_kbps: u16,
 }
 
-/// How many frames of CBR VBV buffer each stream preset requests:
-/// - `lowest_latency`: 1 frame (`frame_kb`) for tightest latency ceiling.
-/// - `reference`: 5 frames (`frame_kb * 5`, matching NVENC's `+400%` headroom) so
-///   complex keyframes keep detail without hitting a 2-frame cap.
-/// - `balanced` / `workstation` (default): 2 frames (`frame_kb * 2`).
-fn vbv_frames_for_preset(stream_preset: &str) -> u64 {
+/// How many pictures' share of the bitrate the buffer holds:
+/// - `lowest_latency`: 1 for the tightest latency ceiling.
+/// - `reference`: 5 (matching NVENC's `+400%` headroom) so complex keyframes keep detail.
+/// - `balanced` / `workstation` (default): 2.
+///
+/// H.264 always gets 5. With 2 the encoder left most of the bitrate unused: a game at 854x480
+/// looked the same at 60 Mbps as at 5, blurred, and 97 % of what it wrote was padding. With 4 that
+/// still happened to a page of text at some bitrates (Intel's Linux driver, Gen 9.5, December
+/// 2026). HEVC lost next to nothing.
+fn buffered_pictures(coded: &Negotiated, stream_preset: &str) -> u64 {
     match stream_preset {
+        _ if coded.codec == 0 => 5,
         "lowest_latency" => 1,
         "reference" => 5,
         _ => 2,
     }
 }
 
-pub(super) fn rate_fields(bitrate_kbps: u32, fps_millihz: u32, stream_preset: &str) -> RateFields {
-    let bitrate = bitrate_kbps.max(1);
+fn macroblocks(coded: &Negotiated) -> u64 {
+    u64::from(coded.width.div_ceil(16)) * u64::from(coded.height.div_ceil(16))
+}
+
+/// The highest bitrate H.264 gets. A picture may have 192 bytes for each of its macroblocks, half of
+/// what it is without compression. An encoder asked for more than that wrote next to nothing and
+/// padded the rest, from 74.6 Mbps on at 854x480 and 30 fps. This stays a tenth below.
+pub(super) fn highest_kbps(coded: &Negotiated) -> u32 {
+    if coded.codec != 0 {
+        return u32::MAX;
+    }
+    let second = macroblocks(coded) * 192 * 8 * u64::from(coded.fps_millihz().max(1000));
+    (second / 1_000_000 * 9 / 10).clamp(1, u64::from(u32::MAX)) as u32
+}
+
+/// The smallest buffer H.264 gets. Its coarsest keyframe has to fit in with room to spare, or the
+/// encoder skips every picture after it and the stream stands still, as it did at 2 to 4 Mbps in
+/// 1080p.
+fn smallest_buffer_kb(coded: &Negotiated) -> u64 {
+    const FULL_HD: u64 = 120 * 68;
+    if coded.codec != 0 {
+        return 0;
+    }
+    (80 * macroblocks(coded).max(FULL_HD)).div_ceil(FULL_HD)
+}
+
+pub(super) fn rate_fields(
+    coded: &Negotiated,
+    bitrate_kbps: u32,
+    stream_preset: &str,
+) -> RateFields {
+    let bitrate = bitrate_kbps.min(highest_kbps(coded)).max(1);
     let multiplier = bitrate.div_ceil(60_000).clamp(1, 65_535) as u16;
     let scale = u32::from(multiplier);
     // Both TargetKbps and MaxKbps are ceilings supplied by the stream.
     // Quantize down by less than one unit instead of exceeding either.
     let field = (bitrate / scale).clamp(1, 65_535) as u16;
-    let fps = u64::from(fps_millihz.max(1000));
+    let fps = u64::from(coded.fps_millihz().max(1000));
     let frame_kb = ((u64::from(bitrate) * 1000).div_ceil(8 * fps)).max(1);
-    let vbv_frames = vbv_frames_for_preset(stream_preset);
     let buffer_actual = frame_kb
-        .saturating_mul(vbv_frames)
+        .saturating_mul(buffered_pictures(coded, stream_preset))
+        .max(smallest_buffer_kb(coded))
         .min(u64::from(u16::MAX) * u64::from(scale));
     let buffer_size_kb = (buffer_actual.div_ceil(u64::from(scale)) as u32).clamp(1, 65_535) as u16;
     let initial_delay_kb = (buffer_size_kb / 2).max(1);
@@ -436,7 +471,7 @@ pub(super) fn video_param(
     stream_preset: &str,
     memory: Memory,
 ) -> Result<mfxVideoParam> {
-    let rate = rate_fields(bitrate_kbps, coded.fps_millihz(), stream_preset);
+    let rate = rate_fields(coded, bitrate_kbps, stream_preset);
     let mut mfx: mfxInfoMFX = unsafe {
         // SAFETY: mfxInfoMFX is a C struct of integer fields and unions; zeroing initializes its
         // reserved fields and the unused decode/JPEG union members.
@@ -562,7 +597,7 @@ pub(super) fn validate_param(
             u32::from(enc.__bindgen_anon_3.MaxKbps) * scale,
         )
     };
-    let rate = rate_fields(requested_kbps, coded.fps_millihz(), stream_preset);
+    let rate = rate_fields(coded, requested_kbps, stream_preset);
     let asked = u32::from(rate.target_kbps) * u32::from(rate.multiplier);
     let lowest = lowest_kbps(coded);
     let raised = target > asked && target <= lowest;
@@ -615,22 +650,23 @@ mod tests {
 
     #[test]
     fn rate_fields_scale_high_bitrates_inside_16_bit_fields() {
-        let low = rate_fields(20_000, 60_000, "balanced");
+        let hevc = stream(1, false, false, 0);
+        let low = rate_fields(&hevc, 20_000, "balanced");
         assert_eq!(low.multiplier, 1);
         assert_eq!(low.target_kbps, 20_000);
         assert_eq!(low.max_kbps, 20_000);
         assert!(low.buffer_size_kb >= 80);
         assert!(low.initial_delay_kb <= low.buffer_size_kb);
 
-        let lowest = rate_fields(20_000, 60_000, "lowest_latency");
-        let workstation = rate_fields(20_000, 60_000, "workstation");
-        let reference = rate_fields(20_000, 60_000, "reference");
+        let lowest = rate_fields(&hevc, 20_000, "lowest_latency");
+        let workstation = rate_fields(&hevc, 20_000, "workstation");
+        let reference = rate_fields(&hevc, 20_000, "reference");
         assert_eq!(lowest.buffer_size_kb, 42);
         assert_eq!(workstation.buffer_size_kb, low.buffer_size_kb);
         assert_eq!(low.buffer_size_kb, 84);
         assert_eq!(reference.buffer_size_kb, 210);
 
-        let max = rate_fields(2_000_000, 60_000, "balanced");
+        let max = rate_fields(&hevc, 2_000_000, "balanced");
         assert!(max.multiplier > 1);
         let applied_max = u64::from(max.target_kbps) * u64::from(max.multiplier);
         assert!(applied_max <= 2_000_000 && 2_000_000 - applied_max < u64::from(max.multiplier));
@@ -640,10 +676,76 @@ mod tests {
         assert!(max.initial_delay_kb <= max.buffer_size_kb);
 
         // Low frame rates have a larger per-frame VBV and still fit the scaled field.
-        let slow = rate_fields(2_000_000, 1_000, "balanced");
+        let once_a_second = Negotiated {
+            fps: 1,
+            ..hevc.clone()
+        };
+        let slow = rate_fields(&once_a_second, 2_000_000, "balanced");
         assert!(u64::from(slow.buffer_size_kb) * u64::from(slow.multiplier) >= 250_000);
-        let slow_ref = rate_fields(2_000_000, 1_000, "reference");
+        let slow_ref = rate_fields(&once_a_second, 2_000_000, "reference");
         assert!(slow_ref.buffer_size_kb > slow.buffer_size_kb);
+    }
+
+    /// With two pictures the encoder filled most of the bitrate with padding, and with less than its
+    /// coarsest keyframe needs it stood still. Each new encoder of a stream works its buffer out anew.
+    #[test]
+    fn h264_gets_the_buffer_its_encoder_needs_and_other_codecs_keep_theirs() {
+        for (codec, (width, height), fps, kbps, buffers) in [
+            // lowest_latency, balanced, workstation, reference
+            (0, (1920, 1080), 60, 20_000, [210; 4]),
+            (0, (1920, 1080), 60, 60_000, [625; 4]),
+            (0, (1920, 1080), 120, 20_000, [105; 4]),
+            (0, (1920, 1080), 60, 3_000, [80; 4]),
+            (0, (854, 480), 60, 4_800, [80; 4]),
+            (0, (854, 480), 60, 20_000, [210; 4]),
+            (0, (2560, 1440), 60, 6_000, [142; 4]),
+            (0, (3840, 2160), 60, 8_600, [318; 4]),
+            (0, (3840, 2160), 60, 80_000, [836; 4]),
+            (1, (1920, 1080), 60, 20_000, [42, 84, 84, 210]),
+            (1, (1920, 1080), 60, 3_000, [7, 14, 14, 35]),
+            (2, (3840, 2160), 60, 8_600, [18, 36, 36, 90]),
+        ] {
+            let coded = Negotiated {
+                width,
+                height,
+                fps,
+                ..stream(codec, false, false, 0)
+            };
+            let presets = ["lowest_latency", "balanced", "workstation", "reference"];
+            for (preset, buffer) in presets.into_iter().zip(buffers) {
+                let rate = rate_fields(&coded, kbps, preset);
+                let real = u32::from(rate.buffer_size_kb) * u32::from(rate.multiplier);
+                assert_eq!(
+                    real, buffer,
+                    "{codec} {width}x{height} {fps} {kbps} {preset}"
+                );
+                assert_eq!(rate.initial_delay_kb, rate.buffer_size_kb / 2);
+            }
+        }
+    }
+
+    #[test]
+    fn h264_is_never_asked_for_more_than_its_pictures_may_hold() {
+        for (codec, (width, height), fps, asked, target) in [
+            // The encoder broke down at 80 and at 150 Mbps.
+            (0, (854, 480), 30, 80_000, 67_184),
+            (0, (854, 480), 60, 150_000, 134_369),
+            (0, (854, 480), 60, 100_000, 100_000),
+            (0, (1920, 1080), 60, 500_000, 500_000),
+            (1, (854, 480), 30, 150_000, 150_000),
+        ] {
+            let coded = Negotiated {
+                width,
+                height,
+                fps,
+                ..stream(codec, false, false, 0)
+            };
+            let rate = rate_fields(&coded, asked, "balanced");
+            let real = u32::from(rate.target_kbps) * u32::from(rate.multiplier);
+            // The fields hold it in up to nine parts.
+            let case = format!("{codec} {width}x{height} {fps} {asked}: {real}");
+            assert!(real <= target && target - real < 9, "{case}");
+        }
     }
 
     #[test]

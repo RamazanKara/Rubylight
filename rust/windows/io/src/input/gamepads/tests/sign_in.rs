@@ -2,10 +2,22 @@
 //! with the first controller.
 
 use super::*;
+use crate::input::keyboard_scale::{
+    self,
+    tests::{Pc, pc},
+};
 
 /// How often this test's pads asked for the sign-in screen.
 fn asked() -> u32 {
     crate::input::lock_curtain::tests::ASKED.with(std::cell::Cell::get)
+}
+
+/// What the driver was asked for `slot` since the last call, without the slot.
+fn asked_of_the_driver(pads: &mut Gamepads, slot: u16) -> Vec<String> {
+    std::mem::take(&mut script(pads).calls)
+        .iter()
+        .filter_map(|call| call.strip_suffix(&format!(" {slot}")).map(str::to_owned))
+        .collect()
 }
 
 #[test]
@@ -62,4 +74,63 @@ fn the_input_of_a_dualsense_over_usbip_never_asks_again() {
     pads.apply(&state(0, 1)).unwrap();
     assert!(pads.active.is_empty());
     assert_eq!(asked(), 1, "attached");
+}
+
+/// Most streams start on an unlocked PC. There no controller waits for the displays or is
+/// unplugged, no thread starts, and the PC's processes are not even listed.
+#[test]
+fn on_an_unlocked_pc_nothing_is_done_for_the_sign_in_screens_keyboard() {
+    let _stranded = stranded_slots();
+    for in_front in [false, true] {
+        pc(|pc| *pc = Pc::with_a_stale_keyboard(false, in_front));
+        let mut pads = scripted_pads();
+        pads.apply(&state(0, 1)).unwrap();
+        let slot = pads.active[&0];
+        assert_eq!(asked_of_the_driver(&mut pads, slot), ["plug", "submit"]);
+        pads.refresh_sign_in_keyboard();
+        keyboard_scale::tests::sign_in_came_to_the_front();
+        pads.refresh_due_keyboard();
+        assert!(!keyboard_scale::take_due(), "dropped");
+        assert!(asked_of_the_driver(&mut pads, slot).is_empty());
+        assert_eq!(pc(|pc| (pc.looks, pc.watches)), Some((0, 0)));
+        assert_eq!(pc(|pc| pc.keyboards.len()), Some(1));
+    }
+}
+
+#[test]
+fn at_the_sign_in_screen_a_keyboard_of_another_scale_is_ended_before_the_first_controller() {
+    let _stranded = stranded_slots();
+    pc(|pc| *pc = Pc::with_a_stale_keyboard(true, true));
+    let mut pads = scripted_pads();
+    pads.apply(&state(0, 1)).unwrap();
+    assert!(pads.active.contains_key(&0));
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(0));
+    // With a lock picture in front that does not lift, it stays, and is replaced later.
+    pc(|pc| *pc = Pc::with_a_stale_keyboard(true, false));
+    let mut pads = scripted_pads();
+    pads.apply(&state(0, 1)).unwrap();
+    assert_eq!(pc(|pc| (pc.keyboards.len(), pc.watches)), Some((1, 1)));
+}
+
+/// With pads kept from an earlier stream, all of them go before the first one comes back.
+#[test]
+fn kept_controllers_are_plugged_in_again_for_a_fresh_keyboard() {
+    let _stranded = stranded_slots();
+    let mut pads = scripted_pads();
+    pads.apply(&state(0, 1)).unwrap();
+    pads.apply(&state(1, 3)).unwrap();
+    let (a, b) = (pads.active[&0], pads.active[&1]);
+    script(&mut pads).calls.clear();
+    pc(|pc| *pc = Pc::with_a_stale_keyboard(true, true));
+    pads.refresh_sign_in_keyboard();
+    assert_eq!(pc(|pc| pc.keyboards.len()), Some(0));
+    assert_eq!(
+        script(&mut pads).calls,
+        [
+            format!("unplug {a}"),
+            format!("unplug {b}"),
+            format!("plug {a}"),
+            format!("plug {b}")
+        ]
+    );
 }

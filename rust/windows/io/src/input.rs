@@ -70,6 +70,7 @@ pub use usbip_pad::invalidate_usbip_cache;
 pub(crate) use usbip_pad::usbip_exe;
 pub(crate) use virtual_hid::recover_mouse_keys;
 pub(crate) use xinput_pad::interfaces as device_interfaces;
+pub use xinputhid_target::ensure_live_dwm;
 
 static HELD: std::sync::Mutex<BTreeMap<(bool, u32), usize>> =
     std::sync::Mutex::new(BTreeMap::new());

@@ -53,6 +53,25 @@ fn a_chosen_vigem_pad_without_its_driver_says_what_to_install() {
     );
 }
 
+/// #324: before each pad that Windows' own drivers load for, the host checks whom they deliver to.
+/// What comes back is the pad driver's answer.
+#[test]
+fn a_pad_first_checks_whom_windows_delivers_it_to() {
+    let asked = || super::super::xinputhid_target::tests::ASKED.with(std::cell::Cell::get);
+    let before = asked();
+    let error = Backend::Vhf(None)
+        .plug(0, butterpollo_input_policy::input_policy::VHF_XBOX_SERIES)
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("no VHF gamepad device"),
+        "{error:#}"
+    );
+    assert_eq!(asked(), before + 1);
+    let mut vigem = Backend::Vigem(vigem::Client::detached().unwrap());
+    assert!(vigem.plug(0, VIGEM_X360).is_err());
+    assert_eq!(asked(), before + 2);
+}
+
 /// #224: with a driver that lacks the pad, the stream names it and what to do,
 /// and an earlier installation problem doesn't hide that.
 #[test]

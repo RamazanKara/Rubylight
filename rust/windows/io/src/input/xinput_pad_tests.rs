@@ -367,13 +367,49 @@ fn a_pad_that_did_not_start_is_asked_for_again_later() {
     assert_eq!(device(&error), Some(ERROR_DEVICE_REMOVED.to_hresult()));
 
     works.store(true, Ordering::Release);
-    let long_ago = Instant::now().checked_sub(2 * RETRY_AFTER);
+    let long_ago = Instant::now().checked_sub(2 * RETRY_AFTER[0]);
     client.failed.as_mut().unwrap().0 = long_ago.expect("Windows runs for a minute");
     let error = client.feedback(0).unwrap_err();
     assert_eq!(device(&error), Some(ERROR_DEVICE_REMOVED.to_hresult()));
     client.plug(0).unwrap();
     ready(&mut client, 0);
     assert!(client.failed.is_none());
+}
+
+/// A controller somebody holds comes back within seconds when its driver was only a moment late,
+/// and a driver that never starts isn't asked all the time.
+#[test]
+fn the_rest_after_a_failed_start_grows_with_every_miss_and_ends_with_a_start() {
+    let _alone = players_alone();
+    let works = Arc::new(AtomicBool::new(false));
+    let mut client = client({
+        let works = works.clone();
+        move |_, _| {
+            if !works.load(Ordering::Acquire) {
+                bail!("Code 52");
+            }
+            Ok(Box::new(Recorded(Arc::default())))
+        }
+    });
+    let moved_on = |client: &mut Client, by: Duration| {
+        let at = &mut client.failed.as_mut().unwrap().0;
+        *at = at.checked_sub(by).expect("Windows runs for a minute");
+    };
+    // The last rest repeats.
+    for rest in RETRY_AFTER.into_iter().chain([RETRY_AFTER[3]]) {
+        client.plug(0).unwrap();
+        wait_until(Instant::now() + SOON, || {
+            client.submit(0, 1, 0, 0, &[0; 4]).err()
+        })
+        .expect("the start fails");
+        moved_on(&mut client, rest - Duration::from_secs(2));
+        assert!(client.plug(0).is_err(), "tried again too early");
+        moved_on(&mut client, Duration::from_secs(2));
+    }
+    works.store(true, Ordering::Release);
+    client.plug(0).unwrap();
+    ready(&mut client, 0);
+    assert_eq!((client.failed.is_none(), client.misses), (true, 0));
 }
 
 #[test]

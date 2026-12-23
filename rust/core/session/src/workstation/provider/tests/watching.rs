@@ -26,6 +26,9 @@ struct Seen {
     fails: AtomicBool,
     hangs: AtomicBool,
     stuck: AtomicBool,
+    /// How many hanging checks may go on although `hangs` stays.
+    passes: AtomicUsize,
+    dies: AtomicBool,
 }
 
 impl Seen {
@@ -56,7 +59,13 @@ impl WorkstationProvider for Slow {
             .unwrap()
             .push(thread::current().id());
         thread::sleep(COST);
-        while self.seen.hangs.load(Ordering::SeqCst) {
+        assert!(!self.seen.dies.load(Ordering::SeqCst), "the check crashes");
+        let passes = &self.seen.passes;
+        let pass = || {
+            let one = passes.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            one.is_ok()
+        };
+        while self.seen.hangs.load(Ordering::SeqCst) && !pass() {
             self.seen.stuck.store(true, Ordering::SeqCst);
             thread::sleep(Duration::from_millis(1));
         }
@@ -177,9 +186,12 @@ fn a_moving_window_never_waits_for_a_full_check_and_its_own_check_stays() {
 fn a_failed_check_stops_everything_before_anybody_asks() {
     let mut pc = watched();
     let lately = pc.host.lately_isolated();
-    assert!(lately());
+    let taken_back = pc.host.taken_back();
+    assert!(lately() && !taken_back());
     pc.seen.fails.store(true, Ordering::SeqCst);
-    until("the watch finds it", || !lately());
+    // Not because the last good one gets too old: that alone never takes it back.
+    until("the watch finds it", taken_back);
+    assert!(!lately());
     assert_eq!(
         pc.host.recent_isolation(),
         Err(CoordinatorError::Provider(ProviderError::Unavailable))
@@ -198,6 +210,17 @@ fn a_failed_check_stops_everything_before_anybody_asks() {
     // It doesn't come back by itself, not even when the PC looks right again.
     pc.seen.fails.store(false, Ordering::SeqCst);
     assert!(pc.host.recent_isolation().is_err() && !lately());
+}
+
+#[test]
+fn a_check_that_crashes_stops_everything_like_a_failed_one() {
+    let mut pc = watched();
+    let taken_back = pc.host.taken_back();
+    pc.seen.dies.store(true, Ordering::SeqCst);
+    until("its end is noticed", taken_back);
+    pc.seen.dies.store(false, Ordering::SeqCst);
+    assert!(pc.host.recent_isolation().is_err());
+    assert_eq!(pc.host.phase(), CoordinatorPhase::Blocked);
 }
 
 #[test]
@@ -224,6 +247,66 @@ fn a_check_that_hangs_makes_the_last_good_one_too_old() {
     assert!(!lately(), "older than 250 ms");
     pc.seen.hangs.store(false, Ordering::SeqCst);
     pc.host.recent_isolation().unwrap();
+    assert!(lately());
+}
+
+#[test]
+fn a_slow_check_is_no_good_for_those_after_it() {
+    let mut pc = watched();
+    let lately = pc.host.lately_isolated();
+    let stuck = |seen: &Seen| until("a check hangs", || seen.stuck.load(Ordering::SeqCst));
+    pc.seen.hangs.store(true, Ordering::SeqCst);
+    stuck(&pc.seen);
+    thread::sleep(Duration::from_millis(260));
+    // This one says yes in the end. The next one hangs, so its answer is the last there is.
+    pc.seen.stuck.store(false, Ordering::SeqCst);
+    pc.seen.passes.store(1, Ordering::SeqCst);
+    stuck(&pc.seen);
+    let mine = pc.seen.mine();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(PICTURE);
+            pc.seen.hangs.store(false, Ordering::SeqCst);
+        });
+        pc.host.recent_isolation().unwrap();
+    });
+    assert_eq!(pc.seen.mine(), mine + 1, "what it read is too old by now");
+    assert!(lately());
+}
+
+#[test]
+fn a_slow_check_of_its_own_is_good_for_one_caller() {
+    let mut pc = watched();
+    // Without the thread every check is this caller's.
+    pc.host.watch = None;
+    until("the watch is gone", || {
+        let checks = pc.seen.count();
+        thread::sleep(Duration::from_millis(150));
+        pc.seen.count() == checks
+    });
+    let lately = pc.host.lately_isolated();
+    let slow = |pc: &mut Pc, change: bool| {
+        pc.seen.hangs.store(true, Ordering::SeqCst);
+        let gate = pc.host.playback_gate.clone();
+        let seen = pc.seen.clone();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                if change {
+                    gate.invalidate();
+                }
+                seen.hangs.store(false, Ordering::SeqCst);
+            });
+            pc.host.check_for_all()
+        })
+    };
+    assert_eq!(slow(&mut pc, false), Ok(false));
+    assert!(!lately());
+    assert!(
+        slow(&mut pc, true).is_err(),
+        "a change was reported meanwhile"
+    );
+    assert_eq!(pc.host.check_for_all(), Ok(true));
     assert!(lately());
 }
 

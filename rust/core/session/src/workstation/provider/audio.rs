@@ -220,20 +220,30 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
     /// Bounded full-isolation verifier for an audio route. Runs only when
     /// the cheap gate expires or is invalidated, never once per block or
     /// pull. A failed verification fences first and blocks the workstation.
-    fn verify_audio(&mut self, owner: &Attachment, link: Link) -> Result<(), Error> {
+    /// False if all is well but the check was too slow to rely on: then this
+    /// block is left out, and the next one asks again.
+    fn verify_audio(&mut self, owner: &Attachment, link: Link) -> Result<bool, Error> {
         if !self.audio_allowed(owner, link) {
             self.playback_gate.invalidate();
             return Err(Error::Stale);
         }
         // With a watch the last good check is already in the gate, and its age with it.
         let epoch = (!self.watched()).then(|| self.playback_gate.begin_verify());
-        if let Err(error) = self.recent_isolation() {
-            self.playback_gate.invalidate();
-            return Err(match error {
-                CoordinatorError::Policy(_) => Error::Denied,
-                _ => Error::Unavailable,
-            });
-        }
+        let checked = if self.watched() {
+            self.lasting_isolation()
+        } else {
+            self.recheck_isolation().map(|()| true)
+        };
+        let lasts = match checked {
+            Ok(lasts) => lasts,
+            Err(error) => {
+                self.playback_gate.invalidate();
+                return Err(match error {
+                    CoordinatorError::Policy(_) => Error::Denied,
+                    _ => Error::Unavailable,
+                });
+            }
+        };
         if let Err(error) = self.check_live_grant() {
             self.playback_gate.invalidate();
             return Err(match error {
@@ -247,14 +257,20 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             return Err(Error::Stale);
         }
         let now = Instant::now();
-        if !epoch.map_or_else(
+        let valid = epoch.map_or_else(
             || self.playback_gate.is_valid(now),
             |epoch| self.playback_gate.publish(epoch, (), now),
-        ) {
+        );
+        if !valid && lasts && !self.aged() {
             self.playback_gate.invalidate();
             return Err(Error::Unavailable);
         }
-        Ok(())
+        Ok(valid)
+    }
+
+    /// The last good check only grew too old. No change was reported, and nothing failed.
+    fn aged(&self) -> bool {
+        self.playback_gate.valid_epoch() != 0 && !self.playback_gate.is_valid(Instant::now())
     }
 
     /// Check the worker and the policy on both sides of each operation.
@@ -444,10 +460,10 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             return Err(Error::Stale);
         }
         let now = Instant::now();
-        if self.playback_gate.verify_due(now, PLAYBACK_VERIFY_INTERVAL)
-            || !self.playback_gate.is_valid(now)
-        {
-            self.verify_audio(owner, link)?;
+        let due = self.playback_gate.verify_due(now, PLAYBACK_VERIFY_INTERVAL)
+            || !self.playback_gate.is_valid(now);
+        if due && !self.verify_audio(owner, link)? {
+            return Ok(Vec::new());
         }
         let session = self
             .provider_session
@@ -486,6 +502,8 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
         };
         let batch = match outcome {
             Ok(batch) => batch,
+            // Nothing was read then. A lost worker fails the check that comes next.
+            Err(_) if self.aged() => return Ok(Vec::new()),
             Err(_) => {
                 self.playback_gate.invalidate();
                 let _ = self.provider_lost();
@@ -503,10 +521,11 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             self.playback_gate.invalidate();
             return Err(Error::Denied);
         }
-        if !self.playback_allowed(owner, link)
-            || !self.audio_still_authorized(owner)
-            || !self.playback_gate.is_valid(Instant::now())
-        {
+        let allowed = self.playback_allowed(owner, link) && self.audio_still_authorized(owner);
+        if allowed && self.aged() {
+            return Ok(Vec::new());
+        }
+        if !allowed || !self.playback_gate.is_valid(Instant::now()) {
             self.playback_gate.invalidate();
             if self.reap_connections().is_err() {
                 return Err(Error::Denied);
@@ -540,7 +559,9 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             if self.playback_gate.valid_epoch() == 0 {
                 return Err(Error::Denied);
             }
-            self.verify_audio(owner, link)?;
+            if !self.verify_audio(owner, link)? {
+                return Ok(None);
+            }
         }
         let stream = self.audio.get(owner, link)?;
         if stream.verify().is_err() {
@@ -594,10 +615,10 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             return Err(Error::Stale);
         }
         let now = Instant::now();
-        if self.playback_gate.verify_due(now, PLAYBACK_VERIFY_INTERVAL)
-            || !self.playback_gate.is_valid(now)
-        {
-            self.verify_audio(owner, link)?;
+        let due = self.playback_gate.verify_due(now, PLAYBACK_VERIFY_INTERVAL)
+            || !self.playback_gate.is_valid(now);
+        if due && !self.verify_audio(owner, link)? {
+            return Ok(());
         }
         let session = self
             .provider_session
@@ -637,7 +658,7 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
                 Ok(())
             })()
         };
-        if outcome.is_err() {
+        if outcome.is_err() && !self.aged() {
             self.playback_gate.invalidate();
             let _ = self.provider_lost();
             return Err(Error::Unavailable);
@@ -653,10 +674,11 @@ impl<D: ChildDesktop, W: AudioWorker> Coordinator<ChildProvider<D, W>> {
             self.playback_gate.invalidate();
             return Err(Error::Denied);
         }
-        if !self.microphone_allowed(owner, link)
-            || !self.audio_still_authorized(owner)
-            || !self.playback_gate.is_valid(Instant::now())
-        {
+        let allowed = self.microphone_allowed(owner, link) && self.audio_still_authorized(owner);
+        if allowed && self.aged() {
+            return Ok(());
+        }
+        if !allowed || !self.playback_gate.is_valid(Instant::now()) {
             self.playback_gate.invalidate();
             if self.reap_connections().is_err() {
                 return Err(Error::Denied);

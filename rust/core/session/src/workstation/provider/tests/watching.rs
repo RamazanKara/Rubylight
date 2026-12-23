@@ -3,7 +3,8 @@ use super::*;
 use crate::workstation::{
     presentation::{
         Surface,
-        feed::{Feed, Output, WindowSource},
+        bridge::AccessUnit,
+        feed::{Feed, Output, StreamFormat, WindowSource, input, video},
     },
     test_provider::SharedProvider,
 };
@@ -180,6 +181,100 @@ fn a_moving_window_never_waits_for_a_full_check_and_its_own_check_stays() {
     let checks = pc.seen.count();
     assert!((2..=limit).contains(&checks), "{checks} in {ran:?}");
     assert_eq!(pc.seen.mine(), 0, "a picture stood still for a check");
+}
+
+/// A program that shows pictures and takes keys.
+struct Program(StreamFormat);
+
+impl WindowSource for Program {
+    type Image = ();
+    type Encoded = AccessUnit;
+    fn stream_format(&self) -> Result<StreamFormat, ProviderError> {
+        Ok(self.0)
+    }
+    fn recheck(&mut self) -> Result<(), ProviderError> {
+        Ok(())
+    }
+    fn open_input(&mut self) -> Result<Option<Box<dyn input::Endpoint>>, ProviderError> {
+        Ok(Some(Box::new(Keys)))
+    }
+    fn acquire(&mut self) -> Result<Option<(Instant, ())>, ProviderError> {
+        Ok(Some((Instant::now(), ())))
+    }
+    fn encode(&mut self, _: (), _: bool, _: u32) -> Result<Output<AccessUnit>, ProviderError> {
+        Ok(Output::Whole {
+            data: AccessUnit {
+                bytes: vec![1; 2000],
+                idr: true,
+            },
+            independent: true,
+        })
+    }
+    fn poll(&mut self) -> Result<Output<AccessUnit>, ProviderError> {
+        Ok(Output::Pending)
+    }
+}
+
+struct Keys;
+
+impl input::Endpoint for Keys {
+    fn recheck_input(&mut self) -> Result<bool, ProviderError> {
+        Ok(true)
+    }
+    fn deliver(&mut self, _: input::Event) -> Result<bool, ProviderError> {
+        Ok(true)
+    }
+}
+
+#[test]
+fn an_answer_takes_one_full_check_however_many_windows_it_has() {
+    let mut pc = watched();
+    let negotiated = butterpollo_media_policy::rtsp::Negotiated {
+        whole_frames: true,
+        ..Default::default()
+    };
+    let window = video::WindowFormat::from_negotiated(&negotiated, (0, 0), (1280, 720), 96);
+    let format = StreamFormat::new(60_000, 6000, false)
+        .and_then(|format| format.with_window(window?))
+        .unwrap();
+    let mut programs = [(); 3].map(|()| {
+        let surface = Surface::open(&mut pc.host, &pc.owner, pc.owner.presentation).unwrap();
+        Feed::paced(surface, Program(format), format)
+    });
+    assert_eq!(pc.seen.mine(), 0, "the last one from beside will do");
+
+    let ask = |pc: &mut Pc, programs: &mut [Feed<Program>], revision| {
+        let request = video::Request {
+            challenge: [revision as u8; 16],
+            selection: 1,
+            presentation: 2,
+            revision,
+            viewer: false,
+        };
+        let before = pc.seen.mine();
+        let mut programs: Vec<_> = programs.iter_mut().collect();
+        let answer = video::subscribe(&mut pc.host, &pc.owner, request, &mut programs);
+        assert_eq!(pc.seen.mine(), before + 1, "one for all of them");
+        answer.unwrap().0
+    };
+    let mut senders = ask(&mut pc, &mut programs, 1);
+
+    // The keyboard is in one of them. It is let go, and only then comes the check.
+    let (first, sender) = (&mut programs[0], &mut senders[0]);
+    until("a picture", || first.advance(&mut pc.host, 6000).unwrap());
+    let sent = first.deliver_video_unlocked(&mut pc.host, sender, 1, |_, _, _| true);
+    assert_eq!(sent, Ok(true));
+    let (window, incarnation) = sender.window_key();
+    let request = input::Request {
+        window,
+        incarnation,
+        challenge: [3; 16],
+        first_picture: 1,
+    };
+    sender.bind_input(&mut pc.host, first, request).unwrap();
+    assert!(pc.host.window_input.is_some());
+    ask(&mut pc, &mut programs, 2);
+    assert!(pc.host.window_input.is_none());
 }
 
 #[test]

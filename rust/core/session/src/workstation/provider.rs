@@ -363,6 +363,7 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
         request: LaunchRequest,
         still_allowed: impl FnOnce() -> bool,
     ) -> Result<LaunchReply, CoordinatorError> {
+        self.recheck_isolation()?;
         let surface = Surface::open(self, publisher, publisher.presentation)?;
         let result = self
             .provider
@@ -414,7 +415,7 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
     ) -> Result<Selection, CoordinatorError> {
         let surface = Surface::open(self, publisher, publisher.presentation)?;
         let result = self.provider.get().select_video(&surface, application);
-        self.recheck_isolation()?;
+        self.recent_isolation()?;
         result.map_err(CoordinatorError::Provider)
     }
 

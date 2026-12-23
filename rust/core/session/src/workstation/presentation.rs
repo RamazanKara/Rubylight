@@ -209,7 +209,8 @@ fn authorize<P: WorkstationProvider>(
     if host.phase() != CoordinatorPhase::Active {
         return Err(stale());
     }
-    host.recheck_isolation()?;
+    // As for every picture. A new window and every answer get a full check of their own.
+    host.recent_isolation()?;
     allow(host, attachment, frame)
 }
 

@@ -7,7 +7,9 @@
 
 use crate::capture::{GpuImage, Image};
 use anyhow::Result;
-use butterpollo_media_policy::{WarningSink, encoder_focus, recorded_warnings, rtsp::Negotiated};
+use butterpollo_media_policy::{
+    WarningSink, encoder_focus, rate_change::Settled, recorded_warnings, rtsp::Negotiated,
+};
 
 mod rehearsal;
 mod types;
@@ -57,6 +59,18 @@ impl Encoder {
             Self::Nvenc(encoder) => encoder.raise_limit(),
             Self::Qsv(encoder) => encoder.raise_limit(),
             Self::Pyrowave(_) => None,
+        }
+    }
+    /// Whether a new bitrate opens the encoder again, which may leave it at another one: see
+    /// [`Self::settled`]. The others take a bitrate with the next picture.
+    pub fn settles_bitrates(&self) -> bool {
+        matches!(self, Self::Qsv(_))
+    }
+    /// What became of a bitrate the encoder got with a picture; none while it still waits with it.
+    pub fn settled(&self, kbps: u32) -> Option<Settled> {
+        match self {
+            Self::Qsv(encoder) => encoder.settled(kbps),
+            Self::Amf(_) | Self::Nvenc(_) | Self::Pyrowave(_) => Some(Settled::AsAsked),
         }
     }
     /// Whether the next picture's bitrate is such a one: a driver that refuses

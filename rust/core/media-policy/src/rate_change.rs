@@ -12,12 +12,14 @@
 //! capped by the encoder's measured throughput at the stream's size and becomes a mode
 //! switch in [`crate::reconfigure::Reconfiguration`], applied by the session loop like a
 //! 0x5532 request. [`RateChanges`] holds a switching rate's answer until the session loop
-//! ran it or went back, and every answer until the control thread sends it. A stream that
+//! ran it or went back, and every answer until the control thread sends it. The answer to a
+//! bitrate also waits a moment for an encoder that opens again for it ([`Settled`]), and then
+//! names the one the encoder really runs at. A stream that
 //! never launched with `rlRateChange` takes none and answers none.
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
@@ -32,6 +34,11 @@ pub use rubylight_protocol::rate_change::{
 
 /// A throughput the encoder does not report allows this rate, as WebRTC's offer does.
 const UNKNOWN_THROUGHPUT_MILLIHZ: u32 = 60_000;
+
+/// How long the answer to a new bitrate waits for an encoder that has to open again for it
+/// ([`RateChanges::settled`]). After that it names the bitrate as set, as for other encoders: a
+/// client may hold its next change, a step down after a loss included, until it has the answer.
+const ENCODER_WAIT: Duration = Duration::from_millis(300);
 
 /// The client's `rlRateChange` launch choice: off when it sent none, an error for a value
 /// other than `0` or `1`.
@@ -212,6 +219,27 @@ struct Pending {
     result: RateChangeResult,
 }
 
+/// A new bitrate whose answer waits for the encoder to run at it.
+#[derive(Clone, Copy, Debug)]
+struct Unsettled {
+    encoder_kbps: u32,
+    result: RateChangeResult,
+    since: Instant,
+}
+
+/// What an encoder made of a bitrate, once it has dealt with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    /// It runs at it.
+    AsAsked,
+    /// It runs at the lowest it has, which is more: this, in Kbps.
+    Raised(u32),
+    /// It runs at the highest its pictures can hold, which is less: this, in Kbps.
+    Lowered(u32),
+    /// It did not open at it and stays at the one before: this, in Kbps.
+    Refused(u32),
+}
+
 /// One session's rate changes: the switch a request queued, the one the session loop runs,
 /// and the answers to send. The control thread records requests and 0x5532 requests; the
 /// session loop reports what it took and how each switch ended.
@@ -222,6 +250,9 @@ pub struct RateChanges {
     /// change, and cleared under it by `take` when the last answer is taken,
     /// so an answer cannot land behind the clear.
     queued: AtomicBool,
+    /// The encoder opens again for a new bitrate and may not run at it: such an answer waits
+    /// for [`RateChanges::settled`].
+    encoder_settles: AtomicBool,
     inner: Mutex<Changes>,
 }
 
@@ -229,6 +260,7 @@ pub struct RateChanges {
 struct Changes {
     queued: Option<Pending>,
     switching: Option<Pending>,
+    unsettled: Option<Unsettled>,
     answers: VecDeque<RateChangeResult>,
     /// The last bitrate a request set: what the client asked for, as capped, and the
     /// encoder's bitrate for it.
@@ -254,8 +286,9 @@ impl RateChanges {
     /// will run at replaces one still queued, which is answered as superseded; a bitrate
     /// alone, or a refused or invalid rate, leaves it queued.
     pub fn record(&self, decision: &Decision, reconfigure: &mut Reconfiguration, now: Instant) {
+        let settles = self.encoder_settles.load(Ordering::Acquire);
         let mut inner = self.inner.lock().unwrap();
-        inner.record(decision, reconfigure, now);
+        inner.record(decision, reconfigure, now, settles);
         self.queued.store(true, Ordering::Release);
     }
 
@@ -285,11 +318,42 @@ impl RateChanges {
         self.queued.store(true, Ordering::Release);
     }
 
+    /// The session loop's encoder settles each new bitrate ([`Self::settled`]), or takes it
+    /// without more ado.
+    pub fn encoder_settles(&self, settles: bool) {
+        self.encoder_settles.store(settles, Ordering::Release);
+    }
+
+    /// The encoder has dealt with its part, `encoder_kbps`, of the stream's `bitrate_kbps`. The
+    /// answer that waited for that goes out with what the stream runs at.
+    pub fn settled(
+        &self,
+        bitrate_kbps: u32,
+        encoder_kbps: u32,
+        settled: Settled,
+        launched: &Negotiated,
+    ) {
+        let whole = |real: u32| {
+            let whole = u64::from(real) * u64::from(bitrate_kbps);
+            (whole / u64::from(encoder_kbps.max(1))).min(u64::from(u32::MAX)) as u32
+        };
+        let settled = match settled {
+            Settled::AsAsked => settled,
+            Settled::Raised(real) => Settled::Raised(whole(real)),
+            Settled::Lowered(real) => Settled::Lowered(whole(real)),
+            Settled::Refused(real) => Settled::Refused(whole(real)),
+        };
+        self.inner
+            .lock()
+            .unwrap()
+            .settled(bitrate_kbps, settled, launched);
+    }
+
     /// The next answer to send.
     pub fn take(&self) -> Option<RateChangeResult> {
         let mut inner = self.inner.lock().unwrap();
-        let result = inner.take();
-        if result.is_none() {
+        let result = inner.take(Instant::now());
+        if result.is_none() && inner.unsettled.is_none() {
             self.queued.store(false, Ordering::Release);
         }
         result
@@ -316,13 +380,31 @@ impl Changes {
     }
 
     /// Records a decided request; see [`RateChanges::record`].
-    fn record(&mut self, decision: &Decision, reconfigure: &mut Reconfiguration, now: Instant) {
+    fn record(
+        &mut self,
+        decision: &Decision,
+        reconfigure: &mut Reconfiguration,
+        now: Instant,
+        encoder_settles: bool,
+    ) {
         let mut result = decision.result;
         if let Some(encoder) = decision.bitrate_kbps {
             self.client = Some((result.bitrate_kbps, encoder));
+            // The encoder goes for the newest one.
+            self.answers
+                .extend(self.unsettled.take().map(|before| before.result));
         }
         let Some(mode) = decision.switch_to else {
-            self.answers.push_back(result);
+            match decision.bitrate_kbps {
+                Some(encoder_kbps) if encoder_settles => {
+                    self.unsettled = Some(Unsettled {
+                        encoder_kbps,
+                        result,
+                        since: now,
+                    });
+                }
+                _ => self.answers.push_back(result),
+            }
             return;
         };
         if let Some(previous) = self.queued.take() {
@@ -386,8 +468,32 @@ impl Changes {
         }
     }
 
+    /// The encoder has dealt with a bitrate; see [`RateChanges::settled`].
+    fn settled(&mut self, bitrate_kbps: u32, settled: Settled, launched: &Negotiated) {
+        let (real, outcome) = match settled {
+            Settled::AsAsked => (None, None),
+            Settled::Raised(real) => (Some(real), None),
+            Settled::Lowered(real) => (Some(real), Some(Outcome::clamped(Reason::EncoderLimit))),
+            Settled::Refused(real) => (Some(real), Some(Outcome::refused(Reason::EncoderFailed))),
+        };
+        let real = real.map(|real| crate::stream_policy::runtime_client_kbps(launched, real));
+        // A later question is answered the same, though the host still asks for the other.
+        if let Some(real) = real {
+            self.client = Some((real, bitrate_kbps));
+        }
+        let waits = |unsettled: &mut Unsettled| unsettled.encoder_kbps == bitrate_kbps;
+        if let Some(Unsettled { mut result, .. }) = self.unsettled.take_if(waits) {
+            result.bitrate_kbps = real.unwrap_or(result.bitrate_kbps);
+            result.bitrate = outcome.unwrap_or(result.bitrate);
+            self.answers.push_back(result);
+        }
+    }
+
     /// The next answer to send.
-    fn take(&mut self) -> Option<RateChangeResult> {
+    fn take(&mut self, now: Instant) -> Option<RateChangeResult> {
+        let late = |unsettled: &mut Unsettled| now.duration_since(unsettled.since) >= ENCODER_WAIT;
+        self.answers
+            .extend(self.unsettled.take_if(late).map(|late| late.result));
         self.answers.pop_front()
     }
 

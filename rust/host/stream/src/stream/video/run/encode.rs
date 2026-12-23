@@ -493,6 +493,8 @@ pub(super) fn encode_frame(
     // A client-chosen FEC share moves the encoder's part of the
     // budget at a fence (an IDR or a new encoder) or after a
     // statistical FEC report; a new rate needs no keyframe.
+    // Read before it, so a bitrate that a client sets just now is not taken for this one.
+    let stream_bitrate = s.bitrate.load(Ordering::Acquire);
     let bitrate = s.encoder_bitrate(idr || rebuilt);
     if !fast_repeat {
         // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
@@ -651,6 +653,15 @@ pub(super) fn encode_frame(
     match encoded {
         Ok(output) => {
             let output = recovery.output(output, Instant::now)?;
+            let settles = active.settles_bitrates();
+            s.rate_changes.encoder_settles(settles);
+            if settles
+                && (rebuilt || s.rate_changes.queued())
+                && let Some(settled) = active.settled(bitrate)
+            {
+                s.rate_changes
+                    .settled(stream_bitrate, bitrate, settled, &s.config);
+            }
             let last_submitted = active.last_submitted();
             let dropped = active.take_dropped();
             let outcome = encode_outcome(submitted_before, last_submitted, dropped);

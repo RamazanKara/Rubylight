@@ -913,3 +913,77 @@ fn heartbeat_throttle_warns_once_per_error_and_backs_off() {
     assert_eq!(throttle.next_tick(base, max), Duration::from_millis(100));
     assert!(throttle.note_error("selected display does not support HDR"));
 }
+
+/// What the host keeps after it put a display back off, as `apply`, `lay_out` and
+/// `settle_layout` do it: the layout composed from the displays on now, with the ones
+/// it had switched off before kept in it.
+fn laid_out_again(applied: &[Node], on: &[super::OnNow], vdd: &str) -> Vec<Node> {
+    let current: Vec<_> = on.iter().map(|on| node(&on.device_id, 0)).collect();
+    let mut next = Arrangement::Exclusive.compose(&current, vdd, &[]).unwrap();
+    for off in applied.iter().filter(|n| !n.active) {
+        if !next.iter().any(|n| n.device_id == off.device_id) {
+            next.push(off.clone());
+        }
+    }
+    next
+}
+
+#[test]
+fn a_monitor_under_its_second_identity_is_seen_each_time_it_comes_back() {
+    let monitor = TwoIdentityMonitor::displayport();
+    let vdd = "rby-vdd";
+    let vdd_port = "1&28a6823a&0&uid269";
+    let before = vec![node(&monitor.in_use_id, 0)];
+    let first = Arrangement::Exclusive
+        .compose(&[node(&monitor.in_use_id, 0), node(vdd, 3440)], vdd, &[])
+        .unwrap();
+    let ports = vec![
+        (monitor.in_use_id.clone(), monitor.port.to_string()),
+        (vdd.to_string(), vdd_port.to_string()),
+    ];
+    let back = [
+        on_now(vdd, Some(vdd_port), false),
+        on_now(&monitor.signal_off_id, Some(monitor.port), true),
+    ];
+    let seen = |applied: &[Node]| {
+        super::switched_back_on_at(Arrangement::Exclusive, &before, applied, &back, &ports)
+    };
+    assert_eq!(
+        seen(&first),
+        std::slice::from_ref(&monitor.signal_off_id),
+        "first return"
+    );
+    let second = laid_out_again(&first, &back, vdd);
+    assert_eq!(
+        seen(&second),
+        std::slice::from_ref(&monitor.signal_off_id),
+        "second return"
+    );
+}
+
+#[test]
+fn a_monitor_that_arrived_during_the_stream_is_seen_each_time_it_comes_back() {
+    let vdd = "rby-vdd";
+    let vdd_port = "1&28a6823a&0&uid269";
+    let before = vec![node("desk", 0)];
+    let first = Arrangement::Exclusive
+        .compose(&[node("desk", 0), node(vdd, 3440)], vdd, &[])
+        .unwrap();
+    let ports = vec![
+        ("desk".to_string(), "5&39e0f021&0&uid1".to_string()),
+        (vdd.to_string(), vdd_port.to_string()),
+    ];
+    let back = [
+        on_now(vdd, Some(vdd_port), false),
+        on_now("late", Some("5&39e0f021&0&uid2"), true),
+    ];
+    let seen = |applied: &[Node]| {
+        super::switched_back_on_at(Arrangement::Exclusive, &before, applied, &back, &ports)
+    };
+    assert_eq!(seen(&first), ["late"], "first return");
+    assert_eq!(
+        seen(&laid_out_again(&first, &back, vdd)),
+        ["late"],
+        "second return"
+    );
+}

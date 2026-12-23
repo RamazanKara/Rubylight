@@ -247,37 +247,82 @@ pub(super) fn activation_paths(
 /// kept their timings. `routes` are the (adapter, target) pairs the display
 /// goes by: Windows can list it under one pair while it is on and another
 /// while it is off.
-pub(in super::super) fn activate_target(routes: &[Route]) -> Result<Option<bool>> {
+pub(in super::super) fn activate_target(routes: &[Route], recall: Recall) -> Result<Option<bool>> {
     let active = Topology::query()?;
     let all = Topology::query_all()?;
     let Some(paths) = activation_paths(&active.paths, &all.paths, routes)? else {
         return Ok(None);
     };
+    // SAFETY: The path and mode slices remain valid for each synchronous display configuration call.
+    switch_on(
+        &paths,
+        &active.modes,
+        recall,
+        |paths, modes, flags| unsafe { SetDisplayConfig(Some(paths), modes, flags) },
+    )
+    .map(Some)
+}
+/// Whether Windows keeps the layout that switches a display on as the one it
+/// recalls for the connected displays. It recalls that layout when a display's
+/// HDR changes, too: one that has the display duplicated on a laptop's panel,
+/// Windows' own choice there, takes the display off its desktop again, and a
+/// duplicated display has no HDR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum Recall {
+    /// The display just arrived. The entry is the one for the user's displays
+    /// and this virtual display together, never the one for theirs alone.
+    Save,
+    /// For now only: the entry stays as Windows or the user left it.
+    Keep,
+}
+/// Apply `paths`, one of which is new, with the modes the others have. True
+/// when they kept their timings.
+pub(super) fn switch_on(
+    paths: &[DISPLAYCONFIG_PATH_INFO],
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+    recall: Recall,
+    mut set: impl FnMut(
+        &[DISPLAYCONFIG_PATH_INFO],
+        Option<&[DISPLAYCONFIG_MODE_INFO]>,
+        SET_DISPLAY_CONFIG_FLAGS,
+    ) -> i32,
+) -> Result<bool> {
     let flags = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES;
-    let (compacted_paths, compacted_modes) =
-        super::super::hotplug::referenced_modes(&paths, &active.modes)?;
+    // A layout Windows does not save is better than a display that stays off.
+    let mut apply = |paths: &[_], modes: Option<&[_]>| {
+        if recall == Recall::Save {
+            let saved = set(paths, modes, flags | SDC_SAVE_TO_DATABASE);
+            if saved == 0 {
+                return 0;
+            }
+            tracing::debug!(
+                error = %std::io::Error::from_raw_os_error(saved),
+                "Windows did not save the layout with the virtual display; applying it for now"
+            );
+        }
+        set(paths, modes, flags)
+    };
+    let (compacted_paths, compacted_modes) = super::super::hotplug::referenced_modes(paths, modes)?;
     let supplied_modes = (!compacted_modes.is_empty()).then_some(compacted_modes.as_slice());
-    // SAFETY: The compacted path and mode slices remain valid for this synchronous display configuration call.
-    let kept = unsafe { SetDisplayConfig(Some(&compacted_paths), supplied_modes, flags) };
+    let kept = apply(&compacted_paths, supplied_modes);
     if kept == 0 {
-        return Ok(Some(true));
+        return Ok(true);
     }
     // Some drivers refuse supplied modes beside an unspecified one. Letting
     // Windows choose every mode can retime the other displays, which the
     // stream's layout restore undoes; a stream that cannot start cannot.
-    let mut loose = paths;
+    let mut loose = paths.to_vec();
     for path in &mut loose {
         path.sourceInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
         path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
     }
-    // SAFETY: The paths remain valid for the call and their invalid mode indices ask Windows to choose modes.
-    check(unsafe { SetDisplayConfig(Some(&loose), None, flags) }).with_context(|| {
+    check(apply(&loose, None)).with_context(|| {
         format!(
             "Windows refused the display layout with the virtual display (supplied modes: {})",
             std::io::Error::from_raw_os_error(kept)
         )
     })?;
-    Ok(Some(false))
+    Ok(false)
 }
 
 impl Topology {

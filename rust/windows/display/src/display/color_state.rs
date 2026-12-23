@@ -147,7 +147,14 @@ fn apply(adapter: LUID, target: u32, enabled: bool, modern: bool) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn set(adapter: LUID, target: u32, enabled: bool) -> Result<()> {
+/// Change a display's HDR and wait until Windows shows it. `in_place` tells whether the display
+/// is still where it was asked: moved away, it can neither take the change nor the way back.
+pub(super) fn set(
+    adapter: LUID,
+    target: u32,
+    enabled: bool,
+    in_place: impl FnMut() -> bool,
+) -> Result<()> {
     let before = query(adapter, target)?;
     if settled(&before, enabled) {
         return Ok(());
@@ -166,6 +173,7 @@ pub(super) fn set(adapter: LUID, target: u32, enabled: bool) -> Result<()> {
             std::thread::sleep(Duration::from_millis(50));
             true
         },
+        in_place,
     )?;
     // Only a change that was applied: an unchanged display returned above.
     super::end_trace::committed("HDR", false);
@@ -178,6 +186,7 @@ fn settle(
     mut observe: impl FnMut() -> Result<State>,
     mut restore: impl FnMut(bool) -> Result<()>,
     mut wait: impl FnMut() -> bool,
+    mut in_place: impl FnMut() -> bool,
 ) -> Result<()> {
     // The successful SET owns this request until a query shows otherwise.
     let mut last_requested = enabled;
@@ -193,6 +202,10 @@ fn settle(
             // Mode transitions can briefly make the display query fail.
             Err(error) => format!("the display state could not be read: {error:#}"),
         };
+        // The request stays: the caller asks again where the display can take it.
+        if !in_place() {
+            bail!("Windows moved the display to another desktop instead of changing its HDR");
+        }
         if wait() {
             continue;
         }
@@ -294,6 +307,7 @@ mod tests {
             },
             |_| panic!("a successful transition must not roll back"),
             || true,
+            || true,
         )
         .unwrap();
         assert_eq!(calls, 2);
@@ -311,9 +325,31 @@ mod tests {
                 Ok(())
             },
             || false,
+            || true,
         );
         assert!(result.is_err());
         assert_eq!(restored, Some(false));
+    }
+
+    /// Back on the laptop's panel, duplicated: waiting out the time and taking the request back
+    /// both fail there (ERROR_NOT_SUPPORTED).
+    #[test]
+    fn a_display_moved_away_is_neither_waited_for_nor_rolled_back() {
+        let mut looked = 0;
+        let result = settle(
+            &modern_state(17, 0),
+            true,
+            || {
+                looked += 1;
+                Ok(modern_state(1 | 32, 0))
+            },
+            |_| panic!("the display can't take its previous request there"),
+            || panic!("nothing to wait for"),
+            || false,
+        );
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("moved the display"), "{error}");
+        assert_eq!(looked, 1);
     }
 
     #[test]
@@ -324,6 +360,7 @@ mod tests {
             || Ok(modern_state(17, 0)),
             |_| panic!("must preserve the different user request"),
             || false,
+            || true,
         );
         assert!(result.is_err());
     }
@@ -340,6 +377,7 @@ mod tests {
                 Ok(())
             },
             || false,
+            || true,
         );
         assert!(result.is_err());
         assert_eq!(restored, Some(false));
@@ -357,6 +395,7 @@ mod tests {
                 Ok(())
             },
             || false,
+            || true,
         );
         assert!(result.is_err());
         assert_eq!(restored, Some(true));
@@ -370,6 +409,7 @@ mod tests {
             || Ok(modern_state(17 | 32, 1)),
             |_| anyhow::bail!("driver refused restoration"),
             || false,
+            || true,
         );
         let error = format!("{:#}", result.unwrap_err());
         assert!(error.contains("previous request could not be restored"));

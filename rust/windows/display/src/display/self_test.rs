@@ -8,7 +8,7 @@
 //!    issue #4, and a stream's virtual display still comes up.
 //! 3. A saved layout with that clone group is restored after the group was
 //!    broken up.
-use super::topology::activate_target;
+use super::topology::{Recall, activate_target};
 use super::*;
 use serde_json::{Value, json};
 
@@ -89,7 +89,7 @@ fn switch_on() -> Result<(Value, String)> {
         !monitors()?.iter().any(ours),
         "the virtual display stayed on after switching it off"
     );
-    let kept_timings = activate_target(&routes)?;
+    let kept_timings = activate_target(&routes, Recall::Keep)?;
     let on = monitors()?.iter().any(ours);
     let after = timings(ours)?;
     let unchanged = after == before;

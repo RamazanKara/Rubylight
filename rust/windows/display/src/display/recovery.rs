@@ -252,6 +252,8 @@ fn choose<'a>(choices: &'a [Monitor], output: &str) -> Option<&'a Monitor> {
 /// Take a stream's part in a display's HDR: change it when the stream is
 /// its sole user and the display can, and record what teardown restores.
 /// `pending`: the journal's original, which wins over the current state.
+/// False when Windows refused the change: the stream goes on with the display
+/// as it is, and capture tells an HDR stream's device that it gets SDR.
 fn lease_hdr(
     settings: &mut Settings,
     chosen: &Monitor,
@@ -259,7 +261,7 @@ fn lease_hdr(
     pending: Option<bool>,
     journal: impl FnOnce(bool, bool) -> Result<()>,
     set: impl FnOnce(&Monitor, bool) -> Result<()>,
-) -> Result<()> {
+) -> Result<bool> {
     match hdr_action(chosen.hdr_supported, chosen.hdr_enabled, requested) {
         HdrAction::Keep => tracing::debug!(
             output = %chosen.display_name,
@@ -293,10 +295,11 @@ fn lease_hdr(
                         previous,
                         applied = enabled,
                         error = %format!("{error:#}"),
-                        "could not change HDR for the stream"
+                        "could not change HDR for the stream; it starts with the display as it is, an HDR stream in SDR"
                     ),
                 }
-                return result;
+                // Kept for teardown: Windows can still have the request.
+                return Ok(result.is_ok());
             }
             tracing::warn!(
                 output = %chosen.display_name,
@@ -309,7 +312,7 @@ fn lease_hdr(
         settings.color = adopt(pending, chosen.hdr_enabled)
             .map(|(previous, applied)| (chosen.clone(), previous, applied));
     }
-    Ok(())
+    Ok(true)
 }
 /// Change the HDR state of a display a stream leases already, while it streams: to `requested`,
 /// or without one back to what the display had before its streams. Only its sole stream changes

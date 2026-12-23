@@ -492,6 +492,9 @@ unsafe extern "C" fn stop(session: mfxSession) -> mfxStatus {
     // SAFETY: the driver is live until MFXClose, and so are its allocator and held inputs.
     unsafe {
         let driver = &mut *session.cast::<Driver>();
+        if driver.inits == driver.stops {
+            return mfxStatus_MFX_ERR_NOT_INITIALIZED;
+        }
         driver.stops += 1;
         driver.refused = false;
         for surface in driver.held.drain(..) {

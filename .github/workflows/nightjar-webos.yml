@@ -1,83 +1,23 @@
+# Test-only branch, never merged: the one package for LG TVs, for the reporter of nightjar#449, as an artifact of its run.
+# Started by hand: gh workflow run nightjar-webos.yml --ref probe/lg-449-test
 name: Nightjar webOS
 
-# Compiles and packs Nightjar for LG TVs, one package for all of them, as the release does
-# (client/.github/actions/webos-package). The desktop job of nightjar-android.yml runs the TV app's
-# tests on Linux; only this job meets the TV's 32-bit ARM compiler, its glibc and the bundled libraries.
 on:
-  push:
-    # wip/** branches are a CI lane for work not yet on main (tools\dev.ps1 ci).
-    branches: [main, 'wip/**']
-    # The TV app, the crates it is made of and what packs it.
-    paths: &paths
-      - 'client/protocol/webos/**'
-      - 'client/protocol/client/**'
-      - 'client/protocol/core/**'
-      - 'client/protocol/desktop-config/**'
-      - 'client/protocol/desktop-ui/**'
-      - 'client/protocol/desktop/assets/**'
-      - 'client/protocol/native-api/**'
-      - 'client/protocol/policy/**'
-      - 'client/protocol/traverse/**'
-      - 'client/protocol/wire/**'
-      - 'client/protocol/vendor/rusty_enet/**'
-      - 'client/protocol/Cargo.toml'
-      - 'client/protocol/Cargo.lock'
-      - 'client/protocol/build-webos.sh'
-      - 'client/app/build.gradle'
-      - 'client/scripts/*webos*'
-      - 'client/.github/actions/webos-package/**'
-      - '.github/workflows/nightjar-webos.yml'
-  # Same paths as push, so a pull request is gated before it lands.
-  pull_request:
-    paths: *paths
-  # Weekly, so that main's caches stay fresh when its pushes were tested before (already-green).
-  schedule:
-    - cron: '27 2 * * 1'
   workflow_dispatch:
-
-# A newer push to the same branch supersedes any in-flight run.
-concurrency:
-  group: nightjar-webos-${{ github.ref }}${{ github.event_name == 'schedule' && '-weekly' || '' }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  # The compiled-dependency cache's name, fixed as in nightjar-android.yml. Change it to start over.
-  DEPENDENCY_CACHE: '570c4dcd10d2a9aaf2fc92cf4336d07b6d51baac2dd17abb9097d090a390ff5c'
-  # Pinned to the host's compiler (rust-toolchain.toml), as in the release.
   RUSTUP_TOOLCHAIN: '1.98.1-x86_64-unknown-linux-gnu'
   CARGO_INCREMENTAL: '0'
-  # Validation only, about half the release's build time. The release links with fat LTO and a single
-  # codegen unit.
-  CARGO_PROFILE_WEBOS_LTO: 'thin'
-  CARGO_PROFILE_WEBOS_CODEGEN_UNITS: '16'
 
 jobs:
-  # Seconds: whether this commit already passed here (.github/actions/already-green).
-  gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      green: ${{ steps.green.outputs.green }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/actions
-      - id: green
-        uses: ./.github/actions/already-green
-
+  # Linked as the release is: no quicker profile here.
   package:
-    needs: gate
-    if: needs.gate.outputs.green != 'true'
-    name: Package for LG TVs
+    name: Test package for LG TVs (nightjar#449)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -87,30 +27,32 @@ jobs:
         run: python3 -m unittest test_package_webos test_check_webos_package test_gen_webos_repo
       - name: Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
-      # Compiled dependencies, after the toolchain.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: client/protocol -> target
-          key: ${{ env.DEPENDENCY_CACHE }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Zig, SDL and Opus as downloaded; the build checks each against its SHA-256.
+      # Zig, SDL and Opus as downloaded; the build checks each against its SHA-256. Nothing is saved from here.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: downloads
         with:
           path: |
             ~/.cache/nightjar-webos
             client/protocol/target/webos-deps/*/*.tar.gz
           key: webos-downloads-${{ hashFiles('client/.github/actions/webos-package/action.yml', 'client/protocol/build-webos.sh') }}
       - name: Build, pack and check
+        id: build
         uses: ./client/.github/actions/webos-package
-      # Saved by main only, as rust-cache: a branch run must not use up the repository cache.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.downloads.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/.cache/nightjar-webos
-            client/protocol/target/webos-deps/*/*.tar.gz
-          key: ${{ steps.downloads.outputs.cache-primary-key }}
+          version: 8.1.0
+      # A name of its own: 8.1.0's package for webOS 5 and later is called nearly the same.
+      - name: Name, size and checksum
+        env:
+          PACKAGE: ${{ steps.build.outputs.package }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "client/$PACKAGE" "$RUNNER_TEMP/out/nightjar-test-449-lg.ipk"
+          ls -l "$RUNNER_TEMP/out" && sha256sum "$RUNNER_TEMP/out/nightjar-test-449-lg.ipk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightjar-test-449-lg
+          path: ${{ runner.temp }}/out/nightjar-test-449-lg.ipk
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:

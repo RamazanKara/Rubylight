@@ -102,8 +102,7 @@ pub(super) fn raise_sign_in_before_plug() {
         *last = Some(now);
     }
     let started = Instant::now();
-    // VK_CONTROL: lifts the curtain and types nothing into the PIN box.
-    let tapped = super::tap_key_on_input_desktop(0x11);
+    let tapped = tap_ctrl();
     while started.elapsed() < RAISE_TIMEOUT {
         std::thread::sleep(LOOK_EVERY);
         if look() == Front::SignIn {
@@ -119,6 +118,36 @@ pub(super) fn raise_sign_in_before_plug() {
         tapped,
         "the lock screen's curtain did not give way to the sign-in screen; plugging in the controller anyway (the gamepad PIN numpad may not come until the next sign-in)"
     );
+}
+
+/// Presses and releases Ctrl where input goes now, the secure desktop included. It lifts the
+/// curtain and types nothing into the PIN box. No other key, and not for other modules: this
+/// also reaches the sign-in screen. On a thread of its own, so the caller's keeps its desktop.
+#[cfg(windows)]
+fn tap_ctrl() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL,
+    };
+    let send = |flags: KEYBD_EVENT_FLAGS| {
+        let ki = KEYBDINPUT {
+            wVk: VK_CONTROL,
+            dwFlags: flags,
+            ..Default::default()
+        };
+        let input = INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki },
+        };
+        super::inject(&[input]) == 1
+    };
+    std::thread::spawn(move || {
+        let down = send(KEYBD_EVENT_FLAGS(0));
+        std::thread::sleep(Duration::from_millis(40));
+        let up = send(KEYEVENTF_KEYUP);
+        down && up
+    })
+    .join()
+    .unwrap_or(false)
 }
 
 /// What is in front where input goes now.

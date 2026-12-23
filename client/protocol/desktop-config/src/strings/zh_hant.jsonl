@@ -2944,7 +2944,6 @@
 ["This isn’t available on a TV.", "此功能在電視上無法使用。"]
 ["Closing the game on the PC…", "正在結束電腦上的遊戲…"]
 ["Open on another device", "在其他裝置上開啟"]
-["This TV plays H.264 up to 1080p at 60 fps with stereo sound, so this stream uses that.", "此電視最高支援 1080p、60 fps 的 H.264 和立體聲，因此此串流使用該設定。"]
 ["On older webOS TVs, a stream uses up to 1080p at 60 fps unless you choose a resolution and a frame rate in Settings.", "在較舊的 webOS 電視上，除非你在設定中選擇解析度和影格率，否則串流最高使用 1080p、60 FPS。"]
 ["PyroWave isn’t available on a TV: this stream uses Automatic.", "PyroWave 在電視上無法使用：此串流使用「自動」。"]
 ["Looking for a PC at {}…", "正在 {} 尋找電腦…"]
@@ -3273,3 +3272,5 @@
 ["It closed on the PC.", "它已在電腦上關閉。"]
 ["The game has to be in front on the PC.", "遊戲必須在電腦上位於最前面。"]
 ["The game is set to generate its own frames. Turning this on replaces that until you turn it off again.", "此遊戲已設定為自行生成影格。開啟此項會取代該設定，直到再次關閉。"]
+["This TV plays H.264 with stereo sound. This stream runs at {}×{} and {} fps.", "此電視支援 H.264 和立體聲。此串流以 {0}×{1}、{2} fps 執行。"]
+["This TV showed no picture at {}×{} and {} fps. Start the stream again: it will use a smaller picture.", "此電視在 {0}×{1}、{2} fps 下沒有顯示畫面。請重新開始串流，之後會使用較小的畫面。"]

@@ -2944,7 +2944,6 @@
 ["This isn’t available on a TV.", "Ce n’est pas disponible sur un téléviseur."]
 ["Closing the game on the PC…", "Fermeture du jeu sur le PC…"]
 ["Open on another device", "Ouvrir sur un autre appareil"]
-["This TV plays H.264 up to 1080p at 60 fps with stereo sound, so this stream uses that.", "Ce téléviseur lit le H.264 jusqu’à 1080p à 60 fps avec un son stéréo ; ce stream utilise donc ces réglages."]
 ["On older webOS TVs, a stream uses up to 1080p at 60 fps unless you choose a resolution and a frame rate in Settings.", "Sur les anciens téléviseurs webOS, un stream utilise au plus 1080p à 60 fps, sauf si vous choisissez une résolution et une fréquence d’images dans les paramètres."]
 ["PyroWave isn’t available on a TV: this stream uses Automatic.", "PyroWave n’est pas disponible sur un téléviseur : ce stream utilise Automatique."]
 ["Looking for a PC at {}…", "Recherche d’un PC à l’adresse {}…"]
@@ -3273,3 +3272,5 @@
 ["It closed on the PC.", "Il s’est fermé sur le PC."]
 ["The game has to be in front on the PC.", "Le jeu doit être au premier plan sur le PC."]
 ["The game is set to generate its own frames. Turning this on replaces that until you turn it off again.", "Le jeu est réglé pour générer ses propres images. Activer cette option remplace ce réglage jusqu’à ce qu’elle soit désactivée."]
+["This TV plays H.264 with stereo sound. This stream runs at {}×{} and {} fps.", "Ce téléviseur lit le H.264 avec un son stéréo. Ce stream tourne en {0}×{1} à {2} fps."]
+["This TV showed no picture at {}×{} and {} fps. Start the stream again: it will use a smaller picture.", "Ce téléviseur n’a affiché aucune image en {0}×{1} à {2} fps. Relancez le stream : il utilisera une image plus petite."]

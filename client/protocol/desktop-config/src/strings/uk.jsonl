@@ -2944,7 +2944,6 @@
 ["This isn’t available on a TV.", "Це недоступно на телевізорі."]
 ["Closing the game on the PC…", "Закриття гри на ПК…"]
 ["Open on another device", "Відкрийте на іншому пристрої"]
-["This TV plays H.264 up to 1080p at 60 fps with stereo sound, so this stream uses that.", "Цей телевізор відтворює H.264 до 1080p при 60 fps зі стереозвуком, тому трансляція використовує ці налаштування."]
 ["On older webOS TVs, a stream uses up to 1080p at 60 fps unless you choose a resolution and a frame rate in Settings.", "На старіших телевізорах webOS трансляція йде не вище 1080p при 60 fps, доки ви не виберете роздільність і частоту кадрів у налаштуваннях."]
 ["PyroWave isn’t available on a TV: this stream uses Automatic.", "PyroWave недоступний на телевізорі: ця трансляція використовує «Автоматично»."]
 ["Looking for a PC at {}…", "Пошук ПК за адресою {}…"]
@@ -3273,3 +3272,5 @@
 ["It closed on the PC.", "Програма закрилася на ПК."]
 ["The game has to be in front on the PC.", "Гра має бути на передньому плані на ПК."]
 ["The game is set to generate its own frames. Turning this on replaces that until you turn it off again.", "У налаштуваннях указано, що гра сама генерує кадри. Якщо ввімкнути цей параметр, він замінить це налаштування до його вимкнення."]
+["This TV plays H.264 with stereo sound. This stream runs at {}×{} and {} fps.", "Цей телевізор відтворює H.264 зі стереозвуком. Трансляція йде у {0}×{1} при {2} fps."]
+["This TV showed no picture at {}×{} and {} fps. Start the stream again: it will use a smaller picture.", "Цей телевізор не показав зображення у {0}×{1} при {2} fps. Запустіть трансляцію знову: вона використає менше зображення."]

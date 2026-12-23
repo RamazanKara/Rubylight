@@ -2944,7 +2944,6 @@
 ["This isn’t available on a TV.", "これはテレビでは使用できません。"]
 ["Closing the game on the PC…", "PC のゲームを終了しています…"]
 ["Open on another device", "別のデバイスで開く"]
-["This TV plays H.264 up to 1080p at 60 fps with stereo sound, so this stream uses that.", "このテレビで再生できるのは H.264、最大 1080p・60 fps、ステレオ音声です。このストリームはその設定を使用します。"]
 ["On older webOS TVs, a stream uses up to 1080p at 60 fps unless you choose a resolution and a frame rate in Settings.", "古い webOS テレビでは、設定で解像度とフレームレートを選ばない限り、ストリームは最大 1080p・60 fps になります。"]
 ["PyroWave isn’t available on a TV: this stream uses Automatic.", "PyroWave はテレビでは使用できません。このストリームは「自動」を使用します。"]
 ["Looking for a PC at {}…", "{} の PC を探しています…"]
@@ -3273,3 +3272,5 @@
 ["It closed on the PC.", "PC で終了しました。"]
 ["The game has to be in front on the PC.", "PC でゲームが最前面に表示されている必要があります。"]
 ["The game is set to generate its own frames. Turning this on replaces that until you turn it off again.", "ゲームが自分でフレームを生成する設定になっています。これをオンにすると、オフに戻すまでその設定が置き換わります。"]
+["This TV plays H.264 with stereo sound. This stream runs at {}×{} and {} fps.", "このテレビで再生できるのは H.264 とステレオ音声です。このストリームは {0}×{1}、{2} fps で動作します。"]
+["This TV showed no picture at {}×{} and {} fps. Start the stream again: it will use a smaller picture.", "このテレビは {0}×{1}、{2} fps で映像を表示しませんでした。ストリームをもう一度開始すると、より小さい映像を使用します。"]

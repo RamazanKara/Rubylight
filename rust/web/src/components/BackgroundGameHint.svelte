@@ -9,6 +9,7 @@
   import { settingLink } from '../lib/quick-switch';
   import { link } from '../lib/router.svelte';
   import Banner from './Banner.svelte';
+  import Icon from './Icon.svelte';
 
   let { host = null, on = false, blocks, again }: {
     /** The host's settings; null until they are read. */
@@ -30,7 +31,13 @@
 </script>
 
 {#snippet mode()}<a href={settingLink('background_mode')} use:link>Background game mode</a>{/snippet}
-{#snippet where()}<a href={place.href} use:link>{place.label}</a>{/snippet}
+{#snippet where()}
+  {#if place.guide}
+    <a class="guide" href={place.href} target="_blank" rel="noreferrer">{place.label}<Icon name="external" size={14} /></a>
+  {:else}
+    <a href={place.href} use:link>{place.label}</a>
+  {/if}
+{/snippet}
 
 {#if start?.open === false}
   {#if on}
@@ -67,5 +74,10 @@
     color: var(--muted);
     font-size: var(--text-xs);
     line-height: 1.45;
+  }
+  .guide {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 </style>

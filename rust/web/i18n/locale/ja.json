@@ -2062,6 +2062,7 @@
 "How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "補正の強さです。0～100（0 では映像を変更しません）。",
 "How the game starts, keeps running and closes.": "ゲームの起動、実行の継続、終了の方法です。",
 "How to fix it": "対処方法を見る",
+"How to install Rubylight": "Rubylight のインストール方法",
 "ICE restart renegotiation failed: {detail}": "ICE 再起動の再ネゴシエーションに失敗しました: {detail}",
 "IP protocol": "IP プロトコル",
 "IPv4 and IPv6": "IPv4 と IPv6",

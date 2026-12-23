@@ -125,8 +125,11 @@ test('a button removed under the focus hands it on, and one the focus has left d
 
 test('a background switch says what the host says: how games run, or why none can and where to change it', async () => {
   const hint = (host, on) => body('BackgroundGameHint', { host, on, blocks: 'Nothing starts on this device while this is on' });
+  // The co-op helper and Workstation both need an installed Rubylight, which no setting here brings.
+  const guide = 'docs/getting-started.md#install-or-run-portable';
+  assert.match(readFileSync(new URL('../../docs/getting-started.md', import.meta.url), 'utf8'), /^## Install or run portable\r?$/m);
   const places = {
-    invalid_mode: 'setting=background_mode', helper_cant_run: 'setting=background_mode', windows_home: 'setting=background_mode', no_helper: 'setting=nucleus_path',
+    invalid_mode: 'setting=background_mode', helper_cant_run: guide, windows_home: 'setting=background_mode', no_helper: 'setting=nucleus_path',
     no_workstation: 'setting=background_mode', games_off: 'setting=background_mode', no_driver: 'workstations', checking: 'workstations', not_ready: 'workstations',
   };
   const seen = new Set();
@@ -145,7 +148,12 @@ test('a background switch says what the host says: how games run, or why none ca
     assert.match(on, /To stream as usual, turn this off/, pc);
     for (const text of [on, off]) {
       assert.ok(text.includes(offer.reason), pc);
-      assert.match(text, new RegExp(`<a href="/[^"]*${places[offer.closed]}"`), pc);
+      const place = places[offer.closed];
+      const [, href, attributes] = /<a (?:class="[^"]*" )?href="([^"]*)"([^>]*)>/.exec(text) ?? [];
+      assert.ok(href?.endsWith(place), `${pc}: ${href}`);
+      // A page outside the console opens beside it.
+      assert.equal(href.startsWith('/'), place !== guide, pc);
+      assert.equal(attributes.includes('target="_blank" rel="noreferrer"'), place === guide, pc);
     }
   }
   assert.deepEqual([...seen].sort(), Object.keys(places).sort());

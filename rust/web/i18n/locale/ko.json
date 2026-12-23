@@ -2059,6 +2059,7 @@
 "How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "적용 강도입니다. 0~100이며 0은 화면을 바꾸지 않습니다.",
 "How the game starts, keeps running and closes.": "게임이 시작되고, 계속 실행되고, 종료되는 방식입니다.",
 "How to fix it": "해결 방법",
+"How to install Rubylight": "Rubylight 설치 방법",
 "ICE restart renegotiation failed: {detail}": "ICE 재시작 재협상 실패: {detail}",
 "IP protocol": "IP 프로토콜",
 "IPv4 and IPv6": "IPv4 및 IPv6",

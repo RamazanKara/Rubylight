@@ -39,6 +39,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'Checking the Apple versions', de: 'Prüfung der Apple-Versionen' }, by: [['Karan Misra', github('kidoman')]] },
       { role: { en: 'LG TVs, from the package to the quit button', de: 'LG-Fernseher, vom Paket bis zum Beenden' }, by: [['harleybong', github('harleybong')]] },
       { role: { en: 'HEVC straight to the screen on the Raspberry Pi 5', de: 'HEVC direkt auf den Bildschirm am Raspberry Pi 5' }, by: [['ouryuk', github('ouryuk')]] },
+      { role: { en: 'Signing in to Windows from the sofa', de: 'Bei Windows anmelden, vom Sofa aus' }, by: [['sparky3387', github('sparky3387')]] },
       { role: { en: 'This website, told to machines', de: 'Diese Website, für Maschinen erzählt' }, by: [['stemyk8-ops', github('stemyk8-ops')]] },
       {
         role: { en: 'And also', de: 'Und außerdem' },

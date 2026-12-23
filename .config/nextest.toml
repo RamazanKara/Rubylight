@@ -41,6 +41,11 @@ slow-timeout = { period = "30s", terminate-after = 8 }
 filter = 'test(=streaming::unbatched_mouse_motion_reaches_the_host_at_the_mouse_pace)'
 threads-required = "num-test-threads"
 
+# Half of its presses have to arrive within 2 ms: beside other tests the threads wait their turn.
+[[profile.default.overrides]]
+filter = 'test(=input_loss::a_press_leaves_alone_and_counts_at_once_on_a_good_line)'
+threads-required = "num-test-threads"
+
 # They count ticks 20 and 30 ms apart.
 [[profile.default.overrides]]
 filter = 'test(=process::tests::wait_handle_with_progress_reports_heartbeats_until_timeout) | test(=supervisor::tests::stop_tracker_and_bounded_join_advance_checkpoints_while_waiting)'

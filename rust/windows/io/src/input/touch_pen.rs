@@ -324,7 +324,8 @@ impl Injector {
                         .context("native touch input unavailable")?,
                 );
             }
-            pointer_event(&mut p.pointerInfo, event, self.location(rect, x, y));
+            let at = self.location(rect, x, y);
+            pointer_event(&mut p.pointerInfo, event, at);
             if event != 5 {
                 p.touchMask = TOUCH_MASK_NONE;
                 if p.pointerInfo.pointerFlags & POINTER_FLAG_INCONTACT != POINTER_FLAG_NONE {
@@ -381,6 +382,8 @@ impl Injector {
             }
             self.touch_refreshed = std::time::Instant::now();
             result?;
+            let alone = self.touches.len() == usize::from(event == 1);
+            self.tell_contact(event, at, alone);
         }
         Ok(())
     }
@@ -446,6 +449,9 @@ impl Injector {
             }
         }
         self.pen_refreshed = std::time::Instant::now();
+        if result.is_ok() && !matches!(event, 3 | 5) {
+            self.tell_contact(event, location, true);
+        }
         result
     }
 }

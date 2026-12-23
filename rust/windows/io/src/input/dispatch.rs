@@ -65,6 +65,7 @@ impl Injector {
         }
         self.flush_and_sync_locked(&order);
         drop(order);
+        self.tell_clicks();
         self.flush_pad_batch();
         std::mem::take(&mut self.pending.errors)
     }
@@ -173,7 +174,10 @@ impl Injector {
                     self.flush_deferred_keys_for_down_locked(order, target);
                 }
             }
-            MouseButton { down, .. } => {
+            MouseButton { button, down } => {
+                if *button == 1 {
+                    self.pending.clicks.push(*down);
+                }
                 if self.press_pending(false) {
                     self.flush_and_sync_locked(order);
                 }

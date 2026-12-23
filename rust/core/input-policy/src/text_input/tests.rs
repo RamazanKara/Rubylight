@@ -669,3 +669,38 @@ fn field_rect_goes_only_to_a_client_that_asked() {
         "rect-only change must not spam a v2 client"
     );
 }
+
+/// The watcher looks for a moved field at a tap only (Rubylight#338): a finger that scrolls lifts
+/// over the field it started on, and one that drags the window ends where the field is not.
+#[test]
+fn a_tap_is_short_and_stays_in_place() {
+    let start = Instant::now();
+    let after = |ms| start + Duration::from_millis(ms);
+    let lifted = |at, ms| {
+        let mut tap = Tap::default();
+        tap.down([-500, 300], start);
+        tap.up(at, after(ms))
+    };
+    assert!(lifted([-500, 300], 60));
+    assert!(lifted([-520, 325], 500), "a finger slips");
+    assert!(!lifted([-500, 300], 501), "a long press");
+    assert!(!lifted([-500, 360], 60), "a scroll");
+    assert!(!lifted([-440, 300], 60), "a drag");
+    let mut tap = Tap::default();
+    assert!(!tap.up([0, 0], start), "no press");
+    tap.down([0, 0], start);
+    tap.cancel();
+    assert!(!tap.up([0, 0], after(10)), "a second finger");
+    tap.down([0, 0], start);
+    assert!(tap.up([0, 0], after(10)));
+    assert!(!tap.up([0, 0], after(20)), "one press is one tap");
+}
+
+#[test]
+fn a_rectangle_holds_its_corner_and_not_its_far_edge() {
+    let field = [-300, 20, -100, 60];
+    assert!(holds(field, [-300, 20]) && holds(field, [-101, 59]));
+    for outside in [[-100, 30], [-200, 60], [-301, 30], [-200, 19], [200, 30]] {
+        assert!(!holds(field, outside), "{outside:?}");
+    }
+}

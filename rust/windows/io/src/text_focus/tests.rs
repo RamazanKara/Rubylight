@@ -437,3 +437,142 @@ fn a_field_is_reported_again_after_its_window_was_dragged() {
         }
     });
 }
+
+/// A tap on the field right after its window was dragged (Rubylight#338): the device forgets the
+/// tap after half a second, so the new place can't wait until the window has stood still.
+#[test]
+fn a_tap_on_a_field_that_moved_tells_its_place_at_once() {
+    let window = EditWindow::new(200);
+    watching(window.edit, |watcher, report, told| {
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe {
+            watcher.look(window.at(), report);
+            watcher.look(window.at(), report);
+            let first = told();
+            assert!(matches!(first[..], [Some(_)]));
+            let inside = |field: &[Bounds]| {
+                let [left, top, right, bottom] = field[0].unwrap();
+                [(left + right) / 2, (top + bottom) / 2]
+            };
+            watcher.tapped(inside(&first), window.at(), report);
+            assert_eq!(told(), [], "the device knows this place");
+            EditWindow::place(window.window, [300, 400, 400, 200]);
+            watcher.look(window.at(), report);
+            watcher.tapped(inside(&first), window.at(), report);
+            assert_eq!(told(), [], "a tap where the field was, and none on it");
+            let [x, y] = inside(&first);
+            watcher.tapped([x + 200, y + 300], window.at(), report);
+            let dragged = told();
+            assert!(matches!(dragged[..], [Some(_)]) && dragged != first);
+            // Once: not again when the window has stood still.
+            watcher.look(window.at(), report);
+            std::thread::sleep(STILL + Duration::from_millis(50));
+            watcher.look(window.at(), report);
+            assert_eq!(told(), []);
+        }
+    });
+}
+
+/// Taps reach a watcher only while somebody wants its fields.
+#[test]
+fn taps_go_to_the_watchers_that_are_on() {
+    let _serial = serial();
+    let watch = FocusWatch::start(0, |_| {}, failed).unwrap();
+    wait_until(|| listening().len() == 1);
+    tapped([-5, 7]);
+    watch.set(Watch::Off);
+    wait_until(|| listening().is_empty());
+    watch.set(Watch::On { max_text: 0 });
+    wait_until(|| listening().len() == 1);
+    watch.stop_and_wait();
+    assert!(listening().is_empty());
+}
+
+/// How often the stand-in for a browser's page was asked who it is.
+static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe extern "system" fn page_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_GETOBJECT {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+    }
+    // SAFETY: passes the message on as it came.
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(window, message, wparam, lparam)
+    }
+}
+
+/// Chrome tells of the text fields in its pages only once a page was asked (Rubylight#338). Each
+/// page is asked once, one that has no document yet again, other windows never, and none while no
+/// device wants the fields.
+#[test]
+fn a_browsers_page_is_asked_once_it_has_a_document() {
+    use windows::Win32::UI::WindowsAndMessaging::{RegisterClassW, WNDCLASSW};
+    let window = EditWindow::new(200);
+    let (send, made) = std::sync::mpsc::channel();
+    let top = window.window;
+    let page = std::thread::spawn(move || {
+        // SAFETY: the page lives on this thread, which pumps its messages until the quit and
+        // destroys it; its class is this test's own.
+        unsafe {
+            let class = w!("Chrome_RenderWidgetHostHWND");
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(page_proc),
+                lpszClassName: class,
+                ..Default::default()
+            });
+            let make = |class, parent: isize| {
+                CreateWindowExW(
+                    WS_EX_NOACTIVATE,
+                    class,
+                    w!("page"),
+                    WS_CHILD | WS_VISIBLE,
+                    0,
+                    60,
+                    200,
+                    40,
+                    Some(HWND(parent as _)),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            let page = make(class, top);
+            send.send(GetCurrentThreadId()).unwrap();
+            let mut message = MSG::default();
+            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                if message.message == WM_APP {
+                    make(w!("EDIT"), page.0 as isize);
+                    send.send(0).unwrap();
+                }
+                DispatchMessageW(&message);
+            }
+            let _ = DestroyWindow(page);
+        }
+    });
+    let thread = made.recv().unwrap();
+    watching(window.edit, |watcher, _, _| {
+        let asks = |watcher: &mut Watcher, window| {
+            let before = ASKED.load(Ordering::SeqCst);
+            // SAFETY: on the watcher's own thread, with COM initialized.
+            unsafe { watcher.ask_pages(Some((window, [0; 4]))) };
+            ASKED.load(Ordering::SeqCst) > before
+        };
+        assert!(!asks(watcher, top), "nobody wants its fields");
+        watcher.registered = true;
+        assert!(!asks(watcher, window.edit), "no page in it");
+        assert!(asks(watcher, top) && asks(watcher, top), "no document yet");
+        post(thread, WM_APP);
+        made.recv().unwrap();
+        assert!(asks(watcher, top));
+        assert!(!asks(watcher, top), "asked twice");
+        watcher.registered = false;
+    });
+    post(thread, WM_QUIT);
+    page.join().unwrap();
+}

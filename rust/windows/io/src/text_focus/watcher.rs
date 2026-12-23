@@ -1,7 +1,8 @@
 //! UI Automation event handler and focus/text watcher state machine.
 use super::{
-    Place, WAKE_FOCUS, WAKE_TEXT,
+    Listening, Place, WAKE_FOCUS, WAKE_TEXT,
     element::{bounding_rect, bounding_rect_now, describe, off_screen, read_text, runtime_id},
+    page::Pages,
     post,
 };
 use anyhow::{Context, Result};
@@ -94,6 +95,9 @@ impl IUIAutomationEventHandler_Impl for Wake_Impl {
 }
 
 pub(super) struct Watcher {
+    thread: u32,
+    /// While the watch is on.
+    listening: Option<Listening>,
     automation: IUIAutomation,
     cache: IUIAutomationCacheRequest,
     focus_handler: IUIAutomationFocusChangedEventHandler,
@@ -119,6 +123,7 @@ pub(super) struct Watcher {
     moved: Option<(Window, Instant)>,
     /// The timer that wakes the watcher to [`Self::look`], and how often.
     timer: Option<(usize, Duration)>,
+    pages: Pages,
 }
 
 impl Watcher {
@@ -152,6 +157,8 @@ impl Watcher {
             let text_handler: IUIAutomationEventHandler =
                 windows::core::Interface::cast(&focus_handler)?;
             Ok(Self {
+                thread,
+                listening: None,
                 automation,
                 cache,
                 focus_handler,
@@ -167,6 +174,7 @@ impl Watcher {
                 window: None,
                 moved: None,
                 timer: None,
+                pages: Pages::default(),
             })
         }
     }
@@ -178,6 +186,7 @@ impl Watcher {
         unsafe {
             match watch {
                 Watch::Off => {
+                    self.listening = None;
                     self.follow(None);
                     if self.registered {
                         self.registered = false;
@@ -191,6 +200,8 @@ impl Watcher {
                 }
                 Watch::On { max_text } => {
                     self.max_text = max_text;
+                    let thread = self.thread;
+                    self.listening.get_or_insert_with(|| Listening::new(thread));
                     if !self.registered {
                         self.automation
                             .AddFocusChangedEventHandler(&self.cache, &self.focus_handler)
@@ -222,6 +233,14 @@ impl Watcher {
                     false
                 }
             }
+        }
+    }
+
+    /// Has the browser in front tell of the focus in its pages, see [`Pages::ask`].
+    pub(super) unsafe fn ask_pages(&mut self, window: Window) {
+        if let Some((window, _)) = window.filter(|_| self.registered) {
+            // SAFETY: on the watcher's thread, with COM initialized.
+            unsafe { self.pages.ask(&self.automation, window) };
         }
     }
 
@@ -358,19 +377,45 @@ impl Watcher {
                     return;
                 }
             }
-            self.window = window;
-            self.moved = None;
             let at = bounding_rect_now(element);
-            // Off the screen it keeps its last place: without one, any tap seems to be on it.
-            if at.is_none() || at == *told {
+            self.moved_to(at, window, report);
+        }
+    }
+
+    /// A device tapped at `point`. When the focused field is there by now, its new place goes out
+    /// at once: the device keeps the tap for half a second, and the place it knows is the one
+    /// before the window was dragged or the page scrolled (Rubylight#338). A tap anywhere else
+    /// changes nothing, so that a field which only moved never opens a keyboard.
+    pub(super) unsafe fn tapped(&mut self, point: [i32; 2], window: Window, report: &Report<'_>) {
+        // SAFETY: on the watcher's thread, with COM initialized.
+        unsafe {
+            let Some((element, _, _)) = self.field.as_ref().filter(|_| self.held.is_none()) else {
                 return;
+            };
+            let at = bounding_rect_now(element);
+            if at.is_some_and(|at| text_input::holds(at, point)) {
+                self.moved_to(at, window, report);
             }
-            let before = std::mem::replace(told, at);
-            if self.tell(report, false) == Place::Unknown
-                && let Some((_, _, told)) = &mut self.field
-            {
-                *told = before;
-            }
+        }
+    }
+
+    /// Reports the field at its new place, with `window` in front.
+    unsafe fn moved_to(&mut self, at: Option<[i32; 4]>, window: Window, report: &Report<'_>) {
+        self.window = window;
+        self.moved = None;
+        let Some((_, _, told)) = &mut self.field else {
+            return;
+        };
+        // Off the screen it keeps its last place: without one, any tap seems to be on it.
+        if at.is_none() || at == *told {
+            return;
+        }
+        let before = std::mem::replace(told, at);
+        // SAFETY: on the watcher's thread, with COM initialized.
+        if unsafe { self.tell(report, false) } == Place::Unknown
+            && let Some((_, _, told)) = &mut self.field
+        {
+            *told = before;
         }
     }
 
@@ -500,6 +545,7 @@ impl Watcher {
     pub(super) unsafe fn stop(&mut self) {
         // SAFETY: on the watcher's thread, with COM initialized.
         unsafe {
+            self.listening = None;
             self.follow(None);
             self.look_every(None);
             let _ = self

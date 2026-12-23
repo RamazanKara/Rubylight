@@ -1193,6 +1193,7 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         self.assertEqual(replay(mac, dict(name='publish', conclusion='failure', runner_name='x', steps=[{}],
                                           labels=['ubuntu-latest'])), [])
 
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with a stand-in for gh')
     def test_a_release_asks_for_its_own_retry_when_it_got_no_mac(self):
         # GitHub sends no workflow_run event for a run that was started with GITHUB_TOKEN, as release.yml
         # starts this one. On 21 and 22 December 2026 such runs lost their Macs and nothing retried them.
@@ -1205,14 +1206,36 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         job = apple['jobs']['retry']
         macs = [name for name, other in apple['jobs'].items() if re.match('macos|xcode', other['runs-on'])]
         self.assertEqual(sorted(job['needs']), sorted(macs))
-        self.assertEqual(job['if'], "${{ always() && contains(needs.*.result, 'cancelled') }}")
+        self.assertEqual(job['if'], '${{ always() }}')
         self.assertNotRegex(job['runs-on'], 'macos|xcode')
         # GITHUB_TOKEN may start a workflow_dispatch, and nothing else here needs the right to.
         self.assertEqual(job['permissions'], {'actions': 'write'})
-        command = shlex.split(job['steps'][0]['run'])
-        self.assertEqual(command[:4], ['gh', 'workflow', 'run', 'retry-apple-runner.yml'])
-        given = [value.split('=')[0] for flag, value in zip(command, command[1:]) if flag == '-f']
-        self.assertEqual(given, list(triggers['workflow_dispatch']['inputs']))
+        step, = job['steps']
+        self.assertEqual(step['env']['RESULTS'], "${{ join(needs.*.result, ' ') }}")
+
+        def asked(results):
+            with tempfile.TemporaryDirectory() as tmp:
+                gh = pathlib.Path(tmp) / 'gh'
+                gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$(dirname "$0")/asked"\n', encoding='utf-8')
+                gh.chmod(0o755)
+                env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}", RESULTS=results,
+                           GITHUB_REPOSITORY='example/nightjar', GITHUB_RUN_ID='42')
+                run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], env=env,
+                                     capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn(results, run.stdout)
+                file = pathlib.Path(tmp) / 'asked'
+                return file.read_text(encoding='utf-8').splitlines() if file.exists() else None
+
+        # "abandoned" is what 8.1.0's run said on 23 December 2026. Whatever else GitHub calls it, the retry
+        # looks for itself whether a missing Mac was the cause.
+        for unwell in ('abandoned success skipped', 'success success cancelled', 'skipped failure success'):
+            command = asked(unwell)
+            self.assertEqual(command[:3], ['workflow', 'run', 'retry-apple-runner.yml'], unwell)
+            given = dict(value.split('=') for flag, value in zip(command, command[1:]) if flag == '-f')
+            self.assertEqual(given, dict.fromkeys(triggers['workflow_dispatch']['inputs'], '42'))
+        for well in ('success success success', 'skipped success success', 'skipped skipped skipped'):
+            self.assertIsNone(asked(well), well)
 
     def test_retry_unassigned_apple_jobs_on_latest_main_push(self):
         replay, mac, retry = self._apple_retry('.github/workflows/retry-apple-runner.yml', release_build=False)

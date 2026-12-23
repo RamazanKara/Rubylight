@@ -594,6 +594,31 @@ fn pyrowave_accepts_up_to_8_gbps_while_hardware_codecs_stay_at_2_gbps() {
 }
 
 #[test]
+fn frames_are_generated_up_to_the_slower_of_stream_and_told_screen() {
+    let parse = |extra: &str| {
+        let sdp = format!("a=x-nv-video[0].maxFPS:120\n{extra}");
+        Negotiated::from_sdp(sdp.as_bytes()).unwrap()
+    };
+    // Moonlight and older Nightjars say only the rate they always did: the stream's rate counts.
+    let quiet = parse("a=x-nv-video[0].clientRefreshRateX100:6000\n");
+    assert_eq!(quiet.screen_rate_millihz, 0);
+    assert_eq!(quiet.generated_fps_millihz(), 120_000);
+    for (told, up_to) in [
+        ("9000", 90_000),
+        ("5994", 59_940),
+        ("16500", 120_000),
+        // No screen has these.
+        ("0", 120_000),
+        ("100", 120_000),
+        ("4294967295", 120_000),
+    ] {
+        let stream = parse(&format!("a=x-rl-video[0].screenRateX100:{told}\n"));
+        assert_eq!(stream.generated_fps_millihz(), up_to, "{told}");
+        assert_eq!(stream.fps_millihz(), 120_000, "{told}");
+    }
+}
+
+#[test]
 fn client_recv_buf_kib_parses_and_defaults_to_zero() {
     let parse = |sdp: &[u8]| Negotiated::from_sdp(sdp).unwrap().client_recv_buf_kib;
     assert_eq!(Negotiated::default().client_recv_buf_kib, 0);

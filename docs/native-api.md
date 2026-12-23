@@ -108,6 +108,8 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/session/curtain/dismiss` `{}` | Launch; the device that launched the game | LaunchCurtainSnapshot; 409 `not_session_owner` for another device, 409 `no_session` without a curtain |
 | GET | `/session/privacy-curtain` | View or Launch | PrivacyCurtainStatus (feature `session.privacy_curtain`, see [Physical monitor privacy curtain](#physical-monitor-privacy-curtain-sessionprivacy_curtain)) |
 | POST | `/session/privacy-curtain` `{"mode": "off" \| "blank" \| "poster"}` | Launch | PrivacyCurtainStatus; 400 `invalid_request` for unknown fields or modes |
+| GET | `/session/frame-generation` | View or Launch | FrameGenerationStatus (feature `session.frame_generation`, see [Generated frames](#generated-frames-sessionframe_generation)) |
+| POST | `/session/frame-generation` `{"enabled": true, "base_fps": 60}` | Launch + **host control**, a stream of the caller's own | FrameGenerationStatus; 400 `invalid_request` for unknown fields, 422 `invalid_value` for a rate outside 10 to 480, 409 `no_session`, 422 `not_writable` with the reason |
 | GET | `/launch`, `/resume` (existing) | Launch / View | Play and Resume, unchanged |
 | GET | `/radeon` | View or Launch | Radeon |
 | POST | `/radeon/settings` | View + **host control**, owner of a `streaming` or `suspended` session | Radeon |
@@ -882,6 +884,22 @@ Listed for devices with View or Launch. Reads and toggles the host's physical mo
 ```json
 { "mode": "off", "active": false, "emergency_dismissed": false,
   "can_toggle": false, "monitors_covered": 0 }
+```
+
+## Generated frames (`session.frame_generation`)
+
+Listed for devices with View or Launch while the PC has Lossless Scaling (`lossless_scaling_path`, else found where Steam installs it). Reads and switches the frames Lossless Scaling generates for the game the caller streams.
+
+- `state`: `off`, `starting`, `on`, `next_start` (chosen, and running once the game starts again), `failed` (Lossless Scaling does not run; `message` says why, in English) or `unavailable` (the caller streams no game that could take generated frames). A client shows no switch for a state it doesn't know.
+- `enabled` and `base_fps`: the choice saved for the game, in the fields the console edits. `base_fps` is the frame rate the PC holds the game at; `null` is half of `target_fps`.
+- `target_fps`: the frame rate frames are generated up to. One set for the game in the console always counts. Else it is the stream's rate or the device's screen rate, whichever is lower. A client says its screen's rate in the stream's `ANNOUNCE` as `a=x-rl-video[0].screenRateX100:9000` (hundredths of a hertz, 1000 to 100000) and only when the device reported one; without it the stream's rate counts.
+- `holds_base`: this PC has a frame limiter that can hold the game at `base_fps`. `can_change`: the caller has Launch and host control. `app`: the game's name.
+
+A request says on or off and a base rate, nothing else: which program runs, its profile and the target stay the PC's. While the game runs, the PC starts or closes Lossless Scaling for it, behind the game's window; where it can't, because it doesn't know the game's process, the answer is `next_start`. A start that fails turns the saved choice off again. What Rubylight wrote into Lossless Scaling's settings is taken out again when it ends, as after every game.
+
+```json
+{ "state": "on", "enabled": true, "base_fps": 60, "target_fps": 165,
+  "holds_base": true, "can_change": true, "app": "Elden Ring" }
 ```
 
 ## Workstation AI agent supervision (`workstation_agent`)

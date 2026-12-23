@@ -16,6 +16,7 @@ mod doctor;
 pub mod dvr;
 pub mod files;
 mod folders;
+mod frame_generation;
 mod game_updates;
 mod guests;
 mod hub;
@@ -201,6 +202,12 @@ pub fn router() -> Router<Shared> {
             &path("/session/privacy-curtain"),
             get(privacy_curtain::read)
                 .post(privacy_curtain::toggle)
+                .fallback(unknown),
+        )
+        .route(
+            &path("/session/frame-generation"),
+            get(frame_generation::read)
+                .post(frame_generation::change)
                 .fallback(unknown),
         )
         .route(
@@ -592,16 +599,17 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
     let coop = h.nucleus.unavailable().is_none();
     // `install_supported` (Win32 token + canonicalize) and `host_diag::cached` (OS + primary
     // GPU/driver) are cached after first check and run off the Tokio worker.
-    let (update, sys) = {
+    let (update, sys, lossless) = {
         let h = h.clone();
         tokio::task::spawn_blocking(move || {
             (
                 updater::install_supported(&h),
                 butterpollo_win_graphics::host_diag::cached().clone(),
+                butterpollo_stream::frame_generation::installed(&h),
             )
         })
         .await
-        .unwrap_or((false, Default::default()))
+        .unwrap_or((false, Default::default(), false))
     };
     let git_commit = option_env!("RUBYLIGHT_GIT_SHA")
         .map(str::trim)
@@ -677,6 +685,12 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
+        // Generated frames for the game being streamed, while Lossless Scaling is on this PC;
+        // switching them needs Launch and Host control.
+        .chain(
+            (lossless && (client.allows(VIEW) || client.allows(LAUNCH)))
+                .then_some(feature::FRAME_GENERATION),
+        )
         // Stream DVR clip download (`GET /dvr/clips/{id}/content`), for a device that may view or
         // launch and was not paired from an invite.
         .chain(

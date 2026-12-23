@@ -155,6 +155,7 @@ impl RunningApp {
         // What runs now is what the files wait for, should it outlive the stop below.
         self.watch_game();
         self.state_events.take();
+        self.frame_generation_waits = None;
         if let Some(lossless) = self.lossless.take() {
             lossless.stop();
         }

@@ -69,6 +69,7 @@
         key="lossless-scaling-profile"
         label="Profile"
         empty="Custom"
+        same="custom"
         options={PROFILES.filter((p) => p.value !== 'custom')}
         hint="Custom uses your Lossless Scaling defaults, with the choices below."
       />
@@ -130,7 +131,7 @@
           {draft}
           key="lossless-scaling-target-fps"
           label="Target frame rate"
-          hint="The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate."
+          hint="The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower."
           placeholder="Stream frame rate"
           unit="fps"
         />

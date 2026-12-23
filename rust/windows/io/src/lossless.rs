@@ -212,6 +212,15 @@ pub fn restore_minimized(pid: u32, before: &std::collections::BTreeSet<isize>) -
     }
     !minimized.is_empty()
 }
+/// Whether a window of `pid` is in front now.
+pub fn in_front(pid: u32) -> bool {
+    crate::input::follow_input_desktop();
+    let mut owner = 0;
+    // SAFETY: GetForegroundWindow takes nothing, the handle goes by value (a stale one just
+    // fails), and `owner` is a live out-pointer.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut owner)) };
+    owner != 0 && owner == pid
+}
 /// Bring `pid`'s main window to the front; true when it is in front.
 pub fn focus(pid: u32) -> bool {
     let Some(window) = windows_of(pid).into_iter().next() else {

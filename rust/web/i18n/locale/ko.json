@@ -4634,7 +4634,7 @@
 "The folder chosen holds another version of the co-op helper": "선택한 폴더에 다른 버전의 협동 플레이 도우미가 있습니다",
 "The folder wasn’t forgotten": "폴더를 잊지 못했습니다",
 "The following applications inside the workstation will stop:": "워크스테이션에서 다음 앱이 중지됩니다.",
-"The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate.": "Lossless Scaling이 생성할 최대 프레임 속도입니다. 비워 두면 스트림 프레임 속도를 사용합니다.",
+"The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower.": "Lossless Scaling이 생성할 최대 프레임 속도입니다. 비워 두면 스트림 프레임 속도를 사용하며, 기기 화면의 주사율이 더 낮으면 그 값을 사용합니다.",
 "The game": "게임",
 "The game cannot be suspended while guests are watching or playing.": "게스트가 시청하거나 플레이하는 동안에는 게임을 일시 중지할 수 없습니다.",
 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC.": "게임이 시작 직후 닫혔습니다. 런처가 필요하거나 이 PC에서 하나만 실행할 수 있는 게임일 수 있습니다.",

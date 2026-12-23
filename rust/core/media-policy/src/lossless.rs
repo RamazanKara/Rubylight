@@ -78,6 +78,26 @@ fn scaling_type(mode: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Whether the app's fields ask Lossless Scaling for generated frames.
+fn generates(app: &Value) -> bool {
+    let provider = |value: &str| {
+        let value: String = value
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        matches!(value.as_str(), "losslessscaling" | "lossless" | "lsfg")
+    };
+    let text = |key: &str| app.get(key).and_then(Value::as_str);
+    match text(MODE).map(|m| m.trim().to_ascii_lowercase()).as_deref() {
+        Some("off" | "none" | "disabled") => false,
+        Some(mode) => provider(mode),
+        None => {
+            flag(app, "lossless-scaling-framegen").unwrap_or(false)
+                && text("frame-generation-provider").is_none_or(provider)
+        }
+    }
+}
 /// The app's Lossless Scaling settings, or `None` when it does not use
 /// Lossless Scaling. `client_fps` is the stream's frame rate. Assumes SDR when
 /// stream HDR state is not provided; use [`options_with_hdr`] when known.
@@ -97,31 +117,10 @@ pub fn options_with_hdr(
     } else {
         60.
     };
-    let framegen_flag = flag(app, "lossless-scaling-framegen").unwrap_or(false);
-    let enabled = flag(app, "lossless-scaling-enabled").unwrap_or(framegen_flag);
-    let mode = app
-        .get("frame-generation-mode")
-        .and_then(Value::as_str)
-        .map(|m| m.trim().to_ascii_lowercase());
-    let provider = |value: &str| {
-        let value: String = value
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect::<String>()
-            .to_ascii_lowercase();
-        matches!(value.as_str(), "losslessscaling" | "lossless" | "lsfg")
-    };
-    let frame_generation = match mode.as_deref() {
-        Some("off" | "none" | "disabled") => false,
-        Some(mode) => provider(mode),
-        None => {
-            framegen_flag
-                && app
-                    .get("frame-generation-provider")
-                    .and_then(Value::as_str)
-                    .is_none_or(provider)
-        }
-    };
+    let enabled = flag(app, "lossless-scaling-enabled")
+        .or_else(|| flag(app, "lossless-scaling-framegen"))
+        .unwrap_or(false);
+    let frame_generation = generates(app);
     if !enabled && !frame_generation {
         return None;
     }
@@ -204,6 +203,60 @@ pub fn options_with_hdr(
             .map_or(8, |v| v.clamp(0., MAX_LAUNCH_DELAY) as u64),
         legacy_auto_detect,
     })
+}
+/// The app field that says who generates frames.
+const MODE: &str = "frame-generation-mode";
+/// The app field with the frame rate the game itself is held at.
+const BASE: &str = "lossless-scaling-rtss-limit";
+/// The app field naming the profile: `recommended`, or the user's own defaults.
+const PROFILE: &str = "lossless-scaling-profile";
+
+/// Generated frames for one game, as the stream's menu shows and chooses them. The choice is kept
+/// in the fields the console edits, so both always show the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub enabled: bool,
+    /// The frame rate the game itself is held at, or `None` for half the target.
+    pub base_fps: Option<u32>,
+}
+impl Choice {
+    /// What the app's fields say.
+    pub fn of(app: &Value) -> Self {
+        Self {
+            enabled: generates(app),
+            base_fps: finite_number(app, BASE)
+                .filter(|v| *v >= 1. && *v <= f64::from(u32::MAX))
+                .map(|v| v as u32),
+        }
+    }
+    /// Writes the choice into the app's fields. A game that never used Lossless Scaling gets the
+    /// recommended profile, the one that generates up to a target from any base rate; one set up
+    /// in the console keeps its own.
+    pub fn write(self, fields: &mut std::collections::BTreeMap<String, Value>) {
+        let app = Value::Object(fields.clone().into_iter().collect());
+        let used = generates(&app)
+            || flag(&app, "lossless-scaling-enabled").unwrap_or(false)
+            || ["lossless-scaling-custom", "lossless-scaling-recommended"]
+                .iter()
+                .any(|key| app[*key].as_object().is_some_and(|o| !o.is_empty()));
+        let profile = app[PROFILE].as_str().is_some_and(|p| !p.trim().is_empty());
+        if !profile {
+            // Named also when it is the user's own: switched off and on again, the game must not
+            // look as if it had never been set up.
+            let profile = if used { "custom" } else { "recommended" };
+            fields.insert(PROFILE.into(), profile.into());
+        }
+        let mode = if self.enabled {
+            "lossless-scaling"
+        } else {
+            "off"
+        };
+        fields.insert(MODE.into(), mode.into());
+        match self.base_fps {
+            Some(fps) => fields.insert(BASE.into(), fps.into()),
+            None => fields.remove(BASE),
+        };
+    }
 }
 /// Lossless Scaling's hotkey (`Settings.Hotkey` and
 /// `Settings.HotkeyModifierKeys`) as virtual-key codes: modifiers in press
@@ -377,6 +430,69 @@ mod tests {
         .unwrap();
         assert_eq!(opts.profile.target_fps, Some(60.));
         assert_eq!(opts.frame_limit, Some(30));
+    }
+    #[test]
+    fn the_menus_choice_is_kept_in_the_consoles_fields() {
+        let config = Config::default();
+        let fields = |app: Value| -> std::collections::BTreeMap<String, Value> {
+            serde_json::from_value(app).unwrap()
+        };
+        let value = |fields: &std::collections::BTreeMap<String, Value>| json!(fields);
+        let on = |base_fps| Choice {
+            enabled: true,
+            base_fps,
+        };
+        let off = |base_fps| Choice {
+            enabled: false,
+            base_fps,
+        };
+
+        // A game nobody set up: up to the target from any base rate, which only the
+        // recommended profile does.
+        let mut game = fields(json!({"name": "Game"}));
+        assert_eq!(Choice::of(&value(&game)), off(None));
+        on(Some(60)).write(&mut game);
+        assert_eq!(Choice::of(&value(&game)), on(Some(60)));
+        let options = options(&value(&game), &config, 165.).unwrap();
+        assert_eq!(options.profile.lsfg3_mode, Some("ADAPTIVE"));
+        assert_eq!(options.profile.target_fps, Some(165.));
+        assert_eq!(options.frame_limit, Some(60));
+        // Off keeps the rate for the next time, and automatic takes it away.
+        off(Some(60)).write(&mut game);
+        assert_eq!(Choice::of(&value(&game)), off(Some(60)));
+        assert_eq!(super::options(&value(&game), &config, 165.), None);
+        on(None).write(&mut game);
+        assert!(!game.contains_key(BASE));
+        assert_eq!(
+            super::options(&value(&game), &config, 165.)
+                .unwrap()
+                .frame_limit,
+            Some(83)
+        );
+
+        // Off means off for the older flag too, which would otherwise turn it on again.
+        let mut older = fields(json!({"lossless-scaling-framegen": true}));
+        assert_eq!(Choice::of(&value(&older)), on(None));
+        off(None).write(&mut older);
+        assert_eq!(Choice::of(&value(&older)), off(None));
+
+        // What somebody set up in the console stays as it is, through off and on.
+        for set_up in [
+            json!({"frame-generation-mode": "lossless-scaling"}),
+            json!({"lossless-scaling-enabled": true, "lossless-scaling-target-fps": 100}),
+            json!({"lossless-scaling-custom": {"flow-scale": 75}}),
+        ] {
+            let mut own = fields(set_up.clone());
+            off(None).write(&mut own);
+            on(None).write(&mut own);
+            let options = super::options(&value(&own), &config, 165.).unwrap();
+            assert_eq!(options.profile.lsfg3_mode, None, "{set_up}");
+            let target = finite_number(&set_up, "lossless-scaling-target-fps").unwrap_or(165.);
+            assert_eq!(options.profile.target_fps, Some(target), "{set_up}");
+            for (key, kept) in set_up.as_object().unwrap() {
+                assert_eq!(&own[key], kept, "{key}");
+            }
+        }
     }
     #[test]
     fn hotkeys_read_like_vibepollo() {

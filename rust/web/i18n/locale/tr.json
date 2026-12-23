@@ -4712,7 +4712,7 @@
 "The folder chosen holds another version of the co-op helper": "Seçilen klasörde co-op yardımcısının başka bir sürümü var",
 "The folder wasn’t forgotten": "Klasör unutulmadı",
 "The following applications inside the workstation will stop:": "İş istasyonundaki şu uygulamalar durur:",
-"The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate.": "Lossless Scaling’in kare oluşturarak çıkacağı kare hızı. Yayının kare hızını kullanmak için boş bırakın.",
+"The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower.": "Lossless Scaling’in kare oluşturarak çıkacağı kare hızı. Yayının kare hızını, daha düşükse cihaz ekranının yenileme hızını kullanmak için boş bırakın.",
 "The game": "Oyun",
 "The game cannot be suspended while guests are watching or playing.": "Konuklar izlerken veya oynarken oyun duraklatılamaz.",
 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC.": "Oyun başladıktan hemen sonra kapandı. Başlatıcısına ihtiyaç duyuyor veya bu bilgisayarda tek kopyaya izin veriyor olabilir.",

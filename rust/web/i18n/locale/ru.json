@@ -4653,7 +4653,7 @@
 "The folder chosen holds another version of the co-op helper": "В выбранной папке другая версия помощника кооператива",
 "The folder wasn’t forgotten": "Папка не забыта",
 "The following applications inside the workstation will stop:": "Остановятся следующие приложения рабочей станции:",
-"The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate.": "До какой частоты кадров создаёт кадры Lossless Scaling. Оставьте пустым, чтобы использовать частоту кадров трансляции.",
+"The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower.": "До какой частоты кадров создаёт кадры Lossless Scaling. Оставьте пустым, чтобы использовать частоту кадров трансляции или частоту экрана устройства, если она ниже.",
 "The game": "Игра",
 "The game cannot be suspended while guests are watching or playing.": "Пока гости смотрят или играют, приостановить игру нельзя.",
 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC.": "Игра закрылась сразу после запуска. Возможно, ей нужен лаунчер или на этом ПК допускается только одна копия.",

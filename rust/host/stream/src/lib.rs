@@ -10,6 +10,7 @@ pub mod dsu;
 pub mod dvr_store;
 pub mod extensions;
 pub mod file_transfers;
+pub mod frame_generation;
 pub mod game_files;
 pub mod game_settings;
 pub mod game_updates;

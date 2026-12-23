@@ -13,6 +13,7 @@ use std::{
 
 mod commands;
 mod focus;
+mod frame_generation;
 mod launch;
 mod lifecycle;
 #[cfg(test)]
@@ -30,6 +31,7 @@ use focus::{
 };
 use focus::{Focus, game_trees, only_opens_launchers};
 pub use focus::{FocusSnapshot, ForegroundCheck, ForegroundVerdict, ProcessScan, curtain_window};
+pub(crate) use frame_generation::Waits;
 
 pub(crate) use launch::SDL_GAMEPAD_ARG;
 #[cfg(test)]
@@ -95,6 +97,10 @@ pub struct RunningApp {
     playnite_fullscreen: bool,
     /// Lossless Scaling for the game.
     lossless: Option<crate::lossless::Session>,
+    /// The saved choice of generated frames does not run in this game.
+    frame_generation_waits: Option<Waits>,
+    /// Why Lossless Scaling does not run for this game, though it was asked to.
+    frame_generation_failed: Option<String>,
     /// Whether the app starts a program, and when its own command started, after the
     /// preparation commands (100 ns since 1601, as process creation times).
     launches: bool,
@@ -344,6 +350,8 @@ impl RunningApp {
             playnite: None,
             playnite_fullscreen: false,
             lossless: None,
+            frame_generation_waits: None,
+            frame_generation_failed: None,
             launches: !app.cmd.trim().is_empty()
                 || (!app.name.eq_ignore_ascii_case("Desktop")
                     && app
@@ -717,7 +725,7 @@ impl RunningApp {
         self.steam_check = std::time::Instant::now() - Duration::from_secs(2);
     }
     /// As an app that started a program, without starting one.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn mark_launching(&mut self) {
         self.launches = true;
     }

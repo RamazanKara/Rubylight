@@ -51,6 +51,8 @@ mod dvr;
 mod files;
 #[path = "native_tests/folders.rs"]
 mod folders;
+#[path = "native_tests/frame_generation.rs"]
+mod frame_generation;
 #[path = "native_tests/game_updates.rs"]
 mod game_updates;
 #[path = "native_tests/guests.rs"]

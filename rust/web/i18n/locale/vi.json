@@ -4629,7 +4629,7 @@
 "The folder chosen holds another version of the co-op helper": "Thư mục đã chọn chứa một phiên bản khác của trình hỗ trợ co-op",
 "The folder wasn’t forgotten": "Không quên được thư mục",
 "The following applications inside the workstation will stop:": "Các ứng dụng sau trong máy trạm sẽ dừng:",
-"The frame rate Lossless Scaling generates up to. Leave empty to use the stream frame rate.": "Tốc độ khung hình tối đa mà Lossless Scaling tạo ra. Để trống để dùng tốc độ khung hình của stream.",
+"The frame rate Lossless Scaling generates up to. Leave empty to use the stream's frame rate, or the device's screen rate when that is lower.": "Tốc độ khung hình tối đa mà Lossless Scaling tạo ra. Để trống để dùng tốc độ khung hình của stream, hoặc tần số quét của màn hình thiết bị nếu thấp hơn.",
 "The game": "Trò chơi",
 "The game cannot be suspended while guests are watching or playing.": "Không tạm dừng được trò chơi khi khách đang xem hoặc chơi.",
 "The game closed right after it started. It may need its launcher, or allow only one copy on this PC.": "Trò chơi đóng ngay sau khi khởi động. Có thể trò chơi cần trình khởi chạy của nó hoặc chỉ cho phép một bản chạy trên PC này.",

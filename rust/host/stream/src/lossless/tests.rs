@@ -332,6 +332,17 @@ fn the_profile_is_added_from_the_default_and_removed_again() {
     assert_eq!(without_profile(&restored).unwrap(), None);
 }
 
+#[test]
+fn what_a_person_sets_in_lossless_scaling_meanwhile_stays() {
+    let mut text = with_profile(SETTINGS, &generating(120.).profile, "game.exe").unwrap();
+    // They change a game of their own, and Rubylight writes another profile after that.
+    text = text.replace("eldenring.exe", "eldenring.exe;er.exe");
+    let updated = with_profile(&text, &generating(90.).profile, "game.exe").unwrap();
+    assert_eq!(updated.matches(TITLE).count(), 1);
+    let restored = without_profile(&updated).unwrap().unwrap();
+    assert!(restored.contains("eldenring.exe;er.exe") && !restored.contains(TITLE));
+}
+
 #[cfg(windows)]
 #[test]
 fn settings_read_and_write_refuse_reparse_point_components() {
@@ -780,8 +791,129 @@ fn monitor_with_keeps_transient_launcher_folder_fallback_without_resleeping() {
     );
 }
 
+fn shared(options: Options, told: Told) -> Arc<Shared> {
+    Arc::new(Shared {
+        stop: AtomicBool::new(false),
+        options: Mutex::new(options),
+        applied: Mutex::new(None),
+        state: Mutex::new(State::Starting),
+        told: Mutex::new(told),
+    })
+}
+fn generating(up_to: f64) -> Options {
+    butterpollo_media_policy::lossless::options(
+        &serde_json::json!({"frame-generation-mode": "lossless-scaling", "lossless-scaling-profile": "recommended"}),
+        &butterpollo_config::config::Config::default(),
+        up_to,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_change_is_told_once_and_nothing_after_the_end() {
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hears = heard.clone();
+    let shared = shared(
+        generating(120.),
+        Box::new(move |state| hears.lock().unwrap().push(state.clone())),
+    );
+    shared.tell(State::Starting);
+    shared.tell(State::On);
+    shared.tell(State::On);
+    shared.stop.store(true, Ordering::Release);
+    // The one who ends it knows; a late word would undo what was chosen since.
+    shared.tell(State::Failed("closed".into()));
+    assert_eq!(*heard.lock().unwrap(), [State::On]);
+}
+
+/// A game that runs, and Lossless Scaling as `looks` finds it, poll after poll.
+struct Playing {
+    looks: std::collections::VecDeque<Result<bool>>,
+    applied: Vec<u32>,
+    stop: Arc<AtomicBool>,
+    tick: std::cell::Cell<u64>,
+}
+impl MonitorOps for Playing {
+    fn processes(&self) -> Result<Vec<butterpollo_session::steam::Process>> {
+        Ok(vec![butterpollo_session::steam::Process {
+            pid: 7,
+            parent: 0,
+            started: 1,
+            name: "game.exe".into(),
+        }])
+    }
+    fn image_path(&self, _pid: u32) -> Option<String> {
+        Some(r"C:\Games\game.exe".into())
+    }
+    fn has_window(&self, _pid: u32) -> bool {
+        true
+    }
+    fn usage(&self, _pid: u32) -> Option<(u64, u64, u64)> {
+        self.tick.set(self.tick.get() + 1);
+        Some((1, self.tick.get() * 1_000_000, 256 * 1024 * 1024))
+    }
+    fn is_alive(&self, pid: u32, _started: u64) -> bool {
+        pid == 7
+    }
+    fn wait(&self, stop: &AtomicBool, duration: Duration) -> bool {
+        std::thread::sleep(duration.min(Duration::from_millis(1)));
+        !stop.load(Ordering::Acquire)
+    }
+    fn apply(&mut self, game: &Sample, _folder: Option<&str>) -> Result<()> {
+        self.applied.push(game.process.pid);
+        Ok(())
+    }
+    fn outdated(&mut self, _processes: &[butterpollo_session::steam::Process]) -> Result<bool> {
+        self.looks.pop_front().unwrap_or_else(|| {
+            self.stop.store(true, Ordering::Release);
+            Ok(false)
+        })
+    }
+}
+fn watch(looks: Vec<Result<bool>>) -> (Result<()>, Vec<u32>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut ops = Playing {
+        looks: looks.into(),
+        applied: Vec::new(),
+        stop: stop.clone(),
+        tick: std::cell::Cell::new(0),
+    };
+    let ended = monitor_with(
+        &HashSet::new(),
+        7,
+        &|| None,
+        &stop,
+        None,
+        1,
+        Duration::from_millis(8),
+        Duration::from_millis(1),
+        Duration::ZERO,
+        &mut ops,
+    );
+    (ended, ops.applied)
+}
+
+#[test]
+fn a_changed_profile_starts_lossless_scaling_again_for_the_same_game() {
+    let (ended, applied) = watch(vec![Ok(false), Ok(true), Ok(false)]);
+    ended.unwrap();
+    assert_eq!(applied, [7, 7]);
+    // Unchanged, it is left alone.
+    let (ended, applied) = watch(vec![Ok(false), Ok(false)]);
+    ended.unwrap();
+    assert_eq!(applied, [7]);
+}
+
+#[test]
+fn lossless_scaling_closed_on_the_pc_ends_the_watch_and_is_not_started_again() {
+    let (ended, applied) = watch(vec![Ok(false), Err(anyhow::anyhow!("closed on the PC"))]);
+    assert!(ended.unwrap_err().to_string().contains("closed on the PC"));
+    assert_eq!(applied, [7]);
+}
+
 mod hsc10_tests {
     use super::super::*;
+    use super::shared;
     use std::sync::atomic::AtomicUsize;
 
     const SETTINGS: &str = r#"<?xml version="1.0" encoding="utf-8"?>
@@ -971,16 +1103,16 @@ mod hsc10_tests {
             },
         )
         .unwrap();
-        let session = Session {
-            stop: Arc::new(AtomicBool::new(false)),
-            applied: Arc::new(Mutex::new(Some(Applied {
-                settings: settings.clone(),
-                program,
-                session: 0,
-            }))),
+        let shared = shared(options.clone(), Box::new(|_| {}));
+        *locked(&shared.applied) = Some(Applied {
+            settings: settings.clone(),
+            program,
+            session: 0,
+        });
+        drop(Session {
+            shared,
             worker: None,
-        };
-        drop(session);
+        });
         let restored = std::fs::read_to_string(&settings).unwrap();
         assert!(!restored.contains(TITLE), "{restored}");
         assert!(!journal_path(&settings).exists());

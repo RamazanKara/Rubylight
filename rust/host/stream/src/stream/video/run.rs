@@ -14,7 +14,10 @@ use crate::stream::capture::Consumer;
 use admission::{Admission, NewPicture, advance_pacing, check_admission, wait_grid_cadence};
 use encode::{EncodeStep, Picture, encode_frame, sync_cursor_policy, sync_stream_output};
 use inline_send::{InlineSender, SendContext};
-use rebuild::{RebuildOutcome, RtxHdrDisplay, apply_pending_reconfigure, rebuild_encoder_now};
+use rebuild::{
+    RebuildOutcome, RtxHdrDisplay, apply_pending_reconfigure, rebuild_encoder_now,
+    retarget_frame_cap,
+};
 use timings::TimingsWindow;
 
 // The moved code still borrows `m`, `h`, `s` and the other values it now receives by
@@ -86,6 +89,7 @@ impl SessionThread<'_> {
         let mut paced_rate = stream.fps_millihz();
         let mut stream_period = butterpollo_media_policy::framegen::Rate(paced_rate).period();
         latest.update_claim_grid(&capture_wake, stream_period, Instant::now());
+        crate::frame_generation::follow_stream(h, s, &stream);
         struct CursorPolicyGuard<'a> {
             latest: &'a Source,
             consumer: &'a Arc<Consumer>,
@@ -353,6 +357,9 @@ impl SessionThread<'_> {
                     }
                 }
                 rtx_hdr_display.take_back(self, &base_config, &prepared, &enhancer);
+                if s.frame_cap_due.swap(false, Ordering::AcqRel) {
+                    let _ = retarget_frame_cap(self, &runtime_config, &prepared, &stream);
+                }
                 sync_cursor_policy(
                     latest,
                     &capture_wake,

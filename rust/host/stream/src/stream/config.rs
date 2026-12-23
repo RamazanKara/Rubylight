@@ -62,7 +62,14 @@ fn device_layer(config: &mut Config, client: &butterpollo_session::state::Client
 
 /// The app `launch` streams as its device streams it: the device's block in the app's
 /// `device-overrides` laid over the app's own settings (app × device, then app).
+///
+/// Generated frames that are chosen and do not run in the current game are off in it
+/// (`crate::frame_generation`).
 pub fn launch_app(h: &Shared, launch: &Launch) -> Option<butterpollo_session::state::App> {
+    library_app(h, launch).map(|app| crate::frame_generation::as_running(h, app))
+}
+/// [`launch_app`] with every choice as it is saved.
+pub(crate) fn library_app(h: &Shared, launch: &Launch) -> Option<butterpollo_session::state::App> {
     h.apps
         .read()
         .unwrap()

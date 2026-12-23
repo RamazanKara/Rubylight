@@ -627,7 +627,7 @@ pub(super) fn device_mode(launch: &Launch) -> Option<DeviceMode> {
 /// The frame limiter and the display refresh for `stream`: the stream's rate,
 /// the app's frame generation, the device's own display mode, VRR and
 /// Lossless Scaling. Also returns that display mode.
-pub(super) fn frame_policy(
+pub(crate) fn frame_policy(
     app: Option<&butterpollo_session::state::App>,
     launch: &Launch,
     stream: &Negotiated,
@@ -679,7 +679,7 @@ pub(super) fn frame_policy(
     if let Some(rate_millihz) = app
         .as_ref()
         .and_then(|a| serde_json::to_value(a).ok())
-        .and_then(|a| lossless_rate_millihz(&a, config, stream.fps_millihz(), stream.hdr))
+        .and_then(|a| lossless_rate_millihz(&a, config, stream.generated_fps_millihz(), stream.hdr))
     {
         framegen.rate = Rate(rate_millihz.min(1_000_000));
         framegen.enabled = true;

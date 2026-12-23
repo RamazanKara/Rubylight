@@ -360,9 +360,8 @@ impl Guard {
         }
         if let Some(display) = &guard.virtual_display {
             let mut display = crate::lock_unpoisoned(display);
-            if !hdr_taken {
-                display.ensure_own_desktop()?;
-            }
+            // The stream's mode comes next: on a duplicate it would change the physical display.
+            display.ensure_own_desktop()?;
             display.finish_hotplug("after settings")?;
             guard.output = display.name.clone();
         }

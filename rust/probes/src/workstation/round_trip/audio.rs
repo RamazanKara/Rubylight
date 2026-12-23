@@ -310,6 +310,32 @@ fn repeated_playback_pulls_reuse_the_bounded_verification_not_full_pin_checks() 
 }
 
 #[test]
+fn sound_goes_on_while_a_full_check_runs_beside_it_and_stops_with_a_failed_one() {
+    let mut p = Pair::new();
+    p.grant(&[PlaybackGrant]);
+    let (out, mut speakers) = p.bind(Playback);
+    p.host.keep_isolation_watched().unwrap();
+    p.calls.observe_ms.store(80, SeqCst);
+    let before = p.calls.worker_observes.load(SeqCst);
+    let mut waits = Vec::new();
+    for _ in 0..100 {
+        let now = Instant::now();
+        p.receive(out, &mut speakers, now);
+        waits.push(now.elapsed());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    waits.sort();
+    // Not one packet may wait for a check. A busy PC may still hold up a few.
+    assert!(waits[94] < Duration::from_millis(20), "{waits:?}");
+    let checks = p.calls.worker_observes.load(SeqCst) - before;
+    assert!(checks >= 3, "{checks} checks in half a second");
+
+    p.calls.audio.lost.store(true, SeqCst);
+    assert!(p.host.playback(&p.owner, out).is_err());
+    assert_eq!(p.host.phase(), CoordinatorPhase::Blocked);
+}
+
+#[test]
 fn revocation_isolation_loss_and_route_stop_fence_the_next_playback_batch() {
     // Grant withdrawal: the live playback port is retired and the next pull
     // fails before any queued block can be sealed.

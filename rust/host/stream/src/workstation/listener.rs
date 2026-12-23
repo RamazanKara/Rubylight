@@ -400,6 +400,9 @@ where
     let selection = live
         .select_running_window(owner, app)
         .map_err(|_| Error::Denied)?;
+    // Pictures and sound go on beside the full checks from here on.
+    live.keep_isolation_watched()
+        .map_err(|_| Error::Unavailable)?;
     let mut feed = live
         .open_window(owner, selection)
         .map_err(|_| Error::Unavailable)?;
@@ -1974,7 +1977,7 @@ fn serve_loop_inner<
             } else {
                 let socket = viewer.as_mut().ok_or(Error::Stale)?;
                 if check.elapsed() >= Duration::from_millis(500) {
-                    live_ref.recheck_isolation().map_err(|_| Error::Denied)?;
+                    live_ref.still_isolated().map_err(|_| Error::Denied)?;
                     check = Instant::now();
                 }
                 if layout.is_waiting() {

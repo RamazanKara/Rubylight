@@ -154,6 +154,8 @@ struct Child {
     refuse_opens: AtomicU64,
     /// How many windows were opened for streaming so far.
     opened: AtomicU64,
+    /// What happens in the workstation while the next window is opened.
+    while_opening: std::sync::Mutex<Option<Happens>>,
     input_target: Arc<InputTargetState>,
     file_refusal: std::sync::Mutex<Option<FileRefusal>>,
     clip_revision: AtomicU64,
@@ -170,6 +172,7 @@ struct Child {
 
 /// The window and code of each held key.
 type HeldKeys = Arc<std::sync::Mutex<Vec<(u64, u16)>>>;
+type Happens = Box<dyn FnOnce(&Child) + Send>;
 
 impl Child {
     fn clipboard_is_busy(&self) -> bool {
@@ -553,6 +556,10 @@ impl worker::Services for Child {
             return None;
         }
         self.opened.fetch_add(1, Ordering::SeqCst);
+        let happens = self.while_opening.lock().unwrap().take();
+        if let Some(happens) = happens {
+            happens(self);
+        }
         struct RecordingEndpoint {
             app_id: u64,
             held: HeldKeys,
@@ -2464,6 +2471,33 @@ async fn a_dialog_comes_and_goes_and_another_program_never_stops() -> Result<()>
             // The keyboard is back in the window that was behind the dialog.
             assert_eq!(two.type_into(&work, 0).await, [(42, 0x04)]);
         }
+    }
+    Ok(())
+}
+
+/// The host has made its list, and a program ends while the window of another one is opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_that_closes_while_another_opens_takes_no_other_along() -> Result<()> {
+    // Its window is gone, or it stays in the list and gives no more pictures.
+    for gone in [true, false] {
+        let work = Work::new().await?;
+        let windows = TwoWindows::subscribed(&work).await?;
+        work.child.show_only(&[42, 44, 45]);
+        let closes: Happens = Box::new(move |child| {
+            child.fail_first_window.store(true, Ordering::SeqCst);
+            if gone {
+                child.show_only(&[44, 45]);
+            }
+        });
+        *work.child.while_opening.lock().unwrap() = Some(closes);
+
+        let mut others = windows.asked_again::<2>(3).await;
+        assert_eq!(others.type_into(&work, 0).await, [(44, 0x04)]);
+        assert_eq!(
+            work.child.opened.load(Ordering::SeqCst),
+            if gone { 3 } else { 4 },
+            "only the one that stays in the list is tried again"
+        );
     }
     Ok(())
 }

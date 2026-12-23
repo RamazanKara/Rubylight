@@ -2308,17 +2308,13 @@ fn serve_loop_inner<
             } else {
                 viewer.as_mut().ok_or(Error::Stale)?
             };
-            // The list can fail as a whole while a window closes or changes.
-            let listed = engine.windows(&m).map(|(_, apps)| apps);
-            let unlisted = listed.is_none();
-            let apps = listed.unwrap_or_default();
             let mut streams = layout::Streams {
                 workers: &mut *workers,
                 ids: &mut *ids,
                 senders: &mut senders,
                 audience: &mut *audience,
             };
-            let mut arranged = streams.arrange(engine, &m, &apps, &open)?;
+            let mut arranged = streams.look(engine, &m, &open)?;
             if arranged.open {
                 let answer = with_ready_feeds(streams.workers, |feeds| {
                     let mut tracks = feeds.iter_mut().collect::<Vec<_>>();
@@ -2345,10 +2341,6 @@ fn serve_loop_inner<
                 }
                 next_feed = 0;
             } else if layout.found_nothing(Instant::now()) {
-                if unlisted {
-                    let cause = "its windows can't be listed or aren't approved".to_owned();
-                    arranged.unopened.get_or_insert(cause);
-                }
                 if let Some(cause) = arranged.unopened.take() {
                     picture_log.refused(cause);
                 } else {

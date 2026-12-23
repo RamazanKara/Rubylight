@@ -323,6 +323,26 @@ impl<S: WindowSource> Feed<S> {
         Ok(())
     }
 
+    /// Whether this window is still there and still allowed. One that isn't is retired: in a
+    /// list it would take the pictures of all others along.
+    pub fn still_open<P: WorkstationProvider, L: CoordinatorLock<P>>(
+        &mut self,
+        mut lock: L,
+    ) -> bool {
+        let there = self
+            .source
+            .as_mut()
+            .is_some_and(|source| source.recheck().is_ok());
+        let open = there
+            && lock
+                .lock()
+                .is_ok_and(|mut host| self.validate_live(&mut host).is_ok());
+        if !open {
+            self.retire_locked(&mut lock);
+        }
+        open
+    }
+
     fn check_approval<P: WorkstationProvider>(
         &mut self,
         host: &mut Coordinator<P>,

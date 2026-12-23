@@ -95,19 +95,67 @@ pub(super) struct Arranged {
 }
 
 impl<S: WindowSource<Encoded = AccessUnit> + Send + 'static> Streams<'_, S> {
-    /// Stream exactly the windows of `apps`, in that order. A window that already streams is
-    /// kept. One that closes or changes while it is opened is left out, and the next layout
-    /// tries it again. If none is open, the current streams go on as they are.
-    pub(super) fn arrange<D: ChildDesktop>(
+    /// Stream the windows that are open right now. One that closes while the others are opened
+    /// is left out, because in the answer it would take their pictures along.
+    pub(super) fn look<D: ChildDesktop>(
         &mut self,
         engine: &Engine<D>,
         m: &Attachment,
-        apps: &[Application],
         open: &impl Fn(&mut Live<D>, Application) -> Result<Feed<S>, Cause>,
     ) -> Result<Arranged, Error> {
+        let first = self.arrange(engine, m, open)?;
+        if !first.open || !self.drop_closed(engine) {
+            return Ok(first);
+        }
+        // It may be open again by now, or another window took its place. The others wait for
+        // their pictures, so there is no third look.
+        let second = self.arrange(engine, m, open)?;
+        self.drop_closed(engine);
+        // A viewer must explicitly subscribe to the new layout.
+        self.audience.clear();
+        Ok(Arranged {
+            open: !self.workers.is_empty(),
+            changed: true,
+            viewers_cleared: true,
+            unopened: second.unopened,
+        })
+    }
+
+    /// Let go of every window that closed or isn't allowed any more. True if there was one.
+    fn drop_closed<D: ChildDesktop>(&mut self, engine: &Engine<D>) -> bool {
+        let before = self.workers.len();
+        for index in (0..before).rev() {
+            let open = self.workers[index]
+                .feed_mut()
+                .is_some_and(|feed| feed.still_open(&*engine.live));
+            if !open {
+                retire_worker(self.workers, self.ids, self.audience, index);
+            }
+        }
+        if self.workers.is_empty() {
+            self.senders.clear();
+        }
+        self.workers.len() < before
+    }
+
+    /// Stream exactly the listed windows, in that order. A window that already streams is
+    /// kept. One that closes or changes while it is opened is left out, and the next layout
+    /// tries it again. If none is open, the current streams go on as they are.
+    fn arrange<D: ChildDesktop>(
+        &mut self,
+        engine: &Engine<D>,
+        m: &Attachment,
+        open: &impl Fn(&mut Live<D>, Application) -> Result<Feed<S>, Cause>,
+    ) -> Result<Arranged, Error> {
+        // The list can fail as a whole while a window closes or changes.
+        let listed = engine.windows(m).map(|(_, apps)| apps);
+        let unlisted = listed
+            .is_none()
+            .then(|| "its windows can't be listed or aren't approved".to_owned());
+        let apps = &listed.unwrap_or_default();
         let before = self.ids.clone();
         let mut windows = BTreeMap::new();
-        let mut unopened = open_windows(engine, m, apps, &before, &mut windows, open)?;
+        let mut unopened = open_windows(engine, m, apps, &before, &mut windows, open)?.or(unlisted);
         if windows.is_empty() && !apps.iter().any(|app| before.contains(&app.id)) {
             return Ok(Arranged {
                 open: false,

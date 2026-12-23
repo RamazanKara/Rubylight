@@ -84,7 +84,7 @@ pub(super) fn try_due(last: Option<Instant>, now: Instant) -> bool {
 /// the sign-in screen. Returns at once otherwise. This crate's tests only count the calls: a
 /// PC that runs them may be locked.
 #[cfg(windows)]
-pub(super) fn raise_sign_in_before_plug() {
+pub fn raise_sign_in_before_plug() {
     #[cfg(test)]
     tests::ASKED.with(|asked| asked.set(asked.get() + 1));
     let windows = crate::os_helpers::windows_build();

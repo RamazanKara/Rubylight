@@ -1,4 +1,4 @@
-import contextlib, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, types, unittest, zipfile
+import contextlib, io, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, types, unittest, zipfile
 from unittest.mock import patch
 import yaml
 import driver_update as du
@@ -248,7 +248,14 @@ class Pc:
                 return False
             (self.install / name).parent.mkdir(parents=True, exist_ok=True)
             (self.install / 'next').write_bytes(text.encode())  # As the package has it, on Windows too.
-            os.replace(self.install / 'next', self.install / name)
+            for attempt in range(50):
+                try:
+                    os.replace(self.install / 'next', self.install / name)
+                    break
+                except PermissionError:  # On Windows, while somebody else has the file open, as a virus scanner may.
+                    if attempt == 49:
+                        raise
+                    time.sleep(.01)
         return True
 
     def start(self, version):
@@ -467,7 +474,8 @@ class DryRun(unittest.TestCase):
                                           'Cut off at the drivers: the record tells that the drivers may be newer'])
 
     def test_an_update_that_left_a_driver_behind_fails(self):
-        self.assertEqual(list(self.failed('update', behind=True)), ['the update is recorded as installed', 'stopped after Update'])
+        failed = self.failed('update', behind=True)
+        self.assertEqual(list(failed), ['the update is recorded as installed', 'stopped after Update'], failed)
 
     def test_a_wrong_access_list_fails_its_step(self):
         self.assertEqual(list(self.failed('update', open=True)), [

@@ -2022,7 +2022,23 @@ impl<P: WorkstationProvider> Coordinator<P> {
     pub fn dispatch(&mut self, id: ActionId) -> Result<ActionKind, CoordinatorError> {
         // A provider observation covers all live media and devices, even
         // when this particular action has already been consumed or revoked.
-        self.recheck_isolation().map_err(|error| match error {
+        let isolated = self.recheck_isolation();
+        self.take_action(id, isolated)
+    }
+
+    /// Like [`Self::dispatch`] for one event of a keyboard, mouse or pen. They come hundreds
+    /// of times a second and follow the rule of the pictures they belong to.
+    pub(super) fn dispatch_event(&mut self, id: ActionId) -> Result<ActionKind, CoordinatorError> {
+        let isolated = self.recent_isolation();
+        self.take_action(id, isolated)
+    }
+
+    fn take_action(
+        &mut self,
+        id: ActionId,
+        isolated: Result<(), CoordinatorError>,
+    ) -> Result<ActionKind, CoordinatorError> {
+        isolated.map_err(|error| match error {
             CoordinatorError::Isolation(_) => CoordinatorError::Policy(Refusal::IsolationLost),
             other => other,
         })?;

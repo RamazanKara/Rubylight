@@ -3,10 +3,18 @@
 use super::*;
 
 pub fn set_hdr(m: &Monitor, enabled: bool) -> Result<()> {
+    set_hdr_while(m, enabled, || true)
+}
+/// [`set_hdr`], given up as soon as the display is no longer `in_place`.
+pub(super) fn set_hdr_while(
+    m: &Monitor,
+    enabled: bool,
+    in_place: impl FnMut() -> bool,
+) -> Result<()> {
     if enabled && !m.hdr_supported {
         bail!("selected display does not support HDR");
     }
-    color_state::set(m.adapter, m.target, enabled)
+    color_state::set(m.adapter, m.target, enabled, in_place)
 }
 
 /// Target `(adapter, target)` for reading SDR white level on `output`, only

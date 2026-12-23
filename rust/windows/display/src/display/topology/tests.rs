@@ -773,3 +773,81 @@ fn collect_active_target_candidates_filters_unavailable_and_caches_unique_target
     assert!(!candidates[1].2);
     assert_eq!(rotations, vec![Some(2), None]);
 }
+
+/// The panel and our display as `activation_paths` lays them out: a source each.
+fn panel_and_ours() -> (Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>) {
+    let gpu = LUID {
+        LowPart: 7,
+        HighPart: 0,
+    };
+    let path = |source, target, active, mode| {
+        let mut path = DISPLAYCONFIG_PATH_INFO::default();
+        path.sourceInfo.adapterId = gpu;
+        path.sourceInfo.id = source;
+        path.sourceInfo.Anonymous.modeInfoIdx = mode;
+        path.targetInfo.adapterId = gpu;
+        path.targetInfo.id = target;
+        path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
+        path.targetInfo.targetAvailable = true.into();
+        path.flags = if active { DISPLAYCONFIG_PATH_ACTIVE } else { 0 };
+        path
+    };
+    // Windows' own choice on a laptop: both on source 0.
+    let active = [path(0, 10, true, 0), path(0, 20, true, 0)];
+    let mut all = active.to_vec();
+    all.push(path(1, 10, false, DISPLAYCONFIG_PATH_MODE_IDX_INVALID));
+    let paths = activation_paths(&active, &all, &[(gpu, 20)])
+        .unwrap()
+        .unwrap();
+    (paths, vec![DISPLAYCONFIG_MODE_INFO::default()])
+}
+fn sources(paths: &[DISPLAYCONFIG_PATH_INFO]) -> Vec<(u32, u32)> {
+    paths
+        .iter()
+        .map(|p| (p.targetInfo.id, p.sourceInfo.id))
+        .collect()
+}
+/// An HDR stream on a laptop did not start: Windows recalls the saved layout when HDR changes,
+/// and that one still had our display duplicated with the panel, where there is no HDR.
+#[test]
+fn a_new_display_keeps_its_own_desktop_when_windows_recalls_the_saved_layout() {
+    let (paths, modes) = panel_and_ours();
+    let after_a_recall = |recall| {
+        let duplicated = vec![(10, 0), (20, 0)];
+        let (mut live, mut saved) = (duplicated.clone(), duplicated);
+        let kept = switch_on(&paths, &modes, recall, |paths, _, flags| {
+            live = sources(paths);
+            if flags.contains(SDC_SAVE_TO_DATABASE) {
+                saved = live.clone();
+            }
+            0
+        });
+        assert!(kept.unwrap());
+        assert_eq!(live, [(10, 0), (20, 1)]);
+        saved
+    };
+    assert_eq!(after_a_recall(Recall::Save), [(10, 0), (20, 1)]);
+    // A layout for now only: the saved one stays as the user or Windows left it.
+    assert_eq!(after_a_recall(Recall::Keep), [(10, 0), (20, 0)]);
+}
+#[test]
+fn a_layout_windows_does_not_save_still_switches_the_display_on() {
+    let (paths, modes) = panel_and_ours();
+    let mut calls = Vec::new();
+    let kept = switch_on(&paths, &modes, Recall::Save, |_, modes, flags| {
+        let saves = flags.contains(SDC_SAVE_TO_DATABASE);
+        calls.push((modes.is_some(), saves));
+        if saves { 5 } else { 0 }
+    });
+    assert!(kept.unwrap());
+    assert_eq!(calls, [(true, true), (true, false)]);
+    // The others' modes refused, too: Windows picks them, saved if it lets us.
+    let mut calls = Vec::new();
+    let kept = switch_on(&paths, &modes, Recall::Save, |_, modes, flags| {
+        calls.push((modes.is_some(), flags.contains(SDC_SAVE_TO_DATABASE)));
+        if modes.is_some() { 87 } else { 0 }
+    });
+    assert!(!kept.unwrap());
+    assert_eq!(calls, [(true, true), (true, false), (false, true)]);
+    assert!(switch_on(&paths, &modes, Recall::Save, |_, _, _| 87).is_err());
+}

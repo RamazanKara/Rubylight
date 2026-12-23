@@ -28,6 +28,7 @@ mod virtual_display;
 
 pub use geometry::{Geometry, Placed, geometry, placed};
 pub(crate) use hdr::hdr_matches_applied;
+use hdr::set_hdr_while;
 pub use hdr::{sdr_white_nits, set_hdr};
 pub use modes::{
     dpi_scale, highest_refresh, largest_scale, mode, output_scale, scale_percent, set_dpi_scale,

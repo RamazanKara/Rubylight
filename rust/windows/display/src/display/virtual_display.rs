@@ -7,7 +7,7 @@ use super::modes::{
     timing_matches, timing_matches_exact,
 };
 use super::rubylight_vdd::{self, Control};
-use super::topology::{Route, activate_target, is_rubylight_monitor, is_virtual_monitor};
+use super::topology::{Recall, Route, activate_target, is_rubylight_monitor, is_virtual_monitor};
 use super::*;
 use butterpollo_media_policy::virtual_output::{DisplayProvider, Mode};
 #[cfg(test)]
@@ -38,6 +38,7 @@ pub use swap_chain::{
 
 mod driver;
 mod lease;
+mod own_desktop;
 mod presence;
 mod resize;
 mod swap_chain;
@@ -225,7 +226,7 @@ impl VirtualDisplay {
                     let since = *connected_since.get_or_insert_with(Instant::now);
                     if since.elapsed() >= Duration::from_millis(250) {
                         next_check = Instant::now() + Duration::from_secs(1);
-                        match activate_target(&routes) {
+                        match activate_target(&routes, Recall::Save) {
                             Ok(Some(kept_timings)) => {
                                 activation = "Windows accepted the layout".into();
                                 self.switched_on = true;
@@ -329,7 +330,7 @@ impl VirtualDisplay {
                 // structures with matching header types and sizes.
                 if Topology::query_all()?.shows(&routes, &owned, |header| unsafe {
                     DisplayConfigGetDeviceInfo(header)
-                })? && let Some(kept_timings) = activate_target(&routes)?
+                })? && let Some(kept_timings) = activate_target(&routes, Recall::Save)?
                 {
                     self.switched_on = true;
                     tracing::info!(
@@ -690,7 +691,7 @@ impl VirtualDisplay {
                     let shown = all.iter().filter(|m| !m.display_name.is_empty());
                     shown.map(|m| &m.device_id).collect()
                 });
-                activate_target(&self.routes()?)?
+                activate_target(&self.routes()?, Recall::Keep)?
                     .context("owned virtual display has no connected route yet")?;
                 // Publish the change before the name lookup, which can lag
                 // the switch. Once the display is on, later heartbeats find

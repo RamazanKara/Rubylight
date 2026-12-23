@@ -15,10 +15,11 @@ pub(super) use identity::{
     Route, is_physical_monitor, is_rubylight_monitor, is_virtual_monitor, monitor_edid,
     monitor_port,
 };
-pub(super) use routes::activate_target;
+pub(super) use routes::{Recall, activate_target};
 #[cfg(test)]
 use routes::{
     activation_paths, extended_paths, extended_paths_preferred, keep_active_modes, moving_targets,
+    switch_on,
 };
 
 pub struct Topology {

@@ -169,6 +169,51 @@ fn a_stream_that_changes_a_setting_restores_the_pending_original() -> Result<()>
     assert_eq!(adopt(None, true), None);
     Ok(())
 }
+/// The launch failed with "HDR transition timed out" instead of streaming in SDR.
+#[test]
+fn a_stream_starts_without_the_hdr_windows_refused_and_teardown_takes_the_request_back() {
+    let mut settings = Settings {
+        users: 1,
+        ..Default::default()
+    };
+    let mut journaled = None;
+    let taken = lease_hdr(
+        &mut settings,
+        &monitor("ours", 1, false),
+        Some(true),
+        None,
+        |before, applied| {
+            journaled = Some((before, applied));
+            Ok(())
+        },
+        |_, _| anyhow::bail!("HDR transition timed out"),
+    );
+    assert!(
+        !taken.unwrap(),
+        "refused, and no reason to refuse the stream"
+    );
+    assert_eq!(journaled, Some((false, true)));
+    // Windows still has the request: it goes with the stream.
+    let mut armed = monitor("ours", 1, false);
+    armed.hdr_requested = true;
+    let nothing = |_, _| -> Result<()> { panic!("only HDR was asked for") };
+    let mut restored = None;
+    assert!(restore_settings(
+        &settings,
+        "ours",
+        "OURS",
+        true,
+        Some(&[armed]),
+        |_, enabled| {
+            restored = Some(enabled);
+            Ok(())
+        },
+        |_, _| panic!("only HDR was asked for"),
+        nothing,
+        nothing
+    ));
+    assert_eq!(restored, Some(false));
+}
 /// Issue #208: RTX HDR switched on and off again while the stream runs.
 #[test]
 fn a_running_stream_switches_hdr_and_teardown_still_restores_the_state_before_it() {

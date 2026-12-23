@@ -191,7 +191,7 @@ impl Guard {
             identity: &guard.identity,
             local,
         };
-        let result = (|| -> Result<()> {
+        let result = (|| -> Result<bool> {
             let settings = &mut commit.local;
             // The first user takes over what an earlier stream left pending
             // on this display, so that its original values come back.
@@ -327,7 +327,7 @@ impl Guard {
                 }
             }
             let mut hdr_journaled = false;
-            lease_hdr(
+            let hdr_taken = lease_hdr(
                 settings,
                 &chosen,
                 effective_hdr,
@@ -341,7 +341,7 @@ impl Guard {
                     }
                     Ok(())
                 },
-                set_hdr,
+                |m, enabled| change_hdr(guard.virtual_display.as_ref(), m, enabled),
             )?;
             if !hdr_journaled && pending.hdr.is_some() && settings.color.is_some() {
                 adopted = true;
@@ -349,13 +349,20 @@ impl Guard {
             if adopted && !journaled {
                 crate::display_recovery::adopt(&guard.identity, &guard.output)?;
             }
-            Ok(())
+            Ok(hdr_taken)
         })();
         drop(commit);
         drop(_display_lock);
-        result?;
+        let hdr_taken = result?;
+        if !hdr_taken {
+            // Not asked for again at every heartbeat, nor expected by a resume.
+            guard.hdr = None;
+        }
         if let Some(display) = &guard.virtual_display {
             let mut display = crate::lock_unpoisoned(display);
+            if !hdr_taken {
+                display.ensure_own_desktop()?;
+            }
             display.finish_hotplug("after settings")?;
             guard.output = display.name.clone();
         }
@@ -395,7 +402,7 @@ impl Guard {
                 }
                 Ok(())
             },
-            set_hdr,
+            |m, enabled| change_hdr(self.virtual_display.as_ref(), m, enabled),
         );
         drop(commit);
         drop(display_lock);
@@ -805,6 +812,15 @@ impl Guard {
         Ok(())
     }
 }
+/// Change the HDR of the display a stream leases, under its settings slot's lock. Taking the
+/// virtual display's lock there is safe although a heartbeat takes them the other way round:
+/// only a display's sole guard changes its HDR, so no other one feeds it.
+fn change_hdr(display: Option<&DisplayLease>, monitor: &Monitor, enabled: bool) -> Result<()> {
+    match display {
+        Some(display) => crate::lock_unpoisoned(display).set_hdr(monitor, enabled),
+        None => set_hdr(monitor, enabled),
+    }
+}
 /// Active virtual monitor, expected `(width, height, refresh_millihz)` timing,
 /// and expected HDR state returned by [`Guard::virtual_warm_state`].
 pub type VirtualWarmState<'a> = (&'a Monitor, (u32, u32, u32), Option<bool>);
@@ -855,7 +871,7 @@ fn restore_recovered(
                     state.color = Some((chosen.clone(), chosen.hdr_enabled, hdr));
                 }
             }
-            set_hdr(&chosen, hdr)?;
+            display.set_hdr(&chosen, hdr)?;
         }
     }
     display.finish_hotplug("after recovery settings")

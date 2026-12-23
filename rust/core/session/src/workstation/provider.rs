@@ -29,6 +29,7 @@ mod audience;
 pub mod audio;
 pub mod clipboard;
 mod emergency;
+mod watch;
 pub use audience::AudienceMember;
 
 use super::{
@@ -282,7 +283,8 @@ pub struct Coordinator<P: WorkstationProvider> {
     pub(in crate::workstation) share_policy: Option<(u64, super::setup::WorkstationProvisioning)>,
     share_policy_floor: u64,
     desktop_presentation_verified: bool,
-    provider: P,
+    provider: watch::Shared<P>,
+    watch: Option<watch::Watch>,
     local_locked: bool,
     phase: CoordinatorPhase,
     next_generation: u64,
@@ -332,7 +334,8 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
         if generation != owned.generation {
             return Err(CoordinatorError::StaleGeneration);
         }
-        match self.provider.withdraw_application(generation, id) {
+        let withdrawn = self.provider.get().withdraw_application(generation, id);
+        match withdrawn {
             Ok(false) => Ok(false),
             Ok(true) => {
                 if self.video.withdraw_application(id)
@@ -362,6 +365,7 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
         let surface = Surface::open(self, publisher, publisher.presentation)?;
         let result = self
             .provider
+            .get()
             .application_launch(&surface, request, still_allowed);
         self.recheck_isolation()?;
         result.map_err(CoordinatorError::Provider)
@@ -408,7 +412,7 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
         application: Application,
     ) -> Result<Selection, CoordinatorError> {
         let surface = Surface::open(self, publisher, publisher.presentation)?;
-        let result = self.provider.select_video(&surface, application);
+        let result = self.provider.get().select_video(&surface, application);
         self.recheck_isolation()?;
         result.map_err(CoordinatorError::Provider)
     }
@@ -421,7 +425,10 @@ impl<L: VideoLauncher, W: ChildWorker> Coordinator<ChildProvider<SupervisedDeskt
         selection: Selection,
     ) -> Result<Feed<impl WindowSource<Encoded = AccessUnit> + use<L, W>>, CoordinatorError> {
         let surface = Surface::open(self, publisher, publisher.presentation)?;
-        let result = self.provider.video(&mut self.media, selection, surface);
+        let result = self
+            .provider
+            .get()
+            .video(&mut self.media, selection, surface);
         self.recheck_isolation()?;
         let mut feed = result.map_err(CoordinatorError::Provider)?;
         if let Some((id, access)) = &self.start_access
@@ -446,7 +453,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             share_policy: None,
             share_policy_floor: 0,
             desktop_presentation_verified: false,
-            provider,
+            provider: watch::Shared::new(provider),
+            watch: None,
             local_locked: false,
             phase: CoordinatorPhase::Idle,
             next_generation: 1,
@@ -1441,7 +1449,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             presentation: request.presentation,
         };
 
-        let session = match self.provider.initialize(&provider_start) {
+        let session = self.provider.get().initialize(&provider_start);
+        let session = match session {
             Ok(session) => session,
             Err(error) => {
                 return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
@@ -1451,7 +1460,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             return Err(self.unwind_start(generation, CoordinatorError::InvalidProviderSession));
         }
 
-        let evidence = match self.provider.observe(&session) {
+        let evidence = self.provider.get().observe(&session);
+        let evidence = match evidence {
             Ok(evidence) => evidence,
             Err(error) => {
                 return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
@@ -1470,7 +1480,11 @@ impl<P: WorkstationProvider> Coordinator<P> {
         if !current() {
             return Err(self.unwind_start(generation, CoordinatorError::NotAuthenticated));
         }
-        let frame = match self.provider.first_frame(&session, request.presentation) {
+        let frame = self
+            .provider
+            .get()
+            .first_frame(&session, request.presentation);
+        let frame = match frame {
             Ok(frame) => frame,
             Err(error) => {
                 return Err(self.unwind_start(generation, CoordinatorError::Provider(error)));
@@ -1482,9 +1496,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
 
         // A provider can block for a frame while the desktop or audio lease
         // changes. Never publish that frame based on the pre-capture sample.
-        let evidence = self
-            .provider
-            .observe(&session)
+        let evidence = self.provider.get().observe(&session);
+        let evidence = evidence
             .map_err(|error| self.unwind_start(generation, CoordinatorError::Provider(error)))?;
         let verified = verified
             .revalidate(&evidence)
@@ -1583,7 +1596,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             request.path,
             request.presentation,
         )?;
-        let evidence = match self.provider.observe(&session) {
+        let evidence = self.provider.get().observe(&session);
+        let evidence = match evidence {
             Ok(evidence) => evidence,
             Err(error) => {
                 self.block_current()?;
@@ -1627,6 +1641,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             .ok_or(CoordinatorError::NotOwned)?;
         let result = self
             .provider
+            .get()
             .first_frame(session, attachment.presentation)
             .map_err(CoordinatorError::Provider)
             .and_then(|frame| {
@@ -1711,7 +1726,9 @@ impl<P: WorkstationProvider> Coordinator<P> {
                 self.media.reconcile(None);
                 // Still ask the provider to fence every endpoint when the
                 // window worker failed to confirm a release.
-                if let Err(error) = released.and(self.provider.apply_effects(generation, effects)) {
+                if let Err(error) =
+                    released.and(self.provider.get().apply_effects(generation, effects))
+                {
                     failure = Some(error);
                     return false;
                 }
@@ -2026,7 +2043,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
         if self.policy.is_none() {
             return Err(CoordinatorError::Policy(Refusal::NotActive));
         }
-        let evidence = match self.provider.observe(session) {
+        let evidence = self.provider.get().observe(session);
+        let evidence = match evidence {
             Ok(evidence) => evidence,
             Err(error) => {
                 self.block_current()?;
@@ -2141,7 +2159,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             .clone()
             .ok_or(CoordinatorError::NotOwned)?;
         let mut accepted_evidence = None;
-        let lock = match self.provider.observe(&session) {
+        let evidence = self.provider.get().observe(&session);
+        let lock = match evidence {
             Ok(evidence) => {
                 let lock = self
                     .policy
@@ -2259,6 +2278,7 @@ impl<P: WorkstationProvider> Coordinator<P> {
             return Err(CoordinatorError::NotOwned);
         }
         let effects = policy.end();
+        self.watch = None;
         self.clear_reservation();
         self.controller = None;
         self.files = Default::default();
@@ -2268,11 +2288,13 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.video.reconcile(None);
         self.media.reconcile(None);
         self.active_frame = None;
-        if let Err(error) = released.and(self.provider.apply_effects(generation, effects)) {
+        let applied = released.and(self.provider.get().apply_effects(generation, effects));
+        if let Err(error) = applied {
             self.record_cleanup_failure(generation, effects, true, CleanupTarget::Ended);
             return Err(CoordinatorError::CleanupFailed(error));
         }
-        match self.provider.shutdown(generation) {
+        let ended = self.provider.get().shutdown(generation);
+        match ended {
             Ok(()) => {
                 self.provider_session = None;
                 self.last_evidence = None;
@@ -2297,7 +2319,11 @@ impl<P: WorkstationProvider> Coordinator<P> {
             return Ok(());
         };
         while let Some(effect) = pending.effects.first().copied() {
-            match self.provider.apply_effects(pending.generation, effect) {
+            let applied = self
+                .provider
+                .get()
+                .apply_effects(pending.generation, effect);
+            match applied {
                 Ok(()) => {
                     pending.effects.remove(0);
                 }
@@ -2308,7 +2334,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             }
         }
         if pending.shutdown {
-            match self.provider.shutdown(pending.generation) {
+            let ended = self.provider.get().shutdown(pending.generation);
+            match ended {
                 Ok(()) => pending.shutdown = false,
                 Err(error) => {
                     self.pending_cleanup = Some(pending);
@@ -2468,7 +2495,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             pending.effects.push(effects);
             return Err(CoordinatorError::CleanupPending);
         }
-        match released.and(self.provider.apply_effects(generation, effects)) {
+        let applied = released.and(self.provider.get().apply_effects(generation, effects));
+        match applied {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.record_cleanup_failure(generation, effects, false, target);
@@ -2527,7 +2555,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
         self.last_evidence = None;
         self.active_frame = None;
         let all = Effects::all();
-        if let Err(cleanup_error) = self.provider.apply_effects(generation, all) {
+        let applied = self.provider.get().apply_effects(generation, all);
+        if let Err(cleanup_error) = applied {
             self.pending_cleanup = Some(PendingCleanup {
                 generation,
                 effects: vec![all],
@@ -2537,7 +2566,8 @@ impl<P: WorkstationProvider> Coordinator<P> {
             self.phase = CoordinatorPhase::Blocked;
             return CoordinatorError::CleanupFailed(cleanup_error);
         }
-        match self.provider.shutdown(generation) {
+        let ended = self.provider.get().shutdown(generation);
+        match ended {
             Ok(()) => {
                 self.phase = CoordinatorPhase::Idle;
                 error
@@ -2608,6 +2638,7 @@ mod tests {
     mod consent;
     mod emergency;
     mod handoff;
+    mod watching;
     use super::*;
     use crate::workstation::PresentationId;
     use consent::allow;
@@ -2798,7 +2829,9 @@ mod tests {
         let valid = b.begin(false).unwrap().finish(6, true);
         assert!(second.deliver(&mut host, &valid, |_, _, _| true).unwrap());
         let interrupted = b.begin(false).unwrap().finish(7, false);
-        host.provider.push_observe(Err(ProviderError::Unavailable));
+        host.provider
+            .get()
+            .push_observe(Err(ProviderError::Unavailable));
         assert!(second.deliver(&mut host, &interrupted, never).is_err());
         assert_eq!(host.phase(), CoordinatorPhase::Blocked);
         assert!(host.published_frame().is_none());
@@ -3034,7 +3067,7 @@ mod tests {
             host.complete_paired_start(next, Some(old), current),
             Err(CoordinatorError::ConfirmationRequired)
         );
-        assert!(host.provider.initialize_calls.is_empty());
+        assert!(host.provider.get().initialize_calls.is_empty());
         let pending = device.reserve(&mut host);
         let answer = allow(&mut host, pending);
         let live = host
@@ -3106,7 +3139,7 @@ mod tests {
             .unwrap();
         assert!(host.queue(&old.attachment, ActionKind::Input).is_err());
         assert!(host.queue(&live.attachment, ActionKind::Input).is_ok());
-        assert_eq!(host.provider.initialize_calls.len(), 1);
+        assert_eq!(host.provider.get().initialize_calls.len(), 1);
         assert!(live.frame.sequence > old.frame.sequence);
         host.detach().unwrap();
         let pending = resume(&mut host);
@@ -3125,7 +3158,7 @@ mod tests {
         assert_eq!(host.phase(), CoordinatorPhase::Detached);
         assert!(host.published_frame().is_none());
         assert!(host.workstation().unwrap().permissions("laptop").is_none());
-        assert!(host.provider.shutdown_attempts.is_empty());
+        assert!(host.provider.get().shutdown_attempts.is_empty());
     }
 
     #[test]
@@ -3160,7 +3193,7 @@ mod tests {
             ))),
             Err(CoordinatorError::NotAuthenticated)
         );
-        assert!(host.provider.initialize_calls.is_empty());
+        assert!(host.provider.get().initialize_calls.is_empty());
     }
 
     #[test]
@@ -3179,8 +3212,11 @@ mod tests {
             Some((signed_in("laptop"), device.access()))
         });
         assert_eq!(result, Err(CoordinatorError::NotAuthenticated));
-        assert_eq!(host.provider.frame_calls.len(), 1);
-        assert_eq!(host.provider.shutdown_successes, [attempt.generation()]);
+        assert_eq!(host.provider.get().frame_calls.len(), 1);
+        assert_eq!(
+            host.provider.get().shutdown_successes,
+            [attempt.generation()]
+        );
         assert!(host.published_frame().is_none());
         assert_eq!(host.phase(), CoordinatorPhase::Idle);
     }
@@ -3377,10 +3413,10 @@ mod tests {
     fn route_changes_while_waiting_for_a_frame_prevent_publication() {
         let start = || start_request(LockPolicy::DisconnectOnLock);
         let mut c = Coordinator::new(FakeProvider::new());
-        c.provider.push_observe(Ok(base_evidence(1)));
+        c.provider.get().push_observe(Ok(base_evidence(1)));
         let mut changed = base_evidence(2);
         changed.media.audio_lease += 1;
-        c.provider.push_observe(Ok(changed));
+        c.provider.get().push_observe(Ok(changed));
         assert_eq!(
             c.start(start()),
             Err(CoordinatorError::Isolation(IsolationLoss::RouteChanged))
@@ -3390,10 +3426,10 @@ mod tests {
         let mut c = Coordinator::new(FakeProvider::new());
         c.start(start()).unwrap();
         c.detach().unwrap();
-        c.provider.push_observe(Ok(base_evidence(3)));
+        c.provider.get().push_observe(Ok(base_evidence(3)));
         let mut changed = base_evidence(4);
         changed.input.desktop_lease += 1;
-        c.provider.push_observe(Ok(changed));
+        c.provider.get().push_observe(Ok(changed));
         assert_eq!(
             c.resume(attach_request(Role::Control, "laptop")),
             Err(CoordinatorError::Isolation(IsolationLoss::RouteChanged))
@@ -3939,13 +3975,13 @@ mod tests {
 
     impl<P: WorkstationProvider> Coordinator<P> {
         #[cfg(test)]
-        fn provider(&self) -> &P {
-            &self.provider
+        fn provider(&self) -> std::sync::MutexGuard<'_, P> {
+            self.provider.get()
         }
 
         #[cfg(test)]
-        fn provider_mut(&mut self) -> &mut P {
-            &mut self.provider
+        fn provider_mut(&mut self) -> std::sync::MutexGuard<'_, P> {
+            self.provider.get()
         }
     }
 
@@ -4004,7 +4040,7 @@ mod tests {
             c.complete_start(reservation),
             Err(CoordinatorError::NotStarting)
         );
-        assert!(c.provider.initialize_calls.is_empty());
+        assert!(c.provider.get().initialize_calls.is_empty());
         let mut viewer = start.clone();
         viewer.role = Role::Viewer;
         assert_eq!(
@@ -4017,7 +4053,7 @@ mod tests {
         c.detach().unwrap();
         assert!(c.resume(attach_request(Role::Viewer, "phone")).is_err());
         assert_eq!(c.phase(), CoordinatorPhase::Detached);
-        c.provider.push_frame(Ok(live.frame));
+        c.provider.get().push_frame(Ok(live.frame));
         assert_eq!(
             c.resume(attach_request(Role::Control, "laptop")),
             Err(CoordinatorError::InvalidFirstFrame)
@@ -4044,7 +4080,7 @@ mod tests {
             .handoff_control(&live.attachment, attach_request(Role::Control, "phone"))
             .unwrap();
         assert!(current.frame.sequence > live.frame.sequence);
-        assert!(c.provider.applied.last().unwrap().1.release_input);
+        assert!(c.provider.get().applied.last().unwrap().1.release_input);
         let apps = Default::default();
         assert!(
             c.workspace_permit("laptop", AccessPath::Lan, &apps)
@@ -4062,14 +4098,16 @@ mod tests {
             )
             .is_err()
         );
-        c.provider.push_observe(Err(ProviderError::Unavailable));
+        c.provider
+            .get()
+            .push_observe(Err(ProviderError::Unavailable));
         assert!(
             c.workspace_permit("phone", AccessPath::Lan, &apps)
                 .is_none()
         );
         assert_eq!(c.phase(), CoordinatorPhase::Blocked);
         assert!(c.published_frame().is_none());
-        assert!(c.provider.shutdown_successes.is_empty());
+        assert!(c.provider.get().shutdown_successes.is_empty());
     }
 
     #[test]
@@ -4079,7 +4117,7 @@ mod tests {
             .start(start_request(LockPolicy::DisconnectOnLock))
             .unwrap();
         c.grant("phone", control_grant(presentation())).unwrap();
-        c.provider.fail_effects = 1;
+        c.provider.get().fail_effects = 1;
         assert!(matches!(
             c.handoff_control(&live.attachment, attach_request(Role::Control, "phone")),
             Err(CoordinatorError::CleanupFailed(_))
@@ -4104,7 +4142,7 @@ mod tests {
             EndConfirmation::EndConfirmed,
         )
         .unwrap();
-        assert_eq!(c.provider.shutdown_successes, vec![1]);
+        assert_eq!(c.provider.get().shutdown_successes, vec![1]);
     }
 
     #[test]
@@ -4146,7 +4184,7 @@ mod tests {
         );
 
         // Reauthorizing guest succeeds and forwards release_input + clear_frames.
-        let before = c.provider.applied.len();
+        let before = c.provider.get().applied.len();
         let switched = c
             .switch_presentation(
                 &owner,
@@ -4163,7 +4201,7 @@ mod tests {
             Some(super::super::PresentationTarget::Desktop)
         );
         assert!(
-            c.provider.applied[before..]
+            c.provider.get().applied[before..]
                 .iter()
                 .any(|(_, e)| e.release_input && e.clear_frames && !e.stop_media)
         );
@@ -4172,7 +4210,7 @@ mod tests {
         // Switch back to Apps, then to Desktop with DisconnectViewers.
         c.switch_presentation(&owner, super::super::PresentationTarget::Apps, None)
             .unwrap();
-        let before_disconnect = c.provider.applied.len();
+        let before_disconnect = c.provider.get().applied.len();
         let switched = c
             .switch_presentation(
                 &owner,
@@ -4182,7 +4220,7 @@ mod tests {
             .unwrap();
         assert_eq!(switched.disconnected_viewers, vec![guest.id]);
         assert!(
-            c.provider.applied[before_disconnect..]
+            c.provider.get().applied[before_disconnect..]
                 .iter()
                 .any(|(_, e)| e.disconnect == Some(guest.id) && e.clear_frames)
         );

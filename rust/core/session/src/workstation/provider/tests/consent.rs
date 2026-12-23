@@ -84,7 +84,7 @@ fn one_question_only_and_no_wait_for_unattended_grants() {
         Err(CoordinatorError::Busy)
     ));
     assert!(decision.poll(&mut host).is_pending());
-    assert!(host.provider.initialize_calls.is_empty());
+    assert!(host.provider.get().initialize_calls.is_empty());
     drop(window);
     assert!(matches!(
         decision.poll(&mut host),
@@ -102,7 +102,7 @@ fn one_question_only_and_no_wait_for_unattended_grants() {
         Some((signed_in("laptop"), unattended.access()))
     })
     .unwrap();
-    assert_eq!(host.provider.initialize_calls.len(), 1);
+    assert_eq!(host.provider.get().initialize_calls.len(), 1);
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn a_lock_timeout_denial_or_interrupted_console_never_initializes() {
             ));
         }
     }
-    assert!(host.provider.initialize_calls.is_empty());
+    assert!(host.provider.get().initialize_calls.is_empty());
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn same_generation_on_a_different_host_cannot_consume_the_answer() {
     );
     assert!(!foreign.current());
     assert!(first.expire_start());
-    assert!(other.provider.initialize_calls.is_empty());
+    assert!(other.provider.get().initialize_calls.is_empty());
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn lost_or_replaced_grants_and_unsafe_names_close_before_provider_work() {
         Err(CoordinatorError::ConfirmationRequired)
     ));
     assert_eq!(host.phase(), CoordinatorPhase::Idle);
-    assert!(host.provider.initialize_calls.is_empty());
+    assert!(host.provider.get().initialize_calls.is_empty());
 }
 
 #[test]
@@ -280,6 +280,7 @@ fn activity_reports_final_decisions_once_without_provider_details() {
     let failed = device.reserve(&mut host);
     let approval = allow(&mut host, failed);
     host.provider
+        .get()
         .push_frame(Err(ProviderError::failed("private-worker-detail")));
     assert!(
         host.complete_paired_start(failed, Some(approval), current)

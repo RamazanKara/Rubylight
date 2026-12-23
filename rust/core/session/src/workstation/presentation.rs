@@ -188,6 +188,14 @@ fn authorize<P: WorkstationProvider>(
         return Err(stale());
     }
     host.recheck_isolation()?;
+    allow(host, attachment, frame)
+}
+
+fn allow<P: WorkstationProvider>(
+    host: &Coordinator<P>,
+    attachment: &Attachment,
+    frame: &PresentationFrame,
+) -> Result<(), CoordinatorError> {
     host.workstation()
         .ok_or_else(stale)?
         .validate_presentation_frame(attachment, frame)
@@ -254,7 +262,11 @@ impl Receiver {
             }
             self.needs_keyframe = true;
             self.floor = captured.sequence;
-            authorize(&mut host, &self.attachment, &captured.frame)?;
+            if host.phase() != CoordinatorPhase::Active {
+                return Err(stale());
+            }
+            host.recent_isolation()?;
+            allow(&host, &self.attachment, &captured.frame)?;
             // A shared presentation may continue while its owner is offline.
             // Even surviving viewers cannot follow the old feed through handoff.
             if !host
@@ -274,6 +286,11 @@ impl Receiver {
         let mut host = lock.lock().map_err(CoordinatorError::Provider)?;
         host.check_live_grant()?;
         host.reap_connections()?;
+        if host.watched() {
+            // The window's check may have taken longer than a good look at
+            // everything else counts.
+            host.recent_isolation()?;
+        }
         check_reacquired(&mut host)?;
         let ws = host.workstation().ok_or_else(stale)?;
         ws.validate_presentation_frame(&self.attachment, &captured.frame)

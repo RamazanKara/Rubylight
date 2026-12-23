@@ -330,15 +330,18 @@ impl<D: ChildDesktop, W: ClipboardWorker> Coordinator<ChildProvider<D, W>> {
             self.controller.as_ref(),
             self.window_input.as_ref(),
         );
-        let result = self.provider.checked_observed(session, |worker, pinned| {
-            if pinned.is_none() {
-                return Err(ProviderError::Unavailable);
-            }
-            if !authorized() {
-                return Ok(Err(Error::Stale));
-            }
-            call(worker, session, &authorized)
-        });
+        let result = self
+            .provider
+            .get()
+            .checked_observed(session, |worker, pinned| {
+                if pinned.is_none() {
+                    return Err(ProviderError::Unavailable);
+                }
+                if !authorized() {
+                    return Ok(Err(Error::Stale));
+                }
+                call(worker, session, &authorized)
+            });
         // A failed copy can coincide with a route change too. Never leak
         // bytes or retry a possibly applied write if the reply is uncertain.
         self.finish_observed_io(result)

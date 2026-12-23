@@ -1,0 +1,245 @@
+//! The full check of a session's boundaries, taken beside its pictures and sound.
+//!
+//! One check asks a helper at the PC and the worker several times over and takes some
+//! 50 ms. Pictures come every 16 ms, so they can't wait for one each. With a watch a
+//! thread of its own checks everything every [`PLAYBACK_VERIFY_INTERVAL`], the rule that
+//! Work's sound follows. Nothing passes once the last good check is older than
+//! [`PLAYBACK_FENCE_BOUND`], and any failed check or reported change stops all of it at
+//! once. Grants, connections and the worker's own check of the window stay with every
+//! single picture: they cost next to nothing.
+//!
+//! [`PLAYBACK_FENCE_BOUND`]: butterpollo_media_policy::workstation::playback::PLAYBACK_FENCE_BOUND
+
+use super::{
+    Coordinator, CoordinatorError, IsolationEvidence, ProviderError, ProviderSession,
+    WorkstationProvider,
+};
+use butterpollo_media_policy::workstation::playback::{PLAYBACK_VERIFY_INTERVAL, PlaybackGate};
+use std::{
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    time::{Duration, Instant},
+};
+
+/// Without anybody asking for this long, the PC is left in peace.
+const UNASKED: Duration = Duration::from_secs(1);
+/// Whoever else needs the provider gets it between two slow checks.
+const REST: Duration = Duration::from_millis(10);
+
+fn locked<T: ?Sized>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The provider, which the coordinator and its watch use in turns. The watch never waits
+/// for the coordinator while it has the provider.
+pub(super) struct Shared<P>(Arc<Mutex<P>>);
+
+impl<P> Shared<P> {
+    pub(super) fn new(provider: P) -> Self {
+        Self(Arc::new(Mutex::new(provider)))
+    }
+
+    pub(super) fn get(&self) -> MutexGuard<'_, P> {
+        locked(&self.0)
+    }
+}
+
+/// One finished check. `epoch` is the gate's from before it began, so a change reported
+/// meanwhile makes it worthless.
+struct Look {
+    epoch: u64,
+    at: Instant,
+    seen: Result<IsolationEvidence, ProviderError>,
+}
+
+struct Board {
+    look: Option<Look>,
+    asked: Instant,
+    over: bool,
+}
+
+type Shelf = (Mutex<Board>, Condvar);
+
+pub(super) struct Watch {
+    session: ProviderSession,
+    shelf: Arc<Shelf>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // Never wait for the thread: a helper that hangs must not hold up a sign-out.
+        locked(&self.shelf.0).over = true;
+        self.shelf.1.notify_all();
+    }
+}
+
+impl Watch {
+    /// What the thread found since the last call.
+    fn ask(&self) -> Option<Look> {
+        let mut board = locked(&self.shelf.0);
+        let slept = board.asked.elapsed() >= UNASKED;
+        board.asked = Instant::now();
+        if slept {
+            self.shelf.1.notify_all();
+        }
+        board.look.take()
+    }
+}
+
+/// The end of the thread counts as a failed check, also when the check itself crashed.
+struct Lost<'a>(&'a PlaybackGate<()>, &'a Shelf);
+
+impl Drop for Lost<'_> {
+    fn drop(&mut self) {
+        self.0.invalidate();
+        let mut board = locked(&self.1.0);
+        if !matches!(board.look, Some(Look { seen: Err(_), .. })) {
+            board.look = Some(Look {
+                epoch: 0,
+                at: Instant::now(),
+                seen: Err(ProviderError::Unavailable),
+            });
+        }
+    }
+}
+
+/// True when the next check is due, false when nobody wants another one.
+fn wait(shelf: &Shelf, began: Option<Instant>) -> bool {
+    let due = began.map_or_else(Instant::now, |began| {
+        (began + PLAYBACK_VERIFY_INTERVAL).max(Instant::now() + REST)
+    });
+    let mut board = locked(&shelf.0);
+    loop {
+        if board.over {
+            return false;
+        }
+        let left = due.saturating_duration_since(Instant::now());
+        if board.asked.elapsed() >= UNASKED {
+            board = shelf.1.wait(board).unwrap_or_else(PoisonError::into_inner);
+        } else if left.is_zero() {
+            return true;
+        } else {
+            board = shelf
+                .1
+                .wait_timeout(board, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+fn look_after<P: WorkstationProvider>(
+    provider: &Weak<Mutex<P>>,
+    session: &ProviderSession,
+    gate: &PlaybackGate<()>,
+    shelf: &Shelf,
+) {
+    let _lost = Lost(gate, shelf);
+    let mut began = None;
+    while wait(shelf, began) {
+        let Some(provider) = provider.upgrade() else {
+            return;
+        };
+        began = Some(Instant::now());
+        let epoch = gate.begin_verify();
+        let seen = locked(&provider).observe(session);
+        let failed = seen.is_err();
+        if failed {
+            // Before anybody can hear of it.
+            gate.invalidate();
+        }
+        locked(&shelf.0).look = Some(Look {
+            epoch,
+            at: Instant::now(),
+            seen,
+        });
+        if failed {
+            return;
+        }
+    }
+}
+
+impl<P: WorkstationProvider> Coordinator<P> {
+    /// From now on [`Self::recent_isolation`] answers from checks that a thread of its own
+    /// takes. Ends with this session, or with the first check that fails.
+    pub(in crate::workstation) fn watch_isolation(&mut self) -> Result<(), CoordinatorError>
+    where
+        P: Send + 'static,
+    {
+        let session = self
+            .provider_session
+            .clone()
+            .ok_or(CoordinatorError::NotOwned)?;
+        let shelf = Arc::new((
+            Mutex::new(Board {
+                look: None,
+                asked: Instant::now(),
+                over: false,
+            }),
+            Condvar::new(),
+        ));
+        let provider = Arc::downgrade(&self.provider.0);
+        let (own, gate, board) = (session.clone(), self.playback_gate.clone(), shelf.clone());
+        std::thread::Builder::new()
+            .name("work-isolation".into())
+            .spawn(move || look_after(&provider, &own, &gate, &board))
+            .map_err(|_| CoordinatorError::Provider(ProviderError::Unavailable))?;
+        self.watch = Some(Watch { session, shelf });
+        Ok(())
+    }
+
+    /// Whether [`Self::recent_isolation`] said yes in the last moments and nothing was
+    /// reported since, without asking the coordinator.
+    pub(in crate::workstation) fn lately_isolated(
+        &self,
+    ) -> impl Fn() -> bool + Send + 'static + use<P> {
+        let gate = self.playback_gate.clone();
+        move || gate.is_valid(Instant::now())
+    }
+
+    /// Whether a watch checks this session, and not every caller for itself.
+    pub(in crate::workstation) fn watched(&self) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|watch| Some(&watch.session) == self.provider_session.as_ref())
+    }
+
+    /// Every boundary was found in order less than
+    /// [`PLAYBACK_FENCE_BOUND`](butterpollo_media_policy::workstation::playback::PLAYBACK_FENCE_BOUND)
+    /// ago, and nothing was reported since. Checks them here and now without a watch, or
+    /// when its last good check is too old.
+    pub(in crate::workstation) fn recent_isolation(&mut self) -> Result<(), CoordinatorError> {
+        if !self.watched() {
+            return self.recheck_isolation();
+        }
+        self.ensure_clean()?;
+        self.reap_connections()?;
+        if let Some(look) = self.watch.as_ref().and_then(Watch::ask) {
+            let evidence = match look.seen {
+                Ok(evidence) => evidence,
+                Err(error) => {
+                    self.block_current()?;
+                    return Err(CoordinatorError::Provider(error));
+                }
+            };
+            // Somebody may have checked for themselves since, and the policy
+            // takes no evidence older than what it has.
+            if self
+                .policy
+                .as_ref()
+                .is_none_or(|policy| evidence.sample > policy.last_sample)
+            {
+                self.accept_observation(evidence)?;
+            }
+            // Refused if a change was reported meanwhile.
+            let _ = self.playback_gate.publish(look.epoch, (), look.at);
+        }
+        if !self.playback_gate.is_valid(Instant::now()) {
+            let epoch = self.playback_gate.begin_verify();
+            self.recheck_isolation()?;
+            if !self.playback_gate.publish(epoch, (), Instant::now()) {
+                return Err(CoordinatorError::Provider(ProviderError::Unavailable));
+            }
+        }
+        self.check_live_grant()
+    }
+}

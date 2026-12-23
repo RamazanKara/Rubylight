@@ -2,16 +2,16 @@
 //!
 //! xinputhid sits on every Xbox-style HID pad, the host's VHF pads included, and hands each report
 //! only to the process id it read last from its "system info" WNF state; 0 means everyone. Windows'
-//! input manager (ism.dll) writes it when a session's dwm starts, and clears it only when it is
-//! shut down in order. A dwm that ends with its session ("I forgot my PIN" opens one, so does a
-//! second user, and so does every Workstation child session) leaves its id behind, and every pad
-//! xinputhid loads for afterwards delivers nothing: no gamepad at the lock screen, nor in anything
-//! that reads the pad through Raw Input. XInput goes on, also for a program behind another window.
-//! The host deletes its pads on sleep (the VHF power contract), so xinputhid loads again on each
-//! wake and reads the stale id each time. While it is loaded it follows each write at once, and
-//! goes back to everyone when the process it names ends: a pad that stays plugged in is silent only
-//! while the other session is open, and a repair needs no new pad (two PCs, 15 presses each: none
-//! through Raw Input before, all 15 after).
+//! input manager (ism.dll) writes it when a session's dwm starts. Its code also clears it at an
+//! orderly end, which no closing session was seen to do. A dwm that ends with its session ("I
+//! forgot my PIN" opens one, so does a second user, and so does every Workstation child session)
+//! leaves its id behind, and every pad xinputhid loads for afterwards delivers nothing: no gamepad
+//! at the lock screen, nor in anything that reads the pad through Raw Input. For XInput a dead id
+//! changes nothing. The host deletes its pads on sleep (the VHF power contract), so xinputhid loads
+//! again on each wake and reads the stale id each time. While it is loaded it follows each write at
+//! once, and goes back to everyone when the process it names ends: a pad that stays plugged in is
+//! silent only while the other session is open, and a repair needs no new pad (two PCs, 15 presses
+//! each: none through Raw Input before, all 15 after).
 //!
 //! xusb22 (Xbox 360, ViGEmBus's pad too) and xboxgip (cabled Xbox One and Series) read the same
 //! state, but serve the process it names besides the program in front. A stale id takes the pad
@@ -21,11 +21,11 @@
 //! So the host puts the console session's dwm back in that state, as that dwm did itself: at its
 //! start, before it creates such a pad, and once a child session of its own is open or gone. The
 //! console's is the right one meanwhile too: the pads belong to the console, and a background
-//! game's own pad (`private_pad`) passes none of these drivers. A dwm writes only when it starts,
-//! so one that is still closing writes nothing over it. Only Window Manager accounts may write the
-//! state, so the write runs on that dwm's token. Nothing happens when the state already names it
-//! or was never written, the host isn't SYSTEM, or no console dwm is found; a failure is logged
-//! once and never stops the caller.
+//! game's own pad (`private_pad`) passes none of these drivers. A closing session's dwm wrote
+//! nothing at its end (measured), so a repair made meanwhile stays. Only Window Manager accounts
+//! may write the state, so the write runs on that dwm's token. Nothing happens when the state
+//! already names it, was never written or holds more than one id, the host isn't SYSTEM, or no
+//! console dwm is found; a failure is logged once and never stops the caller.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,6 +46,12 @@ pub(super) fn repair_target(
     let current = current?;
     let (pid, _) = dwms.iter().find(|(_, session)| *session == console)?;
     (current != *pid).then_some(*pid)
+}
+
+/// The id in the bytes a state holds. None for anything but the one number that Windows 10 and 11
+/// keep there: nobody wrote it, or it has a meaning that isn't known and must not be written over.
+pub(super) fn target_in(state: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(state.try_into().ok()?))
 }
 
 /// Point Windows' Xbox pad drivers at the console session's dwm when they name another process.
@@ -69,7 +75,7 @@ fn warn_once(result: anyhow::Result<()>, warned: &AtomicBool) -> bool {
 
 #[cfg(windows)]
 mod windows_impl {
-    use super::{SYSTEM_INFO, repair_target};
+    use super::{SYSTEM_INFO, repair_target, target_in};
     use anyhow::{Context, Result, bail};
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows::{
@@ -137,9 +143,12 @@ mod windows_impl {
     }
 
     /// The ntdll export `name`, as `F`.
-    fn ntdll<F: Copy>(name: windows::core::PCSTR) -> Result<F> {
-        // SAFETY: ntdll is loaded in every process; the caller names an export whose signature
-        // is `F`, a function pointer of the same size as the address.
+    ///
+    /// # Safety
+    /// `F` must be the function pointer type of that export.
+    unsafe fn ntdll<F: Copy>(name: windows::core::PCSTR) -> Result<F> {
+        // SAFETY: ntdll is loaded in every process; the caller vouches for `F`, a function pointer
+        // of the same size as the address.
         unsafe {
             let module = GetModuleHandleW(w!("ntdll.dll"))?;
             let Some(address) = GetProcAddress(module, name) else {
@@ -149,10 +158,11 @@ mod windows_impl {
         }
     }
 
-    /// The process id the state names; None when it holds fewer than four bytes or this Windows
-    /// has no such state.
+    /// The process id the state names; None when it holds something else (`target_in`) or this
+    /// Windows has no such state.
     pub(super) fn read_target() -> Result<Option<u32>> {
-        let query: QueryState = ntdll(s!("NtQueryWnfStateData"))?;
+        // SAFETY: `QueryState` is this export's signature.
+        let query: QueryState = unsafe { ntdll(s!("NtQueryWnfStateData")) }?;
         let mut stamp = 0u32;
         let mut buffer = [0u8; 16];
         let mut size = buffer.len() as u32;
@@ -176,13 +186,14 @@ mod windows_impl {
                 status as u32
             );
         }
-        Ok((size >= 4).then(|| u32::from_le_bytes([buffer[0], buffer[1], buffer[2], buffer[3]])))
+        Ok(buffer.get(..size as usize).and_then(target_in))
     }
 
     /// Write `pid` to the state on `pid`'s own token (a dwm: the Window Manager group may write
     /// it, SYSTEM only read it).
     fn publish_as(pid: u32) -> Result<()> {
-        let update: UpdateState = ntdll(s!("NtUpdateWnfStateData"))?;
+        // SAFETY: `UpdateState` is this export's signature.
+        let update: UpdateState = unsafe { ntdll(s!("NtUpdateWnfStateData")) }?;
         let token = impersonation_token(pid).context("taking the window manager's token")?;
         let _acting = crate::user_folder::Impersonation::begin(Some(&token))?;
         let bytes = pid.to_le_bytes();

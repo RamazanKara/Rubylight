@@ -41,8 +41,9 @@ pub(crate) struct Impersonation(PhantomData<*const ()>);
 impl Impersonation {
     pub(crate) fn begin(token: Option<&OwnedHandle>) -> io::Result<Option<Self>> {
         let Some(token) = token else { return Ok(None) };
-        // SAFETY: token is an open primary token of the signed-in user; the
-        // returned guard reverts the impersonation on this thread.
+        // SAFETY: token is open, the signed-in user's or a copy of the desktop
+        // window manager's (`xinputhid_target`); the returned guard reverts
+        // the impersonation on this thread.
         unsafe { ImpersonateLoggedOnUser(HANDLE(token.as_raw_handle())) }.map_err(os_error)?;
         Ok(Some(Self(PhantomData)))
     }

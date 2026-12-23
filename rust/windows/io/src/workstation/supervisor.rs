@@ -690,6 +690,9 @@ impl Launcher for Installed {
         )?;
         let stamp = worker.stamp();
         self.verify(owner, &worker, pair, stamp)?;
+        // The child's window manager named itself to Windows' Xbox controller drivers when it
+        // started. The PC's own controllers stay the console's: a child session uses none of them.
+        crate::input::ensure_live_dwm();
         Ok((worker, stamp))
     }
 

@@ -36,6 +36,10 @@ fn failed(error: anyhow::Error) {
     panic!("UI Automation did not start: {error:#}");
 }
 
+fn on(max_text: usize, touch: bool) -> Watch {
+    Watch::On { max_text, touch }
+}
+
 fn wait_until(done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done() && Instant::now() < deadline {
@@ -122,9 +126,7 @@ fn toggling_the_watch_keeps_one_thread() {
     let thread = watch.control.state().thread;
     for round in 0..20 {
         watch.set(Watch::Off);
-        watch.set(Watch::On {
-            max_text: round % 2 * 64,
-        });
+        watch.set(on(round % 2 * 64, false));
     }
     watch.set(Watch::Off);
     let paused = *reports.lock().unwrap();
@@ -134,7 +136,7 @@ fn toggling_the_watch_keeps_one_thread() {
         paused,
         "a paused watcher reported"
     );
-    watch.set(Watch::On { max_text: 64 });
+    watch.set(on(64, false));
     wait_until(|| *reports.lock().unwrap() > paused);
     assert_eq!(watch.control.state().thread, thread);
     assert_eq!(SPAWNED.load(Ordering::SeqCst), spawned + 1);
@@ -478,30 +480,65 @@ fn a_tap_on_a_field_that_moved_tells_its_place_at_once() {
 #[test]
 fn taps_go_to_the_watchers_of_touch_devices() {
     let _serial = serial();
-    let touch = Arc::new(AtomicBool::new(true));
-    let asked = touch.clone();
-    let watch = FocusWatch::start_with_prepare(
-        0,
-        move || asked.load(Ordering::SeqCst),
-        |_| Place::Unwanted,
-        |_| {},
-        failed,
-    )
-    .unwrap();
+    let start = |touch| {
+        FocusWatch::start_with_prepare(0, touch, |_| Place::Unwanted, |_| {}, failed).unwrap()
+    };
+    let watch = start(true);
     wait_until(|| listening().len() == 1);
     tapped([-5, 7]);
     watch.set(Watch::Off);
     wait_until(|| listening().is_empty());
-    watch.set(Watch::On { max_text: 0 });
+    watch.set(on(0, true));
     wait_until(|| listening().len() == 1);
-    touch.store(false, Ordering::SeqCst);
-    watch.set(Watch::On { max_text: 0 });
+    watch.set(on(0, false));
     wait_until(|| listening().is_empty());
-    touch.store(true, Ordering::SeqCst);
-    watch.set(Watch::On { max_text: 0 });
+    let phone = start(true);
     wait_until(|| listening().len() == 1);
+    watch.set(on(0, true));
+    wait_until(|| listening().len() == 2);
+    phone.stop_and_wait();
+    assert_eq!(listening().len(), 1, "the other device's watcher stays");
     watch.stop_and_wait();
     assert!(listening().is_empty());
+}
+
+/// Has the watcher do what it was woken for, with `front` in front, until a tap was among it.
+fn serve_a_tap(watcher: &mut Watcher, front: Window, control: &Control, report: &Report<'_>) {
+    loop {
+        let wakes = next_wakes(control).unwrap();
+        let tap = wakes.tap.is_some();
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe { serve(watcher, wakes, &|| front, control, report, &failed) };
+        if tap {
+            return;
+        }
+    }
+}
+
+/// From the injector's word of a tap to the device's news, through the watcher's own queue.
+#[test]
+fn a_tap_wakes_the_watcher_and_tells_the_new_place() {
+    let _serial = serial();
+    let window = EditWindow::new(200);
+    watching(window.edit, |watcher, report, told| {
+        // SAFETY: on the watcher's own thread, with COM initialized.
+        unsafe {
+            watcher.look(window.at(), report);
+            watcher.look(window.at(), report);
+        }
+        let first = told()[0].unwrap();
+        EditWindow::place(window.window, [300, 400, 400, 200]);
+        watcher.listening = Some(Listening::new(watcher.thread));
+        tapped([first[0] + 210, first[1] + 310]);
+        serve_a_tap(watcher, window.at(), &Control::default(), report);
+        let moved = [
+            first[0] + 200,
+            first[1] + 300,
+            first[2] + 200,
+            first[3] + 300,
+        ];
+        assert_eq!(told(), [Some(moved)]);
+    });
 }
 
 /// How often the stand-in for a browser's page was asked who it is.
@@ -522,78 +559,164 @@ unsafe extern "system" fn page_proc(
     }
 }
 
+/// A page of Chromium's kind in `top`, on a thread of its own: [`WM_APP`] gives it a document,
+/// the message after that has it hang until `free` ends or is told.
+struct TestPage {
+    thread: u32,
+    made: std::sync::mpsc::Receiver<u32>,
+    free: std::sync::mpsc::Sender<()>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl TestPage {
+    const DOCUMENT: u32 = WM_APP;
+    const HANG: u32 = WM_APP + 1;
+
+    fn new(top: isize) -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::{RegisterClassW, WNDCLASSW};
+        let (send, made) = std::sync::mpsc::channel();
+        let (free, freed) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            // SAFETY: the page lives on this thread, which pumps its messages until the quit and
+            // destroys it; its class is these tests' own.
+            unsafe {
+                let class = w!("Chrome_RenderWidgetHostHWND");
+                RegisterClassW(&WNDCLASSW {
+                    lpfnWndProc: Some(page_proc),
+                    lpszClassName: class,
+                    ..Default::default()
+                });
+                let make = |class, parent: isize| {
+                    CreateWindowExW(
+                        WS_EX_NOACTIVATE,
+                        class,
+                        w!("page"),
+                        WS_CHILD | WS_VISIBLE,
+                        0,
+                        60,
+                        200,
+                        40,
+                        Some(HWND(parent as _)),
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap()
+                };
+                let page = make(class, top);
+                send.send(GetCurrentThreadId()).unwrap();
+                let mut message = MSG::default();
+                while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                    if message.message == Self::DOCUMENT {
+                        make(w!("EDIT"), page.0 as isize);
+                        send.send(0).unwrap();
+                    } else if message.message == Self::HANG {
+                        send.send(0).unwrap();
+                        // Never for good, should the watcher wait without a limit.
+                        let _ = freed.recv_timeout(Duration::from_secs(12));
+                    }
+                    DispatchMessageW(&message);
+                }
+                let _ = DestroyWindow(page);
+            }
+        });
+        let thread = made.recv().unwrap();
+        Self {
+            thread,
+            made,
+            free,
+            worker: Some(worker),
+        }
+    }
+
+    fn tell(&self, message: u32) {
+        post(self.thread, message);
+        self.made.recv().unwrap();
+    }
+}
+
+impl Drop for TestPage {
+    fn drop(&mut self) {
+        let _ = self.free.send(());
+        post(self.thread, WM_QUIT);
+        let _ = self.worker.take().unwrap().join();
+    }
+}
+
+/// How often a page was asked, and for how long, while the watcher did what `wakes` says with
+/// `front` in front.
+fn asking(
+    watcher: &mut Watcher,
+    wakes: Wakes,
+    front: isize,
+    control: &Control,
+    report: &Report<'_>,
+) -> (usize, Duration) {
+    let (before, began) = (ASKED.load(Ordering::SeqCst), Instant::now());
+    let front = Some((front, [0; 4]));
+    // SAFETY: on the watcher's own thread, with COM initialized.
+    unsafe { serve(watcher, wakes, &|| front, control, report, &failed) };
+    (ASKED.load(Ordering::SeqCst) - before, began.elapsed())
+}
+
+fn a_tap_elsewhere() -> Wakes {
+    Wakes {
+        tap: Some([-30_000; 2]),
+        ..Default::default()
+    }
+}
+
 /// Chrome tells of the text fields in its pages only once a page was asked (Rubylight#338). Each
 /// page is asked once, one that has no document yet again, other windows never, and none while no
 /// touch device wants the fields.
 #[test]
 fn a_browsers_page_is_asked_once_it_has_a_document() {
-    use windows::Win32::UI::WindowsAndMessaging::{RegisterClassW, WNDCLASSW};
     let _serial = serial();
     let window = EditWindow::new(200);
-    let (send, made) = std::sync::mpsc::channel();
     let top = window.window;
-    let page = std::thread::spawn(move || {
-        // SAFETY: the page lives on this thread, which pumps its messages until the quit and
-        // destroys it; its class is this test's own.
-        unsafe {
-            let class = w!("Chrome_RenderWidgetHostHWND");
-            RegisterClassW(&WNDCLASSW {
-                lpfnWndProc: Some(page_proc),
-                lpszClassName: class,
-                ..Default::default()
-            });
-            let make = |class, parent: isize| {
-                CreateWindowExW(
-                    WS_EX_NOACTIVATE,
-                    class,
-                    w!("page"),
-                    WS_CHILD | WS_VISIBLE,
-                    0,
-                    60,
-                    200,
-                    40,
-                    Some(HWND(parent as _)),
-                    None,
-                    None,
-                    None,
-                )
-                .unwrap()
-            };
-            let page = make(class, top);
-            send.send(GetCurrentThreadId()).unwrap();
-            let mut message = MSG::default();
-            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-                if message.message == WM_APP {
-                    make(w!("EDIT"), page.0 as isize);
-                    send.send(0).unwrap();
+    let page = TestPage::new(top);
+    watching(window.edit, |watcher, report, _| {
+        let control = Control::default();
+        let mut asks = |watch: Option<Watch>, front| {
+            let wakes = match watch {
+                Some(watch) => {
+                    control.state().watch = watch;
+                    Wakes {
+                        set: true,
+                        ..Default::default()
+                    }
                 }
-                DispatchMessageW(&message);
-            }
-            let _ = DestroyWindow(page);
-        }
-    });
-    let thread = made.recv().unwrap();
-    watching(window.edit, |watcher, _, _| {
-        let asks = |watcher: &mut Watcher, window| {
-            let before = ASKED.load(Ordering::SeqCst);
-            // SAFETY: on the watcher's own thread, with COM initialized.
-            unsafe { watcher.ask_pages(Some((window, [0; 4]))) };
-            ASKED.load(Ordering::SeqCst) > before
+                None => a_tap_elsewhere(),
+            };
+            asking(watcher, wakes, front, &control, report).0 > 0
         };
-        watcher.for_touch(true);
-        assert!(!asks(watcher, top), "the watch is off");
-        watcher.registered = true;
-        watcher.for_touch(false);
-        assert!(!asks(watcher, top), "a desktop's Nightjar");
-        watcher.for_touch(true);
-        assert!(!asks(watcher, window.edit), "no page in it");
-        assert!(asks(watcher, top) && asks(watcher, top), "no document yet");
-        post(thread, WM_APP);
-        made.recv().unwrap();
-        assert!(asks(watcher, top));
-        assert!(!asks(watcher, top), "asked twice");
-        watcher.registered = false;
+        assert!(!asks(Some(Watch::Off), top), "the watch is off");
+        assert!(!asks(Some(on(0, false)), top), "a desktop's Nightjar");
+        assert!(!asks(None, top), "nor at a tap");
+        assert!(!asks(Some(on(0, true)), window.edit), "no page in it");
+        assert!(asks(None, top) && asks(None, top), "no document yet");
+        page.tell(TestPage::DOCUMENT);
+        assert!(asks(Some(on(0, true)), top), "the device asks once more");
+        assert!(!asks(None, top), "asked twice");
     });
-    post(thread, WM_QUIT);
-    page.join().unwrap();
+}
+
+/// A browser that hangs holds the watcher up once and not for long, and is left alone then: the
+/// next focus waits behind the question.
+#[test]
+fn a_page_that_hangs_is_left_alone() {
+    let _serial = serial();
+    let window = EditWindow::new(200);
+    let page = TestPage::new(window.window);
+    page.tell(TestPage::DOCUMENT);
+    watching(window.edit, |watcher, report, _| {
+        let control = Control::default();
+        watcher.listening = Some(Listening::new(watcher.thread));
+        page.tell(TestPage::HANG);
+        let (_, first) = asking(watcher, a_tap_elsewhere(), window.window, &control, report);
+        assert!(first > Duration::from_secs(1), "it did not hang: {first:?}");
+        assert!(first < Duration::from_secs(5), "no limit: {first:?}");
+        let (_, second) = asking(watcher, a_tap_elsewhere(), window.window, &control, report);
+        assert!(second < Duration::from_millis(500), "again: {second:?}");
+    });
 }

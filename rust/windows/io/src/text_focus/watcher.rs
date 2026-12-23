@@ -95,9 +95,9 @@ impl IUIAutomationEventHandler_Impl for Wake_Impl {
 }
 
 pub(super) struct Watcher {
-    thread: u32,
-    /// While the watch is on for a touch device ([`Watcher::for_touch`]).
-    listening: Option<Listening>,
+    pub(super) thread: u32,
+    /// While the watch is on for a touch device ([`Watch::On`]).
+    pub(super) listening: Option<Listening>,
     automation: IUIAutomation,
     cache: IUIAutomationCacheRequest,
     focus_handler: IUIAutomationFocusChangedEventHandler,
@@ -186,6 +186,7 @@ impl Watcher {
         unsafe {
             match watch {
                 Watch::Off => {
+                    self.listening = None;
                     self.follow(None);
                     if self.registered {
                         self.registered = false;
@@ -197,13 +198,20 @@ impl Watcher {
                     self.hidden = false;
                     self.look_every(None);
                 }
-                Watch::On { max_text } => {
+                Watch::On { max_text, touch } => {
                     self.max_text = max_text;
                     if !self.registered {
                         self.automation
                             .AddFocusChangedEventHandler(&self.cache, &self.focus_handler)
                             .context("UI Automation does not report focus changes")?;
                         self.registered = true;
+                    }
+                    // A desktop's Nightjar follows the focus too, but must not cost its PC's
+                    // browsers anything (Rubylight#338).
+                    if !touch {
+                        self.listening = None;
+                    } else if self.listening.is_none() {
+                        self.listening = Some(Listening::new(self.thread));
                     }
                     self.focus_moved(report);
                 }
@@ -233,21 +241,11 @@ impl Watcher {
         }
     }
 
-    /// Whether the device wants to hear of fields for the finger on them. A desktop's Nightjar
-    /// follows the focus too, but must not cost its PC's browsers anything (Rubylight#338).
-    pub(super) fn for_touch(&mut self, touch: bool) {
-        if !touch || !self.registered {
-            self.listening = None;
-        } else if self.listening.is_none() {
-            self.listening = Some(Listening::new(self.thread));
-        }
-    }
-
     /// Has the browser in front tell of the focus in its pages, see [`Pages::ask`].
     pub(super) unsafe fn ask_pages(&mut self, window: Window) {
         if let Some((window, _)) = window.filter(|_| self.listening.is_some()) {
             // SAFETY: on the watcher's thread, with COM initialized.
-            unsafe { self.pages.ask(&self.automation, window) };
+            unsafe { self.pages.ask(window) };
         }
     }
 

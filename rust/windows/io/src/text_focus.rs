@@ -32,7 +32,7 @@ mod element;
 mod page;
 mod watcher;
 
-use watcher::{Report, Watcher, window_in_front};
+use watcher::{Report, Watcher, Window, window_in_front};
 
 /// The focus moved.
 const WAKE_FOCUS: u32 = WM_APP + 1;
@@ -121,7 +121,7 @@ impl FocusWatch {
         report: impl Fn(Option<Focused>) + Send + 'static,
         failed: impl Fn(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        Self::start_with_prepare(max_text, || false, |_| Place::Unwanted, report, failed)
+        Self::start_with_prepare(max_text, false, |_| Place::Unwanted, report, failed)
     }
 
     /// Like [`Self::start`], running `prepare` on the watcher thread outside the control lock
@@ -131,18 +131,17 @@ impl FocusWatch {
     /// [`Place::Unknown`] is reported a moment later, with its place if it has one by then;
     /// one whose window is dragged is reported again, unless it is [`Place::Unwanted`].
     ///
-    /// `touch` says, after each [`Self::set`], whether the device opens its keyboard for the
-    /// field under a finger. Only then does the watcher follow taps ([`tapped`]) and ask the
-    /// browser in front about its pages, which costs that browser some work.
+    /// Only for a `touch` device ([`Watch::On`]) does the watcher follow taps ([`tapped`]) and
+    /// ask the browser in front about its pages, which costs that browser some work.
     pub fn start_with_prepare(
         max_text: usize,
-        touch: impl Fn() -> bool + Send + 'static,
+        touch: bool,
         prepare: impl Fn(&mut Option<Focused>) -> Place + Send + 'static,
         report: impl Fn(Option<Focused>) + Send + 'static,
         failed: impl Fn(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
         let control = Arc::new(Control::default());
-        control.state().watch = Watch::On { max_text };
+        control.state().watch = Watch::On { max_text, touch };
         let shared = control.clone();
         let worker = std::thread::Builder::new()
             .name("text-focus".into())
@@ -150,7 +149,7 @@ impl FocusWatch {
                 let _ended = Ended(&shared);
                 if let Err(error) = wait_for_lingering(&shared).and_then(|()| {
                     // SAFETY: on this new thread, which owns the watcher's COM apartment.
-                    unsafe { run(&touch, &prepare, &report, &failed, &shared) }
+                    unsafe { run(&prepare, &report, &failed, &shared) }
                 }) {
                     failed(error);
                 }
@@ -328,7 +327,6 @@ fn next_wakes(control: &Control) -> Option<Wakes> {
 }
 
 unsafe fn run(
-    touch: &dyn Fn() -> bool,
     prepare: &dyn Fn(&mut Option<Focused>) -> Place,
     report: &dyn Fn(Option<Focused>),
     failed: &dyn Fn(anyhow::Error),
@@ -373,40 +371,67 @@ unsafe fn run(
         };
         let report: &Report<'_> = &report;
         let result = Watcher::new(GetCurrentThreadId()).map(|mut watcher| {
-            let watch = control.state().watch;
-            if let Err(error) = watcher.apply(watch, report) {
-                failed(error);
-            }
-            watcher.for_touch(touch());
-            watcher.ask_pages(window_in_front());
+            let first = Wakes {
+                set: true,
+                ..Default::default()
+            };
+            serve(
+                &mut watcher,
+                first,
+                &window_in_front,
+                control,
+                report,
+                failed,
+            );
             while let Some(wakes) = next_wakes(control) {
-                if wakes.set {
-                    let watch = control.state().watch;
-                    if let Err(error) = watcher.apply(watch, report) {
-                        failed(error);
-                    }
-                    watcher.for_touch(touch());
-                } else if wakes.focus && watcher.registered {
-                    watcher.focus_moved(report);
-                } else if wakes.text {
-                    watcher.text_changed(report);
-                } else if wakes.look {
-                    watcher.look(window_in_front(), report);
-                }
-                if let Some(point) = wakes.tap
-                    && !wakes.set
-                {
-                    watcher.tapped(point, window_in_front(), report);
-                }
-                // Last: what the device waits for goes out first.
-                if wakes.set || wakes.focus || wakes.tap.is_some() {
-                    watcher.ask_pages(window_in_front());
-                }
+                serve(
+                    &mut watcher,
+                    wakes,
+                    &window_in_front,
+                    control,
+                    report,
+                    failed,
+                );
             }
             watcher.stop();
         });
         CoUninitialize();
         result
+    }
+}
+
+/// Has the watcher do what the wakes say, with the window `front` finds in front.
+unsafe fn serve(
+    watcher: &mut Watcher,
+    wakes: Wakes,
+    front: &dyn Fn() -> Window,
+    control: &Control,
+    report: &Report<'_>,
+    failed: &dyn Fn(anyhow::Error),
+) {
+    // SAFETY: the caller is on the watcher's thread, with COM initialized.
+    unsafe {
+        if wakes.set {
+            let watch = control.state().watch;
+            if let Err(error) = watcher.apply(watch, report) {
+                failed(error);
+            }
+        } else if wakes.focus && watcher.registered {
+            watcher.focus_moved(report);
+        } else if wakes.text {
+            watcher.text_changed(report);
+        } else if wakes.look {
+            watcher.look(front(), report);
+        }
+        if let Some(point) = wakes.tap
+            && !wakes.set
+        {
+            watcher.tapped(point, front(), report);
+        }
+        // Last: what the device waits for goes out first.
+        if wakes.set || wakes.focus || wakes.tap.is_some() {
+            watcher.ask_pages(front());
+        }
     }
 }
 

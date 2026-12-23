@@ -404,7 +404,9 @@ pub enum Watch {
     /// Not at all: the client stopped asking, or the host does not offer text input.
     Off,
     /// Watch the focus, and read up to `max_text` bytes around the cursor when it is not 0.
-    On { max_text: usize },
+    /// `touch`: the device opens its keyboard for the field under a finger, so it asked for the
+    /// field's place, as phones and tablets do and a desktop or a TV does not.
+    On { max_text: usize, touch: bool },
 }
 
 /// What one notice says, without its kind and serial: a change of this is an update.
@@ -478,6 +480,7 @@ impl TextInputs {
         if inner.request.notices {
             Some(Watch::On {
                 max_text: inner.max_text(),
+                touch: inner.request.field_rect,
             })
         } else {
             Some(Watch::Off)

@@ -324,6 +324,7 @@ fn check_layer_after_hdr(window: *mut SDL_Window) {
     println!("Metal layer for SDR, HDR and SDR again: {seen:?}");
     assert!(seen[1].extended_range && !seen[0].extended_range);
     assert_eq!(seen[2], seen[0]);
+    assert_eq!(seen[0].names_a_color_space, crate::mac_color_space::NAMED);
 }
 
 pub fn run() {

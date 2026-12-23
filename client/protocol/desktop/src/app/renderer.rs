@@ -1138,6 +1138,16 @@ impl App {
         let _ = gone;
     }
 
+    /// Intel Macs: an SDR picture's color space follows its display, in the launcher and in a stream.
+    pub(crate) fn note_display_colors(&self, kind: SDL_EventType) {
+        #[cfg(target_os = "macos")]
+        if crate::startup::other_display_colors(kind) {
+            sdl::follow_display_colors(self.renderer);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = kind;
+    }
+
     /// Whether the renderer's device is known to be lost or has a pending SDL render-device event.
     /// Always false on Apple targets, where `recover_renderer` does not apply.
     pub(crate) fn is_renderer_lost(&self) -> bool {

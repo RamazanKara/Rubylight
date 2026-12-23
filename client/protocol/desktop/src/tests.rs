@@ -963,6 +963,27 @@ fn the_window_on_another_display_or_mode_is_told_apart() {
     assert!(!another_display(SDL_EVENT_WINDOW_MOVED) && !another_display(SDL_EVENT_WINDOW_RESIZED));
 }
 
+// #315: on a Mac an SDR picture's layer names its display's color space, which three events change.
+#[test]
+fn a_new_color_profile_counts_as_other_display_colors_like_another_display_or_mode() {
+    for kind in [
+        SDL_EVENT_WINDOW_ICCPROF_CHANGED,
+        SDL_EVENT_WINDOW_DISPLAY_CHANGED,
+        SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED,
+    ] {
+        assert!(other_display_colors(kind), "{:#x}", kind.0);
+    }
+    for kind in [
+        SDL_EVENT_WINDOW_MOVED,
+        SDL_EVENT_WINDOW_RESIZED,
+        SDL_EVENT_WINDOW_FOCUS_GAINED,
+        SDL_EVENT_WINDOW_HDR_STATE_CHANGED,
+        SDL_EVENT_MOUSE_MOTION,
+    ] {
+        assert!(!other_display_colors(kind), "{:#x}", kind.0);
+    }
+}
+
 #[test]
 fn hdr_display_refreshes_on_hdr_display_hotplug_and_focus_events() {
     assert!(app::refreshes_hdr_display(
